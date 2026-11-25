@@ -872,13 +872,15 @@ TEST_CASE("automatic melee uses unpressed walking contacts and the sparse player
         eligible = false;
     }
     const Vec3 before = player.actor.position();
+    const f32 walkPace = player.figure->animator().moveScale();
     f.step(held);
     CHECK(automaticQueries == (eligible ? 1 : 0));
     CHECK(player.figure->animator().meleeing() == eligible);
     CHECK(player.figure->animator().meleeChain() == 0);
     if (eligible) {
+        // The swing is decided once the step is taken, so the step goes at the walk's pace.
         CHECK(player.actor.position().z - before.z ==
-              Approx(player.actor.speed() * PlayerAnimator::kQuickMeleePace / 30.0f));
+              Approx(player.actor.speed() * walkPace / 30.0f));
         input.move = {};
         for (s32 frame = 0; frame < 45; ++frame) {
             f.step();
@@ -887,6 +889,37 @@ TEST_CASE("automatic melee uses unpressed walking contacts and the sparse player
         CHECK(ranged == 0);
         CHECK(automaticQueries == 1);
     }
+}
+
+TEST_CASE("an unpressed walk swings in the update whose step brings a creature within a swing",
+          "[party-motion][auto-melee][assets]") {
+    // PlayerMotion forces Auto Attack's swing after the step, from where it ended (PlayerGetTarget
+    // at 0x80082B88, the forced swing at 0x80083040-0x800830D0).
+    const auto root = test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2")
+                          .parent_path()
+                          .parent_path()
+                          .parent_path()
+                          .parent_path();
+    test::FakeRenderDevice device;
+    Fixture f;
+    auto& player = f.players[0];
+    f.players[1].life = PlayerLife::InTower;
+    player.figure = PlayerFigure::load(device, root, player.actor.save(), Entrance::Skip);
+    REQUIRE(player.figure);
+    f.events.advanceTurbo = [](usize, s32, f32) {};
+    f.events.perform = [](usize, PartyMotion::Action) {};
+    const f32 stride = player.actor.speed() * player.figure->animator().moveScale() / 30.0f;
+    REQUIRE(stride > 0);
+    // Something to strike lies past half of the walk's first step.
+    s32 asked = 0;
+    f.events.automaticMeleeDeed = [&](usize, const Vec3&) {
+        ++asked;
+        return player.actor.position().z > 0.5f * stride ? PlayerDeed::AutoMelee : PlayerDeed::None;
+    };
+    f.inputs[3].move = {{0, 1}, 1};
+    f.step();
+    CHECK(asked == 1);
+    CHECK(player.figure->animator().meleeing());
 }
 
 TEST_CASE("a quick swing selects along desired movement without rotating the locked body",
@@ -2682,6 +2715,38 @@ TEST_CASE("a figure's step asks its melee sense, then its turbo, then its releas
                                                "resolveMovement1",
                                                "limitMovement1",
                                                "grabDeath1"});
+}
+
+TEST_CASE("an unpressed walk asks for its swing once its step and Death's hold are settled, "
+          "before its melee sense",
+          "[game][screens][party-motion][motion-order][auto-melee][assets]") {
+    // PlayerMotion forces Auto Attack's swing after the step's collision passes and the halo's
+    // hold (PlayerCollideItems at 0x800826A0, PlayerGetTarget at 0x80082B88, the forced swing at
+    // 0x80083040-0x800830D0).
+    const auto root = test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2")
+                          .parent_path()
+                          .parent_path()
+                          .parent_path()
+                          .parent_path();
+    test::FakeRenderDevice device;
+    Fixture f;
+    f.players[0].figure =
+        PlayerFigure::load(device, root, f.players[0].actor.save(), Entrance::Skip);
+    REQUIRE(f.players[0].figure);
+    std::vector<std::string> log;
+    f.events = orderLog(log);
+    f.events.automaticMeleeDeed = [&log](usize i, const Vec3&) {
+        log.push_back(std::format("automaticMeleeDeed{}", i));
+        return PlayerDeed::AutoMelee;
+    };
+    f.inputs[3].move = MoveInput{Vec2{0, 1}, 1};
+    f.step();
+    CHECK(log == std::vector<std::string>{
+                     "deathContact0", "restraint0", "select0", "flying0", "itemStep0",
+                     "resolveMovement0", "limitMovement0", "grabDeath0", "automaticMeleeDeed0",
+                     "meleeSense0", "advanceTurbo0", "deathContact1", "restraint1", "select1",
+                     "flying1", "itemStep1", "resolveMovement1", "limitMovement1", "grabDeath1"});
+    CHECK(f.players[0].figure->animator().meleeing());
 }
 
 static_assert(std::is_abstract_v<PartyMotion::Level>);

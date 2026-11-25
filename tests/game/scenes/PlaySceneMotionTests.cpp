@@ -14,9 +14,12 @@
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "game/combat/ArmorFlags.h"
+#include "game/combat/MissileTarget.h"
 #include "game/combat/PowerupFlags.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
+#include "game/players/MeleeSelection.h"
+#include "game/players/PlayerAnimator.h"
 #include "game/scenes/PlayScene.h"
 
 namespace {
@@ -118,6 +121,14 @@ struct FieldsGrunt {
     f32 held() const { return actor().reach() + scene.enemies().radiusOf(grunt); }
     /** The port's slide holds the feet a footprint off it. */
     f32 footprint() const { return actor().radius() + scene.enemies().radiusOf(grunt); }
+    /** The grunt as a swing takes aim at it. */
+    MissileTarget aimedAt() const {
+        const auto targets = scene.enemies().targets();
+        const auto target = std::ranges::find(targets, grunt, &MissileTarget::id);
+        REQUIRE(target != targets.end());
+        REQUIRE(target->acquisition);
+        return *target;
+    }
 
     /** One update with the stick pushed toward `heading`, strafing or charging as asked. */
     void move(f32 heading, bool strafe, bool charge = false) {
@@ -247,5 +258,43 @@ TEST_CASE("under Auto Melee a hero's charge at an enemy runs on where a step sto
     CAPTURE(nearest, fields.held(), fields.footprint());
     CHECK(nearest < fields.held() - 0.25f);
     CHECK(fields.scene.enemies().healthOf(fields.grunt) < health);
+}
+
+TEST_CASE("under Auto Melee a hero walking at an enemy swings in the update whose step brings it "
+          "within a swing",
+          "[game][screens][assets][auto-melee]") {
+    // PlayerMotion forces Auto Attack's swing after the frame's step, measuring from the
+    // collision centre where the step ends to the target's collision point, less its radius
+    // (PlayerGetTarget at 0x80082B88, then the forced swing at 0x80083040-0x800830D0), against
+    // a swing's reach past the whole width (lbl_80347BD0).
+    const auto root =
+        test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path().parent_path().parent_path();
+    const s32 fps = GENERATE(30, 60);
+    CAPTURE(fps);
+    FieldsGrunt fields{root, fps, Controls{true, true}, -FieldsGrunt::toGrunt()};
+    const PlayerActor& actor = fields.actor();
+    const PlayerAnimator& animator = *fields.scene.animator(FieldsGrunt::kPlayer);
+    const f32 swing = actor.reach() + MeleeSelection::kSwingReach;
+    const auto gapTo = [&](const MissileTarget& target) {
+        return glm::distance(target.acquisition->point, actor.followPoint()) - target.radius;
+    };
+    REQUIRE(gapTo(fields.aimedAt()) > swing + 1);
+    REQUIRE_FALSE(animator.meleeing());
+    std::optional<s32> within;
+    std::optional<s32> swung;
+    for (s32 frame = 0; frame < fps * 3 && !swung; ++frame) {
+        // Measured against where the grunt stood as the step was taken.
+        const MissileTarget target = fields.aimedAt();
+        fields.move(FieldsGrunt::kToGrunt, false);
+        if (!within && gapTo(target) < swing) {
+            within = frame;
+        }
+        if (animator.meleeing()) {
+            swung = frame;
+        }
+    }
+    REQUIRE(within);
+    REQUIRE(swung);
+    CHECK(*swung == *within);
 }
 } // namespace

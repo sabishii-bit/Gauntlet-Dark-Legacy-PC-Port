@@ -383,6 +383,8 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         players[i].reaction = PlayerDeed::None;
         bool potionAsked = false;
         bool potionHeld = false;
+        // Whether Auto Attack may force a swing once the step is taken.
+        bool mayAutoMelee = false;
         if (!held && !down && !reeling && !entering && !deathHeld && player < inputs.size()) {
             const PlayInput& in = inputs[player];
             const bool carrying = !actor.save().progress().inventory.potions.empty();
@@ -433,11 +435,10 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             }
             const bool cursorForward =
                 aim && in.move.direction.x == 0.0f && in.move.direction.y > 0.0f;
-            if (deed == PlayerDeed::None && move.any() && !in.strafe && (!aim || cursorForward) &&
-                !in.attackPressed && !in.chargePressed && !in.turboAttackPressed &&
-                actor.save().autoAttack && animator != nullptr && animator->canAutoMelee()) {
-                deed = level.automaticMeleeDeed(i, attackFacing);
-            }
+            mayAutoMelee = deed == PlayerDeed::None && move.any() && !in.strafe &&
+                           (!aim || cursorForward) && !in.attackPressed && !in.chargePressed &&
+                           !in.turboAttackPressed && actor.save().autoAttack &&
+                           animator != nullptr && animator->canAutoMelee();
         }
         // It retches only on a step the buttons ask nothing of: PlayerMotion takes reaction
         // 100 only on fn_80088938's stand (0x800829A8), so whatever is pressed is heeded.
@@ -462,7 +463,6 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         const auto powerups = PowerupEffects::of(actor.save().progress().inventory);
         actor.setPaceBonus(powerups.paceAdd);
         // Each attack's action controls how far the body may move.
-        const bool automatic = deedHas(deed, deed_trait::kAutomatic);
         const f32 pace = actionPace(animator, deed, webbed);
         const bool charging =
             players[i].figure != nullptr && players[i].figure->animator().shoving();
@@ -610,6 +610,14 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         } else if (deed == PlayerDeed::DeathGrab) {
             deed = PlayerDeed::None;
         }
+        // Auto Attack's swing is forced once the step is taken, from where it ended and seeded
+        // by what it ran into (PlayerGetTarget, 0x80082B88; the forced swing,
+        // 0x80083040-0x800830D0), so the step itself went at the walk's pace and turn. A halo's
+        // hold on Death, or a gesture, comes first (pmotion.c 1621, 1722).
+        if (mayAutoMelee && deed == PlayerDeed::None) {
+            deed = level.automaticMeleeDeed(i, attackFacing);
+        }
+        const bool automatic = deedHas(deed, deed_trait::kAutomatic);
         // Stationary normal attacks face the assisted target. The stick, strafe,
         // charging and authored turbo movement retain control of their heading.
         if (!aim && !move.any() && !charging && player < inputs.size() && !inputs[player].strafe &&
