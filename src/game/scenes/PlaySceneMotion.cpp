@@ -91,11 +91,12 @@ public:
         return m_scene.m_attacks.meleeSense(m_scene.m_players[i].actor, held,
                                             m_scene.attackTargets(), facing);
     }
-    std::optional<Vec3> deathContact(usize i) const override {
-        return m_scene.m_attacks.deathContact(i, m_scene.m_players, m_scene.attackTargets());
+    std::optional<Vec3> deathContact(usize i, f32 startYaw) const override {
+        return m_scene.m_attacks.deathContact(i, startYaw, m_scene.m_players,
+                                              m_scene.attackTargets());
     }
-    std::optional<Vec3> grabDeath(usize i, s32 ticks, bool allowed) override {
-        return m_scene.m_attacks.grabDeath(i, ticks, allowed, m_scene.m_players,
+    std::optional<Vec3> grabDeath(usize i, s32 ticks, bool allowed, f32 startYaw) override {
+        return m_scene.m_attacks.grabDeath(i, ticks, allowed, startYaw, m_scene.m_players,
                                            m_scene.attackTargets());
     }
     bool chainsHeldMelee() const override {

@@ -298,11 +298,14 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         const bool entering =
             players[i].figure != nullptr && players[i].figure->animator().entering();
         // A halo wearer holding Death stands facing him, heeding no button (PlayerMotion,
-        // pmotion.c 1621).
+        // pmotion.c 1621). The hold is judged against the yaw the body has as its step begins,
+        // before the stick, a cursor or a knock turns it (melee_yaw, 0x800815F4, 0x80082C18).
+        // Standing still while held is the port's: the original's hold leaves the walk alone.
+        const f32 startYaw = actor.yaw();
         std::optional<Vec3> deathHeld;
         const bool mayGrabDeath = !held && !down && !reeling && !entering;
         if (mayGrabDeath) {
-            deathHeld = level.deathContact(i);
+            deathHeld = level.deathContact(i, startYaw);
         }
         const Restraint restraint = down ? Restraint{} : level.restraint(i);
         MoveInput move =
@@ -593,7 +596,7 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         // Catching a retreating Death creates contact during this step. Damage must
         // see the resolved bodies before Death moves again, not last frame's gap.
         // Recheck existing holds too: floor motion or a shove can separate them.
-        deathHeld = level.grabDeath(i, ticks, mayGrabDeath);
+        deathHeld = level.grabDeath(i, ticks, mayGrabDeath, startYaw);
         if (deathHeld) {
             deed = PlayerDeed::DeathGrab;
         } else if (deed == PlayerDeed::DeathGrab) {

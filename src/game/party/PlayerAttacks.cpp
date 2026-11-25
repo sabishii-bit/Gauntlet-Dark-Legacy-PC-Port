@@ -1110,7 +1110,7 @@ void PlayerAttacks::gatherLoops() const {
     }
 }
 
-std::optional<s32> PlayerAttacks::deathContactSlot(usize index,
+std::optional<s32> PlayerAttacks::deathContactSlot(usize index, f32 startYaw,
                                                    std::span<const PlayerRuntime> players,
                                                    const Targets& targets) const {
     if (!m_resources.has_value() || index >= players.size()) {
@@ -1122,67 +1122,46 @@ std::optional<s32> PlayerAttacks::deathContactSlot(usize index,
     if (runtime.life != PlayerLife::Standing || (worn.armor & DeathRules::kProtection) == 0) {
         return std::nullopt;
     }
-    const Vec3 facing = actor.facing();
-    const f32 facingLength = portable::hypot(facing.x, facing.z);
-    std::optional<MissileTarget> nearest;
-    f32 best = kGrabReach;
-    for (const MissileTarget& target : projectileTargets(targets)) {
-        const Vec3 toward = target.base - actor.position();
-        const f32 flat = portable::hypot(toward.x, toward.z);
-        if (flat < 1e-4f || facingLength < 1e-4f) {
-            continue;
-        }
-        const bool held =
-            runtime.deathHeld >= 0 &&
-            target.id == AttackTargetId::of(TargetFamily::Enemy, runtime.deathHeld).id();
-        // PlayerGetTarget retains an acquired enemy with a 3D dot of 0.5.
-        // closest_enemy instead narrows its acquisition cone toward maximum
-        // range and rejects enemies more than ten units above or below.
-        const f32 length = glm::length(toward);
-        const f32 distance = length - target.radius;
-        const f32 dot = (toward.x * facing.x + toward.z * facing.z) / facingLength;
-        const f32 threshold = held ? length * kHeldCone
-                                   : flat * (kGrabCone + distance * (1 - kGrabCone) / kGrabReach);
-        constexpr f32 kAcquisitionHeight = 10;
-        if ((!held && std::abs(toward.y) > kAcquisitionHeight) || dot < threshold) {
-            continue;
-        }
-        if (distance < best) {
-            best = distance;
-            nearest = target;
-        }
-    }
-    const Enemies& enemies = targets.opponents.enemies();
-    if (!nearest || AttackTargetId::fromId(nearest->id).family() != TargetFamily::Enemy) {
+    // PlayerGetTarget finds Death only as the contact PlayerCollideItems' step meets first, at
+    // the whole width and his radius (pmotion.c 3655): closest_enemy admits him only by a flag
+    // its caller never passes (enemy.c 947). The seed stays while the way to him from where
+    // the step ends lies within the 0.5 cone of the frame's heading (3682-3700). The halo then
+    // holds him while that way is within a quarter turn of the body's yaw as the step began,
+    // whatever the distance (pmotion.c 1621-1639; melee_yaw, 0x80082C18).
+    const f32 range =
+        targets.opponents.bosses().present() ? TargetAssist::kBossRange : TargetAssist::kRange;
+    const auto seed =
+        contactEnemy(actor, targets, runtime.meleeFacing.value_or(actor.facing()), range);
+    if (!seed || !seed->acquisition) {
         return std::nullopt;
     }
-    const s32 slot = AttackTargetId::fromId(nearest->id).index();
+    const s32 slot = AttackTargetId::fromId(seed->id).index();
+    const Enemies& enemies = targets.opponents.enemies();
     if (enemies.kindOf(slot) != kDeathKind || !enemies.alive(slot) || enemies.dying(slot)) {
         return std::nullopt;
     }
-    const Vec3 separation = nearest->base - actor.position();
-    constexpr f32 kContactTolerance = 0.001f;
-    if (portable::hypot(separation.x, separation.z) >
-            actor.radius() + nearest->radius + kContactTolerance ||
-        nearest->base.y > actor.position().y + actor.height() ||
-        nearest->base.y + nearest->height < actor.position().y) {
+    const Vec3 toward = seed->acquisition->point - actor.followPoint();
+    const f32 turn = std::remainder(portable::atan2(toward.x, toward.z) - startYaw,
+                                    2.0f * std::numbers::pi_v<f32>);
+    if (std::abs(turn) >= kHaloTurn) {
         return std::nullopt;
     }
     return slot;
 }
 
-std::optional<Vec3> PlayerAttacks::deathContact(usize index, std::span<const PlayerRuntime> players,
+std::optional<Vec3> PlayerAttacks::deathContact(usize index, f32 startYaw,
+                                                std::span<const PlayerRuntime> players,
                                                 const Targets& targets) const {
-    if (const auto slot = deathContactSlot(index, players, targets)) {
+    if (const auto slot = deathContactSlot(index, startYaw, players, targets)) {
         return targets.opponents.enemies().positionOf(*slot);
     }
     return std::nullopt;
 }
 
-/** The halo holds Death only while the bodies touch and he remains the target ahead.
- * Each 30 Hz frame draws one point: health back, or experience from his black form.
+/** The halo holds Death only while the step's contact meets him and he remains the target
+ * ahead. Each 30 Hz frame draws one point: health back, or experience from his black form.
  * Ranged target acquisition alone never grants a remote drain. */
-std::optional<Vec3> PlayerAttacks::grabDeath(usize index, s32 ticks, bool allowed,
+std::optional<Vec3> PlayerAttacks::grabDeath(usize index, s32 ticks, bool allowed, f32 startYaw,
                                              std::span<PlayerRuntime> players,
                                              const Targets& targets) {
     if (!m_resources.has_value() || index >= players.size()) {
@@ -1214,7 +1193,8 @@ std::optional<Vec3> PlayerAttacks::grabDeath(usize index, s32 ticks, bool allowe
         0) {
         runtime.deathHaloHeard = false;
     }
-    const auto contact = allowed ? deathContactSlot(index, players, targets) : std::nullopt;
+    const auto contact =
+        allowed ? deathContactSlot(index, startYaw, players, targets) : std::nullopt;
     if (!contact) {
         // Never bank damage while apart. Keep a pending cooldown, though, so
         // briefly losing contact cannot restart the 30 Hz damage cadence.

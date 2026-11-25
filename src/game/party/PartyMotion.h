@@ -73,12 +73,14 @@ public:
          * the figure's sense as it was. */
         virtual std::optional<MeleeSense> meleeSense(usize index, bool held,
                                                      const Vec3& facing) const = 0;
-        /** Pure contact query before movement; a current hold suppresses attack input. */
-        virtual std::optional<Vec3> deathContact(usize index) const = 0;
-        /** Where the Death a halo wearer holds stands, when one is held this step (ticks, and
-         * whether a hold may be made at all): holds, drains or lets go of him. Asked once,
-         * after resolved movement. */
-        virtual std::optional<Vec3> grabDeath(usize index, s32 ticks, bool allowed) = 0;
+        /** Pure contact query before movement; a current hold suppresses attack input.
+         * `startYaw` is the body's yaw as its step began, which the hold is judged against. */
+        virtual std::optional<Vec3> deathContact(usize index, f32 startYaw) const = 0;
+        /** Where the Death a halo wearer holds stands, when one is held this step (ticks,
+         * whether a hold may be made at all, and the body's yaw as the step began): holds,
+         * drains or lets go of him. Asked once, after resolved movement. */
+        virtual std::optional<Vec3> grabDeath(usize index, s32 ticks, bool allowed,
+                                              f32 startYaw) = 0;
         /** Whether automatic melee counts held close swings toward heavy finishers. */
         virtual bool chainsHeldMelee() const = 0;
         /** Where member `index`'s step from `from` to `to`, as the stick and the knock meant it,

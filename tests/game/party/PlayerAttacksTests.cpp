@@ -3925,15 +3925,15 @@ TEST_CASE("a halo wearer drains Death only while touching the nearest target ahe
     PlayerActor& actor = f.players[0].actor;
     actor.turnTo(0.0f); // facing him
     // Without a halo there is no hold.
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets).has_value());
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets).has_value());
     actor.save().progress().inventory.addPowerup(powerup::kArmor, DeathRules::kProtection, 0, 60);
     const f32 full = enemies.healthOf(*death);
-    REQUIRE(f.attacks.deathContact(0, f.players, f.targets));
+    REQUIRE(f.attacks.deathContact(0, actor.yaw(), f.players, f.targets));
     CHECK(enemies.healthOf(*death) == full);
     CHECK(f.players[0].deathHeld == -1);
     CHECK_FALSE(f.players[0].deathHaloHeard);
     CHECK(sounds.voiceCount() == 0);
-    const auto held = f.attacks.grabDeath(0, 2, true, f.players, f.targets);
+    const auto held = f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets);
     REQUIRE(held.has_value());
     CHECK(*held == enemies.positionOf(*death));
     CHECK(f.players[0].deathHeld == *death);
@@ -3941,7 +3941,7 @@ TEST_CASE("a halo wearer drains Death only while touching the nearest target ahe
     CHECK(sounds.voiceCount() == 1);
     CHECK(f.effects.count() == 1); // his drain, about the one holding him
     for (s32 frame = 0; frame < 9; ++frame) {
-        REQUIRE(f.attacks.grabDeath(0, 2, true, f.players, f.targets).has_value());
+        REQUIRE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets).has_value());
     }
     CHECK(enemies.healthOf(*death) == full - 10); // a point a 30 Hz frame
     const auto cues = enemies.takeDeathEvents();
@@ -3950,28 +3950,28 @@ TEST_CASE("a halo wearer drains Death only while touching the nearest target ahe
           }) == 10);
     // Turned away, or not allowed, the hold is let go.
     actor.turnTo(std::numbers::pi_v<f32>);
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets).has_value());
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets).has_value());
     CHECK(f.players[0].deathHeld == -1);
     actor.turnTo(0.0f);
-    REQUIRE(f.attacks.grabDeath(0, 2, true, f.players, f.targets).has_value());
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, false, f.players, f.targets).has_value());
+    REQUIRE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets).has_value());
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, false, actor.yaw(), f.players, f.targets).has_value());
     const f32 beforeEscape = enemies.healthOf(*death);
     actor.place({12, 0, -10});
-    // At this range closest_enemy's cone is narrower than the near 0.707 cone.
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    // Far off, he is no contact for the step to hold.
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     CHECK(enemies.healthOf(*death) == beforeEscape);
     actor.place({0, -11, 0});
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     actor.place({0, 0, 0});
-    REQUIRE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    REQUIRE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     const f32 beforeVerticalEscape = enemies.healthOf(*death);
     actor.place({0, -40, 0});
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     CHECK(enemies.healthOf(*death) == beforeVerticalEscape);
     CHECK(f.players[0].deathHeld == -1);
     CHECK(f.players[0].deathHeldEffect == 0);
     actor.place({0, 0, -40});
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     actor.place({0, 0, 0});
     const std::array views{EnemyView{.player = 0, .position = actor.position(), .antiDeath = true}};
     const Vec3 beforeRetreat = enemies.positionOf(*death);
@@ -3982,13 +3982,13 @@ TEST_CASE("a halo wearer drains Death only while touching the nearest target ahe
     // A valid ranged target is not a valid drain contact, including after retreat.
     actor.place(enemies.positionOf(*death) - Vec3{0, 0, 10});
     const f32 beforeRetreatDrain = enemies.healthOf(*death);
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     CHECK(enemies.healthOf(*death) == beforeRetreatDrain);
     actor.place(enemies.positionOf(*death) - Vec3{0, 0, 2});
-    REQUIRE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    REQUIRE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     CHECK(enemies.healthOf(*death) == beforeRetreatDrain - 1);
     actor.place({0, 0, -100});
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     CHECK(enemies.healthOf(*death) == beforeRetreatDrain - 1);
     CHECK(f.players[0].deathHeld == -1);
     CHECK(sounds.voiceCount() == 1); // reacquiring and escaping do not replay activation
@@ -4002,18 +4002,18 @@ TEST_CASE("a halo wearer drains Death only while touching the nearest target ahe
     REQUIRE(haloIndex < inventory.powerups.size());
     auto& halo = inventory.powerups[haloIndex];
     halo.on = false;
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     CHECK_FALSE(f.players[0].deathHaloHeard);
     halo.on = true;
     actor.place(enemies.positionOf(*death) - Vec3{0, 0, 2});
-    REQUIRE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    REQUIRE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     CHECK(sounds.voiceCount() == 2); // a new use of the item can announce again
     EnemyHit drained;
     drained.antiDeath = true;
     while (enemies.healthOf(*death) > 1) {
         enemies.hurt(*death, drained);
     }
-    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, f.players, f.targets));
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets));
     CHECK(enemies.dying(*death));
     CHECK(f.players[0].deathHeld == -1);
     CHECK(f.players[0].deathHeldEffect == 0);
@@ -4021,6 +4021,88 @@ TEST_CASE("a halo wearer drains Death only while touching the nearest target ahe
     CHECK(f.players[0].deathHeldCry == kNoSound);
     f.opponents.close();
     f.audio.close();
+}
+
+TEST_CASE("a halo wearer holds Death from its whole width, as the step's contact finds him",
+          "[game][player-attacks][death]") {
+    // PlayerGetTarget finds Death only as PlayerCollideItems' contact, met at the character's
+    // whole width and his radius, and he stands still while a hold met there lasts.
+    const auto root = test::deathArchive();
+    Fixture f;
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 2, {.health = 20}, 1);
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const auto death =
+        enemies.spawn({.kind = kDeathKind, .tier = 1, .position = {0, 0, 3}, .placed = true}, {});
+    REQUIRE(death);
+    auto& player = f.players[0];
+    PlayerActor& actor = player.actor;
+    actor.save().progress().inventory.addPowerup(powerup::kArmor, DeathRules::kProtection, 0, 60);
+    f.targets.players = f.players;
+    // A placed Death stands stunned at first; let him come to and go his way.
+    for (s32 frame = 0; frame < 30; ++frame) {
+        enemies.update(2, 1.0f / 30, LevelOpponents::enemyViews(f.players));
+    }
+    const Vec3 at = enemies.positionOf(*death);
+    constexpr f32 kGap = 2.9f;
+    actor.place(at - Vec3{0, 0, kGap});
+    actor.turnTo(0.0f);
+    // Past the footprint's touch, inside the whole width's.
+    REQUIRE(kGap > actor.radius() + enemies.radiusOf(*death) + 0.001f);
+    REQUIRE(kGap < actor.reach() + enemies.radiusOf(*death));
+    player.attackStep = PlayerRuntime::AttackStep{actor.followPoint(), actor.followPoint()};
+    CHECK(f.attacks.deathContact(0, actor.yaw(), f.players, f.targets) == at);
+    const f32 full = enemies.healthOf(*death);
+    const auto held = f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets);
+    REQUIRE(held);
+    CHECK(*held == at);
+    CHECK(player.deathHeld == *death);
+    CHECK(enemies.healthOf(*death) == full - 1); // the first point at once
+    for (s32 frame = 0; frame < 10; ++frame) {
+        enemies.update(2, 1.0f / 30, LevelOpponents::enemyViews(f.players));
+        CHECK(enemies.positionOf(*death) == at);
+    }
+    f.opponents.close();
+}
+
+TEST_CASE("a halo wearer holds Death only along the step's heading and within a quarter turn of "
+          "its start",
+          "[game][player-attacks][death]") {
+    // The seed's cone is taken about the frame's heading (pmotion.c 1564-1566, 3682-3700), the
+    // quarter turn from the body's yaw as the step began (melee_yaw, pmotion.c 1621).
+    const auto root = test::deathArchive();
+    Fixture f;
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 2, {.health = 20}, 1);
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const auto death =
+        enemies.spawn({.kind = kDeathKind, .tier = 1, .position = {0, 0, 2}, .placed = true}, {});
+    REQUIRE(death);
+    auto& player = f.players[0];
+    PlayerActor& actor = player.actor;
+    actor.save().progress().inventory.addPowerup(powerup::kArmor, DeathRules::kProtection, 0, 60);
+    actor.turnTo(0.0f); // facing him
+    f.targets.players = f.players;
+    // The stick heading away from him lets him go, though the body still faces him.
+    player.meleeFacing = Vec3{1, 0, 0};
+    CHECK_FALSE(f.attacks.deathContact(0, 0.0f, f.players, f.targets));
+    CHECK_FALSE(f.attacks.grabDeath(0, 2, true, 0.0f, f.players, f.targets));
+    player.meleeFacing = Vec3{0, 0, 1};
+    for (const f32 startYaw : {0.0f, 0.45f * kPi, -0.45f * kPi}) {
+        CAPTURE(startYaw);
+        CHECK(f.attacks.deathContact(0, startYaw, f.players, f.targets));
+        CHECK(f.attacks.grabDeath(0, 2, true, startYaw, f.players, f.targets));
+    }
+    // Turned more than a quarter from him as the step began, it holds him not.
+    for (const f32 startYaw : {0.55f * kPi, -0.55f * kPi, kPi}) {
+        CAPTURE(startYaw);
+        CHECK_FALSE(f.attacks.deathContact(0, startYaw, f.players, f.targets));
+        CHECK_FALSE(f.attacks.grabDeath(0, 2, true, startYaw, f.players, f.targets));
+        CHECK(player.deathHeld == -1);
+    }
+    f.opponents.close();
 }
 
 TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved movement",
@@ -4060,7 +4142,9 @@ TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved 
         enemies.update(2, 1.0f / 30, LevelOpponents::enemyViews(f.players));
     }
     const Vec3 start = enemies.positionOf(*death);
-    actor.place(start - Vec3{0, 0, 3});
+    // The step meets him at the wearer's whole width and his radius; begin three quarters out.
+    const f32 hold = actor.reach() + enemies.radiusOf(*death);
+    actor.place(start - Vec3{0, 0, hold + 0.75f});
     SECTION("movement without an animation model") {}
     SECTION("native player grab and release animations") {
         f.players[0].figure = PlayerFigure::load(f.device, root, actor.save(), Entrance::Skip);
@@ -4073,11 +4157,11 @@ TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved 
     events.perform = [](usize, PartyMotion::Action) {};
     events.select = [](usize, const SelectorInput&, s32) {};
     events.advanceTurbo = [](usize, s32, f32) {};
-    events.deathContact = [&](usize index) {
-        return f.attacks.deathContact(index, f.players, f.targets);
+    events.deathContact = [&](usize index, f32 startYaw) {
+        return f.attacks.deathContact(index, startYaw, f.players, f.targets);
     };
-    events.grabDeath = [&](usize index, s32 elapsed, bool allowed) {
-        return f.attacks.grabDeath(index, elapsed, allowed, f.players, f.targets);
+    events.grabDeath = [&](usize index, s32 elapsed, bool allowed, f32 startYaw) {
+        return f.attacks.grabDeath(index, elapsed, allowed, startYaw, f.players, f.targets);
     };
     events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to) {
         return BodyCollision::resolve(from, to, actor.radius(), actor.height(), enemies.targets());
@@ -4100,9 +4184,12 @@ TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved 
         }
     }
     REQUIRE(caughtAt);
-    CAPTURE(tier, ticks, nearestContact, actor.position().y, actor.radius(),
-            enemies.targets()[0].radius, f.players[0].deathHeld, f.players[0].deathDrainTicks);
-    CHECK(nearestContact == Approx(actor.radius() + enemies.targets()[0].radius));
+    CAPTURE(tier, ticks, nearestContact, actor.position().y, hold, f.players[0].deathHeld,
+            f.players[0].deathDrainTicks);
+    // The step that first comes within that width catches him, and the hold stands the wearer
+    // where it ended.
+    CHECK(nearestContact < hold);
+    CHECK(nearestContact >= hold - actor.speed() * seconds - 1e-4f);
     CHECK(enemies.healthOf(*death) < full);
     CHECK(full - enemies.healthOf(*death) <= 60); // at most thirty points per second
     const auto returns = enemies.takeDeathEvents();
@@ -4192,7 +4279,9 @@ TEST_CASE("recorded anti-Death audio follows corrected native holds without mixe
     const SoundPlayer::Capture capture(&sounds, [&](const auto&) { ++commands; });
     const auto step = [&](u64 tick, bool held) {
         audio.beginTick(tick);
-        CHECK(f.attacks.grabDeath(0, 1, held, f.players, f.targets).has_value() == held);
+        CHECK(
+            f.attacks.grabDeath(0, 1, held, player.actor.yaw(), f.players, f.targets).has_value() ==
+            held);
         f.attacks.gatherLoops();
         return audio.endFrame();
     };

@@ -476,12 +476,13 @@ TEST_CASE("native player attack digest bytes stay pinned holding every value and
     REQUIRE_FALSE(player.figure->animator().turboing());
     step(PlayerDeed::Breathe);
     REQUIRE(fixture.attacks.itemAreas().size() == 1);
-    REQUIRE(fixture.attacks.deathContact(0, fixture.players, fixture.targets));
+    const f32 startYaw = player.actor.yaw();
+    REQUIRE(fixture.attacks.deathContact(0, startYaw, fixture.players, fixture.targets));
     SceneSoundEvents sounds;
     sounds.open(71, nullptr);
     fixture.audio.recordTo(&sounds);
     sounds.beginTick(1);
-    REQUIRE(fixture.attacks.grabDeath(0, 2, true, fixture.players, fixture.targets));
+    REQUIRE(fixture.attacks.grabDeath(0, 2, true, startYaw, fixture.players, fixture.targets));
     (void)sounds.endFrame();
     fixture.audio.recordTo(nullptr);
     fixture.attacks.shieldPotion(0, fixture.players);

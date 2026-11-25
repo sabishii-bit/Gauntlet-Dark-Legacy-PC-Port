@@ -1251,13 +1251,14 @@ void Enemies::step(f32 seconds, std::span<const EnemyView> players,
         // The tick's default action (do_enemies' daction): the stance, or for the scorpion
         // the walk, which then also refuses the stance and, as loud, a run.
         enemy.animator.request(enemyKind(enemy.kind).idle);
+        // A halo's hold, met at the holder's whole width, keeps him where he stands.
         const bool held =
             enemy.kind == kDeathKind && std::ranges::any_of(players, [&](const EnemyView& player) {
                 constexpr f32 kContactTolerance = 0.001f;
                 return player.heldDeath == i && !player.hidden && !player.captured &&
                        player.antiDeath &&
                        flatDistance(player.position, enemy.position) <=
-                           player.radius + enemy.radius + kContactTolerance &&
+                           player.width() + enemy.radius + kContactTolerance &&
                        enemy.position.y <= player.position.y + player.height &&
                        enemy.position.y + enemyKind(enemy.kind).height >= player.position.y;
             });

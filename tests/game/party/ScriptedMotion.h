@@ -70,11 +70,13 @@ struct MotionScript {
     std::function<game::PlayerDeed(usize, const Vec3&)> automaticMeleeDeed;
     /** Where the nearest thing to strike lies, an attack button held or not. */
     std::function<game::MeleeSense(usize, bool, const Vec3&)> meleeSense;
-    /** Pure contact query before movement; a current hold suppresses attack input. */
-    std::function<std::optional<Vec3>(usize)> deathContact;
-    /** Where the Death a halo wearer holds stands, when one is held this step (ticks, and
-     * whether a hold may be made at all). Applied once, after resolved movement. */
-    std::function<std::optional<Vec3>(usize, s32, bool)> grabDeath;
+    /** Pure contact query before movement, given the body's yaw as its step began; a current
+     * hold suppresses attack input. */
+    std::function<std::optional<Vec3>(usize, f32)> deathContact;
+    /** Where the Death a halo wearer holds stands, when one is held this step (ticks, whether
+     * a hold may be made at all, and the body's yaw as the step began). Applied once, after
+     * resolved movement. */
+    std::function<std::optional<Vec3>(usize, s32, bool, f32)> grabDeath;
     /** Where a step ends once the level's items hold it off, before walls or creatures: the
      * step a member it runs into is shoved by. */
     std::function<Vec3(usize, const Vec3&, const Vec3&)> itemStep;
@@ -146,15 +148,16 @@ public:
     }
     /** A hold the contact answers is kept after movement only by grabDeath's answer, so a
      * script that answers the one must answer the other. */
-    std::optional<Vec3> deathContact(usize index) const override {
+    std::optional<Vec3> deathContact(usize index, f32 startYaw) const override {
         if (!m_script.deathContact) {
             return std::nullopt;
         }
         CHECK(static_cast<bool>(m_script.grabDeath));
-        return m_script.deathContact(index);
+        return m_script.deathContact(index, startYaw);
     }
-    std::optional<Vec3> grabDeath(usize index, s32 ticks, bool allowed) override {
-        return m_script.grabDeath ? m_script.grabDeath(index, ticks, allowed) : std::nullopt;
+    std::optional<Vec3> grabDeath(usize index, s32 ticks, bool allowed, f32 startYaw) override {
+        return m_script.grabDeath ? m_script.grabDeath(index, ticks, allowed, startYaw)
+                                  : std::nullopt;
     }
     bool chainsHeldMelee() const override { return m_script.chainHeldMelee; }
     Vec3 itemStep(usize index, const Vec3& from, const Vec3& to) const override {

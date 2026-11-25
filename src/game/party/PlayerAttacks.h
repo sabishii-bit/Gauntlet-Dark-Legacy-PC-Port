@@ -2,6 +2,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <numbers>
 #include <optional>
 #include <span>
 
@@ -98,20 +99,24 @@ public:
     void updateStrikes(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);
     void updateShields(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);
     /** Queries touching Death without advancing damage, sounds or the held state. */
-    std::optional<Vec3> deathContact(usize index, std::span<const PlayerRuntime> players,
+    std::optional<Vec3> deathContact(usize index, f32 startYaw,
+                                     std::span<const PlayerRuntime> players,
                                      const Targets& targets) const;
-    /** A halo wearer whose nearest thing ahead is Death holds him, drawing a point off him a
-     * frame; where he is while held, else nothing (and the hold let go). `allowed` false
-     * lets any hold go. */
-    std::optional<Vec3> grabDeath(usize index, s32 ticks, bool allowed,
+    /** A halo wearer whose step meets Death first holds him, drawing a point off him a frame,
+     * while the way to him from where the step ends lies within the seed cone of the frame's
+     * heading and within a quarter turn of `startYaw`, the body's yaw as the step began; where
+     * he is while held, else nothing (and the hold let go). `allowed` false lets any hold
+     * go. */
+    std::optional<Vec3> grabDeath(usize index, s32 ticks, bool allowed, f32 startYaw,
                                   std::span<PlayerRuntime> players, const Targets& targets);
     /** Stops held-drain loops when simulation pauses; a live hold restarts them on resume. */
     void stopDeathSounds(std::span<PlayerRuntime> players);
     /** Complete held-drain desires, once after the entire native tick. */
     void gatherLoops() const;
-    static constexpr f32 kGrabReach = 30.0f; ///< PlayerGetTarget's reach
     static constexpr f32 kGrabCone = 0.707f; ///< how far ahead a new target must lie
-    static constexpr f32 kHeldCone = 0.5f;   ///< and one already held
+    /** How far the way to Death may turn from the body's yaw as its step began for the halo
+     * to hold him (PlayerMotion's melee_yaw test, lbl_80347C38). */
+    static constexpr f32 kHaloTurn = std::numbers::pi_v<f32> / 2;
     /** The fire and lightning shields harm the creature their bearer stands against. */
     void updateArmour(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);
     static constexpr f32 kArmourReach = 1.0f; ///< past the character's whole width (col_radius)
@@ -187,7 +192,8 @@ private:
     friend struct PlayerAttacksTestPeer;
     std::shared_ptr<const u8> m_restoreOwner = std::make_shared<const u8>(0);
     u64 m_localEpoch = 0;
-    std::optional<s32> deathContactSlot(usize index, std::span<const PlayerRuntime> players,
+    std::optional<s32> deathContactSlot(usize index, f32 startYaw,
+                                        std::span<const PlayerRuntime> players,
                                         const Targets& targets) const;
     void beginPotion(const MissileImpact& impact);
     void updatePotions(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);
