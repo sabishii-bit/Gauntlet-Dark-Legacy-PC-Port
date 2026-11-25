@@ -77,6 +77,15 @@ f32 playingIndex(const PlayerAnimator& animator) {
     return animator.pose().matrices()[0][3].x;
 }
 
+/** The share of its pace the action `animator` now plays leaves the body. A new action paces
+ * the step after the next update, so a copy updated once more under `motion` and `deed` tells. */
+f32 paceOfCurrent(const PlayerAnimator& animator, PlayerMotion motion = PlayerMotion::Stand,
+                  PlayerDeed deed = PlayerDeed::None) {
+    PlayerAnimator next = animator;
+    next.update(motion, kTicks, kStep, deed);
+    return next.moveScale();
+}
+
 TEST_CASE("player rollback reproduces ranged releases and guard boundaries from every tick",
           "[player-animation][rollback]") {
     auto tree = classTree();
@@ -202,6 +211,9 @@ TEST_CASE("player checkpoint validation is atomic and requires a trusted bound s
     CHECK_FALSE(original.restore(bad));
     bad = saved;
     bad.melee.range = static_cast<MeleeRange>(255);
+    CHECK_FALSE(original.restore(bad));
+    bad = saved;
+    bad.paceAction = static_cast<Action>(255);
     CHECK_FALSE(original.restore(bad));
     CHECK(original.checkpoint() == saved);
 }
@@ -439,7 +451,7 @@ TEST_CASE("spike hits interrupt an attack with their own animation then release 
     REQUIRE(animator.action() == Action::SpikeHit);
     REQUIRE(playingIndex(animator) == 20); // native names[129] is HITREACT, not SPIKEHIT
     REQUIRE(animator.reacting());
-    REQUIRE(animator.moveScale() == 0);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::Spike) == 0);
     REQUIRE_FALSE(animator.released());
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Attack);
     REQUIRE(animator.action() == Action::SpikeHit);
@@ -456,7 +468,7 @@ TEST_CASE("sticky contacts use WEBREACT without restarting the reaction every fr
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Webbed);
     REQUIRE(animator.action() == Action::WebReact);
     REQUIRE(animator.reacting());
-    REQUIRE(animator.moveScale() == Approx(0.4f));
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::Webbed) == Approx(0.4f));
     REQUIRE_FALSE(animator.released());
     for (s32 i = 0; i < 120; ++i) {
         animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Webbed);
@@ -478,7 +490,7 @@ TEST_CASE("a held attack winds up, lets go and recovers, over and over",
     animator.update(PlayerMotion::Stand, kTicks, kStep, true);
     REQUIRE(animator.action() == Action::Throw);
     REQUIRE(animator.throwing());
-    REQUIRE(animator.moveScale() == 0.0f);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Stand, PlayerDeed::Attack) == 0.0f);
     REQUIRE_FALSE(animator.released());
     // From its second frame (at twenty-four a second) the wind-up gives way to the release.
     s32 steps = 0;
@@ -515,7 +527,7 @@ TEST_CASE("a held attack winds up, lets go and recovers, over and over",
         ++steps;
     }
     REQUIRE_FALSE(animator.throwing());
-    REQUIRE(animator.moveScale() == 1.0f);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run) == 1.0f);
 }
 
 TEST_CASE("native class trees retain quick throw cadence independently of update rate",
@@ -591,7 +603,7 @@ TEST_CASE("a potion is raised, then released once, however long its button is he
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::UsePotion);
     REQUIRE(animator.action() == Action::UsePotion);
     REQUIRE(animator.conjuring());
-    REQUIRE(animator.moveScale() == 0.0f);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::UsePotion) == 0.0f);
     s32 used = 0;
     s32 steps = 0;
     while (animator.conjuring() && steps < 120) {
@@ -706,7 +718,8 @@ TEST_CASE("a character plays its entrance, settles into its stance and walks in 
     const s32 untilWalk = stepsUntil(animator, PlayerMotion::Walk, Action::Walk1, 200);
     REQUIRE(untilWalk == 60);
     REQUIRE_FALSE(animator.entering());
-    REQUIRE(animator.moveScale() == 1);
+    REQUIRE(animator.moveScale() == 0); // the entrance's, current as this update began
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Walk) == 1);
     REQUIRE(playingIndex(animator) == 5.0f);
 
     // The walk's halves take turns as each cycle ends, each end a foot coming down.
@@ -823,7 +836,7 @@ TEST_CASE("struck, a character flinches or reels where it stands and then carrie
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Flinch);
     REQUIRE(animator.action() == Action::HitReact);
     REQUIRE(animator.reacting());
-    REQUIRE(animator.moveScale() == 0.0f);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run) == 0.0f);
     // Struck again meanwhile it is not set reeling anew, and nothing else is heeded.
     const f32 frame = animator.player().frame();
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Reel);
@@ -834,7 +847,7 @@ TEST_CASE("struck, a character flinches or reels where it stands and then carrie
     REQUIRE(stepsUntil(animator, PlayerMotion::Run, Action::Run1, 60) < 60);
     REQUIRE_FALSE(animator.reacting());
     // A run covers 1.3 of the character's pace (AnimAction's per-action move scale).
-    REQUIRE(animator.moveScale() == PlayerAnimator::kRunPace);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run) == PlayerAnimator::kRunPace);
     REQUIRE(PlayerAnimator::kRunPace == Approx(1.3f));
     animator.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::Reel);
     REQUIRE(animator.action() == Action::Stun);
@@ -867,7 +880,7 @@ TEST_CASE("a turbo move cuts in, plays through unheeding, and is known as it beg
     REQUIRE(animator.action() == Action::TurboStrong);
     REQUIRE(animator.turboBegan());
     REQUIRE(animator.turboing());
-    REQUIRE(animator.moveScale() == 0.0f);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run) == 0.0f);
     REQUIRE_FALSE(animator.canBegin(PlayerDeed::Shove)); // one at a time
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::TurboFull);
     REQUIRE(animator.action() == Action::TurboStrong);
@@ -920,7 +933,7 @@ TEST_CASE("full turbos turn a quarter while Spell Storm locks its facing after f
                     expected = 0;
                 }
                 CHECK(animator.turnScale() == expected);
-                CHECK(animator.moveScale() == 0);
+                CHECK(paceOfCurrent(animator) == 0);
                 animator.update(PlayerMotion::Stand, kTicks, kStep);
             }
             CHECK(atEleven);
@@ -979,7 +992,7 @@ TEST_CASE("a guard completes once and remains interruptible by a turbo or charge
     REQUIRE(animator.action() == Action::DefendRaise);
     REQUIRE(animator.guarding());
     REQUIRE_FALSE(animator.defending()); // not yet
-    REQUIRE(animator.moveScale() == 0.0f);
+    REQUIRE(paceOfCurrent(animator) == 0.0f);
     s32 steps = 0;
     while (animator.action() != Action::Defend && steps < 60) {
         animator.update(PlayerMotion::Stand, kTicks, kStep);
@@ -1004,7 +1017,8 @@ TEST_CASE("a guard completes once and remains interruptible by a turbo or charge
     REQUIRE(animator.guarding());
     animator.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::Shove);
     REQUIRE(animator.shoving());
-    REQUIRE(animator.moveScale() == PlayerAnimator::kChargePace);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Stand, PlayerDeed::Shove) ==
+            PlayerAnimator::kChargePace);
     // A class without the sequences does not guard.
     const TreeInfo plain = classTree();
     PlayerAnimator other;
@@ -1086,7 +1100,7 @@ TEST_CASE("strong ranged attacks remain stationary through release and recovery"
     // Unlike retail's quarter pace, the stationary heavy-throw policy also
     // holds through release and recovery, not only its initial windup.
     for (s32 frame = 0; frame < 60 && animator.strongThrowing(); ++frame) {
-        CHECK(animator.moveScale() == 0.0f);
+        CHECK(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::StrongAttack) == 0.0f);
         animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::StrongAttack);
     }
     CHECK_FALSE(animator.strongThrowing());
@@ -1203,11 +1217,12 @@ TEST_CASE("the strong throw lets the weapon go as its wind-up ends, then recover
     REQUIRE(animator.action() == Action::StrongThrow);
     REQUIRE(animator.turboBegan());
     REQUIRE(animator.strongThrowing());
-    REQUIRE(animator.moveScale() == Approx(0.0f));
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::StrongAttack) == Approx(0.0f));
     s32 releases = 0;
     s32 steps = 0;
     while (animator.strongThrowing() && steps < 200) {
-        CHECK(animator.moveScale() == Approx(0.0f)); // wind-up and recovery, including held input
+        // Wind-up and recovery, including held input.
+        CHECK(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::StrongAttack) == Approx(0.0f));
         animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::StrongAttack);
         if (animator.strongReleased()) {
             REQUIRE(animator.action() == Action::StrongThrowRecover);
@@ -1251,7 +1266,7 @@ TEST_CASE("strafing steps in two halves the way it goes, shoots as it goes, and 
     REQUIRE(animator.action() == Action::StrafeLeft1);
     REQUIRE(animator.strafing());
     // Strafing steps cover two thirds of the pace (AnimAction's per-action move scale).
-    REQUIRE(animator.moveScale() == PlayerAnimator::kStrafePace);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Walk) == PlayerAnimator::kStrafePace);
     REQUIRE(PlayerAnimator::kStrafePace == Approx(0.667f));
     REQUIRE(stepsUntil(animator, PlayerMotion::Walk, Action::StrafeLeft2, 60) < 60);
     REQUIRE(stepsUntil(animator, PlayerMotion::Walk, Action::StrafeLeft1, 60) < 60);
@@ -1277,7 +1292,7 @@ TEST_CASE("strafing steps in two halves the way it goes, shoots as it goes, and 
     REQUIRE(animator.action() == Action::FallForward);
     REQUIRE(animator.floored());
     REQUIRE(animator.reacting());
-    REQUIRE(animator.moveScale() == 0.0f);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run) == 0.0f);
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::FallBack); // not felled again
     REQUIRE(animator.action() == Action::FallForward);
     REQUIRE(stepsUntilAttack(animator, Action::GetUpForward, 120) < 120);
@@ -1364,7 +1379,7 @@ TEST_CASE("a whirlwind flings the body up once and it gets up after (action.c 12
     REQUIRE(animator.action() == Action::Whirled);
     REQUIRE(animator.floored());
     REQUIRE(animator.reacting());
-    REQUIRE(animator.moveScale() == 0.0f);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::Whirled) == 0.0f);
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Whirled); // not restarted
     REQUIRE(animator.action() == Action::Whirled);
     REQUIRE(stepsUntilAttack(animator, Action::GetUpBack, 120) < 120);
@@ -1710,7 +1725,7 @@ TEST_CASE("captured players loop GRABBED and hold their fall until released by p
     animator.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::Grabbed);
     REQUIRE(animator.action() == Action::Grabbed);
     REQUIRE(animator.reacting());
-    REQUIRE(animator.moveScale() == 0);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Stand, PlayerDeed::Grabbed) == 0);
     for (s32 frame = 0; frame < 20; ++frame) {
         animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Grabbed);
         REQUIRE(animator.action() == Action::Grabbed);
@@ -1838,7 +1853,7 @@ TEST_CASE("item animation events separate breath entry from hammer and gauntlet 
         animator.update(PlayerMotion::Stand, kTicks, kStep, deed);
         REQUIRE(animator.itemAttacking());
         CHECK_FALSE(animator.turboBegan());
-        CHECK(animator.moveScale() == 0);
+        CHECK(paceOfCurrent(animator) == 0);
         s32 emitted = animator.itemReleased() == deed ? 1 : 0;
         CHECK(emitted == (deed == PlayerDeed::Breathe ? 1 : 0));
         for (s32 frame = 0; frame < 30; ++frame) {
@@ -1863,7 +1878,8 @@ TEST_CASE("held close attacks chain quick swings without ever throwing a weapon"
     REQUIRE(animator.bind(tree, Entrance::Skip));
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Melee);
     REQUIRE(animator.action() == Action::Quick1);
-    REQUIRE(animator.moveScale() == PlayerAnimator::kQuickMeleePace);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::Melee) ==
+            PlayerAnimator::kQuickMeleePace);
     s32 hits = 0;
     for (s32 frame = 0; frame < 30; ++frame) {
         animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Melee);
@@ -1979,7 +1995,7 @@ TEST_CASE("a strong press within a chain of swings makes the chain's power swing
     REQUIRE(playOut(animator, Action::Quick1, PlayerDeed::None) == Action::PowerClose);
     CHECK(animator.turboBegan());
     CHECK(animator.meleeBlow() == MeleeBlow::Plain); // the swing that gave way to it
-    CHECK(animator.moveScale() == Approx(0.5f));
+    CHECK(paceOfCurrent(animator) == Approx(0.5f));
     s32 power = 0;
     for (s32 frame = 0; frame < 30; ++frame) {
         animator.update(PlayerMotion::Stand, kTicks, kStep);
@@ -2141,6 +2157,48 @@ TEST_CASE("swings turn to where their target lies", "[game][players][animation][
     }
 }
 
+TEST_CASE("moveScale answers for the action current when the last update began",
+          "[game][players][animation][melee]") {
+    // DoPlayerAction keys the pace on the action it is entered with (r30, 0x800AC0A0) and
+    // PlayerMotion reads it before the next DoPlayerAction (0x80081C08): a new action's pace
+    // governs the step two updates on. Its turn, read after DoPlayerAction (0x80085464),
+    // governs the next one.
+    const TreeInfo tree = meleeTree();
+    PlayerAnimator animator;
+    REQUIRE(animator.bind(tree, Entrance::Skip));
+    animator.update(PlayerMotion::Run, kTicks, kStep);
+    REQUIRE(animator.action() == Action::Run1);
+    CHECK(animator.moveScale() == 1.0f); // the stance's, current as the run began
+    animator.update(PlayerMotion::Run, kTicks, kStep);
+    CHECK(animator.moveScale() == PlayerAnimator::kRunPace);
+    animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Melee);
+    REQUIRE(animator.action() == Action::Quick1);
+    CHECK(animator.moveScale() == PlayerAnimator::kRunPace);
+    CHECK(animator.turnScale() == 0.0f);
+    animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Melee);
+    REQUIRE(animator.action() == Action::Quick1);
+    CHECK(animator.moveScale() == PlayerAnimator::kQuickMeleePace);
+    // Its end leaves the swing's pace for one more update, while what follows turns at once.
+    s32 frames = 0;
+    while (animator.meleeing() && frames++ < 60) {
+        animator.update(PlayerMotion::Run, kTicks, kStep);
+    }
+    REQUIRE(animator.action() == Action::Ready);
+    CHECK(animator.moveScale() == PlayerAnimator::kQuickMeleePace);
+    CHECK(animator.turnScale() == 1.0f);
+    animator.update(PlayerMotion::Run, kTicks, kStep);
+    CHECK(animator.moveScale() == 1.0f);
+    // Restored, it answers for the action current as the saved update began, not for the
+    // swing that update started.
+    animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::Melee);
+    REQUIRE(animator.action() == Action::Quick1);
+    PlayerAnimator restored;
+    REQUIRE(restored.bind(tree, Entrance::Skip));
+    REQUIRE(restored.restore(animator.checkpoint()));
+    CHECK(restored.moveScale() == animator.moveScale());
+    CHECK(restored.moveScale() != PlayerAnimator::kQuickMeleePace);
+}
+
 TEST_CASE("a step carries a swing to what is a pace away", "[game][players][animation][melee]") {
     const TreeInfo tree = meleeTree();
     PlayerAnimator animator;
@@ -2155,7 +2213,7 @@ TEST_CASE("a step carries a swing to what is a pace away", "[game][players][anim
     stepping.update(PlayerMotion::Walk, kTicks, kStep, PlayerDeed::Melee);
     REQUIRE(stepping.action() == Action::Step1);
     CHECK(stepping.lunging());
-    CHECK(stepping.moveScale() == Approx(1.0f));
+    CHECK(paceOfCurrent(stepping, PlayerMotion::Walk, PlayerDeed::Melee) == Approx(1.0f));
     CHECK(stepping.turnScale() == Approx(0.25f));
     stepping.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::Melee);
     CHECK(stepping.moveScale() == Approx(0.5f)); // on at half pace with the stick let go
@@ -2201,7 +2259,7 @@ TEST_CASE("power swings pace the classes as they did, and the low one borrows th
         animator.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::MeleeSlow);
         REQUIRE(playOut(animator, Action::Quick1, PlayerDeed::None) == Action::PowerLow);
         CHECK(animator.sequenceOf(Action::PowerLow) == animator.sequenceOf(Action::PowerClose));
-        CHECK(animator.moveScale() == Approx(0.25f));
+        CHECK(paceOfCurrent(animator) == Approx(0.25f));
         CHECK(animator.turnScale() == Approx(1.0f));
         PlayerAnimator close;
         REQUIRE(close.bind(tree, Entrance::Skip));
@@ -2209,7 +2267,7 @@ TEST_CASE("power swings pace the classes as they did, and the low one borrows th
         close.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::Melee);
         close.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::MeleeSlow);
         REQUIRE(playOut(close, Action::Quick1, PlayerDeed::None) == Action::PowerClose);
-        CHECK(close.moveScale() == Approx(c.pace));
+        CHECK(paceOfCurrent(close) == Approx(c.pace));
         CHECK(close.turnScale() == Approx(c.turn));
     }
 }
@@ -2243,7 +2301,7 @@ TEST_CASE("a pickup's gesture plays through at full pace; a gag loops while it l
     REQUIRE(animator.bind(tree, Entrance::Skip));
     animator.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::Pick);
     REQUIRE(animator.action() == Action::Pick);
-    CHECK(animator.moveScale() == Approx(1.0f));
+    CHECK(paceOfCurrent(animator) == Approx(1.0f));
     CHECK_FALSE(animator.reacting());
     // An attack waits for the gesture's end (P_PICKUP).
     animator.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::Attack);
@@ -2282,7 +2340,7 @@ TEST_CASE("a shield on the arm has its own stance and a gait at a run's pace",
     }
     animator.update(PlayerMotion::Walk, kTicks, kStep);
     CHECK(animator.action() == Action::ShieldRun);
-    CHECK(animator.moveScale() == Approx(PlayerAnimator::kRunPace));
+    CHECK(paceOfCurrent(animator, PlayerMotion::Walk) == Approx(PlayerAnimator::kRunPace));
     for (s32 frame = 0; frame < 20; ++frame) {
         animator.update(PlayerMotion::Walk, kTicks, kStep);
         CHECK(animator.action() == Action::ShieldRun);
@@ -2347,7 +2405,7 @@ TEST_CASE("a halo reaches out to Death, holds him in a loop and lets go",
     animator.update(PlayerMotion::Walk, kTicks, kStep, PlayerDeed::DeathGrab);
     REQUIRE(animator.action() == Action::DeathGrabStart); // at once, from anything
     CHECK(animator.grabbingDeath());
-    CHECK(animator.moveScale() == 0.0f);
+    CHECK(paceOfCurrent(animator, PlayerMotion::Walk, PlayerDeed::DeathGrab) == 0.0f);
     CHECK(playOut(animator, Action::DeathGrabStart, PlayerDeed::DeathGrab) == Action::DeathGrab);
     for (s32 frame = 0; frame < 20; ++frame) {
         animator.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::DeathGrab);
@@ -2419,7 +2477,7 @@ TEST_CASE("the combo move cuts in, plays its acts through unheeding, and the dwa
     REQUIRE(animator.turboBegan());
     REQUIRE(animator.comboing());
     REQUIRE(animator.turboing());
-    REQUIRE(animator.moveScale() == 0.0f);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::Attack) == 0.0f);
     REQUIRE(animator.turnScale() == 0.0f);
     REQUIRE_FALSE(animator.canBegin(PlayerDeed::TurboFull));
     REQUIRE_FALSE(animator.comboTakeable());
@@ -2464,7 +2522,7 @@ TEST_CASE("a partner held plays the grabber's class sequence once, thrown loops 
     animator.update(PlayerMotion::Run, kTicks, kStep, PlayerDeed::ComboHeld);
     REQUIRE(animator.action() == Action::ComboWar1);
     REQUIRE(animator.comboBound());
-    REQUIRE(animator.moveScale() == 0.0f);
+    REQUIRE(paceOfCurrent(animator, PlayerMotion::Run, PlayerDeed::ComboHeld) == 0.0f);
     REQUIRE_FALSE(animator.comboTakeable());
     REQUIRE_FALSE(animator.canBegin(PlayerDeed::Combo));
     // Held on to its end, the sequence holds its last frame.

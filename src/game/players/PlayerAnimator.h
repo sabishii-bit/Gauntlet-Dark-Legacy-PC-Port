@@ -211,6 +211,7 @@ public:
         static constexpr f32 kMaxGuardArmor = 1000;
         AnimationPlayer::Checkpoint animation;
         Action action = Action::Ready;
+        Action paceAction = Action::Ready;
         Foot footfall = Foot::None;
         MeleeBlow meleeBlow = MeleeBlow::None;
         MeleeSense melee;
@@ -451,7 +452,10 @@ public:
     f32 attackSeconds() const { return m_attackSeconds; }
     /** The arrival is pending or still playing; player input must wait. */
     bool entering() const { return !m_entered || m_current == Action::Start; }
-    /** How much of its pace the current action leaves the body. */
+    /** How much of its pace the body's next step takes: the share left by the action that was
+     * current as the last update began (DoPlayerAction stores A48 by its entry action, and
+     * PlayerMotion steps by it before the next call's DoPlayerAction), so a new action paces
+     * the step two updates after it begins. */
     f32 moveScale() const;
     static constexpr f32 kChargePace = 1.5f;
     static constexpr f32 kRunPace = 1.3f;      ///< a run covers more ground than a walk
@@ -603,6 +607,7 @@ private:
     const TreeInfo* m_tree = nullptr;
     std::array<s32, kActionCount> m_sequences{};
     Action m_current = Action::Ready;
+    Action m_paceAction = Action::Ready; ///< current as the last update began: it paces the step
     Foot m_footfall = Foot::None;
     bool m_entered = true; ///< the entrance has played (or was not asked for)
     bool m_released = false;

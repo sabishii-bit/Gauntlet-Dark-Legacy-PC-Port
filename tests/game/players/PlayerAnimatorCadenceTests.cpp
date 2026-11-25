@@ -652,12 +652,14 @@ PlayerAnimator boundTo(const TreeInfo& tree) {
 }
 
 /** A copy of `bound` restored into `action` through a copy of its own checkpoint: the body of
- * `character`, the stick moved or not, `frame` frames in, a quick press pending or not. */
+ * `character`, the stick moved or not, `frame` frames in, a quick press pending or not, and
+ * settled in it, so that its pace is the one the next step takes. */
 PlayerAnimator restoredInto(const PlayerAnimator& bound, Action action, s32 character = -1,
                             bool moved = false, f32 frame = 0.0f, bool pressed = false) {
     auto animator = bound;
     auto state = animator.checkpoint();
     state.action = action;
+    state.paceAction = action;
     state.animation.sequence = animator.sequenceOf(action);
     state.animation.frame = frame;
     state.animation.time = static_cast<f64>(frame) * state.animation.secondsPerFrame;
@@ -1812,31 +1814,31 @@ TEST_CASE("each action keeps what it does over every input script for every clas
     // animator reads its actions must keep.
     constexpr std::array kScripts{
         TraceScript{"standing", standing,
-                    "50c890390c7fd5d5479fa0af8dd6fbac0d575e08a3dac29a82387d6fcfd1cf89"},
+                    "9ee5cd50605c59f7579f7f27510ccbe6506897321befc65bb20964110bb82bde"},
         TraceScript{"afoot", afoot,
-                    "5eea1a3ccb743b33c299818ab83fa80731f4127d7cbc4fb90f749175be8cb29a"},
+                    "e38b07812e54d549ae08cd2acc523a02659b60fceef110932547f992b0b7758f"},
         TraceScript{"throwing", throwing,
-                    "dc08cf9ef5366038c7c25068dc93556b7ba86943da5b7ffffb0d979a6bd0473d"},
+                    "776b66b0cca77391eadb38e80106c9f70df16cda47b9e0ca489f08f6ee08dd3f"},
         TraceScript{"quickPresses", quickPresses,
-                    "5d8a798446967d53618e4664b4d36ad7f47d496e665be424f55d1cde8148e9f6"},
+                    "a57578323440ec929f24bd8fcb33462df4013de91213ade4acadaac0b92d2668"},
         TraceScript{"steppingSwings", steppingSwings,
-                    "118ad8b4e21a7b5e252a0b7aa0cf4e43e16eded3017435aef3f8553933b95273"},
+                    "6d52ccebfb125fed7609c71db5ce3edf1593a9da781136af3e126fa8ce674a6d"},
         TraceScript{"lowStrikes", lowStrikes,
-                    "227246c91e9fa525602c73364e5784e1bbb6a09ffb852ad956bdaef6f03b4280"},
+                    "be6512e77717a8f6133cdadab910b475075a80230ce4e33ff7635a12492975a5"},
         TraceScript{"heldChains", heldChains,
-                    "3191c7e8e5e63cae757c37cb224cb2b56374ab9a0e237ef7b039906c8a91c03d"},
+                    "7193116cb94295030a00c12fd7960afbf719f9a17edfa44a733b0cf84cdda5ce"},
         TraceScript{"automaticMelee", automaticMelee,
-                    "54097a0dd7bb5c7de0f549bf7595f5f3494263b81e87ac0ab47dd4d7dd790a60"},
+                    "20f54c26a2e66e334351862acdc6abdcacf1850534394a33147b0055785d6b2f"},
         TraceScript{"everyDeed", everyDeed,
-                    "eb3c3f8de395ec1ed3601ad756ccedd79de12dbf9466f96c05b0ff202945187a"},
+                    "974afc210ae00ee15c6901bd03dbba04a0ec88da5bdfc4114618096b6cf0ca09"},
         TraceScript{"heldDeeds", heldDeeds,
-                    "c2d6a46b9f5c96026611ac83e950a8c003f7b0fcebff3616fb3d26f056cc484d"},
+                    "6d4270b928a0da405e0e1f5009743a9f0d72e201aee526ea0b36ef4b6e6bf7e3"},
         TraceScript{"strafing", strafing,
-                    "9b443eb33e031e8556f40debe87da1ffd6e86fddd11e5a5fc9bb3ed3b2f0ca6e"},
+                    "e8f8b607de099bb97f78c272ad2a572c05c4a1fd47212c87fa67f2cdf7767732"},
         TraceScript{"combos", combos,
-                    "843632fc8e2db22eb69a65e302f0196ad4c2d9cff772b96ef656d20616c000eb"},
+                    "6feaa795e28bf4f8ed1c14a7bd3999cbab6401b8728fc49cec3cbd981652000e"},
         TraceScript{"falling", falling,
-                    "bf666233ecd622eabe10a99644e7e698d89a32f566ac8461114a50d9b3ddbe88"},
+                    "9c4b00543c0f079cd8ee3ed59791118251d7b186db70b021669235bcb6d8f727"},
     };
     const auto tree = actionTree();
     const auto bound = boundTo(tree);

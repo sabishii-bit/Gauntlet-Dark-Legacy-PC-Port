@@ -444,7 +444,7 @@ TEST_CASE("native animator digest bytes stay pinned for a released item",
     // SHA-256 of the native digest of the animator above, which netplay peers must hash alike: a
     // literal moves only when what is visited, or the number a deed is stored as, changes.
     constexpr std::string_view kDigest =
-        "0b36d0c4d660597c6b10f4c5a0b0ea77f09835176ac836009cf3854d1a6d2e8f";
+        "631ae8f11ec48e719ba03c1464fa7803c585ad14e0190dc2c9e2b94234b22d4d";
     CHECK(test::hexBytes(nativeValue(animator, resources)) == kDigest);
 }
 
@@ -614,8 +614,8 @@ TEST_CASE("player figure native digest bytes stay pinned after a walk and a thro
     // alike: a literal moves only when what is visited changes on purpose.
     test::checkPinnedDigests("PlayerFigure", test::liveDigest(*figure, resources),
                              test::savedDigest(*figure, saved, resources),
-                             "e6d1408a67b9516864ce9f9ed72d111e4bf5d531684ba889aaad64a80e1f900f",
-                             "e618d797e26da0403def2b92ddbd7a4e5a8facad818050a0573ac1c0aa0ea05d");
+                             "73fcee97d3896fb684182ec4e5fd8be4927e8fbb03a790d0a0718c33b33be3cf",
+                             "f7783448b510e0dc9b0d2014232ef82092e396209f7ef59ed4eb6972477fbe08");
     test::checkPinnedDigests("PlayerFigure's PowerupCompanion",
                              test::liveDigest(figure->companion(), resources),
                              test::savedDigest(figure->companion(), companion, resources),

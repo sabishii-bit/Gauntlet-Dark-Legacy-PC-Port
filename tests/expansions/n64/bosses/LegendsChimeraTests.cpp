@@ -669,6 +669,7 @@ TEST_CASE("Native Chimera's legend rite holds, slows and disarms nobody in its o
         test.step(); // the gesture's recovery holds the feet
     }
     REQUIRE_FALSE(test.scene.animator(0)->conjuring());
+    test.step(); // the gesture's own pace (none) governs the step after it ends
     // Engaged, the party still walks at its own pace, faster than the base game's crawl allows.
     constexpr f32 kCrawlStep = 2.0f / 60.0f;
     bosses.wake();

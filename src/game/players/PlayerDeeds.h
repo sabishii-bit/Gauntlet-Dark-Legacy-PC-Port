@@ -64,7 +64,6 @@ inline constexpr u32 kStrong = 0x4;        ///< the strong attack's slow swing
 inline constexpr u32 kAutomatic = 0x8;     ///< a moving body's unpressed contact swing
 inline constexpr u32 kAttackButton = 0x10; ///< asked with the attack button down
 inline constexpr u32 kStrongButton = 0x20; ///< asked with the strong attack button down
-inline constexpr u32 kItem = 0x40;         ///< a worn powerup's attack
 inline constexpr u32 kGauntlet = 0x80;     ///< a gauntlet's shot, from either hand
 inline constexpr u32 kLegend = 0x100;      ///< a legend item's gesture
 inline constexpr u32 kPotion = 0x200;      ///< a potion used, thrown or raised as a shield
@@ -135,18 +134,13 @@ inline constexpr std::array<DeedTraits, kPlayerDeedCount> kDeedTraits{{
     {.deed = PlayerDeed::AutoMelee, .traits = deed_trait::kClose | deed_trait::kAutomatic},
     {.deed = PlayerDeed::AutoMeleeLow,
      .traits = deed_trait::kClose | deed_trait::kAutomatic | deed_trait::kLow},
-    {.deed = PlayerDeed::SuperShot,
-     .traits = deed_trait::kItem | deed_trait::kCutsAttack | deed_trait::kCutsGuard},
+    {.deed = PlayerDeed::SuperShot, .traits = deed_trait::kCutsAttack | deed_trait::kCutsGuard},
     {.deed = PlayerDeed::Hammer,
-     .traits =
-         deed_trait::kItem | deed_trait::kCutsAttack | deed_trait::kCutsGuard | deed_trait::kAimed},
+     .traits = deed_trait::kCutsAttack | deed_trait::kCutsGuard | deed_trait::kAimed},
     {.deed = PlayerDeed::Breathe,
-     .traits =
-         deed_trait::kItem | deed_trait::kCutsAttack | deed_trait::kCutsGuard | deed_trait::kAimed},
-    {.deed = PlayerDeed::FireLeft,
-     .traits = deed_trait::kItem | deed_trait::kGauntlet | deed_trait::kAimed},
-    {.deed = PlayerDeed::FireRight,
-     .traits = deed_trait::kItem | deed_trait::kGauntlet | deed_trait::kAimed},
+     .traits = deed_trait::kCutsAttack | deed_trait::kCutsGuard | deed_trait::kAimed},
+    {.deed = PlayerDeed::FireLeft, .traits = deed_trait::kGauntlet | deed_trait::kAimed},
+    {.deed = PlayerDeed::FireRight, .traits = deed_trait::kGauntlet | deed_trait::kAimed},
     {.deed = PlayerDeed::Pick},
     {.deed = PlayerDeed::Gag},
     {.deed = PlayerDeed::DeathGrab},

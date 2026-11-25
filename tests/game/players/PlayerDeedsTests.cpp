@@ -29,7 +29,7 @@ TEST_CASE("each deed trait holds the deeds its list of comparisons named",
           "[game][players][player-deeds]") {
     using enum PlayerDeed;
     const std::vector<DeedSet> sets{
-        {"the close attacks (actionPace, meleeRequest)",
+        {"the close attacks (attackMove, meleeRequest)",
          deed_trait::kClose,
          {AutoMelee, AutoMeleeLow, Melee, MeleeLow, MeleeSlow, MeleeSlowLow}},
         {"the low strikes (meleeRequest)",
@@ -43,9 +43,6 @@ TEST_CASE("each deed trait holds the deeds its list of comparisons named",
         {"the strong button held (update)",
          deed_trait::kStrongButton,
          {StrongAttack, MeleeSlow, MeleeSlowLow}},
-        {"the item attacks (actionPace)",
-         deed_trait::kItem,
-         {SuperShot, Hammer, Breathe, FireLeft, FireRight}},
         {"the gauntlets (useItemAttack, animate)", deed_trait::kGauntlet, {FireLeft, FireRight}},
         {"the legend gestures (update)",
          deed_trait::kLegend,
@@ -100,8 +97,8 @@ TEST_CASE("each deed trait holds the deeds its list of comparisons named",
 TEST_CASE("the deed traits combine into the swings party motion and the animator tell apart",
           "[game][players][player-deeds]") {
     using enum PlayerDeed;
-    // A quick swing at something not low starts without turning (actionPace, attackMove); a
-    // close swing of the attack button carries a held chain on (update).
+    // A quick swing at something not low starts without turning (attackMove); a close swing of
+    // the attack button carries a held chain on (update).
     const std::vector<PlayerDeed> quickHigh{Melee, AutoMelee};
     const std::vector<PlayerDeed> pressedQuick{Melee, MeleeLow};
     for (usize value = 0; value < kPlayerDeedCount; ++value) {

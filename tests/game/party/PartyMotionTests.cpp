@@ -360,8 +360,11 @@ TEST_CASE("turbo steering uses the action turn allowance for both cursor and sti
             REQUIRE(player.figure);
             f.events.advanceTurbo = [](usize, s32, f32) {};
             f.events.perform = [](usize, PartyMotion::Action) {};
-            player.figure->animate(0, 2, 1.0f / 30.0f,
-                                   full ? PlayerDeed::TurboFull : PlayerDeed::TurboStrong);
+            // Two updates in, the turbo's own pace (none) governs the step.
+            for (s32 update = 0; update < 2; ++update) {
+                player.figure->animate(0, 2, 1.0f / 30.0f,
+                                       full ? PlayerDeed::TurboFull : PlayerDeed::TurboStrong);
+            }
             REQUIRE(player.figure->animator().turboing());
             REQUIRE(player.figure->animator().turnScale() == Approx(full ? 0.25f : 1.0f));
             if (cursor) {
@@ -463,13 +466,17 @@ TEST_CASE("a moving spin passes directly into its class finisher without a plant
         animate(PlayerDeed::None);
     }
     REQUIRE(animator.action() == PlayerAnimator::Action::Spin);
+    // The quick swing the spin cut in after paces the first step (the spin's own pace governs
+    // from the update after next), the spin the rest.
+    REQUIRE(animator.moveScale() == PlayerAnimator::kQuickMeleePace);
     f.inputs[3].move = {{0, 1}, 1};
     f.inputs[3].strongAttack = true;
     for (s32 tick = 0; tick < 120 && animator.action() == PlayerAnimator::Action::Spin; ++tick) {
         const Vec3 before = player.actor.position();
         f.step();
+        const f32 pace = tick == 0 ? PlayerAnimator::kQuickMeleePace : 0.5f;
         CHECK(glm::distance(before, player.actor.position()) ==
-              Approx(player.actor.speed() * 0.5f / 30.0f).margin(0.0001f));
+              Approx(player.actor.speed() * pace / 30.0f).margin(0.0001f));
     }
     REQUIRE(animator.action() == PlayerAnimator::Action::PowerMed);
     const Vec3 before = player.actor.position();
@@ -506,6 +513,8 @@ TEST_CASE("full turbo turns at a fixed native angular speed without wrapping or 
                 f.events.advanceTurbo = [](usize, s32, f32) {};
                 f.events.perform = [](usize, PartyMotion::Action) {};
                 f.events.select = [](usize, const SelectorInput&, s32) {};
+                // Two updates in, the turbo's own pace (none) governs the step.
+                player.figure->animate(0, 2, 1.0f / 30.0f, PlayerDeed::TurboFull);
                 player.figure->animate(0, 2, 1.0f / 30.0f, PlayerDeed::TurboFull);
                 const Vec2 toward{std::sin(turn.to), std::cos(turn.to)};
                 if (cursor) {
@@ -738,8 +747,12 @@ TEST_CASE("super shot keeps the player's facing instead of turning toward assist
     CHECK(f.players[0].actor.yaw() == Approx(0));
 }
 
-TEST_CASE("held strong ranged input stays stationary from its first frame",
+TEST_CASE("held strong ranged input keeps the stance's stride two updates, then stands for the "
+          "throw",
           "[game][party-motion][alpha-combat][assets]") {
+    // The strong throw's own pace, like every action's, governs the step two updates after it
+    // begins (DoPlayerAction keys it on its entry action, 0x800AC0A0; PlayerMotion reads it at
+    // 0x80081C08, before that call's DoPlayerAction).
     const auto root = test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2")
                           .parent_path()
                           .parent_path()
@@ -756,12 +769,21 @@ TEST_CASE("held strong ranged input stays stationary from its first frame",
     f.events.attackDeed = [](usize, bool, bool, const Vec3&) { return PlayerDeed::StrongAttack; };
     f.inputs[3].strongAttack = true;
     f.inputs[3].move = MoveInput{Vec2{0, 1}, 1};
+    const f32 stride = player.actor.speed() * player.figure->animator().moveScale() / 30.0f;
+    REQUIRE(stride > 0);
     bool finished = false;
     for (s32 frame = 0; frame < 120; ++frame) {
         CAPTURE(frame);
         const Vec3 before = player.actor.position();
         f.step();
-        CHECK(player.actor.position() == before);
+        if (frame == 0) {
+            REQUIRE(player.figure->animator().strongThrowing());
+        }
+        if (frame < 2) {
+            CHECK(player.actor.position().z - before.z == Approx(stride));
+        } else {
+            CHECK(player.actor.position() == before);
+        }
         if (!player.figure->animator().strongThrowing()) {
             REQUIRE(frame > 0);
             finished = true;
@@ -771,20 +793,56 @@ TEST_CASE("held strong ranged input stays stationary from its first frame",
     CHECK(finished);
 }
 
-TEST_CASE("quick melee creeps forward from its first input frame while slow melee stays planted",
-          "[game][party-motion][melee]") {
+TEST_CASE(
+    "a close attack asked while walking keeps the walk's stride for two updates, then its own",
+    "[game][party-motion][melee][assets]") {
+    // PlayerMotion steps by the pace DoPlayerAction left the call before (0x80081C08), which it
+    // keyed on the action it was entered with (0x800AC0A0): the swing's own pace comes two
+    // updates after it is asked.
+    const auto root = test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2")
+                          .parent_path()
+                          .parent_path()
+                          .parent_path()
+                          .parent_path();
+    const PlayerDeed deed = GENERATE(PlayerDeed::Melee, PlayerDeed::MeleeSlow);
+    CAPTURE(deed);
+    test::FakeRenderDevice device;
     Fixture f;
+    f.players[1].life = PlayerLife::InTower;
+    auto& player = f.players[0];
+    player.figure = PlayerFigure::load(device, root, player.actor.save(), Entrance::Skip);
+    REQUIRE(player.figure);
+    f.events.advanceTurbo = [](usize, s32, f32) {};
+    f.events.perform = [](usize, PartyMotion::Action) {};
+    f.events.attackDeed = [deed](usize, bool, bool, const Vec3&) { return deed; };
+    constexpr f32 kWalk = 0.6f; // under PlayerAnimator::kRunMagnitude
+    f.inputs[3].move = MoveInput{Vec2{0, 1}, kWalk};
+    for (s32 frame = 0; frame < 3; ++frame) {
+        f.step();
+    }
+    REQUIRE(player.figure->animator().action() == PlayerAnimator::Action::Walk1);
+    const f32 walkPace = player.figure->animator().moveScale();
+    REQUIRE(walkPace == 1.0f);
+    const f32 stride = player.actor.speed() * kWalk * walkPace / 30.0f;
     f.inputs[3].attack = true;
-    f.inputs[3].move = MoveInput{Vec2{1, 0}, 1};
-    f.events.attackDeed = [](usize, bool, bool, const Vec3&) { return PlayerDeed::Melee; };
-    f.step();
-    const Vec3 quick = f.players[0].actor.position();
-    CHECK(quick.z > 0);
-    CHECK(quick.x == Approx(0).margin(0.0001f));
-    CHECK(f.players[0].actor.yaw() == Approx(0));
-    f.events.attackDeed = [](usize, bool, bool, const Vec3&) { return PlayerDeed::MeleeSlow; };
-    f.step();
-    CHECK(f.players[0].actor.position() == quick);
+    for (s32 update = 1; update <= 2; ++update) {
+        CAPTURE(update);
+        const Vec3 before = player.actor.position();
+        f.step();
+        REQUIRE(player.figure->animator().meleeing());
+        CHECK(player.actor.position().z - before.z == Approx(stride));
+        CHECK(player.actor.position().x == Approx(0).margin(0.0001f));
+        CHECK(player.actor.yaw() == Approx(0));
+    }
+    const f32 ownPace = deed == PlayerDeed::Melee ? PlayerAnimator::kQuickMeleePace : 0.0f;
+    for (s32 update = 3; update <= 5; ++update) {
+        CAPTURE(update);
+        const Vec3 before = player.actor.position();
+        f.step();
+        REQUIRE(player.figure->animator().meleeing());
+        CHECK(player.actor.position().z - before.z ==
+              Approx(player.actor.speed() * kWalk * ownPace / 30.0f).margin(1e-6f));
+    }
 }
 
 TEST_CASE("automatic melee uses unpressed walking contacts and the sparse player's own controls",
@@ -878,8 +936,14 @@ TEST_CASE("automatic melee uses unpressed walking contacts and the sparse player
     CHECK(player.figure->animator().meleeing() == eligible);
     CHECK(player.figure->animator().meleeChain() == 0);
     if (eligible) {
-        // The swing is decided once the step is taken, so the step goes at the walk's pace.
+        // The swing is decided once the step is taken, so the step goes at the walk's pace, and
+        // so does the next: the swing's own pace governs the step two updates on.
         CHECK(player.actor.position().z - before.z ==
+              Approx(player.actor.speed() * walkPace / 30.0f));
+        const Vec3 deciding = player.actor.position();
+        f.step(held);
+        REQUIRE(player.figure->animator().meleeing());
+        CHECK(player.actor.position().z - deciding.z ==
               Approx(player.actor.speed() * walkPace / 30.0f));
         input.move = {};
         for (s32 frame = 0; frame < 45; ++frame) {
@@ -1178,6 +1242,14 @@ TEST_CASE("arrival locks movement turning and buttons until the player animation
     }
     REQUIRE(frames > 10);
     REQUIRE(frames < 300);
+    // The entrance's own pace (none) still governs the next step, though the body turns and its
+    // controls are read; the step after goes.
+    f.calls.clear();
+    f.step();
+    REQUIRE(player.actor.position() == start);
+    REQUIRE(player.actor.yaw() != yaw);
+    REQUIRE(
+        std::ranges::any_of(f.calls, [](const std::string& call) { return call == "select0"; }));
     f.step();
     REQUIRE(player.actor.position() != start);
 }
@@ -1324,6 +1396,11 @@ TEST_CASE("boss impacts reach retail player animations and lock input through re
     REQUIRE_FALSE(player.figure->animator().reacting());
     f.inputs[3].attack = false;
     const f32 settled = player.actor.position().z;
+    // The reaction's own pace (none) still governs the next step, so the stick carries the body
+    // nowhere; the step after walks. What is left of the knock is let go to see the walk alone.
+    player.knockback.clear();
+    f.step();
+    CHECK(player.actor.position().z == settled);
     f.step();
     REQUIRE(player.actor.position().z > settled);
 }
@@ -2844,7 +2921,7 @@ TreeInfo everyActionTree() {
     return tree;
 }
 
-/** What party motion makes of a deed besides its pace, a bit each. */
+/** What party motion makes of a deed, a bit each. */
 namespace deed_read {
 constexpr u32 kHoldsFacing = 1U << 0U; ///< a swing it starts keeps the facing against the stick
 constexpr u32 kGivesWay = 1U << 1U;    ///< a pending gesture is made in its place
@@ -2852,13 +2929,9 @@ constexpr u32 kAimed = 1U << 2U;       ///< standing still, the body turns to th
 constexpr u32 kSenses = 1U << 3U;      ///< asked unpressed, it asks where the nearest target is
 } // namespace deed_read
 
-/** What party motion makes of a deed: its pace with no figure, beside an animator standing ready
- * and beside one mid-swing, and the deed_read bits it earns. */
+/** What party motion makes of a deed: the deed_read bits it earns. */
 struct DeedReading {
     PlayerDeed deed;
-    f32 pace;
-    f32 readyPace;
-    f32 swingPace;
     u32 reads;
 };
 
@@ -2913,87 +2986,92 @@ u32 stepReadsOf(PlayerDeed deed, const std::filesystem::path& root) {
     return reads | (sensed > 0 ? deed_read::kSenses : 0U);
 }
 
-/** How party motion reads `deed`: its pace beside `ready` and `swinging`, whether `actor`, facing
- * along +z, holds its facing against a stick pushed along +x, and what a step gives it. */
-DeedReading readingOf(PlayerDeed deed, const PlayerAnimator& ready, const PlayerAnimator& swinging,
-                      const PlayerActor& actor, const std::filesystem::path& root) {
+/** How party motion reads `deed`: whether `actor`, facing along +z, holds its facing against a
+ * stick pushed along +x, and what a step gives it. */
+DeedReading readingOf(PlayerDeed deed, const PlayerActor& actor,
+                      const std::filesystem::path& root) {
     const MoveInput across{Vec2{1, 0}, 1};
     const MoveInput planned =
         PartyMotion::attackMove(actor, nullptr, across, deed, 0.0f, kFrame, false);
     const u32 holds = planned.direction != across.direction ? deed_read::kHoldsFacing : 0U;
-    return {.deed = deed,
-            .pace = PartyMotion::actionPace(nullptr, deed),
-            .readyPace = PartyMotion::actionPace(&ready, deed),
-            .swingPace = PartyMotion::actionPace(&swinging, deed),
-            .reads = holds | stepReadsOf(deed, root)};
+    return {.deed = deed, .reads = holds | stepReadsOf(deed, root)};
 }
 
-TEST_CASE("each deed keeps the pace, turn, gesture, aim and melee sense party motion gives it",
+TEST_CASE("each deed keeps the turn, gesture, aim and melee sense party motion gives it",
           "[game][party-motion][deed-sets]") {
-    // Per deed: actionPace with no figure, beside an animator standing ready and beside one in a
-    // quick swing (a quarter pace), then its deed_read bits.
+    // Per deed: its deed_read bits.
     constexpr std::array<DeedReading, kPlayerDeedCount> kReadings{{
-        {PlayerDeed::None, 1.0f, 1.0f, 0.25f, deed_read::kGivesWay},
-        {PlayerDeed::Attack, 1.0f, 1.0f, 0.25f, deed_read::kAimed},
-        {PlayerDeed::UsePotion, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::ThrowPotion, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Die, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Flinch, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Spike, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Reel, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::TurboStrong, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::TurboFull, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Shove, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Defend, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::StrongAttack, 1.0f, 0.0f, 0.25f, deed_read::kAimed},
-        {PlayerDeed::ShieldPotion, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::FallBack, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::FallForward, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::HurlLegend, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::ThrowLegend, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::ShootLegend, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Grabbed, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Thrown, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Webbed, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Melee, 0.25f, 0.25f, 0.25f, deed_read::kHoldsFacing | deed_read::kAimed},
-        {PlayerDeed::MeleeLow, 0.0f, 0.0f, 0.25f, deed_read::kAimed},
-        {PlayerDeed::MeleeSlow, 0.0f, 0.0f, 0.25f, deed_read::kAimed},
-        {PlayerDeed::MeleeSlowLow, 0.0f, 0.0f, 0.25f, deed_read::kAimed},
-        {PlayerDeed::AutoMelee, 0.25f, 0.25f, 0.25f,
+        {PlayerDeed::None, deed_read::kGivesWay},
+        {PlayerDeed::Attack, deed_read::kAimed},
+        {PlayerDeed::UsePotion, 0},
+        {PlayerDeed::ThrowPotion, 0},
+        {PlayerDeed::Die, 0},
+        {PlayerDeed::Flinch, 0},
+        {PlayerDeed::Spike, 0},
+        {PlayerDeed::Reel, 0},
+        {PlayerDeed::TurboStrong, 0},
+        {PlayerDeed::TurboFull, 0},
+        {PlayerDeed::Shove, 0},
+        {PlayerDeed::Defend, 0},
+        {PlayerDeed::StrongAttack, deed_read::kAimed},
+        {PlayerDeed::ShieldPotion, 0},
+        {PlayerDeed::FallBack, 0},
+        {PlayerDeed::FallForward, 0},
+        {PlayerDeed::HurlLegend, 0},
+        {PlayerDeed::ThrowLegend, 0},
+        {PlayerDeed::ShootLegend, 0},
+        {PlayerDeed::Grabbed, 0},
+        {PlayerDeed::Thrown, 0},
+        {PlayerDeed::Webbed, 0},
+        {PlayerDeed::Melee, deed_read::kHoldsFacing | deed_read::kAimed},
+        {PlayerDeed::MeleeLow, deed_read::kAimed},
+        {PlayerDeed::MeleeSlow, deed_read::kAimed},
+        {PlayerDeed::MeleeSlowLow, deed_read::kAimed},
+        {PlayerDeed::AutoMelee,
          deed_read::kHoldsFacing | deed_read::kGivesWay | deed_read::kSenses},
-        {PlayerDeed::AutoMeleeLow, 0.0f, 0.0f, 0.25f, deed_read::kGivesWay | deed_read::kSenses},
-        {PlayerDeed::SuperShot, 0.0f, 0.0f, 0.0f, 0},
-        {PlayerDeed::Hammer, 0.0f, 0.0f, 0.0f, deed_read::kAimed},
-        {PlayerDeed::Breathe, 0.0f, 0.0f, 0.0f, deed_read::kAimed},
-        {PlayerDeed::FireLeft, 0.0f, 0.0f, 0.0f, deed_read::kAimed},
-        {PlayerDeed::FireRight, 0.0f, 0.0f, 0.0f, deed_read::kAimed},
-        {PlayerDeed::Pick, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Gag, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::DeathGrab, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Whirled, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::Combo, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::ComboHeld, 1.0f, 1.0f, 0.25f, 0},
-        {PlayerDeed::ComboThrown, 1.0f, 1.0f, 0.25f, 0},
+        {PlayerDeed::AutoMeleeLow, deed_read::kGivesWay | deed_read::kSenses},
+        {PlayerDeed::SuperShot, 0},
+        {PlayerDeed::Hammer, deed_read::kAimed},
+        {PlayerDeed::Breathe, deed_read::kAimed},
+        {PlayerDeed::FireLeft, deed_read::kAimed},
+        {PlayerDeed::FireRight, deed_read::kAimed},
+        {PlayerDeed::Pick, 0},
+        {PlayerDeed::Gag, 0},
+        {PlayerDeed::DeathGrab, 0},
+        {PlayerDeed::Whirled, 0},
+        {PlayerDeed::Combo, 0},
+        {PlayerDeed::ComboHeld, 0},
+        {PlayerDeed::ComboThrown, 0},
     }};
     const auto root = test::turboAssets();
-    const auto tree = everyActionTree();
-    PlayerAnimator ready;
-    REQUIRE(ready.bind(tree, Entrance::Skip));
-    auto swinging = ready;
-    swinging.update(PlayerMotion::Stand, 1, kFrame, PlayerDeed::Melee);
-    REQUIRE(swinging.action() == PlayerAnimator::Action::Quick1);
     const Fixture standing;
     for (usize i = 0; i < kPlayerDeedCount; ++i) {
         CAPTURE(i);
         const auto deed = static_cast<PlayerDeed>(i);
         REQUIRE(kReadings[i].deed == deed);
-        const DeedReading reading =
-            readingOf(deed, ready, swinging, standing.players[0].actor, root);
-        CHECK(reading.pace == kReadings[i].pace);
-        CHECK(reading.readyPace == kReadings[i].readyPace);
-        CHECK(reading.swingPace == kReadings[i].swingPace);
+        const DeedReading reading = readingOf(deed, standing.players[0].actor, root);
         CHECK(reading.reads == kReadings[i].reads);
     }
+}
+
+TEST_CASE("a step's pace is what the animator's last update left, whatever is asked",
+          "[game][party-motion][deed-sets]") {
+    // PlayerMotion steps by the A48 the last DoPlayerAction stored (0x80081C08), keyed on the
+    // action that call was entered with (0x800AC0A0).
+    const auto tree = everyActionTree();
+    PlayerAnimator ready;
+    REQUIRE(ready.bind(tree, Entrance::Skip));
+    CHECK(PartyMotion::actionPace(nullptr) == 1.0f);
+    CHECK(PartyMotion::actionPace(&ready) == 1.0f);
+    auto swinging = ready;
+    swinging.update(PlayerMotion::Stand, 1, kFrame, PlayerDeed::Melee);
+    REQUIRE(swinging.action() == PlayerAnimator::Action::Quick1);
+    CHECK(PartyMotion::actionPace(&swinging) == 1.0f);
+    swinging.update(PlayerMotion::Stand, 1, kFrame, PlayerDeed::Melee);
+    REQUIRE(swinging.action() == PlayerAnimator::Action::Quick1);
+    CHECK(PartyMotion::actionPace(&swinging) == PlayerAnimator::kQuickMeleePace);
+    CHECK(PartyMotion::actionPace(nullptr, true) == PlayerAnimator::kWebPace);
+    CHECK(PartyMotion::actionPace(&swinging, true) == PlayerAnimator::kWebPace);
 }
 } // namespace
 

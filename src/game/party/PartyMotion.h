@@ -136,8 +136,9 @@ public:
                                            f32 cameraYaw, s32 ticks, f32 seconds,
                                            const WorldCollision& collision, Level& level);
     static StrafeWay strafeWayOf(f32 heading, f32 facing);
-    /** Native action pacing before the current tick changes its animation. */
-    static f32 actionPace(const PlayerAnimator* animator, PlayerDeed deed, bool webbed = false);
+    /** The step's share of the pace: what the animator's last update left (its moveScale), or a
+     * web's, whatever is asked this tick. */
+    static f32 actionPace(const PlayerAnimator* animator, bool webbed = false);
     /** Native partial turning and stick-released lunge intent. Pure planning:
      * callers still resolve the resulting step against their own world state. */
     static MoveInput attackMove(const PlayerActor& actor, const PlayerAnimator* animator,

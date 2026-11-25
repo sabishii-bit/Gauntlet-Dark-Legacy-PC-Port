@@ -13,16 +13,17 @@
 namespace gdl::game {
 
 void visitNativeState(NativeStateDigest& digest, const PlayerAnimator& value) {
-    const auto& [tree, sequences, current, footfall, entered, released, attackBegan, meleeBlow,
-                 melee, character, chain, quickPress, strongPress, quickHeld, strongHeld, moved,
-                 shielded, pushed, potionUsed, potionThrown, potionThrowTicks, potionThrowReleased,
-                 dead, turboBegan, strongReleased, potionShielded, shieldAsked, legendAsked,
-                 legendReleased, superReleased, superHeld, itemReleased, rapid, speed, guardArmor,
-                 strafe, comboClass, comboRide, potionLatch, attackSeconds, phaseSeconds, shotFrame,
-                 stillTicks, fidgetTicks, player, pose, previous, presentationPrevious,
-                 presentationGeneration] = value;
+    const auto& [tree, sequences, current, paceAction, footfall, entered, released, attackBegan,
+                 meleeBlow, melee, character, chain, quickPress, strongPress, quickHeld, strongHeld,
+                 moved, shielded, pushed, potionUsed, potionThrown, potionThrowTicks,
+                 potionThrowReleased, dead, turboBegan, strongReleased, potionShielded, shieldAsked,
+                 legendAsked, legendReleased, superReleased, superHeld, itemReleased, rapid, speed,
+                 guardArmor, strafe, comboClass, comboRide, potionLatch, attackSeconds,
+                 phaseSeconds, shotFrame, stillTicks, fidgetTicks, player, pose, previous,
+                 presentationPrevious, presentationGeneration] = value;
     digest.resource(tree);
-    digest.values(sequences, current, footfall, entered, released, attackBegan, meleeBlow);
+    digest.values(sequences, current, paceAction, footfall, entered, released, attackBegan,
+                  meleeBlow);
     digest.fields<3>(melee);
     digest.values(character, chain, quickPress, strongPress, quickHeld, strongHeld, moved, shielded,
                   pushed, potionUsed, potionThrown, potionThrowTicks, potionThrowReleased, dead,
@@ -939,16 +940,16 @@ const PlayerAnimator::ActionInfo& PlayerAnimator::info(Action action) {
 }
 
 bool PlayerAnimator::Checkpoint::valid() const {
-    return animation.valid() && index(action) < kActionCount && footfall <= Foot::Second &&
-           meleeBlow <= MeleeBlow::Power && melee.range <= MeleeRange::Swing &&
-           std::isfinite(melee.yaw) && std::abs(melee.yaw) <= std::numbers::pi_v<f32> &&
-           character >= -1 && character < kClassCount && chain >= 0 && chain <= kMaxTicks &&
-           potionThrowTicks >= 0 && potionThrowTicks <= kMaxTicks && comboClass >= -1 &&
-           comboClass < kClassCount && stillTicks >= 0 && stillTicks <= kMaxTicks &&
-           fidgetTicks >= 0 && fidgetTicks <= kMaxTicks &&
-           static_cast<usize>(itemReleased) < kPlayerDeedCount && strafe <= StrafeWay::Right &&
-           std::isfinite(guardArmor) && guardArmor >= 0 && guardArmor <= kMaxGuardArmor &&
-           std::isfinite(attackSeconds) && attackSeconds >= 0 &&
+    return animation.valid() && index(action) < kActionCount && index(paceAction) < kActionCount &&
+           footfall <= Foot::Second && meleeBlow <= MeleeBlow::Power &&
+           melee.range <= MeleeRange::Swing && std::isfinite(melee.yaw) &&
+           std::abs(melee.yaw) <= std::numbers::pi_v<f32> && character >= -1 &&
+           character < kClassCount && chain >= 0 && chain <= kMaxTicks && potionThrowTicks >= 0 &&
+           potionThrowTicks <= kMaxTicks && comboClass >= -1 && comboClass < kClassCount &&
+           stillTicks >= 0 && stillTicks <= kMaxTicks && fidgetTicks >= 0 &&
+           fidgetTicks <= kMaxTicks && static_cast<usize>(itemReleased) < kPlayerDeedCount &&
+           strafe <= StrafeWay::Right && std::isfinite(guardArmor) && guardArmor >= 0 &&
+           guardArmor <= kMaxGuardArmor && std::isfinite(attackSeconds) && attackSeconds >= 0 &&
            attackSeconds <= AnimationPlayer::kCheckpointSeconds && std::isfinite(phaseSeconds) &&
            phaseSeconds >= 0 && phaseSeconds <= AnimationPlayer::kCheckpointSeconds &&
            std::isfinite(shotFrame) && shotFrame >= 0 &&
@@ -959,6 +960,7 @@ PlayerAnimator::Checkpoint PlayerAnimator::checkpoint() const {
     Checkpoint state;
     state.animation = m_player.checkpoint();
     state.action = m_current;
+    state.paceAction = m_paceAction;
     state.footfall = m_footfall;
     state.meleeBlow = m_meleeBlow;
     state.melee = m_melee;
@@ -1015,6 +1017,7 @@ bool PlayerAnimator::restore(const Checkpoint& state) {
     }
     m_player = clock;
     m_current = state.action;
+    m_paceAction = state.paceAction;
     m_footfall = state.footfall;
     m_meleeBlow = state.meleeBlow;
     m_melee = state.melee;
@@ -1171,7 +1174,7 @@ f32 PlayerAnimator::moveScale() const {
     if (entering()) {
         return 0.0f;
     }
-    const ActionInfo& row = info(m_current);
+    const ActionInfo& row = info(m_paceAction);
     const PowerMoves& power = powerMovesOf(m_character);
     switch (row.motion) {
     case MotionRule::Fixed:
@@ -1226,6 +1229,7 @@ void PlayerAnimator::unbind() {
     m_tree = nullptr;
     m_sequences.fill(-1);
     m_current = Action::Ready;
+    m_paceAction = Action::Ready;
     m_entered = true;
     m_stillTicks = 0;
     m_fidgetTicks = 0;
@@ -1425,6 +1429,9 @@ void PlayerAnimator::update(PlayerMotion motion, s32 ticks, f32 seconds, PlayerD
     if (!bound()) {
         return;
     }
+    // DoPlayerAction sets the pace by the action it is entered with (r30 = anim_208,
+    // 0x800AC0A0), whatever it changes to.
+    m_paceAction = m_current;
     evaluatePresentation(m_presentationPrevious);
     m_presentationGeneration = m_player.generation();
     if (deedHas(deed, deed_trait::kAutomatic) &&

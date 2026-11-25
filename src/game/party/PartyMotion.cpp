@@ -33,7 +33,7 @@ constexpr f32 kPushedStep = 0.3f;
 /** A point nearer than this along the ground gives a held body no way to turn. */
 constexpr f32 kFacingFrom = 1.0e-5f;
 /** Whether the deed is a quick swing, pressed or not, at something not low: such a swing
- * starts without turning, at a quick swing's pace at most. */
+ * starts without turning. */
 bool quickSwing(PlayerDeed deed) {
     return deedHas(deed, deed_trait::kClose) &&
            !deedHas(deed, deed_trait::kStrong | deed_trait::kLow);
@@ -140,23 +140,10 @@ StrafeWay PartyMotion::strafeWayOf(f32 heading, f32 facing) {
     return off < -kEighth ? StrafeWay::Left : StrafeWay::Forward;
 }
 
-f32 PartyMotion::actionPace(const PlayerAnimator* animator, PlayerDeed deed, bool webbed) {
-    const bool closeAttack = deedHas(deed, deed_trait::kClose);
-    f32 pace = animator != nullptr ? animator->moveScale() : 1.0f;
-    const bool itemAttack = deedHas(deed, deed_trait::kItem);
-    const bool swingStarts = closeAttack && (animator == nullptr || !animator->meleeing());
-    if (swingStarts && quickSwing(deed)) {
-        // The first input frame moves before the animation changes. Do not
-        // bypass an existing reaction/arrival lock to start a quick swing.
-        pace = std::min(pace, PlayerAnimator::kQuickMeleePace);
-    } else if (swingStarts || itemAttack) {
-        pace = 0;
-    } else if (deed == PlayerDeed::StrongAttack && animator != nullptr &&
-               animator->canBegin(deed)) {
-        // Lock the first input frame too, before StrongThrow owns the animator.
-        // Held heavy input must not override a spin or power swing already playing.
-        pace = std::min(pace, PlayerAnimator::kStrongThrowPace);
-    }
+f32 PartyMotion::actionPace(const PlayerAnimator* animator, bool webbed) {
+    // What is asked this update paces nothing yet: PlayerMotion steps by the A48 the last
+    // DoPlayerAction left (0x80081C08), before this one starts anything (0x80083D70).
+    const f32 pace = animator != nullptr ? animator->moveScale() : 1.0f;
     return webbed ? PlayerAnimator::kWebPace : pace;
 }
 
@@ -164,8 +151,10 @@ MoveInput PartyMotion::attackMove(const PlayerActor& actor, const PlayerAnimator
                                   const MoveInput& move, PlayerDeed deed, f32 cameraYaw,
                                   f32 seconds, bool mayLunge, bool steeringTurbo) {
     MoveInput result = move;
-    // A quick swing starts without turning; a step carries along the facing
-    // even after the stick is released. Do not confuse that motion with Stand.
+    // A quick swing starts without turning: the original turns its first frame at most 900
+    // degrees a second times the old action's turn (0x80085450-0x800854C4), where the walk here
+    // would snap the body to the stick. A step carries along the facing even after the stick is
+    // released. Do not confuse that motion with Stand.
     const bool quickStarts = quickSwing(deed) && (animator == nullptr || !animator->meleeing());
     f32 turn = animator != nullptr ? animator->turnScale() : 1.0f;
     if (quickStarts) {
@@ -462,8 +451,8 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         }
         const auto powerups = PowerupEffects::of(actor.save().progress().inventory);
         actor.setPaceBonus(powerups.paceAdd);
-        // Each attack's action controls how far the body may move.
-        const f32 pace = actionPace(animator, deed, webbed);
+        // The action the animator's last update began in controls how far the body may move.
+        const f32 pace = actionPace(animator, webbed);
         const bool charging =
             players[i].figure != nullptr && players[i].figure->animator().shoving();
         // Strafing, the character steps the way the stick is pushed without turning to it.
