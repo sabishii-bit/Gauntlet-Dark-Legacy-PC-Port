@@ -5,7 +5,9 @@ feed served from loopback as GitHub serves its releases list and downloads, by t
 and by a downloaded copy outside the installation, and offline from the next version's launcher
 file. Each update stages and probes a changed game, as a real release's does; one that leaves the
 running launcher behind hands over to the copy it put in place, which waits for the old one to
-exit and sweeps the retired copies.
+exit and sweeps the retired copies. An update killed at each pass of each fault point it passes,
+and a recovery killed in turn, leaves an installation that the player's next start recovers to
+the release it was of or to the one the update brings, byte for byte.
 
 Every runtime, launcher file, release, feed and image is synthetic, written as the release scripts
 write them (release.py's make_payload, payload.py's section table) by launcher_fixtures; no game
@@ -19,6 +21,7 @@ build/launcher/rehearsal. Without either, the cases that run them skip.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import hashlib
 import json
 import os
@@ -45,6 +48,9 @@ from launcher_fixtures import EXECUTABLE, PLATFORM, WINDOWS, Line, Run, run_laun
 REHEARSAL_VARIABLE = "GDL_LAUNCHER_REHEARSAL"
 FAULT_VARIABLE = "GDL_LAUNCHER_FAULT"
 
+# The exit code of a test-hooks build that the fault variable ended at the pass it names.
+KILLED = 71
+
 # The release the candidate is of, the one the rehearsal updates it to, and an alpha release the
 # feed lists after it, which the launcher passes over.
 CANDIDATE = launcher.VERSION_FILE.read_text(encoding="utf-8").strip()
@@ -61,7 +67,11 @@ INSTALLED_COPY = "GauntletDarkLegacy-Launcher" + (".exe" if WINDOWS else "")
 STATE_DIR = ".gdl-launcher"
 RECEIPT_FILE = "receipt.json"
 JOURNAL_DIR = "journal"
-KEPT_STATE = sorted(["disc-files.json", JOURNAL_DIR, "lock", RECEIPT_FILE])
+LOCK_FILE = "lock"
+KEPT_STATE = sorted(["disc-files.json", JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE])
+
+# The update's journal in the journal folder, while an update is unfinished or its cleanup is.
+UPDATE_JOURNAL = "update.json"
 
 # The runtime's record of its release, and the disc's icon, which an install sets into the Windows
 # executable.
@@ -79,6 +89,42 @@ BUNDLED_PHASES = [phase for phase in RELEASE_PHASES if phase != "download"]
 # What begins the lines a job's progress is told on: its phases, and their shares done.
 PHASE_LINE = "phase: "
 PROGRESS_LINES = (PHASE_LINE, "progress: ")
+
+# What begins the line a job tells it waits in a hold with, as a recovery waits for the lock a
+# killed launcher held until the system lets it go; and the line it tells the hold's end with.
+HOLD_LINE = "hold: "
+RESUMED_LINE = "resumed"
+
+# The phases a recovery of an update's journal goes through, in turn: the update's, then the
+# sweep of what no journal names.
+RECOVERY_PHASES = ["recoverUpdate", "finishCleanup"]
+
+# The fault point a recovery passes as it takes an update back, as the fault variable names it.
+ROLLBACK_POINT = "update.rollback"
+
+# What an update killed at a pass of a fault point leaves, by the point and the pass, or by the
+# point alone where all of its passes are alike: for each phase the kill may leave the update's
+# journal in (None: no journal yet), the release whose launcher copy then stands at the
+# installation's top (None: none does), what the player's next start's recovery reports of the
+# update, and the release the installation is then of, as it was or as the update leaves it.
+# Before the journal a kill leaves only what the recovery sweeps; until every move is made it is
+# taken back, the installed launcher copy moved aside included; once the new copy is in place, or
+# the receipt, it is finished; once the journal records it committed, it is cleaned up.
+KILLS = {
+    ("update.stage", None): {None: (CANDIDATE, "nothing", CANDIDATE),
+                             "staged": (CANDIDATE, "rolledBack", CANDIDATE)},
+    ("update.move", None): {"swapping": (CANDIDATE, "rolledBack", CANDIDATE)},
+    ("launcher.replace", 1): {"swapping": (None, "rolledBack", CANDIDATE)},
+    ("launcher.replace", 2): {"swapping": (NEXT, "finished", NEXT)},
+    ("update.commit", 1): {"swapping": (CANDIDATE, "rolledBack", CANDIDATE)},
+    ("update.commit", 2): {"swapping": (NEXT, "finished", NEXT)},
+    ("update.commit", 3): {"committed": (NEXT, "cleanedUp", NEXT)},
+    ("update.cleanup", None): {"committed": (NEXT, "cleanedUp", NEXT)},
+}
+
+# More passes of one point than an update of the rehearsal's makes, past which a run that never
+# gets past them fails its case rather than go on.
+MOST_PASSES = 64
 
 # The lines a new copy ends a hand-over with: how long it waited for the launcher it replaced to
 # exit, and what its sweep of the retired copies did.
@@ -186,6 +232,48 @@ def outside_state(root: Path) -> dict[str, str | None]:
     return entries
 
 
+def held(root: Path) -> dict[str, str | None]:
+    """What the installation at `root` holds, as an update's kill and its recovery are judged by:
+    every entry outside its state folder, as outside_state gives them, and every entry of the
+    state folder, the receipt among them, by its path from `root`, but for the lock, which a job
+    holds while it runs and so is never read, and the journal folder while it is empty."""
+    entries = outside_state(root)
+    state = root / STATE_DIR
+    for folder, folders, files in os.walk(state):
+        here = Path(folder)
+        for name in folders:
+            path = here / name
+            if path != state / JOURNAL_DIR or os.listdir(path):
+                entries[path.relative_to(root).as_posix()] = None
+        for name in files:
+            path = here / name
+            if path != state / LOCK_FILE:
+                entries[path.relative_to(root).as_posix()] = file_digest(path)
+    return entries
+
+
+def journal_phase(root: Path) -> str | None:
+    """The phase the update's journal in the installation at `root` records, or None when there is
+    no such journal."""
+    try:
+        text = (root / STATE_DIR / JOURNAL_DIR / UPDATE_JOURNAL).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    return json.loads(text)["phase"]
+
+
+def leftovers(root: Path) -> list[str]:
+    """The names in the state folder of the installation at `root` that an installation does not
+    keep once its jobs are done, in byte order."""
+    return sorted(set(os.listdir(root / STATE_DIR)) - set(KEPT_STATE))
+
+
+def folder_name(text: str) -> str:
+    """A folder name that tells `text`, with a `-` for each run of characters a name on Windows may
+    not hold, or reads badly in a path."""
+    return re.sub(r"[^0-9A-Za-z.]+", "-", text)
+
+
 def runtime_files(runtime: Path) -> dict[str, bytes]:
     """What each file of the runtime zip at `runtime` holds, by its name there."""
     with zipfile.ZipFile(runtime) as archive:
@@ -212,10 +300,24 @@ def updated_tree(before: Mapping[str, str | None], old: Mapping[str, bytes],
     return expected
 
 
+def moves(old: Mapping[str, bytes], new: Mapping[str, bytes]) -> int:
+    """How many files an update from the runtime of files `old` to that of files `new` moves, each
+    a pass of update.move: every installed name it replaces or removes, aside into its backup,
+    then every name it replaces or adds, into place."""
+    changed = {name for name in old.keys() & new.keys() if old[name] != new[name]}
+    return len(changed | (old.keys() - new.keys())) + len(changed | (new.keys() - old.keys()))
+
+
 def past_progress(run: Run) -> list[str]:
     """The lines a run, and the copy it handed over to, wrote, but for those that tell a job's
     progress."""
     return [line.text for line in run.out if not line.text.startswith(PROGRESS_LINES)]
+
+
+def reported(run: Run) -> list[str]:
+    """What a run reported: the lines past its job's progress and the holds it waited in."""
+    return [text for text in past_progress(run)
+            if not text.startswith(HOLD_LINE) and text != RESUMED_LINE]
 
 
 def phases(run: Run) -> list[str]:
@@ -321,9 +423,20 @@ class RunnerTests(unittest.TestCase):
         self.assertLess(run.exited, run.out[-1].at)
 
 
+@dataclass(frozen=True)
+class Installed:
+    """An installation the candidate made, which the fault cases copy: its folder, what it holds,
+    and what an update of it nothing stops leaves, each as `held` gives it."""
+    root: Path
+    before: dict[str, str | None]
+    after: dict[str, str | None]
+
+
 class UpdateRehearsalTests(unittest.TestCase):
     """The candidate installs, then updates an installation to the next release from a loopback
-    feed and offline, handing over where it replaced the running launcher."""
+    feed and offline, handing over where it replaced the running launcher; an update killed at
+    any pass of its fault points, or its recovery killed, is recovered to the release before or
+    the one after."""
 
     @classmethod
     def setUpClass(cls):
@@ -335,6 +448,8 @@ class UpdateRehearsalTests(unittest.TestCase):
         cls.environment = launcher_environment()
         cls.work = Path(tempfile.mkdtemp(prefix="gdl-rehearsal-"))
         cls.addClassCleanup(remove_tree, cls.work)
+        # The installation the fault cases copy, made by the first that asks for it.
+        cls.installed = None
         inputs = cls.work / "inputs"
         inputs.mkdir()
 
@@ -347,6 +462,7 @@ class UpdateRehearsalTests(unittest.TestCase):
                                                cls.candidate_runtime, CANDIDATE)
         cls.next_file = cls.launcher_file(inputs / "next", cls.next_program, cls.next_runtime,
                                           NEXT)
+        cls.candidate_file_digest = file_digest(cls.candidate_file)
         cls.next_file_digest = file_digest(cls.next_file)
         cls.image = inputs / "game.iso"
         cls.image.write_bytes(fixtures.icon_iso())
@@ -392,9 +508,12 @@ class UpdateRehearsalTests(unittest.TestCase):
         return let_run(fixtures.launcher_file(program, runtime, output))
 
     @classmethod
-    def run_program(cls, program: Path, *arguments: object) -> Run:
-        """Runs `program` with `arguments` without a window, as run_launcher runs a launcher."""
-        return run_launcher([program, *arguments], cls.environment)
+    def run_program(cls, program: Path, *arguments: object, fault: str | None = None) -> Run:
+        """Runs `program` with `arguments` without a window, as run_launcher runs a launcher;
+        killed at the pass `fault` names, `<point>:<pass>`, when one is given."""
+        environment = cls.environment if fault is None else {**cls.environment,
+                                                             FAULT_VARIABLE: fault}
+        return run_launcher([program, *arguments], environment)
 
     def assert_ran(self, run: Run) -> None:
         """Checks that `run` exited 0 and wrote nothing on its errors."""
@@ -492,16 +611,161 @@ class UpdateRehearsalTests(unittest.TestCase):
             for name in CREDENTIAL_HEADERS:
                 self.assertIsNone(header(request, name), request)
 
-    def assert_handed_over(self, run: Run, lines: Sequence[str]) -> None:
+    def assert_handed_over(self, run: Run, lines: Sequence[str], context: str = "") -> None:
         """Checks that `run`, whose report, the lines past its job's progress, ended with `lines`,
         handed over to a new copy, which waited for it to exit and then swept the retired copies;
-        and prints how long the update and the hand-over took, flagging a slow hand-over."""
+        and prints how long the update and the hand-over took, flagging a slow hand-over, under
+        the case's name and `context`, what of the case the run is."""
         handed, previous, swept = lines
         self.assertIsNotNone(run.handed_over, described(run))
         self.assertEqual(handed, f"handedOver: {run.handed_over}", described(run))
         self.assertRegex(previous, WAITED, described(run))
         self.assertRegex(swept, SWEPT, described(run))
-        report_times(self.id().rsplit(".", 1)[-1], run)
+        case = self.id().rsplit(".", 1)[-1]
+        report_times(f"{case} ({context})" if context else case, run)
+
+    def assert_updated_itself(self, run: Run, context: str = "") -> None:
+        """Checks that `run`, the installed copy's update of its own installation from the feed,
+        updated it to the next release, its changed game staged and probed, and handed over to
+        the copy it put in place. On Windows it cannot remove the copy it runs from, and the new
+        copy removes it once it exited; Linux removes a running program's file, so the old copy
+        removes it itself and the new copy finds none. `context` is what of its case the run is,
+        for its times."""
+        self.assert_ran(run)
+        self.assertEqual(phases(run), RELEASE_PHASES, described(run))
+        lines = past_progress(run)
+        self.assertEqual(len(lines), 6, described(run))
+        updated, probed, retired = lines[:3]
+        self.assertEqual(updated, f"updated: {CANDIDATE} -> {NEXT} (feed)")
+        # The game changed, so the staged one was probed, and it answered.
+        self.assertEqual(probed, "probed: staged")
+        self.assert_handed_over(run, lines[3:], context)
+        if WINDOWS:
+            self.assertRegex(retired, LEFT_RETIRED)
+            self.assertEqual(lines[5], "retired: removed 1, kept 0")
+        else:
+            self.assertEqual(retired, "retired: removed")
+            self.assertEqual(lines[5], "retired: removed 0, kept 0")
+
+    def copy_of(self, root: Path, name: str) -> Path:
+        """A copy of the installation at `root` as it stands, made in the new folder of the
+        rehearsal's folder whose name tells `name`."""
+        copy = self.work / folder_name(name)
+        shutil.copytree(root, copy, symlinks=True)
+        return copy
+
+    def base_installation(self) -> Installed:
+        """The installation the candidate makes as a player's first install does, which the fault
+        cases copy, with what it holds and what the installed copy's update of it from the feed
+        leaves when nothing stops it; made once, by the first case that asks for it."""
+        cls = type(self)
+        if cls.installed is None:
+            root = self.install("base")
+            self.assert_installation(root, CANDIDATE, self.candidate_runtime, self.candidate_file)
+            reference = self.copy_of(root, "reference")
+            run = self.run_program(reference / INSTALLED_COPY, "--update", reference, "--yes",
+                                   "--feed", self.feed.base)
+            self.assert_updated_itself(run, "the reference update")
+            self.assert_updated(reference, outside_state(root))
+            cls.installed = Installed(root, held(root), held(reference))
+            remove_tree(reference)
+        return cls.installed
+
+    def update_killed_at(self, root: Path, fault: str) -> Run:
+        """Runs the installed copy of the installation at `root` updating it from the feed, killed
+        at the pass `fault` names."""
+        return self.run_program(root / INSTALLED_COPY, "--update", root, "--yes", "--feed",
+                                self.feed.base, fault=fault)
+
+    def assert_killed(self, run: Run, context: str, told: Sequence[str]) -> None:
+        """Checks that `run` was killed at the pass its fault names, as a crash ends a launcher:
+        with the fault's exit code, having reported nothing and handed nothing over. The phases it
+        told are `told`'s, in turn, but may stop short of where the kill came, since the program
+        is ended from its job's thread while lines that thread sent may still wait to be written:
+        where the kill came is the journal's to tell."""
+        self.assertEqual((run.code, run.stderr), (KILLED, ""), f"{context}: {described(run)}")
+        self.assertEqual(reported(run), [], f"{context}: {described(run)}")
+        self.assertIsNone(run.handed_over, f"{context}: {described(run)}")
+        printed = phases(run)
+        self.assertEqual(printed, list(told[:len(printed)]), f"{context}: {described(run)}")
+
+    def killed_copy(self, fault: str, phase: str, context: str) -> Path:
+        """A copy of the base installation, in a folder whose name tells `context`, whose installed
+        copy's update from the feed was killed at the pass `fault` names, which must leave the
+        update's journal in `phase`."""
+        root = self.copy_of(self.base_installation().root, context)
+        self.assert_killed(self.update_killed_at(root, fault), context, RELEASE_PHASES)
+        self.assertEqual(journal_phase(root), phase, context)
+        return root
+
+    def launcher_digest(self, release: str) -> str:
+        """The SHA-256 of the launcher file of `release`, the candidate's or the next one's, which
+        an installation of that release holds as its launcher copy."""
+        return self.candidate_file_digest if release == CANDIDATE else self.next_file_digest
+
+    def held_as(self, release: str) -> dict[str, str | None]:
+        """What the base installation holds as the release `release`: as the candidate installed
+        it, or as the update to the next release leaves it."""
+        installed = self.base_installation()
+        return installed.before if release == CANDIDATE else installed.after
+
+    def assert_recovered(self, root: Path, context: str, copy: str | None, outcome: str,
+                         swept: Sequence[str], release: str) -> None:
+        """Recovers the installation at `root`, which a kill left, as the player's next start does,
+        and checks what that did. The start is that of the launcher copy at the installation's
+        top, which must be of the release `copy`; where `copy` is None, none may stand, and the
+        start is that of the next release's launcher file, since a launcher older than the
+        installation recovers nothing. The recovery must report `outcome` for the update, having
+        swept `swept`, hand nothing over, and leave the installation as the release `release`."""
+        installed = root / INSTALLED_COPY
+        if copy is None:
+            self.assertFalse(installed.exists(), f"{context}: a launcher copy stands")
+            program = self.next_file
+        else:
+            self.assertEqual(file_digest(installed), self.launcher_digest(copy),
+                             f"{context}: the launcher copy is not {copy}'s")
+            program = installed
+        run = self.run_program(program, "--recover", root)
+        self.assertEqual((run.code, run.stderr), (0, ""), f"{context}: {described(run)}")
+        self.assertEqual(reported(run), ["install: nothing", f"update: {outcome}",
+                                         *(f"swept: {name}" for name in swept)],
+                         f"{context}: {described(run)}")
+        self.assertIsNone(run.handed_over, f"{context}: {described(run)}")
+        self.assertEqual(held(root), self.held_as(release), f"{context}: not as {release} is")
+
+    def kill_at_every_pass(self, point: str) -> list[str | None]:
+        """Kills the installed copy's update of a copy of the base installation from the feed at
+        each pass of `point` in turn, each copy recovered as the player's next start recovers it
+        to the release KILLS says of the pass, until an update runs past every pass, which must
+        update its copy as an update nothing stops does. Gives the phase each kill left the
+        update's journal in, in turn, None where it left none."""
+        installed = self.base_installation()
+        left: list[str | None] = []
+        for at in range(1, MOST_PASSES + 1):
+            fault = f"{point}:{at}"
+            root = self.copy_of(installed.root, fault)
+            run = self.update_killed_at(root, fault)
+            if run.code == 0:
+                self.assert_updated_itself(run, fault)
+                self.assertEqual(held(root), installed.after, f"{fault}: not as {NEXT} is")
+                remove_tree(root)
+                return left
+            self.assert_killed(run, fault, RELEASE_PHASES)
+            known = KILLS.get((point, at), KILLS.get((point, None)))
+            if known is None:
+                self.fail(f"{fault}: the update passed {point} more often than it is known to")
+            phase = journal_phase(root)
+            self.assertIn(phase, known, f"{fault}: the journal is left {phase}")
+            copy, outcome, release = known[phase]
+            # Without a journal, every name left is the recovery's to sweep: the release's
+            # download at least, which comes before the first pass.
+            swept = leftovers(root) if phase is None else []
+            if phase is None:
+                self.assertNotEqual(swept, [], f"{fault}: nothing was left to sweep")
+            self.assert_recovered(root, fault, copy, outcome, swept, release)
+            left.append(phase)
+            remove_tree(root)
+        self.fail(f"the update never ran past {MOST_PASSES} passes of {point}")
 
     def test_the_candidate_and_next_files_check_their_payloads(self):
         # The launcher reads the section table payload.py wrote after a stripped, optimised
@@ -531,26 +795,10 @@ class UpdateRehearsalTests(unittest.TestCase):
         asked = len(self.feed.requests)
 
         # The installed copy updates its own installation from the feed's release, then hands
-        # over to the copy it put in place. On Windows it cannot remove the copy it runs from,
-        # and the new copy removes it once it exited; Linux removes a running program's file, so
-        # the old copy removes it itself and the new copy finds none.
+        # over to the copy it put in place.
         run = self.run_program(root / INSTALLED_COPY, "--update", root, "--yes", "--feed",
                                self.feed.base)
-        self.assert_ran(run)
-        self.assertEqual(phases(run), RELEASE_PHASES, described(run))
-        lines = past_progress(run)
-        self.assertEqual(len(lines), 6, described(run))
-        updated, probed, retired = lines[:3]
-        self.assertEqual(updated, f"updated: {CANDIDATE} -> {NEXT} (feed)")
-        # The game changed, so the staged one was probed, and it answered.
-        self.assertEqual(probed, "probed: staged")
-        self.assert_handed_over(run, lines[3:])
-        if WINDOWS:
-            self.assertRegex(retired, LEFT_RETIRED)
-            self.assertEqual(lines[5], "retired: removed 1, kept 0")
-        else:
-            self.assertEqual(retired, "retired: removed")
-            self.assertEqual(lines[5], "retired: removed 0, kept 0")
+        self.assert_updated_itself(run)
 
         self.assert_updated(root, before)
         self.assert_read_as_the_launcher_reads(self.feed.requests[asked:])
@@ -602,6 +850,69 @@ class UpdateRehearsalTests(unittest.TestCase):
         self.assertEqual(len(self.feed.requests), asked, "the offline update asked the feed")
         self.assertEqual(file_digest(self.next_file), self.next_file_digest,
                          "the next release's launcher file changed")
+
+    def test_every_fault_point_recovers_to_old_or_new(self):
+        # Before its journal, what the update fetched and staged is swept; the journal, written
+        # last of the staging, has it taken back.
+        staging = self.kill_at_every_pass("update.stage")
+        self.assertGreater(len(staging), 1, staging)
+        self.assertEqual(staging, [None] * (len(staging) - 1) + ["staged"])
+        # Each installed file the update replaces or removes moved aside, then each new one put
+        # in place, is taken back.
+        moved = moves(runtime_files(self.candidate_runtime), runtime_files(self.next_runtime))
+        self.assertEqual(self.kill_at_every_pass("update.move"), ["swapping"] * moved)
+        # The installed launcher copy moved aside is taken back; the new one in its place has the
+        # update finished, by that copy itself, which is never moved.
+        self.assertEqual(self.kill_at_every_pass("launcher.replace"), ["swapping"] * 2)
+        # The swap recorded is taken back; the receipt written has the update finished; the
+        # journal committed, cleaned up.
+        self.assertEqual(self.kill_at_every_pass("update.commit"),
+                         ["swapping", "swapping", "committed"])
+        # Each step of the cleanup is finished by the next start's.
+        cleanup = self.kill_at_every_pass("update.cleanup")
+        self.assertGreater(len(cleanup), 0)
+        self.assertEqual(set(cleanup), {"committed"})
+
+    def test_a_kill_during_recovery_still_recovers(self):
+        # Three installed files moved aside, then the next start's recovery killed at each pass of
+        # its rollback in turn: the start after it takes back what is left, until a recovery runs
+        # past every pass and takes the update back itself.
+        first = "update.move:3"
+        for at in range(1, MOST_PASSES + 1):
+            fault = f"{ROLLBACK_POINT}:{at}"
+            context = f"{first}, then {fault}"
+            root = self.killed_copy(first, "swapping", context)
+            run = self.run_program(root / INSTALLED_COPY, "--recover", root, fault=fault)
+            if run.code == 0:
+                self.assertEqual((run.stderr, reported(run), run.handed_over),
+                                 ("", ["install: nothing", "update: rolledBack"], None),
+                                 f"{context}: {described(run)}")
+                self.assertEqual(held(root), self.held_as(CANDIDATE), f"{context}: not as before")
+                remove_tree(root)
+                break
+            self.assert_killed(run, context, RECOVERY_PHASES)
+            # A kill after the rollback's last step, the journal's removal, leaves nothing to do.
+            phase = journal_phase(root)
+            if phase is not None:
+                self.assertEqual(phase, "rollingBack", context)
+            outcome = "nothing" if phase is None else "rolledBack"
+            self.assert_recovered(root, context, CANDIDATE, outcome, [], CANDIDATE)
+            remove_tree(root)
+        else:
+            self.fail(f"the recovery never ran past {MOST_PASSES} passes of {ROLLBACK_POINT}")
+        self.assertGreater(at, 1, "the rollback passed no point")
+
+        # The new launcher copy put in place, then that copy's recovery killed once its journal
+        # records the update committed, or once the staging is gone: the start after it cleans up.
+        first = "launcher.replace:2"
+        for fault in ("update.commit:3", "update.cleanup:1"):
+            context = f"{first}, then {fault}"
+            root = self.killed_copy(first, "swapping", context)
+            run = self.run_program(root / INSTALLED_COPY, "--recover", root, fault=fault)
+            self.assert_killed(run, context, RECOVERY_PHASES)
+            self.assertEqual(journal_phase(root), "committed", context)
+            self.assert_recovered(root, context, NEXT, "cleanedUp", [], NEXT)
+            remove_tree(root)
 
 
 def report_times(case: str, run: Run) -> None:
