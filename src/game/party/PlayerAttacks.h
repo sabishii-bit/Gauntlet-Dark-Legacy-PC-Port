@@ -277,6 +277,7 @@ private:
     struct MeleeTarget {
         MissileTarget body;
         f32 distance = 0;
+        bool contact = false; ///< met by the step, not found by the fresh search
     };
     std::optional<MeleeTarget> meleeTarget(const PlayerActor& actor, const Targets& targets,
                                            const Vec3& facing, f32 reach) const;

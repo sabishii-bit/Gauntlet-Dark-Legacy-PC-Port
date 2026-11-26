@@ -5404,17 +5404,43 @@ TEST_CASE("ranged prediction includes only live Hurt-mode party melee fallback",
     CHECK(f.attacks.rangedOnly(actor, f.targets));
 }
 
-TEST_CASE("automatic melee leaves both forms of Death alone without removing manual targeting",
-          "[game][player-attacks][combat-settings][auto-melee]") {
+TEST_CASE("automatic melee swings at either form of Death in contact for a player without the halo",
+          "[game][player-attacks][combat-settings][auto-melee][death]") {
+    // The forced swing asks nothing of the enemy's type (0x80083078-0x800830C4), so a Death
+    // that PlayerCollideItems met seeds it as any of the swarm does (pmotion.c 3655).
     Fixture f;
     auto& enemies = f.opponents.enemies();
     enemies.open(f.device, test::deathArchive(), nullptr, 4, {}, 1);
     REQUIRE(enemies.loadKind(kDeathKind));
     const s32 tier = GENERATE(1, 2);
-    REQUIRE(enemies.spawn({.kind = kDeathKind, .tier = tier, .position = {0, 0, 2}, .placed = true},
-                          {}));
+    const auto death = enemies.spawn(
+        {.kind = kDeathKind, .tier = tier, .position = {0, 0, 2}, .placed = true}, {});
+    REQUIRE(death);
     const auto& actor = f.players[0].actor;
+    REQUIRE(enemies.playerContact(actor.followPoint(), actor.followPoint(), actor.reach(),
+                                  actor.height() * 0.5f) == death);
     REQUIRE(f.attacks.aim(actor, actor.facing(), f.targets));
+    REQUIRE(f.attacks.meleeSense(actor, false, f.targets).range == MeleeRange::Swing);
+    CHECK(f.attacks.automaticMeleeDeed(actor, f.targets, actor.facing()) == PlayerDeed::AutoMelee);
+    CHECK(f.attacks.attackDeed(actor, false, f.targets) == PlayerDeed::Melee);
+}
+
+TEST_CASE("automatic melee leaves a Death it is not in contact with alone, though a swing reaches "
+          "him",
+          "[game][player-attacks][combat-settings][auto-melee][death]") {
+    // PlayerGetTarget's own search admits Death only with flags 0x80000 (enemy.c 947-949), which
+    // its call never passes (0x80086ED0-0x80086EF8), so only the step's contact gives him to the
+    // forced swing. A pressed swing still finds him.
+    Fixture f;
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, test::deathArchive(), nullptr, 4, {}, 1);
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const s32 tier = GENERATE(1, 2);
+    REQUIRE(enemies.spawn(
+        {.kind = kDeathKind, .tier = tier, .position = {0, 0, 3.5f}, .placed = true}, {}));
+    const auto& actor = f.players[0].actor;
+    REQUIRE_FALSE(enemies.playerContact(actor.followPoint(), actor.followPoint(), actor.reach(),
+                                        actor.height() * 0.5f));
     REQUIRE(f.attacks.meleeSense(actor, false, f.targets).range == MeleeRange::Swing);
     CHECK(f.attacks.automaticMeleeDeed(actor, f.targets, actor.facing()) == PlayerDeed::None);
     CHECK(f.attacks.attackDeed(actor, false, f.targets) == PlayerDeed::Melee);

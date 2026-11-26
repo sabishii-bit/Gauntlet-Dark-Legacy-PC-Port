@@ -300,11 +300,13 @@ TEST_CASE("under Auto Melee a hero walking at an enemy swings in the update whos
 }
 
 TEST_CASE("a hero without the Anti-Death halo walking at Death is held off him as by the rest of "
-          "the swarm",
-          "[game][screens][assets][death][auto-attack-stop]") {
+          "the swarm, and under Auto Melee swings at him",
+          "[game][screens][assets][death][auto-attack-stop][auto-melee]") {
     // PlayerCollideItems passes only IT of the swarm, so Death is met at col_radius and his
     // radius (pmotion.c 4126-4145): with Auto Attack the step stops dead there
     // (0x80082820-0x8008283C), and otherwise the port's slide holds the feet a footprint off him.
+    // What the stopped step met seeds the forced swing, which asks nothing of his type
+    // (0x80083078-0x800830C4).
     const auto root =
         test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path().parent_path().parent_path();
     test::assetOrSkip("MONSTERS/DEATH/ANIM.PS2");
@@ -321,6 +323,7 @@ TEST_CASE("a hero without the Anti-Death halo walking at Death is held off him a
     f32 stride = 0;
     std::optional<Vec3> rest;
     bool drained = false;
+    bool swung = false;
     for (s32 frame = 0; frame < fps * 3; ++frame) {
         // Measured against where he stood as the step was taken; he comes on to drain the hero.
         const Vec3 at = fields.gruntAt();
@@ -337,11 +340,13 @@ TEST_CASE("a hero without the Anti-Death halo walking at Death is held off him a
             rest = actor.position();
         }
         drained = drained || fields.scene.enemies().draining(fields.grunt);
+        swung = swung || fields.scene.animator(FieldsGrunt::kPlayer)->meleeing();
     }
     REQUIRE(stride > 0);
     CAPTURE(nearest, stride, held, footprint);
     // Held off, he still comes to his own touch and drains.
     CHECK(drained);
+    CHECK(swung == stops);
     if (stops) {
         REQUIRE(rest);
         CHECK(nearest >= held - 1e-4f);

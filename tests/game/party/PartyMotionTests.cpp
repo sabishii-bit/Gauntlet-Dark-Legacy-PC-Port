@@ -2856,6 +2856,42 @@ TEST_CASE("an unpressed walk asks for its swing once its step and Death's hold a
     CHECK(f.players[0].figure->animator().meleeing());
 }
 
+TEST_CASE("a halo wearer whose walk takes hold of Death asks for no unpressed swing at him",
+          "[game][party-motion][death][auto-melee][assets]") {
+    // The halo's branch leaves PlayerMotion's choice before the forced swing is tried
+    // (pmotion.c 1621-1639 against 0x80083040-0x800830D0), so the step that meets Death takes
+    // hold of him; only a hold refused leaves the swing to strike him.
+    const auto root = test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2")
+                          .parent_path()
+                          .parent_path()
+                          .parent_path()
+                          .parent_path();
+    const bool holds = GENERATE(false, true);
+    CAPTURE(holds);
+    test::FakeRenderDevice device;
+    Fixture f;
+    auto& player = f.players[0];
+    f.players[1].life = PlayerLife::InTower;
+    player.figure = PlayerFigure::load(device, root, player.actor.save(), Entrance::Skip);
+    REQUIRE(player.figure);
+    f.events.advanceTurbo = [](usize, s32, f32) {};
+    f.events.perform = [](usize, PartyMotion::Action) {};
+    // Death stands ahead, where the walk's first step meets him.
+    f.events.grabDeath = [holds](usize i, s32, bool may, f32) -> std::optional<Vec3> {
+        return i == 0 && may && holds ? std::optional{Vec3{0, 0, 3}} : std::nullopt;
+    };
+    s32 asked = 0;
+    f.events.automaticMeleeDeed = [&asked](usize, const Vec3&) {
+        ++asked;
+        return PlayerDeed::AutoMelee;
+    };
+    f.inputs[3].move = {{0, 1}, 1};
+    f.step();
+    CHECK(asked == (holds ? 0 : 1));
+    CHECK(player.figure->animator().grabbingDeath() == holds);
+    CHECK(player.figure->animator().meleeing() == !holds);
+}
+
 static_assert(std::is_abstract_v<PartyMotion::Level>);
 static_assert(std::is_base_of_v<PartyCombo::Level, PartyMotion::Level>);
 static_assert(!std::is_constructible_v<test::ScriptedMotion, test::MotionScript&&>,

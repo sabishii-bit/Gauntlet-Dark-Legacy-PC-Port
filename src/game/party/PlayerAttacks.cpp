@@ -2008,7 +2008,10 @@ PlayerDeed PlayerAttacks::automaticMeleeDeed(const PlayerActor& actor, const Tar
     if (!body.creature() && body.family() != TargetFamily::Generator) {
         return PlayerDeed::None;
     }
-    if (body.family() == TargetFamily::Enemy &&
+    // The forced swing asks nothing of the enemy's type (0x80083078-0x800830C4), but only the
+    // step's contact can give it Death: PlayerGetTarget's own search passes him by
+    // (closest_enemy without flags 0x80000).
+    if (body.family() == TargetFamily::Enemy && !target->contact &&
         targets.opponents.enemies().kindOf(body.index()) == kDeathKind) {
         return PlayerDeed::None;
     }
@@ -2074,7 +2077,7 @@ std::optional<PlayerAttacks::MeleeTarget> PlayerAttacks::meleeTarget(const Playe
         const f32 distance =
             glm::distance(acquisition->point, actor.followPoint()) - contact->radius;
         if (distance < reach) {
-            return MeleeTarget{*contact, distance};
+            return MeleeTarget{.body = *contact, .distance = distance, .contact = true};
         }
         return std::nullopt;
     }
