@@ -154,10 +154,10 @@ jobs:
           if-no-files-found: warn
 
   # The launcher's cargo workspace under src/launcher: formatting, clippy and its crates'
-  # tests, then the optimised headless program and the script tests that drive it. Only
-  # the crate registries are cached; its build is too large to share the cache with vcpkg
-  # and the lint shards, so it builds from scratch with line tables only and no
-  # incremental state, neither of which anything here reads.
+  # tests, then the optimised headless program, the update rehearsal's two programs and
+  # the script tests that drive them. Only the crate registries are cached; its build is
+  # too large to share the cache with vcpkg and the lint shards, so it builds from scratch
+  # with line tables only and no incremental state, neither of which anything here reads.
   launcher:
     name: Launcher (${{ matrix.os }})
     needs: changes
@@ -191,12 +191,17 @@ jobs:
         run: python scripts/launcher.py check
       - name: The headless program, optimised
         run: python scripts/launcher.py build --release --package gdl-launcher-headless
-      # The program is named so that the parity tests fail, not skip, when it is missing,
-      # and never run the debug build the check left instead.
+      # The update rehearsal's two test-hooks programs, the candidate and the next version,
+      # which never ship: built into a profile of their own beside the release build.
+      - name: The rehearsal's test-hooks programs
+        run: python scripts/launcher.py rehearsal-build
+      # The programs are named so that the parity tests and the rehearsal fail, not skip,
+      # when they are missing, and never run the debug build the check left instead.
       - name: Script tests against the built launcher
         run: python -m unittest discover -s tests/scripts -p "test_launcher*.py" -v
         env:
           GDL_LAUNCHER_BIN: build/launcher/release/gdl-launcher-headless${{ runner.os == 'Windows' && '.exe' || '' }}
+          GDL_LAUNCHER_REHEARSAL: build/launcher/rehearsal
 
   # Every unit under the fast profile, in eight shards, each starting from the clean
   # results its predecessor saved: a push re-lints only what it reached. The cache is
