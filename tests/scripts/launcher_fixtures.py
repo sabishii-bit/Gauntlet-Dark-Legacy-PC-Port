@@ -503,8 +503,10 @@ def run_launcher(command: Sequence[str], env: Mapping[str, str] | None,
                  timeout: float = LAUNCHER_TIMEOUT) -> Run:
     """Runs a launcher, `command` with the environment `env`, without a window, tethered to this
     process, and reads both its streams to their end, which the copy it hands over to shares, so a
-    run that hands over ends once that copy has exited too. Past `timeout` seconds the run and the
-    copy it named are ended and the test fails with what they wrote."""
+    run that hands over ends once that copy has exited too. The run is reaped only then: the copy
+    waits for it by its process id, which on Linux names it only until it is reaped, so a run
+    reaped as it exited could be gone before that copy looks. Past `timeout` seconds the run and
+    the copy it named are ended and the test fails with what they wrote."""
     command = tuple(str(part) for part in command)
     deadline = time.monotonic() + timeout
     out: list[Line] = []
@@ -522,15 +524,20 @@ def run_launcher(command: Sequence[str], env: Mapping[str, str] | None,
                                           env=None if env is None else dict(env),
                                           creationflags=NO_WINDOW, start_new_session=not WINDOWS)
     readers = [_reader(process.stdout, out, heard), _reader(process.stderr, err)]
-    code = exited = None
-    try:
-        code = process.wait(timeout=max(0.0, deadline - time.monotonic()))
-        exited = time.monotonic()
-    except subprocess.TimeoutExpired:
-        pass
+    exits: list[float] = []
+    watcher = _exit_watch(process, exits)
     for reader in readers:
         reader.join(max(0.0, deadline - time.monotonic()))
-    late = code is None or any(reader.is_alive() for reader in readers)
+    code = exited = None
+    if not any(reader.is_alive() for reader in readers):
+        try:
+            code = process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            exits.append(time.monotonic())
+            watcher.join(END_GRACE)
+            exited = min(exits)
+        except subprocess.TimeoutExpired:
+            pass
+    late = code is None
     if late:
         _end(process, handed[0] if handed else None)
     for reader, stream in zip(readers, (process.stdout, process.stderr)):
@@ -543,6 +550,25 @@ def run_launcher(command: Sequence[str], env: Mapping[str, str] | None,
                              + f"; it wrote:\n{_joined(out)}and on its errors:\n{_joined(err)}")
     return Run(command, code, started, exited, tuple(out), tuple(err),
                handed[0] if handed else None)
+
+
+def _exit_watch(process: subprocess.Popen, exits: list[float]) -> threading.Thread:
+    """A started thread that notes in `exits`, by `time.monotonic`, when `process` exits, without
+    reaping it: Windows' wait leaves the process to the handle this process holds, and on Linux
+    waitid is told not to take the exit's status. A process reaped first is noted as it is found
+    gone."""
+    def watch() -> None:
+        try:
+            if WINDOWS:
+                process.wait()
+            else:
+                os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT)
+        except ChildProcessError:
+            pass  # reaped already, by the wait that followed the end of its streams
+        exits.append(time.monotonic())
+    thread = threading.Thread(target=watch, name="launcher-exit", daemon=True)
+    thread.start()
+    return thread
 
 
 def _end(process: subprocess.Popen, handed_over: int | None) -> None:
