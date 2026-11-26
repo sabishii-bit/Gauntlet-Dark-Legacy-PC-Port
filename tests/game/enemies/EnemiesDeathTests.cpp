@@ -377,9 +377,6 @@ TEST_CASE("Anti Death holds movement and outgoing drain only while a live contac
     SECTION("unequipping releases even a stale held slot") {
         players[0].antiDeath = false;
     }
-    SECTION("losing contact releases even a stale held slot") {
-        players[0].position += Vec3{0, 0, 10};
-    }
     SECTION("losing height overlap releases even a stale held slot") {
         players[0].position.y += 20;
     }
@@ -412,6 +409,38 @@ TEST_CASE("Anti Death holds movement and outgoing drain only while a live contac
     }
     CHECK((enemies.positionOf(*slot) != held || enemies.draining(*slot) ||
            enemies.memoryOf(*slot).seekHeading != heldHeading));
+}
+
+TEST_CASE("a hold made by a step stopped short of Death keeps him where he stands",
+          "[death][enemies][death-hold]") {
+    // Auto Attack stops a halo wearer's step that would end within its whole width and his
+    // radius, so the hold that step makes leaves its feet up to a stride beyond that touch. Let
+    // be, he walks away from the wearer.
+    test::FakeRenderDevice device;
+    Enemies enemies;
+    enemies.open(device, test::deathArchive(), nullptr, 1, {}, 1);
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const auto slot = enemies.spawn({.kind = kDeathKind, .tier = 1, .placed = true}, {});
+    REQUIRE(slot);
+    std::array players{
+        EnemyView{.player = 1, .position = {20, 0, 0}, .antiDeath = true, .collisionRadius = 1.5f}};
+    // Clear placement stun first, so a stuck body cannot pass for a held one.
+    for (s32 frame = 0; frame < 45; ++frame) {
+        enemies.update(2, 1.0f / 30, players);
+    }
+    const Vec3 held = enemies.positionOf(*slot);
+    constexpr f32 kStride = 0.4f; // past the touch, as a stopped step leaves it
+    players[0].position = held + Vec3{players[0].width() + enemies.radiusOf(*slot) + kStride, 0, 0};
+    players[0].heldDeath = *slot;
+    for (s32 frame = 0; frame < 30; ++frame) {
+        enemies.update(2, 1.0f / 30, players);
+        CHECK(enemies.positionOf(*slot) == held);
+    }
+    players[0].heldDeath = -1;
+    for (s32 frame = 0; frame < 15; ++frame) {
+        enemies.update(2, 1.0f / 30, players);
+    }
+    CHECK(enemies.positionOf(*slot).x < held.x - 1);
 }
 
 TEST_CASE("holding Death does not preserve an expired placement stun", "[death][death-hold]") {

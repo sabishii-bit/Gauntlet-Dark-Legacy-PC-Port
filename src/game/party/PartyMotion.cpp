@@ -229,6 +229,13 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
     std::vector<CameraSubject> subjects;
     subjects.reserve(players.size());
     std::vector<std::optional<usize>> contacts(players.size());
+    // A body a capture or a partner's combo takes aside makes no step, so it lets go of the
+    // Death it held: the swarm takes a hold for one this update's step made.
+    const auto letDeathGo = [&](usize index) {
+        if (players[index].deathHeld >= 0) {
+            level.grabDeath(index, ticks, false, players[index].actor.yaw());
+        }
+    };
     for (usize i = 0; i < players.size(); ++i) {
         players[i].hitFlashTicks = std::max(0, players[i].hitFlashTicks - ticks);
         PlayerActor& actor = players[i].actor;
@@ -244,6 +251,7 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             players[i].transport.clear();
             players[i].knockback.clear();
         } else if (players[i].capture.active()) {
+            letDeathGo(i);
             players[i].knockback.clear();
             PlayerCapture& capture = players[i].capture;
             const PlayerDeed deed = capture.held() ? PlayerDeed::Grabbed : PlayerDeed::Thrown;
@@ -262,6 +270,7 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         // A body its partner's combo has aside goes where the combo takes it and plays what
         // it asks: hung on the partner, flying as a pinball or steered as a charger.
         if (!down && PartyCombo::aside(players[i])) {
+            letDeathGo(i);
             players[i].knockback.clear();
             if (ComboMove::flies(players[i].combo)) {
                 PartyCombo::fly(players, i, ticks, seconds, collision, level);

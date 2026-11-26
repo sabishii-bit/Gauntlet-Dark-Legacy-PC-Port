@@ -2083,6 +2083,42 @@ TEST_CASE("Death's contact and hold are judged against the yaw the body had as i
     CHECK(grabYaws == std::vector<f32>{0.0f, bodyYaws[0]});
 }
 
+TEST_CASE("a halo wearer a capture or a partner's combo takes aside lets go of the Death it held",
+          "[game][party-motion][death][death-hold]") {
+    // The swarm holds Death still for a hold this update's step made, so a body that makes no
+    // step this update holds him no longer.
+    Fixture f;
+    constexpr s32 kDeath = 4;
+    f.players[0].deathHeld = kDeath;
+    std::vector<bool> asked; // whether each of member 0's grabs might hold
+    f.events.grabDeath = [&](usize i, s32, bool allowed, f32) -> std::optional<Vec3> {
+        if (i == 0) {
+            asked.push_back(allowed);
+            f.players[0].deathHeld = -1;
+        }
+        return std::nullopt;
+    };
+    SECTION("captured") {
+        const Mat4 hand = glm::translate(Mat4{1}, Vec3{0, 10, 0});
+        LevelOpponents::applyGrab({3, 0, hand, Vec3{0}, 0}, true, f.players);
+        REQUIRE(f.players[0].capture.active());
+    }
+    SECTION("flung by a partner's combo") {
+        f.events.advanceTurbo = [](usize, s32, f32) {};
+        PartyCombo::begin(f.players, 1, 0);
+        f.players[0].combo.grabberClass = ComboMove::kWarrior;
+        f.players[0].combo.role = ComboRole::Thrown;
+        f.players[0].combo.ticksLeft = ComboMove::kFlightTicks;
+        REQUIRE(PartyCombo::aside(f.players[0]));
+    }
+    f.step();
+    CHECK(asked == std::vector<bool>{false});
+    CHECK(f.players[0].deathHeld == -1);
+    // Holding nothing, it asks nothing.
+    f.step();
+    CHECK(asked.size() == 1);
+}
+
 TEST_CASE("a member walking into another is stopped and shoves them along",
           "[game][screens][party-motion][party-collision]") {
     Fixture f;

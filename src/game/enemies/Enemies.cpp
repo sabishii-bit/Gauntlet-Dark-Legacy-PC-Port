@@ -1251,15 +1251,13 @@ void Enemies::step(f32 seconds, std::span<const EnemyView> players,
         // The tick's default action (do_enemies' daction): the stance, or for the scorpion
         // the walk, which then also refuses the stance and, as loud, a run.
         enemy.animator.request(enemyKind(enemy.kind).idle);
-        // A halo's hold, met at the holder's whole width, keeps him where he stands.
+        // A halo's hold keeps him where he stands. The hold is what its holder's step met this
+        // update, so it is not measured again from the feet, which a step stopped short of him
+        // leaves up to a stride beyond his touch.
         const bool held =
             enemy.kind == kDeathKind && std::ranges::any_of(players, [&](const EnemyView& player) {
-                constexpr f32 kContactTolerance = 0.001f;
                 return player.heldDeath == i && !player.hidden && !player.captured &&
-                       player.antiDeath &&
-                       flatDistance(player.position, enemy.position) <=
-                           player.width() + enemy.radius + kContactTolerance &&
-                       enemy.position.y <= player.position.y + player.height &&
+                       player.antiDeath && enemy.position.y <= player.position.y + player.height &&
                        enemy.position.y + enemyKind(enemy.kind).height >= player.position.y;
             });
         if (held) {
