@@ -684,7 +684,9 @@ impl SectionsError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
     use std::error::Error;
+    use std::fmt::Write as _;
     use std::fs::{self, File};
     use std::io::{self, Cursor, Read, Seek, SeekFrom};
     use std::ops::Range;
@@ -696,10 +698,11 @@ mod tests {
     };
     use gdl_fixtures::{
         FAKE_CERTIFICATE_LEN, RuntimeFiles, SparseFile, append_sections, append_sections_at,
-        fake_sign, sha256_hex, table_and_trailer, tiny_elf, tiny_pe,
+        fake_sign, sha256_hex, table_and_trailer, tiny_elf, tiny_pe, unhex,
     };
     use gdl_media::Sha256Digest;
     use gdl_release::Platform;
+    use serde::Deserialize;
     use serde_json::{Value, json};
 
     use super::{
@@ -2174,6 +2177,221 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The section cases the release scripts' writer and reader are held to beside this reader.
+    const VECTORS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../tests/scripts/data/launcher/sections-vectors.json"
+    ));
+
+    /// The shared file. An unknown field is refused, so none goes untested here.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Vectors {
+        schema: u32,
+        programs: VectorPrograms,
+        cases: Vec<VectorCase>,
+    }
+
+    /// The tiny PE and the tiny ELF program, in hexadecimal.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct VectorPrograms {
+        pe: String,
+        elf: String,
+    }
+
+    /// A launcher file built by its recipe, and what reading it gives.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct VectorCase {
+        name: String,
+        /// The program the file begins with: `pe` or `elf`.
+        program: String,
+        /// Each section's name and bytes, in hexadecimal.
+        sections: Vec<(String, String)>,
+        /// `writer` for the table the fixtures write, at the residue given.
+        table: Option<String>,
+        residue: Option<u64>,
+        /// The table's exact text, in place of the writer's, padded with spaces to `tableLength`
+        /// bytes when that is given.
+        table_text: Option<String>,
+        table_length: Option<usize>,
+        #[serde(default)]
+        sign: bool,
+        /// The signature removed again: the file cut at its certificate table, the data directory
+        /// cleared.
+        #[serde(default)]
+        unsign: bool,
+        /// Bytes appended after all the rest, in hexadecimal.
+        append: Option<String>,
+        #[serde(default)]
+        edits: Vec<VectorEdit>,
+        /// The file read with its certificate table's data directory cleared, as though it had
+        /// none.
+        #[serde(default)]
+        ignore_certificates: bool,
+        /// `accepted`, or the rule the file is refused for.
+        expect: String,
+        program_length: Option<u64>,
+        /// Each section's name, offset and size as read.
+        read: Option<Vec<(String, u64, u64)>>,
+        /// The SHA-256 digest of the whole file built.
+        written_sha256: Option<String>,
+    }
+
+    /// A byte changed by exclusive or, at an offset from a place the build knows.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct VectorEdit {
+        at: String,
+        offset: i64,
+        xor: String,
+    }
+
+    fn vectors() -> Vectors {
+        let vectors: Vectors = serde_json::from_str(VECTORS).expect("the shared vectors parse");
+        assert_eq!(vectors.schema, 1);
+        vectors
+    }
+
+    /// The bytes hexadecimal text spells.
+    fn bytes_of(text: &str) -> Vec<u8> {
+        unhex(&Value::from(text))
+    }
+
+    /// `bytes` in lower-case hexadecimal.
+    fn hex_of(bytes: &[u8]) -> String {
+        let mut text = String::with_capacity(2 * bytes.len());
+        for byte in bytes {
+            write!(text, "{byte:02x}").expect("text is written to a String");
+        }
+        text
+    }
+
+    /// The file a case's recipe builds: the program; each section's bytes; the fixtures' table at
+    /// the case's residue, or the case's own text closed by its trailer; then the signature, its
+    /// removal, the bytes appended and the edits, each edit from where the build put what it names.
+    fn build(case: &VectorCase, programs: &VectorPrograms) -> Vec<u8> {
+        let name = &case.name;
+        let program = match case.program.as_str() {
+            "pe" => bytes_of(&programs.pe),
+            "elf" => bytes_of(&programs.elf),
+            other => panic!("{name}: no program {other:?}"),
+        };
+        let sections: Vec<(&str, Vec<u8>)> = case
+            .sections
+            .iter()
+            .map(|(section, data)| (section.as_str(), bytes_of(data)))
+            .collect();
+        let mut file = program.clone();
+        let table = file.len() + sections.iter().map(|(_, data)| data.len()).sum::<usize>();
+        let mut anchors =
+            BTreeMap::from([("start", 0), ("programEnd", file.len()), ("table", table)]);
+        match (case.table.as_deref(), &case.table_text, case.residue) {
+            (Some("writer"), None, Some(residue)) if case.table_length.is_none() => {
+                let listed: Vec<(&str, &[u8])> = sections
+                    .iter()
+                    .map(|(section, data)| (*section, data.as_slice()))
+                    .collect();
+                append_sections(&mut file, &listed, residue);
+            }
+            (None, Some(text), None) => {
+                for (_, data) in &sections {
+                    file.extend_from_slice(data);
+                }
+                let mut text = text.clone().into_bytes();
+                if let Some(len) = case.table_length {
+                    assert!(len >= text.len(), "{name}: a table is padded, never cut");
+                    text.resize(len, b' ');
+                }
+                file.extend(table_and_trailer(&text));
+            }
+            _ => panic!("{name}: a table is the writer's at a residue, or a text"),
+        }
+        anchors.insert("trailer", file.len() - TRAILER);
+        if case.sign {
+            fake_sign(&mut file);
+            anchors.insert("certificates", file.len() - FAKE_CERTIFICATE_LEN as usize);
+        }
+        if case.unsign {
+            file.truncate(anchors["certificates"]);
+            set_certificates(&mut file, 0, 0);
+        }
+        if let Some(append) = &case.append {
+            file.extend(bytes_of(append));
+        }
+        anchors.insert("end", file.len());
+        for edit in &case.edits {
+            let Some(&anchor) = anchors.get(edit.at.as_str()) else {
+                panic!("{name}: no place {:?} to edit from", edit.at);
+            };
+            let at = i64::try_from(anchor).unwrap() + edit.offset;
+            let mask = bytes_of(&edit.xor);
+            assert_eq!(mask.len(), 1, "{name}: an edit changes one byte");
+            file[usize::try_from(at).unwrap()] ^= mask[0];
+        }
+        file
+    }
+
+    #[test]
+    fn the_vectors_programs_are_the_fixtures() {
+        let vectors = vectors();
+        for (kind, given, fixture) in [
+            ("pe", &vectors.programs.pe, tiny_pe()),
+            ("elf", &vectors.programs.elf, tiny_elf()),
+        ] {
+            let hex = hex_of(&fixture);
+            assert!(
+                *given == hex,
+                "the vectors' {kind} program is not the fixture's, which is\n{hex}"
+            );
+        }
+        assert_eq!(tiny_pe().len() as u64, PE_END);
+        assert_eq!(tiny_elf().len() as u64, ELF_END);
+    }
+
+    #[test]
+    fn cases_follow_the_shared_vectors() {
+        let vectors = vectors();
+        assert!(!vectors.cases.is_empty());
+        let mut names = BTreeSet::new();
+        for case in &vectors.cases {
+            let name = &case.name;
+            assert!(names.insert(name.as_str()), "{name} twice");
+            let accepted = case.expect == "accepted";
+            assert_eq!(
+                (case.program_length.is_some(), case.read.is_some()),
+                (accepted, accepted),
+                "{name}: what is read is given for an accepted case alone"
+            );
+            assert_eq!(
+                case.written_sha256.is_some(),
+                accepted && case.table.is_some(),
+                "{name}: the file's digest is given for an accepted case of the writer's alone"
+            );
+            let mut file = build(case, &vectors.programs);
+            if let Some(digest) = &case.written_sha256 {
+                assert_eq!(&sha256_hex(&file), digest, "{name}: the file built");
+            }
+            if case.ignore_certificates {
+                set_certificates(&mut file, 0, 0);
+            }
+            match open_and_verify(file) {
+                Ok(found) => {
+                    assert_eq!(case.expect, "accepted", "{name}");
+                    assert_eq!(Some(found.program_length()), case.program_length, "{name}");
+                    let read: Vec<(String, u64, u64)> = found
+                        .sections()
+                        .iter()
+                        .map(|section| (section.name.clone(), section.offset, section.size))
+                        .collect();
+                    assert_eq!(Some(read), case.read, "{name}");
+                }
+                Err(error) => assert_eq!(error.rule(), case.expect, "{name}: {error}"),
+            }
+        }
     }
 
     #[test]
