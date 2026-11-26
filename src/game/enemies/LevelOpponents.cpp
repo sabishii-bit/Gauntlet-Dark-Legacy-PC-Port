@@ -554,11 +554,11 @@ bool LevelOpponents::meetsCreature(const PlayerActor& player, const Vec3& from, 
     const Vec3 lift{0.0f, BodyCollision::contactHeight(player), 0.0f};
     const Vec3 start = from + lift;
     const Vec3 end = to + lift;
-    // A charge runs on into the swarm (0x80082724-0x80082760). Death is left to the slide,
-    // which brings a halo wearer to the touch its hold wants.
+    // A charge runs on into the swarm (0x80082724-0x80082760). Of the swarm only IT is passed,
+    // so Death stops the step too (pmotion.c 4126-4134); a halo wearer holds him through what
+    // the step met, before it was stopped.
     if (!charging &&
-        m_enemies.playerContact(start, end, player.reach(), 0.5f * player.height(), nullptr, false)
-            .has_value()) {
+        m_enemies.playerContact(start, end, player.reach(), 0.5f * player.height()).has_value()) {
         return true;
     }
     // CritterMoveNodeCol meets a great one's solid parts or else its body; no boss part is
@@ -582,12 +582,6 @@ Vec3 LevelOpponents::resolveMovement(const PlayerActor& player, const Vec3& from
         return {from.x, to.y, from.z};
     }
     auto bodies = m_enemies.targets();
-    if ((PowerupEffects::of(player.save().progress().inventory).armor & DeathRules::kProtection) ==
-        0) {
-        std::erase_if(bodies, [this](const MissileTarget& body) {
-            return m_enemies.kindOf(body.id) == kDeathKind;
-        });
-    }
     const auto bosses = m_bosses.targets();
     bodies.insert(bodies.end(), bosses.begin(), bosses.end());
     const auto generators = m_generators.obstacles();

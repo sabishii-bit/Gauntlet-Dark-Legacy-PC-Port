@@ -1656,11 +1656,12 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
     opponents.close();
 }
 
-TEST_CASE("an Auto Attack step into Death is not stopped, so a halo wearer still reaches its hold",
+TEST_CASE("a step into Death meets him for every player, stopping dead under Auto Attack",
           "[level-opponents][death][auto-attack-stop]") {
-    // The halo's hold wants the bodies within a thousandth of touching (deathContactSlot), where
-    // only the slide brings its wearer. The original stops the step dead at Death too, and
-    // drains him through the contact it still finds.
+    // PlayerCollideItems passes only IT of the swarm, so Death is met at col_radius and his
+    // radius by every player, halo or not (pmotion.c 4126-4145): Auto Attack zeroes the step
+    // there (0x80082820-0x8008283C), and otherwise the port's slide holds the feet a footprint
+    // off him.
     test::FakeRenderDevice device;
     LevelOpponents opponents;
     auto& enemies = opponents.enemies();
@@ -1669,6 +1670,8 @@ TEST_CASE("an Auto Attack step into Death is not stopped, so a halo wearer still
     const auto death = enemies.spawn({.kind = kDeathKind, .tier = 1, .placed = true}, {});
     REQUIRE(death);
     const Vec3 at = enemies.positionOf(*death);
+    constexpr f32 kStep = 0.25f;
+    constexpr CreatureContact kAuto{.autoAttack = true};
     for (const bool halo : {true, false}) {
         CAPTURE(halo);
         CharacterSave save;
@@ -1680,17 +1683,22 @@ TEST_CASE("an Auto Attack step into Death is not stopped, so a halo wearer still
         Vec3 slid = player.position();
         Vec3 stepped = slid;
         for (s32 step = 0; step < 48; ++step) {
-            slid = opponents.resolveMovement(player, slid, slid + Vec3{0, 0, 0.25f});
-            stepped = opponents.resolveMovement(player, stepped, stepped + Vec3{0, 0, 0.25f},
-                                                {.autoAttack = true});
-            REQUIRE(stepped == slid);
+            slid = opponents.resolveMovement(player, slid, slid + Vec3{0, 0, kStep});
+            stepped =
+                opponents.resolveMovement(player, stepped, stepped + Vec3{0, 0, kStep}, kAuto);
         }
         const f32 touch = player.radius() + enemies.radiusOf(*death);
-        if (halo) {
-            CHECK(stepped.z - at.z == Catch::Approx(-touch).margin(1e-3));
-        } else {
-            CHECK(stepped.z > at.z + touch); // through him, as before
-        }
+        CHECK(slid.z - at.z == Catch::Approx(-touch).margin(1e-3));
+        // The first step that would end within the whole width is stopped, and every one after.
+        const f32 held = player.reach() + enemies.radiusOf(*death);
+        CAPTURE(stepped.z - at.z, held);
+        CHECK(stepped.x == at.x);
+        CHECK(at.z - stepped.z >= held);
+        CHECK(at.z - stepped.z < held + kStep);
+        // A step ending clear of him goes on.
+        const Vec3 clear = at + Vec3{0, 0, -held - 2 * kStep};
+        CHECK(opponents.resolveMovement(player, clear, clear + Vec3{0, 0, kStep}, kAuto) ==
+              clear + Vec3{0, 0, kStep});
     }
     opponents.close();
 }

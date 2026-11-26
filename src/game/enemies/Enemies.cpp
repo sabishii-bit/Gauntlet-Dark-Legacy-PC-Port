@@ -2470,7 +2470,6 @@ MeleeGeometry::Target Enemies::meleeBody(s32 id) const {
     // swarm while the shrinker has them under full size (PlayerMotion, pmotion.c 1603: the
     // enemy scale under one sets coll_flags' low bit for every swarm target).
     target.low = enemy.height <= kLowEnemyHeight || EnemyShrink::shrunk(m_simulation.shrink);
-    target.blocksMovement = enemy.kind != kDeathKind;
     return target;
 }
 
@@ -2487,13 +2486,12 @@ std::vector<MeleeGeometry::Target> Enemies::meleeGeometry() const {
 }
 
 std::optional<s32> Enemies::playerContact(const Vec3& from, const Vec3& to, f32 width,
-                                          f32 halfHeight, f32* endpointDistance,
-                                          bool withDeath) const {
+                                          f32 halfHeight, f32* endpointDistance) const {
     std::array<MeleeGeometry::Target, kMost> targets;
     usize count = 0;
     for (s32 i = 0; i < m_simulation.most; ++i) {
         const Enemy& enemy = m_simulation.enemies[static_cast<usize>(i)];
-        if (alive(i) && !intangible(enemy.kind) && (withDeath || enemy.kind != kDeathKind)) {
+        if (alive(i) && !intangible(enemy.kind)) {
             targets[count++] = meleeBody(i);
         }
     }

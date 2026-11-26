@@ -39,7 +39,7 @@ struct Controls {
 
 /** An invulnerable warrior on open ground in the Fields, facing east, with the level's own
  * generators and swarm gone and an asleep grunt six units off to its north-east, facing
- * `gruntFacing`. */
+ * `gruntFacing`, or, when `kind` is Death's, an awake Death there instead. */
 struct FieldsGrunt {
     static constexpr s32 kPlayer = 3;
     static constexpr f32 kToGrunt = kPi * 0.25f; ///< the heading from the start to the grunt
@@ -55,7 +55,7 @@ struct FieldsGrunt {
     s32 grunt = -1;
 
     FieldsGrunt(const std::filesystem::path& root, s32 fps, Controls controls,
-                const Vec3& gruntFacing, f32 turbo = 0) {
+                const Vec3& gruntFacing, f32 turbo = 0, s32 kind = kGruntKind) {
         config.combat.autoMelee = controls.autoMelee;
         REQUIRE(levels.load(root));
         REQUIRE(world.load(device, root, *levels.byName("G1")));
@@ -98,10 +98,11 @@ struct FieldsGrunt {
                 enemies.hurt(id, hit);
             }
         }
-        REQUIRE(enemies.loadKind(kGruntKind));
+        REQUIRE(enemies.loadKind(kind));
         EnemySpawn spawn;
+        spawn.kind = kind;
         spawn.placed = true;
-        spawn.asleep = true;
+        spawn.asleep = kind != kDeathKind;
         spawn.position = start + 6.0f * toGrunt();
         spawn.direction = gruntFacing;
         const auto id = enemies.spawn(spawn, {});
@@ -296,5 +297,58 @@ TEST_CASE("under Auto Melee a hero walking at an enemy swings in the update whos
     REQUIRE(within);
     REQUIRE(swung);
     CHECK(*swung == *within);
+}
+
+TEST_CASE("a hero without the Anti-Death halo walking at Death is held off him as by the rest of "
+          "the swarm",
+          "[game][screens][assets][death][auto-attack-stop]") {
+    // PlayerCollideItems passes only IT of the swarm, so Death is met at col_radius and his
+    // radius (pmotion.c 4126-4145): with Auto Attack the step stops dead there
+    // (0x80082820-0x8008283C), and otherwise the port's slide holds the feet a footprint off him.
+    const auto root =
+        test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path().parent_path().parent_path();
+    test::assetOrSkip("MONSTERS/DEATH/ANIM.PS2");
+    const s32 fps = GENERATE(30, 60);
+    const auto controls = GENERATE(Controls{false, true}, Controls{true, true});
+    const bool stops = controls.autoMelee && controls.autoAttack;
+    CAPTURE(fps, controls.autoMelee);
+    FieldsGrunt fields{root, fps, controls, -FieldsGrunt::toGrunt(), 0, kDeathKind};
+    const PlayerActor& actor = fields.actor();
+    const f32 held = fields.held();
+    const f32 footprint = fields.footprint();
+    REQUIRE(across(actor.position(), fields.gruntAt()) > held + 2);
+    f32 nearest = across(actor.position(), fields.gruntAt());
+    f32 stride = 0;
+    std::optional<Vec3> rest;
+    bool drained = false;
+    for (s32 frame = 0; frame < fps * 3; ++frame) {
+        // Measured against where he stood as the step was taken; he comes on to drain the hero.
+        const Vec3 at = fields.gruntAt();
+        const Vec3 before = actor.position();
+        const Vec3 toward = at - before;
+        fields.move(std::atan2(toward.x, toward.z), false);
+        const f32 moved = across(actor.position(), before);
+        const f32 gap = across(actor.position(), at);
+        nearest = std::min(nearest, gap);
+        if (gap > held + 1) {
+            stride = std::max(stride, moved);
+        }
+        if (!rest && stride > 0 && moved < 1e-4f) {
+            rest = actor.position();
+        }
+        drained = drained || fields.scene.enemies().draining(fields.grunt);
+    }
+    REQUIRE(stride > 0);
+    CAPTURE(nearest, stride, held, footprint);
+    // Held off, he still comes to his own touch and drains.
+    CHECK(drained);
+    if (stops) {
+        REQUIRE(rest);
+        CHECK(nearest >= held - 1e-4f);
+        CHECK(nearest <= held + stride + 1e-4f);
+    } else {
+        CHECK(nearest >= footprint - 1e-3f);
+        CHECK(nearest < held);
+    }
 }
 } // namespace

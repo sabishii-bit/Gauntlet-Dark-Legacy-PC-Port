@@ -402,6 +402,12 @@ TEST_CASE("Death contact requires facing even when inside his radius",
     REQUIRE(death);
     auto& actor = f.players[0].actor;
     REQUIRE(enemies.targets().size() == 1); // physical/projectile targets are unaffected
+    // A step meets him as it meets the rest of the swarm (PlayerCollideItems, pmotion.c
+    // 4126-4134); only his acquisition asks to be faced.
+    const auto geometry = enemies.meleeGeometry();
+    REQUIRE(geometry.size() == 1);
+    CHECK(geometry.front().requireFacing);
+    CHECK(geometry.front().blocksMovement);
     actor.place({0, 0, 8});
     CHECK(f.attacks.aim(actor, actor.facing(), f.targets) == Vec3{0, 3, 10});
     CHECK(f.attacks.meleeSense(actor, true, f.targets).range == MeleeRange::Swing);
@@ -4212,6 +4218,99 @@ TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved 
     CHECK(std::ranges::none_of(
         released, [](const DeathEvent& event) { return event.kind == DeathEvent::Kind::Return; }));
     CHECK(f.players[0].deathHeld == -1);
+    f.opponents.close();
+}
+
+TEST_CASE("a halo wearer stopped dead short of Death by Auto Attack still drains him",
+          "[game][player-attacks][party-motion][death][death-pursuit][auto-attack-stop][assets]") {
+    // Auto Attack zeroes a step that would end within the wearer's whole width and his radius
+    // (PlayerCollideItems, 0x80082820-0x8008283C), and the hold takes him as what that step met
+    // (PlayerGetTarget's seed, pmotion.c 3655), so the wearer drains him from where it stopped.
+    const s32 tier = GENERATE(1, 2);
+    const s32 ticks = GENERATE(1, 2);
+    const f32 seconds = static_cast<f32>(ticks) / 60;
+    const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
+    Fixture f;
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    WorldCollision floor;
+    CollisionTriangle first;
+    first.vertices = {Vec3{-500, 0, -500}, Vec3{500, 0, -500}, Vec3{500, 0, 500}};
+    first.normal = Vec3{0, 1, 0};
+    first.object = 0;
+    CollisionTriangle second = first;
+    second.vertices = {Vec3{-500, 0, -500}, Vec3{500, 0, 500}, Vec3{-500, 0, 500}};
+    floor.build({first, second});
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, test::deathArchive(), &floor, 2, {}, 1);
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const auto death = enemies.spawn(
+        {.kind = kDeathKind, .tier = tier, .position = {0, 0, 3}, .placed = true}, {});
+    REQUIRE(death);
+    auto& actor = f.players[0].actor;
+    ClassStats stats;
+    stats.speedMin = 1000;
+    actor.spawn(3, {}, &stats, Vec3{0}, 0);
+    actor.save().progress().inventory.addPowerup(powerup::kArmor, DeathRules::kProtection, 0, 60);
+    // A placed Death stands stunned at first; begin once he is on his way.
+    for (s32 frame = 0; frame < 30; ++frame) {
+        enemies.update(2, 1.0f / 30, LevelOpponents::enemyViews(f.players));
+    }
+    const f32 hold = actor.reach() + enemies.radiusOf(*death);
+    actor.place(enemies.positionOf(*death) - Vec3{0, 0, hold + 0.75f});
+    SECTION("movement without an animation model") {}
+    SECTION("native player grab and release animations") {
+        f.players[0].figure = PlayerFigure::load(f.device, root, actor.save(), Entrance::Skip);
+        REQUIRE(f.players[0].figure);
+    }
+    // The seed is what the member's own step met, as the scene's targets hand it on.
+    f.targets.players = f.players;
+    std::array<PlayInput, 4> inputs;
+    inputs[3].move = {{0, 1}, 1};
+    test::MotionScript events{};
+    test::ScriptedMotion motionLevel{events};
+    events.perform = [](usize, PartyMotion::Action) {};
+    events.select = [](usize, const SelectorInput&, s32) {};
+    events.advanceTurbo = [](usize, s32, f32) {};
+    events.deathContact = [&](usize index, f32 startYaw) {
+        return f.attacks.deathContact(index, startYaw, f.players, f.targets);
+    };
+    events.grabDeath = [&](usize index, s32 elapsed, bool allowed, f32 startYaw) {
+        return f.attacks.grabDeath(index, elapsed, allowed, startYaw, f.players, f.targets);
+    };
+    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to) {
+        return f.opponents.resolveMovement(actor, from, to, {.autoAttack = true});
+    };
+    const f32 full = enemies.healthOf(*death);
+    f32 nearest = 1000;
+    f32 stride = 0;
+    std::optional<f32> caughtFrom;
+    for (s32 elapsed = 0; elapsed < 120; elapsed += ticks) {
+        // Measured against where he stood as the step was taken.
+        const Vec3 at = enemies.positionOf(*death);
+        const f32 before = enemies.healthOf(*death);
+        const Vec3 from = actor.position();
+        PartyMotion::step(f.players, inputs, false, 0, ticks, seconds, floor, motionLevel);
+        stride = std::max(stride, glm::distance(actor.position(), from));
+        const f32 gap = glm::length(Vec2{actor.position().x - at.x, actor.position().z - at.z});
+        nearest = std::min(nearest, gap);
+        if (f.players[0].deathHeld == *death && !caughtFrom) {
+            caughtFrom = gap;
+            CHECK(glm::distance(actor.position(), from) < 1e-4f); // the step that met him stopped
+        }
+        CHECK(before - enemies.healthOf(*death) <= 1);
+        enemies.update(ticks, seconds, LevelOpponents::enemyViews(f.players));
+    }
+    REQUIRE(caughtFrom);
+    CAPTURE(tier, ticks, nearest, *caughtFrom, hold, stride);
+    // Never nearer than the whole width, and caught by a step that would have ended inside it.
+    CHECK(nearest >= hold - 1e-4f);
+    CHECK(*caughtFrom >= hold - 1e-4f);
+    CHECK(*caughtFrom < hold + stride);
+    CHECK(enemies.healthOf(*death) < full);
+    const auto returns = enemies.takeDeathEvents();
+    CHECK(std::ranges::count_if(returns, [](const DeathEvent& event) {
+              return event.kind == DeathEvent::Kind::Return;
+          }) == static_cast<s32>(full - enemies.healthOf(*death)));
     f.opponents.close();
 }
 
