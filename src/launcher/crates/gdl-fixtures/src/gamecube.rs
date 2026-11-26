@@ -491,6 +491,13 @@ mod tests {
         "/../../../../tests/scripts/data/installer/icon-vectors.json"
     ));
 
+    /// What the update rehearsal's own builder of the icon disc is held to, so that the rehearsal
+    /// installs the disc the install tests install.
+    const REHEARSAL_VECTORS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../tests/scripts/data/launcher/rehearsal-vectors.json"
+    ));
+
     /// The libraries the icon vectors give by encoding and size, by their names there.
     const BUILT_TPLS: [&str; 3] = ["rgb5a3", "rgb565", "rgba8"];
 
@@ -644,6 +651,38 @@ mod tests {
             }
         }
         assert_eq!(icons, 1);
+    }
+
+    #[test]
+    fn the_icon_image_is_the_rehearsals() {
+        // The file is written as every shared vector is, with LF line ends and a line end after
+        // it, and holds its schema and the disc's length and digest alone.
+        assert!(REHEARSAL_VECTORS.ends_with("}\n") && !REHEARSAL_VECTORS.contains('\r'));
+        let vectors: Value =
+            serde_json::from_str(REHEARSAL_VECTORS).expect("the rehearsal vectors are JSON");
+        let mut keys: Vec<&str> = vectors
+            .as_object()
+            .expect("the rehearsal vectors are an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, ["iconIsoLength", "iconIsoSha256", "schema"]);
+        assert_eq!(vectors["schema"], 1);
+
+        let disc = icon_iso();
+        let digest = sha256_hex(&disc);
+        assert_eq!(disc.len(), SYNTHETIC_ISO_LEN);
+        assert_eq!(
+            vectors["iconIsoLength"],
+            disc.len(),
+            "the icon disc is {} bytes long",
+            disc.len()
+        );
+        assert_eq!(
+            vectors["iconIsoSha256"], digest,
+            "the icon disc's SHA-256 is {digest}"
+        );
     }
 
     #[test]
