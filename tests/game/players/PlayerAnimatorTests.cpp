@@ -2405,7 +2405,8 @@ TEST_CASE("a halo reaches out to Death, holds him in a loop and lets go",
     animator.update(PlayerMotion::Walk, kTicks, kStep, PlayerDeed::DeathGrab);
     REQUIRE(animator.action() == Action::DeathGrabStart); // at once, from anything
     CHECK(animator.grabbingDeath());
-    CHECK(paceOfCurrent(animator, PlayerMotion::Walk, PlayerDeed::DeathGrab) == 0.0f);
+    // It walks on as it holds him (DoPlayerAction's last case: rows 29-31 pace as the stance).
+    CHECK(paceOfCurrent(animator, PlayerMotion::Walk, PlayerDeed::DeathGrab) == 1.0f);
     CHECK(playOut(animator, Action::DeathGrabStart, PlayerDeed::DeathGrab) == Action::DeathGrab);
     for (s32 frame = 0; frame < 20; ++frame) {
         animator.update(PlayerMotion::Stand, kTicks, kStep, PlayerDeed::DeathGrab);

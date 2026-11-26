@@ -793,17 +793,14 @@ const PlayerAnimator::ActionInfo& PlayerAnimator::info(Action action) {
          .pace = kRunPace,
          .foot = Foot::First,
          .traits = kBlendsToReady | kAutoMelee},
+        // Holding Death walks on as the stance does (DoPlayerAction's last case, rows 29-31), so
+        // a hold made through a step stopped short of him presses on into him.
         {.action = Action::DeathGrabStart,
          .family = ActionFamily::DeathGrab,
-         .pace = 0.0f,
          .traits = kBlendsToReady},
-        {.action = Action::DeathGrab,
-         .family = ActionFamily::DeathGrab,
-         .pace = 0.0f,
-         .traits = kBlendsToReady},
+        {.action = Action::DeathGrab, .family = ActionFamily::DeathGrab, .traits = kBlendsToReady},
         {.action = Action::DeathGrabRelease,
          .family = ActionFamily::DeathGrab,
-         .pace = 0.0f,
          .traits = kBlendsToReady},
         // Flung up, it gets up as from a fall onto its back (action.c 1270).
         {.action = Action::Whirled,

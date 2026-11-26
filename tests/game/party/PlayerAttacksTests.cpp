@@ -4264,8 +4264,11 @@ TEST_CASE("a halo wearer stopped dead short of Death by Auto Attack still drains
     }
     // The seed is what the member's own step met, as the scene's targets hand it on.
     f.targets.players = f.players;
+    // Walking, as the grab paces its steps: a run's longer stride would catch him from further
+    // out than the grab's next step reaches, and the hold would wait an update for the one after.
+    constexpr f32 kWalk = 0.7f; // under PlayerAnimator::kRunMagnitude
     std::array<PlayInput, 4> inputs;
-    inputs[3].move = {{0, 1}, 1};
+    inputs[3].move = {{0, 1}, kWalk};
     test::MotionScript events{};
     test::ScriptedMotion motionLevel{events};
     events.perform = [](usize, PartyMotion::Action) {};
@@ -4284,6 +4287,8 @@ TEST_CASE("a halo wearer stopped dead short of Death by Auto Attack still drains
     f32 nearest = 1000;
     f32 stride = 0;
     std::optional<f32> caughtFrom;
+    std::optional<Vec3> caughtAt;
+    s32 heldTicks = 0;
     for (s32 elapsed = 0; elapsed < 120; elapsed += ticks) {
         // Measured against where he stood as the step was taken.
         const Vec3 at = enemies.positionOf(*death);
@@ -4295,18 +4300,29 @@ TEST_CASE("a halo wearer stopped dead short of Death by Auto Attack still drains
         nearest = std::min(nearest, gap);
         if (f.players[0].deathHeld == *death && !caughtFrom) {
             caughtFrom = gap;
+            caughtAt = at;
             CHECK(glm::distance(actor.position(), from) < 1e-4f); // the step that met him stopped
+        }
+        // Once caught he stays held: the wearer walks on into him as it holds him (DoPlayerAction
+        // paces the grab as the stance), each step is stopped and meets him again.
+        if (caughtAt) {
+            CHECK(f.players[0].deathHeld == *death);
+            heldTicks += ticks;
         }
         CHECK(before - enemies.healthOf(*death) <= 1);
         enemies.update(ticks, seconds, LevelOpponents::enemyViews(f.players));
+        if (caughtAt) {
+            CHECK(enemies.positionOf(*death) == *caughtAt);
+        }
     }
     REQUIRE(caughtFrom);
-    CAPTURE(tier, ticks, nearest, *caughtFrom, hold, stride);
+    CAPTURE(tier, ticks, nearest, *caughtFrom, hold, stride, heldTicks);
     // Never nearer than the whole width, and caught by a step that would have ended inside it.
     CHECK(nearest >= hold - 1e-4f);
     CHECK(*caughtFrom >= hold - 1e-4f);
     CHECK(*caughtFrom < hold + stride);
-    CHECK(enemies.healthOf(*death) < full);
+    // A point each 30 Hz frame of the hold, the first at once.
+    CHECK(full - enemies.healthOf(*death) == static_cast<f32>((heldTicks + 1) / 2));
     const auto returns = enemies.takeDeathEvents();
     CHECK(std::ranges::count_if(returns, [](const DeathEvent& event) {
               return event.kind == DeathEvent::Kind::Return;
