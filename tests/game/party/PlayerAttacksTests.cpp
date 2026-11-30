@@ -1836,7 +1836,7 @@ struct ChargeScene {
         }
         f.players[0].figure->animate(0, 2, kFrame);
         f.opponents.enemies().update(0, kFrame, {});
-        f.attacks.updateArmour(kFrame, f.players, f.targets);
+        f.attacks.strikeFrameTargets(kFrame, f.players, f.targets);
     }
 };
 
@@ -2009,7 +2009,7 @@ TEST_CASE("a lightning shield's shock holds a great one or the boss a second for
             critters.update(2, 1.0f / 30, {});
         }
         (void)(boss ? bosses.takeCues() : critters.takeCues());
-        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        f.attacks.strikeFrameTargets(1.0f / 30, f.players, f.targets);
         const auto cues = boss ? bosses.takeCues() : critters.takeCues();
         if (std::ranges::any_of(cues, [&](const CombatCue& cue) { return cue.tree == burst; })) {
             shocked.push_back(frame);
@@ -2036,7 +2036,7 @@ TEST_CASE("an unshielded charger strikes the creature ahead of it from its charg
     REQUIRE(enemies.healthOf(*twin) == whole);
     s.charge();
     REQUIRE(s.shoving());
-    s.f.attacks.updateArmour(ChargeScene::kFrame, s.f.players, s.f.targets);
+    s.f.attacks.strikeFrameTargets(ChargeScene::kFrame, s.f.players, s.f.targets);
     CHECK(s.health() == whole);
     s.frame(false); // the armour phase alone, with no ram from the motion
     const PlayerActor& actor = s.f.players[0].actor;
@@ -5090,7 +5090,7 @@ TEST_CASE("fire and lightning shields harm the creature their bearer stands agai
         REQUIRE(id);
         const f32 full = enemies.healthOf(*id);
         // Unshielded, standing against it harms nothing.
-        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        f.attacks.strikeFrameTargets(1.0f / 30, f.players, f.targets);
         CHECK(enemies.healthOf(*id) == full);
         f.players[0].actor.save().progress().inventory.addPowerup(powerup::kArmor, shield, 0, 60);
         auto& player = f.players[0];
@@ -5103,7 +5103,7 @@ TEST_CASE("fire and lightning shields harm the creature their bearer stands agai
         // grunt stays where it stands.
         const auto frame = [&] {
             enemies.update(0, 1.0f / 30, {});
-            f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+            f.attacks.strikeFrameTargets(1.0f / 30, f.players, f.targets);
         };
         frame();
         const f32 once = enemies.healthOf(*id);
@@ -5171,7 +5171,7 @@ TEST_CASE("fire shield uses the retail one-unit contact band rather than its fla
         CAPTURE(offset, boundary);
         player.actor.place(target.base - Vec3{0, 0, boundary + offset});
         const f32 health = enemies.healthOf(*id);
-        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        f.attacks.strikeFrameTargets(1.0f / 30, f.players, f.targets);
         CHECK((enemies.healthOf(*id) < health) == (offset < 0));
     }
 }
@@ -5256,7 +5256,7 @@ TEST_CASE("a shield harms only what lies ahead of its bearer, or what it stands 
             player.actor.reach() + PlayerAttacks::kArmourReach);
     const f32 full = enemies.healthOf(*id);
     for (s32 frame = 0; frame < 30; ++frame) {
-        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        f.attacks.strikeFrameTargets(1.0f / 30, f.players, f.targets);
     }
     CHECK((enemies.healthOf(*id) < full) == harmed);
     f.attacks.clear();
@@ -5382,7 +5382,7 @@ TEST_CASE("a fire shield burns a standing gargoyle every frame from the original
         critters.update(2, 1.0f / 30, {});
         REQUIRE(critters.moveOf(*id) == "READY");
         const f32 health = critters.healthOf(*id);
-        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        f.attacks.strikeFrameTargets(1.0f / 30, f.players, f.targets);
         CHECK(critters.healthOf(*id) < health);
     }
     f.attacks.clear();
@@ -5645,7 +5645,7 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
     const auto update = [&] {
         PartyMotion::step(f.players, inputs, false, 0, 2, 1.0f / 30, floor, level);
         critters.update(2, 1.0f / 30, {});
-        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        f.attacks.strikeFrameTargets(1.0f / 30, f.players, f.targets);
     };
     const auto across = [](const Vec3& a, const Vec3& b) {
         return glm::length(Vec2{a.x - b.x, a.z - b.z});

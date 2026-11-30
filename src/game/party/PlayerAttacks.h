@@ -35,7 +35,7 @@ public:
      * breakable walls are touched this margin past the footprint too, though the walls hold
      * the body its whole width off (PlayerActor::travel's wall sphere); how near the original's
      * charge meets them is unread. The swarm and great ones it strikes are found as the frame's
-     * target instead (updateArmour). */
+     * target instead (strikeFrameTargets). */
     static constexpr f32 kRamReach = 0.3f;
     struct Resources {
         RenderDevice& device;
@@ -122,7 +122,7 @@ public:
      * and a charge's shove strikes it when no shield did: the creature its step met ahead or
      * that it stands inside, else the nearest thing ahead when that is a creature, within a
      * unit of its whole width. */
-    void updateArmour(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);
+    void strikeFrameTargets(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);
     static constexpr f32 kArmourReach = 1.0f; ///< past the character's whole width (col_radius)
     static constexpr f32 kFireShieldDamage = 3.0f; ///< a 30 Hz frame, never waiting
     static constexpr f32 kLightningShieldDamage = 20.0f;
@@ -293,8 +293,8 @@ private:
                                            const Vec3& heading) const;
     /** Bearer `index`'s fire or lightning shield against `target`, its frame's target; whether
      * it struck, which leaves the frame's shove nothing. */
-    bool shield(usize index, f32 seconds, const MissileTarget& target,
-                std::span<PlayerRuntime> players, const Targets& targets);
+    bool armourStrike(usize index, f32 seconds, const MissileTarget& target,
+                      std::span<PlayerRuntime> players, const Targets& targets);
     /** Charger `index`'s shove against `target`, its frame's target (pmotion.c 1698-1702). */
     void chargeBlow(usize index, const MissileTarget& target, std::span<PlayerRuntime> players,
                     const Targets& targets);

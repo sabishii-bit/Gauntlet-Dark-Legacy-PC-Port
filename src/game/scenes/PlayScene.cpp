@@ -1710,7 +1710,7 @@ void PlayScene::advanceCombat(s32 ticks, f32 seconds, bool held) {
     m_sim.projectilesAdvanced = seconds > 0;
     m_attacks.updateStrikes(seconds, m_players, attackTargets());
     m_attacks.updateShields(seconds, m_players, attackTargets());
-    m_attacks.updateArmour(seconds, m_players, attackTargets());
+    m_attacks.strikeFrameTargets(seconds, m_players, attackTargets());
     // PlayerProcessPowerups takes a slot's flags into its frame in the pass that runs its time
     // down, nought or not, and sets it aside only after (0x8007ce94-0x8007d070), so a powerup
     // works through the update its time runs out in: the clock runs once the party has acted

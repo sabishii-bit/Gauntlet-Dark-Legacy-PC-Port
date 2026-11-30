@@ -66,10 +66,10 @@ constexpr f32 kRamDamage = 3.0f; ///< what a charge does to what it runs into
 /** And to an enemy or a great one: lbl_80347BF8, the dmg PlayerMotion_DamageTarget gets at
  * 0x80083020. */
 constexpr f32 kShoveBlow = 3.0f;
-/** PlayerMotion_DamageTarget lifts its knock by this much of the blow (0x80347D50), at most
- * kShoveLiftMost (0x80347B98). */
-constexpr f32 kShoveLift = 0.05f;
-constexpr f32 kShoveLiftMost = 2.0f;
+/** PlayerMotion_DamageTarget lifts the knock of each blow it deals, a swing's or the shove's, by
+ * this much of the blow (0x80347D50), at most kBlowLiftMost (0x80347B98). */
+constexpr f32 kBlowLift = 0.05f;
+constexpr f32 kBlowLiftMost = 2.0f;
 constexpr u32 kFireElement = 1; ///< the fire shield's harm
 /** The lightning shield's blow: lightning, knocking down. */
 constexpr u32 kShockFlags = damage::kElectric | damage::kKnockDown;
@@ -387,7 +387,7 @@ void PlayerAttacks::chargeBlow(usize index, const MissileTarget& target,
     const f32 blow =
         PowerupEffects::of(actor.save().progress().inventory).grown() ? 2 * kShoveBlow : kShoveBlow;
     Vec3 knock = actor.facing();
-    knock.y = std::min(kShoveLift * blow, kShoveLiftMost);
+    knock.y = std::min(kBlowLift * blow, kBlowLiftMost);
     const s32 id = struck.index();
     if (family == TargetFamily::Enemy) {
         const Enemies& enemies = targets.opponents.enemies();
@@ -1308,8 +1308,8 @@ std::optional<Vec3> PlayerAttacks::grabDeath(usize index, s32 ticks, bool allowe
  * the frame (state_selected), so the shove strikes only what neither shield did. The shove
  * strikes on the frames that began in the charge, as the motion rams; a body a capture or a
  * partner's combo has aside takes no heading of its own and no charge. */
-void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
-                                 const Targets& targets) {
+void PlayerAttacks::strikeFrameTargets(f32 seconds, std::span<PlayerRuntime> players,
+                                       const Targets& targets) {
     if (!m_resources.has_value()) {
         return;
     }
@@ -1340,7 +1340,7 @@ void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
         if (!chosen) {
             continue;
         }
-        const bool struck = shielded && shield(i, seconds, chosen->body, players, targets);
+        const bool struck = shielded && armourStrike(i, seconds, chosen->body, players, targets);
         if (shoving && !struck) {
             chargeBlow(i, chosen->body, players, targets);
         }
@@ -1353,8 +1353,8 @@ void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
  * shock's priority of a second refuses what still waits for the bearer and holds what it tries
  * a second more, a wait the shove shares (pmotion.c 1655-1657). Whether it struck: a burn
  * always does, a refused shock not (pmotion.c 1650, 1693). */
-bool PlayerAttacks::shield(usize index, f32 seconds, const MissileTarget& target,
-                           std::span<PlayerRuntime> players, const Targets& targets) {
+bool PlayerAttacks::armourStrike(usize index, f32 seconds, const MissileTarget& target,
+                                 std::span<PlayerRuntime> players, const Targets& targets) {
     PlayerRuntime& runtime = players[index];
     const PlayerActor& actor = runtime.actor;
     const auto worn = PowerupEffects::of(actor.save().progress().inventory);
@@ -2426,7 +2426,7 @@ void PlayerAttacks::melee(usize index, std::span<PlayerRuntime> players, const T
     // and a damage-scaled lift, not a vector toward an animated collision node.
     // Large gargoyles can overlap the player or have nodes below their feet.
     Vec3 direction = actor.facing();
-    direction.y = std::min(0.05f * damage, 2.0f);
+    direction.y = std::min(kBlowLift * damage, kBlowLiftMost);
     f32 credit = 0.0f;
     const AttackTargetId struck = AttackTargetId::fromId(target->id);
     switch (struck.family()) {

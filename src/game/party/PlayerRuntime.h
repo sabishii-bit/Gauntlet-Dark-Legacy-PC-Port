@@ -41,8 +41,10 @@ enum class PlayerLife : u8 { Standing, Dying, InTower };
 struct PlayerSimulation {
     PlayerActor actor;
     bool cursorAiming = false; ///< manual facing must not be redirected by controller assistance
-    /** This movement step's requested attack direction, which may differ from the
-     * body yaw locked by a quick swing. Shared by acquisition, contact and the shields. */
+    /** This movement step's requested attack direction, which may differ from the body yaw
+     * locked by a quick swing; in a charge the way it rushes, but for held strafe. Shared by
+     * acquisition, contact, the shields and the charge's blow, which strikes only on a frame
+     * whose motion set it: none for a body a capture or a partner's combo has aside. */
     std::optional<Vec3> meleeFacing;
     struct AttackStep {
         Vec3 from{0};
