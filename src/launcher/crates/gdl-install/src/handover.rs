@@ -884,6 +884,16 @@ mod tests {
     #[cfg(windows)]
     const WAITING: &str = "waiting for ";
 
+    /// What follows the new copy's start on the line that says whether the old copy, opened as its
+    /// wait opens it, may be ended through that handle.
+    #[cfg(windows)]
+    const CAN_END: &str = "canEnd: ";
+
+    /// What follows the old copy's start on the line that tells how the new copy ended, when it
+    /// ended before it said that it waits.
+    #[cfg(windows)]
+    const NEW_COPY_ENDED: &str = "newCopyEnded: ";
+
     /// How often the old copy of the filtered-token hand-over reads the log again for the new
     /// copy's line that it waits.
     #[cfg(windows)]
@@ -1125,7 +1135,9 @@ mod tests {
     /// token holds, renames its own running file aside to the retired name [`FILTERED`] holds,
     /// places a new copy at its name, starts that copy by the hand-over's command, to wait for this
     /// process, and ends a while after the log [`FILTERED_LOG`] names says the new copy waits, so
-    /// that the new copy waits for a process that still runs.
+    /// that the new copy waits for a process that still runs. Should the new copy end before it
+    /// says so, as one the system fails to start does, it says how the new copy ended and fails at
+    /// once.
     #[cfg(windows)]
     #[test]
     fn filtered_old_copy() {
@@ -1154,13 +1166,26 @@ mod tests {
             std::process::id().to_string(),
         ]
         .map(OsString::from);
-        let new_copy = start_unwaited(handover_command(&own, root, &args).unwrap()).unwrap();
-        write_line(&format!("{OLD_COPY}{HANDED_OVER}{new_copy}"));
+        // Never waited for, as a hand-over leaves the copy it starts; only asked whether it ended.
+        let mut new_copy = handover_command(&own, root, &args)
+            .unwrap()
+            .spawn()
+            .unwrap();
+        write_line(&format!("{OLD_COPY}{HANDED_OVER}{}", new_copy.id()));
         // A launcher takes a moment to end after it hands over, as a window takes to close: here
         // from when the new copy waits, so that it waits for a process still running.
         let waiting = format!("{NEW_COPY}{WAITING}{}", std::process::id());
         let begun = Instant::now();
-        while !log_lines(&log).contains(&waiting) {
+        loop {
+            // Asked before the log is read, since a copy that ended has written all it will.
+            let ended = new_copy.try_wait().unwrap();
+            if log_lines(&log).contains(&waiting) {
+                break;
+            }
+            if let Some(status) = ended {
+                write_line(&format!("{OLD_COPY}{NEW_COPY_ENDED}{status}"));
+                panic!("the new copy ended before it waited: {status}");
+            }
             assert!(
                 begun.elapsed() < CHILD_DEADLINE,
                 "no line {waiting:?}: {:#?}",
@@ -1173,9 +1198,9 @@ mod tests {
 
     /// The new copy's part of the filtered-token hand-over, which does nothing unless [`FILTERED`]
     /// is set: started by the old copy, with the old copy's id as its last argument, it says what
-    /// its token holds and that it waits, waits for the old copy as a new launcher copy waits for
-    /// the one an update replaced, sweeps the installation's retired copies, and says what each
-    /// did.
+    /// its token holds, whether it may end the old copy, and that it waits, waits for the old copy
+    /// as a new launcher copy waits for the one an update replaced, sweeps the installation's
+    /// retired copies, and says what each did.
     #[cfg(windows)]
     #[test]
     fn filtered_new_copy() {
@@ -1189,6 +1214,8 @@ mod tests {
         let own = env::current_exe().unwrap();
         let root = own.parent().unwrap();
         report_token(NEW_COPY);
+        // The old copy runs until this copy says that it waits.
+        write_line(&format!("{NEW_COPY}{CAN_END}{}", may_end(previous)));
         write_line(&format!("{NEW_COPY}{WAITING}{previous}"));
         let answer = wait_for_previous(previous, super::PREVIOUS_WAIT_LIMIT, root);
         write_line(&format!("{NEW_COPY}{ANSWER}{}", answer_text(&answer)));
@@ -1200,12 +1227,13 @@ mod tests {
         ));
     }
 
-    /// Starts `command` and gives the id of the process it started, never waiting for it, as a
-    /// hand-over leaves the copy it starts.
+    /// Whether the process `pid`, opened as a wait opens it, may be ended through that handle.
     #[cfg(windows)]
-    fn start_unwaited(mut command: Command) -> io::Result<u32> {
-        let started = command.spawn()?;
-        Ok(started.id())
+    fn may_end(pid: u32) -> bool {
+        match crate::platform::open_process(pid).unwrap() {
+            crate::platform::OpenedProcess::Open(process) => process.can_end(),
+            crate::platform::OpenedProcess::Gone => panic!("process {pid} is gone"),
+        }
     }
 
     /// Prints, after `role`, whether this process's token holds the Administrators group to
@@ -2288,11 +2316,11 @@ mod tests {
         // As a standard user's session runs it: the old copy, and the new one it starts, which
         // inherits its token, hold the Administrators group only to deny and run at Medium
         // integrity, as UAC filters an administrator's token; the running copy's rename, the wait
-        // for it and the removal of its retired file go through all the same. Their token's
-        // default DACL grants its user, as a standard user's does, whatever this test's own
-        // grants. They run on a window station and desktop made for them that grant their token's
-        // user, as a standard user's desktop grants that user's logon, since the ones this test
-        // runs on need not.
+        // for it with the right to end it, and the removal of its retired file go through all the
+        // same. Their token's default DACL grants its user, as a standard user's does, whatever
+        // this test's own grants. They run on a window station and desktop made for them that
+        // grant their token's user, as a standard user's desktop grants that user's logon, since
+        // the ones this test runs on need not.
         let _one = crate::one_test_child();
         let dir = installation();
         let root = dir.path();
@@ -2350,6 +2378,9 @@ mod tests {
                 crate::platform::MEDIUM_INTEGRITY.to_string()
             );
         }
+        // The wait's open of the old copy carries the right to end it, which a launcher still
+        // running at the limit is ended by, though this one exits in time.
+        assert_eq!(line_after(&lines, &format!("{NEW_COPY}{CAN_END}")), "true");
         // The new copy waited for the old one while it still ran, not for one already gone.
         let waited: u64 = line_after(&lines, &format!("{NEW_COPY}{ANSWER}"))
             .strip_prefix(EXITED)
