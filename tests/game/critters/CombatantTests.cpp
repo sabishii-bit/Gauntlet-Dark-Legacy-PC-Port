@@ -2558,6 +2558,77 @@ TEST_CASE("a strike that starts an effect of the fighter's own takes a wait for 
     CHECK(actor.hitWaiting(Combatant::kOwnEffectKey) == !boss);
 }
 
+TEST_CASE("every way a great one starts an effect of its own takes a wait, and none without the "
+          "effect's record",
+          "[game][combatant][hit-wait]") {
+    // CritterDoTexmodNode holds the 999-second wait for each effect of a DAMG row it starts, once
+    // CritterDoSfx has found the row's record (critter.c 2529-2540): a breath's, an attached
+    // area's, a shot's and a web's on their first edge (CritterDoDamage), and a breaking part's
+    // (CritterDamage, critter.c 5130).
+    enum class Start : u8 { Breath, Area, Shot, Web, Part };
+    const Start start = GENERATE(Start::Breath, Start::Area, Start::Shot, Start::Web, Start::Part);
+    const bool recorded = GENERATE(true, false);
+    CAPTURE(static_cast<s32>(start), recorded);
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    const auto root = familyAssets();
+    writeSwingTree(root, 0, {}, {});
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    auto source = swingCritter(4);
+    auto& row = source.damages[0];
+    row.sfxIndex = 0;
+    if (recorded) {
+        source.sounds.push_back({.name = "SWINGFX"});
+    }
+    switch (start) {
+    case Start::Breath: row.type = AttackDefinition::kBreath; break;
+    case Start::Area: row.type = AttackDefinition::kAttachedArea; break;
+    case Start::Shot: row.type = AttackDefinition::kProjectile; break;
+    case Start::Web:
+        row.type = AttackDefinition::kTargetArea;
+        row.flags = damage::kSticky;
+        source.moves[1].type = MoveDefinition::kTargetArea;
+        break;
+    case Start::Part: {
+        // HAND breaks when struck for more than its ten points, its blow's row its effect.
+        source.types[0].colCount = 1;
+        auto& part = source.nodes.emplace_back();
+        part.nodeName = "HAND";
+        part.flags = static_cast<s16>(CritterPart::kBreakable);
+        part.healthScale = 0.1f;
+        part.radius = 1;
+        part.sfxIndex = 0;
+        break;
+    }
+    }
+    assets.data = CritterData::fromDecoded("GENERAL", source, 0);
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    REQUIRE_FALSE(actor.hitWaiting(Combatant::kOwnEffectKey));
+    if (start == Start::Part) {
+        actor.update(2, 1.0f / 30, {});
+        EnemyHit hit;
+        hit.player = 0;
+        hit.damage = 15;
+        hit.node = 0;
+        actor.hurt(hit);
+    } else {
+        const auto swing = assets.data.moveNamed("SWING");
+        REQUIRE(swing);
+        REQUIRE(actor.setMove(*swing, {.target = 0}));
+        // Out of its reach: the effect starts on the strike's first edge whatever it meets.
+        EnemyView player;
+        player.player = 0;
+        player.position = {40, 0, 0};
+        const std::array players{player};
+        for (s32 frame = 0; frame < 7; ++frame) {
+            actor.update(2, 1.0f / 30, players);
+        }
+        REQUIRE(actor.moveName() == "SWING");
+    }
+    CHECK(actor.hitWaiting(Combatant::kOwnEffectKey) == recorded);
+}
+
 /** The swinging general's data with a SWING whose move is of `type`, striking with HAND from
  * frame `start` to `end` in slot `slot` (0 or 1); with the blow in the second slot, the first
  * slot starts at `firstStart` and holds nothing. */
