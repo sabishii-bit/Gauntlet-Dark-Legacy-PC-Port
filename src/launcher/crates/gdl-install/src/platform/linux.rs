@@ -192,29 +192,39 @@ fn mark_inherited(limit: c_int, marking: Marking) -> io::Result<()> {
 pub(crate) enum OpenedPid {
     /// The process's descriptor, which stays the process's whatever later takes its id.
     Open(OwnedFd),
-    /// No process has the id: it ended, and was reaped.
+    /// No process has the id: it ended, and was reaped. The id may still name the process group
+    /// or session it led, while another process is in it.
     Gone,
     /// The kernel has no pidfd_open, as kernels before 5.3 do not.
     Unsupported,
 }
 
 /// Opens the process whose id is `pid` as a descriptor, as pidfd_open opens one: ESRCH, no such
-/// process, is [`OpenedPid::Gone`], and ENOSYS [`OpenedPid::Unsupported`]; any other refusal is the
-/// kernel's own error.
+/// process, and EINVAL are [`OpenedPid::Gone`], and ENOSYS [`OpenedPid::Unsupported`]; any other
+/// refusal is the kernel's own error. An id of 0 names no process and is refused before the call.
+///
+/// The kernel answers EINVAL for an id that no process has but a process group or session still
+/// does: that of a group leader reaped while another process of its group runs, as a launcher
+/// started from a job-control shell is once the shell has reaped it and the copy it handed over
+/// to still runs in its group. Newer kernels answer ESRCH there too. With the id above 0 and no
+/// flags given, EINVAL means nothing else.
 pub(crate) fn pidfd_open(pid: u32) -> io::Result<OpenedPid> {
-    let pid = libc::pid_t::try_from(pid).map_err(|_| {
-        io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "a process id is past what Linux numbers processes with",
-        )
-    })?;
+    let pid = libc::pid_t::try_from(pid)
+        .ok()
+        .filter(|&pid| pid > 0)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a process id is 0 or past what Linux numbers processes with",
+            )
+        })?;
     // SAFETY: the call takes only numbers, and a descriptor it gives is this process's own, which
     // no other value owns.
     let opened = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
     if opened == -1 {
         let error = io::Error::last_os_error();
         return match error.raw_os_error() {
-            Some(libc::ESRCH) => Ok(OpenedPid::Gone),
+            Some(libc::ESRCH | libc::EINVAL) => Ok(OpenedPid::Gone),
             Some(libc::ENOSYS) => Ok(OpenedPid::Unsupported),
             _ => Err(error),
         };

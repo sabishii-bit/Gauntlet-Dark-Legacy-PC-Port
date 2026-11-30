@@ -1059,6 +1059,11 @@ mod tests {
         /// `value` and the other child's unset, nothing to read and on Windows without a window,
         /// as [`spawn`](Self::spawn) starts it.
         fn start(program: &Path, test: &str, variable: &str, value: &str) -> Started {
+            Started::spawn(Started::command(program, test, variable, value))
+        }
+
+        /// The command [`start`](Self::start) runs, for a test that adds to it.
+        fn command(program: &Path, test: &str, variable: &str, value: &str) -> Command {
             let mut command = Command::new(program);
             command
                 .args(["--exact", test, "--test-threads", "1"])
@@ -1073,7 +1078,7 @@ mod tests {
 
                 command.creation_flags(CREATE_NO_WINDOW);
             }
-            Started::spawn(command)
+            command
         }
 
         /// Starts `command` with both its output streams read as they come; tried again while
@@ -1475,6 +1480,40 @@ mod tests {
                 other => panic!("{other:?} after {:?}", begun.elapsed()),
             }
         }
+    }
+
+    /// A launcher that led a process group of its own, as one a job-control shell starts does,
+    /// and that was reaped while another process of its group still runs, as the copy it handed
+    /// over to does, is gone: its id then names only the group, and Linux refuses to open it as a
+    /// process with EINVAL rather than ESRCH.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reaped_group_leader_is_gone_while_its_group_runs() {
+        use std::os::unix::process::CommandExt;
+
+        let _one = crate::one_test_child();
+        let dir = installation();
+        let program = env::current_exe().unwrap();
+        let sleep = LONG_SLEEP.as_millis().to_string();
+        let mut leading = Started::command(&program, SLEEPER, SLEEP, &sleep);
+        leading.process_group(0);
+        let mut leader = Started::spawn(leading);
+        leader.line_starting(READY);
+        let pid = leader.pid();
+        let mut joining = Started::command(&program, SLEEPER, SLEEP, &sleep);
+        joining.process_group(libc::pid_t::try_from(pid).unwrap());
+        let mut member = Started::spawn(joining);
+        member.line_starting(READY);
+        // Ended and reaped at once, as a shell reaps a job; the member keeps the group.
+        leader.child.kill().unwrap();
+        leader.child.wait().unwrap();
+        let answer = wait_for_previous(pid, Duration::ZERO, dir.path());
+        assert!(matches!(answer, Ok(Previous::Gone)), "{answer:?}");
+        assert!(
+            member.child.try_wait().unwrap().is_none(),
+            "{:?}",
+            member.seen
+        );
     }
 
     #[test]
