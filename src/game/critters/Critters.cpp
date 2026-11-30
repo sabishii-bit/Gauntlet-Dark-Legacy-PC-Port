@@ -412,6 +412,14 @@ void Critters::damagedPlayer(s32 id, s32 player, f32 amount) {
         m_critters[static_cast<usize>(id)].damagedPlayer(player, amount);
     }
 }
+bool Critters::hitWaiting(s32 id, s32 key) const {
+    return id >= 0 && id < kMost && m_critters[static_cast<usize>(id)].hitWaiting(key);
+}
+void Critters::holdHits(s32 id, s32 key, f32 seconds) {
+    if (id >= 0 && id < kMost) {
+        m_critters[static_cast<usize>(id)].holdHits(key, seconds);
+    }
+}
 void Critters::blind(s32 id, s32 ticks) {
     if (id >= 0 && id < kMost) {
         m_critters[static_cast<usize>(id)].blind(ticks);

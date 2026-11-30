@@ -28,6 +28,7 @@ constexpr f32 kGravity = 100.0f;
 constexpr usize kShortestNodeName = 2;   ///< a shorter colnode names no node (critter.c 1214-1216)
 constexpr f64 kNativeFrame = 1.0 / 30.0; ///< CritterGolemAI and CritterBossAI run once a frame
 constexpr f64 kTickSlack = 0.001; ///< of a native frame, so the clock's float steps miss no tick
+constexpr f32 kOwnEffectWait = 999.0f; ///< CritterDoTexmodNode's wait for an effect it starts
 } // namespace
 void Combatant::clear() {
     m_checkpointBinding = std::make_shared<const u8>(0);
@@ -167,16 +168,16 @@ void Combatant::appendSimulationDigest(NativeStateDigest& digest, const Simulati
                  pressure, arenaRandom, cues, grabs, spews, shots, arenaActivations, tramples, rams,
                  pushes, blows, losses, assets] = state;
     const auto& [actorState, hidden, forcedPattern, childrenIntact, smoothValid, stock, definition,
-                 parent, branch, health, burnGap, maxHealth, position, floor, yaw, initialYaw,
-                 homePosition, initialRoot, homeDistance, push, target, targetDistance, targetYaw,
-                 targets, playerDamage, move, moveTarget, pattern, finishedSeconds, age, moveTimes,
-                 patternTimes, patternStep, struckThisMove, areas, arenaAnchors, arenaTargets,
-                 patrol, lastArenaTarget, hurtPending, hurtFlags, hurtDirection, roarOwed,
-                 sinceHurt, flashTicks, skin, skinAge, hitNodes, modelReplacements, alpha, tint,
-                 scale, shrink, frozenTicks, blindTicks, curbSeconds, held, roarWanted, moveEffect,
-                 moveDone, soundsGiven, arenaCollected, shotFrame, attackTarget, stepTarget,
-                 patrolAim, grabbed, grabMove, grabNode, grabOffset, player, pose, smooth,
-                 presentation, attachments, gaze, moveNode] = actor;
+                 parent, branch, health, burnGap, hitWaits, maxHealth, position, floor, yaw,
+                 initialYaw, homePosition, initialRoot, homeDistance, push, target, targetDistance,
+                 targetYaw, targets, playerDamage, move, moveTarget, pattern, finishedSeconds, age,
+                 moveTimes, patternTimes, patternStep, struckThisMove, areas, arenaAnchors,
+                 arenaTargets, patrol, lastArenaTarget, hurtPending, hurtFlags, hurtDirection,
+                 roarOwed, sinceHurt, flashTicks, skin, skinAge, hitNodes, modelReplacements, alpha,
+                 tint, scale, shrink, frozenTicks, blindTicks, curbSeconds, held, roarWanted,
+                 moveEffect, moveDone, soundsGiven, arenaCollected, shotFrame, attackTarget,
+                 stepTarget, patrolAim, grabbed, grabMove, grabNode, grabOffset, player, pose,
+                 smooth, presentation, attachments, gaze, moveNode] = actor;
     if (parent != expectedParent ||
         std::ranges::any_of(assets, [](const auto& asset) { return asset.expired(); })) {
         digest.invalidate();
@@ -188,7 +189,7 @@ void Combatant::appendSimulationDigest(NativeStateDigest& digest, const Simulati
     // The ordered recursive traversal identifies the parent structurally. Never
     // read its current state: a saved child's parent may be on a wrong branch.
     digest.flag(parent != nullptr);
-    digest.values(branch, health, burnGap, maxHealth, position, floor, yaw, initialYaw,
+    digest.values(branch, health, burnGap, hitWaits, maxHealth, position, floor, yaw, initialYaw,
                   homePosition, initialRoot, homeDistance, push, target, targetDistance, targetYaw,
                   targets, playerDamage, move, moveTarget, pattern, finishedSeconds, age, moveTimes,
                   patternTimes, patternStep, struckThisMove, areas, arenaAnchors, arenaTargets,
@@ -254,8 +255,8 @@ bool Combatant::Actor::equalLocal(const Actor& other) const {
     }
     const auto placement = [](const Actor& a) {
         return std::tie(a.state, a.hidden, a.forcedPattern, a.childrenIntact, a.smoothValid,
-                        a.branch, a.health, a.burnGap, a.maxHealth, a.position, a.floor, a.yaw,
-                        a.initialYaw, a.homePosition, a.initialRoot, a.homeDistance, a.push,
+                        a.branch, a.health, a.burnGap, a.hitWaits, a.maxHealth, a.position, a.floor,
+                        a.yaw, a.initialYaw, a.homePosition, a.initialRoot, a.homeDistance, a.push,
                         a.target, a.targetDistance, a.targetYaw, a.targets, a.playerDamage);
     };
     const auto moves = [](const Actor& a) {
@@ -544,6 +545,17 @@ void Combatant::updateActor(s32 ticks, f32 seconds, std::span<const EnemyView> p
         for (auto& child : children()) {
             updateHitFlashes(child->m_sim.actor, ticks);
         }
+        // The waits run out with game time (CritterNoHit reads the clock), a head's whatever
+        // drives its pose.
+        const auto runDown = [seconds](Actor& actor) {
+            for (HitWait& wait : actor.hitWaits) {
+                wait.seconds = std::max(0.0f, wait.seconds - seconds);
+            }
+        };
+        runDown(critter);
+        for (auto& child : children()) {
+            runDown(child->m_sim.actor);
+        }
         // CritterInitPlayerData recounts state-1 slots before processing the list.
         // This affects damage, experience and roar thresholds, not spawn population.
         // Until the first update, direct callers retain their supplied spawn count.
@@ -739,10 +751,14 @@ void Combatant::updateActor(s32 ticks, f32 seconds, std::span<const EnemyView> p
         const auto giveOnce = [&](u32 bit, s32 sound, const Vec3& where) {
             if (sound >= 0 && (critter.soundsGiven & bit) == 0) {
                 critter.soundsGiven |= bit;
-                const auto node = (bit == 1U || bit == 2U)
-                                      ? std::optional<std::string_view>{move->colnode}
-                                      : std::nullopt;
+                const bool moveSound = bit == 1U || bit == 2U;
+                const auto node =
+                    moveSound ? std::optional<std::string_view>{move->colnode} : std::nullopt;
                 cue(critter, i, sound, where, node);
+                // A strike's own effect, unlike the move's sounds (CritterDoDamage's first edge).
+                if (!moveSound && data.sound(sound) != nullptr) {
+                    holdOwnEffect();
+                }
             }
         };
         if (!stopped && frame >= move->soundFrame) {
@@ -849,6 +865,9 @@ void Combatant::updateActor(s32 ticks, f32 seconds, std::span<const EnemyView> p
                         critter.soundsGiven |= bit;
                         cue(critter, i, harm->sound, cuePosition(critter, move->colnode),
                             move->colnode, harm);
+                        if (data.sound(harm->sound) != nullptr) {
+                            holdOwnEffect();
+                        }
                     }
                     strikeWith(critter, i, moveFrame, index, players, 0);
                     return;
@@ -1112,6 +1131,64 @@ void Combatant::damagedPlayer(s32 player, f32 amount, s32 partId) {
     }
     PlayerDamage& memory = actor->playerDamage[static_cast<usize>(player)];
     rememberDamage(memory.received, memory.receivedTime, targetClock(*actor), amount);
+}
+
+void Combatant::holdHits(s32 key, f32 seconds, s32 partId) {
+    Combatant* part = this;
+    if (partId >= 0 && partId != m_sim.id) {
+        part = nullptr;
+        for (auto& child : children()) {
+            if (child->id() == partId) {
+                part = child.get();
+                break;
+            }
+        }
+    }
+    if (part == nullptr || !part->present() || seconds <= 0.0f) {
+        return;
+    }
+    // fn_80037ED0 never looks for a wait the key already holds.
+    auto& waits = part->m_sim.actor.hitWaits;
+    usize least = 0;
+    for (usize i = 0; i < waits.size(); ++i) {
+        if (waits[i].seconds <= 0.0f) {
+            waits[i] = {key, seconds};
+            return;
+        }
+        if (waits[i].seconds < waits[least].seconds) {
+            least = i;
+        }
+    }
+    waits[least] = {key, seconds};
+}
+
+bool Combatant::hitWaiting(s32 key, s32 partId) const {
+    const Combatant* part = partId >= 0 && partId != m_sim.id ? child(partId) : this;
+    if (part == nullptr) {
+        return false;
+    }
+    const auto holds = [key](const Combatant& fighter) {
+        return std::ranges::any_of(fighter.m_sim.actor.hitWaits, [key](const HitWait& wait) {
+            return wait.key == key && wait.seconds > 0.0f;
+        });
+    };
+    if (holds(*part)) {
+        return true;
+    }
+    if (const Combatant* body = part->m_sim.actor.parent; body != nullptr) {
+        return holds(*body);
+    }
+    return std::ranges::any_of(part->children(), [&](const auto& head) { return holds(*head); });
+}
+
+void Combatant::holdOwnEffect() {
+    // CritterDoTexmodNode passes over a boss (descriptor type 4, critter.c 2537-2540); a head
+    // goes by its body's type.
+    const Actor& critter = m_sim.actor;
+    const CritterData* type = critter.parent != nullptr ? critter.parent->data() : data();
+    if (type != nullptr && type->kind() != CombatantKind::Boss) {
+        holdHits(kOwnEffectKey, kOwnEffectWait);
+    }
 }
 
 void Combatant::loseHealth(f32 amount) {

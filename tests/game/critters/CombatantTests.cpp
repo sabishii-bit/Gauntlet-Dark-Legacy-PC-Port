@@ -2436,6 +2436,128 @@ TEST_CASE("a fighter's hit gap decides when its held blow strikes again",
     CHECK(struck[1] - struck[0] <= gapTicks + 1);
 }
 
+TEST_CASE("a player's wait on a head holds its body, and one on the body holds its heads, as "
+          "CritterNoHit asks",
+          "[game][combatant][hit-wait]") {
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, test::headedBodyAssets(), bossDefinition("CHIMERA"), 'A'));
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 100, Vec3{0}, 0, nullptr, {}, 'A'));
+    REQUIRE(actor.childCount() == 2);
+    constexpr s32 kFirst = 1; ///< the first seat's key, its seat and one
+    constexpr s32 kSecond = 2;
+    actor.holdHits(kFirst, 1.0f, 101);
+    CHECK(actor.hitWaiting(kFirst, 101));
+    CHECK(actor.hitWaiting(kFirst));            // the body asks its heads
+    CHECK_FALSE(actor.hitWaiting(kFirst, 102)); // a head asks its body, never another head
+    CHECK_FALSE(actor.hitWaiting(kSecond));
+    actor.holdHits(kSecond, 1.0f);
+    CHECK(actor.hitWaiting(kSecond, 101));
+    CHECK(actor.hitWaiting(kSecond, 102));
+    // Both run out with game time, the head's counted by its body whatever drives its pose.
+    for (s32 frame = 0; frame < 31; ++frame) {
+        actor.update(2, 1.0f / 30, {});
+    }
+    CHECK_FALSE(actor.hitWaiting(kFirst));
+    CHECK_FALSE(actor.hitWaiting(kFirst, 101));
+    CHECK_FALSE(actor.hitWaiting(kSecond, 102));
+}
+
+TEST_CASE("a great one's own effects crowd out a player's wait, as fn_80037ED0 does",
+          "[game][combatant][hit-wait]") {
+    // Four timed waits: a new one takes the first that has run out, else the one with the least
+    // time left, the first of those that tie; an effect the great one starts holds one 999
+    // seconds (CritterDoTexmodNode 0x8003D288), a player's blow one second (0x80086C54).
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, familyAssets(), Golem::definition(), 'G'));
+    Combatant golem;
+    REQUIRE(golem.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    SECTION("four of its own effects, then the fifth takes the player's") {
+        for (s32 effect = 0; effect < 4; ++effect) {
+            golem.holdOwnEffect();
+        }
+        golem.holdHits(1, 1.0f);
+        CHECK(golem.hitWaiting(1));
+        golem.holdOwnEffect();
+        CHECK_FALSE(golem.hitWaiting(1));
+        CHECK(golem.hitWaiting(Combatant::kOwnEffectKey));
+    }
+    SECTION("one that has run out is taken before one that runs is replaced") {
+        golem.holdHits(1, 0.5f);
+        golem.holdHits(2, 1.0f);
+        golem.holdHits(3, 1.0f);
+        golem.holdHits(4, 1.0f);
+        golem.holdHits(3, 0.0f); // no time holds nothing, and replaces nothing
+        CHECK(golem.hitWaiting(1));
+        for (s32 frame = 0; frame < 18; ++frame) {
+            golem.update(2, 1.0f / 30, {});
+        }
+        CHECK_FALSE(golem.hitWaiting(1));
+        golem.holdOwnEffect();
+        CHECK(golem.hitWaiting(2));
+        CHECK(golem.hitWaiting(3));
+        CHECK(golem.hitWaiting(4));
+        // Every wait runs: the first of the three with the least left gives way.
+        golem.holdHits(1, 1.0f);
+        CHECK(golem.hitWaiting(1));
+        CHECK_FALSE(golem.hitWaiting(2));
+        CHECK(golem.hitWaiting(3));
+        CHECK(golem.hitWaiting(4));
+    }
+}
+
+TEST_CASE("a boss's own effects take none of its waits", "[game][combatant][hit-wait]") {
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, familyAssets(), bossDefinition("LICH"), 'G'));
+    Combatant lich;
+    REQUIRE(lich.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    REQUIRE(lich.kind() == CombatantKind::Boss);
+    lich.holdOwnEffect();
+    CHECK_FALSE(lich.hitWaiting(Combatant::kOwnEffectKey));
+}
+
+TEST_CASE("a strike that starts an effect of the fighter's own takes a wait for it, unless the "
+          "fighter is a boss",
+          "[game][combatant][hit-wait]") {
+    // CritterDoDamage starts a DAMG row's own effect on its first edge through CritterDoTexmodNode,
+    // which holds it 999 seconds unless the critter is a boss (critter.c 2537-2540).
+    const bool boss = GENERATE(false, true);
+    CAPTURE(boss);
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    const auto root = familyAssets();
+    writeSwingTree(root, 0, {}, {});
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    auto source = swingCritter(4);
+    source.damages[0].sfxIndex = 0;
+    source.sounds.push_back({.name = "SWINGFX"});
+    if (boss) {
+        source.descriptors[0].type = static_cast<s16>(CombatantKind::Boss);
+    }
+    assets.data = CritterData::fromDecoded("GENERAL", source, 0);
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    REQUIRE((actor.kind() == CombatantKind::Boss) == boss);
+    const auto swing = assets.data.moveNamed("SWING");
+    REQUIRE(swing);
+    REQUIRE(actor.setMove(*swing, {.target = 0}));
+    // Out of its reach: the effect starts with the strike whether it lands or not.
+    EnemyView player;
+    player.player = 0;
+    player.position = {40, 0, 0};
+    const std::array players{player};
+    actor.update(2, 1.0f / 30, players);
+    CHECK_FALSE(actor.hitWaiting(Combatant::kOwnEffectKey));
+    for (s32 frame = 0; frame < 6; ++frame) {
+        actor.update(2, 1.0f / 30, players);
+    }
+    REQUIRE(actor.moveName() == "SWING");
+    CHECK(actor.hitWaiting(Combatant::kOwnEffectKey) == !boss);
+}
+
 /** The swinging general's data with a SWING whose move is of `type`, striking with HAND from
  * frame `start` to `end` in slot `slot` (0 or 1); with the blow in the second slot, the first
  * slot starts at `firstStart` and holds nothing. */

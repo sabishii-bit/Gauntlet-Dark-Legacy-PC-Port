@@ -108,7 +108,6 @@ TEST_CASE("native player digest includes latent decisions and contact cooldowns"
     change("tag clock", [](auto& p) { ++p.itTicks; });
     change("gesture", [](auto& p) { p.gesture = PlayerDeed::Pick; });
     change("gag clock", [](auto& p) { p.gagSeconds = 0.25f; });
-    change("shock contact", [](auto& p) { p.shockGaps.push_back({4, 0.25f}); });
     change("held death", [](auto& p) { p.deathHeld = 4; });
     change("death drain clock", [](auto& p) { ++p.deathDrainTicks; });
     change("death halo latch", [](auto& p) { p.deathHaloHeard = true; });
@@ -133,7 +132,6 @@ TEST_CASE("native player digest includes latent decisions and contact cooldowns"
     contacts.resultsCheckpoint.emplace();
     contacts.fixtureSpot = Vec3{0};
     contacts.floor.placement = Mat4{1};
-    contacts.shockGaps = {{1, 0.25f}, {2, 0.5f}};
     contacts.helpHeard = {1, 2};
     contacts.rammed = {1, 2};
     const auto contact = [&](std::string_view field, auto mutate) {
@@ -144,9 +142,6 @@ TEST_CASE("native player digest includes latent decisions and contact cooldowns"
     contact("attack end", [](auto& p) { p.attackStep->to.z = 1; });
     contact("fixture contact", [](auto& p) { p.fixtureSpot->y = 1; });
     contact("floor transform", [](auto& p) { (*p.floor.placement)[3].y = 2; });
-    contact("shock identity", [](auto& p) { ++p.shockGaps[0].target; });
-    contact("shock cooldown", [](auto& p) { p.shockGaps[1].seconds += 0.125f; });
-    contact("shock order", [](auto& p) { std::swap(p.shockGaps[0], p.shockGaps[1]); });
     contact("help order", [](auto& p) { std::swap(p.helpHeard[0], p.helpHeard[1]); });
     contact("charge order", [](auto& p) { std::swap(p.rammed[0], p.rammed[1]); });
     contact("linked gold", [](auto& p) { ++p.resultsCheckpoint->gold; });
@@ -412,7 +407,6 @@ TEST_CASE("native player digest follows one through eight corrected ticks and di
              .identifiedVolley = [&](const auto& shot) { result.volleys.push_back(shot); },
              .identifiedStrike = [&](const auto& hit) { result.strikes.push_back(hit); }});
         player.surfaceGap = wrong ? 0.75f : 0.25f;
-        player.shockGaps.push_back({tick, wrong ? 0.75f : 0.25f});
         player.streak.record(wrong);
         player.streak.step(kDt);
         player.exitWait.step(true, 1);
@@ -478,7 +472,7 @@ TEST_CASE("native player digest bytes stay pinned for a pending gesture and reac
     // SHA-256 of the native digest of the player above, which netplay peers must hash alike: a
     // literal moves only when what is visited, or the number a deed is stored as, changes.
     constexpr std::string_view kDigest =
-        "f1cb06ec1e5f8c741c1bfb3c30dcacdbec423b62657ecc70cdf2ef72ea75a5e2";
+        "a0dcf6650934b7a51d0b16a452a7ae5f3544123e447e102f498587ab5dd1b7bd";
     CHECK(test::hexBytes(nativeDigest(player)) == kDigest);
 }
 } // namespace

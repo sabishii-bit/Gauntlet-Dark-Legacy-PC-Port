@@ -33,6 +33,9 @@ std::optional<f32> Combatant::startArea(Actor& critter, s32 id, const AttackDefi
     if (sound == nullptr) {
         return std::nullopt;
     }
+    // The effect starts, holding its wait (CritterDoTexmodNode), whether or not the area below
+    // is one this port can stand up.
+    holdOwnEffect();
     // Other policies need a world-space/moving effect owner, not a guessed root.
     if (!supportsArea(damage, sound)) {
         log::warn("critter {}: unsupported attached area policy for {}", critter.definition->name(),

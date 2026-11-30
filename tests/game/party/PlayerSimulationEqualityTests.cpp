@@ -93,7 +93,6 @@ TEST_CASE("native player equality includes every top-level decision timer and co
     change("tag timer", [](auto& p) { ++p.itTicks; });
     change("gesture", [](auto& p) { p.gesture = PlayerDeed::Pick; });
     change("gag clock", [](auto& p) { p.gagSeconds = 0.25f; });
-    change("shock history", [](auto& p) { p.shockGaps.push_back({4, 0.25f}); });
     change("held death", [](auto& p) { p.deathHeld = 4; });
     change("death drain clock", [](auto& p) { ++p.deathDrainTicks; });
     change("death halo cue", [](auto& p) { p.deathHaloHeard = true; });
@@ -118,7 +117,6 @@ TEST_CASE("native player equality includes every top-level decision timer and co
     populated.attackStep = PlayerSimulation::AttackStep{};
     populated.fixtureSpot = Vec3{0};
     populated.floor.placement = Mat4{1};
-    populated.shockGaps = {{4, 0.25f}, {6, 0.5f}};
     populated.helpHeard = {1, 2};
     populated.rammed = {1, 2};
     populated.resultsCheckpoint.emplace();
@@ -130,9 +128,6 @@ TEST_CASE("native player equality includes every top-level decision timer and co
     nested("attack segment end", [](auto& p) { p.attackStep->to.z = 1; });
     nested("fixture position", [](auto& p) { p.fixtureSpot->y = 1; });
     nested("floor transform", [](auto& p) { (*p.floor.placement)[3].y = 2; });
-    nested("shock identity", [](auto& p) { ++p.shockGaps[0].target; });
-    nested("shock cooldown", [](auto& p) { p.shockGaps[1].seconds += 0.125f; });
-    nested("shock order", [](auto& p) { std::swap(p.shockGaps[0], p.shockGaps[1]); });
     nested("help order", [](auto& p) { std::swap(p.helpHeard[0], p.helpHeard[1]); });
     nested("charge contact order", [](auto& p) { std::swap(p.rammed[0], p.rammed[1]); });
     nested("linked level gold", [](auto& p) { ++p.resultsCheckpoint->gold; });
@@ -435,7 +430,6 @@ TEST_CASE("native player value equality verifies one through eight corrected tic
             {.announce = [&](s32 id) { result.announcements.push_back(id); },
              .identifiedVolley = [&](const auto& shot) { result.volleys.push_back(shot); },
              .identifiedStrike = [&](const auto& hit) { result.strikes.push_back(hit); }});
-        player.shockGaps.push_back({tick, wrong ? 0.75f : 0.25f});
         player.streak.record(wrong);
         player.streak.step(kDt);
         player.exitWait.step(true, 1);

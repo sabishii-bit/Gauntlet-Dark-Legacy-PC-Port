@@ -191,7 +191,6 @@ TEST_CASE("runtime rewind preserves inactive inventory slots all classes and ord
     runtime.itTicks = 31;
     runtime.gesture = PlayerDeed::Pick;
     runtime.gagSeconds = 0.4f;
-    runtime.shockGaps = {{8, 0.3f}, {3, 0.4f}};
     runtime.deathHeld = 8;
     runtime.deathDrainTicks = 1;
     runtime.deathHaloHeard = true;
@@ -218,7 +217,6 @@ TEST_CASE("runtime rewind preserves inactive inventory slots all classes and ord
     runtime.combo = {};
     runtime.transport.clear();
     runtime.gem.update(0);
-    runtime.shockGaps.clear();
     REQUIRE_FALSE(runtime.simulation() == state.player);
     fixture.restore(state);
     CHECK(runtime.simulation() == state.player);

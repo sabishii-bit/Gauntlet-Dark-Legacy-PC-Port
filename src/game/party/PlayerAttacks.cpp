@@ -110,6 +110,44 @@ bool playerAreaBlocked(const Vec3& from, const Vec3& to, const LevelFixtures& fi
     return false;
 }
 
+/** PlayerMotion_DamageTarget's wait for `player`'s blows with a priority (0x80086A24): the
+ * swarm's fxhittime[seat + 1], or a great one's or boss's own table under the seat and one
+ * (CritterNoHit). None for a thing. */
+bool waitsFor(const LevelOpponents& opponents, s32 id, s32 player) {
+    const AttackTargetId creature = AttackTargetId::fromId(id);
+    if (player < 0) {
+        return false;
+    }
+    const s32 key = player + 1;
+    if (creature.family() == TargetFamily::Enemy) {
+        return opponents.enemies().hitWaiting(creature.index(), static_cast<usize>(key));
+    }
+    if (creature.family() == TargetFamily::Critter) {
+        return opponents.critters().hitWaiting(creature.index(), key);
+    }
+    if (creature.family() == TargetFamily::Boss) {
+        return opponents.bosses().hitWaiting(key, creature.index());
+    }
+    return false;
+}
+
+/** Sets that wait after an attempt, whatever it dealt (0x80086A24): a great one's or boss's on
+ * the part struck (fn_80037ED0). */
+void holdFor(LevelOpponents& opponents, s32 id, s32 player, f32 seconds) {
+    const AttackTargetId creature = AttackTargetId::fromId(id);
+    if (player < 0) {
+        return;
+    }
+    const s32 key = player + 1;
+    if (creature.family() == TargetFamily::Enemy) {
+        opponents.enemies().holdHits(creature.index(), static_cast<usize>(key), seconds);
+    } else if (creature.family() == TargetFamily::Critter) {
+        opponents.critters().holdHits(creature.index(), key, seconds);
+    } else if (creature.family() == TargetFamily::Boss) {
+        opponents.bosses().holdHits(key, seconds, creature.index());
+    }
+}
+
 } // namespace
 void PlayerAttacks::appendBindingDigest(NativeStateDigest& digest) const {
     digest.flag(m_resources.has_value());
@@ -272,8 +310,8 @@ void PlayerAttacks::countGeneratorBlow(const Targets& targets, std::span<PlayerR
                    destroyed);
 }
 
-/** What a charge runs into of the level's items is struck, and the frame's target when it is of
- * the swarm or a great one, each once a charge. */
+/** What a charge runs into of the level's items is struck, each once a charge; its blow on a
+ * creature comes after the shields (chargeBlow). */
 void PlayerAttacks::ramBarrels(usize index, std::span<PlayerRuntime> players,
                                const Targets& targets) {
     if (!m_resources.has_value() || index >= players.size()) {
@@ -328,43 +366,43 @@ void PlayerAttacks::ramBarrels(usize index, std::span<PlayerRuntime> players,
             targets.fixtures.strikeSafeRock(rock, kRamDamage);
         }
     }
-    // The shove strikes the frame's one target (pmotion.c 1698-1702) when it is of the swarm or
-    // a great one, never a boss, as PlayerMotion_DamageTarget strikes, knocking down (0x20):
-    // the shove's blow, doubled while grown (0x80347C28), along the facing lifted by a twentieth
-    // of the blow; armour that takes the whole blow throws nothing down. Each creature is struck
-    // once a charge.
-    const auto chosen =
-        frameTarget(actor, targets, players[index].meleeFacing.value_or(actor.facing()));
-    if (chosen) {
-        const AttackTargetId struck = AttackTargetId::fromId(chosen->body.id);
-        const TargetFamily family = struck.family();
-        if ((family == TargetFamily::Enemy || family == TargetFamily::Critter) &&
-            std::ranges::find(rammed, struck.key()) == rammed.end()) {
-            rammed.push_back(struck.key());
-            const f32 blow = PowerupEffects::of(actor.save().progress().inventory).grown()
-                                 ? 2 * kShoveBlow
-                                 : kShoveBlow;
-            Vec3 knock = actor.facing();
-            knock.y = std::min(kShoveLift * blow, kShoveLiftMost);
-            const s32 id = struck.index();
-            if (family == TargetFamily::Enemy) {
-                const Enemies& enemies = targets.opponents.enemies();
-                const bool stood = enemies.alive(id);
-                targets.opponents.strikeEnemy(id, blow, EnemyHit::kKnockDown, knock, actor.player(),
-                                              players, true, chosen->body.base);
-                countEnemyBlow(targets, players, actor.player(), BlowSource::Charge, enemies, id,
-                               stood);
-            } else {
-                const Critters& critters = targets.opponents.critters();
-                const bool stood = critters.alive(id) && !critters.dying(id);
-                targets.opponents.strikeCritter(id, blow, EnemyHit::kKnockDown, knock,
-                                                actor.player(), chosen->body.base, true, players);
-                countCritterBlow(targets, players, actor.player(), BlowSource::Charge, critters, id,
-                                 stood);
-            }
-        }
-    }
     targets.fixtures.settleBlasts(players, targets.fixtureHost);
+}
+
+/** The shove strikes the frame's one target (pmotion.c 1698-1702) when it is of the swarm or a
+ * great one, never a boss (specialCritter, 0x80082B44, 0x80082CA0), as PlayerMotion_DamageTarget
+ * strikes, knocking down (0x20): the shove's blow, doubled while grown (0x80347C28), along the
+ * facing lifted by a twentieth of the blow; armour that takes the whole blow throws nothing
+ * down. Its priority of a second refuses what still waits for the charger and holds what it
+ * tries a second more, whatever charge it belongs to. */
+void PlayerAttacks::chargeBlow(usize index, const MissileTarget& target,
+                               std::span<PlayerRuntime> players, const Targets& targets) {
+    const PlayerActor& actor = players[index].actor;
+    const AttackTargetId struck = AttackTargetId::fromId(target.id);
+    const TargetFamily family = struck.family();
+    if ((family != TargetFamily::Enemy && family != TargetFamily::Critter) ||
+        waitsFor(targets.opponents, target.id, actor.player())) {
+        return;
+    }
+    const f32 blow =
+        PowerupEffects::of(actor.save().progress().inventory).grown() ? 2 * kShoveBlow : kShoveBlow;
+    Vec3 knock = actor.facing();
+    knock.y = std::min(kShoveLift * blow, kShoveLiftMost);
+    const s32 id = struck.index();
+    if (family == TargetFamily::Enemy) {
+        const Enemies& enemies = targets.opponents.enemies();
+        const bool stood = enemies.alive(id);
+        targets.opponents.strikeEnemy(id, blow, EnemyHit::kKnockDown, knock, actor.player(),
+                                      players, true, target.base);
+        countEnemyBlow(targets, players, actor.player(), BlowSource::Charge, enemies, id, stood);
+    } else {
+        const Critters& critters = targets.opponents.critters();
+        const bool stood = critters.alive(id) && !critters.dying(id);
+        targets.opponents.strikeCritter(id, blow, EnemyHit::kKnockDown, knock, actor.player(),
+                                        target.base, true, players);
+        countCritterBlow(targets, players, actor.player(), BlowSource::Charge, critters, id, stood);
+    }
+    holdFor(targets.opponents, target.id, actor.player(), kHitWait);
 }
 
 void PlayerAttacks::comboStart(usize index, std::span<PlayerRuntime> players) {
@@ -1265,10 +1303,10 @@ std::optional<Vec3> PlayerAttacks::grabDeath(usize index, s32 ticks, bool allowe
     return at;
 }
 
-/** The fire and lightning shields (PlayerMotion, pmotion.c 1641): against the frame's target
- * (frameTarget), a bearer free to go about burns it 3 a 30 Hz frame, never waiting, or
- * shocks it for 20 (lightning, knocking down) at most once a second, the spark reaching
- * from the shield to it; the fire shield first. Doubled while grown. */
+/** PlayerMotion's frame of each standing member in turn (pmotion.c 1641-1702): its shields, then
+ * its shove, against the one target the frame finds (frameTarget). The shove strikes on the
+ * frames that began in the charge, as the motion rams; a body a capture or a partner's combo
+ * has aside takes no heading of its own and no charge. */
 void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
                                  const Targets& targets) {
     if (!m_resources.has_value()) {
@@ -1276,20 +1314,16 @@ void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
     }
     for (usize i = 0; i < players.size(); ++i) {
         PlayerRuntime& runtime = players[i];
-        for (PlayerRuntime::ShockGap& gap : runtime.shockGaps) {
-            gap.seconds -= seconds;
-        }
-        std::erase_if(runtime.shockGaps,
-                      [](const PlayerRuntime::ShockGap& gap) { return gap.seconds <= 0.0f; });
         if (runtime.life != PlayerLife::Standing || runtime.figure == nullptr) {
             continue;
         }
         const auto worn = PowerupEffects::of(runtime.actor.save().progress().inventory);
-        const bool fire = (worn.armor & armor::kFireArmor) != 0;
-        const bool lightning = (worn.armor & armor::kElectricArmor) != 0;
         const PlayerAnimator& body = runtime.figure->animator();
-        if ((!fire && !lightning) || body.meleeing() || body.throwing() || body.conjuring() ||
-            body.reacting() || body.turboing() || body.dying()) {
+        const bool shielded = (worn.armor & (armor::kFireArmor | armor::kElectricArmor)) != 0 &&
+                              !body.meleeing() && !body.throwing() && !body.conjuring() &&
+                              !body.reacting() && !body.turboing() && !body.dying();
+        const bool shoving = runtime.meleeFacing.has_value() && body.chargeFrame();
+        if (!shielded && !shoving) {
             continue;
         }
         // The heading is the stick's way, else the facing, as the motion chose it. The fire
@@ -1300,47 +1334,62 @@ void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
         if (!chosen) {
             continue;
         }
-        const MissileTarget& target = chosen->body;
-        const f32 grown = worn.grown() ? 2.0f : 1.0f;
-        // The port's melee pulse marks a creature the shield kills as well: the blow is the
-        // bearer's, however it lands, and nothing else tells the hand.
-        const bool stood = creatureStanding(targets, target.id);
-        const auto pulseKill = [&] {
-            if (stood && !creatureStanding(targets, target.id)) {
-                targets.attackHost.meleeHit(actor.player());
-            }
-        };
-        if (fire) {
-            strikeTarget(target, kFireShieldDamage * seconds * kFramesPerSecond * grown,
-                         kFireElement, actor, players, targets, BlowSource::Shield);
-            pulseKill();
-            continue;
+        if (shielded) {
+            shield(i, seconds, chosen->body, players, targets);
         }
-        if (std::ranges::any_of(runtime.shockGaps, [&](const PlayerRuntime::ShockGap& gap) {
-                return gap.target == target.id;
-            })) {
-            continue;
+        if (shoving) {
+            chargeBlow(i, chosen->body, players, targets);
         }
-        strikeTarget(target, kLightningShieldDamage * grown, kShockFlags, actor, players, targets,
-                     BlowSource::Shield);
+    }
+}
+
+/** The fire and lightning shields (PlayerMotion, pmotion.c 1641): a bearer free to go about burns
+ * its target 3 a 30 Hz frame, never waiting, or shocks it for 20 (lightning, knocking down),
+ * the spark reaching from the shield to it; the fire shield first. Doubled while grown. The
+ * shock's priority of a second refuses what still waits for the bearer and holds what it tries
+ * a second more, a wait the shove shares (pmotion.c 1655-1657). */
+void PlayerAttacks::shield(usize index, f32 seconds, const MissileTarget& target,
+                           std::span<PlayerRuntime> players, const Targets& targets) {
+    PlayerRuntime& runtime = players[index];
+    const PlayerActor& actor = runtime.actor;
+    const auto worn = PowerupEffects::of(actor.save().progress().inventory);
+    const f32 grown = worn.grown() ? 2.0f : 1.0f;
+    // The port's melee pulse marks a creature the shield kills as well: the blow is the
+    // bearer's, however it lands, and nothing else tells the hand.
+    const bool stood = creatureStanding(targets, target.id);
+    const auto pulseKill = [&] {
+        if (stood && !creatureStanding(targets, target.id)) {
+            targets.attackHost.meleeHit(actor.player());
+        }
+    };
+    if ((worn.armor & armor::kFireArmor) != 0) {
+        strikeTarget(target, kFireShieldDamage * seconds * kFramesPerSecond * grown, kFireElement,
+                     actor, players, targets, BlowSource::Shield);
         pulseKill();
-        runtime.shockGaps.push_back({target.id, kShockGap});
-        // The spark leaves the shield on the arm and points at what it struck.
-        const Mat4 placed = actor.transform();
-        const Vec3 from = Vec3{runtime.figure->armAttachment(placed).value_or(placed)[3]};
-        const Vec3 toward = target.base + Vec3{0.0f, target.height * 0.5f, 0.0f} - from;
-        if (glm::length(toward) > 1e-4f) {
-            const Vec3 forward = glm::normalize(toward);
-            const Vec3 side = std::abs(forward.y) > 0.99f
-                                  ? Vec3{1.0f, 0.0f, 0.0f}
-                                  : glm::normalize(glm::cross(Vec3{0.0f, 1.0f, 0.0f}, forward));
-            const Vec3 up = glm::cross(forward, side);
-            if (const u32 spark = m_resources->effects.startSet(
-                    m_resources->device, m_resources->weapons, kShockEffect, from, {});
-                spark != 0) {
-                m_resources->effects.placeAt(spark, Mat4{Vec4{side, 0.0f}, Vec4{up, 0.0f},
-                                                         Vec4{forward, 0.0f}, Vec4{from, 1.0f}});
-            }
+        return;
+    }
+    if (waitsFor(targets.opponents, target.id, actor.player())) {
+        return;
+    }
+    strikeTarget(target, kLightningShieldDamage * grown, kShockFlags, actor, players, targets,
+                 BlowSource::Shield);
+    pulseKill();
+    holdFor(targets.opponents, target.id, actor.player(), kHitWait);
+    // The spark leaves the shield on the arm and points at what it struck.
+    const Mat4 placed = actor.transform();
+    const Vec3 from = Vec3{runtime.figure->armAttachment(placed).value_or(placed)[3]};
+    const Vec3 toward = target.base + Vec3{0.0f, target.height * 0.5f, 0.0f} - from;
+    if (glm::length(toward) > 1e-4f) {
+        const Vec3 forward = glm::normalize(toward);
+        const Vec3 side = std::abs(forward.y) > 0.99f
+                              ? Vec3{1.0f, 0.0f, 0.0f}
+                              : glm::normalize(glm::cross(Vec3{0.0f, 1.0f, 0.0f}, forward));
+        const Vec3 up = glm::cross(forward, side);
+        if (const u32 spark = m_resources->effects.startSet(
+                m_resources->device, m_resources->weapons, kShockEffect, from, {});
+            spark != 0) {
+            m_resources->effects.placeAt(spark, Mat4{Vec4{side, 0.0f}, Vec4{up, 0.0f},
+                                                     Vec4{forward, 0.0f}, Vec4{from, 1.0f}});
         }
     }
 }

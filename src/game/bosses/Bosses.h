@@ -132,6 +132,14 @@ public:
     std::vector<LegendEvent> takeLegendEvents();
     f32 hurt(const EnemyHit& hit, s32 partId = kTargetId);
     void damagedPlayer(s32 player, f32 amount, s32 partId = kTargetId);
+    /** Whether `key`'s blows still wait on its part `partId` (Combatant::hitWaiting). */
+    bool hitWaiting(s32 key, s32 partId = kTargetId) const {
+        return m_fighter.hitWaiting(key, partId);
+    }
+    /** Holds its part `partId` from `key`'s blows for `seconds` (Combatant::holdHits). */
+    void holdHits(s32 key, f32 seconds, s32 partId = kTargetId) {
+        m_fighter.holdHits(key, seconds, partId);
+    }
     /** Wakes it as the party coming within its threshold would. */
     void wake();
     bool frozen() const;

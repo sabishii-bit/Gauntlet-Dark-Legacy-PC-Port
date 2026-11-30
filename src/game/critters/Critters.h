@@ -83,6 +83,10 @@ public:
 
     f32 hurt(s32 id, const EnemyHit& hit);
     void damagedPlayer(s32 id, s32 player, f32 amount);
+    /** Whether `key`'s blows still wait on great one `id` (Combatant::hitWaiting). */
+    bool hitWaiting(s32 id, s32 key) const;
+    /** Holds great one `id` from `key`'s blows for `seconds` (Combatant::holdHits). */
+    void holdHits(s32 id, s32 key, f32 seconds);
     /** Stops it where it stands, its animation with it, for `ticks`. */
     void freeze(s32 id, s32 ticks);
     /** Takes its targets from it for `ticks`, over which it turns at a tenth of its rate. */

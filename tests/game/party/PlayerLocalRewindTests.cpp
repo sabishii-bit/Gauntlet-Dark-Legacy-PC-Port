@@ -229,7 +229,6 @@ struct PartyRewind {
             player.entrySave = save;
             player.turbo.add(100);
             player.helpHeard = {2, 4};
-            player.shockGaps = {{2, 0.1f}, {7, 0.3f}};
             if (native) {
                 const auto root =
                     test::assetOrSkip("WEAPONS/objects.ngc").parent_path().parent_path();
@@ -334,7 +333,6 @@ TEST_CASE("local player values rewind without touching figure ownership or mixer
     player.actor.save().classes[7].experience += 100;
     player.actor.save().helpSeen.push_back(4);
     player.actor.save().progress().inventory.potions.clear();
-    player.shockGaps.clear();
     player.helpHeard.clear();
     player.life = PlayerLife::Dying;
     player.actor.place(Vec3{100, 20, 3});

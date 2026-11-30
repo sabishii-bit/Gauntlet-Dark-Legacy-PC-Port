@@ -319,9 +319,9 @@ TEST_CASE("empty native opponent owner digest bytes stay pinned for distinct con
     // SHA-256 of the native digest of each owner above, which netplay peers must hash alike: a
     // literal moves only when what is visited changes on purpose.
     constexpr std::string_view kBoss =
-        "e51e17da5399a50618b421462c520c5ee50d671fe6ae472e931eb541248b5383";
+        "e866ee2d3267633a02e5bc3cc3814229bd745a90608da64e5dbc14da30ed1f48";
     constexpr std::string_view kCritters =
-        "d6d807712800e1fb0d647df9b097774feb6071fa9f5f5d4b2979421455c2ee03";
+        "c2f9ab69a456002d4d5272a9873898fed24d68dec49db8b890c4c3df9d899544";
     CHECK(test::hexBytes(*bossDigest.checkedFinish()) == kBoss);
     CHECK(test::hexBytes(*critterDigest.checkedFinish()) == kCritters);
 }
@@ -367,8 +367,8 @@ TEST_CASE("native critter owner digest bytes stay pinned after three families' s
     // netplay peers must hash alike: a literal moves only when what is visited changes on purpose.
     test::checkPinnedDigests("Critters", test::liveDigest(critters, resources.resources()),
                              test::savedDigest(critters, saved, resources.resources()),
-                             "6f3cc08777ee9dfaaf85036061c697692505a78fcb36e330c83027e4b5d388ce",
-                             "7d7277fbd349a4fb93307877c7dda483794f01debe48c3a0e3b8937811a7eebe");
+                             "bcde198437667110f731c79558d9d52c2950047551f784193f7b2d5be1d1d6ba",
+                             "f992f77d6ed70ff316c82f0ebdd4616fdb90d9d718f60d7a2507c77bf59d7448");
 }
 
 TEST_CASE("native boss owner digest bytes stay pinned after a headed boss wakes and its save",
@@ -400,7 +400,7 @@ TEST_CASE("native boss owner digest bytes stay pinned after a headed boss wakes 
     // what is visited changes on purpose.
     test::checkPinnedDigests("Bosses", test::liveDigest(boss, resources.resources()),
                              test::savedDigest(boss, saved, resources.resources()),
-                             "fb8e63967648bb000311fc6963af9befcfb52b9b10b97e9da27e9ee155a820f5",
-                             "8df12a6abfb0bd0b9a7ee9931a0a23815f62986558cd0d1b07785648e34e9224");
+                             "5d2dc1b0aa3d493b4e09a48f2425d04570a7ea3e98ffda47fd7abe30d615261f",
+                             "3724cc2f1c1326e521c063cae19c2d922b4aed977af575a46637c3c026624bd4");
 }
 } // namespace

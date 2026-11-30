@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -44,6 +45,7 @@
 #include "game/party/PartyMotion.h"
 #include "game/party/PlayerAttacks.h"
 #include "game/party/PlayerAttacksFixture.h"
+#include "game/party/PlayerAttacksTestPeer.h"
 #include "game/party/PlayerHealth.h"
 #include "game/party/PotionEmission.h"
 #include "game/party/ScriptedAttacks.h"
@@ -1541,7 +1543,7 @@ TEST_CASE("native wizard particle chains emit visible particles from both hands"
     }
 }
 
-TEST_CASE("a charge throws down the enemy it runs into, once a charge",
+TEST_CASE("a charge throws down the enemy it runs into, and not again at once",
           "[game][screens][player-attacks][charge]") {
     const auto root = turboAssets();
     Fixture f;
@@ -1566,7 +1568,7 @@ TEST_CASE("a charge throws down the enemy it runs into, once a charge",
     const s32 twin = spawnAt(Vec3{20, 0, 20});
     const f32 whole = enemies.healthOf(against);
     REQUIRE(enemies.healthOf(twin) == whole);
-    f.attacks.ramBarrels(0, f.players, f.targets);
+    PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
     CHECK(enemies.healthOf(afar) == whole);
     // A charge that only hurts gives a run its quiet back; it counts nothing.
     CHECK(f.players[0].streak.count() == 0);
@@ -1578,9 +1580,11 @@ TEST_CASE("a charge throws down the enemy it runs into, once a charge",
     CHECK(enemies.healthOf(against) == enemies.healthOf(twin));
     enemies.update(2, 1.0f / 30, {});
     CHECK(enemies.pushCountOf(against) == 1); // thrown down, back the way the charge went
+    // It waits a second for the charger (fxhittime[seat + 1], 0x80086A24).
+    CHECK(enemies.hitWaiting(against, static_cast<usize>(actor.player() + 1)));
     const f32 once = enemies.healthOf(against);
-    f.attacks.ramBarrels(0, f.players, f.targets);
-    CHECK(enemies.healthOf(against) == once); // not again in the same charge
+    PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
+    CHECK(enemies.healthOf(against) == once);
     CHECK(f.players[0].streak.count() == 0);
     f.opponents.close();
 }
@@ -1618,7 +1622,7 @@ TEST_CASE("a charge deals the original's 3, twice that grown, and still throws d
     if (grown) {
         actor.save().progress().inventory.addPowerup(powerup::kSpecial, powerup::kGrowth, 0, 60);
     }
-    f.attacks.ramBarrels(0, f.players, f.targets);
+    PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
     f.opponents.strikeEnemy(twin, grown ? 6.0f : 3.0f, EnemyHit::kKnockDown, actor.facing(),
                             actor.player(), f.players, true, enemies.positionOf(twin));
     CHECK(enemies.healthOf(against) < whole);
@@ -1707,7 +1711,7 @@ TEST_CASE("a charge throws down only the creature ahead of it, one a frame",
     charger.attackStep = PlayerRuntime::AttackStep{centre - Vec3{0, 0, 0.5f}, centre};
     charger.meleeFacing = Vec3{0, 0, 1};
     f.targets.players = f.players;
-    f.attacks.ramBarrels(0, f.players, f.targets);
+    PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
     CAPTURE(what);
     s32 hurt = 0;
     for (usize i = 0; i < ids.size(); ++i) {
@@ -1723,6 +1727,144 @@ TEST_CASE("a charge throws down only the creature ahead of it, one a frame",
         CHECK(bosses.view().health == bossHealth); // a charge never strikes a boss
     }
     f.opponents.close();
+}
+
+/** turboAssets' warrior, a figure with a SHOVE of `frames` shown thirty a second to charge
+ * with, at the origin rushing along +z, its frame's step having come half a unit that way, and a
+ * grunt of a hundred times its health against it ahead. */
+struct ChargeScene {
+    static constexpr f32 kFrame = 1.0f / 30;
+    Fixture f;
+    s32 grunt = -1;
+    explicit ChargeScene(s32 frames) {
+        const auto root = turboAssets();
+        writeTextFile(root / "PLAYERS/WAR/ANIM/animations.json",
+                      R"({"trees":[{"name":"WAR","nodes":[{"name":"BODY","parent":-1,
+          "position":[0,0,0]}],"sequences":[{"name":"READY","frames":60,"rate":30},
+          {"name":"SHOVE","frames":)" +
+                          std::to_string(frames) + R"(,"rate":30}]}]})");
+        REQUIRE(f.classes.load(root / "pdata"));
+        f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+        EnemyScales scales;
+        scales.health = 100;
+        auto& enemies = f.opponents.enemies();
+        enemies.open(f.device, root, nullptr, 8, scales, 1);
+        REQUIRE(enemies.loadKind(kGruntKind));
+        const auto id =
+            enemies.spawn({.kind = kGruntKind, .position = {0, 0, 1.5f}, .placed = true}, {});
+        REQUIRE(id);
+        grunt = *id;
+        auto& charger = f.players[0];
+        charger.figure = PlayerFigure::load(f.device, root, charger.actor.save(), Entrance::Skip);
+        REQUIRE(charger.figure);
+        const Vec3 centre = charger.actor.followPoint();
+        charger.attackStep = PlayerRuntime::AttackStep{centre - Vec3{0, 0, 0.5f}, centre};
+        charger.meleeFacing = Vec3{0, 0, 1};
+        f.targets.players = f.players;
+    }
+    f32 health() const { return f.opponents.enemies().healthOf(grunt); }
+    bool shoving() const { return f.players[0].figure->animator().shoving(); }
+    /** The charge asked for: the figure takes it up as this frame's motion ends. */
+    void charge() { f.players[0].figure->animate(0, 2, kFrame, PlayerDeed::Shove); }
+    /** One 30 Hz frame in the scene's order: the motion's ram while the frame begins in the
+     * charge, the figure playing on, the swarm's clock, then the armour phase. The body stays
+     * where it is, against the grunt. */
+    void frame(bool ram = true) {
+        if (ram && shoving()) {
+            f.attacks.ramBarrels(0, f.players, f.targets);
+        }
+        f.players[0].figure->animate(0, 2, kFrame);
+        f.opponents.enemies().update(0, kFrame, {});
+        f.attacks.updateArmour(kFrame, f.players, f.targets);
+    }
+};
+
+TEST_CASE("a charge strikes what it is still against a second later, not sooner, and a new "
+          "charge no sooner",
+          "[game][player-attacks][charge][hit-wait]") {
+    // The shove strikes through PlayerMotion_DamageTarget with a priority of a second
+    // (lbl_80347B40), which refuses the body while that player's wait on it runs and sets it
+    // after every attempt (fxhittime[seat + 1], 0x80086A24), whatever charge it belongs to.
+    const bool fresh = GENERATE(false, true); // a new charge taken up ten frames in
+    CAPTURE(fresh);
+    ChargeScene s(90);
+    const f32 whole = s.health();
+    s.charge();
+    s.frame();
+    const f32 once = s.health();
+    CHECK(once < whole);
+    for (s32 frame = 1; frame < 30; ++frame) {
+        CAPTURE(frame);
+        if (fresh && frame == 10) {
+            s.f.players[0].rammed.clear(); // as the motion forgets a charge that has ended
+        }
+        s.frame();
+        REQUIRE(s.shoving());
+        CHECK(s.health() == once);
+    }
+    // Thirty frames' f32 seconds may fall either side of the second; by the frame after, again.
+    s.frame();
+    s.frame();
+    CHECK(s.health() < once);
+    s.f.opponents.close();
+}
+
+TEST_CASE("a lightning shield's shock and a charge's blow share one wait on what they strike",
+          "[game][player-attacks][charge][shield][hit-wait]") {
+    // Both go through PlayerMotion_DamageTarget with a priority of a second (pmotion.c 1655-1657,
+    // 1698-1701), so either holds the body off the other for that bearer.
+    const bool shockFirst = GENERATE(false, true);
+    CAPTURE(shockFirst);
+    // A short charge, which ends well within the second, or a long one.
+    ChargeScene s(shockFirst ? 90 : 6);
+    s.f.players[0].actor.save().progress().inventory.addPowerup(powerup::kArmor,
+                                                                armor::kElectricArmor, 0, 60);
+    const f32 whole = s.health();
+    if (shockFirst) {
+        s.frame(); // standing, the shield shocks it
+        REQUIRE(s.health() < whole);
+        s.charge();
+    } else {
+        s.charge();
+        s.frame(); // the charge's blow
+        REQUIRE(s.health() < whole);
+    }
+    const f32 once = s.health();
+    for (s32 frame = 1; frame < 30; ++frame) {
+        CAPTURE(frame);
+        s.frame();
+        CHECK(s.health() == once);
+    }
+    // The charge has ended or goes on: either way the other strikes once the second is out.
+    REQUIRE(s.shoving() == shockFirst);
+    s.frame();
+    s.frame();
+    CHECK(s.health() < once);
+    s.f.opponents.close();
+}
+
+TEST_CASE("an unshielded charger strikes the creature ahead of it from its charge's first frame",
+          "[game][player-attacks][charge][hit-wait]") {
+    // The shove strikes in PlayerMotion whatever the shields (pmotion.c 1698-1702), on the frames
+    // that begin in the charge (anim, pmotion.c 928): not the one it is asked for in.
+    ChargeScene s(90);
+    auto& enemies = s.f.opponents.enemies();
+    const auto twin =
+        enemies.spawn({.kind = kGruntKind, .position = {20, 0, 20}, .placed = true}, {});
+    REQUIRE(twin);
+    const f32 whole = s.health();
+    REQUIRE(enemies.healthOf(*twin) == whole);
+    s.charge();
+    REQUIRE(s.shoving());
+    s.f.attacks.updateArmour(ChargeScene::kFrame, s.f.players, s.f.targets);
+    CHECK(s.health() == whole);
+    s.frame(false); // the armour phase alone, with no ram from the motion
+    const PlayerActor& actor = s.f.players[0].actor;
+    s.f.opponents.strikeEnemy(*twin, 3.0f, EnemyHit::kKnockDown, actor.facing(), actor.player(),
+                              s.f.players, true, enemies.positionOf(*twin));
+    CHECK(s.health() < whole);
+    CHECK(s.health() == enemies.healthOf(*twin));
+    s.f.opponents.close();
 }
 
 TEST_CASE("a charger and a pinball throw down the bodies they run into and pass the swarm by",
@@ -4776,33 +4918,39 @@ TEST_CASE("fire and lightning shields harm the creature their bearer stands agai
         CHECK(automatic == PlayerDeed::None);
         player.figure->animate(player.actor.speed(), 2, 1.0f / 30, automatic);
         CHECK_FALSE(player.figure->animator().meleeing());
-        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        // A frame: the swarm's clock, which runs its waits down, then the armour phase. The
+        // grunt stays where it stands.
+        const auto frame = [&] {
+            enemies.update(0, 1.0f / 30, {});
+            f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        };
+        frame();
         const f32 once = enemies.healthOf(*id);
         CHECK(once < full);
-        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        frame();
         if (shield == armor::kFireArmor) {
             CHECK(enemies.healthOf(*id) < once); // every frame, never waiting
             CHECK(f.effects.count() == 0);
         } else {
             CHECK(enemies.healthOf(*id) == once); // once a second
             CHECK(f.effects.count() == 1);        // the spark, from the shield to it
-            for (s32 frame = 0; frame < 30; ++frame) {
-                f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+            for (s32 second = 0; second < 30; ++second) {
+                frame();
             }
             CHECK(enemies.healthOf(*id) < once);
         }
         // Out of reach, it harms nothing.
         f.players[0].actor.place({0, 0, -20});
         const f32 away = enemies.healthOf(*id);
-        for (s32 frame = 0; frame < 40; ++frame) {
-            f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        for (s32 out = 0; out < 40; ++out) {
+            frame();
         }
         CHECK(enemies.healthOf(*id) == away);
         // Its blows never pulse the hand; the kill does, once, as a melee kill would.
         f.players[0].actor.place({0, 0, 0});
         CHECK(f.meleeHits.empty());
-        for (s32 frame = 0; frame < 4000 && enemies.alive(*id); ++frame) {
-            f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        for (s32 kill = 0; kill < 4000 && enemies.alive(*id); ++kill) {
+            frame();
         }
         CHECK_FALSE(enemies.alive(*id));
         CHECK(f.meleeHits == std::vector<s32>{f.players[0].actor.player()});
@@ -4951,15 +5099,18 @@ TEST_CASE("a charge strikes the golem it is stopped against as the original's bl
     actor.place(*stop);
     const f32 whole = critters.healthOf(*golem);
     REQUIRE(critters.healthOf(*twin) == whole);
-    f.attacks.ramBarrels(0, f.players, f.targets);
+    PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
     // What a blow of the original's 3, or 6, knocking down, costs it.
     f.opponents.strikeCritter(*twin, grown ? 6.0f : 3.0f, EnemyHit::kKnockDown, actor.facing(),
                               actor.player(), critters.positionOf(*twin), true, f.players);
     CHECK(critters.healthOf(*golem) == critters.healthOf(*twin));
     CHECK((critters.healthOf(*golem) < whole) == grown);
+    // It waits for the charger a second whatever the blow dealt (fn_80037ED0 after
+    // CritterDamage, 0x80086C54), so a second blow at once is refused.
+    CHECK(critters.hitWaiting(*golem, actor.player() + 1));
     const f32 once = critters.healthOf(*golem);
-    f.attacks.ramBarrels(0, f.players, f.targets);
-    CHECK(critters.healthOf(*golem) == once); // not again in the same charge
+    PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
+    CHECK(critters.healthOf(*golem) == once);
     f.opponents.close();
 }
 
@@ -5257,7 +5408,7 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
           "[game][player-attacks][auto-attack-stop][assets]") {
     // PlayerCollideItems meets a great one's solid parts and body, and Auto Attack zeroes the step,
     // a charge's as well (pmotion.c 1385-1417, 0x80082820-0x8008283C). A grown charge still
-    // throws down the great one it is held short of.
+    // throws down the great one it is held short of, again each second it is held there.
     const auto root = test::assetOrSkip("CRITTER/GOLEM.WAD").parent_path().parent_path();
     test::assetOrSkip("MONSTERS/GOLEM/LEVELG/ANIM.PS2");
     test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2");
@@ -5272,6 +5423,8 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
     critters.open(f.device, root, nullptr, {.health = 100}, 'G');
     const auto golem = critters.spawn(CombatantKind::Golem, {}, 0);
     REQUIRE(golem);
+    // It stands as it is, its clock running, so that its wait for the charger runs out.
+    critters.freeze(*golem, std::numeric_limits<s32>::max());
     WorldCollision floor;
     CollisionTriangle first;
     first.vertices = {Vec3{-100, 0, -100}, Vec3{100, 0, -100}, Vec3{100, 0, 100}};
@@ -5294,8 +5447,12 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
             {.autoAttack = stop, .charging = player.figure->animator().shoving()});
     };
     std::array<PlayInput, 4> inputs;
+    // The scene's order: the party's motion, the great ones, then the armour phase, where a
+    // charge's blow lands.
     const auto update = [&] {
         PartyMotion::step(f.players, inputs, false, 0, 2, 1.0f / 30, floor, level);
+        critters.update(2, 1.0f / 30, {});
+        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
     };
     const auto across = [](const Vec3& a, const Vec3& b) {
         return glm::length(Vec2{a.x - b.x, a.z - b.z});
@@ -5380,13 +5537,15 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
             update();
             inputs[3].chargePressed = false;
             REQUIRE(player.figure->animator().shoving());
-            s32 blows = 0;
+            std::vector<s32> blows; // the updates they landed in
             std::optional<Vec3> held;
             for (s32 tick = 0; tick < 60 && player.figure->animator().shoving(); ++tick) {
                 const f32 health = critters.healthOf(*golem);
                 const Vec3 before = player.actor.position();
                 update();
-                blows += critters.healthOf(*golem) < health ? 1 : 0;
+                if (critters.healthOf(*golem) < health) {
+                    blows.push_back(tick);
+                }
                 if (!stop) {
                     continue;
                 }
@@ -5397,7 +5556,13 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
                     held = player.actor.position();
                 }
             }
-            CHECK(blows == 1);
+            // Once it is against the golem, and again only once its wait for the charger has run
+            // out (a second, PlayerMotion_DamageTarget's priority).
+            CAPTURE(blows);
+            REQUIRE_FALSE(blows.empty());
+            for (usize blow = 1; blow < blows.size(); ++blow) {
+                CHECK(blows[blow] - blows[blow - 1] >= 30);
+            }
             if (stop) {
                 REQUIRE(held);
                 CAPTURE(across(*held, *contact));
@@ -5407,6 +5572,10 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
                 update();
             }
             REQUIRE_FALSE(player.figure->animator().shoving());
+            // A second's rest, so that the next charge finds the golem waiting for nobody.
+            for (s32 tick = 0; tick < 31; ++tick) {
+                update();
+            }
         }
     }
     f.opponents.close();
@@ -5730,7 +5899,8 @@ TEST_CASE("an active elemental shield takes priority over automatic melee even d
             PlayerDeed::AutoMelee);
     inventory.addPowerup(powerup::kArmor, shield, 0, 60);
     for (const f32 gap : {0.0f, 0.5f}) {
-        f.players[0].shockGaps = {{1000, gap}};
+        // The grunt waits on the bearer's shock, or not (fxhittime[seat + 1]).
+        enemies.holdHits(0, static_cast<usize>(actor.player() + 1), gap);
         CHECK(f.attacks.automaticMeleeDeed(actor, f.targets, actor.facing()) == PlayerDeed::None);
         CHECK(f.attacks.attackDeed(actor, false, f.targets) == PlayerDeed::Melee);
     }

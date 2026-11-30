@@ -249,6 +249,60 @@ TEST_CASE("combatant native digest includes child-only damage memory and pending
     CHECK(encounter->digest() == withOutputs);
 }
 
+TEST_CASE("combatant native hashes and equality see its hit waits' keys, times and order, and "
+          "a head's",
+          "[native-state-digest][combatant-native-digest][hit-wait]") {
+    auto encounter = std::make_unique<Encounter>("CHIMERA", test::headedBodyAssets(), 'A');
+    auto& actor = encounter->actor;
+    REQUIRE(actor.childCount() == 2);
+    Combatant::LocalSnapshot empty;
+    REQUIRE(actor.saveLocal(empty));
+    const auto hold = [&](const std::function<void()>& waits) {
+        REQUIRE(actor.restoreLocal(empty));
+        waits();
+        Combatant::LocalSnapshot held;
+        REQUIRE(actor.saveLocal(held));
+        return held;
+    };
+    const auto twoWaits = [&] {
+        actor.holdHits(1, 0.5f);
+        actor.holdHits(2, 0.5f);
+    };
+    const auto base = hold(twoWaits);
+    const auto before = encounter->digest();
+    // The same waits again hash and compare alike.
+    const auto again = hold(twoWaits);
+    CHECK(encounter->digest() == before);
+    CHECK(actor.equalLocal(base, again));
+    const auto variant = GENERATE(0, 1, 2, 3);
+    CAPTURE(variant);
+    const auto other = hold([&] {
+        switch (variant) {
+        case 0: // another key
+            actor.holdHits(1, 0.5f);
+            actor.holdHits(3, 0.5f);
+            break;
+        case 1: // another time
+            actor.holdHits(1, 0.5f);
+            actor.holdHits(2, 0.75f);
+            break;
+        case 2: // the same two in the other order
+            actor.holdHits(2, 0.5f);
+            actor.holdHits(1, 0.5f);
+            break;
+        default: // a head's besides
+            twoWaits();
+            actor.holdHits(1, 0.5f, 41);
+            break;
+        }
+    });
+    CHECK(encounter->digest() != before);
+    CHECK_FALSE(actor.equalLocal(base, other));
+    CHECK(encounter->digest(base) == before);
+    REQUIRE(actor.restoreLocal(base));
+    CHECK(encounter->digest() == before);
+}
+
 TEST_CASE("a pending blow's visitor keeps every field, the gap it holds its player off by too",
           "[native-state-digest][combatant-native-digest]") {
     const auto hash = [](const CombatBlow& blow) {
@@ -433,7 +487,7 @@ TEST_CASE("combatant native digest bytes stay pinned for an inactive configured 
     // SHA-256 of the native digest of the fighter above, which netplay peers must hash alike: a
     // literal moves only when what is visited changes on purpose.
     constexpr std::string_view kDigest =
-        "6e9f0b6036cfae94a2be840550b4167364b783abfe339fe8bfc63832db03bebc";
+        "dfe1a98e9a74d108a8c453b09d830ec21652c41be8d30846c3f7b10305321719";
     CHECK(test::hexBytes(checked(digest)) == kDigest);
 }
 
@@ -453,8 +507,8 @@ TEST_CASE("combatant native digest bytes stay pinned after the encounter script 
     // it saved twelve frames in, which netplay peers must hash alike: a literal moves only when
     // what is visited changes on purpose.
     test::checkPinnedDigests("Combatant", encounter->digest(), encounter->digest(saved),
-                             "6d16ea65390dd114c6bc914b236ad53ece861a22430f92d2ab987c56cc2431d8",
-                             "ffa7e00847f4b7923d3d2f946607f436ca8ecd2405ab44a70170a9439b4436c1");
+                             "2ea16b7c9dd52f2773ff2b608128bed0b83dfe6c41711fea2343dd76c001534f",
+                             "d122d13e7b0715b14fa9bfcc17bb9e3fa041d4d96f9c7765f87e4a1df86b1f7a");
 }
 
 } // namespace

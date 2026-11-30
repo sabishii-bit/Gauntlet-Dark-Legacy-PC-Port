@@ -115,6 +115,10 @@ f32 Combatant::damageNode(s32 index, f32 amount, u32 flags) {
             } else {
                 cue(actor, id(), damage->sound, origin);
             }
+            // CritterDamage starts the part's effect through CritterDoTexmodNode (critter.c 5130).
+            if (data()->sound(damage->sound) != nullptr) {
+                holdOwnEffect();
+            }
         }
         if (actor.move >= 0) {
             const auto& move = data()->moves()[static_cast<usize>(actor.move)];

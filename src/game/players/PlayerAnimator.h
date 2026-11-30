@@ -488,6 +488,9 @@ public:
     bool defending() const { return m_current == Action::Defend; }
     /** Whether the body is shoving, which takes half the force out of a blow. */
     bool shoving() const { return m_current == Action::Shove; }
+    /** Whether the last update began in the charge: PlayerMotion shoves by the action its frame
+     * began in (anim, pmotion.c 928, 1698), as the party's motion rams by it. */
+    bool chargeFrame() const { return m_paceAction == Action::Shove; }
     /** Whether the body is in a turbo move, which plays through with nothing else heeded. */
     bool turboing() const {
         return m_current == Action::TurboStrong || m_current == Action::TurboFull ||

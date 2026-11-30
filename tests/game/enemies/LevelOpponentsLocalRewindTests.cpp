@@ -521,8 +521,8 @@ TEST_CASE("native opponent digest bytes stay pinned after the replay script and 
     // them, so that a moved digest names the child that moved it.
     test::checkPinnedDigests("LevelOpponents", test::liveDigest(opponents, resources),
                              test::savedDigest(opponents, *saved, resources),
-                             "7573eebb3d09bb298dbe702022b786eb6955cbf40e51bb8cfe0bdd6745cd6644",
-                             "f0e5adcc68f531fe8f24fb94a497f147bd1060d49f6b68ab96a6acc8a0b7ae81");
+                             "3f4347ff31479aae750bb8617e3cb9b1c5cbf7f65a0fe565b4d33bcad3184bff",
+                             "c3a1fb8a4ce4857925c7e922a1acb88ebdb13b489b77a6c9eb5b77ade4203ef8");
     test::checkPinnedDigests("LevelOpponents' follow-up", followupDigest(opponents),
                              followupDigest(opponents, *saved),
                              "f1769a112bec90a097c6912cccd388f9babe8ef28853f7d3685c53d4c634017f",
@@ -541,8 +541,8 @@ TEST_CASE("native opponent digest bytes stay pinned after the replay script and 
                              "4ee0c032b27473f68c2844240fa00bb5ba528619daf6c09e9ba4d37f2f16f685");
     test::checkPinnedDigests("Bosses", test::liveDigest(boss, resources),
                              test::savedDigest(boss, *bosses, resources),
-                             "cdf72efeeba10c7016f2a5b38d36934d815596540f330bdcb867f41ea84e1261",
-                             "0be1a6bab026e8bb4282b9e6df50b37e4eaf7463aeca2207a0d25c231e034d4d");
+                             "d544c4e5a25f2c6e956d4031733f8924fd7a142e4714093e31cc5738c086105a",
+                             "2aad38f9206e88e8b73b80c475f40b4d2de27a2ccd04942c945e502e94b873e9");
 }
 
 } // namespace

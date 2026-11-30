@@ -201,6 +201,9 @@ void Combatant::shoot(const Actor& critter, s32 id, const Mat4& moveFrame, s32 d
     }
     shot.realm = m_sim.realm;
     m_sim.shots.push_back(shot);
+    if (critter.definition->sound(damage->sound) != nullptr) {
+        holdOwnEffect();
+    }
 }
 
 /** Where the target stood when the move looked, the record's offset turned with the body
@@ -224,6 +227,9 @@ void Combatant::plant(const Actor& critter, s32 id, s32 damageIndex) {
     shot.damageScale = m_sim.scales.damage;
     shot.realm = m_sim.realm;
     m_sim.shots.push_back(shot);
+    if (critter.definition->sound(damage->sound) != nullptr) {
+        holdOwnEffect();
+    }
 }
 
 void Combatant::cue(Actor& critter, s32 id, s32 index, const Vec3& position,

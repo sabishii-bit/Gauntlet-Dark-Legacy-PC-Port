@@ -73,6 +73,17 @@ struct PlayerAttacksTestPeer {
         attacks.strikeTarget(target, damage, flags, players.front().actor, players, targets,
                              source);
     }
+    /** Player `index`'s shove against its frame's target, as the armour phase strikes for a
+     * charger, along its motion's heading, else its facing. */
+    static void charge(PlayerAttacks& attacks, usize index, std::span<PlayerRuntime> players,
+                       const PlayerAttacks::Targets& targets) {
+        const PlayerRuntime& charger = players[index];
+        const auto chosen = attacks.frameTarget(
+            charger.actor, targets, charger.meleeFacing.value_or(charger.actor.facing()));
+        if (chosen) {
+            attacks.chargeBlow(index, chosen->body, players, targets);
+        }
+    }
     static void potion(PlayerAttacks& attacks) {
         MissileImpact impact;
         impact.owner = 3;

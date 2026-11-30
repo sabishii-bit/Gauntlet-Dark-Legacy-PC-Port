@@ -101,6 +101,20 @@ public:
     f32 hurt(const EnemyHit& hit, s32 partId = -1);
     /** Records a routed hit's nominal damage to a player, after contact/cooldown gates. */
     void damagedPlayer(s32 player, f32 amount, s32 partId = -1);
+    /** The key a player's blows wait under is its seat and one; the fighter's own effects take
+     * this one, past every seat, as the original's effect ids start there (sfx.c 4039, 4159). */
+    static constexpr s32 kOwnEffectKey = 256;
+    /** Holds the part `partId` (this fighter, or one of its heads by its id) from `key`'s blows
+     * for `seconds`, as fn_80037ED0 does: in the first of its four waits that has run out, else
+     * in place of the one with the least time left, the first of those that tie; never for no
+     * time at all. */
+    void holdHits(s32 key, f32 seconds, s32 partId = -1);
+    /** Whether `key`'s blows still wait on the part `partId`, as CritterNoHit asks: on the part
+     * itself, then on its body for a head, or on any of its heads for a body. */
+    bool hitWaiting(s32 key, s32 partId = -1) const;
+    /** An effect of its own started (CritterDoTexmodNode, 0x8003D288): it holds a wait under
+     * kOwnEffectKey for 999 seconds, unless it is a boss's. */
+    void holdOwnEffect();
     /** The level's harmful surfaces, which hurt it where it walks against or onto them
      * (CritterWorldDamage); borrowed, none for nothing. */
     void setHazards(const HazardSurfaces* hazards) { m_sim.hazards = hazards; }
@@ -265,6 +279,16 @@ private:
         }
     };
     enum class State : u8 { Inactive, Active, Dying };
+    /** One of the four timed waits (unk4E0 and timed): whose blows wait, and for how long. */
+    struct HitWait {
+        s32 key = 0;
+        f32 seconds = 0;
+        bool operator==(const HitWait&) const = default;
+        friend void visitNativeState(NativeStateDigest& digest, const HitWait& state) {
+            digest.fields<2>(state);
+        }
+    };
+    static constexpr usize kHitWaits = 4;
     struct HitNode {
         f32 health = 0;
         s32 flashTicks = 0;
@@ -291,6 +315,9 @@ private:
         std::optional<usize> branch;
         f32 health = 0.0f;
         f32 burnGap = 0;
+        /** Whose blows it holds off, a head's in its own; they run out with game time, the
+         * heads' counted by their body. */
+        std::array<HitWait, kHitWaits> hitWaits{};
         f32 maxHealth = 1.0f;
         Vec3 position{0.0f, 0.0f, 0.0f};
         struct Floor {

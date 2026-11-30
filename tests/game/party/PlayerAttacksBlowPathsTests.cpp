@@ -69,7 +69,7 @@ enum class BlowPath : u8 {
     PotionWave, ///< a wave of magic (updatePotions)
     ShieldRing, ///< a potion's ring about its bearer (updateShields)
     Combo,      ///< a flier or charger of the combo (comboImpact)
-    Charge,     ///< the charge (ramBarrels)
+    Charge,     ///< the charge (ramBarrels, then its shove on a creature)
 };
 
 constexpr f32 kGeneratorHealth = 500;
@@ -187,7 +187,10 @@ void land(BlowScene& f, BlowPath path, const MissileTarget& target, f32 damage, 
         f.attacks.updateShields(1.0f / 60, f.players, f.targets);
         break;
     case BlowPath::Combo: (void)f.attacks.comboImpact(0, 1, damage, f.players, f.targets); break;
-    case BlowPath::Charge: f.attacks.ramBarrels(0, f.players, f.targets); break;
+    case BlowPath::Charge:
+        f.attacks.ramBarrels(0, f.players, f.targets);
+        PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
+        break;
     }
 }
 
@@ -693,7 +696,8 @@ TEST_CASE("each party roster offers the families its blows land on, in its own o
     f.close();
 }
 
-TEST_CASE("a charge's and a combo's ledger keys what they run into by its target id",
+TEST_CASE("a charge's and a combo's ledger keys what they run into by its target id, and the "
+          "creature a charge strikes waits on it instead",
           "[game][player-attacks][blow-paths][target-rosters]") {
     BlowScene f;
     addGreatOne(f.root);
@@ -719,12 +723,24 @@ TEST_CASE("a charge's and a combo's ledger keys what they run into by its target
         {{40, 0, 0}, 1.5f, BlowPath::Charge, AttackTargetId::of(TargetFamily::Critter, 0)},
         {{40, 0, 0}, 1.5f, BlowPath::Combo, AttackTargetId::of(TargetFamily::Critter, 0)},
     }};
+    const s32 seat = f.striker().player();
     for (const Touch& touch : touches) {
         CAPTURE(touch.key.id());
         f.players[0].rammed.clear();
         f.standBefore(touch.at, touch.radius);
         land(f, touch.path, {}, 25, 0, touch.at);
-        CHECK(f.players[0].rammed == std::vector<usize>{touch.key.key()});
+        // What a charge's shove strikes of the swarm or the great ones waits a second for that
+        // player (PlayerMotion_DamageTarget's priority) instead of joining the ledger.
+        const TargetFamily family = touch.key.family();
+        if (touch.path == BlowPath::Charge &&
+            (family == TargetFamily::Enemy || family == TargetFamily::Critter)) {
+            CHECK(f.players[0].rammed.empty());
+            CHECK((family == TargetFamily::Enemy
+                       ? f.opponents.enemies().hitWaiting(0, static_cast<usize>(seat + 1))
+                       : f.opponents.critters().hitWaiting(0, seat + 1)));
+        } else {
+            CHECK(f.players[0].rammed == std::vector<usize>{touch.key.key()});
+        }
     }
     f.close();
 }

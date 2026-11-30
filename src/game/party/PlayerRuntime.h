@@ -76,14 +76,7 @@ struct PlayerSimulation {
     s32 hitFlashTicks = 0;                 ///< two 30 Hz frames of the white damage skin
     s32 itTicks = 0;                       ///< since IT tagged this player; none when not it
     PlayerDeed gesture = PlayerDeed::None; ///< a pickup's or bad food's, played when free
-    f32 gagSeconds = 0.0f; ///< retching at the stick let go for this long (field_898)
-    /** A creature the lightning shield shocked, and how long before it may again. */
-    struct ShockGap {
-        s32 target = -1;
-        f32 seconds = 0.0f;
-        bool operator==(const ShockGap&) const = default;
-    };
-    std::vector<ShockGap> shockGaps;
+    f32 gagSeconds = 0.0f;   ///< retching at the stick let go for this long (field_898)
     s32 deathHeld = -1;      ///< the Death a halo holds, by enemy slot; none when -1
     s32 deathDrainTicks = 0; ///< ticks until the next drain; separation cannot reset its cadence
     bool deathHaloHeard = false; ///< activation cue latched until Anti-Death is unequipped
@@ -93,10 +86,12 @@ struct PlayerSimulation {
     bool pojoTurbo = false;     ///< this update requests breath from the meter, not an item charge
     std::vector<s32> helpHeard; ///< since the character was loaded, distinct from saved help
     TurboMove move;
-    std::vector<usize> rammed; ///< barrels already hit by the current charge
-    f32 blockLeft = 0.0f;      ///< seconds before another block effect
-    bool blocked = false;      ///< its guard has shown a block this level (hud_flags 0x2000)
-    f32 cloudGap = 0.0f;       ///< seconds before gas can harm this participant again
+    /** What the current charge has rammed of the level's fixtures, or a combo's flight has
+     * struck, each struck once; a charge's blow on a creature waits on that creature instead. */
+    std::vector<usize> rammed;
+    f32 blockLeft = 0.0f; ///< seconds before another block effect
+    bool blocked = false; ///< its guard has shown a block this level (hud_flags 0x2000)
+    f32 cloudGap = 0.0f;  ///< seconds before gas can harm this participant again
     f32 breathGap = 0.0f; ///< the great ones' shared hit gap (fxhittime): breath and blows alike
     f32 effectGap = 0.0f; ///< shared attached-area damage gate, independent of breath
     /** The floor it stood on at the end of the last frame (floor_name2), and where a moving
@@ -121,7 +116,6 @@ struct PlayerSimulation {
 
 void visitNativeState(NativeStateDigest& digest, const PlayerSimulation& value);
 void visitNativeState(NativeStateDigest& digest, const PlayerSimulation::AttackStep& value);
-void visitNativeState(NativeStateDigest& digest, const PlayerSimulation::ShockGap& value);
 void visitNativeState(NativeStateDigest& digest, const PlayerSimulation::Floor& value);
 
 /** Runtime bindings stay at their existing addresses while simulation values rewind.

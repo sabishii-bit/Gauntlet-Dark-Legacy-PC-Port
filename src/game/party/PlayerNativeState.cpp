@@ -12,14 +12,10 @@ namespace gdl::game {
 // Each visitor decomposes the actual stored object. Changing its member count
 // makes the structured binding fail to compile instead of silently losing state.
 void visitNativeState(NativeStateDigest& digest, const PlayerSimulation& value) {
-    digest.fields<46>(value);
+    digest.fields<45>(value);
 }
 
 void visitNativeState(NativeStateDigest& digest, const PlayerSimulation::AttackStep& value) {
-    digest.fields<2>(value);
-}
-
-void visitNativeState(NativeStateDigest& digest, const PlayerSimulation::ShockGap& value) {
     digest.fields<2>(value);
 }
 
