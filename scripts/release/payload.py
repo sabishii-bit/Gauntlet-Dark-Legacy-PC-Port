@@ -30,6 +30,7 @@ from pathlib import Path
 import sys
 from typing import BinaryIO, Sequence
 import zipfile
+import zlib
 
 MAGIC = b"GDLSECT1"
 TRAILER_LEN = 48
@@ -350,6 +351,15 @@ def _check_parsed(value: object) -> None:
             item.encode("utf-8")
 
 
+def _strict_json(text: bytes) -> object:
+    """`text` read as UTF-8 JSON as the launcher's reader reads it, refusing with ValueError or
+    RecursionError what that reader refuses and Python's parser would take."""
+    value = json.loads(text.decode("utf-8"), parse_constant=_refuse_constant,
+                       parse_float=_finite_float, parse_int=_json_integer)
+    _check_parsed(value)
+    return value
+
+
 def _table_json(detail: str) -> SectionsError:
     return SectionsError("tableJson", f"table JSON: {detail}")
 
@@ -373,9 +383,7 @@ def _parse_table(table: bytes) -> tuple[int, list[tuple[str, int, int, str]]]:
     holds, with the program's length and each section's name, offset, size and digest text. Keys it
     does not know are left alone."""
     try:
-        value = json.loads(table.decode("utf-8"), parse_constant=_refuse_constant,
-                           parse_float=_finite_float, parse_int=_json_integer)
-        _check_parsed(value)
+        value = _strict_json(table)
     except (ValueError, RecursionError) as error:
         raise _table_json(str(error)) from None
     if not isinstance(value, dict):
@@ -646,8 +654,15 @@ def _runtime_record(path: Path, found: LauncherFile) -> dict:
                                                          f"{record.file_size} bytes, more than "
                                                          f"{MAX_BUILD_INFO_LEN}")
             with archive.open(record) as member:
-                data = member.read(MAX_BUILD_INFO_LEN + 1)
-    except (zipfile.BadZipFile, EOFError) as error:
+                try:
+                    data = member.read(MAX_BUILD_INFO_LEN + 1)
+                except (zipfile.BadZipFile, EOFError, zlib.error) as error:
+                    raise SectionsError("damaged",
+                                        f"the runtime's {BUILD_INFO} is damaged: {error}") from None
+    except SectionsError:
+        raise
+    except (zipfile.BadZipFile, EOFError, ValueError) as error:
+        # ValueError: a name the archive flags as UTF-8 that is not.
         raise SectionsError("archive", f"the runtime is not a zip archive: {error}") from None
     except NotImplementedError as error:
         raise SectionsError("method",
@@ -661,8 +676,8 @@ def _runtime_record(path: Path, found: LauncherFile) -> dict:
         raise SectionsError("buildInfoTooLarge",
                             f"{BUILD_INFO} holds more than {MAX_BUILD_INFO_LEN} bytes")
     try:
-        record = json.loads(data.decode("utf-8"))
-    except ValueError as error:
+        record = _strict_json(data)
+    except (ValueError, RecursionError) as error:
         raise SectionsError("buildInfo", f"{BUILD_INFO} is not JSON: {error}") from None
     if not isinstance(record, dict):
         raise SectionsError("buildInfo", f"{BUILD_INFO} is not a JSON object")

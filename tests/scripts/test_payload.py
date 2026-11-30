@@ -94,6 +94,48 @@ def sectioned(program: bytes, sections: list[tuple[str, bytes]], residue: int = 
     return bytes(file + payload.section_table(len(program), listed, residue))
 
 
+def zipped(name: str, data: bytes, compression: int = zipfile.ZIP_STORED) -> bytes:
+    """A zip archive of one member, `name` holding `data`."""
+    archive_bytes = io.BytesIO()
+    with zipfile.ZipFile(archive_bytes, "w", compression=compression) as archive:
+        archive.writestr(name, data)
+    return archive_bytes.getvalue()
+
+
+# Where a zip's local file header and its central directory row keep their flags, and the flag
+# that says the name is UTF-8.
+LOCAL_HEADER, LOCAL_FLAGS = b"PK\x03\x04", 6
+CENTRAL_ROW, CENTRAL_FLAGS = b"PK\x01\x02", 8
+UTF8_NAME = 0x800
+
+# The size of a zip's local file header before its name, and where in it the name's and the extra
+# field's lengths are.
+LOCAL_HEADER_LEN, LOCAL_NAME_LENGTHS = 30, 26
+
+
+def utf8_flagged(name: bytes) -> bytes:
+    """A zip archive of one member whose name, written as the bytes `name`, the archive flags as
+    UTF-8 in its local header and its central directory."""
+    stand_in = "@" * len(name)
+    data = bytearray(zipped(stand_in, b"{}").replace(stand_in.encode(), name))
+    for header, flags in ((LOCAL_HEADER, LOCAL_FLAGS), (CENTRAL_ROW, CENTRAL_FLAGS)):
+        at = data.find(header) + flags
+        struct.pack_into("<H", data, at, struct.unpack_from("<H", data, at)[0] | UTF8_NAME)
+    return bytes(data)
+
+
+def deflate_damaged() -> bytes:
+    """A zip archive whose deflated build-info.json begins with a block of the type deflate
+    reserves, which no inflater reads."""
+    data = bytearray(zipped(payload.BUILD_INFO, json.dumps({"version": "1.0.0"}).encode(),
+                            zipfile.ZIP_DEFLATED))
+    at = data.find(LOCAL_HEADER)
+    name_length, extra_length = struct.unpack_from("<HH", data, at + LOCAL_NAME_LENGTHS)
+    # The first block's header bits, least first: the last block, then type 3, reserved.
+    data[at + LOCAL_HEADER_LEN + name_length + extra_length] = 0xFF
+    return bytes(data)
+
+
 def written(program: bytes, appended: bytes, table: object) -> bytes:
     """`program`, then `appended`, then the JSON of `table` closed by its trailer."""
     text = json.dumps(table, separators=(",", ":")).encode("utf-8")
@@ -327,13 +369,6 @@ class TableTests(Folder):
         launcher = self.file(sectioned(ELF, [(payload.RUNTIME_SECTION, runtime.getvalue()),
                                              (payload.WINDOW_SECTION, WINDOW)]))
         self.assertEqual(payload.runtime_build_info(launcher), record)
-
-        def zipped(name: str, data: bytes) -> bytes:
-            archive_bytes = io.BytesIO()
-            with zipfile.ZipFile(archive_bytes, "w") as archive:
-                archive.writestr(name, data)
-            return archive_bytes.getvalue()
-
         for what, sections, rule in (
                 ("no runtime", [(payload.WINDOW_SECTION, WINDOW)], "missingSection"),
                 ("a runtime named in another case", [("Runtime.zip", runtime.getvalue())],
@@ -354,6 +389,32 @@ class TableTests(Folder):
         path = self.file(bytes(tampered))
         self.assertEqual(self.refusal(lambda: payload.runtime_build_info(path)).rule,
                          "sectionDigest")
+
+    def test_a_runtime_python_cannot_read_is_refused_by_a_rule(self):
+        # What Python's zip and JSON readers raise past their usual errors is a refusal too,
+        # named as the launcher names it, and the command line's one error line.
+        too_deep = payload.MAX_JSON_DEPTH + 1
+        nested = b'{"a":' * too_deep + b"1" + b"}" * too_deep
+        deep = b"[" * 5000 + b"]" * 5000
+        for what, runtime, rule in (
+                ("a record nested deeper than the launcher reads",
+                 zipped(payload.BUILD_INFO, nested), "buildInfo"),
+                ("a record nested deeper than Python's parser goes",
+                 zipped(payload.BUILD_INFO, deep), "buildInfo"),
+                ("a record holding a constant that is not JSON",
+                 zipped(payload.BUILD_INFO, b'{"weight": NaN}'), "buildInfo"),
+                ("a record with a lone surrogate",
+                 zipped(payload.BUILD_INFO, b'{"name": "\\ud800"}'), "buildInfo"),
+                ("a name flagged as UTF-8 that is not", utf8_flagged(b"\xff" * 4), "archive"),
+                ("a record whose compressed bytes are damaged", deflate_damaged(), "damaged")):
+            with self.subTest(what):
+                path = self.file(sectioned(ELF, [(payload.RUNTIME_SECTION, runtime)]))
+                self.assertEqual(self.refusal(lambda: payload.runtime_build_info(path)).rule, rule)
+                refused = io.StringIO()
+                with contextlib.redirect_stderr(refused), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(payload.main(["read", str(path)]), 1)
+                self.assertRegex(refused.getvalue(), rf"\Aerror: {rule}: [^\n]+\n\Z")
 
     def test_numbers_that_are_not_unsigned_64_bit_integers_are_refused(self):
         self.assertEqual(self.rule_of(written(ELF, ZIP, table(ELF_END, [entry()]))), "accepted")
