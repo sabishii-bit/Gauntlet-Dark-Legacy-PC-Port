@@ -1242,16 +1242,17 @@ TEST_CASE("arrival locks movement turning and buttons until the player animation
     }
     REQUIRE(frames > 10);
     REQUIRE(frames < 300);
-    // The entrance's own pace (none) still governs the next step, though the body turns and its
-    // controls are read; the step after goes.
+    // The entrance still governs the next step, leaving the stick no share of it (A50): the body
+    // neither moves nor turns, though its controls are read; the step after goes and turns.
     f.calls.clear();
     f.step();
     REQUIRE(player.actor.position() == start);
-    REQUIRE(player.actor.yaw() != yaw);
+    REQUIRE(player.actor.yaw() == yaw);
     REQUIRE(
         std::ranges::any_of(f.calls, [](const std::string& call) { return call == "select0"; }));
     f.step();
     REQUIRE(player.actor.position() != start);
+    REQUIRE(player.actor.yaw() != yaw);
 }
 
 TEST_CASE("holding turbo produces only one guard and its press takes priority over a slow attack",
@@ -1395,14 +1396,21 @@ TEST_CASE("boss impacts reach retail player animations and lock input through re
     REQUIRE(gotUp);
     REQUIRE_FALSE(player.figure->animator().reacting());
     f.inputs[3].attack = false;
-    const f32 settled = player.actor.position().z;
-    // The reaction's own pace (none) still governs the next step, so the stick carries the body
-    // nowhere; the step after walks. What is left of the knock is let go to see the walk alone.
+    // The reaction still governs the next step, leaving the stick no share of it (A50): it
+    // carries the body nowhere and turns it not; the step after walks. What is left of the knock
+    // is let go to see the walk alone, and the stick is pushed aside so that a turn would show.
     player.knockback.clear();
+    f.inputs[3].move = MoveInput{Vec2{1, 0}, 1};
+    const Vec3 settled = player.actor.position();
+    const f32 facing = player.actor.yaw();
+    REQUIRE(std::abs(std::remainder(facing - std::numbers::pi_v<f32> / 2,
+                                    2 * std::numbers::pi_v<f32>)) > 0.1f);
     f.step();
-    CHECK(player.actor.position().z == settled);
+    CHECK(player.actor.position() == settled);
+    CHECK(player.actor.yaw() == facing);
     f.step();
-    REQUIRE(player.actor.position().z > settled);
+    REQUIRE(player.actor.position().x > settled.x);
+    CHECK(player.actor.yaw() == Approx(std::numbers::pi_v<f32> / 2));
 }
 
 TEST_CASE("boss capture owns the full body transform and defers throw damage until landing",
@@ -1775,6 +1783,58 @@ TEST_CASE("a restraint's pace holds every step along each axis, a heavy kick's f
                           fine.level);
     }
     CHECK(fine.players[0].actor.position().z == Approx(kCrawl));
+}
+
+TEST_CASE("a potion's gesture leaves the stick no share of the steps it governs",
+          "[game][party-motion][potion][assets]") {
+    // DoPlayerAction stores A50 = 0 for the potions' rows, past P_LAST_ATTACK
+    // (0x800ADAEC-0x800ADB08), keyed on the action its call began in, and PlayerMotion takes the
+    // stick by the A50 the call before left (0x800816C0): from the second update after a potion
+    // is asked until the one after its gesture ends, the stick neither moves nor turns the body.
+    const auto root = test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2")
+                          .parent_path()
+                          .parent_path()
+                          .parent_path()
+                          .parent_path();
+    test::FakeRenderDevice device;
+    Fixture f;
+    f.players[1].life = PlayerLife::InTower;
+    auto& player = f.players[0];
+    player.figure = PlayerFigure::load(device, root, player.actor.save(), Entrance::Skip);
+    REQUIRE(player.figure);
+    player.actor.save().progress().inventory.addPotions(1, 1);
+    f.events.advanceTurbo = [](usize, s32, f32) {};
+    f.events.perform = [](usize, PartyMotion::Action) {};
+    f.inputs[3].usePotion = true;
+    f.step();
+    REQUIRE(player.figure->animator().conjuring());
+    f.inputs[3].usePotion = false;
+    // The update after the press is still the stance's, which the stick steers.
+    f.inputs[3].move = MoveInput{Vec2{1, 0}, 1};
+    const Vec3 pressed = player.actor.position();
+    f.step();
+    REQUIRE(player.figure->animator().conjuring());
+    CHECK(player.actor.position().x > pressed.x);
+    CHECK(player.actor.yaw() == Approx(std::numbers::pi_v<f32> / 2));
+    // From the next on the gesture governs: pushed back the other way, the stick goes nowhere.
+    f.inputs[3].move = MoveInput{Vec2{-1, 0}, 1};
+    const Vec3 at = player.actor.position();
+    const f32 yaw = player.actor.yaw();
+    s32 governed = 0;
+    for (; player.figure->animator().conjuring() && governed < 120; ++governed) {
+        f.step();
+        CHECK(player.actor.position() == at);
+        CHECK(player.actor.yaw() == yaw);
+    }
+    REQUIRE(governed > 0);
+    REQUIRE(governed < 120);
+    // The gesture's end governs one step more; the one after goes the stick's way.
+    f.step();
+    CHECK(player.actor.position() == at);
+    CHECK(player.actor.yaw() == yaw);
+    f.step();
+    CHECK(player.actor.position().x < at.x);
+    CHECK(player.actor.yaw() == Approx(-std::numbers::pi_v<f32> / 2));
 }
 
 TEST_CASE("a barred potion's gesture plays out, but nothing goes off at its release",

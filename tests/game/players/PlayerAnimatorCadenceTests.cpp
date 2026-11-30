@@ -1716,6 +1716,60 @@ TEST_CASE("each action leaves the body its pace and turn by class, stick and fra
     CHECK(restoredInto(bound, Action::Death).moveScale() == 1.0f);
 }
 
+TEST_CASE("the stick steers no step after the original's attacks, the web and the dwarf's ride "
+          "aside",
+          "[game][players][player-animation][action-traits]") {
+    // DoPlayerAction stores A50 = 0 for every row past P_LAST_ATTACK (114) but VICTORY's,
+    // STUCK's and COMBO_DWF2's (0x800ADA14-0x800ADB08); the guard's case there never holds.
+    constexpr auto kUnsteered = std::to_array<Action>({
+        Action::Start,
+        Action::UsePotion,
+        Action::UsePotionRelease,
+        Action::ThrowPotion,
+        Action::ThrowPotionRelease,
+        Action::Death,
+        Action::HitReact,
+        Action::Stun,
+        Action::DefendRaise,
+        Action::Defend,
+        Action::DefendLower,
+        Action::FallBack,
+        Action::GetUpBack,
+        Action::FallForward,
+        Action::GetUpForward,
+        Action::SpikeHit,
+        Action::Grabbed,
+        Action::Gag,
+        Action::Whirled,
+        Action::ComboWar1,
+        Action::ComboWar2,
+        Action::ComboWar3,
+        Action::ComboVal,
+        Action::ComboWiz,
+        Action::ComboArc,
+        Action::ComboDwf1,
+        Action::ComboDwf3,
+        Action::ComboKni,
+        Action::ComboSor,
+        Action::ComboJes,
+    });
+    const auto tree = longActionTree();
+    const auto bound = boundTo(tree);
+    for (usize i = 0; i < PlayerAnimator::kActionCount; ++i) {
+        const auto action = static_cast<Action>(i);
+        CAPTURE(i);
+        CHECK(restoredInto(bound, action).steers() != std::ranges::contains(kUnsteered, action));
+    }
+    // It answers for the action the last update began in, as the pace does.
+    auto animator = restoredInto(bound, Action::Ready);
+    animator.update(PlayerMotion::Stand, 1, kStep, PlayerDeed::UsePotion);
+    REQUIRE(animator.conjuring());
+    CHECK(animator.steers());
+    animator.update(PlayerMotion::Stand, 1, kStep, PlayerDeed::None);
+    REQUIRE(animator.conjuring());
+    CHECK_FALSE(animator.steers());
+}
+
 TEST_CASE("strafing halves, a held grab and the power recoveries keep their own rules",
           "[game][players][player-animation][action-traits]") {
     // No way at all steps forward.

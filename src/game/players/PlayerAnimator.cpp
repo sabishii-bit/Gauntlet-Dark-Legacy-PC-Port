@@ -1183,6 +1183,16 @@ f32 PlayerAnimator::moveScale() const {
     return row.pace;
 }
 
+bool PlayerAnimator::steers() const {
+    // DoPlayerAction's pace block stores A50 = 0 for every row past P_LAST_ATTACK (114) but
+    // VICTORY's, STUCK's and the dwarf's ride's (0x800ADA14-0x800ADB08; 0.0 at 0x803489A0). Its
+    // case for the guard tests rows from 119 up to 7 (0x800ADA90-0x800ADA9C) and never holds.
+    constexpr u8 kLastAttack = 114;
+    constexpr std::array<u8, 3> kSteeredPastAttacks{123, 128, 143};
+    const u8 row = kNativeActions[index(m_paceAction)];
+    return row <= kLastAttack || std::ranges::contains(kSteeredPastAttacks, row);
+}
+
 f32 PlayerAnimator::turnScale() const {
     const ActionInfo& row = info(m_current);
     const PowerMoves& power = powerMovesOf(m_character);

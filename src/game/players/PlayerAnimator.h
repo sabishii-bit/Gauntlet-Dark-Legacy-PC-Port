@@ -457,6 +457,11 @@ public:
      * PlayerMotion steps by it before the next call's DoPlayerAction), so a new action paces
      * the step two updates after it begins. */
     f32 moveScale() const;
+    /** Whether the stick steers the body's next step at all, by the action moveScale answers
+     * for: DoPlayerAction leaves it no share (A50) past the original's attacks, the potions,
+     * the guard, retching, the entrance, the reactions and a partner's combo among them, the
+     * web and the dwarf's ride aside. Unsteered, the stick neither moves nor turns the body. */
+    bool steers() const;
     static constexpr f32 kChargePace = 1.5f;
     static constexpr f32 kRunPace = 1.3f;      ///< a run covers more ground than a walk
     static constexpr f32 kStrafePace = 0.667f; ///< strafing steps, shooting or not

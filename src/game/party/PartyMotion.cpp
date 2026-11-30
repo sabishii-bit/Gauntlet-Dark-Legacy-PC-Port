@@ -519,9 +519,14 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
                                             !held && !down && !immobilized, steeringTurbo);
         // Held, the body walks nowhere and turns to the point at the native rate (heading
         // atan2 to the boss and speed 0, 0x800816c4-0x80081720; the turn, 0x80085450).
-        const MoveInput walk = restraint.faceToward ? MoveInput{}
-                               : charging           ? chargeInput(actor, move, cameraYaw)
-                                                    : plannedMove;
+        // Past the original's attacks the action the last update began in leaves the stick no
+        // share of the step (A50, read before this update's DoPlayerAction, 0x800816C0): the
+        // body neither steps nor turns to it (the heading stays move_yaw, pmotion.c 1007),
+        // though what it asks is still heard.
+        const bool steered = animator == nullptr || animator->steers();
+        const MoveInput walk = restraint.faceToward || !steered ? MoveInput{}
+                               : charging ? chargeInput(actor, move, cameraYaw)
+                                          : plannedMove;
         // A knock carrying it back against its walk lets the walk go nowhere; it still turns.
         const bool opposed = !down && !flying && !planted && walk.any() &&
                              Knockback::opposes(knocked, PlayerActor::headingOf(walk, cameraYaw));
