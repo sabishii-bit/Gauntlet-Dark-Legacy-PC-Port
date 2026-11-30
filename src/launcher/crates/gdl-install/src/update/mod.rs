@@ -957,7 +957,7 @@ mod tests {
         tree_entries,
     };
     #[cfg(windows)]
-    use gdl_fixtures::{FixtureParts, RawZip, fake_sign, long_root, tpl};
+    use gdl_fixtures::{FixtureParts, fake_sign, long_root, tpl};
     use gdl_media::Sha256Digest;
     use gdl_release::{
         Asset, CheckedList, ChecksumList, Downloaded, Platform, REPOSITORY, Release, ReleaseError,
@@ -1838,30 +1838,6 @@ mod tests {
         built
     }
 
-    /// The archive of `runtime` as [`RuntimeFiles::zip`] lays it out, but with its file `stored`, a
-    /// program of some megabytes, held as it is rather than deflated, so that it builds fast.
-    #[cfg(windows)]
-    fn zip_storing(runtime: &RuntimeFiles, stored: &str) -> Vec<u8> {
-        let mut files: Vec<&(String, Vec<u8>)> = runtime.files.iter().collect();
-        files.sort_by(|(one, _), (other, _)| one.cmp(other));
-        let mut entries: Vec<RawEntry> = files
-            .into_iter()
-            .map(|(name, data)| {
-                if name == stored {
-                    RawEntry::stored(name, data)
-                } else {
-                    RawEntry::deflated(name, data)
-                }
-            })
-            .collect();
-        entries.push(RawEntry::deflated(BUILD_INFO, &runtime.build_info_bytes()));
-        RawZip {
-            entries,
-            ..RawZip::default()
-        }
-        .to_bytes()
-    }
-
     /// An installation at `root` of the standard runtime of [`INSTALLED`] whose executable is
     /// `program`, the disc's icon a TPL the system's personaliser decodes, with the player's files.
     /// The executable is installed as the fixture lays one out, marked rather than personalised.
@@ -1896,8 +1872,7 @@ mod tests {
         runtime: &mut RuntimeFiles,
         program: &[u8],
     ) -> Sections<File> {
-        set_file(runtime, executable(), program);
-        carrying(dir, name, &zip_storing(runtime, executable())).1
+        carrying(dir, name, &runtime.zip_with_program(program)).1
     }
 
     /// The world as [`standing_in`] gives it with no faults and the probe `probe`, but with the
@@ -3132,7 +3107,7 @@ mod tests {
         let library = under(&root, LIBRARY);
         let mapped = map_image(&library).unwrap();
         let next = fixture.runtime.next(NEXT);
-        let (_, mut source) = carrying(dir.path(), "next-launcher", &zip_storing(&next, LIBRARY));
+        let (_, mut source) = carrying(dir.path(), "next-launcher", &next.zip_storing(LIBRARY));
         let done = updated(update_simply(
             &fixture,
             &mut source,
@@ -3193,7 +3168,7 @@ mod tests {
         let changed = another_build(&program);
         let mut next = fixture.runtime.next(NEXT);
         set_file(&mut next, LIBRARY, &changed);
-        let (_, mut source) = carrying(dir.path(), "next-launcher", &zip_storing(&next, LIBRARY));
+        let (_, mut source) = carrying(dir.path(), "next-launcher", &next.zip_storing(LIBRARY));
         let done = updated(update_simply(
             &fixture,
             &mut source,

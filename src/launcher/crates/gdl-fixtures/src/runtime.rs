@@ -218,7 +218,18 @@ impl RuntimeFiles {
             .1;
         shipped.clear();
         shipped.extend_from_slice(program);
-        self.archive(Some(&executable)).to_bytes()
+        self.zip_storing(&executable)
+    }
+
+    /// The runtime's archive as [`zip`](Self::zip) lays it out, but with its file `stored`, a
+    /// program of some megabytes, held as it is rather than deflated, so that the archive builds
+    /// fast.
+    pub fn zip_storing(&self, stored: &str) -> Vec<u8> {
+        assert!(
+            self.files.iter().any(|(name, _)| name == stored),
+            "the runtime holds no file {stored:?}"
+        );
+        self.archive(Some(stored)).to_bytes()
     }
 
     /// The runtime's archive as [`raw`](Self::raw) lays it out, with the file named `stored`, when
@@ -746,36 +757,71 @@ mod tests {
                 sha256_hex(&program),
                 "{platform}"
             );
+            assert_lays_out_storing(&runtime, zip, executable, &laid_out);
+        }
+    }
 
-            // The archive lays its files out as every runtime's, the record last; the executable
-            // is held as it is, and the rest deflated.
-            let mut archive = ZipArchive::new(Cursor::new(zip)).unwrap();
-            archive.validate_header_consistency().unwrap();
-            let names: Vec<String> = archive
-                .file_names()
-                .map(|name| name.unwrap().into_owned())
-                .collect();
-            assert_eq!(names, laid_out, "{platform}");
-            let contents: BTreeMap<&str, &[u8]> = runtime
+    #[test]
+    fn a_runtime_stores_the_file_it_is_asked_to() {
+        const LIBRARY: &str = "a-library.dll";
+        for (platform, _) in PLATFORMS {
+            let mut runtime = RuntimeFiles::standard(platform, "1.0.0-beta");
+            runtime
                 .files
+                .push((LIBRARY.to_owned(), b"a library's bytes ".repeat(1024)));
+            let laid_out: Vec<String> = runtime
+                .raw()
+                .entries
                 .iter()
-                .map(|(name, data)| (name.as_str(), data.as_slice()))
+                .map(|entry| String::from_utf8(entry.name.clone()).unwrap())
                 .collect();
-            let build_info = runtime.build_info_bytes();
-            for index in 0..archive.len() {
-                let mut file = archive.by_index(index).unwrap();
-                let name = file.name().unwrap().into_owned();
-                let method = if name == executable {
-                    CompressionMethod::Stored
-                } else {
-                    CompressionMethod::Deflated
-                };
-                assert_eq!(file.compression(), method, "{platform} {name}");
-                let mut data = Vec::new();
-                file.read_to_end(&mut data).unwrap();
-                let held = contents.get(name.as_str()).copied().unwrap_or(&build_info);
-                assert!(data == held, "{platform} {name}");
-            }
+            let zip = runtime.zip_storing(LIBRARY);
+            assert_lays_out_storing(&runtime, zip, LIBRARY, &laid_out);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the runtime holds no file \"a-library.dll\"")]
+    fn a_runtime_refuses_to_store_a_file_it_does_not_hold() {
+        RuntimeFiles::standard("windows-x64", "1.0.0-beta").zip_storing("a-library.dll");
+    }
+
+    /// Asserts that `zip`, an archive of `runtime`, lays its files out as every runtime's archive,
+    /// the names `laid_out` with the record last, with the file `stored` held as it is and the rest
+    /// deflated, each holding what `runtime` holds.
+    fn assert_lays_out_storing(
+        runtime: &RuntimeFiles,
+        zip: Vec<u8>,
+        stored: &str,
+        laid_out: &[String],
+    ) {
+        let platform = &runtime.platform;
+        let mut archive = ZipArchive::new(Cursor::new(zip)).unwrap();
+        archive.validate_header_consistency().unwrap();
+        let names: Vec<String> = archive
+            .file_names()
+            .map(|name| name.unwrap().into_owned())
+            .collect();
+        assert_eq!(names, laid_out, "{platform}");
+        let contents: BTreeMap<&str, &[u8]> = runtime
+            .files
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.as_slice()))
+            .collect();
+        let build_info = runtime.build_info_bytes();
+        for index in 0..archive.len() {
+            let mut file = archive.by_index(index).unwrap();
+            let name = file.name().unwrap().into_owned();
+            let method = if name == stored {
+                CompressionMethod::Stored
+            } else {
+                CompressionMethod::Deflated
+            };
+            assert_eq!(file.compression(), method, "{platform} {name}");
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).unwrap();
+            let held = contents.get(name.as_str()).copied().unwrap_or(&build_info);
+            assert!(data == held, "{platform} {name}");
         }
     }
 }
