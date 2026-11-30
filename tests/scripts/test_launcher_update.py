@@ -27,9 +27,12 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
+import signal
 import sys
 import tempfile
+import threading
 import time
 from typing import Mapping, Sequence
 import unittest
@@ -406,10 +409,140 @@ else:
 print("found" if found else "gone", flush=True)
 """
 
+# A program that writes its own id to the file its argument names, as a whole, and then sleeps a
+# minute, past any run's deadline here.
+SLEEPING = """\
+import os, sys, time
+with open(sys.argv[1] + ".part", "w") as file:
+    file.write(str(os.getpid()))
+os.replace(sys.argv[1] + ".part", sys.argv[1])
+time.sleep(60)
+"""
+
+# A program that starts a copy of Python sleeping a minute on this program's own streams, writes
+# the copy's id to the file its first argument names, then `<its second argument>: <the copy's
+# id>`, and exits, leaving the copy holding the streams. Its third argument is the flag that starts
+# the copy without a window.
+LEAVING_A_SLEEPER = """\
+import os, subprocess, sys
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                         stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr,
+                         creationflags=int(sys.argv[3]))
+with open(sys.argv[1] + ".part", "w") as file:
+    file.write(str(child.pid))
+os.replace(sys.argv[1] + ".part", sys.argv[1])
+print(f"{sys.argv[2]}: {child.pid}", flush=True)
+"""
+
+# The seconds a run that is to outlive its deadline is given; and how often, in seconds, the file
+# its program names a process in is looked for.
+SHORT_DEADLINE = 3
+ID_POLL = 0.05
+
+# Windows: the rights to wait for a process and to end it, and what a wait for an ended one gives.
+SYNCHRONIZE = 0x00100000
+PROCESS_TERMINATE = 0x0001
+WAIT_OBJECT_0 = 0
+ENDED_EXIT_CODE = 1
+
+
+class HeldProcess:
+    """A process held by a handle of this process's own, so that its id names it alone whatever
+    later takes the id: waited for, and ended should it outlive its test."""
+
+    def __init__(self, pid: int) -> None:
+        if WINDOWS:
+            import ctypes
+            from ctypes import wintypes
+
+            self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            self._kernel32.OpenProcess.restype = ctypes.c_void_p
+            self._kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            self._kernel32.WaitForSingleObject.restype = wintypes.DWORD
+            self._kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+            self._kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, wintypes.UINT]
+            self._kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+            self._handle = self._kernel32.OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE, False, pid)
+            if not self._handle:
+                raise ctypes.WinError(ctypes.get_last_error())
+        else:
+            self._handle = os.pidfd_open(pid)
+
+    def ended_within(self, seconds: float) -> bool:
+        """Whether the process has ended, or ends within `seconds`."""
+        if WINDOWS:
+            waited = self._kernel32.WaitForSingleObject(self._handle, round(seconds * 1000))
+            return waited == WAIT_OBJECT_0
+        readable, _, _ = select.select([self._handle], [], [], seconds)
+        return bool(readable)
+
+    def close(self) -> None:
+        """Ends the process when it still runs, and lets go of it."""
+        if not self.ended_within(0):
+            if WINDOWS:
+                self._kernel32.TerminateProcess(self._handle, ENDED_EXIT_CODE)
+            else:
+                signal.pidfd_send_signal(self._handle, signal.SIGKILL)
+        if WINDOWS:
+            self._kernel32.CloseHandle(self._handle)
+        else:
+            os.close(self._handle)
+
 
 class RunnerTests(unittest.TestCase):
     """The rehearsal's runner reaps a run only once the copy it handed over to has let go of its
-    streams, so that the copy can still find the run by its id."""
+    streams, so that the copy can still find the run by its id; and it ends a run that outlives
+    its deadline, with what the run left running on its streams."""
+
+    def ended_past_the_deadline(self, program: str, *arguments: str) -> str:
+        """Runs `program`, given the file it names a process in and then `arguments`, under a
+        deadline it outlives; checks that the runner fails the run, and that the process the
+        program named has ended once the runner is done; and gives the runner's failure."""
+        with tempfile.TemporaryDirectory(prefix="gdl runner tests ") as folder:
+            named = Path(folder) / "pid"
+            failures: list[BaseException] = []
+
+            def run() -> None:
+                try:
+                    run_launcher([sys.executable, "-c", program, str(named), *arguments],
+                                 launcher_environment(), timeout=SHORT_DEADLINE)
+                except BaseException as error:  # handed to the test's own thread
+                    failures.append(error)
+
+            runner = threading.Thread(target=run, name="runner-test")
+            runner.start()
+            # Held before the deadline, while the program's process sleeps, so that the id it is
+            # waited for by is still its own.
+            while not named.is_file() and runner.is_alive():
+                time.sleep(ID_POLL)
+            if not named.is_file():
+                self.fail(f"the program named no process: {failures}")
+            held = HeldProcess(int(named.read_text(encoding="utf-8")))
+            self.addCleanup(held.close)
+            runner.join(SHORT_DEADLINE + 3 * fixtures.END_GRACE)
+            self.assertFalse(runner.is_alive(), "the runner did not end")
+            self.assertEqual([type(failure) for failure in failures], [AssertionError],
+                             failures)
+            message = str(failures[0])
+            self.assertIn(f"ran past its {SHORT_DEADLINE} s", message)
+            self.assertTrue(held.ended_within(fixtures.END_GRACE), message)
+            return message
+
+    def test_a_run_past_its_deadline_is_ended(self):
+        message = self.ended_past_the_deadline(SLEEPING)
+        self.assertNotIn("handing over", message)
+
+    def test_the_copy_a_run_hands_over_to_is_ended_with_it_past_the_deadline(self):
+        message = self.ended_past_the_deadline(LEAVING_A_SLEEPER, "handedOver",
+                                               str(fixtures.NO_WINDOW))
+        self.assertIn("handing over to ", message)
+
+    @unittest.skipIf(WINDOWS, "on Windows the runner ends what a run that has exited started "
+                              "only by the id of the copy it says it handed over to")
+    def test_what_a_run_leaves_on_its_streams_is_ended_past_the_deadline(self):
+        # A process the run started but never named, which joined the run's process group.
+        message = self.ended_past_the_deadline(LEAVING_A_SLEEPER, "started", "0")
+        self.assertNotIn("handing over", message)
 
     def test_a_run_is_found_by_the_copy_it_hands_over_to(self):
         # A run that hands over to a copy of its own, which looks for the run by its id once the

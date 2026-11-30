@@ -573,15 +573,17 @@ def _exit_watch(process: subprocess.Popen, exits: list[float]) -> threading.Thre
 
 def _end(process: subprocess.Popen, handed_over: int | None) -> None:
     """Ends a run past its deadline, and the copy it handed over to, and nothing else: on Linux the
-    run's process group, which that copy joined, while it is still the run's; on Windows the run's
-    tree while it runs, then that copy's while it runs in the job this process's tethered children
-    join."""
+    run's process group, which that copy and whatever else the run started joined; on Windows the
+    run's tree while it runs, then that copy's while it runs in the job this process's tethered
+    children join."""
     if WINDOWS:
         if process.poll() is None:
             _taskkill(process.pid)
         if handed_over is not None:
             _end_windows_descendant(handed_over)
-    elif process.poll() is None or _in_group(handed_over, process.pid):
+    else:
+        # The run is not reaped before it is ended here, so its id, and with it its group's, is
+        # still its own: the group is ended before anything reaps the run.
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -599,18 +601,6 @@ def _taskkill(pid: int) -> None:
                        check=False, creationflags=NO_WINDOW, timeout=END_GRACE)
     except subprocess.TimeoutExpired:
         pass
-
-
-def _in_group(pid: int | None, group: int) -> bool:
-    """Whether the process `pid` runs in the process group `group`, which then is still the one the
-    run started, since a group's id is never another process's while a process is in it."""
-    if pid is None:
-        return False
-    try:
-        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    return int(stat[stat.rfind(")") + 1:].split()[2]) == group
 
 
 def _end_windows_descendant(pid: int) -> None:
