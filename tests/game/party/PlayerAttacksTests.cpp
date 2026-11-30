@@ -2093,6 +2093,108 @@ TEST_CASE("a charger and a pinball throw down the bodies they run into and pass 
     f.opponents.close();
 }
 
+/** A golem of its own making with a part of each kind: a fist that is not solid, one and a
+ * half wide about (4, 3, 0), and a solid torso, a unit wide about (0, 3, 3); its body is a unit
+ * wide and two high either side of (0, 2, 0). Its root. */
+std::filesystem::path partedGolemAssets() {
+    const auto root = test::scratchDirectory("player-attacks-parted-golem");
+    const auto archive = root / "MONSTERS/GOLEM/LEVELG";
+    std::filesystem::create_directories(root / "critter");
+    std::filesystem::create_directories(archive);
+    writeTextFile(archive / "body.obj",
+                  "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nusemtl tex0\nf 1//1 2//1 3//1\n");
+    writeTextFile(archive / "objects.json", R"({"objects":[
+      {"index":0,"name":"BODY","file":"body.obj","meshTriangles":1}]})");
+    writeFile(archive / "skin.png", test::kTinyPng);
+    writeTextFile(archive / "textures.json", R"({"bitmaps":[
+      {"index":0,"name":"SKIN","file":"skin.png","width":2,"height":2}]})");
+    test::convertModelFixture(archive);
+    writeTextFile(archive / "animations.json", R"({"trees":[{"name":"BODY",
+      "nodes":[{"name":"BODY","object":"BODY","parent":-1,"position":[0,0,0]}],
+      "sequences":[{"name":"STEP","frames":3}]}]})");
+    writeTextFile(root / "critter/GOLEM.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"GOLEM","type":3}],
+      "types":[{"moveCount":3,"maxHealth":100,"radius":2,"wallRadius":1,
+                "originOffset":[0,2,0],"typeFlags":258,"colCount":2}],
+      "nodes":[{"nodeName":"BODY","position":[4,3,0],"radius":1.5,"flags":0},
+               {"nodeName":"BODY","position":[0,3,3],"radius":1,"flags":8}],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":60},
+               {"name":"KD","anim":"STEP","type":66,"priority":100},
+               {"name":"DEATH","anim":"STEP","type":17,"priority":999}]})");
+    return root;
+}
+
+TEST_CASE("a pinball meets a great one by its solid parts or else its body",
+          "[game][player-attacks][combo]") {
+    // PlayerCollideItems meets the great ones through CritterMoveNodeCol in mode 2 (pmotion.c
+    // 4170-4173): parts flagged solid (8) the sweep's reach past their own width, else the body
+    // that far past its wall radius (critter.c 5689, 5826-5848), a body still dying among them.
+    // Fists, wings and legs are never met. A charger's ride sweeps the same way at three.
+    const bool pinball = GENERATE(true, false);
+    CAPTURE(pinball);
+    Fixture f;
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, turboAssets(), 1},
+                     f.players);
+    auto& critters = f.opponents.critters();
+    critters.open(f.device, partedGolemAssets(), nullptr, {}, 'G');
+    const auto golem = critters.spawnGolem({0, 0, 0}, 0);
+    REQUIRE(golem);
+    // The fist, the torso and the body, where the fixture puts them.
+    const auto parts = critters.targets();
+    REQUIRE(parts.size() == 3);
+    REQUIRE(parts[0].node == 0);
+    REQUIRE(parts[0].radius == 1.5f);
+    REQUIRE(parts[0].base.x == Approx(4));
+    REQUIRE(parts[0].base.z == Approx(0).margin(1e-5));
+    REQUIRE(parts[1].node == 1);
+    REQUIRE(parts[1].radius == 1.0f);
+    REQUIRE(parts[1].base.x == Approx(0).margin(1e-5));
+    REQUIRE(parts[1].base.z == Approx(3));
+    REQUIRE(parts[2].node == -1);
+    REQUIRE(parts[2].radius == 1.0f);
+    REQUIRE(parts[2].base.x == Approx(0).margin(1e-5));
+    REQUIRE(parts[2].base.z == Approx(0).margin(1e-5));
+    REQUIRE(critters.targets(true).size() == 2);
+    ComboState& combo = f.players[0].combo;
+    combo.role = ComboRole::Thrown;
+    combo.partner = 1;
+    combo.grabberClass = pinball ? ComboMove::kWarrior : ComboMove::kDwarf;
+    const f32 blow = pinball ? ComboMove::kWarriorBlow : ComboMove::kDwarfBlow;
+    const f32 reach = pinball ? ComboMove::kPinballReach : ComboMove::kChargerReach;
+    auto& actor = f.players[0].actor;
+    const f32 whole = critters.healthOf(*golem);
+    SECTION("a fist that is not solid is passed by") {
+        // Within the sweep and its width of the fist alone.
+        actor.place(Vec3{4 + reach + 1, 0, 0});
+        CHECK_FALSE(f.attacks.comboImpact(0, 1, blow, f.players, f.targets));
+        CHECK(critters.healthOf(*golem) == whole);
+        CHECK(f.players[0].rammed.empty());
+    }
+    SECTION("a solid torso stops it and is struck") {
+        actor.place(Vec3{0, 0, 3 + reach + 0.5f});
+        CHECK(f.attacks.comboImpact(0, 1, blow, f.players, f.targets));
+        CHECK(critters.healthOf(*golem) < whole);
+    }
+    SECTION("the body stops it and is struck") {
+        actor.place(Vec3{-(reach + 0.5f), 0, 0});
+        CHECK(f.attacks.comboImpact(0, 1, blow, f.players, f.targets));
+        CHECK(critters.healthOf(*golem) < whole);
+    }
+    SECTION("a body still dying stops it, though it takes no harm") {
+        EnemyHit slay;
+        slay.damage = 10000;
+        slay.player = 0;
+        critters.hurt(*golem, slay);
+        REQUIRE(critters.dying(*golem));
+        const f32 left = critters.healthOf(*golem);
+        actor.place(Vec3{-(reach + 0.5f), 0, 0});
+        CHECK(f.attacks.comboImpact(0, 1, blow, f.players, f.targets));
+        CHECK(critters.healthOf(*golem) == left);
+        CHECK(critters.dying(*golem));
+    }
+    f.opponents.close();
+}
+
 TEST_CASE("a charge and a pinball still break what they are held off at a whole width",
           "[game][player-attacks][charge][combo][item-width]") {
     // The level's items hold a body its whole width off (PlayerCollideEnemies at col_radius,

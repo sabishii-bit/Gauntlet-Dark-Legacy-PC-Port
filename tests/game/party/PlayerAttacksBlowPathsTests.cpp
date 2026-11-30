@@ -491,6 +491,11 @@ TEST_CASE("where each blow path tells a great one a blow landed, whether it was 
         break;
     case BlowPath::ShieldRing: where = origin; break;
     case BlowPath::Combo:
+        // A combo's flier meets a great one by its solid parts or else its body
+        // (CritterMoveNodeCol mode 2), and this one's part is not solid.
+        mark = "CLOSEHIT";
+        where = bodies[1].base;
+        break;
     case BlowPath::Charge:
         mark = "CLOSEHIT";
         where = part.base;

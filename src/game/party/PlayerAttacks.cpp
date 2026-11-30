@@ -508,7 +508,9 @@ bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow,
     // A body run into is thrown down (PlayerMotion_DamageTarget, 0x20) within the sweep's
     // reach, four about a pinball and three about a charger (pmotion.c 1360), a pinball's
     // blow or a charger's twenty, twice for a grown body. The swarm is passed through; a
-    // critter alone stops and turns the body (pmotion.c 1407).
+    // critter alone stops and turns the body (pmotion.c 1407). A critter is met as the
+    // motion meets it, by its solid parts or its body, a dying one's too (CritterMoveNodeCol
+    // mode 2, pmotion.c 4172).
     const bool pinball = ComboMove::flies(players[flier].combo);
     const f32 reach = pinball ? ComboMove::kPinballReach : ComboMove::kChargerReach;
     const f32 bodyBlow =
@@ -527,7 +529,7 @@ bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow,
             });
         }
     }
-    for (const MissileTarget& target : targets.opponents.critters().targets()) {
+    for (const MissileTarget& target : targets.opponents.critters().targets(true)) {
         if (target.touches(actor.followPoint(), reach)) {
             once(AttackTargetId::of(TargetFamily::Critter, target.id).key(), true, [&] {
                 const Critters& critters = targets.opponents.critters();
