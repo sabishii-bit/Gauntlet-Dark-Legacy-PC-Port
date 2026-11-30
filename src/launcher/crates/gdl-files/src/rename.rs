@@ -1,7 +1,8 @@
 //! The renames that put what the launcher has staged in place: one that never replaces what is at
 //! its target, and one that replaces a state file whole. Both are on disk before they return: on
 //! Windows they are written through, and elsewhere the folders they change are synced. On Windows
-//! they also reach past MAX_PATH and wait out a scanner's hold on a file.
+//! they also reach past MAX_PATH and wait out a scanner's hold on a file. And the sync of a folder
+//! a job made, before it moves anything into it.
 
 use std::fs;
 use std::io;
@@ -10,6 +11,7 @@ use std::path::Path;
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH};
 
+use crate::FilesError;
 use crate::retry::retry_locked;
 
 /// Renames `from` to `to`, on one volume, without ever replacing what is at `to`: a file, a
@@ -103,6 +105,23 @@ pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Puts the names the folder `folder` holds on disk, as the renames here put the folders they
+/// change. A job that makes a folder and then moves a file into it syncs the folder above the new
+/// one first: a rename syncs only the folders it changes, and syncing a folder does not make its
+/// own entry in the folder above it durable, so that a crash could lose the path to what was
+/// moved. A file system that cannot sync folders counts as synced. On Windows this does nothing:
+/// NTFS journals its folders, and a folder opened only to read cannot be flushed.
+pub fn sync_folder(folder: &Path) -> Result<(), FilesError> {
+    #[cfg(unix)]
+    return sync_folder_with(folder, &fs::File::sync_all)
+        .map_err(|source| FilesError::io(folder, source));
+    #[cfg(windows)]
+    {
+        let _ = folder;
+        Ok(())
+    }
+}
+
 /// The folder that holds `path`: its parent, or the working folder for a bare name.
 pub(crate) fn folder_of(path: &Path) -> &Path {
     match path.parent() {
@@ -122,9 +141,9 @@ pub(crate) type SyncFolder<'a> = &'a dyn Fn(&fs::File) -> io::Result<()>;
 fn sync_renamed(from: &Path, to: &Path, sync: SyncFolder<'_>) -> io::Result<()> {
     let target = folder_of(to);
     let source = folder_of(from);
-    sync_folder(target, sync)?;
+    sync_folder_with(target, sync)?;
     if source != target {
-        sync_folder(source, sync)?;
+        sync_folder_with(source, sync)?;
     }
     Ok(())
 }
@@ -134,7 +153,7 @@ fn sync_renamed(from: &Path, to: &Path, sync: SyncFolder<'_>) -> io::Result<()> 
 /// system has no sync of folders, as VirtualBox's shared folders have none, and some systems EBADF
 /// for a folder opened only to read.
 #[cfg(unix)]
-pub(crate) fn sync_folder(folder: &Path, sync: SyncFolder<'_>) -> io::Result<()> {
+pub(crate) fn sync_folder_with(folder: &Path, sync: SyncFolder<'_>) -> io::Result<()> {
     match sync(&fs::File::open(folder)?) {
         Err(error) if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::EBADF)) => Ok(()),
         result => result,
@@ -609,6 +628,28 @@ mod tests {
             ("./receipt.json", "."),
         ] {
             assert_eq!(folder_of(Path::new(path)), Path::new(folder), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_folder_a_job_made_is_synced() {
+        use super::sync_folder;
+        use crate::FilesError;
+
+        let dir = tempfile::tempdir().unwrap();
+        let made = dir.path().join("made");
+        fs::create_dir(&made).unwrap();
+        sync_folder(&made).unwrap();
+        // Elsewhere than on Windows, where nothing is done, a folder that is not there is the
+        // system's refusal.
+        let missing = dir.path().join("missing");
+        match sync_folder(&missing) {
+            Ok(()) if cfg!(windows) => {}
+            Err(FilesError::Io { path, source }) if cfg!(unix) => {
+                assert_eq!(path, missing);
+                assert_eq!(source.kind(), io::ErrorKind::NotFound);
+            }
+            other => panic!("{other:?}"),
         }
     }
 

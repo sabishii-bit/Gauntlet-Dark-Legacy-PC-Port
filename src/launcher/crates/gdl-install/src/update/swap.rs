@@ -1,10 +1,11 @@
 //! An update's moves, its commit and its cleanup, under the installation's lock and never
 //! cancelled: every move's folders checked for links again, the journal moved to swapping with
-//! the folders the moves make, then each installed name that changes or goes moved aside into
-//! the backup, each new one moved into place, the installed launcher copy retired and the new one
-//! put in its place, each by a rename that never replaces anything; then the receipt written, the
-//! commit point, judged by what it left when its write fails; then the journal moved to committed,
-//! and what was staged and moved aside removed, the journal last.
+//! the folders the moves make, then, every folder a move leaves or lands in on disk first, each
+//! installed name that changes or goes moved aside into the backup, each new one moved into
+//! place, the installed launcher copy retired and the new one put in its place, each by a rename
+//! that never replaces anything; then the receipt written, the commit point, judged by what it
+//! left when its write fails; then the journal moved to committed, and what was staged and moved
+//! aside removed, the journal last.
 //!
 //! Before the swap an update is taken back by removing what it staged, since nothing has moved.
 //! From the swap on, until the receipt stands, it is taken back from its journal alone, from
@@ -13,9 +14,11 @@
 //! folder removed, the journal last. The next start's recovery takes an update back, and cleans
 //! one up, the same way.
 
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
+use std::iter;
 use std::path::{Path, PathBuf};
 
 use gdl_files::{
@@ -152,9 +155,16 @@ impl Update<'_> {
     }
 
     /// Moves, in order and each passed as it is made: each installed name of `backup` aside into
-    /// the backup, its folders there made as needed; the folders `made` the new names need; each
-    /// new name of `publish` from the staging into place; the installed launcher copy aside under
-    /// its retired name, when there is one; and the new copy into its place.
+    /// the backup; each new name of `publish` from the staging into place; the installed launcher
+    /// copy aside under its retired name, when there is one; and the new copy into its place.
+    ///
+    /// A rename puts on disk only the folders it changes, and a folder's own name is on disk only
+    /// once the folder above it is synced. So, before the first move, the staging's folders that
+    /// hold a new name are synced, then the backup's folders are made and the folders above them
+    /// synced, the state folder among them; and before the first new name goes in place, the
+    /// folders `made`, which the new names need, are made and those above them synced. Otherwise
+    /// a crash on a file system that keeps no order among its changes could lose the way to a
+    /// name moved aside or staged, which nothing could then put back.
     fn moves(
         &self,
         staging: &Staging,
@@ -166,26 +176,21 @@ impl Update<'_> {
         let root = self.folder.root();
         let state = self.folder.state_dir();
         let aside = state.join(UPDATE_BACKUP);
+        self.sync_staged(staging.path(), publish)?;
+        let backup_folders: Vec<String> = iter::once(UPDATE_BACKUP.to_owned())
+            .chain(
+                folders_of(backup)
+                    .into_iter()
+                    .map(|folder| format!("{UPDATE_BACKUP}/{folder}")),
+            )
+            .collect();
+        self.make_synced(&state, &backup_folders)?;
         for name in backup {
             let to = name.path_under(&aside);
-            if let Some(folder) = to.parent() {
-                // Never made through a link, which would lead the folders outside the backup.
-                no_links(folder).map_err(files_error)?;
-                fs::create_dir_all(folder).map_err(|source| UpdateError::Io {
-                    path: folder.to_path_buf(),
-                    source,
-                })?;
-            }
             moved_aside(&name.path_under(root), &to, name.as_str())?;
             self.pass(FaultPoint::UpdateMove, &to)?;
         }
-        for folder in made {
-            make_folder(
-                &folder
-                    .split('/')
-                    .fold(root.to_path_buf(), |path, part| path.join(part)),
-            )?;
-        }
+        self.make_synced(root, made)?;
         for name in publish {
             let to = name.path_under(root);
             checked_move(&name.path_under(staging.path()), &to).map_err(|error| match error {
@@ -209,6 +214,35 @@ impl Update<'_> {
         self.pass(FaultPoint::LauncherReplace, &retired)?;
         checked_move(&staging.path().join(launcher), &installed)?;
         self.pass(FaultPoint::LauncherReplace, &installed)
+    }
+
+    /// Syncs the folders of the staging at `staging` that hold the new names `publish`, deepest
+    /// first, then the staging itself, which holds the new launcher copy.
+    fn sync_staged(&self, staging: &Path, publish: &[RelPath]) -> Result<(), UpdateError> {
+        for folder in folders_of(publish).iter().rev() {
+            self.synced(&under(staging, folder))?;
+        }
+        self.synced(staging)
+    }
+
+    /// Makes each folder of `folders`, paths of names under `top` joined by `/` and listed
+    /// outermost first, that is not there, never through a link, which would lead it outside
+    /// `top`; then syncs, deepest first, each folder that holds one of them, `top` included.
+    fn make_synced(&self, top: &Path, folders: &[String]) -> Result<(), UpdateError> {
+        for folder in folders {
+            let path = under(top, folder);
+            no_links(&path).map_err(files_error)?;
+            make_folder(&path)?;
+        }
+        for above in folders_above(folders) {
+            self.synced(&under(top, &above))?;
+        }
+        Ok(())
+    }
+
+    /// Syncs the folder `folder`, as the update's settings sync one.
+    fn synced(&self, folder: &Path) -> Result<(), UpdateError> {
+        (self.settings.sync_folder)(folder).map_err(files_error)
     }
 
     /// Writes `receipt` as the installation's own, once every move is made: the commit point, as
@@ -847,8 +881,8 @@ pub(crate) fn remove_folder(path: &Path) -> Result<(), FilesError> {
     }
 }
 
-/// Makes the folder `path`, which a new name needs and which was not there as the swap began; a
-/// folder found there now is taken as it is.
+/// Makes the folder `path`, which a move needs: a new name, or an installed one moved aside into
+/// the backup. A folder found there is taken as it is.
 fn make_folder(path: &Path) -> Result<(), UpdateError> {
     match fs::create_dir(path) {
         Ok(()) => Ok(()),
@@ -891,28 +925,59 @@ pub(super) fn folders_to_make(
     root: &Path,
     publish: &[RelPath],
 ) -> Result<Vec<String>, UpdateError> {
-    let mut made: Vec<String> = Vec::new();
-    for name in publish {
+    let mut made = Vec::new();
+    for folder in folders_of(publish) {
+        let path = under(root, &folder);
+        match fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if is_absent(&error) => made.push(folder),
+            Err(source) => return Err(UpdateError::Io { path, source }),
+        }
+    }
+    Ok(made)
+}
+
+/// The folders the names `names` lie in, every folder above each of them, each once and outermost
+/// first, as paths of names joined by `/`.
+fn folders_of(names: &[RelPath]) -> Vec<String> {
+    let mut folders: Vec<String> = Vec::new();
+    for name in names {
         let components: Vec<&str> = name.components().collect();
         let mut folder = String::new();
-        let mut path = root.to_path_buf();
         for component in &components[..components.len() - 1] {
             if !folder.is_empty() {
                 folder.push('/');
             }
             folder.push_str(component);
-            path.push(component);
-            if made.contains(&folder) {
-                continue;
-            }
-            match fs::symlink_metadata(&path) {
-                Ok(_) => {}
-                Err(error) if is_absent(&error) => made.push(folder.clone()),
-                Err(source) => return Err(UpdateError::Io { path, source }),
+            if !folders.contains(&folder) {
+                folders.push(folder.clone());
             }
         }
     }
-    Ok(made)
+    folders
+}
+
+/// The folders that hold the folders `folders`, paths of names joined by `/` under a top that is
+/// the empty path, each once, deepest first.
+fn folders_above(folders: &[String]) -> Vec<String> {
+    let mut above: Vec<String> = Vec::new();
+    for folder in folders {
+        let holder = folder.rsplit_once('/').map_or("", |(holder, _)| holder);
+        if !above.iter().any(|known| known == holder) {
+            above.push(holder.to_owned());
+        }
+    }
+    above.sort_by_key(|folder| Reverse(folder.split('/').filter(|part| !part.is_empty()).count()));
+    above
+}
+
+/// The folder `folder`, a path of names joined by `/`, under `top`; `top` itself for the empty
+/// path.
+fn under(top: &Path, folder: &str) -> PathBuf {
+    folder
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .fold(top.to_path_buf(), |path, part| path.join(part))
 }
 
 /// What became of a retired launcher copy that no cleanup tried to remove: none was moved aside

@@ -32,7 +32,7 @@ pub use names::{
     MAX_DISC_PATH_CHARS, MAX_PAYLOAD_PATH_CHARS, NameError, NameRule, NameRules, NameSet,
     PAYLOAD_NAMES, ROMDISK_NAMES, RelPath, TRACK_NAMES, check_component,
 };
-pub use rename::{rename_noreplace, replace};
+pub use rename::{rename_noreplace, replace, sync_folder};
 pub use retry::{RETRIED_WINDOWS_ERRORS, RETRY_INTERVAL, RETRY_WINDOW, retry_locked};
 pub use staging::{Journal, STAGING_RANDOM_CHARS, Staging, is_staging_name};
 pub use volume::{

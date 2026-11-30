@@ -604,7 +604,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
-    use gdl_files::{Cancel, FilesError, Hold, Job, PhaseId, Progress, RelPath};
+    use gdl_files::{Cancel, FilesError, Hold, Job, PhaseId, Progress, RelPath, sync_folder};
     use gdl_fixtures::{InstallFixture, RuntimeFiles, link_folder, pretty_json, snapshot};
     use gdl_release::{Platform, Version};
     use serde_json::json;
@@ -725,6 +725,7 @@ mod tests {
             personalise: &unpersonalised,
             notify_shell: &unheard,
             write_receipt: &Receipt::write,
+            sync_folder: &sync_folder,
             hold_poll: POLL,
         }
     }

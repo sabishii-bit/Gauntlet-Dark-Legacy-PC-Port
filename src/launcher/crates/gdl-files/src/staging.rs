@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
-use crate::rename::{SyncFolder, folder_of, sync_folder};
+use crate::rename::{SyncFolder, folder_of, sync_folder_with};
 use crate::{
     FilesError, PAYLOAD_NAMES, RelPath, check_component, no_links, rename_noreplace, retry_locked,
 };
@@ -362,7 +362,7 @@ fn refuse_links_in(top: &Path) -> Result<(), FilesError> {
 fn sync_staged(staging: &Path, sync: SyncFolder<'_>) -> Result<(), FilesError> {
     sync_tree(staging, sync)?;
     let holder = folder_of(staging);
-    sync_folder(holder, sync).map_err(|source| FilesError::io(holder, source))
+    sync_folder_with(holder, sync).map_err(|source| FilesError::io(holder, source))
 }
 
 /// Syncs `top` and every folder under it with `sync`: they are listed top down, each after the
@@ -387,7 +387,7 @@ fn sync_tree(top: &Path, sync: SyncFolder<'_>) -> Result<(), FilesError> {
         }
     }
     folders.iter().rev().try_for_each(|folder| {
-        sync_folder(folder, sync).map_err(|source| FilesError::io(folder, source))
+        sync_folder_with(folder, sync).map_err(|source| FilesError::io(folder, source))
     })
 }
 

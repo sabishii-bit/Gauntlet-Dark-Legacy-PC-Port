@@ -949,7 +949,8 @@ mod tests {
     use gdl_files::MAX_INSTALL_ROOT_UTF16;
     use gdl_files::{
         ALPHA_NAMES, Cancel, FilesError, Hold, Job, MAX_COMPONENT_CHARS, MAX_JSON_LEN, NoProgress,
-        PAYLOAD_NAMES, PhaseId, Progress, RelPath, Volume, pending_path, retry_locked,
+        PAYLOAD_NAMES, PhaseId, Progress, RelPath, Volume, is_staging_name, pending_path,
+        retry_locked, sync_folder,
     };
     use gdl_fixtures::{
         EntryState, InstallFixture, RawEntry, RuntimeFiles, TarEntry, append_sections, link_folder,
@@ -1784,6 +1785,7 @@ mod tests {
             personalise: &marking,
             notify_shell: &unheard,
             write_receipt: &Receipt::write,
+            sync_folder: &sync_folder,
             hold_poll: POLL,
         }
     }
@@ -4714,6 +4716,127 @@ mod tests {
         );
         assert_eq!(fs::read(under(&root, DEEP_SHADER)).unwrap(), b"deep-shader");
         assert_eq!(state_names(&root), [RECEIPT_FILE]);
+    }
+
+    #[test]
+    fn every_folder_a_move_reaches_is_synced_before_the_move() {
+        // A move syncs only the folders it changes, and a folder's own name is on disk only once
+        // the folder above it is synced.
+        let (dir, fixture) = players_installation();
+        let mut source = bundled(dir.path(), &next_in_new_folders(&fixture));
+        let root = fixture.root.clone();
+        let heard = RefCell::new(Vec::new());
+        // Each folder synced, by its path under the installation's top with the staging's random
+        // part left out, and each move as it passes.
+        let named = |path: &Path| -> String {
+            let parts: Vec<String> = path
+                .strip_prefix(&root)
+                .unwrap_or(path)
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .map(|part| {
+                    if is_staging_name(UPDATE_STAGING_PREFIX, &part) {
+                        "stage".to_owned()
+                    } else {
+                        part
+                    }
+                })
+                .collect();
+            parts.join("/")
+        };
+        let sync = |path: &Path| {
+            heard.borrow_mut().push(format!("sync {}", named(path)));
+            sync_folder(path)
+        };
+        /// Hears each move of the swap as it passes.
+        struct Moves<'a>(&'a RefCell<Vec<String>>);
+        impl FaultPoints for Moves<'_> {
+            fn pass(&self, point: FaultPoint) -> io::Result<()> {
+                if point == FaultPoint::UpdateMove {
+                    self.0.borrow_mut().push("move".to_owned());
+                }
+                Ok(())
+            }
+        }
+        let moves = Moves(&heard);
+        let settings = UpdateSettings {
+            sync_folder: &sync,
+            ..standing_in(&moves, &answering)
+        };
+        updated(update_simply(&fixture, &mut source, NEXT, &settings));
+        let state = format!("sync {STATE_DIR}");
+        let mut expected: Vec<String> = Vec::new();
+        // The staging's folders that hold a new name, deepest first, then the staging; then the
+        // backup's folders made, and those above them synced, the state folder last.
+        for folder in [
+            "/stage/shaders/extra/deep",
+            "/stage/shaders/extra",
+            "/stage/shaders",
+            "/stage/data/text",
+            "/stage/data",
+            "/stage",
+            "/update-backup/data",
+            "/update-backup",
+            "",
+        ] {
+            expected.push(format!("{state}{folder}"));
+        }
+        // VERSION, build-info.json, data/text/en.json and shaders/test.spv moved aside; then the
+        // folders the new shader needs made, and those above them synced, before the first new
+        // name goes in place.
+        expected.extend(["move"; 4].map(str::to_owned));
+        expected.extend(["sync shaders/extra", "sync shaders"].map(str::to_owned));
+        expected.extend(["move"; 5].map(str::to_owned));
+        assert_eq!(heard.into_inner(), expected);
+    }
+
+    #[test]
+    fn a_folder_sync_refused_takes_the_update_back() {
+        // Each of the swap's syncs refused in turn, as a failing disk refuses one: the folders it
+        // made go with the rest of the update.
+        let syncs = 11;
+        for refused in 1..=syncs {
+            let (dir, fixture) = players_installation();
+            let mut source = bundled(dir.path(), &next_in_new_folders(&fixture));
+            let before = contents_of(&fixture.root);
+            let count = Cell::new(0);
+            let sync = |path: &Path| {
+                count.set(count.get() + 1);
+                if count.get() == refused {
+                    return Err(FilesError::Io {
+                        path: path.to_path_buf(),
+                        source: io::Error::other("the disk failed"),
+                    });
+                }
+                sync_folder(path)
+            };
+            let settings = UpdateSettings {
+                sync_folder: &sync,
+                ..standing_in(&NoFaults, &answering)
+            };
+            let failure = failed(update_simply(&fixture, &mut source, NEXT, &settings));
+            assert!(
+                matches!(failure.error, UpdateError::Files(FilesError::Io { .. })),
+                "{refused}: {failure:?}"
+            );
+            assert_eq!(failure.changes, Changes::RolledBack, "{refused}");
+            assert_eq!(contents_of(&fixture.root), before, "{refused}");
+            assert_eq!(state_names(&fixture.root), [RECEIPT_FILE], "{refused}");
+        }
+        // Those were every sync the swap makes.
+        let (dir, fixture) = players_installation();
+        let mut source = bundled(dir.path(), &next_in_new_folders(&fixture));
+        let count = Cell::new(0);
+        let sync = |path: &Path| {
+            count.set(count.get() + 1);
+            sync_folder(path)
+        };
+        let settings = UpdateSettings {
+            sync_folder: &sync,
+            ..standing_in(&NoFaults, &answering)
+        };
+        updated(update_simply(&fixture, &mut source, NEXT, &settings));
+        assert_eq!(count.get(), syncs);
     }
 
     #[test]
