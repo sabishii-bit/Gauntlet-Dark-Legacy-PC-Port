@@ -17,6 +17,7 @@
 
 #include "engine/assets/AnimationSet.h"
 #include "engine/core/Types.h"
+#include "engine/io/File.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
@@ -1518,6 +1519,48 @@ TEST_CASE("charge steering and strafe directions remain camera relative",
     REQUIRE(PartyMotion::strafeWayOf(1.0f, 0) == StrafeWay::Right);
     REQUIRE(PartyMotion::strafeWayOf(-1.0f, 0) == StrafeWay::Left);
 }
+
+TEST_CASE("a charge looks for its target the way it rushes, held strafe or not",
+          "[game][party-motion][charge]") {
+    // In a charge PlayerMotion heads the stick's way when it is pushed past a quarter
+    // (lbl_80347B58), else move_yaw, whatever else is held (pmotion.c 971-977, 1003-1005), and
+    // its one PlayerGetTarget a frame looks along that heading (1565-1570).
+    const auto root = test::turboAssets();
+    writeTextFile(root / "PLAYERS/WAR/ANIM/animations.json", R"({"trees":[{"name":"WAR",
+      "nodes":[{"name":"BODY","parent":-1,"position":[0,0,0]}],"sequences":[
+      {"name":"READY","frames":60,"rate":30},
+      {"name":"SHOVE","frames":60,"rate":30}]}]})");
+    test::FakeRenderDevice device;
+    Fixture f;
+    f.players[1].life = PlayerLife::InTower;
+    auto& player = f.players[0];
+    player.figure = PlayerFigure::load(device, root, player.actor.save(), Entrance::Skip);
+    REQUIRE(player.figure);
+    f.events.advanceTurbo = [](usize, s32, f32) {};
+    f.events.perform = [](usize, PartyMotion::Action) {};
+    player.turbo.add(100);
+    f.inputs[3].chargePressed = true;
+    f.step();
+    f.inputs[3].chargePressed = false;
+    REQUIRE(player.figure->animator().shoving());
+    // A stick pushed under a quarter steers nothing: the rush and its look go straight on.
+    f.inputs[3].move = MoveInput{Vec2{1, 0}, 0.2f};
+    f.step();
+    REQUIRE(player.figure->animator().shoving());
+    REQUIRE(player.meleeFacing);
+    CHECK(player.meleeFacing->x == Approx(0.0f).margin(1e-6f));
+    CHECK(player.meleeFacing->z == Approx(1.0f));
+    // Past a quarter the stick turns both, though strafe is held.
+    f.inputs[3].move = MoveInput{Vec2{1, 0}, 1.0f};
+    f.inputs[3].strafe = true;
+    f.step();
+    REQUIRE(player.figure->animator().shoving());
+    REQUIRE(player.meleeFacing);
+    CHECK(player.meleeFacing->x == Approx(1.0f));
+    CHECK(player.meleeFacing->z == Approx(0.0f).margin(1e-6f));
+    CHECK(player.actor.facing().x == Approx(1.0f));
+}
+
 TEST_CASE("held close attack input advances slowly and dispatches melee contacts instead of throws",
           "[game][screens][party-motion][melee][assets]") {
     const auto root = test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2")

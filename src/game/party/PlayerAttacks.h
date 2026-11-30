@@ -30,11 +30,12 @@ namespace gdl::game {
  * Clear before releasing its borrowed effect store, arsenal, figures or archives. */
 class PlayerAttacks {
 public:
-    /** A charge's contact margin past the width its movement meets a body by: the footprint
-     * for the swarm and a Legends level's own fixtures, the whole width for the level's other
-     * items and the great ones. The breakable walls are touched this margin past the
-     * footprint too, though the walls hold the body its whole width off (PlayerActor::travel's
-     * wall sphere); how near the original's charge meets them is unread. */
+    /** A charge's contact margin past the width its movement meets a thing by: the footprint
+     * for a Legends level's own fixtures, the whole width for the level's other items. The
+     * breakable walls are touched this margin past the footprint too, though the walls hold
+     * the body its whole width off (PlayerActor::travel's wall sphere); how near the original's
+     * charge meets them is unread. The swarm and great ones it strikes are found as the frame's
+     * target instead (ramBarrels). */
     static constexpr f32 kRamReach = 0.3f;
     struct Resources {
         RenderDevice& device;

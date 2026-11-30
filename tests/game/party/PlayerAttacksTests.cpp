@@ -29,12 +29,14 @@
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/DamageTypes.h"
 #include "game/combat/PowerupFlags.h"
+#include "game/critters/HeadedBodyFixture.h"
 #include "game/enemies/BomberTestSupport.h"
 #include "game/enemies/DeathTestSupport.h"
 #include "game/enemies/EnemyMind.h"
 #include "game/enemies/ScriptedOpponents.h"
 #include "game/enemies/StandOffTestSupport.h"
 #include "game/hud/HelpMessages.h"
+#include "game/level/BossKinds.h"
 #include "game/level/Chests.h"
 #include "game/level/SafeRocks.h"
 #include "game/level/ScriptedFixtures.h"
@@ -1625,6 +1627,101 @@ TEST_CASE("a charge deals the original's 3, twice that grown, and still throws d
     enemies.update(2, 1.0f / 30, {});
     CHECK(enemies.pushCountOf(against) == 1);    // thrown down
     CHECK(enemies.positionOf(against).y > 0.0f); // and lifted off its feet
+    f.opponents.close();
+}
+
+TEST_CASE("a charge throws down only the creature ahead of it, one a frame",
+          "[game][player-attacks][charge]") {
+    // PlayerMotion asks PlayerGetTarget once a frame along the rush's way (pmotion.c 1565-1570)
+    // and shoves that one pick when it is of the swarm or a great one, never a boss, within
+    // col_radius and a unit (lbl_80347BD0, pmotion.c 1645, 1698-1702). The charger stands at the
+    // origin rushing along +z, its frame's step having come half a unit that way.
+    std::vector<Vec3> grunts;
+    std::vector<bool> struck; ///< which grunts the charge strikes; none listed: any one of them
+    std::optional<Vec3> boss;
+    std::string_view what; ///< the section, for its failures
+    SECTION("of a grunt ahead and one beside it, only the one ahead") {
+        what = "of a grunt ahead and one beside it, only the one ahead";
+        grunts = {{0, 0, 1.5f}, {2.4f, 0, 0}};
+        struck = {true, false};
+    }
+    SECTION("of two grunts ahead to either side, only one") {
+        what = "of two grunts ahead to either side, only one";
+        grunts = {{-1.6f, 0, 1.6f}, {1.6f, 0, 1.6f}};
+    }
+    SECTION("a grunt ahead, two units past the charger's whole width") {
+        what = "a grunt ahead, two units past the charger's whole width";
+        grunts = {{0, 0, 3.6f}};
+        struck = {true};
+    }
+    SECTION("not a grunt behind, though against it") {
+        what = "not a grunt behind, though against it";
+        grunts = {{0, 0, -2.5f}};
+        struck = {false};
+    }
+    // A boss nearer ahead is the frame's pick, so the charge strikes nothing, unless the step met
+    // a grunt no further from its end than the boss (PlayerCollideItems, pmotion.c 4146-4186).
+    SECTION("not a grunt beyond the step's reach while a boss stands nearer ahead") {
+        what = "not a grunt beyond the step's reach while a boss stands nearer ahead";
+        grunts = {{0, 0, 3.2f}};
+        struck = {false};
+        boss = Vec3{2.2f, 0, 2.8f};
+    }
+    SECTION("but that grunt with no boss there") {
+        what = "but that grunt with no boss there";
+        grunts = {{0, 0, 3.2f}};
+        struck = {true};
+    }
+    SECTION("and a grunt the step ran into straight ahead, boss or not") {
+        what = "and a grunt the step ran into straight ahead, boss or not";
+        grunts = {{0, 0, 2.5f}};
+        struck = {true};
+        boss = Vec3{2.2f, 0, 2.8f};
+    }
+    const auto root = turboAssets();
+    Fixture f;
+    REQUIRE(f.classes.load(root / "pdata"));
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    EnemyScales scales;
+    scales.health = 100;
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 8, scales, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    std::vector<s32> ids;
+    for (const Vec3& at : grunts) {
+        const auto id = enemies.spawn({.kind = kGruntKind, .position = at, .placed = true}, {});
+        REQUIRE(id);
+        ids.push_back(*id);
+    }
+    const f32 whole = enemies.healthOf(ids.front());
+    auto& bosses = f.opponents.bosses();
+    f32 bossHealth = 0;
+    if (boss) {
+        bosses.open(f.device, test::headedBodyAssets(), nullptr, {}, 'A');
+        REQUIRE(bosses.spawn(boss_type::kChimera, *boss, 0));
+        bosses.wake();
+        bossHealth = bosses.view().health;
+    }
+    auto& charger = f.players[0];
+    const Vec3 centre = charger.actor.followPoint();
+    charger.attackStep = PlayerRuntime::AttackStep{centre - Vec3{0, 0, 0.5f}, centre};
+    charger.meleeFacing = Vec3{0, 0, 1};
+    f.targets.players = f.players;
+    f.attacks.ramBarrels(0, f.players, f.targets);
+    CAPTURE(what);
+    s32 hurt = 0;
+    for (usize i = 0; i < ids.size(); ++i) {
+        CAPTURE(i);
+        const bool harmed = enemies.healthOf(ids[i]) < whole;
+        hurt += harmed ? 1 : 0;
+        if (!struck.empty()) {
+            CHECK(harmed == struck[i]);
+        }
+    }
+    CHECK(hurt == (struck.empty() ? 1 : static_cast<s32>(std::ranges::count(struck, true))));
+    if (boss) {
+        CHECK(bosses.view().health == bossHealth); // a charge never strikes a boss
+    }
     f.opponents.close();
 }
 

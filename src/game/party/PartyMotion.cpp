@@ -367,6 +367,13 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             attackFacing = Vec3{portable::sin(heading), 0, portable::cos(heading)};
         }
         players[i].meleeFacing = attackFacing;
+        // A charge's frame looks the way it rushes, the stick's way past a quarter, else
+        // straight on, whatever else is held (pmotion.c 971-977, 1003-1005).
+        const bool charging = animator != nullptr && animator->shoving();
+        if (charging) {
+            const f32 rush = PlayerActor::headingOf(chargeInput(actor, move, cameraYaw), cameraYaw);
+            players[i].meleeFacing = Vec3{portable::sin(rush), 0, portable::cos(rush)};
+        }
         // What the buttons ask: a potion first, when one is carried, then the attack.
         PlayerDeed deed = down ? PlayerDeed::Die : PlayerDeed::None;
         players[i].pojoTurbo = false;
@@ -465,8 +472,6 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         actor.setPaceBonus(powerups.paceAdd);
         // The action the animator's last update began in controls how far the body may move.
         const f32 pace = actionPace(animator, webbed);
-        const bool charging =
-            players[i].figure != nullptr && players[i].figure->animator().shoving();
         // Strafing, the character steps the way the stick is pushed without turning to it.
         const bool strafes = !held && !down && !charging && player < inputs.size() &&
                              (inputs[player].strafe || aim.has_value()) && move.any();

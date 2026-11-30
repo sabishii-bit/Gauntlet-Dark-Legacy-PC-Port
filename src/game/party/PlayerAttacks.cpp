@@ -272,7 +272,8 @@ void PlayerAttacks::countGeneratorBlow(const Targets& targets, std::span<PlayerR
                    destroyed);
 }
 
-/** What a charge runs into is struck, once each charge. */
+/** What a charge runs into of the level's items is struck, and the frame's target when it is of
+ * the swarm or a great one, each once a charge. */
 void PlayerAttacks::ramBarrels(usize index, std::span<PlayerRuntime> players,
                                const Targets& targets) {
     if (!m_resources.has_value() || index >= players.size()) {
@@ -327,48 +328,41 @@ void PlayerAttacks::ramBarrels(usize index, std::span<PlayerRuntime> players,
             targets.fixtures.strikeSafeRock(rock, kRamDamage);
         }
     }
-    // A body run into is struck as PlayerMotion_DamageTarget strikes it, knocking down (0x20):
+    // The shove strikes the frame's one target (pmotion.c 1698-1702) when it is of the swarm or
+    // a great one, never a boss, as PlayerMotion_DamageTarget strikes, knocking down (0x20):
     // the shove's blow, doubled while grown (0x80347C28), along the facing lifted by a twentieth
-    // of the blow. Swarm and great ones, never a boss, each once a charge; armour that takes the
-    // whole blow throws nothing down. Each is reached a margin past the width the charge's
-    // movement stops against it by, from where the body stands or where its step meant to end:
-    // a step Auto Attack stops dead can leave the body up to a step short of what it met.
-    const f32 blow =
-        PowerupEffects::of(actor.save().progress().inventory).grown() ? 2 * kShoveBlow : kShoveBlow;
-    Vec3 knock = actor.facing();
-    knock.y = std::min(kShoveLift * blow, kShoveLiftMost);
-    const auto& step = players[index].attackStep;
-    const auto ram = [&](const MissileTarget& target, TargetFamily family, f32 width,
-                         const auto& strike) {
-        const usize key = AttackTargetId::of(family, target.id).key();
-        const f32 reach = width + kRamReach;
-        if (std::ranges::find(rammed, key) != rammed.end() ||
-            (!target.touches(actor.followPoint(), reach) &&
-             !(step && target.touches(step->to, reach)))) {
-            return;
+    // of the blow; armour that takes the whole blow throws nothing down. Each creature is struck
+    // once a charge.
+    const auto chosen =
+        frameTarget(actor, targets, players[index].meleeFacing.value_or(actor.facing()));
+    if (chosen) {
+        const AttackTargetId struck = AttackTargetId::fromId(chosen->body.id);
+        const TargetFamily family = struck.family();
+        if ((family == TargetFamily::Enemy || family == TargetFamily::Critter) &&
+            std::ranges::find(rammed, struck.key()) == rammed.end()) {
+            rammed.push_back(struck.key());
+            const f32 blow = PowerupEffects::of(actor.save().progress().inventory).grown()
+                                 ? 2 * kShoveBlow
+                                 : kShoveBlow;
+            Vec3 knock = actor.facing();
+            knock.y = std::min(kShoveLift * blow, kShoveLiftMost);
+            const s32 id = struck.index();
+            if (family == TargetFamily::Enemy) {
+                const Enemies& enemies = targets.opponents.enemies();
+                const bool stood = enemies.alive(id);
+                targets.opponents.strikeEnemy(id, blow, EnemyHit::kKnockDown, knock, actor.player(),
+                                              players, true, chosen->body.base);
+                countEnemyBlow(targets, players, actor.player(), BlowSource::Charge, enemies, id,
+                               stood);
+            } else {
+                const Critters& critters = targets.opponents.critters();
+                const bool stood = critters.alive(id) && !critters.dying(id);
+                targets.opponents.strikeCritter(id, blow, EnemyHit::kKnockDown, knock,
+                                                actor.player(), chosen->body.base, true, players);
+                countCritterBlow(targets, players, actor.player(), BlowSource::Charge, critters, id,
+                                 stood);
+            }
         }
-        rammed.push_back(key);
-        strike(target);
-    };
-    for (const MissileTarget& target : targets.opponents.enemies().targets()) {
-        ram(target, TargetFamily::Enemy, actor.radius(), [&](const MissileTarget& hit) {
-            const Enemies& enemies = targets.opponents.enemies();
-            const bool stood = enemies.alive(hit.id);
-            targets.opponents.strikeEnemy(hit.id, blow, EnemyHit::kKnockDown, knock, actor.player(),
-                                          players, true, hit.base);
-            countEnemyBlow(targets, players, actor.player(), BlowSource::Charge, enemies, hit.id,
-                           stood);
-        });
-    }
-    for (const MissileTarget& target : targets.opponents.critters().targets()) {
-        ram(target, TargetFamily::Critter, actor.reach(), [&](const MissileTarget& hit) {
-            const Critters& critters = targets.opponents.critters();
-            const bool stood = critters.alive(hit.id) && !critters.dying(hit.id);
-            targets.opponents.strikeCritter(hit.id, blow, EnemyHit::kKnockDown, knock,
-                                            actor.player(), hit.base, true, players);
-            countCritterBlow(targets, players, actor.player(), BlowSource::Charge, critters, hit.id,
-                             stood);
-        });
     }
     targets.fixtures.settleBlasts(players, targets.fixtureHost);
 }
