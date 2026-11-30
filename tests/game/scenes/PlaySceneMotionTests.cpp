@@ -38,11 +38,11 @@ struct Controls {
 };
 
 /** An invulnerable warrior on open ground in the Fields, facing east, with the level's own
- * generators and swarm gone and an asleep grunt six units off to its north-east, facing
- * `gruntFacing`, or, when `kind` is Death's, an awake Death there instead. */
-struct FieldsGrunt {
+ * generators and swarm gone and one foe six units off to its north-east, facing `foeFacing`:
+ * an asleep grunt, or, when `kind` is Death's, an awake Death. */
+struct FieldsFoe {
     static constexpr s32 kPlayer = 3;
-    static constexpr f32 kToGrunt = kPi * 0.25f; ///< the heading from the start to the grunt
+    static constexpr f32 kToFoe = kPi * 0.25f; ///< the heading from the start to the foe
 
     GameConfig config;
     test::FakeRenderDevice device;
@@ -52,10 +52,10 @@ struct FieldsGrunt {
     PlayScene scene;
     f64 step = 0;
     Vec3 start{0};
-    s32 grunt = -1;
+    s32 foe = -1;
 
-    FieldsGrunt(const std::filesystem::path& root, s32 fps, Controls controls,
-                const Vec3& gruntFacing, f32 turbo = 0, s32 kind = kGruntKind) {
+    FieldsFoe(const std::filesystem::path& root, s32 fps, Controls controls, const Vec3& foeFacing,
+              f32 turbo = 0, s32 kind = kGruntKind) {
         config.combat.autoMelee = controls.autoMelee;
         REQUIRE(levels.load(root));
         REQUIRE(world.load(device, root, *levels.byName("G1")));
@@ -103,29 +103,29 @@ struct FieldsGrunt {
         spawn.kind = kind;
         spawn.placed = true;
         spawn.asleep = kind != kDeathKind;
-        spawn.position = start + 6.0f * toGrunt();
-        spawn.direction = gruntFacing;
+        spawn.position = start + 6.0f * toFoe();
+        spawn.direction = foeFacing;
         const auto id = enemies.spawn(spawn, {});
         REQUIRE(id);
-        grunt = *id;
+        foe = *id;
     }
-    FieldsGrunt(const FieldsGrunt&) = delete;
-    FieldsGrunt& operator=(const FieldsGrunt&) = delete;
-    FieldsGrunt(FieldsGrunt&&) = delete;
-    FieldsGrunt& operator=(FieldsGrunt&&) = delete;
-    ~FieldsGrunt() { scene.close(); }
+    FieldsFoe(const FieldsFoe&) = delete;
+    FieldsFoe& operator=(const FieldsFoe&) = delete;
+    FieldsFoe(FieldsFoe&&) = delete;
+    FieldsFoe& operator=(FieldsFoe&&) = delete;
+    ~FieldsFoe() { scene.close(); }
 
-    static Vec3 toGrunt() { return {std::sin(kToGrunt), 0, std::cos(kToGrunt)}; }
+    static Vec3 toFoe() { return {std::sin(kToFoe), 0, std::cos(kToFoe)}; }
     const PlayerActor& actor() const { return *scene.actor(kPlayer); }
-    Vec3 gruntAt() const { return scene.enemies().positionOf(grunt); }
+    Vec3 foeAt() const { return scene.enemies().positionOf(foe); }
     /** The original holds the collision centre col_radius, the whole width, off the body. */
-    f32 held() const { return actor().reach() + scene.enemies().radiusOf(grunt); }
+    f32 held() const { return actor().reach() + scene.enemies().radiusOf(foe); }
     /** The port's slide holds the feet a footprint off it. */
-    f32 footprint() const { return actor().radius() + scene.enemies().radiusOf(grunt); }
-    /** The grunt as a swing takes aim at it. */
+    f32 footprint() const { return actor().radius() + scene.enemies().radiusOf(foe); }
+    /** The foe as a swing takes aim at it. */
     MissileTarget aimedAt() const {
         const auto targets = scene.enemies().targets();
-        const auto target = std::ranges::find(targets, grunt, &MissileTarget::id);
+        const auto target = std::ranges::find(targets, foe, &MissileTarget::id);
         REQUIRE(target != targets.end());
         REQUIRE(target->acquisition);
         return *target;
@@ -141,7 +141,7 @@ struct FieldsGrunt {
         REQUIRE(scene.update(step, input) == PlayOutcome::Running);
         // Nothing else of the swarm comes near enough to steer the hero.
         const auto close = scene.enemies().within(actor().position(), 8);
-        REQUIRE(std::ranges::all_of(close, [&](s32 id) { return id == grunt; }));
+        REQUIRE(std::ranges::all_of(close, [&](s32 id) { return id == foe; }));
     }
 };
 
@@ -161,9 +161,9 @@ TEST_CASE("Auto Melee stops a strafing hero dead against an enemy while the hero
     CAPTURE(fps, controls.autoMelee, controls.autoAttack);
     // One way to strafe, a ninth of a half turn (twenty degrees) past the line to the grunt: the
     // hero would pass 2.05 from its middle.
-    constexpr f32 kStrafe = FieldsGrunt::kToGrunt + kPi / 9.0f;
+    constexpr f32 kStrafe = FieldsFoe::kToFoe + kPi / 9.0f;
     const Vec3 way{std::sin(kStrafe), 0, std::cos(kStrafe)};
-    FieldsGrunt fields{root, fps, controls, -way};
+    FieldsFoe fields{root, fps, controls, -way};
     const PlayerActor& actor = fields.actor();
     const Vec3 start = actor.position();
     for (s32 along = 0; along <= 10; ++along) {
@@ -177,7 +177,7 @@ TEST_CASE("Auto Melee stops a strafing hero dead against an enemy while the hero
             }
         }
     }
-    const Vec3 at = fields.gruntAt();
+    const Vec3 at = fields.foeAt();
     const f32 held = fields.held();
     const f32 footprint = fields.footprint();
     REQUIRE(across(start, at) > held + 2);
@@ -244,21 +244,21 @@ TEST_CASE("under Auto Melee a hero's charge at an enemy runs on where a step sto
         test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path().parent_path().parent_path();
     const s32 fps = GENERATE(30, 60);
     CAPTURE(fps);
-    FieldsGrunt fields{root, fps, Controls{true, true}, -FieldsGrunt::toGrunt(), 50.0f};
-    const f32 health = fields.scene.enemies().healthOf(fields.grunt);
-    fields.move(FieldsGrunt::kToGrunt, false, true);
-    REQUIRE(fields.scene.animator(FieldsGrunt::kPlayer)->shoving());
+    FieldsFoe fields{root, fps, Controls{true, true}, -FieldsFoe::toFoe(), 50.0f};
+    const f32 health = fields.scene.enemies().healthOf(fields.foe);
+    fields.move(FieldsFoe::kToFoe, false, true);
+    REQUIRE(fields.scene.animator(FieldsFoe::kPlayer)->shoving());
     // Measured against where the grunt stood as each step was taken: a ram throws it back.
-    f32 nearest = across(fields.actor().position(), fields.gruntAt());
-    for (s32 frame = 0; frame < fps * 2 && fields.scene.animator(FieldsGrunt::kPlayer)->shoving();
+    f32 nearest = across(fields.actor().position(), fields.foeAt());
+    for (s32 frame = 0; frame < fps * 2 && fields.scene.animator(FieldsFoe::kPlayer)->shoving();
          ++frame) {
-        const Vec3 at = fields.gruntAt();
-        fields.move(FieldsGrunt::kToGrunt, false);
+        const Vec3 at = fields.foeAt();
+        fields.move(FieldsFoe::kToFoe, false);
         nearest = std::min(nearest, across(fields.actor().position(), at));
     }
     CAPTURE(nearest, fields.held(), fields.footprint());
     CHECK(nearest < fields.held() - 0.25f);
-    CHECK(fields.scene.enemies().healthOf(fields.grunt) < health);
+    CHECK(fields.scene.enemies().healthOf(fields.foe) < health);
 }
 
 TEST_CASE("under Auto Melee a hero walking at an enemy swings in the update whose step brings it "
@@ -272,9 +272,9 @@ TEST_CASE("under Auto Melee a hero walking at an enemy swings in the update whos
         test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path().parent_path().parent_path();
     const s32 fps = GENERATE(30, 60);
     CAPTURE(fps);
-    FieldsGrunt fields{root, fps, Controls{true, true}, -FieldsGrunt::toGrunt()};
+    FieldsFoe fields{root, fps, Controls{true, true}, -FieldsFoe::toFoe()};
     const PlayerActor& actor = fields.actor();
-    const PlayerAnimator& animator = *fields.scene.animator(FieldsGrunt::kPlayer);
+    const PlayerAnimator& animator = *fields.scene.animator(FieldsFoe::kPlayer);
     const f32 swing = actor.reach() + MeleeSelection::kSwingReach;
     const auto gapTo = [&](const MissileTarget& target) {
         return glm::distance(target.acquisition->point, actor.followPoint()) - target.radius;
@@ -286,7 +286,7 @@ TEST_CASE("under Auto Melee a hero walking at an enemy swings in the update whos
     for (s32 frame = 0; frame < fps * 3 && !swung; ++frame) {
         // Measured against where the grunt stood as the step was taken.
         const MissileTarget target = fields.aimedAt();
-        fields.move(FieldsGrunt::kToGrunt, false);
+        fields.move(FieldsFoe::kToFoe, false);
         if (!within && gapTo(target) < swing) {
             within = frame;
         }
@@ -314,19 +314,19 @@ TEST_CASE("a hero without the Anti-Death halo walking at Death is held off him a
     const auto controls = GENERATE(Controls{false, true}, Controls{true, true});
     const bool stops = controls.autoMelee && controls.autoAttack;
     CAPTURE(fps, controls.autoMelee);
-    FieldsGrunt fields{root, fps, controls, -FieldsGrunt::toGrunt(), 0, kDeathKind};
+    FieldsFoe fields{root, fps, controls, -FieldsFoe::toFoe(), 0, kDeathKind};
     const PlayerActor& actor = fields.actor();
     const f32 held = fields.held();
     const f32 footprint = fields.footprint();
-    REQUIRE(across(actor.position(), fields.gruntAt()) > held + 2);
-    f32 nearest = across(actor.position(), fields.gruntAt());
+    REQUIRE(across(actor.position(), fields.foeAt()) > held + 2);
+    f32 nearest = across(actor.position(), fields.foeAt());
     f32 stride = 0;
     std::optional<Vec3> rest;
     bool drained = false;
     bool swung = false;
     for (s32 frame = 0; frame < fps * 3; ++frame) {
         // Measured against where he stood as the step was taken; he comes on to drain the hero.
-        const Vec3 at = fields.gruntAt();
+        const Vec3 at = fields.foeAt();
         const Vec3 before = actor.position();
         const Vec3 toward = at - before;
         fields.move(std::atan2(toward.x, toward.z), false);
@@ -339,8 +339,8 @@ TEST_CASE("a hero without the Anti-Death halo walking at Death is held off him a
         if (!rest && stride > 0 && moved < 1e-4f) {
             rest = actor.position();
         }
-        drained = drained || fields.scene.enemies().draining(fields.grunt);
-        swung = swung || fields.scene.animator(FieldsGrunt::kPlayer)->meleeing();
+        drained = drained || fields.scene.enemies().draining(fields.foe);
+        swung = swung || fields.scene.animator(FieldsFoe::kPlayer)->meleeing();
     }
     REQUIRE(stride > 0);
     CAPTURE(nearest, stride, held, footprint);
