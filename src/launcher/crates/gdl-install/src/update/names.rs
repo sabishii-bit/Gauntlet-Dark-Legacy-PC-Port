@@ -1,14 +1,15 @@
 //! The names an update moves: those of the installed release and of the new one, held to the
 //! runtime's name rules again, so that neither record can name a file of the player's; a managed
-//! name that would change only its letter case; a new name over something the launcher did not
-//! put there; links on the way to any of them; and which names change, stay or go.
+//! name that would change only its letter case; a name of one release that is the folder above a
+//! name of the other; a new name over something the launcher did not put there; links on the way
+//! to any of them; and which names change, stay or go.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::Path;
 
-use gdl_files::{FilesError, PAYLOAD_NAMES, RelPath, is_absent, no_links};
+use gdl_files::{FilesError, NameSet, PAYLOAD_NAMES, RelPath, is_absent, no_links};
 
 use super::UpdateError;
 use crate::payload::{BUILD_INFO, BuildInfo, PayloadError, check_root};
@@ -50,18 +51,22 @@ fn merged(one: &[RelPath], other: &[RelPath]) -> Vec<RelPath> {
 
 /// Judges the names an update of `installed` to `new` moves, in the installation at `root`: every
 /// name of either a payload name with a runtime root; no name that changes only its letter case;
-/// every new name free at `root`, its folders included, and reached through no link; and gives
-/// what changes.
+/// no name of either that is the folder above a name of the other; every new name free at `root`,
+/// its folders included, and reached through no link; and gives what changes.
 ///
 /// A record's names are its `files` and `build-info.json`, so that the receipt is never among
 /// them. An installed name the runtime's rules refuse is [`UpdateError::InstalledNames`], and a
 /// new one [`UpdateError::Runtime`] with the rule it breaks. A new name that equals an installed
 /// one in ASCII letter case alone is [`UpdateError::CaseChange`]: on a file system that ignores
-/// case it would land on the installed file, and on one that does not beside it. Then, in byte
-/// order of every name of either, a link on the way to it is [`UpdateError::Links`], and for a
-/// name new to the installation anything at it, or anything but a folder at one of the folders
-/// above it, is [`UpdateError::Unowned`], since the launcher never writes over what it did not
-/// put there.
+/// case it would land on the installed file, and on one that does not beside it. A name of either
+/// that is, in any ASCII letter case, the folder above a name of the other is
+/// [`UpdateError::Runtime`] with [`PayloadError::Conflict`], as the names of one runtime are
+/// refused: the installation holds both releases' names together while the update moves them,
+/// and whether such a pair could stand side by side would otherwise depend on the file system.
+/// Then, in byte order of every name of either, a link on the way to it is
+/// [`UpdateError::Links`], and for a name new to the installation anything at it, or anything but
+/// a folder at one of the folders above it, is [`UpdateError::Unowned`], since the launcher never
+/// writes over what it did not put there.
 ///
 /// A name in both records with the same digest is unchanged, unless `stage_executable` and it is
 /// the executable, which an update then stages whatever its bytes; one with another digest is
@@ -78,6 +83,7 @@ pub(crate) fn judge_names(
     })?;
     let new_names = names_of(new, |_, error| UpdateError::Runtime(error))?;
     check_letter_case(&old_names, &new_names)?;
+    check_names_apart(&old_names, &new_names)?;
     for name in old_names.union(&new_names) {
         no_links(&name.path_under(root)).map_err(|error| links_error(error, root))?;
         if !old_names.contains(name) {
@@ -146,6 +152,26 @@ fn check_letter_case(
         }
     }
     Ok(())
+}
+
+/// Refuses the names of both releases together, as the names of one runtime are refused, when one
+/// of them is, in any ASCII letter case, the folder above another: a file and a folder cannot
+/// share a name. Each release's own names were held apart when its record was read, and past
+/// [`check_letter_case`] a name the two share in any letter case is spelt alike in both, so only
+/// a name of one release above a name of the other is left to find.
+fn check_names_apart(
+    old_names: &BTreeSet<RelPath>,
+    new_names: &BTreeSet<RelPath>,
+) -> Result<(), UpdateError> {
+    let mut names = NameSet::default();
+    for name in old_names.union(new_names) {
+        names
+            .insert(name.clone())
+            .map_err(|error| UpdateError::Runtime(PayloadError::Duplicate { name: error.name }))?;
+    }
+    names
+        .conflicts()
+        .map_err(|error| UpdateError::Runtime(PayloadError::Conflict { name: error.name }))
 }
 
 /// Refuses `name`, which the installed release does not hold, when anything is at it under `root`,
@@ -326,6 +352,37 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(snapshot(&fixture.root).unwrap(), before);
+    }
+
+    #[test]
+    fn a_file_and_a_folder_of_one_name_in_another_case_are_refused() {
+        // The installed release holds a folder where the new one puts a file of that name in
+        // another letter case, and the other way round; then, in the same case, a folder the new
+        // release would make a file. Each is refused whatever the file system ignores.
+        for (installed_name, new_name, refused) in [
+            ("shaders/sub/a.spv", "shaders/SUB", "shaders/SUB"),
+            ("shaders/SUB", "shaders/sub/a.spv", "shaders/SUB"),
+            ("shaders/sub/a.spv", "shaders/sub", "shaders/sub"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut runtime = RuntimeFiles::standard(this_platform().as_str(), INSTALLED);
+            runtime
+                .files
+                .push((installed_name.to_owned(), b"installed".to_vec()));
+            let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
+            let mut new = record_of(&fixture.runtime.next(NEXT));
+            new.files.remove(installed_name);
+            new.files
+                .insert(new_name.to_owned(), Sha256Digest::of(b"new"));
+            let before = snapshot(&fixture.root).unwrap();
+            match judge_names(&fixture.root, &record_of(&fixture.runtime), &new, false) {
+                Err(UpdateError::Runtime(PayloadError::Conflict { name })) => {
+                    assert_eq!(&*name, refused, "{installed_name} then {new_name}");
+                }
+                other => panic!("{installed_name} then {new_name}: {other:?}"),
+            }
+            assert_eq!(snapshot(&fixture.root).unwrap(), before);
+        }
     }
 
     #[test]
