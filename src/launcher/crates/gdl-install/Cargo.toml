@@ -24,8 +24,6 @@ zip.workspace = true
 windows-sys = { workspace = true, features = [
     "Wdk_System_SystemServices",
     "Win32_Foundation",
-    "Win32_Graphics_Gdi",
-    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_Console",
@@ -33,11 +31,9 @@ windows-sys = { workspace = true, features = [
     "Win32_System_LibraryLoader",
     "Win32_System_Power",
     "Win32_System_Registry",
-    "Win32_System_StationsAndDesktops",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Shell",
-    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(unix)'.dependencies]
@@ -46,6 +42,16 @@ libc.workspace = true
 [dev-dependencies]
 gdl-fixtures.workspace = true
 tempfile.workspace = true
+
+# What only the tests call: the filtered token, window station and desktop a hand-over test runs
+# under, and the system's own resource type numbers the icon's are held to.
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_StationsAndDesktops",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [features]
 # Kills at the fault point a variable of the environment names, with the release crate's test
