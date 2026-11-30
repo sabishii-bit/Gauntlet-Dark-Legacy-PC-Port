@@ -1,13 +1,13 @@
 //! A small HTTP/1.1 server on the loopback interface for the tests of the release feed and its
 //! downloads: it answers each request target from a table the test fills, closes every connection
 //! after its answer, and keeps every request it read, so a test can serve a feed, its redirects,
-//! its rate limits and its broken transfers without reaching the network.
+//! its rate limits, its broken transfers and its stalled ones without reaching the network.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -68,8 +68,13 @@ pub struct Reply {
     pub status: u16,
     /// The answer's headers, in the order they are written; `Connection: close` follows them.
     pub headers: Vec<(String, String)>,
-    /// The answer's body, written whole after the headers.
+    /// The answer's body, written after the headers: whole, or up to `held_at` until the test
+    /// lets the rest go.
     pub body: Vec<u8>,
+    /// Where the body is held back: the bytes before it are written with the headers, and the
+    /// rest only once the test calls [`LoopbackServer::release`], as a stalled answer comes;
+    /// `None` writes it whole.
+    pub held_at: Option<usize>,
 }
 
 impl Reply {
@@ -80,6 +85,7 @@ impl Reply {
             status: OK,
             headers: vec![content_length(body.len() as u64)],
             body,
+            held_at: None,
         }
     }
 
@@ -92,6 +98,7 @@ impl Reply {
                 content_length(0),
             ],
             body: Vec::new(),
+            held_at: None,
         }
     }
 
@@ -101,12 +108,26 @@ impl Reply {
             status,
             headers: vec![content_length(0)],
             body: Vec::new(),
+            held_at: None,
         }
     }
 
     /// The answer with the header `name: value` written after its others.
     pub fn with_header(mut self, name: &str, value: &str) -> Reply {
         self.headers.push((name.to_owned(), value.to_owned()));
+        self
+    }
+
+    /// The answer with its body held back after its first `at` bytes, until the test calls
+    /// [`LoopbackServer::release`]: a transfer that stalls part way for as long as the test
+    /// wants. Panics past the body's end.
+    pub fn held_at(mut self, at: usize) -> Reply {
+        assert!(
+            at <= self.body.len(),
+            "a body of {} bytes is held at most at its end, not at {at}",
+            self.body.len()
+        );
+        self.held_at = Some(at);
         self
     }
 
@@ -123,6 +144,7 @@ impl Reply {
             status: OK,
             headers: vec![content_length(declared)],
             body,
+            held_at: None,
         }
     }
 }
@@ -161,6 +183,37 @@ struct Shared {
     requests: Mutex<Vec<Request>>,
     /// Set as the server is dropped, so its thread stops at its next connection.
     stopping: AtomicBool,
+    /// Whether held answers may go on, and how many are held now.
+    hold: Mutex<HoldState>,
+    /// Told whenever `hold` or `stopping` changes.
+    hold_changed: Condvar,
+}
+
+/// The state of the answers a test holds back.
+#[derive(Default)]
+struct HoldState {
+    /// Whether the test let held answers go on: from then on none is held.
+    released: bool,
+    /// How many answers are held back now.
+    holding: usize,
+}
+
+impl Shared {
+    /// Holds an answer back until the test releases held answers or the server stops; whether
+    /// it was released, so that the rest of its body is written.
+    fn held_until_released(&self) -> bool {
+        let mut hold = locked(&self.hold);
+        hold.holding += 1;
+        self.hold_changed.notify_all();
+        while !hold.released && !self.stopping.load(Ordering::SeqCst) {
+            hold = self
+                .hold_changed
+                .wait(hold)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        hold.holding -= 1;
+        hold.released
+    }
 }
 
 /// What one request target answers.
@@ -211,11 +264,33 @@ impl LoopbackServer {
     pub fn requests(&self) -> Vec<Request> {
         locked(&self.shared.requests).clone()
     }
+
+    /// Lets every answer held back by [`Reply::held_at`] write the rest of its body, now and
+    /// from now on.
+    pub fn release(&self) {
+        locked(&self.shared.hold).released = true;
+        self.shared.hold_changed.notify_all();
+    }
+
+    /// Waits until the server holds an answer back, its first part written, or `limit` passes;
+    /// whether it holds one.
+    pub fn wait_for_hold(&self, limit: Duration) -> bool {
+        let hold = locked(&self.shared.hold);
+        let (hold, _) = self
+            .shared
+            .hold_changed
+            .wait_timeout_while(hold, limit, |hold| hold.holding == 0)
+            .unwrap_or_else(PoisonError::into_inner);
+        hold.holding > 0
+    }
 }
 
 impl Drop for LoopbackServer {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::SeqCst);
+        // An answer held back waits on the hold, so it is told too, and closes without the rest.
+        drop(locked(&self.shared.hold));
+        self.shared.hold_changed.notify_all();
         // The thread waits in accept, so a connection of the server's own wakes it to stop. When
         // none can be made the thread is left waiting, rather than this drop.
         let woken = TcpStream::connect_timeout(&self.address, WAKE_TIMEOUT).is_ok();
@@ -268,7 +343,7 @@ fn serve(shared: &Shared, mut stream: TcpStream) {
         Ok(Head::Closed) | Err(_) => return,
     };
     // The client may have gone; what it no longer reads is no failure of the server's.
-    let _ = write_reply(&mut stream, &reply);
+    let _ = write_reply(&mut stream, &reply, shared);
     let _ = stream.shutdown(Shutdown::Write);
     if unread {
         drain(&mut stream);
@@ -349,9 +424,10 @@ fn answer(shared: &Shared, target: &str) -> Reply {
         .unwrap_or_else(|| Reply::status(NOT_FOUND))
 }
 
-/// Writes `reply` whole: its status line, its headers, `Connection: close`, a blank line, then
-/// its body.
-fn write_reply(stream: &mut impl Write, reply: &Reply) -> io::Result<()> {
+/// Writes `reply`: its status line, its headers, `Connection: close`, a blank line, then its
+/// body, whole, or held back where the reply says until the test releases it; a held body whose
+/// server stops first ends there.
+fn write_reply(stream: &mut impl Write, reply: &Reply, shared: &Shared) -> io::Result<()> {
     let mut head = format!(
         "{HTTP_VERSION} {} {}{LINE_END}",
         reply.status,
@@ -362,7 +438,16 @@ fn write_reply(stream: &mut impl Write, reply: &Reply) -> io::Result<()> {
     }
     head.push_str(&format!("{CONNECTION_CLOSE}{LINE_END}{LINE_END}"));
     stream.write_all(head.as_bytes())?;
-    stream.write_all(&reply.body)?;
+    let held_at = reply
+        .held_at
+        .map_or(reply.body.len(), |at| at.min(reply.body.len()));
+    let (first, rest) = reply.body.split_at(held_at);
+    stream.write_all(first)?;
+    stream.flush()?;
+    if reply.held_at.is_some() && !shared.held_until_released() {
+        return Ok(());
+    }
+    stream.write_all(rest)?;
     stream.flush()
 }
 
@@ -403,7 +488,7 @@ fn reason(status: u16) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{Read, Write};
+    use std::io::{self, Read, Write};
     use std::net::TcpStream;
     use std::time::Duration;
 
@@ -411,6 +496,9 @@ mod tests {
 
     /// How long a test's client waits on the server.
     const CLIENT_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// How long a test looks for what a held answer must not do.
+    const HOLD_LOOK: Duration = Duration::from_millis(200);
 
     /// An answer as a client reads it to the connection's end.
     struct Answer {
@@ -430,15 +518,7 @@ mod tests {
 
     /// Sends `request`'s bytes to `server` and reads the answer until the server closes.
     fn send(server: &LoopbackServer, request: &[u8]) -> Answer {
-        let base = server.base();
-        let authority = base
-            .strip_prefix("http://")
-            .and_then(|rest| rest.strip_suffix('/'))
-            .expect("a loopback base");
-        let mut stream = TcpStream::connect(authority).unwrap();
-        stream.set_read_timeout(Some(CLIENT_TIMEOUT)).unwrap();
-        stream.set_write_timeout(Some(CLIENT_TIMEOUT)).unwrap();
-        stream.write_all(request).unwrap();
+        let mut stream = open(server, request);
         let mut bytes = Vec::new();
         stream.read_to_end(&mut bytes).unwrap();
         let end = bytes
@@ -624,6 +704,92 @@ mod tests {
     #[should_panic(expected = "promises more than its 3 bytes")]
     fn a_cut_body_must_promise_more_than_it_holds() {
         let _ = Reply::cut(&b"all"[..], 3);
+    }
+
+    /// A connection to `server` that has sent `request`, waiting on the server at most
+    /// `CLIENT_TIMEOUT` a read.
+    fn open(server: &LoopbackServer, request: &[u8]) -> TcpStream {
+        let base = server.base();
+        let authority = base
+            .strip_prefix("http://")
+            .and_then(|rest| rest.strip_suffix('/'))
+            .expect("a loopback base");
+        let mut stream = TcpStream::connect(authority).unwrap();
+        stream.set_read_timeout(Some(CLIENT_TIMEOUT)).unwrap();
+        stream.set_write_timeout(Some(CLIENT_TIMEOUT)).unwrap();
+        stream.write_all(request).unwrap();
+        stream
+    }
+
+    /// Reads from `stream` until an answer's head and `body` bytes after it have come; gives the
+    /// bytes after the head.
+    fn read_head_and(stream: &mut TcpStream, body: usize) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let mut block = [0; 64];
+        loop {
+            if let Some(end) = bytes.windows(4).position(|window| window == b"\r\n\r\n")
+                && bytes.len() >= end + 4 + body
+            {
+                return bytes[end + 4..].to_vec();
+            }
+            let read = stream.read(&mut block).unwrap();
+            assert_ne!(read, 0, "the answer ended at {bytes:?}");
+            bytes.extend_from_slice(&block[..read]);
+        }
+    }
+
+    #[test]
+    fn a_held_body_waits_for_its_release() {
+        let server = LoopbackServer::start().unwrap();
+        // Nothing is held before an answer is.
+        assert!(!server.wait_for_hold(HOLD_LOOK));
+        server.route("/held", Reply::ok(&b"payload"[..]).held_at(3));
+        let mut stream = open(&server, &get("/held"));
+        assert_eq!(read_head_and(&mut stream, 3), b"pay");
+        assert!(server.wait_for_hold(CLIENT_TIMEOUT));
+
+        // Nothing more comes while the answer is held.
+        stream.set_read_timeout(Some(HOLD_LOOK)).unwrap();
+        let mut block = [0; 16];
+        let looked = stream.read(&mut block);
+        assert!(
+            looked.as_ref().is_err_and(|error| matches!(
+                error.kind(),
+                io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+            )),
+            "{looked:?}"
+        );
+
+        // Released, it writes the rest and closes.
+        stream.set_read_timeout(Some(CLIENT_TIMEOUT)).unwrap();
+        server.release();
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).unwrap();
+        assert_eq!(rest, b"load");
+        assert!(!server.wait_for_hold(HOLD_LOOK));
+
+        // From then on a held answer is written whole at once.
+        assert_eq!(send(&server, &get("/held")).body, b"payload");
+        assert_eq!(server.requests().len(), 2);
+    }
+
+    #[test]
+    fn a_server_dropped_while_holding_ends_the_answer_there() {
+        let server = LoopbackServer::start().unwrap();
+        server.route("/held", Reply::ok(&b"payload"[..]).held_at(0));
+        let mut stream = open(&server, &get("/held"));
+        assert!(read_head_and(&mut stream, 0).is_empty());
+        assert!(server.wait_for_hold(CLIENT_TIMEOUT));
+        drop(server);
+        let mut rest = Vec::new();
+        stream.read_to_end(&mut rest).unwrap();
+        assert!(rest.is_empty(), "{rest:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "held at most at its end, not at 8")]
+    fn a_body_is_held_within_itself() {
+        let _ = Reply::ok(&b"payload"[..]).held_at(8);
     }
 
     #[test]

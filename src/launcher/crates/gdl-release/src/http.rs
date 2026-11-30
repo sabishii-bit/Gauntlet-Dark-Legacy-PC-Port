@@ -1,8 +1,8 @@
 //! How the launcher reaches GitHub's releases: which URLs a request and each of its redirects may
 //! go to, redirects followed by hand so that every hop is held to that rule, the headers and
 //! timeouts every request carries, GitHub's rate limits read in the order GitHub asks clients to
-//! read them, and answers read only up to a bound. Nothing else in the crate names the
-//! transport's own types.
+//! read them, and answers read only up to a bound, a read at a time with the job's cancel looked
+//! at between reads. Nothing else in the crate names the transport's own types.
 
 use std::io::{self, Read};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -31,8 +31,12 @@ pub const USER_AGENT_PRODUCT: &str = "GauntletDarkLegacy-Launcher";
 
 /// How long each step of a request may take: resolving the host, connecting, sending, the
 /// answer's headers, and every read of its body. A slow transfer that keeps moving is never cut
-/// off.
+/// off, and a request to stop is heeded within one read, so within this long.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The most bytes a read takes at a time of an answer kept whole in memory, such as a page of the
+/// list.
+const PIECE_LEN: usize = 64 << 10;
 
 /// The most redirects a request follows, as urllib follows at most this many.
 pub const MAX_REDIRECTS: u32 = 10;
@@ -265,7 +269,8 @@ impl Transport {
     /// GETs `url`, following redirects by hand, and gives the final 200 answer. Every hop is
     /// held to [`trusted`]; a URL reached twice, or a redirect past [`MAX_REDIRECTS`], is
     /// [`ReleaseError::Redirects`]; a spent rate limit is [`ReleaseError::RateLimited`]; any
-    /// other answer is [`ReleaseError::Status`]. The cancel is looked at before each hop.
+    /// other answer is [`ReleaseError::Status`]. The cancel is looked at before each hop, and
+    /// between the reads of a refusal's body.
     pub(crate) fn get(
         &self,
         url: &str,
@@ -296,7 +301,7 @@ impl Transport {
                 continue;
             }
             if RATE_LIMIT_STATUSES.contains(&status)
-                && let Some(limit) = rate_limit(status, &mut response)
+                && let Some(limit) = rate_limit(status, &mut response, cancel)?
             {
                 return Err(limit);
             }
@@ -355,8 +360,13 @@ fn location_of<'a>(response: &'a Response<Body>, from: &Uri) -> Result<&'a str, 
 /// The rate limit a refusal of `status` names, in the order GitHub asks clients to read one: a
 /// `retry-after` of whole seconds, waited from now; else an hourly limit spent, until its
 /// `x-ratelimit-reset`; else a secondary limit, a 429 or a 403 whose message names one, waited
-/// [`SECONDARY_LIMIT_WAIT`]. `None` for a refusal that is no rate limit.
-fn rate_limit(status: u16, response: &mut Response<Body>) -> Option<ReleaseError> {
+/// [`SECONDARY_LIMIT_WAIT`]. `None` for a refusal that is no rate limit; the cancel, looked at
+/// between the reads of the refusal's body, is the only failure.
+fn rate_limit(
+    status: u16,
+    response: &mut Response<Body>,
+    cancel: &Cancel,
+) -> Result<Option<ReleaseError>, ReleaseError> {
     let header = |name: &str| {
         response
             .headers()
@@ -364,32 +374,35 @@ fn rate_limit(status: u16, response: &mut Response<Body>) -> Option<ReleaseError
             .and_then(|value| value.to_str().ok())
             .map(str::trim)
     };
-    let limited = |reset_at| Some(ReleaseError::RateLimited { reset_at });
+    let limited = |reset_at| Ok(Some(ReleaseError::RateLimited { reset_at }));
     if let Some(wait) = header(RETRY_AFTER).and_then(|wait| wait.parse::<u64>().ok()) {
         return limited(Some(now().saturating_add(wait)));
     }
     if header(RATE_LIMIT_REMAINING) == Some(NONE_REMAINING) {
         return limited(header(RATE_LIMIT_RESET).and_then(|reset| reset.parse().ok()));
     }
-    if status == TOO_MANY_REQUESTS || names_a_secondary_limit(response.body_mut()) {
+    if status == TOO_MANY_REQUESTS || names_a_secondary_limit(response.body_mut(), cancel)? {
         return limited(Some(now().saturating_add(SECONDARY_LIMIT_WAIT)));
     }
-    None
+    Ok(None)
 }
 
 /// Whether a refusal's `body`, read to [`MAX_ERROR_BODY`], is GitHub's JSON whose message names a
-/// secondary rate limit.
-fn names_a_secondary_limit(body: &mut Body) -> bool {
-    let Ok(bytes) = read_bounded(body, MAX_ERROR_BODY, ReleaseError::ResponseTooLarge) else {
-        return false;
+/// secondary rate limit. A body that cannot be read names none; the cancel, looked at between
+/// its reads, is the only failure.
+fn names_a_secondary_limit(body: &mut Body, cancel: &Cancel) -> Result<bool, ReleaseError> {
+    let bytes = match read_bounded(body, MAX_ERROR_BODY, ReleaseError::ResponseTooLarge, cancel) {
+        Ok(bytes) => bytes,
+        Err(ReleaseError::Cancelled) => return Err(ReleaseError::Cancelled),
+        Err(_) => return Ok(false),
     };
     let Ok(Value::Object(answer)) = serde_json::from_slice::<Value>(&bytes) else {
-        return false;
+        return Ok(false);
     };
-    answer
+    Ok(answer
         .get(MESSAGE)
         .and_then(Value::as_str)
-        .is_some_and(|message| message.to_ascii_lowercase().contains(SECONDARY_LIMIT_TEXT))
+        .is_some_and(|message| message.to_ascii_lowercase().contains(SECONDARY_LIMIT_TEXT)))
 }
 
 /// The seconds since the Unix epoch, by the system's clock.
@@ -400,27 +413,53 @@ fn now() -> u64 {
 }
 
 /// Reads at most `limit` bytes of `body`, refusing one longer with `too_long`: one byte more than
-/// the limit is asked for, so a body of exactly the limit is read whole.
+/// the limit is asked for, so a body of exactly the limit is read whole. The cancel is looked at
+/// before each read, as [`read_pieces`] looks at it.
 pub(crate) fn read_bounded(
     body: &mut Body,
     limit: u64,
     too_long: ReleaseError,
+    cancel: &Cancel,
 ) -> Result<Vec<u8>, ReleaseError> {
     let mut bytes = Vec::new();
-    body.as_reader()
-        .take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(read_failure)?;
+    let mut piece = vec![0; PIECE_LEN];
+    let mut reader = body.as_reader().take(limit.saturating_add(1));
+    read_pieces(&mut reader, &mut piece, cancel, |read| {
+        bytes.extend_from_slice(read);
+        Ok(())
+    })?;
     if bytes.len() as u64 > limit {
         return Err(too_long);
     }
     Ok(bytes)
 }
 
+/// Reads `reader` to its end into `buffer` a read at a time, handing what each read gave to
+/// `take`, and looks at the cancel before every read, the one that would find the end included.
+/// An answer's bytes come as the network brings them, and a block of them may take any time to
+/// fill: one read is what [`READ_TIMEOUT`] bounds, so a request to stop is heeded that soon
+/// however slowly the answer comes.
+pub(crate) fn read_pieces(
+    reader: &mut impl Read,
+    buffer: &mut [u8],
+    cancel: &Cancel,
+    mut take: impl FnMut(&[u8]) -> Result<(), ReleaseError>,
+) -> Result<(), ReleaseError> {
+    loop {
+        cancel.check()?;
+        match reader.read(buffer) {
+            Ok(0) => return Ok(()),
+            Ok(read) => take(&buffer[..read])?,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(read_failure(error)),
+        }
+    }
+}
+
 /// The feed's failure for `error`, a read of an answer's body that failed, named as
 /// [`failure_of`] names the transport's own failures: a transfer broken part way is
 /// [`ReleaseError::Failed`] or [`ReleaseError::Offline`].
-pub(crate) fn read_failure(error: io::Error) -> ReleaseError {
+fn read_failure(error: io::Error) -> ReleaseError {
     failure_of(ureq::Error::from(error))
 }
 
@@ -450,7 +489,8 @@ fn failure_of(error: ureq::Error) -> ReleaseError {
 mod tests {
     use std::io;
     use std::net::TcpListener;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::thread;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use gdl_files::Cancel;
     use gdl_fixtures::{LoopbackServer, Reply, Request};
@@ -472,6 +512,10 @@ mod tests {
 
     /// A page of the releases list, served for the transport's tests.
     const PAGE: &[u8] = b"[]";
+
+    /// How long a test waits for the server to hold an answer back: well within a read's own
+    /// timeout, so that a read that never looks at the cancel cannot reach its end first.
+    const HOLD_DEADLINE: Duration = Duration::from_secs(5);
 
     fn uri(text: &str) -> Uri {
         text.parse()
@@ -504,11 +548,13 @@ mod tests {
 
     /// The body `transport` gives for `url`, read to a page's bound.
     fn fetched(transport: &Transport, url: &str, wanted: Wanted) -> Result<Vec<u8>, ReleaseError> {
-        let mut response = transport.get(url, wanted, &Cancel::default())?;
+        let cancel = Cancel::default();
+        let mut response = transport.get(url, wanted, &cancel)?;
         read_bounded(
             response.body_mut(),
             MAX_PAGE_BYTES,
             ReleaseError::ResponseTooLarge,
+            &cancel,
         )
     }
 
@@ -1129,12 +1175,54 @@ mod tests {
             let too_long = ReleaseError::Oversize {
                 asset: "small".into(),
             };
-            read_bounded(response.body_mut(), limit, too_long)
+            read_bounded(response.body_mut(), limit, too_long, &Cancel::default())
         };
         assert_eq!(read(4).unwrap(), b"abcd");
         assert_eq!(read(5).unwrap(), b"abcd");
         assert!(matches!(read(3), Err(ReleaseError::Oversize { asset }) if &*asset == "small"));
         assert!(matches!(read(0), Err(ReleaseError::Oversize { .. })));
+    }
+
+    #[test]
+    fn a_held_answer_is_cancelled_at_its_next_read() {
+        // A page, read to its bound, and a refusal, read for a secondary limit's message, whose
+        // bodies stop after their first byte, as an answer that stalls or trickles does, until
+        // the test lets them go on.
+        let refusal =
+            answer(403, &secondary_limit_of(100)).with_header("X-RateLimit-Remaining", "59");
+        let cases = [("page", Reply::ok(PAGE)), ("refusal", refusal)];
+        for (what, reply) in cases {
+            let server = LoopbackServer::start().unwrap();
+            let url = format!("{}held", server.base());
+            let transport = transport(&server);
+            server.route("/held", reply.held_at(1));
+            let read = |cancel: &Cancel| {
+                let mut response = transport.get(&url, Wanted::Api, cancel)?;
+                read_bounded(
+                    response.body_mut(),
+                    MAX_PAGE_BYTES,
+                    ReleaseError::ResponseTooLarge,
+                    cancel,
+                )
+            };
+            let cancel = Cancel::default();
+            let result = thread::scope(|scope| {
+                let reading = scope.spawn(|| read(&cancel));
+                // The cancel comes while the body is held, and only then the rest of it: a read
+                // that waited for the whole body would have it all before it looked again.
+                let held = server.wait_for_hold(HOLD_DEADLINE);
+                cancel.cancel();
+                server.release();
+                let result = reading.join().unwrap();
+                assert!(held, "{what}: no answer was held");
+                result
+            });
+            assert!(
+                matches!(result, Err(ReleaseError::Cancelled)),
+                "{what}: {result:?}"
+            );
+            assert_eq!(server.requests().len(), 1, "{what}");
+        }
     }
 
     #[test]

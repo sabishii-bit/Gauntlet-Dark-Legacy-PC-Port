@@ -357,7 +357,8 @@ impl Feed {
     /// Reads every page of the list and gives `platform`'s newest new-line release above `floor`
     /// (any, given none). A release above the floor that carries this platform's launcher file is
     /// a candidate, and every candidate's assets must meet the rules, or the read fails; one that
-    /// carries none is passed over and counted. The cancel is looked at before each page.
+    /// carries none is passed over and counted. The cancel is looked at before each page and
+    /// between the reads of each.
     pub fn scan(
         &self,
         floor: Option<&Version>,
@@ -377,6 +378,7 @@ impl Feed {
                 response.body_mut(),
                 MAX_PAGE_BYTES,
                 ReleaseError::ResponseTooLarge,
+                cancel,
             )?;
             let rows = rows_of(&body)?;
             scan.rows += rows.len();
@@ -609,6 +611,8 @@ fn is_newer(version: &Version, kept: &Version) -> bool {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::thread;
+    use std::time::Duration;
 
     use gdl_files::{Cancel, Job, NoProgress};
     use gdl_fixtures::{
@@ -628,6 +632,10 @@ mod tests {
 
     /// The launcher version the tests' feeds are read as.
     const RUNNING: &str = "1.0.0-beta";
+
+    /// How long a test waits for the server to hold a page back: well within a read's own
+    /// timeout, so that a read that never looks at the cancel cannot reach its end first.
+    const HOLD_DEADLINE: Duration = Duration::from_secs(5);
 
     /// Windows' name as the release rows give it.
     const WINDOWS: &str = "windows-x64";
@@ -1492,6 +1500,35 @@ mod tests {
             Err(ReleaseError::Cancelled)
         ));
         assert!(server.requests().is_empty());
+    }
+
+    #[test]
+    fn a_page_held_part_way_is_cancelled_at_its_next_read() {
+        let server = LoopbackServer::start().unwrap();
+        let rows = Value::Array(vec![row(&server, "1.0.0-beta.1", WINDOWS).to_json()]);
+        let page = serde_json::to_vec(&rows).expect("rows have a JSON form");
+        // The page stops after its first byte, as an answer that stalls or trickles does, until
+        // the test lets it go on.
+        server.route(&page_target(1), Reply::ok(page).held_at(1));
+        let feed = feed(&server);
+        let cancel = Cancel::default();
+        let scanned = thread::scope(|scope| {
+            let scanning = scope.spawn(|| feed.scan(None, Platform::WindowsX64, &cancel));
+            // The cancel comes while the page is held, and only then the rest of it: a read
+            // that waited for the whole page would have it all, and a release in it, before it
+            // looked again.
+            let held = server.wait_for_hold(HOLD_DEADLINE);
+            cancel.cancel();
+            server.release();
+            let scanned = scanning.join().unwrap();
+            assert!(held, "the page was not held");
+            scanned
+        });
+        assert!(
+            matches!(scanned, Err(ReleaseError::Cancelled)),
+            "{scanned:?}"
+        );
+        assert_eq!(server.requests().len(), 1);
     }
 
     #[test]

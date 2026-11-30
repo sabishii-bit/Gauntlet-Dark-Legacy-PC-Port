@@ -1,19 +1,19 @@
-//! A release's files fetched from the feed: each read a block at a time and held as it comes to the
-//! size and the SHA-256 digest the feed published for it, the job's cancel looked at between
-//! blocks, and tried once more when the transfer itself failed, since a download link may expire
-//! or a connection break part way. A file downloaded is made new and removed again on any failure,
-//! so that a failed download leaves nothing behind but a file the system would not let go of,
-//! which goes with the folder it was downloaded into.
+//! A release's files fetched from the feed: each read as the network brings it, at most a block at
+//! a time, and held as it comes to the size and the SHA-256 digest the feed published for it, the
+//! job's cancel looked at between reads, and tried once more when the transfer itself failed,
+//! since a download link may expire or a connection break part way. A file downloaded is made new
+//! and removed again on any failure, so that a failed download leaves nothing behind but a file
+//! the system would not let go of, which goes with the folder it was downloaded into.
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-use gdl_files::{BLOCK_LEN, Cancel, Job, NoProgress, Progress, fill_from, retry_locked};
+use gdl_files::{BLOCK_LEN, Cancel, Job, NoProgress, Progress, retry_locked};
 use gdl_media::Sha256Digest;
 use sha2::{Digest, Sha256};
 
-use crate::http::{Wanted, read_failure};
+use crate::http::{Wanted, read_pieces};
 use crate::{Asset, Feed, MAX_ASSET_LEN, MAX_LIST_LEN, ReleaseError};
 
 /// How many times a download is tried: once, and once more after a transfer that failed.
@@ -33,10 +33,12 @@ pub struct Downloaded {
 impl Feed {
     /// Downloads `asset` into `folder` under its own name, as a file made new, so that it is
     /// never written through a link and never replaces a file: one already there is refused as
-    /// [`ReleaseError::Io`] and left as it is. The file is written at most [`BLOCK_LEN`] bytes at
-    /// a time, the cancel looked at before each block and the progress told after it; it is
-    /// refused past its published size ([`ReleaseError::Oversize`]) or short of it or of another
-    /// digest ([`ReleaseError::Corrupt`]), synced and closed once whole, and removed on any
+    /// [`ReleaseError::Io`] and left as it is. The file is written as each read of the answer
+    /// gives its bytes, at most [`BLOCK_LEN`] of them, the cancel looked at before each read and
+    /// the progress told after it, so that however slowly the bytes come, a request to stop is
+    /// heeded within [`READ_TIMEOUT`](crate::READ_TIMEOUT). It is refused past its published size
+    /// ([`ReleaseError::Oversize`]) or short of it or of another digest
+    /// ([`ReleaseError::Corrupt`]), synced and closed once whole, and removed on any
     /// failure. A failed transfer, [`ReleaseError::Oversize`], [`ReleaseError::Corrupt`],
     /// [`ReleaseError::Offline`] or [`ReleaseError::Failed`], is tried once more from the asset's
     /// own URL. A file the system will not let go of within [`retry_locked`]'s wait is left in
@@ -111,12 +113,12 @@ impl Feed {
         }
     }
 
-    /// One try at `asset`'s bytes from its URL: each block of at most [`BLOCK_LEN`] given to
-    /// `keep` as it comes, the cancel looked at before each block and `progress` told after it.
-    /// One byte past the published size is asked of the answer, so that a longer one is refused
-    /// as [`ReleaseError::Oversize`] before any of its excess is kept; one that ends short of the
-    /// size, or whose bytes have another digest, is [`ReleaseError::Corrupt`]. Gives the digest
-    /// of what was kept.
+    /// One try at `asset`'s bytes from its URL: what each read of the answer gives, at most
+    /// [`BLOCK_LEN`] bytes, handed to `keep` as it comes, the cancel looked at before each read
+    /// and `progress` told after it. One byte past the published size is asked of the answer, so
+    /// that a longer one is refused as [`ReleaseError::Oversize`] before any of its excess is
+    /// kept; one that ends short of the size, or whose bytes have another digest, is
+    /// [`ReleaseError::Corrupt`]. Gives the digest of what was kept.
     fn transfer(
         &self,
         asset: &Asset,
@@ -132,23 +134,18 @@ impl Feed {
         let mut block = vec![0; BLOCK_LEN];
         let mut hasher = Sha256::new();
         let mut done = 0_u64;
-        loop {
-            cancel.check()?;
-            let filled = fill_from(&mut body, &mut block).map_err(read_failure)?;
-            if filled == 0 {
-                break;
-            }
-            done += filled as u64;
+        read_pieces(&mut body, &mut block, cancel, |bytes| {
+            done += bytes.len() as u64;
             if done > asset.size {
                 return Err(ReleaseError::Oversize {
                     asset: asset.name.as_str().into(),
                 });
             }
-            let bytes = &block[..filled];
             keep(bytes)?;
             hasher.update(bytes);
             progress.advance(done, asset.size, None);
-        }
+            Ok(())
+        })?;
         let sha256 = Sha256Digest(hasher.finalize().into());
         if done != asset.size || sha256 != asset.sha256 {
             return Err(ReleaseError::Corrupt {
@@ -203,6 +200,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::slice;
     use std::sync::{Mutex, MutexGuard, PoisonError};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use gdl_files::{BLOCK_LEN, Cancel, Job, PhaseId, Progress, RelPath};
     use gdl_fixtures::{LoopbackServer, Reply, Request, symlink_file_where_allowed};
@@ -222,6 +221,18 @@ mod tests {
 
     /// What the tests' launcher file holds.
     const PAYLOAD: &[u8] = b"payload";
+
+    /// How many bytes of a held download the server sends before it holds the rest: less than a
+    /// block.
+    const SENT_BEFORE_HOLD: usize = 1000;
+
+    /// How long a test waits for the server to hold a download back, and then for its first
+    /// step: well within a read's own timeout, so that a read that never looks at the cancel
+    /// cannot reach its end first.
+    const HOLD_DEADLINE: Duration = Duration::from_secs(5);
+
+    /// How often a test looks for a download's first step.
+    const STEP_POLL: Duration = Duration::from_millis(10);
 
     /// Progress that writes down every step it is told and, when asked to, cancels its job at
     /// one of them.
@@ -816,36 +827,104 @@ mod tests {
         assert_eq!(entries(folder.path()), slice::from_ref(&sound.name));
     }
 
+    /// `blocks` blocks of bytes and `more` bytes after them, none of them alike in a row.
+    fn file_of(blocks: usize, more: usize) -> Vec<u8> {
+        (0..blocks * BLOCK_LEN + more)
+            .map(|at| u8::try_from(at % 251).unwrap())
+            .collect()
+    }
+
+    /// The first step `told` hears within `limit`, looked for every [`STEP_POLL`].
+    fn first_step(told: &Told, limit: Duration) -> Option<(u64, u64)> {
+        let until = Instant::now() + limit;
+        loop {
+            let first = told.steps().first().copied();
+            if first.is_some() || Instant::now() >= until {
+                return first;
+            }
+            thread::sleep(STEP_POLL);
+        }
+    }
+
     #[test]
-    fn progress_is_told_after_each_block() {
+    fn progress_is_told_after_each_read() {
         let server = LoopbackServer::start().unwrap();
         let feed = feed(&server);
-        let body: Vec<u8> = (0..2 * BLOCK_LEN + 5)
-            .map(|at| u8::try_from(at % 251).unwrap())
-            .collect();
+        let body = file_of(2, 5);
         let total = body.len() as u64;
         let block = BLOCK_LEN as u64;
         let asset = asset_of(&server, &body);
         server.route(&target_of(&asset.name), Reply::ok(body.clone()));
 
+        // Each read is told as it comes, at most a block of it, out of the whole, the last at
+        // the whole.
         let folder = tempfile::tempdir().unwrap();
         let told = Told::default();
         let downloaded = download(&feed, &asset, folder.path(), &told).unwrap();
         assert_eq!(fs::read(&downloaded.path).unwrap(), body);
-        assert_eq!(
-            *told.steps(),
-            [(block, total), (2 * block, total), (total, total)]
-        );
+        let steps = told.steps().clone();
+        assert_eq!(steps.last(), Some(&(total, total)));
+        let mut before = 0;
+        for &(done, of) in &steps {
+            assert_eq!(of, total, "{steps:?}");
+            assert!(done > before && done - before <= block, "{steps:?}");
+            before = done;
+        }
 
-        // A cancel is heeded before the next block, whatever is still to come.
+        // A cancel is heeded before the next read, whatever is still to come.
         let folder = tempfile::tempdir().unwrap();
         let cancelling = Told::cancelling_at(2);
         assert!(matches!(
             download(&feed, &asset, folder.path(), &cancelling),
             Err(ReleaseError::Cancelled)
         ));
-        assert_eq!(*cancelling.steps(), [(block, total), (2 * block, total)]);
+        let steps = cancelling.steps().clone();
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert!(steps[1].0 < total, "{steps:?}");
         assert!(entries(folder.path()).is_empty());
+    }
+
+    #[test]
+    fn a_download_held_part_way_is_told_and_cancelled_before_a_block_fills() {
+        let server = LoopbackServer::start().unwrap();
+        let feed = feed(&server);
+        // A launcher file of several blocks, of which the server sends less than a block and
+        // then holds the rest back until the test lets it go on, as an answer that stalls or
+        // trickles does.
+        let body = file_of(3, 0);
+        let total = body.len() as u64;
+        let asset = asset_of(&server, &body);
+        server.route(
+            &target_of(&asset.name),
+            Reply::ok(body).held_at(SENT_BEFORE_HOLD),
+        );
+        let folder = tempfile::tempdir().unwrap();
+        let told = Told::default();
+        let downloaded = thread::scope(|scope| {
+            let downloading = scope.spawn(|| download(&feed, &asset, folder.path(), &told));
+            // What came before the hold is told as it comes, though it fills no block; then the
+            // cancel comes while the rest is held, and only then the rest.
+            let held = server.wait_for_hold(HOLD_DEADLINE);
+            let first = first_step(&told, HOLD_DEADLINE);
+            told.cancel.cancel();
+            server.release();
+            let downloaded = downloading.join().unwrap();
+            assert!(held, "the download was not held");
+            assert!(
+                first.is_some_and(|(done, of)| done <= SENT_BEFORE_HOLD as u64 && of == total),
+                "nothing was told of the bytes before the hold: {first:?}"
+            );
+            downloaded
+        });
+        assert!(
+            matches!(downloaded, Err(ReleaseError::Cancelled)),
+            "{downloaded:?}"
+        );
+        // It stopped at its next read, short of the whole, left nothing and was not tried again.
+        let steps = told.steps().clone();
+        assert!(steps.iter().all(|&(done, _)| done < total), "{steps:?}");
+        assert!(entries(folder.path()).is_empty());
+        assert_eq!(server.requests().len(), 1);
     }
 
     #[test]
