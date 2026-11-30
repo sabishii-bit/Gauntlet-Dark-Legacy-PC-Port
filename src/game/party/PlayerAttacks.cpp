@@ -2186,23 +2186,18 @@ std::optional<MissileTarget> PlayerAttacks::contactSeed(const PlayerActor& actor
             break;
         }
     }
-    const auto& enemies = targets.opponents.enemies();
-    f32 endpointDistance = 0;
-    const auto id =
-        enemies.playerContact(from, to, actor.reach(), actor.height() * 0.5f, &endpointDistance);
-    if (!id) {
+    // The pick PlayerCollideItems made of what the step met (pmotion.c 4101-4189), the one the
+    // motion went by: the one of the swarm met nearest the step's end, unless a great one or the
+    // boss was met strictly nearer it or a wall kept the swarm's from it, and the fresh search
+    // answers then.
+    const Vec3 lift = origin - actor.position();
+    const ItemContact met =
+        targets.opponents.collideItems(actor, from - lift, to - lift, actor.reach());
+    if (!met.enemy) {
         return std::nullopt;
     }
-    // Critter contacts replace a swarm seed only for a strictly smaller endpoint
-    // distance. Zero cannot lose that comparison, including stationary overlaps.
-    // Nonzero mixed contacts still use fresh selection until the shared native
-    // critter/root contact ordering is represented by the separate actor pools.
-    if (endpointDistance > 0 && (targets.opponents.critters().struckBy(from, to, actor.reach()) ||
-                                 targets.opponents.bosses().struckBy(from, to, actor.reach()))) {
-        return std::nullopt;
-    }
-    const auto bodies = enemies.targets();
-    const auto body = std::ranges::find(bodies, *id, &MissileTarget::id);
+    const auto bodies = targets.opponents.enemies().targets();
+    const auto body = std::ranges::find(bodies, *met.enemy, &MissileTarget::id);
     if (body == bodies.end()) {
         return std::nullopt;
     }

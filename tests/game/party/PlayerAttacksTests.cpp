@@ -381,8 +381,9 @@ TEST_CASE("a stationary swarm contact keeps priority when a general also overlap
     f.targets.players = f.players;
     f.players[0].attackStep = PlayerRuntime::AttackStep{{0, 2.5f, -0.5f}, origin};
     CHECK(f.attacks.aim(actor, actor.facing(), f.targets) == enemyPoint);
-    // A positive-distance swarm contact does not establish priority over a
-    // closer critter. Preserve the shared-search fallback for that unresolved case.
+    // A step that meets the swarm short of its end and ends inside the general meets the general
+    // strictly nearer the end, which takes the pick (pmotion.c 4179-4186): no swarm seed, and
+    // the fresh search prefers the barrel.
     f32 contactDistance = 0;
     const Vec3 across{4, 2.5f, 3};
     REQUIRE(enemies.playerContact(across, origin, actor.reach(), actor.height() * 0.5f,
@@ -817,6 +818,65 @@ std::filesystem::path plainGolemAssets() {
                {"name":"KD","anim":"STEP","type":66,"priority":100},
                {"name":"DEATH","anim":"STEP","type":17,"priority":999}]})");
     return root;
+}
+
+TEST_CASE("the frame's target is seeded by what the step met as the motion picked it",
+          "[game][player-attacks][alpha-contact-tie][critter-contact]") {
+    // PlayerGetTarget starts from PlayerCollideItems' pick (pmotion.c 1565-1570), the one the
+    // motion went by: of the swarm met nearest the step's end, unless a great one was met strictly
+    // nearer (4179-4186). The player sidesteps a unit along +x facing +z, past a grunt and a golem
+    // ahead to its left; a barrel nearer ahead is what the fresh search would find.
+    const bool gruntNearer = GENERATE(true, false);
+    CAPTURE(gruntNearer);
+    Fixture f;
+    const auto root = turboAssets();
+    writeTextFile(root / "PLAYERS/WAR/YEL/world.json", R"({"objects":[
+      {"name":"BODY","position":[-100,0,0]}],"itemInfos":[
+      {"type":10,"subtype":43,"name":"BARREL","radius":0.5,"height":3,
+       "collisionOffset":[0,1.5,0],"armor":0}],
+      "itemInstances":[{"info":0,"position":[0.4,0,1.0]}]})");
+    LevelRef level;
+    level.directory = "PLAYERS/WAR/YEL";
+    REQUIRE(f.world.load(f.device, root, level));
+    f.fixtures.bind({f.device, f.world, f.weapons, f.effects, f.audio});
+    REQUIRE(f.fixtures.barrels().size() == 1);
+    const auto& actor = f.players[0].actor;
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 4, {}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    const f32 swarmReach = actor.reach() + enemyKind(kGruntKind).radius;
+    // Each is met where the step passes level with it, which lies further from the step's end
+    // for the one further left.
+    const f32 gruntX = gruntNearer ? -0.3f : -0.7f;
+    const auto grunt = enemies.spawn(
+        {.kind = kGruntKind, .position = {gruntX, 0, 0.75f * swarmReach}, .placed = true}, {});
+    REQUIRE(grunt);
+    auto& critters = f.opponents.critters();
+    critters.open(f.device, plainGolemAssets(), nullptr, {}, 'G');
+    const f32 golemX = gruntNearer ? -0.9f : -0.1f;
+    REQUIRE(critters.spawnGolem({golemX, 0, 0.75f * (actor.reach() + 1)}, 0));
+    const Vec3 origin = actor.followPoint();
+    const Vec3 from = origin - Vec3{1, 0, 0};
+    f.targets.players = f.players;
+    f.players[0].attackStep = PlayerRuntime::AttackStep{from, origin};
+    // Both are met, at what lies between where the step passes them and where it ends.
+    const ItemContact met = f.opponents.collideItems(actor, from - (origin - actor.position()),
+                                                     actor.position(), actor.reach());
+    REQUIRE(met.count == 2);
+    CHECK(met.enemy.has_value() == gruntNearer);
+    CHECK(met.endpointDistance == Catch::Approx(gruntNearer ? -gruntX : -golemX).margin(1e-4));
+    REQUIRE(critters.struckBy(from, origin, actor.reach()));
+    const auto aimed = f.attacks.aim(actor, actor.facing(), f.targets);
+    REQUIRE(aimed);
+    if (gruntNearer) {
+        // The grunt the motion picked, not the barrel nearer ahead.
+        CHECK(aimed->x == Catch::Approx(gruntX));
+        CHECK(aimed->z == Catch::Approx(enemies.positionOf(*grunt).z));
+    } else {
+        // The golem took the pick, so the fresh search answers.
+        CHECK(aimed->x == Catch::Approx(0.4f));
+        CHECK(aimed->z == Catch::Approx(1.0f));
+    }
 }
 
 TEST_CASE("moving melee capture keeps a killed great one's body off by the player's whole width",
