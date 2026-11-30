@@ -368,9 +368,13 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         }
         players[i].meleeFacing = attackFacing;
         // A charge's frame looks the way it rushes, the stick's way past a quarter, else
-        // straight on, whatever else is held (pmotion.c 971-977, 1003-1005).
+        // straight on (pmotion.c 971-977, 1003-1005); held strafe with the stick pushed keeps the
+        // look on the body's own yaw, as it does every step (move_yaw, 999-1002). The fire
+        // stick's heading (fireang, 996-998) is not modelled, and the port's charge turns the body
+        // to its rush whatever is held.
         const bool charging = animator != nullptr && animator->shoving();
-        if (charging) {
+        const bool strafing = move.any() && player < inputs.size() && inputs[player].strafe;
+        if (charging && !strafing) {
             const f32 rush = PlayerActor::headingOf(chargeInput(actor, move, cameraYaw), cameraYaw);
             players[i].meleeFacing = Vec3{portable::sin(rush), 0, portable::cos(rush)};
         }

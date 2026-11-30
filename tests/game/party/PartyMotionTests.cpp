@@ -1520,11 +1520,12 @@ TEST_CASE("charge steering and strafe directions remain camera relative",
     REQUIRE(PartyMotion::strafeWayOf(-1.0f, 0) == StrafeWay::Left);
 }
 
-TEST_CASE("a charge looks for its target the way it rushes, held strafe or not",
+TEST_CASE("a charge looks for its target the way it rushes, or along the body under strafe",
           "[game][party-motion][charge]") {
     // In a charge PlayerMotion heads the stick's way when it is pushed past a quarter
-    // (lbl_80347B58), else move_yaw, whatever else is held (pmotion.c 971-977, 1003-1005), and
-    // its one PlayerGetTarget a frame looks along that heading (1565-1570).
+    // (lbl_80347B58), else move_yaw (pmotion.c 971-977, 1003-1005), but move_yaw while strafe is
+    // held with the stick pushed (fn_80088938's 9 to 12, 999-1002); its one PlayerGetTarget a
+    // frame looks along that heading (1565-1570).
     const auto root = test::turboAssets();
     writeTextFile(root / "PLAYERS/WAR/ANIM/animations.json", R"({"trees":[{"name":"WAR",
       "nodes":[{"name":"BODY","parent":-1,"position":[0,0,0]}],"sequences":[
@@ -1550,15 +1551,27 @@ TEST_CASE("a charge looks for its target the way it rushes, held strafe or not",
     REQUIRE(player.meleeFacing);
     CHECK(player.meleeFacing->x == Approx(0.0f).margin(1e-6f));
     CHECK(player.meleeFacing->z == Approx(1.0f));
-    // Past a quarter the stick turns both, though strafe is held.
+    // Past a quarter the stick turns both.
     f.inputs[3].move = MoveInput{Vec2{1, 0}, 1.0f};
-    f.inputs[3].strafe = true;
     f.step();
     REQUIRE(player.figure->animator().shoving());
     REQUIRE(player.meleeFacing);
     CHECK(player.meleeFacing->x == Approx(1.0f));
     CHECK(player.meleeFacing->z == Approx(0.0f).margin(1e-6f));
-    CHECK(player.actor.facing().x == Approx(1.0f));
+    REQUIRE(player.actor.facing().x == Approx(1.0f));
+    // With strafe held the look stays where the body faced as the frame began, the stick
+    // pushed elsewhere or not.
+    f.inputs[3].strafe = true;
+    for (const Vec2 stick : {Vec2{0, 1}, Vec2{-1, 0}}) {
+        CAPTURE(stick.x, stick.y);
+        const Vec3 facing = player.actor.facing();
+        f.inputs[3].move = MoveInput{stick, 1.0f};
+        f.step();
+        REQUIRE(player.figure->animator().shoving());
+        REQUIRE(player.meleeFacing);
+        CHECK(player.meleeFacing->x == Approx(facing.x).margin(1e-6f));
+        CHECK(player.meleeFacing->z == Approx(facing.z).margin(1e-6f));
+    }
 }
 
 TEST_CASE("held close attack input advances slowly and dispatches melee contacts instead of throws",
