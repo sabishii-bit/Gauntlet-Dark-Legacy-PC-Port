@@ -107,3 +107,13 @@ fn one_test_child() -> std::sync::MutexGuard<'static, ()> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+/// The folder the variable `variable` of this test program's environment names, as a test names
+/// one to the child of this program it starts. Unset, it panics: such a child is always given its
+/// folders.
+#[cfg(test)]
+fn given_folder(variable: &str) -> std::path::PathBuf {
+    std::env::var_os(variable)
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| panic!("{variable} names no folder"))
+}

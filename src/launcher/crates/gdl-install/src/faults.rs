@@ -104,7 +104,7 @@ const PASS_SEPARATOR: char = ':';
 /// The pass `name` names, `<point>:<pass>`: a point by its name, as [`FaultPoint::as_str`] gives
 /// it, and a pass counted from 1, in ASCII digits alone; `None` for anything else.
 #[cfg(any(test, feature = "test-hooks"))]
-fn named_pass(name: &str) -> Option<(FaultPoint, u32)> {
+pub(crate) fn named_pass(name: &str) -> Option<(FaultPoint, u32)> {
     let (point, at) = name.split_once(PASS_SEPARATOR)?;
     let point = FaultPoint::named(point)?;
     if at.is_empty() || !at.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -112,6 +112,25 @@ fn named_pass(name: &str) -> Option<(FaultPoint, u32)> {
     }
     let at: u32 = at.parse().ok()?;
     (at != 0).then_some((point, at))
+}
+
+/// The name of the `at`-th pass of `point`, which [`named_pass`] reads back, as a test names the
+/// pass a child of this test program is to stop its job at.
+#[cfg(test)]
+pub(crate) fn pass_name(point: FaultPoint, at: u32) -> String {
+    format!("{}{PASS_SEPARATOR}{at}", point.as_str())
+}
+
+/// The pass the variable `variable` of this test program's environment names, as [`pass_name`]
+/// writes one, for a child that a test tells where to stop its job; `None` while the variable is
+/// unset. A value that names no pass panics, since only a test that wrote it wrongly gives one.
+#[cfg(test)]
+pub(crate) fn pass_given(variable: &str) -> Option<(FaultPoint, u32)> {
+    let value = std::env::var_os(variable)?;
+    let name = value
+        .to_str()
+        .unwrap_or_else(|| panic!("{variable} names a pass in other than Unicode: {value:?}"));
+    Some(named_pass(name).unwrap_or_else(|| panic!("{variable} names no pass: {name:?}")))
 }
 
 /// Where a job passes its [`FaultPoint`]s: an error from a pass fails the job there, as the
@@ -375,7 +394,7 @@ mod tests {
     use super::{FAULT_VARIABLE, KILLED_EXIT_CODE, check_fault_variable, shipped_faults};
     use super::{
         FailAt, FaultPoint, FaultPoints, Faults, INJECTED, KillAt, NoFaults, OnPass, PanicAt,
-        named_pass,
+        named_pass, pass_name,
     };
 
     /// The variable that makes a child of this test program running [`CHILD_TEST`] pass every
@@ -414,6 +433,12 @@ mod tests {
             named_pass("install.publish:4294967295"),
             Some((FaultPoint::Publish, u32::MAX))
         );
+        for point in FaultPoint::ALL {
+            for at in [1, 2, u32::MAX] {
+                let name = pass_name(point, at);
+                assert_eq!(named_pass(&name), Some((point, at)), "{name:?}");
+            }
+        }
         // No pass, nought, a point no job passes, another letter case, a count that is no
         // decimal of ASCII digits alone or past what a count holds, and a second count.
         for name in [

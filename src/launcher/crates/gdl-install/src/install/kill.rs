@@ -7,7 +7,7 @@
 //! installer's names at any depth. The children run one at a time.
 
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,8 +21,9 @@ use super::tests::{answering, standing_in};
 use super::{
     FolderRecord, RecoveryError, RecoveryOutcome, Unrecorded, install_game_with, plan_install,
 };
-use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, KillAt};
+use crate::faults::{FailAt, FaultPoints, Faults, KillAt, pass_given, pass_name};
 use crate::folder::LockError;
+use crate::given_folder;
 use crate::sections::Sections;
 
 /// The variable that names the pass a child of this test program is killed at, as
@@ -61,31 +62,6 @@ const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
 /// that ended some time after it ended.
 const LOCK_RELEASE_WAIT: Duration = Duration::from_secs(10);
 
-/// The name of the `at`-th pass of `point`, as [`KILL`] and [`FAIL`] name a pass.
-fn pass_name(point: FaultPoint, at: u32) -> String {
-    format!("{}:{at}", point.as_str())
-}
-
-/// The pass that `name` names, as [`KILL`] and [`FAIL`] name a pass.
-fn named_pass(name: &str) -> (FaultPoint, u32) {
-    let (point, at) = name
-        .rsplit_once(':')
-        .unwrap_or_else(|| panic!("{name:?} names no pass"));
-    let point =
-        FaultPoint::named(point).unwrap_or_else(|| panic!("{point:?} is no point a job passes"));
-    let at = at
-        .parse()
-        .unwrap_or_else(|_| panic!("{name:?} counts no pass"));
-    (point, at)
-}
-
-/// The folder the variable `name` names, which every child is given.
-fn given(name: &str) -> PathBuf {
-    env::var_os(name)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("{name} names no folder"))
-}
-
 /// Recovers the install in `destination` as the next start does, asking the world beyond the
 /// folder through `settings` and telling `record`; tried again while the installation's lock is
 /// held, until a killed child's lock is let go or [`LOCK_RELEASE_WAIT`] has passed.
@@ -118,16 +94,12 @@ fn recovered(
 /// fails the test, so that the child ends with the kill's own code only when the kill came.
 #[test]
 fn killed_install() {
-    let Some(kill) = env::var_os(KILL) else {
+    let Some((point, at)) = pass_given(KILL) else {
         return;
     };
-    let kill = kill.into_string().expect("a pass is named in Unicode");
-    let (point, at) = named_pass(&kill);
+    let kill = pass_name(point, at);
     let killed = KillAt::new(point, at);
-    let failed = env::var(FAIL).ok().map(|name| {
-        let (point, at) = named_pass(&name);
-        FailAt::new(point, at)
-    });
+    let failed = pass_given(FAIL).map(|(point, at)| FailAt::new(point, at));
     let mut stand_ins: Vec<&dyn FaultPoints> = Vec::new();
     if let Some(failed) = &failed {
         stand_ins.push(failed);
@@ -135,12 +107,12 @@ fn killed_install() {
     stand_ins.push(&killed);
     let faults = Faults(&stand_ins);
     let settings = standing_in(&faults, &answering);
-    let destination = given(KILL_DESTINATION);
+    let destination = given_folder(KILL_DESTINATION);
     if env::var_os(RECOVER).is_some() {
         let outcome = recovered(&destination, &mut Unrecorded, &settings);
         panic!("the recovery ran past {kill}: {outcome:?}");
     }
-    let root = given(KILL_ROOT);
+    let root = given_folder(KILL_ROOT);
     let mut image = GameCubeImage::open(&root.join(IMAGE)).unwrap();
     let mut launcher = Sections::of_path(&root.join(LAUNCHER))
         .unwrap()
@@ -178,10 +150,8 @@ mod tests {
     use serde_json::Value;
     use tempfile::TempDir;
 
-    use super::{
-        FAIL, IMAGE, KILL, KILL_DESTINATION, KILL_ROOT, LAUNCHER, RECOVER, pass_name, recovered,
-    };
-    use crate::faults::{FaultPoint, KILLED_EXIT_CODE, NoFaults};
+    use super::{FAIL, IMAGE, KILL, KILL_DESTINATION, KILL_ROOT, LAUNCHER, RECOVER, recovered};
+    use crate::faults::{FaultPoint, KILLED_EXIT_CODE, NoFaults, pass_name};
     use crate::folder::{LOCK_FILE, RECEIPT_FILE, STATE_DIR};
     use crate::install::settings::InstallSettings;
     use crate::install::tests::{

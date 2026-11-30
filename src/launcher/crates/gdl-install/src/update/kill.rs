@@ -19,7 +19,8 @@ use gdl_files::{Cancel, Job, NoProgress};
 
 use super::tests::{INSTALLED, NEXT, answering, recover_by, release_of, standing_in, version};
 use super::{UpdateFailure, UpdateOutcome, UpdateRequest, UpdateSource, update_with};
-use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, KillAt};
+use crate::faults::{FailAt, FaultPoints, Faults, KillAt, pass_given};
+use crate::given_folder;
 use crate::sections::Sections;
 
 /// The variable that names the pass a child of this test program is killed at, as
@@ -59,31 +60,6 @@ const OUTCOME: &str = "outcome: ";
 /// What a child writes of an update that stands.
 const UPDATED: &str = "updated";
 
-/// The name of the `at`-th pass of `point`, as [`KILL`] and [`FAIL`] name a pass.
-fn pass_name(point: FaultPoint, at: u32) -> String {
-    format!("{}:{at}", point.as_str())
-}
-
-/// The pass that `name` names, as [`KILL`] and [`FAIL`] name a pass.
-fn named_pass(name: &str) -> (FaultPoint, u32) {
-    let (point, at) = name
-        .rsplit_once(':')
-        .unwrap_or_else(|| panic!("{name:?} names no pass"));
-    let point =
-        FaultPoint::named(point).unwrap_or_else(|| panic!("{point:?} is no point a job passes"));
-    let at = at
-        .parse()
-        .unwrap_or_else(|_| panic!("{name:?} counts no pass"));
-    (point, at)
-}
-
-/// The folder the variable `name` names.
-fn given(name: &str) -> PathBuf {
-    env::var_os(name)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("{name} names no folder"))
-}
-
 /// What an update ended in, as a child writes it: [`UPDATED`] for one that stands; otherwise the
 /// failure's rule and what it left, or the outcome as it is.
 fn update_outcome(result: &Result<UpdateOutcome, UpdateFailure>) -> String {
@@ -118,14 +94,8 @@ fn killed_update() {
     let Some(destination) = env::var_os(KILL_DESTINATION).map(PathBuf::from) else {
         return;
     };
-    let killed = env::var(KILL).ok().map(|name| {
-        let (point, at) = named_pass(&name);
-        KillAt::new(point, at)
-    });
-    let failed = env::var(FAIL).ok().map(|name| {
-        let (point, at) = named_pass(&name);
-        FailAt::new(point, at)
-    });
+    let killed = pass_given(KILL).map(|(point, at)| KillAt::new(point, at));
+    let failed = pass_given(FAIL).map(|(point, at)| FailAt::new(point, at));
     let stand_ins: Vec<&dyn FaultPoints> = failed
         .iter()
         .map(|failed| failed as &dyn FaultPoints)
@@ -142,7 +112,7 @@ fn killed_update() {
         let recovered = recover_by(&destination, NEXT, &job, &settings);
         finish(&format!("{recovered:?}"));
     }
-    let file = given(KILL_ROOT).join(SOURCE);
+    let file = given_folder(KILL_ROOT).join(SOURCE);
     let updated = if env::var_os(RELEASE).is_some() {
         let (release, files) = release_of(NEXT, &fs::read(&file).unwrap());
         let running = version(INSTALLED);
@@ -188,9 +158,9 @@ mod tests {
 
     use super::{
         FAIL, FINISHED_EXIT_CODE, KILL, KILL_DESTINATION, KILL_ROOT, OUTCOME, RECOVER, RELEASE,
-        SOURCE, UPDATED, pass_name,
+        SOURCE, UPDATED,
     };
-    use crate::faults::{FaultPoint, KILLED_EXIT_CODE, NoFaults};
+    use crate::faults::{FaultPoint, KILLED_EXIT_CODE, NoFaults, pass_name};
     use crate::folder::{InstallFolder, JOURNAL_DIR, LockError, STATE_DIR};
     use crate::install::Changes;
     use crate::install::tests::assert_no_alpha_name;
