@@ -25,7 +25,6 @@ public:
         bool contact = false;
         bool requireFacing = false;
         bool low = false;
-        bool blocksMovement = true;
     };
     struct Contact {
         usize index = 0;

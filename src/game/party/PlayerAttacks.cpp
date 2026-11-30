@@ -2091,8 +2091,10 @@ std::optional<PlayerAttacks::MeleeTarget> PlayerAttacks::meleeTarget(const Playe
         target = meleePlayer(actor, targets, reach, facing);
     }
     if (target) {
-        return MeleeTarget{*target,
-                           TargetAssist::distanceTo(actor.position(), actor.height(), *target)};
+        return MeleeTarget{.body = *target,
+                           .distance =
+                               TargetAssist::distanceTo(actor.position(), actor.height(), *target),
+                           .contact = false};
     }
     return std::nullopt;
 }
@@ -2281,9 +2283,6 @@ PlayerAttacks::meleeGeometry(const PlayerActor& actor, const Targets& targets, f
             target.height = body.height;
             target.acquisition = *acquisition;
             target.low = body.height <= kLowThing;
-            // Native movement uses generators' rotated obstacle boxes, not
-            // their broader acquisition cylinders.
-            target.blocksMovement = false;
             result.push_back(target);
         } else {
             // Mixed critter contacts, mesh items and multipart bosses need

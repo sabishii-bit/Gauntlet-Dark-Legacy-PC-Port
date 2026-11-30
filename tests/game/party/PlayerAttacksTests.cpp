@@ -402,12 +402,10 @@ TEST_CASE("Death contact requires facing even when inside his radius",
     REQUIRE(death);
     auto& actor = f.players[0].actor;
     REQUIRE(enemies.targets().size() == 1); // physical/projectile targets are unaffected
-    // A step meets him as it meets the rest of the swarm (PlayerCollideItems, pmotion.c
-    // 4126-4134); only his acquisition asks to be faced.
+    // Only his acquisition asks to be faced.
     const auto geometry = enemies.meleeGeometry();
     REQUIRE(geometry.size() == 1);
     CHECK(geometry.front().requireFacing);
-    CHECK(geometry.front().blocksMovement);
     actor.place({0, 0, 8});
     CHECK(f.attacks.aim(actor, actor.facing(), f.targets) == Vec3{0, 3, 10});
     CHECK(f.attacks.meleeSense(actor, true, f.targets).range == MeleeRange::Swing);
@@ -617,7 +615,6 @@ TEST_CASE("moving melee capture retains ordered enemy identities behind walls an
             CHECK(actual.contact == expected.contact);
             CHECK(actual.requireFacing == expected.requireFacing);
             CHECK(actual.low == expected.low);
-            CHECK(actual.blocksMovement == expected.blocksMovement);
         }
         CHECK(player.actor.yaw() == yaw);
         CHECK(player.actor.position() == Vec3{0});
@@ -669,7 +666,6 @@ TEST_CASE("moving melee capture includes physical generators with disabled acqui
     CHECK(target.acquisition.maxHeight == native.acquisition->maxHeight);
     CHECK(target.acquisition.enabled == !invulnerable);
     CHECK_FALSE(target.contact);
-    CHECK_FALSE(target.blocksMovement); // movement checks use the generator obstacle box
     CHECK(generators.standing(0));
     CHECK(generators.healthOf(0) == 500);
     CHECK(enemies.count() == 0);
