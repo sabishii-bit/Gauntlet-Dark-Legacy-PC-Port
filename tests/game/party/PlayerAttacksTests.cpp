@@ -2195,6 +2195,105 @@ TEST_CASE("a pinball meets a great one by its solid parts or else its body",
     f.opponents.close();
 }
 
+TEST_CASE("a pinball strikes a boss's body and is turned by it", "[game][player-attacks][combo]") {
+    // CritterMoveNodeCol walks the whole pool, the boss among the great ones, and meets one with
+    // no solid part by its body (critter.c 5811-5848). PlayerMotion strikes it as it strikes a
+    // great one, knocking it down for a pinball's 50 or a ride's 20 (0x80082764-0x800827A0), and
+    // stops and turns the body whatever the blow did (0x800827FC-0x80082818). Asleep or dying it
+    // takes nothing: CritterDamage answers -1 (critter.c 5034), and the thrower's combo-hit row
+    // bursts only where it answered (0x800827A4).
+    const bool pinball = GENERATE(true, false);
+    CAPTURE(pinball);
+    // The flier stands in for its thrower, the fixture's one player, whose combo-hit row is a
+    // burst: a strike set going.
+    const auto root = turboAssets();
+    writeTextFile(root / "pdata/WAR.json", R"({"height":6,"width":2,
+      "fight":[200,600],"speed":[200,600],"armor":[200,600],"magic":[200,600],
+      "moves":{"comboHit":0},"moveEffects":[{"tree":"BURST"}],"moveStrikes":[
+      {"type":4,"startFrame":1,"radius":12,"arc":-1,"delay":0.1,"amount":50,"effect":0}]})");
+    Fixture f;
+    REQUIRE(f.classes.load(root / "pdata"));
+    auto& flier = f.players[0];
+    flier.figure = PlayerFigure::load(f.device, root, flier.actor.save(), Entrance::Skip);
+    REQUIRE(flier.figure);
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    constexpr usize kStrikeSources = 5;
+    const auto bursts = [&] {
+        return PlayerAttacksTestPeer::keptValues(f.attacks)[kStrikeSources];
+    };
+    auto& bosses = f.opponents.bosses();
+    bosses.open(f.device, test::headedBodyAssets(), nullptr, {}, 'A');
+    REQUIRE(bosses.spawn(boss_type::kChimera, Vec3{0}, 0));
+    // Its body, three wide about its anchor, then its two heads, two wide about the same.
+    const auto bodies = bosses.targets(true);
+    REQUIRE(bodies.size() == 3);
+    for (usize body = 0; body < bodies.size(); ++body) {
+        REQUIRE(bodies[body].node == -1);
+        REQUIRE(bodies[body].radius == (body == 0 ? 3.0f : 2.0f));
+        REQUIRE(bodies[body].base.x == Approx(0).margin(1e-5));
+        REQUIRE(bodies[body].base.z == Approx(0).margin(1e-5));
+    }
+    ComboState& combo = flier.combo;
+    combo.role = ComboRole::Thrown;
+    combo.partner = 1;
+    combo.grabberClass = pinball ? ComboMove::kWarrior : ComboMove::kDwarf;
+    const f32 blow = pinball ? ComboMove::kWarriorBlow : ComboMove::kDwarfBlow;
+    const f32 reach = pinball ? ComboMove::kPinballReach : ComboMove::kChargerReach;
+    auto& actor = flier.actor;
+    // Within the sweep of the body's near side, and beyond the heads'.
+    const Vec3 near{0, 0, -(3 + reach - 0.5f)};
+    REQUIRE(bursts() == 0);
+    SECTION("awake, its body stops it and takes the blow") {
+        bosses.wake();
+        const f32 whole = bosses.view().health;
+        actor.place(near);
+        CHECK(f.attacks.comboImpact(0, 0, blow, f.players, f.targets));
+        // One player in the game: the boss takes its whole share.
+        const f32 struck = pinball ? ComboMove::kWarriorBlow : ComboMove::kChargerBodyBlow;
+        CHECK(bosses.view().health == Approx(whole - struck));
+        CHECK(flier.rammed.size() == 1);
+        CHECK(bursts() == 1);
+        // Once a flight.
+        CHECK_FALSE(f.attacks.comboImpact(0, 0, blow, f.players, f.targets));
+        CHECK(bosses.view().health == Approx(whole - struck));
+        CHECK(bursts() == 1);
+    }
+    SECTION("beyond the sweep it is passed by") {
+        bosses.wake();
+        const f32 whole = bosses.view().health;
+        actor.place(Vec3{0, 0, -(3 + reach + 0.5f)});
+        CHECK_FALSE(f.attacks.comboImpact(0, 0, blow, f.players, f.targets));
+        CHECK(bosses.view().health == whole);
+        CHECK(flier.rammed.empty());
+        CHECK(bursts() == 0);
+    }
+    SECTION("asleep, it stops it, though it takes no harm") {
+        const f32 whole = bosses.view().health;
+        actor.place(near);
+        CHECK(f.attacks.comboImpact(0, 0, blow, f.players, f.targets));
+        CHECK(bosses.view().health == whole);
+        CHECK_FALSE(bosses.view().awake);
+        CHECK(bursts() == 0);
+    }
+    SECTION("still dying, it stops it, though it takes no harm") {
+        bosses.wake();
+        EnemyHit slay;
+        slay.damage = 10000;
+        slay.player = 0;
+        bosses.hurt(slay);
+        REQUIRE_FALSE(bosses.view().alive);
+        REQUIRE(bosses.targets(true).size() == 1);
+        const f32 left = bosses.view().health;
+        actor.place(near);
+        CHECK(f.attacks.comboImpact(0, 0, blow, f.players, f.targets));
+        CHECK(bosses.view().health == left);
+        CHECK(bursts() == 0);
+    }
+    f.attacks.clear();
+    f.opponents.close();
+    f.effects.clear();
+}
+
 TEST_CASE("a charge and a pinball still break what they are held off at a whole width",
           "[game][player-attacks][charge][combo][item-width]") {
     // The level's items hold a body its whole width off (PlayerCollideEnemies at col_radius,

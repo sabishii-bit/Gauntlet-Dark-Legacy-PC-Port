@@ -508,9 +508,9 @@ bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow,
     // A body run into is thrown down (PlayerMotion_DamageTarget, 0x20) within the sweep's
     // reach, four about a pinball and three about a charger (pmotion.c 1360), a pinball's
     // blow or a charger's twenty, twice for a grown body. The swarm is passed through; a
-    // critter alone stops and turns the body (pmotion.c 1407). A critter is met as the
-    // motion meets it, by its solid parts or its body, a dying one's too (CritterMoveNodeCol
-    // mode 2, pmotion.c 4172).
+    // critter or the boss stops and turns the body (pmotion.c 1407), whatever the blow did.
+    // Either is met as the motion meets it, by its solid parts or its body, a dying one's too
+    // (CritterMoveNodeCol mode 2, pmotion.c 4172).
     const bool pinball = ComboMove::flies(players[flier].combo);
     const f32 reach = pinball ? ComboMove::kPinballReach : ComboMove::kChargerReach;
     const f32 bodyBlow =
@@ -540,6 +540,30 @@ bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow,
                                  target.id, stood);
             });
         }
+    }
+    // The sweep meets the boss as one of the critters (critter.c 5811), once a flight like them.
+    // Asleep or dying it stops the body all the same, but CritterDamage answers it -1 (state
+    // under two, critter.c 5034), so the thrower's combo-hit row does not burst (0x800827A4).
+    Bosses& bosses = targets.opponents.bosses();
+    for (const MissileTarget& target : bosses.targets(true)) {
+        const usize key = AttackTargetId::of(TargetFamily::Boss, target.id).key();
+        if (!target.touches(actor.followPoint(), reach) ||
+            std::ranges::find(struck, key) != struck.end()) {
+            continue;
+        }
+        struck.push_back(key);
+        hit = true;
+        const BossView before = bosses.view();
+        any = any || (before.awake && before.alive);
+        const EnemyHit knockDown{.damage = bodyBlow,
+                                 .flags = EnemyHit::kKnockDown,
+                                 .direction = facing,
+                                 .player = actor.player(),
+                                 .level = experienceLevel(actor.save().experience()),
+                                 .where = target.base,
+                                 .close = true};
+        bosses.hurt(knockDown, target.id);
+        countBossBlow(targets, players, actor.player(), BlowSource::Charge, before, bosses);
     }
     if (any && thrower < players.size()) {
         // The thrower's combo-hit row bursts where its partner struck (pmotion.c 1306).
