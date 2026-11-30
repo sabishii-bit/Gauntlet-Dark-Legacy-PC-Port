@@ -86,10 +86,10 @@ const FIRST_FIELD_AFTER_NAME: usize = 3;
 pub enum Previous {
     /// No process has its id: it exited, and nothing holds it any longer.
     Gone,
-    /// Its start time is no earlier than this one's, with no parent proof to order them, so it
-    /// was not waited for.
+    /// It is not known to have started before this one, and still runs: it may have taken the id
+    /// after the launcher exited, so it was not waited for.
     Newer,
-    /// It exited within the limit.
+    /// It had exited when it was looked at, or exited within the limit.
     Exited {
         /// How long it was waited for.
         waited: Duration,
@@ -111,11 +111,13 @@ pub enum Linger {
     NoRight,
 }
 
-/// Waits up to `limit` for process `pid` to exit, when it was started before this one; past `limit`,
-/// ends it when it is a launcher of the installation at `root` or a launcher release file, and
-/// leaves it running otherwise. Creation times are as coarse as the system's clock tick: two
-/// processes started within one tick compare equal and are not waited for, except when Linux
-/// identifies the target as this process's parent.
+/// Waits up to `limit` for process `pid` to exit, when it is known to have started before this one;
+/// past `limit`, ends it when it is a launcher of the installation at `root` or a launcher release
+/// file, and leaves it running otherwise. Creation times are as coarse as the system's clock tick,
+/// so a process started in this one's tick is known to have started first only when Linux names it
+/// this process's parent. A process not known to have started first may have taken the id after
+/// the launcher exited, and is never waited for or ended: it is [`Previous::Exited`] when it has
+/// already exited, since the launcher then has too, and [`Previous::Newer`] while it runs.
 ///
 /// The process is opened before its identity is checked, so that a process that took
 /// its id after it ended is never waited for, nor ended, in its place: on Windows its handle keeps
@@ -123,21 +125,37 @@ pub enum Linger {
 /// knows is [`Previous::Gone`]. A Linux kernel without pidfd_open, before 5.3, cannot be asked
 /// safely, and the process is not waited for: [`Previous::Unknown`].
 pub fn wait_for_previous(pid: u32, limit: Duration, root: &Path) -> io::Result<Previous> {
-    previous(pid, limit, root)
+    previous(pid, limit, root, OwnStart::ThisProcess)
+}
+
+/// The start time a wait compares its target's with.
+#[derive(Clone, Copy, Debug)]
+enum OwnStart {
+    /// This process's own, as every launcher's wait compares it.
+    ThisProcess,
+    /// The target's own, for a test of a waiter started within its target's clock tick.
+    #[cfg(test)]
+    TargetsTick,
 }
 
 /// [`wait_for_previous`] on Windows: OpenProcess, GetProcessTimes, WaitForSingleObject, and at the
 /// limit QueryFullProcessImageNameW and TerminateProcess.
 #[cfg(windows)]
-fn previous(pid: u32, limit: Duration, root: &Path) -> io::Result<Previous> {
+fn previous(pid: u32, limit: Duration, root: &Path, own_start: OwnStart) -> io::Result<Previous> {
     let process = match platform::open_process(pid)? {
         platform::OpenedProcess::Open(process) => process,
         platform::OpenedProcess::Gone => return Ok(Previous::Gone),
     };
     let target = platform::process_created(&process)?;
-    let own = platform::own_process_created()?;
-    if !started_before(target, own) {
-        return Ok(Previous::Newer);
+    let own = match own_start {
+        OwnStart::ThisProcess => platform::own_process_created()?,
+        #[cfg(test)]
+        OwnStart::TargetsTick => target,
+    };
+    let precedes = started_before(target, own);
+    let exited = !precedes && platform::wait_process(&process, Duration::ZERO)?;
+    if let Some(answer) = unwaited(precedes, exited) {
+        return Ok(answer);
     }
     let begun = Instant::now();
     if platform::wait_process(&process, limit)? {
@@ -171,10 +189,11 @@ fn previous(pid: u32, limit: Duration, root: &Path) -> io::Result<Previous> {
     }
 }
 
-/// [`wait_for_previous`] on Linux: pidfd_open, the start times in `/proc`, poll, and at the limit
-/// the file `/proc` names and pidfd_send_signal.
+/// [`wait_for_previous`] on Linux: pidfd_open, whether the process is this one's parent and
+/// otherwise the start times in `/proc`, poll, and at the limit the file `/proc` names and
+/// pidfd_send_signal.
 #[cfg(target_os = "linux")]
-fn previous(pid: u32, limit: Duration, root: &Path) -> io::Result<Previous> {
+fn previous(pid: u32, limit: Duration, root: &Path, own_start: OwnStart) -> io::Result<Previous> {
     let pidfd = match platform::pidfd_open(pid)? {
         platform::OpenedPid::Open(pidfd) => pidfd,
         platform::OpenedPid::Gone => return Ok(Previous::Gone),
@@ -194,11 +213,20 @@ fn previous(pid: u32, limit: Duration, root: &Path) -> io::Result<Previous> {
             }
             Err(error) => return Err(error),
         };
-        let own = start_time_at(&Path::new(PROCESSES).join(OWN_PROCESS))?;
+        let own = match own_start {
+            OwnStart::ThisProcess => start_time_at(&Path::new(PROCESSES).join(OWN_PROCESS))?,
+            #[cfg(test)]
+            OwnStart::TargetsTick => target,
+        };
         Some((target, own))
     };
-    if !precedes_waiter(is_parent, times) {
-        return Ok(Previous::Newer);
+    let precedes = precedes_waiter(is_parent, times);
+    // Asked only after the parent check, which a launcher fails only once it has begun to exit, so
+    // that one which exited unreaped before this process looked, in this process's own tick, is
+    // told as exited, not as newer.
+    let exited = !precedes && platform::pidfd_wait(&pidfd, Duration::ZERO)?;
+    if let Some(answer) = unwaited(precedes, exited) {
+        return Ok(answer);
     }
     let begun = Instant::now();
     if platform::pidfd_wait(&pidfd, limit)? {
@@ -233,7 +261,7 @@ fn previous(pid: u32, limit: Duration, root: &Path) -> io::Result<Previous> {
 
 /// [`wait_for_previous`] on a system that cannot be asked whether a process runs.
 #[cfg(not(any(windows, target_os = "linux")))]
-fn previous(_: u32, _: Duration, _: &Path) -> io::Result<Previous> {
+fn previous(_: u32, _: Duration, _: &Path, _: OwnStart) -> io::Result<Previous> {
     Ok(Previous::Unknown)
 }
 
@@ -298,6 +326,22 @@ pub(crate) fn started_before(target: u64, own: u64) -> bool {
 #[cfg(target_os = "linux")]
 fn precedes_waiter(is_parent: bool, times: Option<(u64, u64)>) -> bool {
     is_parent || times.is_some_and(|(target, own)| started_before(target, own))
+}
+
+/// What a wait answers at once for a target it opened, from whether the target is known to have
+/// started before the waiter and whether it has already exited: nothing when it is to be waited
+/// for. One not known to precede the waiter may hold an id the launcher left, and is never waited
+/// for or ended: [`Previous::Exited`] when it has exited, whichever process it was, since the
+/// launcher then has too, and [`Previous::Newer`] while it runs.
+#[cfg(any(windows, target_os = "linux"))]
+fn unwaited(precedes: bool, exited: bool) -> Option<Previous> {
+    match (precedes, exited) {
+        (true, _) => None,
+        (false, true) => Some(Previous::Exited {
+            waited: Duration::ZERO,
+        }),
+        (false, false) => Some(Previous::Newer),
+    }
 }
 
 /// What the wait does at its limit: end the process, when it is a launcher and may be ended, or
@@ -731,6 +775,27 @@ mod tests {
     #[cfg(target_os = "linux")]
     const PARENT_RUN: &str = "handover::tests::handover_parent";
 
+    /// The variable that makes a child of this test program start a late waiter for itself and
+    /// exit at once, as a recovery that hands over does, and gives the waiter's installation
+    /// folder. Unset, as in a run of the tests, [`handover_quick_parent`] does nothing.
+    #[cfg(any(windows, target_os = "linux"))]
+    const QUICK_PARENT: &str = "GDL_HANDOVER_QUICK_PARENT";
+
+    /// The test that starts a late waiter for itself and exits at once.
+    #[cfg(any(windows, target_os = "linux"))]
+    const QUICK_PARENT_RUN: &str = "handover::tests::handover_quick_parent";
+
+    /// The variable that makes a child of this test program wait, as [`WAIT`] gives the wait, only
+    /// once the process it names has exited, and compare that process's start time with its own
+    /// as though both had started in one clock tick. Unset, as in a run of the tests,
+    /// [`handover_late_waiter`] does nothing.
+    #[cfg(any(windows, target_os = "linux"))]
+    const LATE_WAIT: &str = "GDL_HANDOVER_LATE_WAIT";
+
+    /// The test a late waiting child runs alone.
+    #[cfg(any(windows, target_os = "linux"))]
+    const LATE_WAITER: &str = "handover::tests::handover_late_waiter";
+
     /// The line a sleeping child prints once it runs.
     const READY: &str = "ready";
 
@@ -906,9 +971,18 @@ mod tests {
     /// prints what became of it.
     #[test]
     fn handover_waiter() {
-        let Ok(given) = env::var(WAIT) else {
+        let Some((pid, limit, root)) = wait_given(WAIT) else {
             return;
         };
+        write_line(READY);
+        let answer = wait_for_previous(pid, limit, &root);
+        write_line(&format!("{ANSWER}{}", answer_text(&answer)));
+    }
+
+    /// The wait the variable `variable` gives as `<pid>:<limit in milliseconds>:<installation
+    /// folder>`, when it is set.
+    fn wait_given(variable: &str) -> Option<(u32, Duration, PathBuf)> {
+        let given = env::var(variable).ok()?;
         let mut parts = given.splitn(3, ':');
         let mut next = || {
             parts
@@ -918,9 +992,67 @@ mod tests {
         let pid = next().parse().expect("a pid is a number");
         let limit = Duration::from_millis(next().parse().expect("a limit is in milliseconds"));
         let root = PathBuf::from(next());
-        write_line(READY);
-        let answer = wait_for_previous(pid, limit, &root);
+        Some((pid, limit, root))
+    }
+
+    /// Starts a late waiter for this process, then exits at once, as a recovery that hands over
+    /// exits as soon as it has started the new copy, never waiting for it.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn handover_quick_parent() {
+        let Ok(root) = env::var(QUICK_PARENT) else {
+            return;
+        };
+        let given = format!(
+            "{}:{}:{root}",
+            std::process::id(),
+            super::PREVIOUS_WAIT_LIMIT.as_millis()
+        );
+        // The waiter inherits the output pipe and outlives this process, as a new copy does.
+        let _waiter =
+            Started::command(&env::current_exe().unwrap(), LATE_WAITER, LATE_WAIT, &given)
+                .spawn()
+                .unwrap();
+        std::process::exit(0);
+    }
+
+    /// A late waiting child's part of the hand-over tests, which does nothing unless [`LATE_WAIT`]
+    /// is set: once the process it names, which started it, has exited, waits for that process as
+    /// a new launcher copy waits for the one it replaced, its start time compared as though both
+    /// had started in one clock tick, and prints what became of it. That process is to be held
+    /// unreaped until then, as a runner that reads the new copy's output holds the old copy.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn handover_late_waiter() {
+        let Some((pid, limit, root)) = wait_given(LATE_WAIT) else {
+            return;
+        };
+        exited_unreaped(pid);
+        let answer = super::previous(pid, limit, &root, super::OwnStart::TargetsTick);
         write_line(&format!("{ANSWER}{}", answer_text(&answer)));
+    }
+
+    /// Waits up to [`CHILD_DEADLINE`] for the process `pid` to exit, and fails when it still runs
+    /// then, or when the system no longer knows it, as it knows no process that was reaped.
+    #[cfg(any(windows, target_os = "linux"))]
+    #[track_caller]
+    fn exited_unreaped(pid: u32) {
+        #[cfg(target_os = "linux")]
+        let exited = match crate::platform::pidfd_open(pid).unwrap() {
+            crate::platform::OpenedPid::Open(pidfd) => {
+                crate::platform::pidfd_wait(&pidfd, CHILD_DEADLINE).unwrap()
+            }
+            crate::platform::OpenedPid::Gone => panic!("process {pid} was reaped"),
+            crate::platform::OpenedPid::Unsupported => panic!("this kernel has no pidfd_open"),
+        };
+        #[cfg(windows)]
+        let exited = match crate::platform::open_process(pid).unwrap() {
+            crate::platform::OpenedProcess::Open(process) => {
+                crate::platform::wait_process(&process, CHILD_DEADLINE).unwrap()
+            }
+            crate::platform::OpenedProcess::Gone => panic!("process {pid} was reaped"),
+        };
+        assert!(exited, "process {pid} still runs");
     }
 
     /// Starts a waiter for this process, then exits when its own parent releases its input.
@@ -1313,6 +1445,56 @@ mod tests {
         assert!(!super::precedes_waiter(false, Some((tick + 1, tick))));
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_target_not_known_to_precede_is_told_as_exited_or_newer() {
+        let exited = Some(Previous::Exited {
+            waited: Duration::ZERO,
+        });
+        let tick = 133_000_000_000_000_000;
+        // Started in the waiter's tick, or after it: never waited for, and told by whether it has
+        // exited.
+        for target in [tick, tick + 1] {
+            let precedes = started_before(target, tick);
+            assert_eq!(super::unwaited(precedes, true), exited, "{target}");
+            assert_eq!(
+                super::unwaited(precedes, false),
+                Some(Previous::Newer),
+                "{target}"
+            );
+        }
+        // Started before it: waited for, whether or not it has exited yet.
+        for has_exited in [true, false] {
+            assert_eq!(
+                super::unwaited(started_before(tick - 1, tick), has_exited),
+                None
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_launcher_of_the_same_tick_is_waited_for_as_the_parent_and_told_as_exited_once_gone() {
+        // The launcher that started the waiter in its own tick: waited for while it is the
+        // waiter's parent, and, once it has exited and is the parent no longer, told as exited.
+        let tie = Some((123_456, 123_456));
+        let parent = super::precedes_waiter(true, None);
+        assert_eq!(super::unwaited(parent, false), None);
+        assert_eq!(super::unwaited(parent, true), None);
+        let gone_from_parent = super::precedes_waiter(false, tie);
+        assert_eq!(
+            super::unwaited(gone_from_parent, true),
+            Some(Previous::Exited {
+                waited: Duration::ZERO
+            })
+        );
+        // Still running, it is no launcher that started the waiter, but a process that took an id.
+        assert_eq!(
+            super::unwaited(gone_from_parent, false),
+            Some(Previous::Newer)
+        );
+    }
+
     #[test]
     fn the_limit_without_the_right_to_end_leaves_it() {
         assert_eq!(at_the_limit(true, true), Ok(()));
@@ -1541,6 +1723,27 @@ mod tests {
         assert!(parent.ended().success());
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_launcher_that_exited_in_the_new_copys_tick_is_told_as_exited() {
+        // A recovery that hands over may start the new copy within its own clock tick and exit
+        // before the copy looks. Held unreaped, as a runner that reads the copy's output holds it,
+        // it is opened all the same, is no longer the copy's parent, and started in the copy's
+        // tick: not known to precede the copy, it is not waited for, and it is told as exited.
+        let _one = crate::one_test_child();
+        let dir = installation();
+        let mut parent = Started::start(
+            &env::current_exe().unwrap(),
+            QUICK_PARENT_RUN,
+            QUICK_PARENT,
+            dir.path().to_str().unwrap(),
+        );
+        let answer = parent.line_starting(ANSWER);
+        assert_eq!(answer, format!("{ANSWER}{EXITED}0"), "{:?}", parent.seen);
+        // Reaped only now, once the waiter has looked.
+        assert!(parent.ended().success());
+    }
+
     #[test]
     fn a_gone_process_is_gone() {
         let _one = crate::one_test_child();
@@ -1551,12 +1754,13 @@ mod tests {
         drop(child);
         // Reaped, and its handle dropped. On Windows another program may hold the process that
         // ended for a moment, a scanner among them, and the system knows its id until it lets go;
-        // a process known so is this test's child, which started after the test.
+        // a process known so is this test's child, which started after the test and has exited, or
+        // one started since that took its id.
         let begun = Instant::now();
         loop {
             match wait_for_previous(pid, Duration::ZERO, dir.path()).unwrap() {
                 Previous::Gone => break,
-                Previous::Newer if begun.elapsed() < GONE_WITHIN => {
+                Previous::Exited { .. } | Previous::Newer if begun.elapsed() < GONE_WITHIN => {
                     thread::sleep(RETRY_INTERVAL);
                 }
                 other => panic!("{other:?} after {:?}", begun.elapsed()),

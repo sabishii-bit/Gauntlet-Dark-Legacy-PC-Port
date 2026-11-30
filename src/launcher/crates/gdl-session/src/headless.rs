@@ -350,8 +350,9 @@ pub fn open_own_file() -> OwnFile {
 ///   which a launcher that ran the update starts with its own process's id, as [`hand_over`]
 ///   starts it: the installation is the folder of the program's own file. It waits for that
 ///   process to exit, as [`wait_for_previous`] waits for it, and writes what became of it:
-///   `previous: gone`, `previous: newer` for a process that started no earlier than this one,
-///   `previous: exited after <ms> ms`, `previous: ended` for a launcher ended at the limit,
+///   `previous: gone`, `previous: newer` for a running process not known to have started before
+///   this one, `previous: exited after <ms> ms` (0 for a process that had already exited, whether
+///   or not it started first), `previous: ended` for a launcher ended at the limit,
 ///   `previous: lingering notALauncher` or `previous: lingering noRight` for a process left
 ///   running, or `previous: unknown` on a system that cannot be asked. Then it removes the
 ///   installation's retired launcher copies that no journal names, as [`sweep_retired`] removes
