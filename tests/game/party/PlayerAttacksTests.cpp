@@ -1683,14 +1683,24 @@ TEST_CASE("a charge deals the original's 3, twice that grown, and still throws d
         actor.save().progress().inventory.addPowerup(powerup::kSpecial, powerup::kGrowth, 0, 60);
     }
     PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
-    f.opponents.strikeEnemy(twin, grown ? 6.0f : 3.0f, EnemyHit::kKnockDown, actor.facing(),
-                            actor.player(), f.players, true, enemies.positionOf(twin));
+    // Its twin is struck so along the facing, lifted by a twentieth of the blow, at most 2.
+    const f32 blow = grown ? 6.0f : 3.0f;
+    Vec3 knock = actor.facing();
+    knock.y = std::min(0.05f * blow, 2.0f);
+    f.opponents.strikeEnemy(twin, blow, EnemyHit::kKnockDown, knock, actor.player(), f.players,
+                            true, enemies.positionOf(twin));
     CHECK(enemies.healthOf(against) < whole);
     CHECK(enemies.healthOf(against) == enemies.healthOf(twin));
     REQUIRE(enemies.positionOf(against).y == 0.0f);
     enemies.update(2, 1.0f / 30, {});
     CHECK(enemies.pushCountOf(against) == 1);    // thrown down
     CHECK(enemies.positionOf(against).y > 0.0f); // and lifted off its feet
+    // As far and as high as its twin.
+    const Vec3 thrown = enemies.positionOf(against) - Vec3{0, 0, 1.5f};
+    const Vec3 twinThrown = enemies.positionOf(twin) - Vec3{20, 0, 20};
+    CHECK(thrown.x == Approx(twinThrown.x).margin(1e-4f));
+    CHECK(thrown.y == Approx(twinThrown.y).margin(1e-4f));
+    CHECK(thrown.z == Approx(twinThrown.z).margin(1e-4f));
     f.opponents.close();
 }
 
@@ -1703,41 +1713,33 @@ TEST_CASE("a charge throws down only the creature ahead of it, one a frame",
     std::vector<Vec3> grunts;
     std::vector<bool> struck; ///< which grunts the charge strikes; none listed: any one of them
     std::optional<Vec3> boss;
-    std::string_view what; ///< the section, for its failures
     SECTION("of a grunt ahead and one beside it, only the one ahead") {
-        what = "of a grunt ahead and one beside it, only the one ahead";
         grunts = {{0, 0, 1.5f}, {2.4f, 0, 0}};
         struck = {true, false};
     }
     SECTION("of two grunts ahead to either side, only one") {
-        what = "of two grunts ahead to either side, only one";
         grunts = {{-1.6f, 0, 1.6f}, {1.6f, 0, 1.6f}};
     }
     SECTION("a grunt ahead, two units past the charger's whole width") {
-        what = "a grunt ahead, two units past the charger's whole width";
         grunts = {{0, 0, 3.6f}};
         struck = {true};
     }
     SECTION("not a grunt behind, though against it") {
-        what = "not a grunt behind, though against it";
         grunts = {{0, 0, -2.5f}};
         struck = {false};
     }
     // A boss nearer ahead is the frame's pick, so the charge strikes nothing, unless the step met
     // a grunt no further from its end than the boss (PlayerCollideItems, pmotion.c 4146-4186).
     SECTION("not a grunt beyond the step's reach while a boss stands nearer ahead") {
-        what = "not a grunt beyond the step's reach while a boss stands nearer ahead";
         grunts = {{0, 0, 3.2f}};
         struck = {false};
         boss = Vec3{2.2f, 0, 2.8f};
     }
     SECTION("but that grunt with no boss there") {
-        what = "but that grunt with no boss there";
         grunts = {{0, 0, 3.2f}};
         struck = {true};
     }
     SECTION("and a grunt the step ran into straight ahead, boss or not") {
-        what = "and a grunt the step ran into straight ahead, boss or not";
         grunts = {{0, 0, 2.5f}};
         struck = {true};
         boss = Vec3{2.2f, 0, 2.8f};
@@ -1772,7 +1774,6 @@ TEST_CASE("a charge throws down only the creature ahead of it, one a frame",
     charger.meleeFacing = Vec3{0, 0, 1};
     f.targets.players = f.players;
     PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
-    CAPTURE(what);
     s32 hurt = 0;
     for (usize i = 0; i < ids.size(); ++i) {
         CAPTURE(i);
@@ -1963,6 +1964,63 @@ TEST_CASE("a shielded charger burns or shocks the creature ahead of it, and neve
     enemies.update(2, ChargeScene::kFrame, {});
     CHECK(enemies.pushCountOf(s.grunt) == (fire ? 0 : 1));
     s.f.opponents.close();
+}
+
+TEST_CASE("a lightning shield's shock holds a great one or the boss a second for its bearer",
+          "[game][player-attacks][shield][hit-wait]") {
+    // The shock's priority of a second refuses a great one or boss whose four waits still hold
+    // the bearer's seat and one (CritterNoHit), and holds the part it struck after every attempt
+    // (fn_80037ED0, pmotion.c 3633-3636): one standing against it is shocked once a second. Each
+    // shock bursts as the element's hit on what it struck (CritterDamage).
+    const bool boss = GENERATE(false, true);
+    CAPTURE(boss);
+    const auto root = turboAssets();
+    Fixture f;
+    REQUIRE(f.classes.load(root / "pdata"));
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    auto& bearer = f.players[0];
+    bearer.figure = PlayerFigure::load(f.device, root, bearer.actor.save(), Entrance::Skip);
+    REQUIRE(bearer.figure);
+    bearer.actor.save().progress().inventory.addPowerup(powerup::kArmor, armor::kElectricArmor, 0,
+                                                        60);
+    f.targets.players = f.players;
+    auto& critters = f.opponents.critters();
+    auto& bosses = f.opponents.bosses();
+    if (boss) {
+        // Its body, of radius three, half a unit past the bearer's whole width ahead: within
+        // the shield's unit.
+        bosses.open(f.device, test::headedBodyAssets(), nullptr, {}, 'A');
+        REQUIRE(bosses.spawn(boss_type::kChimera, {0, 0, 3 + bearer.actor.reach() + 0.5f}, 0));
+        bosses.wake();
+    } else {
+        // A golem of radius one as far ahead, held where it stands with its clock running.
+        critters.open(f.device, plainGolemAssets(), nullptr, {}, 'G');
+        const auto golem = critters.spawnGolem({0, 0, 1 + bearer.actor.reach() + 0.5f}, 0);
+        REQUIRE(golem);
+        critters.freeze(*golem, std::numeric_limits<s32>::max());
+    }
+    const std::string_view burst = damage::hitEffect(damage::kElectric, false);
+    std::vector<s32> shocked;
+    for (s32 frame = 0; frame < 40; ++frame) {
+        CAPTURE(frame);
+        if (boss) {
+            bosses.update(2, 1.0f / 30, {});
+        } else {
+            critters.update(2, 1.0f / 30, {});
+        }
+        (void)(boss ? bosses.takeCues() : critters.takeCues());
+        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+        const auto cues = boss ? bosses.takeCues() : critters.takeCues();
+        if (std::ranges::any_of(cues, [&](const CombatCue& cue) { return cue.tree == burst; })) {
+            shocked.push_back(frame);
+        }
+    }
+    // Thirty frames' f32 seconds may fall either side of the second.
+    REQUIRE(shocked.size() == 2);
+    CHECK(shocked[0] == 0);
+    CHECK(shocked[1] >= 30);
+    CHECK(shocked[1] <= 31);
+    f.opponents.close();
 }
 
 TEST_CASE("an unshielded charger strikes the creature ahead of it from its charge's first frame",
@@ -4737,7 +4795,8 @@ TEST_CASE("a halo wearer stopped dead short of Death by Auto Attack still drains
     CHECK(*caughtFrom >= hold - 1e-4f);
     CHECK(*caughtFrom < hold + stride);
     // A point each 30 Hz frame of the hold, the first at once.
-    CHECK(full - enemies.healthOf(*death) == static_cast<f32>((heldTicks + 1) / 2));
+    const s32 drains = (heldTicks + 1) / 2;
+    CHECK(full - enemies.healthOf(*death) == static_cast<f32>(drains));
     const auto returns = enemies.takeDeathEvents();
     CHECK(std::ranges::count_if(returns, [](const DeathEvent& event) {
               return event.kind == DeathEvent::Kind::Return;
@@ -5121,14 +5180,25 @@ TEST_CASE("a shield harms only what lies ahead of its bearer, or what it stands 
           "[game][player-attacks][shield]") {
     // The shields strike the frame's one PlayerGetTarget pick (pmotion.c 1641): what the step
     // met, when it lies ahead or the bearer stands inside it, else the nearest thing the search
-    // finds ahead, which must be a creature. The bearer faces +z.
+    // finds ahead, which must be a creature. The bearer faces +z, and ahead is that way unless a
+    // case has the frame's motion look elsewhere (meleeFacing, the heading of pmotion.c 1565).
     const u32 shield = GENERATE(armor::kFireArmor, armor::kElectricArmor);
     Vec3 grunt{0};
     std::string barrelAt = "[0,0,-30]"; // out of the way
     std::optional<Vec3> stepFrom;       // where this frame's step began, from where it ended
+    std::optional<Vec3> heading;        // the way the frame's motion looks, when not the facing
     bool harmed = false;
     SECTION("a grunt behind it, though against it, is spared") {
         grunt = {0, 0, -2.5f};
+    }
+    SECTION("a grunt the way its motion looks is harmed, though beside the body") {
+        grunt = {2.3f, 0, 0};
+        heading = Vec3{1, 0, 0};
+        harmed = true;
+    }
+    SECTION("and one ahead of the body is spared while the motion looks aside") {
+        grunt = {0, 0, 2.3f};
+        heading = Vec3{1, 0, 0};
     }
     SECTION("a grunt against it ahead and to one side is harmed") {
         grunt = {1.0f, 0, 2.3f};
@@ -5150,7 +5220,7 @@ TEST_CASE("a shield harms only what lies ahead of its bearer, or what it stands 
         grunt = {0, 0, -1.0f};
         stepFrom = Vec3{0, 0, -0.5f};
     }
-    CAPTURE(shield, grunt.x, grunt.z, barrelAt, stepFrom.has_value());
+    CAPTURE(shield, grunt.x, grunt.z, barrelAt, stepFrom.has_value(), heading.has_value());
     Fixture f;
     const auto root = turboAssets();
     writeTextFile(root / "PLAYERS/WAR/YEL/world.json",
@@ -5172,6 +5242,7 @@ TEST_CASE("a shield harms only what lies ahead of its bearer, or what it stands 
         player.attackStep = PlayerRuntime::AttackStep{player.actor.followPoint() + *stepFrom,
                                                       player.actor.followPoint()};
     }
+    player.meleeFacing = heading;
     f.targets.players = f.players;
     auto& enemies = f.opponents.enemies();
     EnemyScales scales;
