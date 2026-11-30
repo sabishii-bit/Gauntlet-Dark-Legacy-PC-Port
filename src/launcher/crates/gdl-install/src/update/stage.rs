@@ -43,20 +43,14 @@ use crate::hold::{HeldGame, game_closed_holding};
 #[cfg(windows)]
 use crate::icon::{DISC_ICON, Personalised};
 use crate::install::{CHECK_GAME, Changes, SPACE_MARGIN};
+#[cfg(unix)]
+use crate::install::{FILE_MODE, PROGRAM_MODE, set_mode};
 use crate::payload::{BUILD_INFO, BuildInfo, Payload};
 use crate::probe::GameStartError;
 #[cfg(windows)]
 use crate::receipt::DiscIcon;
 use crate::receipt::{MAX_RECEIPT_LEN, Receipt, installed_launcher_name};
 use crate::sections::{SectionView, Sections};
-
-/// The mode of the game's executable and the launcher copy, which run as programs.
-#[cfg(unix)]
-pub(super) const PROGRAM_MODE: u32 = 0o755;
-
-/// The mode of every other file of the runtime.
-#[cfg(unix)]
-const FILE_MODE: u32 = 0o644;
 
 /// How far the staging's work has come, in bytes: the installed files hashed again, then the
 /// runtime's files and the launcher copy written.
@@ -856,12 +850,4 @@ pub(super) fn close_synced(file: File, path: &Path) -> Result<(), UpdateError> {
         path: path.to_path_buf(),
         source,
     })
-}
-
-/// Gives the open file `file` the mode `mode`.
-#[cfg(unix)]
-pub(super) fn set_mode(file: &File, mode: u32) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
-    file.set_permissions(fs::Permissions::from_mode(mode))
 }

@@ -21,8 +21,6 @@ use tar::{Archive, Entries, Entry, EntryType, Header};
 
 use super::journal::DOWNLOAD_PREFIX;
 use super::stage::close_synced;
-#[cfg(unix)]
-use super::stage::{PROGRAM_MODE, set_mode};
 use super::{
     DOWNLOAD, Update, UpdateError, UpdateFailure, UpdateOutcome, files_error, payload_error,
     sections_error, unchanged,
@@ -30,6 +28,8 @@ use super::{
 use crate::faults::FaultPoint;
 use crate::folder::InstallLock;
 use crate::install::{Changes, remove_staging};
+#[cfg(unix)]
+use crate::install::{PROGRAM_MODE, set_mode};
 use crate::payload::{Payload, PayloadError};
 use crate::recover::Recovered;
 use crate::sections::{SectionView, Sections, SectionsError};

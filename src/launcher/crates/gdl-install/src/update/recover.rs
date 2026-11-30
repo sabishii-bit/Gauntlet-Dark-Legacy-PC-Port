@@ -9,12 +9,14 @@
 
 use std::path::Path;
 
-use gdl_files::{FilesError, PAYLOAD_NAMES, RelPath};
+use gdl_files::FilesError;
 use gdl_release::Platform;
 
 use super::journal::{JournalFile, UPDATE_BACKUP, UpdateJournal, UpdatePhase};
 use super::settings::UpdateSettings;
-use super::swap::{clean_up, commit_receipt, holds_digest, is_there, receipt_committed, roll_back};
+use super::swap::{
+    clean_up, commit_receipt, holds_digest, is_there, journal_name, receipt_committed, roll_back,
+};
 use super::{RetiredCopy, UpdateError};
 use crate::faults::{FaultPoint, FaultPoints};
 use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE};
@@ -135,14 +137,14 @@ fn every_move_made(folder: &InstallFolder, journal: &UpdateJournal) -> Result<bo
     let aside = state.join(UPDATE_BACKUP);
     let there = |path: &Path| is_there(path).map_err(recovery_error);
     for text in &journal.backup {
-        let name = journal_name(text)?;
+        let name = journal_name(text).map_err(recovery_error)?;
         let removed = !journal.publish.contains(text);
         if !there(&name.path_under(&aside))? || (removed && there(&name.path_under(root))?) {
             return Ok(false);
         }
     }
     for text in &journal.publish {
-        let name = journal_name(text)?;
+        let name = journal_name(text).map_err(recovery_error)?;
         if !there(&name.path_under(root))? || there(&name.path_under(&staging))? {
             return Ok(false);
         }
@@ -165,14 +167,6 @@ fn digest_at(path: &Path, expected: &str) -> Result<bool, RecoverError> {
     holds_digest(path, expected).map_err(|source| RecoverError::Io {
         path: path.to_path_buf(),
         source,
-    })
-}
-
-/// The name `text` an update's journal lists, as a name under the installation's top: one the
-/// journal's reading held to the payload's rules.
-fn journal_name(text: &str) -> Result<RelPath, RecoverError> {
-    RelPath::parse(text, &PAYLOAD_NAMES).map_err(|refused| RecoverError::UpdateInconsistent {
-        detail: format!("the journal names {text:?}: {refused}").into(),
     })
 }
 

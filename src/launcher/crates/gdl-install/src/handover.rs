@@ -26,6 +26,8 @@ use crate::folder::{InstallFolder, JOURNAL_DIR, LockError, STATE_DIR, names_in};
 use crate::install::INSTALL_JOURNAL;
 #[cfg(any(windows, target_os = "linux"))]
 use crate::platform;
+#[cfg(target_os = "linux")]
+use crate::probe::{PROCESS_EXECUTABLE, PROCESSES};
 use crate::receipt::installed_launcher_name;
 use crate::recover::{RecoverError, jobs_left};
 use crate::update::{UPDATE_JOURNAL, UpdateJournal, is_retired_launcher_name, retired_name};
@@ -56,10 +58,6 @@ const ENDED_EXIT_CODE: u32 = 1;
 #[cfg(target_os = "linux")]
 const DELETED_SUFFIX: &str = " (deleted)";
 
-/// Where Linux lists its processes, a folder for each, named by its id.
-#[cfg(target_os = "linux")]
-const PROCESSES: &str = "/proc";
-
 /// The folder in [`PROCESSES`] of the process that looks into it.
 #[cfg(target_os = "linux")]
 const OWN_PROCESS: &str = "self";
@@ -67,10 +65,6 @@ const OWN_PROCESS: &str = "self";
 /// The file in a process's folder that holds its status line.
 #[cfg(target_os = "linux")]
 const PROCESS_STAT: &str = "stat";
-
-/// The link in a process's folder to the file the process runs.
-#[cfg(target_os = "linux")]
-const PROCESS_EXECUTABLE: &str = "exe";
 
 /// The field of the status line that holds when the process started, in clock ticks since the
 /// system started, counted from 1 as proc_pid_stat(5) counts them.

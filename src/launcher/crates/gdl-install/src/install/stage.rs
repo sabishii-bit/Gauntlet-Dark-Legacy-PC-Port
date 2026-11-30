@@ -50,13 +50,14 @@ use crate::receipt::{
 };
 use crate::sections::{Sections, SectionsError};
 
-/// The mode of the game's executable and the launcher's copy, which run as programs.
+/// The mode of the game's executable and the launcher's copy, which run as programs, whichever
+/// job writes them.
 #[cfg(unix)]
-const PROGRAM_MODE: u32 = 0o755;
+pub(crate) const PROGRAM_MODE: u32 = 0o755;
 
-/// The mode of every other file of the runtime.
+/// The mode of every other file of the runtime, whichever job writes it.
 #[cfg(unix)]
-const FILE_MODE: u32 = 0o644;
+pub(crate) const FILE_MODE: u32 = 0o644;
 
 /// How far an install's work has come, in bytes: the sections read, then the runtime, the disc
 /// and the launcher's copy written.
@@ -994,7 +995,7 @@ fn close_synced(file: File, path: &Path) -> Result<(), InstallError> {
 
 /// Gives the open file `file` the mode `mode`.
 #[cfg(unix)]
-fn set_mode(file: &File, mode: u32) -> io::Result<()> {
+pub(crate) fn set_mode(file: &File, mode: u32) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
     file.set_permissions(fs::Permissions::from_mode(mode))

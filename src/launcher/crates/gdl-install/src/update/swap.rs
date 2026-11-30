@@ -741,8 +741,9 @@ impl<'a> TakingBack<'a> {
     }
 }
 
-/// The name `text` a journal lists, as a name under the installation's top.
-fn journal_name(text: &str) -> Result<RelPath, UpdateError> {
+/// The name `text` an update's journal lists, as a name under the installation's top: one the
+/// journal's reading held to the payload's rules.
+pub(super) fn journal_name(text: &str) -> Result<RelPath, UpdateError> {
     RelPath::parse(text, &PAYLOAD_NAMES)
         .map_err(|refused| inconsistent(format!("the journal names {text:?}: {refused}")))
 }

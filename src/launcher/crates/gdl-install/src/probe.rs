@@ -73,11 +73,11 @@ const ERROR_SHARING_VIOLATION: i32 = 32;
 
 /// Where Linux lists its processes, a folder for each, named by its id.
 #[cfg(target_os = "linux")]
-const PROCESSES: &str = "/proc";
+pub(crate) const PROCESSES: &str = "/proc";
 
 /// The link in a process's folder to the file the process runs.
 #[cfg(target_os = "linux")]
-const PROCESS_EXECUTABLE: &str = "exe";
+pub(crate) const PROCESS_EXECUTABLE: &str = "exe";
 
 /// Checks that the game whose executable is `executable` is closed, so that the launcher never
 /// changes or replaces an installation's files under a running game.

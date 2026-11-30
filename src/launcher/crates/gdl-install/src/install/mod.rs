@@ -38,6 +38,8 @@ pub(crate) use journal::{InstallJournal, remove_if_there};
 pub(crate) use recover::{Found, judge_stamps, recover_install_held};
 pub use recover::{RECOVER_INSTALL, RecoveryError, RecoveryOutcome, recover_install};
 pub(crate) use rollback::remove_staging;
+#[cfg(unix)]
+pub(crate) use stage::{FILE_MODE, PROGRAM_MODE, set_mode};
 
 use self::settings::InstallSettings;
 use self::stage::Install;
