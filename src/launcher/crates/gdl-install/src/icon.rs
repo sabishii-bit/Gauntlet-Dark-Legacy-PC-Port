@@ -489,7 +489,7 @@ pub(crate) mod tests {
 
     /// Where a program's first header keeps the offset of its PE signature.
     #[cfg(windows)]
-    const PE_OFFSET_AT: usize = 0x3C;
+    pub(crate) const PE_OFFSET_AT: usize = 0x3C;
 
     /// Where, from the PE signature, the count of the program's sections is kept.
     #[cfg(windows)]
@@ -587,7 +587,7 @@ pub(crate) mod tests {
     }
 
     /// The TPL the vectors name `name`, as the icon tests build it.
-    fn built(name: &str) -> Vec<u8> {
+    pub(crate) fn built(name: &str) -> Vec<u8> {
         match name {
             "rgb5a3" => tpl(FORMAT_RGB5A3, 8, 8),
             "rgb565" => tpl(FORMAT_RGB565, 8, 8),

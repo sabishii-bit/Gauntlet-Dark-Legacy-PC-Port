@@ -957,7 +957,7 @@ mod tests {
         tree_entries,
     };
     #[cfg(windows)]
-    use gdl_fixtures::{FixtureParts, fake_sign, long_root, tpl};
+    use gdl_fixtures::{FixtureParts, fake_sign, long_root};
     use gdl_media::Sha256Digest;
     use gdl_release::{
         Asset, CheckedList, ChecksumList, Downloaded, Platform, REPOSITORY, Release, ReleaseError,
@@ -982,7 +982,7 @@ mod tests {
     #[cfg(windows)]
     use crate::icon::personalise;
     #[cfg(windows)]
-    use crate::icon::tests::assert_carries_the_golden_icon;
+    use crate::icon::tests::{PE_OFFSET_AT, assert_carries_the_golden_icon, built};
     use crate::inspect::FolderState;
     use crate::install::tests::{AlphaWatch, assert_no_alpha_name};
     use crate::install::{Changes, INSTALL_JOURNAL, RecoveryOutcome, SPACE_MARGIN, Unrecorded};
@@ -1788,16 +1788,8 @@ mod tests {
         }
     }
 
-    /// The encoding of the disc's icon that the tests setting it into a real program lay out:
-    /// RGB5A3, whose resources the icon vectors hold.
-    #[cfg(windows)]
-    const ICON_ENCODING: u32 = 5;
-
-    /// The side, in pixels, of that icon.
-    #[cfg(windows)]
-    const ICON_SIDE: u16 = 8;
-
-    /// The icon vectors' name for that icon's resources.
+    /// The icon vectors' name for the disc's icon that the tests setting it into a real program
+    /// lay out, a TPL whose resources the vectors hold.
     #[cfg(windows)]
     const ICON_RESOURCES: &str = "rgb5a3";
 
@@ -1810,10 +1802,10 @@ mod tests {
     #[cfg(windows)]
     const DOS_STUB_MESSAGE: &[u8] = b"cannot be run in DOS mode";
 
-    /// Where a Windows program's first header keeps the offset of its PE header, where its DOS stub
-    /// ends.
+    /// FILE_SHARE_READ: what a handle that lets others only read beside it shares, as a scanner's
+    /// look at a downloaded file, or a program still reading an installed file it opened, may.
     #[cfg(windows)]
-    const PE_HEADER_OFFSET_AT: usize = 0x3C;
+    const SHARE_READ: u32 = 0x1;
 
     /// The program running these tests, a real linker's output with no signature: a program whose
     /// resources the system edits, and that it maps as it maps a library a game loads.
@@ -1823,19 +1815,20 @@ mod tests {
     }
 
     /// `program` with one letter of its DOS stub's message changed: another build to every digest,
-    /// the same program to the system.
+    /// the same program to the system. The stub ends where the PE signature the first header
+    /// points to begins.
     #[cfg(windows)]
     fn another_build(program: &[u8]) -> Vec<u8> {
-        let field: [u8; 4] = program[PE_HEADER_OFFSET_AT..][..4].try_into().unwrap();
+        let field: [u8; 4] = program[PE_OFFSET_AT..][..4].try_into().unwrap();
         let stub_end = usize::try_from(u32::from_le_bytes(field)).unwrap();
         let at = program[..stub_end]
             .windows(DOS_STUB_MESSAGE.len())
             .position(|window| window == DOS_STUB_MESSAGE)
             .expect("the program's DOS stub carries its message");
-        let mut built = program.to_vec();
-        built[at] = built[at].to_ascii_uppercase();
-        assert!(built[at] != program[at], "the stub's message changed");
-        built
+        let mut rebuilt = program.to_vec();
+        rebuilt[at] = rebuilt[at].to_ascii_uppercase();
+        assert!(rebuilt[at] != program[at], "the stub's message changed");
+        rebuilt
     }
 
     /// An installation at `root` of the standard runtime of [`INSTALLED`] whose executable is
@@ -1845,7 +1838,7 @@ mod tests {
     fn program_installation_at(root: &Path, program: &[u8]) -> InstallFixture {
         let mut runtime = RuntimeFiles::standard(this_platform().as_str(), INSTALLED);
         set_file(&mut runtime, executable(), program);
-        let icon = tpl(ICON_ENCODING, ICON_SIDE, ICON_SIDE);
+        let icon = built(ICON_RESOURCES);
         let parts = FixtureParts {
             icon: Some(&icon),
             launcher: None,
@@ -2873,9 +2866,6 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         use std::thread;
 
-        /// FILE_SHARE_READ: what a handle that lets others only read beside it shares, as a
-        /// scanner's look at a downloaded file may.
-        const SHARE_READ: u32 = 0x1;
         /// How long the download folder's removal is held up: well inside the retries a held file
         /// gets, and long enough for the update to be removing the folder by then.
         const HELD_UP: Duration = Duration::from_secs(1);
@@ -4312,13 +4302,44 @@ mod tests {
         let fixture = program_installation_at(&root, &shipped);
         let told = RefCell::new(Vec::new());
         let notify = |executable: &Path| told.borrow_mut().push(executable.to_path_buf());
-        let settings = setting_the_icon(&probe_game_version_with, &notify);
+        // Each run of the real probe: the program it ran, and the status that program ended with.
+        let ran = RefCell::new(Vec::new());
+        let probe = |program: &Path, cancel: &Cancel| {
+            let probed = probe_game_version_with(program, cancel);
+            let status = probed.as_ref().ok().and_then(|probe| probe.status.code());
+            ran.borrow_mut().push((program.to_path_buf(), status));
+            probed
+        };
+        let settings = setting_the_icon(&probe, &notify);
         let mut runtime = fixture.runtime.next(NEXT);
         let changed = another_build(&shipped);
         let mut source = carrying_program(base.path(), "next-launcher", &mut runtime, &changed);
         let done = updated(update_simply(&fixture, &mut source, NEXT, &settings));
         // The copy of this program in the staging started and ended, and so did the installed
         // one: its test harness takes no `--version`, and ends with a status of its own.
+        let ran = ran.into_inner();
+        let [
+            (staged, Some(staged_status)),
+            (installed, Some(installed_status)),
+        ] = ran.as_slice()
+        else {
+            panic!("{ran:?}");
+        };
+        let in_state = staged.strip_prefix(root.join(STATE_DIR)).unwrap();
+        let parts: Vec<&str> = in_state.iter().map(|part| part.to_str().unwrap()).collect();
+        assert!(
+            matches!(
+                parts.as_slice(),
+                [staging, name]
+                    if staging.starts_with(UPDATE_STAGING_PREFIX) && *name == executable()
+            ),
+            "{staged:?}"
+        );
+        assert_ne!(*staged_status, 0);
+        let game = root.join(executable());
+        assert_eq!(*installed, game);
+        assert_ne!(*installed_status, 0);
+        // The update went on with the staged copy's failure as its notice.
         assert_eq!(done.probed, Probed::Staged);
         match done.notices.as_slice() {
             [
@@ -4326,10 +4347,9 @@ mod tests {
                     status: Some(status),
                     ..
                 },
-            ] => assert_ne!(*status, 0),
+            ] => assert_eq!(status, staged_status),
             other => panic!("{other:?}"),
         }
-        let game = root.join(executable());
         let installed = fs::read(&game).unwrap();
         assert!(installed != changed, "the executable is as shipped");
         assert_carries_the_golden_icon(&game, ICON_RESOURCES);
@@ -5360,10 +5380,6 @@ mod tests {
     #[test]
     fn a_backup_file_held_open_defers_the_cleanup() {
         use std::os::windows::fs::OpenOptionsExt;
-
-        /// FILE_SHARE_READ: what a handle that lets others only read beside it shares, as a
-        /// program still reading an installed file it opened may.
-        const SHARE_READ: u32 = 0x1;
 
         let (dir, fixture) = players_installation();
         let root = fixture.root.clone();
