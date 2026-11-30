@@ -306,10 +306,16 @@ impl JournalFile {
     }
 
     /// Moves the journal to rolling back: what the swap moved goes back to where it was, and the
-    /// next start goes on taking it back whatever stops this one.
+    /// next start goes on taking it back whatever stops this one. A write that fails leaves the
+    /// journal, and what this holds of it, in the phase it was in.
     pub(super) fn rolling_back(&mut self) -> Result<(), UpdateError> {
+        let phase = self.journal.phase;
         self.journal.phase = UpdatePhase::RollingBack;
-        self.write()
+        let written = self.write();
+        if written.is_err() {
+            self.journal.phase = phase;
+        }
+        written
     }
 
     /// Moves the journal to committed: the receipt is written, and only cleaning up is left.

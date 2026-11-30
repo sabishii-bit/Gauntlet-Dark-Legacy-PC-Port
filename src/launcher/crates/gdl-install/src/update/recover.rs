@@ -233,23 +233,23 @@ mod tests {
 
     use gdl_files::{Cancel, FilesError, Hold, Job, retry_locked};
     use gdl_fixtures::{InstallFixture, pretty_json, snapshot};
-    use serde_json::{Value, json};
+    use serde_json::{Map, Value, json};
     use tempfile::TempDir;
 
     use super::super::tests::{
         Contents, Heard, INSTALLED, NEXT, OnceJournalled, StartedLater, Told, answering, as_it_is,
-        bundled, bundled_as, contents_of, executable, failed, journal_phase, launcher_copy,
-        next_in_new_folders, nothing_recovered, players_installation, receipt_at, recover_by,
-        recover_simply, retired_copies, rolled_back, stagings, standing_in, state_names, update_by,
-        update_simply, updated, version,
+        bundled, bundled_as, contents_of, executable, failed, journal_pending, journal_phase,
+        launcher_copy, next_in_new_folders, nothing_recovered, players_installation, receipt_at,
+        recover_by, recover_simply, retired_copies, rolled_back, stagings, standing_in,
+        state_names, update_by, update_simply, updated, version,
     };
     use super::super::{
         CHECK_INSTALLED, FINISH_CLEANUP, PlanSource, RECOVER_UPDATE, SourceSummary, UPDATE_BACKUP,
         UPDATE_JOURNAL, UpdateError, UpdatePlan, UpdateSettings, VERIFY_DOWNLOAD,
         installed_release, plan_update,
     };
-    use super::recovery_error;
-    use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, PanicAt};
+    use super::{JournalFile, UpdateJournal, UpdatePhase, recovery_error, roll_back};
+    use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass, PanicAt};
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE, STATE_DIR};
     use crate::install::{Changes, RecoveryOutcome};
     use crate::payload::BUILD_INFO;
@@ -257,6 +257,7 @@ mod tests {
     use crate::receipt::Receipt;
     use crate::recover::{RecoverError, Recovered, UpdateRecovery};
     use crate::sections::Sections;
+    use crate::test_platform::this_platform;
 
     /// The update's journal in the installation at `root`.
     fn journal_path(root: &Path) -> PathBuf {
@@ -580,6 +581,83 @@ mod tests {
         retry_locked(|| fs::remove_file(&note)).unwrap();
         fs::remove_dir(note.parent().unwrap()).unwrap();
         assert_eq!(contents_of(&fixture.root), before);
+    }
+
+    #[test]
+    fn a_swap_whose_rollback_the_disk_refuses_to_record_is_taken_back() {
+        // Stopped with three installed files moved aside; at the next start the disk refuses the
+        // journal's move to rolling back, as a full disk refuses the file a write makes. The
+        // rollback goes on from the journal that records the swap, and space is freed as it goes.
+        let (dir, fixture) = players_installation();
+        let mut source = bundled(dir.path(), &fixture.runtime.newer(NEXT));
+        let before = contents_of(&fixture.root);
+        panicked(
+            &fixture,
+            &mut source,
+            &PanicAt::new(FaultPoint::UpdateMove, 3),
+        );
+        let pending = journal_pending(&fixture.root);
+        fs::create_dir(&pending).unwrap();
+        let free = || fs::remove_dir(&pending);
+        let freed = OnPass::new(FaultPoint::UpdateRollback, 1, &free);
+        let recovered = recover_simply(&fixture.root, NEXT, &standing_in(&freed, &answering));
+        assert_eq!(recovered.unwrap(), rolled_back(false, &[]));
+        assert_eq!(contents_of(&fixture.root), before);
+        assert_eq!(state_names(&fixture.root), [RECEIPT_FILE]);
+    }
+
+    #[test]
+    fn a_rollback_stopped_before_it_could_record_itself_is_taken_back_at_the_next_start() {
+        // The swap fails after three moves aside, the disk refuses the journal's move to rolling
+        // back, and the rollback that goes on regardless is stopped after its first move back:
+        // the journal still records the swap, and the next start takes the rest back.
+        let (dir, fixture) = players_installation();
+        let mut source = bundled(dir.path(), &fixture.runtime.newer(NEXT));
+        let before = contents_of(&fixture.root);
+        let pending = journal_pending(&fixture.root);
+        let fill = || {
+            fs::create_dir(&pending)?;
+            Err(io::Error::other("the disk is full"))
+        };
+        let failing = OnPass::new(FaultPoint::UpdateMove, 3, &fill);
+        let stopped = PanicAt::new(FaultPoint::UpdateRollback, 2);
+        panicked(&fixture, &mut source, &Faults(&[&failing, &stopped]));
+        assert_eq!(journal_phase(&fixture.root).as_deref(), Some("swapping"));
+        // Taken back last first: the first name moved aside is aside still.
+        let aside = fixture.root.join(STATE_DIR).join(UPDATE_BACKUP);
+        assert!(aside.join("VERSION").exists());
+
+        // Space freed since.
+        fs::remove_dir(&pending).unwrap();
+        let recovered = recover_simply(&fixture.root, NEXT, &standing_in(&NoFaults, &answering));
+        assert_eq!(recovered.unwrap(), rolled_back(false, &[]));
+        assert_eq!(contents_of(&fixture.root), before);
+        assert_eq!(state_names(&fixture.root), [RECEIPT_FILE]);
+    }
+
+    #[test]
+    fn a_rollback_the_disk_refuses_to_record_goes_no_further_beside_the_journals_receipt() {
+        // Every move made and the journal's receipt in place, so that a start finishes the
+        // update: a rollback that cannot record itself would leave a tree half taken back for
+        // that start to finish, so it moves nothing.
+        let (_dir, fixture, _) = left_swapped();
+        write_journals_receipt(&fixture.root);
+        let pending = journal_pending(&fixture.root);
+        fs::create_dir(&pending).unwrap();
+        let before = contents_of(&fixture.root);
+        let folder = InstallFolder::at(&fixture.root).unwrap();
+        let object: Map<String, Value> =
+            serde_json::from_slice(&fs::read(journal_path(&fixture.root)).unwrap()).unwrap();
+        let journal = UpdateJournal::from_object(&object).unwrap();
+        let mut file = JournalFile::resume(&folder.state_dir().join(JOURNAL_DIR), journal);
+        let refused = roll_back(&folder, &mut file, this_platform(), &NoFaults);
+        assert!(
+            matches!(refused, Err(UpdateError::Files(FilesError::Io { .. }))),
+            "{refused:?}"
+        );
+        assert_eq!(file.journal().phase, UpdatePhase::Swapping);
+        assert_eq!(contents_of(&fixture.root), before);
+        assert_eq!(journal_phase(&fixture.root).as_deref(), Some("swapping"));
     }
 
     #[test]

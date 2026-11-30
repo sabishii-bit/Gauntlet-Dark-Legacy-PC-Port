@@ -949,7 +949,7 @@ mod tests {
     use gdl_files::MAX_INSTALL_ROOT_UTF16;
     use gdl_files::{
         ALPHA_NAMES, Cancel, FilesError, Hold, Job, MAX_COMPONENT_CHARS, MAX_JSON_LEN, NoProgress,
-        PAYLOAD_NAMES, PhaseId, Progress, RelPath, Volume, retry_locked,
+        PAYLOAD_NAMES, PhaseId, Progress, RelPath, Volume, pending_path, retry_locked,
     };
     use gdl_fixtures::{
         EntryState, InstallFixture, RawEntry, RuntimeFiles, TarEntry, append_sections, link_folder,
@@ -4778,6 +4778,62 @@ mod tests {
         assert_eq!(failure.changes, Changes::RolledBack);
         assert_eq!(contents_of(&fixture.root), before);
         assert_eq!(fs::read(&path).unwrap(), old);
+    }
+
+    /// The file a write of the update's journal in the installation at `root` makes first, where
+    /// a folder refuses the write as a full disk refuses the file.
+    pub(super) fn journal_pending(root: &Path) -> PathBuf {
+        pending_path(&root.join(STATE_DIR).join(JOURNAL_DIR).join(UPDATE_JOURNAL))
+    }
+
+    #[test]
+    fn a_rollback_whose_journal_the_disk_refuses_still_takes_the_update_back() {
+        // The swap fails after two moves aside, as its launcher copy's moves are made, or as its
+        // receipt is refused; and the disk then refuses the journal's move to rolling back, as a
+        // full disk refuses the file a write makes. The rollback goes on from the journal that
+        // records the swap.
+        let at_moves = [
+            Some((FaultPoint::UpdateMove, 2)),
+            Some((FaultPoint::LauncherReplace, 2)),
+            None,
+        ];
+        for at_move in at_moves {
+            let context = format!("{at_move:?}");
+            let (dir, fixture) = players_installation();
+            let mut source = bundled(dir.path(), &fixture.runtime.newer(NEXT));
+            let before = contents_of(&fixture.root);
+            let pending = journal_pending(&fixture.root);
+            let fill = || {
+                fs::create_dir(&pending)?;
+                Err(io::Error::other("the disk is full"))
+            };
+            let (point, at) = at_move.unwrap_or((FaultPoint::UpdateMove, u32::MAX));
+            let failing = OnPass::new(point, at, &fill);
+            let write = |receipt: &Receipt, folder: &InstallFolder| -> Result<(), FilesError> {
+                if at_move.is_some() {
+                    return receipt.write(folder);
+                }
+                fill().map_err(|source| FilesError::Io {
+                    path: folder.state_dir().join(RECEIPT_FILE),
+                    source,
+                })
+            };
+            // Space freed as the first move back is made: what refused the journal's write would
+            // otherwise refuse the rollback's removal of its pending file too.
+            let free = || fs::remove_dir(&pending);
+            let freed = OnPass::new(FaultPoint::UpdateRollback, 1, &free);
+            let faults = Faults(&[&failing, &freed]);
+            let settings = UpdateSettings {
+                write_receipt: &write,
+                ..standing_in(&faults, &answering)
+            };
+            let failure = failed(update_simply(&fixture, &mut source, NEXT, &settings));
+            assert_eq!(failure.rule(), "io", "{context}: {failure:?}");
+            assert_eq!(failure.changes, Changes::RolledBack, "{context}");
+            assert_eq!(contents_of(&fixture.root), before, "{context}");
+            assert_eq!(state_names(&fixture.root), [RECEIPT_FILE], "{context}");
+            assert!(!pending.exists(), "{context}");
+        }
     }
 
     #[test]

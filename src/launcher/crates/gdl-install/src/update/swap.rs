@@ -25,7 +25,8 @@ use gdl_files::{
 use gdl_release::Platform;
 
 use super::journal::{
-    DOWNLOAD_PREFIX, JournalFile, UPDATE_BACKUP, UPDATE_STAGING_PREFIX, UpdatePhase, retired_name,
+    DOWNLOAD_PREFIX, JournalFile, UPDATE_BACKUP, UPDATE_STAGING_PREFIX, UpdateJournal, UpdatePhase,
+    retired_name,
 };
 use super::settings::WriteReceiptFn;
 use super::stage::Staged;
@@ -389,9 +390,10 @@ pub(super) struct TakenBack {
 
 /// Takes back the update whose journal is `journal`, in the installation `folder` for
 /// `platform`, from wherever it stopped, under the installation's lock: the journal is moved to
-/// rolling back, then, each move made only once neither its source, nor a folder above it, nor a
-/// folder above its target is a link, and every step counting a name already where it belongs as
-/// done:
+/// rolling back, or left as it is when the disk refuses that write and the receipt in place is
+/// not the journal's, as [`goes_on_unrecorded`] tells; then, each move made only once neither its
+/// source, nor a folder above it, nor a folder above its target is a link, and every step
+/// counting a name already where it belongs as done:
 ///
 /// 1. the launcher copy: a new one in place, the staging's copy gone, goes aside under a retired
 ///    name of its own, its version's, so that the staging never holds a program that may run;
@@ -420,8 +422,11 @@ pub(super) fn roll_back(
     platform: Platform,
     faults: &dyn FaultPoints,
 ) -> Result<TakenBack, UpdateError> {
-    if journal.journal().phase != UpdatePhase::RollingBack {
-        journal.rolling_back()?;
+    if journal.journal().phase != UpdatePhase::RollingBack
+        && let Err(error) = journal.rolling_back()
+        && !goes_on_unrecorded(&error, folder, journal.journal())
+    {
+        return Err(error);
     }
     let taking = TakingBack::of(folder, journal, platform, faults)?;
     let launcher_restored = taking.launcher()?;
@@ -434,6 +439,28 @@ pub(super) fn roll_back(
         launcher_restored,
         left,
     })
+}
+
+/// Whether a rollback whose journal could not be moved to rolling back, for `error`, goes on from
+/// the journal `written` as it stands: only when the disk refused the write, as a full disk
+/// refuses the file it makes, and the receipt read back in the installation `folder` is one, and
+/// not `written`'s.
+///
+/// A start that finds the journal staged takes the update back, and one that finds it swapping
+/// does too unless the journal's receipt is in place or every move is found made; and no tree a
+/// rollback leaves on its way has every move made, since its first move takes the new launcher
+/// copy from its place, or else the staging still holds that copy. So such a start goes on taking
+/// the update back from wherever this one stops, while the moves back take no new space and the
+/// staging's removal frees some. Beside the journal's receipt, a start would finish the update
+/// instead, from a tree half taken back; and a receipt that cannot be read does not tell which
+/// receipt it is.
+fn goes_on_unrecorded(
+    error: &UpdateError,
+    folder: &InstallFolder,
+    written: &UpdateJournal,
+) -> bool {
+    matches!(error, UpdateError::Files(FilesError::Io { .. }))
+        && receipt_in_place(folder).is_some_and(|found| found != written.receipt)
 }
 
 /// What a rollback works from: where the installation, its state, the update's staging and its
