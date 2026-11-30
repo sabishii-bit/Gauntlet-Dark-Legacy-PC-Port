@@ -23,7 +23,8 @@ compiler under it, and so does one that outlasts the timeout a caller in this pr
 check then runs clippy and the tests once more over the crates that carry the test hooks
 (gdl-release, gdl-install, gdl-session and the headless program), with the hooks on, whose code
 the plain pass never compiles: with --package, over those of them it names, and not at all when
-it names none.
+it names none. Cargo never inherits GDL_LAUNCHER_FAULT, which names the pass a build with the test
+hooks ends itself at: one left exported in the shell would end those tests where none asked.
 
 build builds the whole workspace, or only the crates --package names. build --test-hooks builds
 the headless program with its test hooks (faults by name, a loopback feed, an install without the
@@ -85,6 +86,7 @@ TEST_HOOK_PACKAGES = ("gdl-release", "gdl-install", "gdl-session", HEADLESS_PACK
 HEADLESS_PROGRAM = HEADLESS_PACKAGE + (".exe" if devenv.WINDOWS else "")
 REHEARSAL = TARGET / "rehearsal"  # the update rehearsal's programs, a folder for each version
 VERSION_OVERRIDE = "TAURI_CONFIG"  # the variable whose "version" the programs carry instead
+FAULT_VARIABLE = "GDL_LAUNCHER_FAULT"  # the pass a build with the test hooks ends itself at
 REHEARSAL_IDENTIFIER = "rehearsal"  # the prerelease a release's next rehearsal version takes
 
 # A semantic version as semver.org gives it, build metadata included; ASCII digits alone.
@@ -165,10 +167,17 @@ def on_path(folder: pathlib.Path, path: str) -> bool:
                for entry in path.split(os.pathsep) if entry)
 
 
+def without_variable(env: Dict[str, str], variable: str) -> Dict[str, str]:
+    """`env` without `variable` in any letter case, since Windows reads its variables' names so."""
+    return {name: value for name, value in env.items() if name.upper() != variable.upper()}
+
+
 def environment() -> Dict[str, str]:
     """Cargo's environment: the developer environment on Windows, rustup's folder on PATH when
-    this shell predates it, and the build's own cargo home and target directory."""
-    env = dict(devenv.environment() if devenv.WINDOWS else os.environ)
+    this shell predates it, and the build's own cargo home and target directory; never the fault
+    variable, so that no test a build with the test hooks runs ends where it did not ask."""
+    env = without_variable(dict(devenv.environment() if devenv.WINDOWS else os.environ),
+                           FAULT_VARIABLE)
     rust = devenv.rust_bin()  # read before CARGO_HOME is replaced below
     if rust.is_dir() and not on_path(rust, env.get("PATH", "")):
         env["PATH"] = os.pathsep.join(part for part in (str(rust), env.get("PATH", "")) if part)
@@ -235,8 +244,8 @@ def next_rehearsal_version(version: str) -> str:
 
 def without_version_override(env: Dict[str, str]) -> Dict[str, str]:
     """`env` without the variable that gives the programs a version in place of VERSION's, in any
-    letter case, since Windows reads its variables' names so."""
-    return {name: value for name, value in env.items() if name.upper() != VERSION_OVERRIDE}
+    letter case."""
+    return without_variable(env, VERSION_OVERRIDE)
 
 
 def fresh_folder(folder: pathlib.Path) -> None:

@@ -215,6 +215,24 @@ class EnvironmentTests(unittest.TestCase):
             # A rustup that is not installed adds nothing.
             self.assertEqual(self.environment("elsewhere", rust / "absent")["PATH"], "elsewhere")
 
+    def test_no_fault_named_in_the_shell_reaches_cargo(self):
+        # A build with the test hooks ends itself at the pass GDL_LAUNCHER_FAULT names, so one
+        # left exported in the shell would end the check's feature passes where no test asked.
+        self.assertEqual(launcher.FAULT_VARIABLE, "GDL_LAUNCHER_FAULT")
+        shell = {"PATH": "", "GDL_LAUNCHER_FAULT": "update.move:1", "gdl_launcher_fault": "x",
+                 "GDL_LAUNCHER_FAULT_NOTE": "kept"}
+        rust = ROOT / "no-such-folder"
+        for windows in (True, False):
+            with mock.patch.object(launcher.devenv, "WINDOWS", windows), \
+                    mock.patch.object(launcher.devenv, "environment", return_value=dict(shell)), \
+                    mock.patch.object(launcher.os, "environ", dict(shell)), \
+                    mock.patch.object(launcher.devenv, "rust_bin", return_value=rust):
+                env = launcher.environment()
+            with self.subTest(windows=windows):
+                self.assertEqual([name for name in env
+                                  if name.upper() == launcher.FAULT_VARIABLE], [])
+                self.assertEqual(env["GDL_LAUNCHER_FAULT_NOTE"], "kept")
+
     def test_cargo_started_inside_the_workspace_builds_into_build_too(self):
         config = (WORKSPACE / ".cargo" / "config.toml").read_text(encoding="utf-8")
         target = re.search(r'^target-dir\s*=\s*"([^"]+)"', config, re.MULTILINE)

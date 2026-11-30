@@ -22,13 +22,28 @@ pub const VERSION: &str = env!("GDL_VERSION");
 #[cfg(windows)]
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Removes from `command`, unless the test named it there itself, the variable that names the
+/// pass a program built with the test hooks ends itself at, so that one named where the tests run,
+/// as one left exported in a shell, ends no program where no test asked.
+#[cfg(feature = "test-hooks")]
+pub fn without_inherited_fault(command: &mut Command) {
+    let named = command
+        .get_envs()
+        .any(|(name, _)| name.eq_ignore_ascii_case(gdl_install::FAULT_VARIABLE));
+    if !named {
+        command.env_remove(gdl_install::FAULT_VARIABLE);
+    }
+}
+
 /// Runs `command`, which starts `program`, with nothing to read and without a console window, to
-/// its end, and gives back what it wrote and how it ended. A program another test starts holds
-/// every file this process has open for a moment, so on Linux a program just written may be
-/// refused as busy, and is run again then, every [`RETRY_INTERVAL`] for up to [`RETRY_WINDOW`],
-/// as the launcher's probe runs one again.
+/// its end, and gives back what it wrote and how it ended; a fault the test names nowhere is not
+/// passed on. A program another test starts holds every file this process has open for a moment,
+/// so on Linux a program just written may be refused as busy, and is run again then, every
+/// [`RETRY_INTERVAL`] for up to [`RETRY_WINDOW`], as the launcher's probe runs one again.
 pub fn run_to_end(mut command: Command, program: &Path) -> Output {
     command.stdin(Stdio::null());
+    #[cfg(feature = "test-hooks")]
+    without_inherited_fault(&mut command);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

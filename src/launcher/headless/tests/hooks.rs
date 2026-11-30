@@ -1,13 +1,14 @@
 //! The headless program built with its test hooks, end to end: the variable that names the fault
-//! point it kills itself at, refused before any mode runs when it names none, and killing an update
-//! at the pass it names, which a recovery then takes back; the release feed read from a loopback
-//! server in place of GitHub's, trusting the tests' own key alone; and updates from such a feed's
-//! release, by the installation's launcher copy and by a downloaded launcher outside it, each
-//! handing over to the copy it put in place, beside a plan that takes the program's own file when
-//! the feed cannot be read; a fresh install of a GameCube disc's image without a window, from
-//! the runtime the program's own file carries, killed at each of the install's points and
-//! recovered as the next start recovers it; and a checksum list signed with the tests' own key,
-//! whose signature the feed then takes as a release's.
+//! point it kills itself at, refused before any mode runs when it names none, passed on to no
+//! program a test starts without naming it there, and killing an update at the pass it names,
+//! which a recovery then takes back; the release feed read from a loopback server in place of
+//! GitHub's, trusting the tests' own key alone; and updates from such a feed's release, by the
+//! installation's launcher copy and by a downloaded launcher outside it, each handing over to the
+//! copy it put in place, beside a plan that takes the program's own file when the feed cannot be
+//! read; a fresh install of a GameCube disc's image without a window, from the runtime the
+//! program's own file carries, killed at each of the install's points and recovered as the next
+//! start recovers it; and a checksum list signed with the tests' own key, whose signature the feed
+//! then takes as a release's.
 #![cfg(feature = "test-hooks")]
 
 mod common;
@@ -109,6 +110,13 @@ const HOLD_LINES: [&str; 2] = ["hold: ", "resumed"];
 
 /// The exit code of a program the fault variable ended at the pass it names.
 const KILLED: i32 = 71;
+
+/// The variable that makes a child of this test program run [`INHERITING_CHILD`]. Unset, as in a
+/// run of the tests, that test does nothing.
+const INHERITING: &str = "GDL_HOOKS_INHERITING_CHILD";
+
+/// The test such a child runs alone.
+const INHERITING_CHILD: &str = "a_child_runs_the_program_as_the_tests_run_it";
 
 /// The disc image an install installs from, in the folder a test lays out the install's inputs in.
 const IMAGE: &str = "game.iso";
@@ -378,6 +386,40 @@ fn a_fault_variable_that_names_no_pass_is_refused() {
         assert_eq!(text(&output.stdout), format!("{VERSION}\n"), "{value:?}");
         assert_eq!(text(&output.stderr), "", "{value:?}");
     }
+}
+
+/// The child's part of [`a_fault_named_where_the_tests_run_reaches_no_program_they_start`], which
+/// does nothing unless [`INHERITING`] is set: it runs the program both ways the tests run it, to
+/// its end and as a launcher run is read, each of which must end as it does with no fault named.
+#[test]
+fn a_child_runs_the_program_as_the_tests_run_it() {
+    if std::env::var_os(INHERITING).is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    inspect_json(dir.path());
+    let finished = Launched::start(Path::new(PROGRAM), &["--version"]).finish();
+    assert!(finished.status.success(), "{finished:?}");
+    assert_eq!(finished.out, format!("{VERSION}\n"), "{finished:?}");
+}
+
+/// A fault named in the environment the tests run in, as one left exported in a shell, reaches no
+/// program they start without naming one: neither one run to its end nor a launcher run read as it
+/// comes.
+#[test]
+fn a_fault_named_where_the_tests_run_reaches_no_program_they_start() {
+    let this = std::env::current_exe().unwrap();
+    let mut command = Command::new(&this);
+    command
+        .args(["--exact", INHERITING_CHILD, "--test-threads", "1"])
+        .env(INHERITING, "1")
+        .env(FAULT_VARIABLE, "nowhere:1");
+    let output = run_to_end(command, &this);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(
+        text(&output.stdout).contains("test result: ok. 1 passed"),
+        "{output:?}"
+    );
 }
 
 #[test]

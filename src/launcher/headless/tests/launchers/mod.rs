@@ -240,9 +240,9 @@ pub struct Launched {
 }
 
 impl Launched {
-    /// Starts `program` with `args`; tried again while Linux refuses a program just written as
-    /// busy, as a child another test starts may hold it for a moment, every [`RETRY_INTERVAL`] for
-    /// up to [`RETRY_WINDOW`].
+    /// Starts `program` with `args`, passing on no fault named where the tests run; tried again
+    /// while Linux refuses a program just written as busy, as a child another test starts may hold
+    /// it for a moment, every [`RETRY_INTERVAL`] for up to [`RETRY_WINDOW`].
     pub fn start<A: AsRef<OsStr>>(program: &Path, args: &[A]) -> Launched {
         let mut command = Command::new(program);
         command
@@ -250,6 +250,8 @@ impl Launched {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(feature = "test-hooks")]
+        crate::common::without_inherited_fault(&mut command);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

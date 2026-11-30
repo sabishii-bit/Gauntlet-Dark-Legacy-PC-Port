@@ -49,7 +49,7 @@ from launcher_fixtures import EXECUTABLE, PLATFORM, WINDOWS, Line, Run, run_laun
 # root; and the one that names the fault point a test-hooks build kills itself at, which no run
 # here inherits.
 REHEARSAL_VARIABLE = "GDL_LAUNCHER_REHEARSAL"
-FAULT_VARIABLE = "GDL_LAUNCHER_FAULT"
+FAULT_VARIABLE = launcher.FAULT_VARIABLE
 
 # The exit code of a test-hooks build that the fault variable ended at the pass it names.
 KILLED = 71
@@ -188,7 +188,7 @@ def rehearsal_programs(environment: Mapping[str, str] = os.environ, root: Path =
 def launcher_environment() -> dict[str, str]:
     """The environment every run gets: this process's, without the fault variable in any letter
     case, so that no run is killed but where a test asks it to be."""
-    return {name: value for name, value in os.environ.items() if name.upper() != FAULT_VARIABLE}
+    return launcher.without_variable(dict(os.environ), FAULT_VARIABLE)
 
 
 def launcher_file_name(version: str) -> str:
