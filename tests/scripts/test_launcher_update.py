@@ -169,13 +169,13 @@ REMOVE_TRIES = 20
 REMOVE_PAUSE = 0.25
 
 
-def rehearsal_programs(environment: Mapping[str, str] = os.environ, root: Path = ROOT
-                       ) -> tuple[Path, Path] | None:
+def rehearsal_programs(environment: Mapping[str, str] = os.environ, root: Path = ROOT,
+                       built: Path = launcher.REHEARSAL) -> tuple[Path, Path] | None:
     """The candidate and next programs: those in the folder REHEARSAL_VARIABLE names in
-    `environment`, a path from `root`, which must hold both; else those in build/launcher/rehearsal;
-    or None where that folder does not hold both."""
+    `environment`, a path from `root`, which must hold both; else those in `built`, the folder
+    rehearsal-build builds them in; or None where that folder does not hold both."""
     named = REHEARSAL_VARIABLE in environment
-    folder = root / environment[REHEARSAL_VARIABLE] if named else launcher.REHEARSAL
+    folder = root / environment[REHEARSAL_VARIABLE] if named else built
     programs = (folder / CANDIDATE / PROGRAM, folder / NEXT / PROGRAM)
     if all(program.is_file() for program in programs):
         return programs
@@ -371,9 +371,19 @@ class RehearsalProgramsTests(unittest.TestCase):
                              (built / CANDIDATE / PROGRAM, built / NEXT / PROGRAM))
 
     def test_without_the_variable_the_build_folder_is_read(self):
-        found = rehearsal_programs({}, Path("unused"))
-        built = (launcher.REHEARSAL / CANDIDATE / PROGRAM, launcher.REHEARSAL / NEXT / PROGRAM)
-        self.assertEqual(found, built if all(path.is_file() for path in built) else None)
+        with tempfile.TemporaryDirectory() as folder:
+            built = Path(folder) / "rehearsal"
+            (built / CANDIDATE).mkdir(parents=True)
+            (built / CANDIDATE / PROGRAM).write_bytes(b"candidate")
+            # A build folder that lacks a program is no build: the rehearsal skips.
+            self.assertIsNone(rehearsal_programs({}, Path("unused"), built))
+            (built / NEXT).mkdir()
+            (built / NEXT / PROGRAM).write_bytes(b"next")
+            self.assertEqual(rehearsal_programs({}, Path("unused"), built),
+                             (built / CANDIDATE / PROGRAM, built / NEXT / PROGRAM))
+            # A named folder is read in its place, whatever the build folder holds.
+            with self.assertRaisesRegex(AssertionError, REHEARSAL_VARIABLE):
+                rehearsal_programs({REHEARSAL_VARIABLE: "elsewhere"}, Path(folder), built)
 
 
 # A program that starts a copy of Python waiting for this one on its own streams, writes
