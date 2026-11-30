@@ -62,9 +62,15 @@ constexpr f32 kWaveSpent = 0.33f;
 constexpr f32 kWaveHarm = 1.5f;
 constexpr f32 kGasEffectGap = 0.5f; ///< a gas blow's wait before its next effect
 constexpr std::string_view kBlockEffect = "BLOCKFX";
-constexpr f32 kRamDamage = 3.0f;   ///< what a charge does to what it runs into
-constexpr f32 kChargeBlow = 32.0f; ///< and to an enemy or a great one (PlayerMotion's anim 8)
-constexpr u32 kFireElement = 1;    ///< the fire shield's harm
+constexpr f32 kRamDamage = 3.0f; ///< what a charge does to what it runs into
+/** And to an enemy or a great one: lbl_80347BF8, the dmg PlayerMotion_DamageTarget gets at
+ * 0x80083020. */
+constexpr f32 kShoveBlow = 3.0f;
+/** PlayerMotion_DamageTarget lifts its knock by this much of the blow (0x80347D50), at most
+ * kShoveLiftMost (0x80347B98). */
+constexpr f32 kShoveLift = 0.05f;
+constexpr f32 kShoveLiftMost = 2.0f;
+constexpr u32 kFireElement = 1; ///< the fire shield's harm
 /** The lightning shield's blow: lightning, knocking down. */
 constexpr u32 kShockFlags = damage::kElectric | damage::kKnockDown;
 static_assert(kShockFlags == 0x22U);
@@ -321,13 +327,16 @@ void PlayerAttacks::ramBarrels(usize index, std::span<PlayerRuntime> players,
             targets.fixtures.strikeSafeRock(rock, kRamDamage);
         }
     }
-    // A body run into is thrown down (PlayerMotion_DamageTarget, 0x20): swarm and great ones,
-    // never a boss, each once a charge. Each is reached a margin past the width the charge's
+    // A body run into is struck as PlayerMotion_DamageTarget strikes it, knocking down (0x20):
+    // the shove's blow, doubled while grown (0x80347C28), along the facing lifted by a twentieth
+    // of the blow. Swarm and great ones, never a boss, each once a charge; armour that takes the
+    // whole blow throws nothing down. Each is reached a margin past the width the charge's
     // movement stops against it by, from where the body stands or where its step meant to end:
     // a step Auto Attack stops dead can leave the body up to a step short of what it met.
-    const f32 blow = PowerupEffects::of(actor.save().progress().inventory).grown() ? 2 * kChargeBlow
-                                                                                   : kChargeBlow;
-    const Vec3 facing = actor.facing();
+    const f32 blow =
+        PowerupEffects::of(actor.save().progress().inventory).grown() ? 2 * kShoveBlow : kShoveBlow;
+    Vec3 knock = actor.facing();
+    knock.y = std::min(kShoveLift * blow, kShoveLiftMost);
     const auto& step = players[index].attackStep;
     const auto ram = [&](const MissileTarget& target, TargetFamily family, f32 width,
                          const auto& strike) {
@@ -345,8 +354,8 @@ void PlayerAttacks::ramBarrels(usize index, std::span<PlayerRuntime> players,
         ram(target, TargetFamily::Enemy, actor.radius(), [&](const MissileTarget& hit) {
             const Enemies& enemies = targets.opponents.enemies();
             const bool stood = enemies.alive(hit.id);
-            targets.opponents.strikeEnemy(hit.id, blow, EnemyHit::kKnockDown, facing,
-                                          actor.player(), players, true, hit.base);
+            targets.opponents.strikeEnemy(hit.id, blow, EnemyHit::kKnockDown, knock, actor.player(),
+                                          players, true, hit.base);
             countEnemyBlow(targets, players, actor.player(), BlowSource::Charge, enemies, hit.id,
                            stood);
         });
@@ -355,7 +364,7 @@ void PlayerAttacks::ramBarrels(usize index, std::span<PlayerRuntime> players,
         ram(target, TargetFamily::Critter, actor.reach(), [&](const MissileTarget& hit) {
             const Critters& critters = targets.opponents.critters();
             const bool stood = critters.alive(hit.id) && !critters.dying(hit.id);
-            targets.opponents.strikeCritter(hit.id, blow, EnemyHit::kKnockDown, facing,
+            targets.opponents.strikeCritter(hit.id, blow, EnemyHit::kKnockDown, knock,
                                             actor.player(), hit.base, true, players);
             countCritterBlow(targets, players, actor.player(), BlowSource::Charge, critters, hit.id,
                              stood);

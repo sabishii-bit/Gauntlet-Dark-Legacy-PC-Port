@@ -1561,18 +1561,70 @@ TEST_CASE("a charge throws down the enemy it runs into, once a charge",
     };
     const s32 against = spawnAt(Vec3{0, 0, 1.5f});
     const s32 afar = spawnAt(Vec3{0, 0, 20});
+    const s32 twin = spawnAt(Vec3{20, 0, 20});
     const f32 whole = enemies.healthOf(against);
+    REQUIRE(enemies.healthOf(twin) == whole);
     f.attacks.ramBarrels(0, f.players, f.targets);
-    CHECK(enemies.healthOf(against) < whole - 20.0f); // thirty-two, less its armour
     CHECK(enemies.healthOf(afar) == whole);
     // A charge that only hurts gives a run its quiet back; it counts nothing.
     CHECK(f.players[0].streak.count() == 0);
+    // What a blow of the original's 3, knocking down, costs it (0x80083020).
+    const PlayerActor& actor = f.players[0].actor;
+    f.opponents.strikeEnemy(twin, 3.0f, EnemyHit::kKnockDown, actor.facing(), actor.player(),
+                            f.players, true, enemies.positionOf(twin));
+    CHECK(enemies.healthOf(against) < whole);
+    CHECK(enemies.healthOf(against) == enemies.healthOf(twin));
     enemies.update(2, 1.0f / 30, {});
     CHECK(enemies.pushCountOf(against) == 1); // thrown down, back the way the charge went
     const f32 once = enemies.healthOf(against);
     f.attacks.ramBarrels(0, f.players, f.targets);
     CHECK(enemies.healthOf(against) == once); // not again in the same charge
     CHECK(f.players[0].streak.count() == 0);
+    f.opponents.close();
+}
+
+TEST_CASE("a charge deals the original's 3, twice that grown, and still throws down",
+          "[game][player-attacks][charge]") {
+    // The shove strikes through PlayerMotion_DamageTarget with lbl_80347BF8's 3, flags 0x20
+    // (0x80083020), doubled while grown (0x80347C28), its knock lifted a twentieth of the blow
+    // (0x80347D50).
+    const bool grown = GENERATE(false, true);
+    CAPTURE(grown);
+    const auto root = turboAssets();
+    Fixture f;
+    REQUIRE(f.classes.load(root / "pdata"));
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    EnemyScales scales;
+    scales.health = 100;
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 8, scales, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    const auto spawnAt = [&](const Vec3& position) {
+        EnemySpawn spawn;
+        spawn.kind = kGruntKind;
+        spawn.placed = true;
+        spawn.position = position;
+        const auto id = enemies.spawn(spawn, {});
+        REQUIRE(id);
+        return *id;
+    };
+    const s32 against = spawnAt(Vec3{0, 0, 1.5f});
+    const s32 twin = spawnAt(Vec3{20, 0, 20});
+    const f32 whole = enemies.healthOf(against);
+    REQUIRE(enemies.healthOf(twin) == whole);
+    PlayerActor& actor = f.players[0].actor;
+    if (grown) {
+        actor.save().progress().inventory.addPowerup(powerup::kSpecial, powerup::kGrowth, 0, 60);
+    }
+    f.attacks.ramBarrels(0, f.players, f.targets);
+    f.opponents.strikeEnemy(twin, grown ? 6.0f : 3.0f, EnemyHit::kKnockDown, actor.facing(),
+                            actor.player(), f.players, true, enemies.positionOf(twin));
+    CHECK(enemies.healthOf(against) < whole);
+    CHECK(enemies.healthOf(against) == enemies.healthOf(twin));
+    REQUIRE(enemies.positionOf(against).y == 0.0f);
+    enemies.update(2, 1.0f / 30, {});
+    CHECK(enemies.pushCountOf(against) == 1);    // thrown down
+    CHECK(enemies.positionOf(against).y > 0.0f); // and lifted off its feet
     f.opponents.close();
 }
 
@@ -4698,8 +4750,13 @@ TEST_CASE("fire shield uses the retail one-unit contact band rather than its fla
     }
 }
 
-TEST_CASE("a charge throws down the golem it is stopped against",
+TEST_CASE("a charge strikes the golem it is stopped against as the original's blow does",
           "[game][player-attacks][charge][critter-contact][assets]") {
+    // The shove's 3 (0x80083020), 6 grown, goes through CritterDamage as any blow does: a
+    // golem's armour of 3 takes all of the 3 (ModifyDamage), and a blow that leaves nothing
+    // throws nothing down, so only a grown charger harms and throws it.
+    const bool grown = GENERATE(false, true);
+    CAPTURE(grown);
     const auto root = test::assetOrSkip("CRITTER/GOLEM.WAD").parent_path().parent_path();
     test::assetOrSkip("MONSTERS/GOLEM/LEVELG/ANIM.PS2");
     Fixture f;
@@ -4708,15 +4765,26 @@ TEST_CASE("a charge throws down the golem it is stopped against",
     critters.open(f.device, root, nullptr, {}, 'G');
     const auto golem = critters.spawn(CombatantKind::Golem, {}, 0);
     REQUIRE(golem);
+    REQUIRE(critters.dataOf(*golem)->armor() == 3.0f);
+    const auto twin = critters.spawn(CombatantKind::Golem, Vec3{60, 0, 0}, 0);
+    REQUIRE(twin);
     auto& actor = f.players[0].actor;
+    if (grown) {
+        actor.save().progress().inventory.addPowerup(powerup::kSpecial, powerup::kGrowth, 0, 60);
+    }
     actor.place({0, 0, 30});
     actor.turnTo(std::numbers::pi_v<f32>);
     const auto stop = test::walkedInto(f.opponents, actor);
     REQUIRE(stop);
     actor.place(*stop);
     const f32 whole = critters.healthOf(*golem);
+    REQUIRE(critters.healthOf(*twin) == whole);
     f.attacks.ramBarrels(0, f.players, f.targets);
-    CHECK(critters.healthOf(*golem) < whole);
+    // What a blow of the original's 3, or 6, knocking down, costs it.
+    f.opponents.strikeCritter(*twin, grown ? 6.0f : 3.0f, EnemyHit::kKnockDown, actor.facing(),
+                              actor.player(), critters.positionOf(*twin), true, f.players);
+    CHECK(critters.healthOf(*golem) == critters.healthOf(*twin));
+    CHECK((critters.healthOf(*golem) < whole) == grown);
     const f32 once = critters.healthOf(*golem);
     f.attacks.ramBarrels(0, f.players, f.targets);
     CHECK(critters.healthOf(*golem) == once); // not again in the same charge
@@ -5016,8 +5084,8 @@ TEST_CASE("Pojo keeps attacking while approaching a golem with held mouse attack
 TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without it they slide",
           "[game][player-attacks][auto-attack-stop][assets]") {
     // PlayerCollideItems meets a great one's solid parts and body, and Auto Attack zeroes the step,
-    // a charge's as well (pmotion.c 1385-1417, 0x80082820-0x8008283C). The charge still throws
-    // down the great one it is held short of.
+    // a charge's as well (pmotion.c 1385-1417, 0x80082820-0x8008283C). A grown charge still
+    // throws down the great one it is held short of.
     const auto root = test::assetOrSkip("CRITTER/GOLEM.WAD").parent_path().parent_path();
     test::assetOrSkip("MONSTERS/GOLEM/LEVELG/ANIM.PS2");
     test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2");
@@ -5115,6 +5183,9 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
         CharacterSave save;
         save.character = kJester;
         save.progress().experience = levelExperience(99);
+        // Grown, for its blow to get past the golem's armour of 3, as the original's 6 does and
+        // its 3 does not (ModifyDamage).
+        save.progress().inventory.addPowerup(powerup::kSpecial, powerup::kGrowth, 0, 60);
         player.actor.spawn(3, save, f.classes.stats(kJester), {0, 0, -30}, 0);
         player.figure = PlayerFigure::load(f.device, root, save, Entrance::Skip);
         REQUIRE(player.figure);
