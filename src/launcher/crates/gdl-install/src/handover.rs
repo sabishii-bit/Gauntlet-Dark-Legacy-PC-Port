@@ -200,7 +200,7 @@ fn previous(pid: u32, limit: Duration, root: &Path, own_start: OwnStart) -> io::
         platform::OpenedPid::Unsupported => return Ok(Previous::Unknown),
     };
     // A current parent has held its id since before this process started, so the pidfd names it.
-    let is_parent = platform::is_parent(pid);
+    let is_parent = std::os::unix::process::parent_id() == pid;
     let process = Path::new(PROCESSES).join(pid.to_string());
     let times = if is_parent {
         None

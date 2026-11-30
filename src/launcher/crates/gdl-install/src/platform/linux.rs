@@ -188,12 +188,6 @@ fn mark_inherited(limit: c_int, marking: Marking) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether `pid` names this process's current parent.
-pub(crate) fn is_parent(pid: u32) -> bool {
-    // SAFETY: getppid takes no arguments and only reads this process's parent id.
-    unsafe { libc::getppid() }.cast_unsigned() == pid
-}
-
 /// What opening a process by its id as a descriptor found.
 pub(crate) enum OpenedPid {
     /// The process's descriptor, which stays the process's whatever later takes its id.
