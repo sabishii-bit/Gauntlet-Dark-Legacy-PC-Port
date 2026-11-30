@@ -8,6 +8,7 @@
 #include "engine/math/Math.h"
 #include "engine/world/WorldCollision.h"
 
+#include "game/combat/BodyContact.h"
 #include "game/level/ItemFigure.h"
 #include "game/party/BodyCollision.h"
 #include "game/players/PlayerActor.h"
@@ -188,10 +189,10 @@ TEST_CASE("bodies and contact cylinders share one sweep", "[game][collision][cri
 TEST_CASE("a step meets a contact cylinder as the original's line-cylinder test does",
           "[game][collision][auto-attack-stop]") {
     // Four across and four up or down about (0, 4, 10), as in the case above.
-    const std::array cylinders{
-        BodyCollision::critterContact(MissileTarget{0, {0, 1.5f, 10}, 2.5f, 5}, 1.5f)};
+    const ContactCylinder cylinder =
+        BodyCollision::critterContact(MissileTarget{0, {0, 1.5f, 10}, 2.5f, 5}, 1.5f);
     const auto meets = [&](const Vec3& from, const Vec3& to) {
-        return BodyCollision::touches(from, to, cylinders);
+        return movementTouchesBody(from, to, cylinder.centre, cylinder.radius, cylinder.halfHeight);
     };
     // Head on, a step ending at the radius meets it and one ending short of it does not.
     CHECK(meets({0, 4, 0}, {0, 4, 6.5f}));
@@ -214,11 +215,5 @@ TEST_CASE("a step meets a contact cylinder as the original's line-cylinder test 
     CHECK_FALSE(meets({0, -0.01f, 0}, {0, -0.01f, 20}));
     CHECK(meets({0, 8, 0}, {0, 8, 20}));
     CHECK(meets({0, 0, 0}, {0, 0, 20}));
-    // Any one of several is met; none, nothing is.
-    const std::array pair{cylinders.front(), BodyCollision::critterContact(
-                                                 MissileTarget{1, {10, 1.5f, 10}, 2.5f, 5}, 1.5f)};
-    CHECK(BodyCollision::touches({10, 4, 0}, {10, 4, 6.5f}, pair));
-    CHECK_FALSE(BodyCollision::touches({5, 4, 0}, {5, 4, 20}, pair));
-    CHECK_FALSE(BodyCollision::touches({0, 4, 0}, {0, 4, 20}, {}));
 }
 } // namespace

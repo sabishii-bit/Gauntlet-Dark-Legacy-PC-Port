@@ -45,11 +45,6 @@ public:
                                    std::span<const MissileTarget> volumes);
     /** How high over its feet `player`'s collision centre stands. */
     static f32 contactHeight(const PlayerActor& player);
-    /** Whether a step of the collision centre from `from` to `to` meets one of `cylinders` by
-     * LineCylinderCollide's directional test (0x8002FA70): from inside one, any step but one
-     * heading away from it meets it. */
-    static bool touches(const Vec3& from, const Vec3& to,
-                        std::span<const ContactCylinder> cylinders);
     /** The step from `from` to `to` trimmed toward `hit`, the point out of what it ran into,
      * along each ground axis as PlayerCollideWalls trims it (pmotion.c 3262-3302): where `hit`
      * lies back against the step, the step gives up that much and no more than all of itself;

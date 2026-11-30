@@ -4,7 +4,6 @@
 #include <cmath>
 #include <vector>
 
-#include "game/combat/BodyContact.h"
 #include "game/players/PlayerActor.h"
 
 namespace gdl::game {
@@ -37,13 +36,6 @@ void BodyCollision::addCritterContacts(std::vector<ContactCylinder>& cylinders,
 
 f32 BodyCollision::contactHeight(const PlayerActor& player) {
     return player.followPoint().y - player.position().y;
-}
-
-bool BodyCollision::touches(const Vec3& from, const Vec3& to,
-                            std::span<const ContactCylinder> cylinders) {
-    return std::ranges::any_of(cylinders, [&](const ContactCylinder& cylinder) {
-        return movementTouchesBody(from, to, cylinder.centre, cylinder.radius, cylinder.halfHeight);
-    });
 }
 
 BodyCollision::Trim BodyCollision::trimToward(const Vec3& from, const Vec3& to, const Vec3& hit) {

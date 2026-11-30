@@ -1597,26 +1597,33 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
     REQUIRE(player.reach() + enemies.radiusOf(*grunt) == 3);
     constexpr CreatureContact kAuto{.autoAttack = true};
     constexpr CreatureContact kCharge{.autoAttack = true, .charging = true};
-    // Where 64 quarter-unit steps from `at` along `way` end, and how near the grunt they came.
-    const auto walk = [&](Vec3 at, const Vec3& way, CreatureContact contact) {
-        f32 nearest = glm::length(Vec2{at.x, at.z});
+    // Where 64 quarter-unit steps from `start` along `way` end, how near the grunt they came and
+    // whether every one kept to the line it began on.
+    struct Walk {
+        Vec3 at;
+        f32 nearest;
+        bool straight;
+    };
+    const auto walk = [&](const Vec3& start, const Vec3& way, CreatureContact contact) {
+        Walk walked{start, glm::length(Vec2{start.x, start.z}), true};
         for (s32 step = 0; step < 64; ++step) {
-            at = opponents.resolveMovement(player, at, at + way, contact);
-            nearest = std::min(nearest, glm::length(Vec2{at.x, at.z}));
+            walked.at = opponents.resolveMovement(player, walked.at, walked.at + way, contact);
+            walked.straight = walked.straight && walked.at.x == start.x && walked.at.y == start.y;
+            walked.nearest = std::min(walked.nearest, glm::length(Vec2{walked.at.x, walked.at.z}));
         }
-        return std::pair{at, nearest};
+        return walked;
     };
     const Vec3 north{0, 0, 0.25f};
     const Vec3 south{0, 0, -0.25f};
     // Without Auto Attack the player slides round the grunt's footprint, nearer than the
     // original's col_radius would let it come, and on past it.
-    const auto [slid, slidNearest] = walk({0.6f, 0, -6}, north, {});
-    CHECK(slidNearest == Catch::Approx(player.radius() + 1.5f).margin(1e-3));
-    CHECK(slid.x > 1.1f);
-    CHECK(slid.z > player.radius() + 1.5f);
+    const Walk slid = walk({0.6f, 0, -6}, north, {});
+    CHECK(slid.nearest == Catch::Approx(player.radius() + 1.5f).margin(1e-3));
+    CHECK(slid.at.x > 1.1f);
+    CHECK(slid.at.z > player.radius() + 1.5f);
     // With it, the step from 3.06 off the grunt's middle that would end 2.81 off is the first
     // stopped, and so is every one after it; one ending 3.31 off goes on, as does a clear one.
-    CHECK(walk({0.6f, 0, -6}, north, kAuto).first == Vec3{0.6f, 0, -3});
+    CHECK(walk({0.6f, 0, -6}, north, kAuto).at == Vec3{0.6f, 0, -3});
     CHECK(opponents.resolveMovement(player, {0.6f, 0, -3.5f}, {0.6f, 0, -3.25f}, kAuto) ==
           Vec3{0.6f, 0, -3.25f});
     CHECK(opponents.resolveMovement(player, {5, 0, -6}, {5, 0, -5.75f}, kAuto) ==
@@ -1633,26 +1640,19 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
         CAPTURE(contact.autoAttack);
         CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0, -2.75f}, contact) ==
               Vec3{0.6f, 0, -2.8125f});
-        Vec3 at{0.6f, 0, -6};
-        f32 nearest = glm::length(Vec2{at.x, at.z});
-        bool straight = true;
-        for (s32 step = 0; step < 64; ++step) {
-            at = opponents.resolveMovement(player, at, at + north, contact);
-            straight = straight && at.x == 0.6f && at.y == 0;
-            nearest = std::min(nearest, glm::length(Vec2{at.x, at.z}));
-        }
-        CHECK(straight);
-        CHECK(nearest == Catch::Approx(0.6f));
+        const Walk charged = walk({0.6f, 0, -6}, north, contact);
+        CHECK(charged.straight);
+        CHECK(charged.nearest == Catch::Approx(0.6f));
         constexpr s32 kSlowed = 17;
-        CHECK(at.z == Catch::Approx(-6.0f + static_cast<f32>(64 - kSlowed) * north.z +
-                                    static_cast<f32>(kSlowed) * 0.75f * north.z));
+        CHECK(charged.at.z == Catch::Approx(-6.0f + static_cast<f32>(64 - kSlowed) * north.z +
+                                            static_cast<f32>(kSlowed) * 0.75f * north.z));
     }
     // The golem's part stops a step that would touch it, a charge's too, where the slide holds
     // the player at its edge, 6.5.
-    CHECK(walk({-20, 0, 10.1f}, south, {}).first.z == Catch::Approx(6.5f).margin(1e-3));
+    CHECK(walk({-20, 0, 10.1f}, south, {}).at.z == Catch::Approx(6.5f).margin(1e-3));
     for (const CreatureContact contact : {kAuto, kCharge}) {
         CAPTURE(contact.charging);
-        const Vec3 stop = walk({-20, 0, 10.1f}, south, contact).first;
+        const Vec3 stop = walk({-20, 0, 10.1f}, south, contact).at;
         CHECK(stop.x == -20);
         CHECK(stop.y == 0);
         CHECK(stop.z == Catch::Approx(6.6f).margin(1e-4));
