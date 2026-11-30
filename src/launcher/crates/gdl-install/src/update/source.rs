@@ -9,7 +9,7 @@
 
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 use flate2::read::GzDecoder;
@@ -17,7 +17,7 @@ use gdl_files::{BLOCK_LEN, Cancel, PAYLOAD_NAMES, RelPath, Staging, fill_from, r
 use gdl_release::{
     MAX_ASSET_LEN, Platform, Release, ReleaseError, ReleaseFiles, Version, linux_member,
 };
-use tar::{Archive, Entry, EntryType};
+use tar::{Archive, Entries, Entry, EntryType, Header};
 
 use super::journal::DOWNLOAD_PREFIX;
 use super::stage::close_synced;
@@ -43,6 +43,15 @@ const TRUNCATED_ARCHIVE: &str = "Truncated launcher archive";
 
 /// What it said of an archive that holds more than its member.
 const EXTRA_ENTRY: &str = "Unexpected extra launcher archive entry";
+
+/// The most bytes an extension entry ahead of a Linux launcher archive's member may declare: tar
+/// reads each such entry whole into memory before it gives the member, and a long name or a few
+/// PAX records need far less.
+const MAX_EXTENSION_LEN: u64 = 64 << 10;
+
+/// The most extension entries that may come ahead of the member: tar takes a long name, a long
+/// link name and PAX records, each once at most.
+const MAX_EXTENSIONS: usize = 3;
 
 /// How many copies of a release's launcher file a download keeps on the volume: the Linux
 /// archive and the member read out of it, or the Windows program alone.
@@ -309,19 +318,23 @@ type Member<'a> = Entry<'a, GzDecoder<File>>;
 /// most [`BLOCK_LEN`] bytes at a time with `cancel` looked at before each, and gives where it was
 /// written. The archive's first entry, its name and size as the archive's own extensions give
 /// them, must be a regular file named exactly `member`, of one byte to [`MAX_ASSET_LEN`], whose
-/// bytes are all there, and nothing but the archive's end may follow it. Anything else is
-/// [`UpdateError::Archive`], naming the entry and its kind, and nothing of the member is left in
-/// the folder.
+/// bytes are all there, and nothing but the archive's end may follow it. The extensions ahead of
+/// it are held to their bounds first, by [`ahead_of_member`], and what follows it is judged by
+/// its header alone. Anything else is [`UpdateError::Archive`], naming the entry and its kind,
+/// and nothing of the member is left in the folder.
 pub(super) fn linux_member_of(
     archive: &Path,
     member: &str,
     folder: &Staging,
     cancel: &Cancel,
 ) -> Result<PathBuf, UpdateError> {
-    let opened = File::open(archive).map_err(|source| UpdateError::Io {
+    let read_at = |source| UpdateError::Io {
         path: archive.to_path_buf(),
         source,
-    })?;
+    };
+    let mut opened = File::open(archive).map_err(read_at)?;
+    ahead_of_member(&opened)?;
+    opened.rewind().map_err(read_at)?;
     let mut read = Archive::new(GzDecoder::new(opened));
     let mut entries = read
         .entries()
@@ -346,11 +359,7 @@ pub(super) fn linux_member_of(
     let path = name.path_under(folder.path());
     let file = folder.create_file(&name).map_err(files_error)?;
     let written =
-        write_member(entry, size, file, &path, cancel).and_then(|()| match entries.next() {
-            None => Ok(()),
-            Some(Ok(extra)) => Err(refused(EXTRA_ENTRY, &described(&extra))),
-            Some(Err(error)) => Err(refused(INVALID_ARCHIVE, &error)),
-        });
+        write_member(entry, size, file, &path, cancel).and_then(|()| archive_end(entries));
     if let Err(error) = written {
         // A member refused leaves nothing of it for anything to take. One the system will not let
         // go of goes with the folder it was written in.
@@ -358,6 +367,69 @@ pub(super) fn linux_member_of(
         return Err(error);
     }
     Ok(path)
+}
+
+/// Looks at the entries of the archive `opened` ahead of its member as they stand, before tar
+/// reads them as the member's extensions: each that tar would read whole into memory before it
+/// gives the member, a long name, a long link name or PAX records, must declare at most
+/// [`MAX_EXTENSION_LEN`] bytes, with at most [`MAX_EXTENSIONS`] of them; and the first other
+/// entry, the member, must be a regular file, so that tar reads no sparse map for it either.
+/// Anything else is refused by its header as [`UpdateError::Archive`], before anything of its
+/// body is read. An archive that ends ahead of its member is left for the member's own reading to
+/// refuse.
+fn ahead_of_member(opened: &File) -> Result<(), UpdateError> {
+    let mut read = Archive::new(GzDecoder::new(opened));
+    let entries = read
+        .entries()
+        .map_err(|error| refused(INVALID_ARCHIVE, &error))?
+        .raw(true);
+    for (ahead, entry) in entries.enumerate() {
+        let entry = entry.map_err(|error| refused(INVALID_ARCHIVE, &error))?;
+        if !extends_the_next(entry.header()) {
+            if entry.header().entry_type() != EntryType::Regular {
+                return Err(refused(INVALID_ARCHIVE, &described(&entry)));
+            }
+            return Ok(());
+        }
+        if ahead >= MAX_EXTENSIONS {
+            return Err(refused(
+                INVALID_ARCHIVE,
+                &format_args!(
+                    "{}, past the {MAX_EXTENSIONS} extensions a member may have",
+                    described(&entry)
+                ),
+            ));
+        }
+        if entry.size() > MAX_EXTENSION_LEN {
+            return Err(refused(
+                INVALID_ARCHIVE,
+                &format_args!(
+                    "{}, an extension past {MAX_EXTENSION_LEN} bytes",
+                    described(&entry)
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether tar reads the entry `header` heads as an extension of the entry after it: a long name,
+/// a long link name or PAX records, in a header of a format tar knows them in.
+fn extends_the_next(header: &Header) -> bool {
+    let kind = header.entry_type();
+    (header.as_gnu().is_some() || header.as_ustar().is_some())
+        && (kind.is_gnu_longname() || kind.is_gnu_longlink() || kind.is_pax_local_extensions())
+}
+
+/// Refuses anything after the member but the archive's end. What follows is read as it stands,
+/// with none of tar's extensions applied, so that an entry there is refused by its header alone,
+/// whatever it declares, before anything of its body is read.
+fn archive_end(entries: Entries<'_, GzDecoder<File>>) -> Result<(), UpdateError> {
+    match entries.raw(true).next() {
+        None => Ok(()),
+        Some(Ok(extra)) => Err(refused(EXTRA_ENTRY, &described(&extra))),
+        Some(Err(error)) => Err(refused(INVALID_ARCHIVE, &error)),
+    }
 }
 
 /// Copies the `size` bytes of the archive's member `entry` into `file`, at `path`, as
@@ -409,7 +481,7 @@ fn refused(what: &str, detail: &dyn fmt::Display) -> UpdateError {
 }
 
 /// The name, kind and size of an archive's `entry`, as a refusal names it.
-fn described(entry: &Member<'_>) -> String {
+fn described<R: Read>(entry: &Entry<'_, R>) -> String {
     format!(
         "{:?}, a {:?} entry of {} bytes",
         String::from_utf8_lossy(&entry.path_bytes()),
@@ -428,8 +500,12 @@ mod tests {
     use gdl_files::{Cancel, Staging};
     use gdl_fixtures::{TarEntry, tar_gz};
     use gdl_release::{MAX_ASSET_LEN, Version, linux_member};
+    use tar::{EntryType, Header};
 
-    use super::{EXTRA_ENTRY, INVALID_ARCHIVE, TRUNCATED_ARCHIVE, linux_member_of};
+    use super::{
+        EXTRA_ENTRY, INVALID_ARCHIVE, MAX_EXTENSION_LEN, MAX_EXTENSIONS, TRUNCATED_ARCHIVE,
+        linux_member_of,
+    };
     use crate::update::{DOWNLOAD_PREFIX, UpdateError};
 
     /// The release whose member the tests' archives hold.
@@ -437,6 +513,103 @@ mod tests {
 
     /// What the tests' member holds.
     const PROGRAM: &[u8] = b"the launcher program";
+
+    /// The name the tests' PAX entries carry, which nothing reads.
+    const PAX_NAME: &str = "@PaxHeader";
+
+    /// The name the tests' GNU long name and long link name entries carry, which nothing reads.
+    const LONG_LINK_NAME: &str = "@LongLink";
+
+    /// A size an extension entry's header declares that no extension needs: more than a whole
+    /// launcher file may hold.
+    const HUGE: u64 = 3 << 30;
+
+    /// One entry of a test archive as its header gives it: the header's format, its kind, its
+    /// name, the size it declares, and the bytes that follow it, which may be fewer.
+    struct Raw<'a> {
+        header: Header,
+        kind: EntryType,
+        name: &'a str,
+        size: u64,
+        data: &'a [u8],
+    }
+
+    impl<'a> Raw<'a> {
+        /// A POSIX entry of `kind` named `name` that declares as many bytes as `data` holds.
+        fn ustar(kind: EntryType, name: &'a str, data: &'a [u8]) -> Raw<'a> {
+            Raw {
+                header: Header::new_ustar(),
+                kind,
+                name,
+                size: data.len() as u64,
+                data,
+            }
+        }
+
+        /// A GNU entry of `kind` named `name` that declares as many bytes as `data` holds.
+        fn gnu(kind: EntryType, name: &'a str, data: &'a [u8]) -> Raw<'a> {
+            Raw {
+                header: Header::new_gnu(),
+                ..Raw::ustar(kind, name, data)
+            }
+        }
+
+        /// The entry, its header declaring `size` bytes whatever it holds.
+        fn declaring(self, size: u64) -> Raw<'a> {
+            Raw { size, ..self }
+        }
+    }
+
+    /// The gzip-compressed archive of `entries`, each written as it stands, then the archive's
+    /// end.
+    fn archive_of(entries: Vec<Raw<'_>>) -> Vec<u8> {
+        let mut builder = tar::Builder::new(Vec::new());
+        for mut entry in entries {
+            entry.header.set_path(entry.name).unwrap();
+            entry.header.set_size(entry.size);
+            entry.header.set_mode(0o755);
+            entry.header.set_entry_type(entry.kind);
+            entry.header.set_cksum();
+            builder.append(&entry.header, entry.data).unwrap();
+        }
+        gzip(&builder.into_inner().unwrap())
+    }
+
+    /// `bytes`, gzip-compressed.
+    fn gzip(bytes: &[u8]) -> Vec<u8> {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    /// The PAX record of `key` and `value`, its length counting its own digits.
+    fn pax_record(key: &str, value: &str) -> Vec<u8> {
+        let rest = format!(" {key}={value}\n");
+        let mut len = rest.len();
+        while len != len.to_string().len() + rest.len() {
+            len = len.to_string().len() + rest.len();
+        }
+        format!("{len}{rest}").into_bytes()
+    }
+
+    /// PAX records that name `member`, made `len` bytes in all with a comment.
+    fn pax_naming(member: &str, len: usize) -> Vec<u8> {
+        let mut records = pax_record("path", member);
+        let left = len - records.len();
+        // A comment's record is its length's digits, the key and its marks, then the value.
+        let filler = left - left.to_string().len() - " comment=\n".len();
+        records.extend(pax_record("comment", &"x".repeat(filler)));
+        assert_eq!(records.len(), len);
+        records
+    }
+
+    /// The refusal `read` holds, or a panic naming what came instead.
+    fn refusal_of(read: Result<Vec<u8>, UpdateError>, what: &str) -> String {
+        match read {
+            Err(UpdateError::Archive { detail }) => detail.into(),
+            other => panic!("{what}: {other:?}"),
+        }
+    }
 
     /// The names in `folder`, sorted.
     fn names_in(folder: &Path) -> Vec<String> {
@@ -629,13 +802,136 @@ mod tests {
         header.set_entry_type(tar::EntryType::Regular);
         header.set_cksum();
         builder.append(&header, PROGRAM).unwrap();
-        let archive = builder.into_inner().unwrap();
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-        std::io::Write::write_all(&mut encoder, &archive).unwrap();
-        let bytes = encoder.finish().unwrap();
+        let bytes = gzip(&builder.into_inner().unwrap());
 
         let (read, left) = read_member(&bytes, &Cancel::default());
         assert_eq!(read.unwrap(), PROGRAM);
         assert_eq!(left, [member]);
+    }
+
+    #[test]
+    fn extensions_ahead_of_the_member_are_bounded_by_their_headers() {
+        let member = linux_member(&Version::parse(RELEASE).unwrap());
+        let cancel = Cancel::default();
+        let program = || Raw::ustar(EntryType::Regular, "short-name", PROGRAM);
+
+        // PAX records that name the member, of the most bytes an extension may declare: the
+        // member is read out under the name they give.
+        let most = usize::try_from(MAX_EXTENSION_LEN).unwrap();
+        let fits = pax_naming(&member, most);
+        let archive = archive_of(vec![
+            Raw::ustar(EntryType::XHeader, PAX_NAME, &fits),
+            program(),
+        ]);
+        let (read, left) = read_member(&archive, &cancel);
+        assert_eq!(read.unwrap(), PROGRAM);
+        assert_eq!(left, [member.as_str()]);
+
+        // So is a member behind the record of its time alone, as Python's tarfile writes a file
+        // whose time has a fraction of a second.
+        let time = pax_record("mtime", "1764003600.25");
+        let archive = archive_of(vec![
+            Raw::ustar(EntryType::XHeader, PAX_NAME, &time),
+            Raw::ustar(EntryType::Regular, &member, PROGRAM),
+        ]);
+        let (read, left) = read_member(&archive, &cancel);
+        assert_eq!(read.unwrap(), PROGRAM);
+        assert_eq!(left, [member.as_str()]);
+
+        // An extension declaring more is refused by its header, before tar reads it whole: one
+        // byte more of the same records, or a size no name needs, whatever follows it.
+        let over = pax_naming(&member, most + 1);
+        let named = format!("{member}\0");
+        let refusals: Vec<(&str, Vec<Raw<'_>>, String)> = vec![
+            (
+                "PAX records a byte past the bound",
+                vec![Raw::ustar(EntryType::XHeader, PAX_NAME, &over), program()],
+                format!(
+                    "{PAX_NAME:?}, a XHeader entry of {} bytes, an extension past \
+                     {MAX_EXTENSION_LEN} bytes",
+                    most + 1
+                ),
+            ),
+            (
+                "PAX records declaring gigabytes",
+                vec![
+                    Raw::ustar(EntryType::XHeader, PAX_NAME, &fits).declaring(HUGE),
+                    program(),
+                ],
+                format!(
+                    "{PAX_NAME:?}, a XHeader entry of {HUGE} bytes, an extension past \
+                     {MAX_EXTENSION_LEN} bytes"
+                ),
+            ),
+            (
+                "a long name declaring gigabytes",
+                vec![
+                    Raw::gnu(EntryType::GNULongName, LONG_LINK_NAME, named.as_bytes())
+                        .declaring(HUGE),
+                    program(),
+                ],
+                format!(
+                    "{LONG_LINK_NAME:?}, a GNULongName entry of {HUGE} bytes, an extension \
+                     past {MAX_EXTENSION_LEN} bytes"
+                ),
+            ),
+            (
+                "an extension past the three a member may have",
+                vec![
+                    Raw::ustar(EntryType::XHeader, PAX_NAME, &fits[..100]),
+                    Raw::gnu(EntryType::GNULongName, LONG_LINK_NAME, named.as_bytes()),
+                    Raw::gnu(EntryType::GNULongLink, LONG_LINK_NAME, b"target\0"),
+                    Raw::ustar(EntryType::XHeader, PAX_NAME, &fits[..100]),
+                    program(),
+                ],
+                format!(
+                    "{PAX_NAME:?}, a XHeader entry of 100 bytes, past the {MAX_EXTENSIONS} \
+                     extensions a member may have"
+                ),
+            ),
+        ];
+        for (what, entries, detail) in refusals {
+            let (read, left) = read_member(&archive_of(entries), &cancel);
+            assert_eq!(
+                refusal_of(read, what),
+                format!("{INVALID_ARCHIVE}: {detail}"),
+                "{what}"
+            );
+            assert!(left.is_empty(), "{what}: {left:?}");
+        }
+    }
+
+    #[test]
+    fn what_follows_the_member_is_refused_by_its_header_alone() {
+        let member = linux_member(&Version::parse(RELEASE).unwrap());
+        let cancel = Cancel::default();
+        let records = pax_record("path", "unexpected");
+        let cases: Vec<(&str, Vec<Raw<'_>>)> = vec![
+            (
+                "PAX records declaring gigabytes",
+                vec![
+                    Raw::ustar(EntryType::Regular, &member, PROGRAM),
+                    Raw::ustar(EntryType::XHeader, PAX_NAME, &records).declaring(HUGE),
+                ],
+            ),
+            (
+                "PAX records naming another file",
+                vec![
+                    Raw::ustar(EntryType::Regular, &member, PROGRAM),
+                    Raw::ustar(EntryType::XHeader, PAX_NAME, &records),
+                    Raw::ustar(EntryType::Regular, "short-name", b"more"),
+                ],
+            ),
+        ];
+        for (what, entries) in cases {
+            let declared = entries[1].size;
+            let (read, left) = read_member(&archive_of(entries), &cancel);
+            assert_eq!(
+                refusal_of(read, what),
+                format!("{EXTRA_ENTRY}: {PAX_NAME:?}, a XHeader entry of {declared} bytes"),
+                "{what}"
+            );
+            assert!(left.is_empty(), "{what}: {left:?}");
+        }
     }
 }
