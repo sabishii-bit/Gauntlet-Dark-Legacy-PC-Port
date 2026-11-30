@@ -13,11 +13,10 @@ mod keyring;
 mod names;
 mod platform;
 mod proxy;
+mod stamp;
 mod version;
 
-pub use cache::{
-    Answer, MAX_CLOCK_SKEW, MIN_LAUNCHER, UPDATE_CHECK_LIFETIME, UPDATE_CHECK_SCHEMA, UpdateCheck,
-};
+pub use cache::{Answer, MAX_CLOCK_SKEW, UPDATE_CHECK_LIFETIME, UPDATE_CHECK_SCHEMA, UpdateCheck};
 pub use checksums::{ChecksumList, MAX_LIST_LEN};
 pub use download::{DOWNLOAD_ATTEMPTS, Downloaded};
 pub use error::ReleaseError;
@@ -38,4 +37,5 @@ pub use names::{
 };
 pub use platform::Platform;
 pub use proxy::{InternetSettings, ProxySettings};
+pub use stamp::{FIRST_SCHEMA, MIN_LAUNCHER, schema_known, stamp_allows};
 pub use version::{Version, VersionError};

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::http::Origins;
+use crate::stamp::{MIN_LAUNCHER, schema_known, stamp_allows};
 use crate::{Platform, Release, Version};
 
 /// The schema of an update check's JSON form that this launcher reads and writes.
@@ -20,15 +21,6 @@ pub const UPDATE_CHECK_LIFETIME: u64 = 3600;
 /// How far ahead of the clock, in seconds, a check may say it was made and its answer still be
 /// kept: past that the clock was set back, and the answer is asked for again.
 pub const MAX_CLOCK_SKEW: u64 = 300;
-
-/// The first schema of every kind of state file.
-const FIRST_SCHEMA: u64 = 1;
-
-/// The lowest launcher version allowed to change a state file of schema 1, which every such file
-/// records, this update check and every state file of an installation alike. It is the first
-/// launcher's version, not the writer's own: a file that a later launcher writes in a schema
-/// every launcher reads stays one that every launcher may change.
-pub const MIN_LAUNCHER: &str = "1.0.0-beta";
 
 /// An update check's answer, with when and for whom it was asked.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,9 +83,9 @@ impl UpdateCheck {
     /// them and at this repository's own download URLs. A check of a later schema, or one that
     /// asks for a later launcher, is not this launcher's to read.
     pub fn fresh(&self, now: u64, launcher: &Version, platform: Platform) -> Option<&Answer> {
-        let readable = self
-            .lowest_launcher()
-            .is_some_and(|lowest| lowest <= *launcher);
+        let readable = self.lowest_launcher().is_some_and(|lowest| {
+            stamp_allows(self.schema, &lowest, UPDATE_CHECK_SCHEMA, launcher)
+        });
         let asker = self.launcher == launcher.to_string() && self.platform == platform.as_str();
         let recent = self.checked_at <= now.saturating_add(MAX_CLOCK_SKEW)
             && now < self.checked_at.saturating_add(UPDATE_CHECK_LIFETIME);
@@ -122,7 +114,7 @@ impl UpdateCheck {
     /// The lowest launcher version allowed to change the check, when its stamp is one this
     /// launcher reads: a schema it knows, and a version.
     fn lowest_launcher(&self) -> Option<Version> {
-        if !(FIRST_SCHEMA..=UPDATE_CHECK_SCHEMA).contains(&self.schema) {
+        if !schema_known(self.schema, UPDATE_CHECK_SCHEMA) {
             return None;
         }
         Version::parse(&self.min_launcher).ok()

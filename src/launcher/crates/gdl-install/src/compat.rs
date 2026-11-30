@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use gdl_files::{PENDING_SUFFIX, is_staging_name, pending_path};
-use gdl_release::Version;
+use gdl_release::{FIRST_SCHEMA, Version, stamp_allows};
 use serde_json::{Map, Value};
 
 use crate::folder::{JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE};
@@ -16,7 +16,8 @@ use crate::install::{DISC_FILES, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX};
 use crate::update::{DOWNLOAD_PREFIX, UPDATE_BACKUP, UPDATE_JOURNAL, UPDATE_STAGING_PREFIX};
 
 /// The lowest launcher version allowed to change a state file of schema 1. Every state file
-/// records the same one, the update check's too, so it is spelt once, beside that check.
+/// records the same one, the update check's too, so it is spelt once, beside the rule every
+/// stamp is held to.
 pub use gdl_release::MIN_LAUNCHER;
 
 /// The schema of the journals this launcher reads and writes.
@@ -37,9 +38,6 @@ const SCHEMA_KEY: &str = "schema";
 /// The key of the lowest launcher version allowed to change a state file, in its top-level
 /// object.
 const MIN_LAUNCHER_KEY: &str = "minLauncher";
-
-/// The first schema of every kind of state file.
-const FIRST_SCHEMA: u64 = 1;
 
 /// The most characters of a stamp's value that a refusal keeps: enough for any stamp a launcher
 /// writes.
@@ -134,13 +132,14 @@ pub fn stamp_of(object: &Map<String, Value>) -> Result<Stamp, StampError> {
 
 /// Whether this launcher, which reads state files of schemas up to `known_schema` and runs as
 /// version `running`, may change a file stamped `stamp`: not when the file's schema is later than
-/// any it knows, nor when the file asks for a later launcher. Versions compare by precedence, so
-/// build metadata alone never closes a file.
+/// any it knows, nor when the file asks for a later launcher, as [`stamp_allows`] holds every
+/// state file's stamp. Versions compare by precedence, so build metadata alone never closes a
+/// file.
 pub fn access(stamp: &Stamp, known_schema: u64, running: &Version) -> Access {
-    if stamp.schema > known_schema || stamp.min_launcher > *running {
-        Access::ReadOnly
-    } else {
+    if stamp_allows(stamp.schema, &stamp.min_launcher, known_schema, running) {
         Access::Writable
+    } else {
+        Access::ReadOnly
     }
 }
 
