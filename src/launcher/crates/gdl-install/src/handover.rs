@@ -86,8 +86,8 @@ const FIRST_FIELD_AFTER_NAME: usize = 3;
 pub enum Previous {
     /// No process has its id: it exited, and nothing holds it any longer.
     Gone,
-    /// The process that has its id started no earlier than this one, so it is not the one that
-    /// started this one: the launcher took its id after it exited, and it was not waited for.
+    /// Its start time is no earlier than this one's, with no parent proof to order them, so it
+    /// was not waited for.
     Newer,
     /// It exited within the limit.
     Exited {
@@ -114,9 +114,10 @@ pub enum Linger {
 /// Waits up to `limit` for process `pid` to exit, when it was started before this one; past `limit`,
 /// ends it when it is a launcher of the installation at `root` or a launcher release file, and
 /// leaves it running otherwise. Creation times are as coarse as the system's clock tick: two
-/// processes started within one tick compare equal, and the later is not waited for.
+/// processes started within one tick compare equal and are not waited for, except when Linux
+/// identifies the target as this process's parent.
 ///
-/// The process is opened first and asked when it started only then, so that a process that took
+/// The process is opened before its identity is checked, so that a process that took
 /// its id after it ended is never waited for, nor ended, in its place: on Windows its handle keeps
 /// the id its own, and on Linux its descriptor names it alone. A process the system no longer
 /// knows is [`Previous::Gone`]. A Linux kernel without pidfd_open, before 5.3, cannot be asked
@@ -179,17 +180,24 @@ fn previous(pid: u32, limit: Duration, root: &Path) -> io::Result<Previous> {
         platform::OpenedPid::Gone => return Ok(Previous::Gone),
         platform::OpenedPid::Unsupported => return Ok(Previous::Unknown),
     };
+    // A current parent has held its id since before this process started, so the pidfd names it.
+    let is_parent = platform::is_parent(pid);
     let process = Path::new(PROCESSES).join(pid.to_string());
-    let target = match start_time_at(&process) {
-        Ok(target) => target,
-        // Reaped since it was opened.
-        Err(error) if is_absent(&error) || error.raw_os_error() == Some(libc::ESRCH) => {
-            return Ok(Previous::Gone);
-        }
-        Err(error) => return Err(error),
+    let times = if is_parent {
+        None
+    } else {
+        let target = match start_time_at(&process) {
+            Ok(target) => target,
+            // Reaped since it was opened.
+            Err(error) if is_absent(&error) || error.raw_os_error() == Some(libc::ESRCH) => {
+                return Ok(Previous::Gone);
+            }
+            Err(error) => return Err(error),
+        };
+        let own = start_time_at(&Path::new(PROCESSES).join(OWN_PROCESS))?;
+        Some((target, own))
     };
-    let own = start_time_at(&Path::new(PROCESSES).join(OWN_PROCESS))?;
-    if !started_before(target, own) {
+    if !precedes_waiter(is_parent, times) {
         return Ok(Previous::Newer);
     }
     let begun = Instant::now();
@@ -284,6 +292,12 @@ fn start_time(stat: &str) -> Option<u64> {
 /// Whether a process created at `target` was started strictly before one created at `own`.
 pub(crate) fn started_before(target: u64, own: u64) -> bool {
     target < own
+}
+
+/// Whether the target is known to precede the waiter, from parenthood or their start times.
+#[cfg(target_os = "linux")]
+fn precedes_waiter(is_parent: bool, times: Option<(u64, u64)>) -> bool {
+    is_parent || times.is_some_and(|(target, own)| started_before(target, own))
 }
 
 /// What the wait does at its limit: end the process, when it is a launcher and may be ended, or
@@ -709,6 +723,14 @@ mod tests {
     /// The test a waiting child runs alone.
     const WAITER: &str = "handover::tests::handover_waiter";
 
+    /// The variable that gives a waiting child's parent its installation folder.
+    #[cfg(target_os = "linux")]
+    const PARENT: &str = "GDL_HANDOVER_PARENT";
+
+    /// The test that starts a waiter for itself and stays until its input releases it.
+    #[cfg(target_os = "linux")]
+    const PARENT_RUN: &str = "handover::tests::handover_parent";
+
     /// The line a sleeping child prints once it runs.
     const READY: &str = "ready";
 
@@ -896,8 +918,29 @@ mod tests {
         let pid = next().parse().expect("a pid is a number");
         let limit = Duration::from_millis(next().parse().expect("a limit is in milliseconds"));
         let root = PathBuf::from(next());
+        write_line(READY);
         let answer = wait_for_previous(pid, limit, &root);
         write_line(&format!("{ANSWER}{}", answer_text(&answer)));
+    }
+
+    /// Starts a waiter for this process, then exits when its own parent releases its input.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn handover_parent() {
+        let Ok(root) = env::var(PARENT) else {
+            return;
+        };
+        let given = format!(
+            "{}:{}:{root}",
+            std::process::id(),
+            super::PREVIOUS_WAIT_LIMIT.as_millis()
+        );
+        // The waiter inherits the output pipe and outlives this process, as a new copy does.
+        let _waiter = Started::command(&env::current_exe().unwrap(), WAITER, WAIT, &given)
+            .spawn()
+            .unwrap();
+        io::stdin().read_exact(&mut [0]).unwrap();
+        std::process::exit(0);
     }
 
     /// What a waiting child prints of `answer`.
@@ -1252,12 +1295,22 @@ mod tests {
 
     #[test]
     fn a_predecessor_of_the_same_tick_is_not_waited_for() {
-        // The rule is strict: a process created in the same tick as the waiter is not known to
-        // have started before it, so it is never waited for.
+        // Without parent proof, equal times do not establish which process started first.
         let tick = 133_000_000_000_000_000;
         assert!(!started_before(tick, tick));
         assert!(started_before(tick, tick + 1));
         assert!(!started_before(tick + 1, tick));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_parent_started_in_the_same_tick_is_waited_for() {
+        let tick = 123_456;
+        assert!(super::precedes_waiter(true, Some((tick, tick))));
+        assert!(super::precedes_waiter(true, None));
+        assert!(!super::precedes_waiter(false, Some((tick, tick))));
+        assert!(super::precedes_waiter(false, Some((tick, tick + 1))));
+        assert!(!super::precedes_waiter(false, Some((tick + 1, tick))));
     }
 
     #[test]
@@ -1457,6 +1510,35 @@ mod tests {
             begun.elapsed()
         );
         assert!(sleeper.ended_within(Duration::ZERO).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_parent_is_waited_for_until_it_exits() {
+        let _one = crate::one_test_child();
+        let dir = installation();
+        let mut command = Started::command(
+            &env::current_exe().unwrap(),
+            PARENT_RUN,
+            PARENT,
+            dir.path().to_str().unwrap(),
+        );
+        command.stdin(Stdio::piped());
+        let mut parent = Started::spawn(command);
+        parent.line_starting(READY);
+        thread::sleep(BRIEF_SLEEP);
+        parent.child.stdin.take().unwrap().write_all(&[0]).unwrap();
+        let answer = parent.line_starting(ANSWER);
+        let waited = answer
+            .strip_prefix(&format!("{ANSWER}{EXITED}"))
+            .unwrap_or_else(|| panic!("{answer}"))
+            .parse()
+            .unwrap();
+        assert!(
+            Duration::from_millis(waited) >= LEAST_WAITED,
+            "waited {waited} ms"
+        );
+        assert!(parent.ended().success());
     }
 
     #[test]
