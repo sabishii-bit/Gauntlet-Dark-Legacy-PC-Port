@@ -945,17 +945,19 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::time::Duration;
 
+    #[cfg(windows)]
+    use gdl_files::MAX_INSTALL_ROOT_UTF16;
     use gdl_files::{
         ALPHA_NAMES, Cancel, FilesError, Hold, Job, MAX_COMPONENT_CHARS, MAX_JSON_LEN, NoProgress,
         PAYLOAD_NAMES, PhaseId, Progress, RelPath, Volume, retry_locked,
     };
-    #[cfg(windows)]
-    use gdl_fixtures::fake_sign;
     use gdl_fixtures::{
         EntryState, InstallFixture, RawEntry, RuntimeFiles, TarEntry, append_sections, link_folder,
         pretty_json, sha256_hex, snapshot, snapshot_outside, tar_gz, tiny_elf, tiny_pe,
         tree_entries,
     };
+    #[cfg(windows)]
+    use gdl_fixtures::{FixtureParts, RawZip, fake_sign, long_root, tpl};
     use gdl_media::Sha256Digest;
     use gdl_release::{
         Asset, CheckedList, ChecksumList, Downloaded, Platform, REPOSITORY, Release, ReleaseError,
@@ -977,10 +979,16 @@ mod tests {
     use crate::folder::{
         InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, RECEIPT_FILE, STATE_DIR,
     };
+    #[cfg(windows)]
+    use crate::icon::personalise;
+    #[cfg(windows)]
+    use crate::icon::tests::assert_carries_the_golden_icon;
     use crate::inspect::FolderState;
     use crate::install::tests::{AlphaWatch, assert_no_alpha_name};
     use crate::install::{Changes, INSTALL_JOURNAL, RecoveryOutcome, SPACE_MARGIN, Unrecorded};
     use crate::payload::{BUILD_INFO, PayloadError};
+    #[cfg(windows)]
+    use crate::probe::probe_game_version_with;
     use crate::probe::{GameStartError, GameUseError, VersionProbe};
     use crate::receipt::{MAX_RECEIPT_LEN, Receipt, ReceiptError, installed_launcher_name};
     use crate::recover::{RecoverError, Recovered, UpdateRecovery, recover_with};
@@ -1668,11 +1676,15 @@ mod tests {
     /// An installation of the standard runtime of [`INSTALLED`] that carries [`LIBRARY`] beside
     /// the game, with the player's files.
     fn library_installation() -> (TempDir, InstallFixture) {
+        installation_carrying_library(b"a library")
+    }
+
+    /// An installation of the standard runtime of [`INSTALLED`] that carries [`LIBRARY`], holding
+    /// `library`, beside the game, with the player's files, in a folder of the test's own.
+    fn installation_carrying_library(library: &[u8]) -> (TempDir, InstallFixture) {
         let dir = tempfile::tempdir().unwrap();
         let mut runtime = RuntimeFiles::standard(this_platform().as_str(), INSTALLED);
-        runtime
-            .files
-            .push((LIBRARY.to_owned(), b"a library".to_vec()));
+        runtime.files.push((LIBRARY.to_owned(), library.to_vec()));
         let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
         add_players_files(&fixture.root);
         (dir, fixture)
@@ -1774,6 +1786,144 @@ mod tests {
             write_receipt: &Receipt::write,
             hold_poll: POLL,
         }
+    }
+
+    /// The encoding of the disc's icon that the tests setting it into a real program lay out:
+    /// RGB5A3, whose resources the icon vectors hold.
+    #[cfg(windows)]
+    const ICON_ENCODING: u32 = 5;
+
+    /// The side, in pixels, of that icon.
+    #[cfg(windows)]
+    const ICON_SIDE: u16 = 8;
+
+    /// The icon vectors' name for that icon's resources.
+    #[cfg(windows)]
+    const ICON_RESOURCES: &str = "rgb5a3";
+
+    /// The version of a release after [`LATER`].
+    #[cfg(windows)]
+    const LAST: &str = "1.0.0-beta.3";
+
+    /// What a Windows linker writes into a program's DOS stub, which nothing that reads Windows
+    /// programs looks at.
+    #[cfg(windows)]
+    const DOS_STUB_MESSAGE: &[u8] = b"cannot be run in DOS mode";
+
+    /// Where a Windows program's first header keeps the offset of its PE header, where its DOS stub
+    /// ends.
+    #[cfg(windows)]
+    const PE_HEADER_OFFSET_AT: usize = 0x3C;
+
+    /// The program running these tests, a real linker's output with no signature: a program whose
+    /// resources the system edits, and that it maps as it maps a library a game loads.
+    #[cfg(windows)]
+    fn this_program() -> Vec<u8> {
+        fs::read(std::env::current_exe().unwrap()).unwrap()
+    }
+
+    /// `program` with one letter of its DOS stub's message changed: another build to every digest,
+    /// the same program to the system.
+    #[cfg(windows)]
+    fn another_build(program: &[u8]) -> Vec<u8> {
+        let field: [u8; 4] = program[PE_HEADER_OFFSET_AT..][..4].try_into().unwrap();
+        let stub_end = usize::try_from(u32::from_le_bytes(field)).unwrap();
+        let at = program[..stub_end]
+            .windows(DOS_STUB_MESSAGE.len())
+            .position(|window| window == DOS_STUB_MESSAGE)
+            .expect("the program's DOS stub carries its message");
+        let mut built = program.to_vec();
+        built[at] = built[at].to_ascii_uppercase();
+        assert!(built[at] != program[at], "the stub's message changed");
+        built
+    }
+
+    /// The archive of `runtime` as [`RuntimeFiles::zip`] lays it out, but with its file `stored`, a
+    /// program of some megabytes, held as it is rather than deflated, so that it builds fast.
+    #[cfg(windows)]
+    fn zip_storing(runtime: &RuntimeFiles, stored: &str) -> Vec<u8> {
+        let mut files: Vec<&(String, Vec<u8>)> = runtime.files.iter().collect();
+        files.sort_by(|(one, _), (other, _)| one.cmp(other));
+        let mut entries: Vec<RawEntry> = files
+            .into_iter()
+            .map(|(name, data)| {
+                if name == stored {
+                    RawEntry::stored(name, data)
+                } else {
+                    RawEntry::deflated(name, data)
+                }
+            })
+            .collect();
+        entries.push(RawEntry::deflated(BUILD_INFO, &runtime.build_info_bytes()));
+        RawZip {
+            entries,
+            ..RawZip::default()
+        }
+        .to_bytes()
+    }
+
+    /// An installation at `root` of the standard runtime of [`INSTALLED`] whose executable is
+    /// `program`, the disc's icon a TPL the system's personaliser decodes, with the player's files.
+    /// The executable is installed as the fixture lays one out, marked rather than personalised.
+    #[cfg(windows)]
+    fn program_installation_at(root: &Path, program: &[u8]) -> InstallFixture {
+        let mut runtime = RuntimeFiles::standard(this_platform().as_str(), INSTALLED);
+        set_file(&mut runtime, executable(), program);
+        let icon = tpl(ICON_ENCODING, ICON_SIDE, ICON_SIDE);
+        let parts = FixtureParts {
+            icon: Some(&icon),
+            launcher: None,
+        };
+        let fixture = InstallFixture::write_with(root, runtime, parts).unwrap();
+        add_players_files(root);
+        fixture
+    }
+
+    /// An installation as [`program_installation_at`] lays one out, in a folder of the test's own.
+    #[cfg(windows)]
+    fn program_installation(program: &[u8]) -> (TempDir, InstallFixture) {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = program_installation_at(&dir.path().join("install"), program);
+        (dir, fixture)
+    }
+
+    /// A launcher file as [`bundled`] writes one, named `name` in `dir`, carrying `runtime` with
+    /// `program` as its executable, which `runtime` then holds too.
+    #[cfg(windows)]
+    fn carrying_program(
+        dir: &Path,
+        name: &str,
+        runtime: &mut RuntimeFiles,
+        program: &[u8],
+    ) -> Sections<File> {
+        set_file(runtime, executable(), program);
+        carrying(dir, name, &zip_storing(runtime, executable())).1
+    }
+
+    /// The world as [`standing_in`] gives it with no faults and the probe `probe`, but with the
+    /// system's own personaliser, which sets the disc's icon into the staged executable, and the
+    /// shell told through `notify`.
+    #[cfg(windows)]
+    fn setting_the_icon<'a>(
+        probe: &'a ProbeFn<'a>,
+        notify: &'a dyn Fn(&Path),
+    ) -> UpdateSettings<'a> {
+        UpdateSettings {
+            personalise: &personalise,
+            notify_shell: notify,
+            ..standing_in(&NoFaults, probe)
+        }
+    }
+
+    /// What an installation's receipt records of the disc's icon once an update set it, from the
+    /// TPL `icon`, into the release's executable of the bytes `shipped`.
+    #[cfg(windows)]
+    fn icon_record(icon: &[u8], shipped: &[u8]) -> Value {
+        json!({
+            "path": crate::icon::DISC_ICON,
+            "sha256": sha256_hex(icon),
+            "releaseExecutableSha256": sha256_hex(shipped),
+        })
     }
 
     /// Updates the installation `fixture` from the launcher file `source` by the launcher of
@@ -2233,6 +2383,34 @@ mod tests {
             done.receipt.launcher.sha256,
             Sha256Digest::of(&source_bytes).hex()
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_zone_identifier_does_not_follow_the_updated_launcher_copy() {
+        let (dir, fixture) = players_installation();
+        let (source_path, source) =
+            bundled_as(dir.path(), "next-launcher.exe", &fixture.runtime.next(NEXT));
+        drop(source);
+        // The launcher file was downloaded, and the system marked it as coming from the internet.
+        let stream = |path: &Path| PathBuf::from(format!("{}:Zone.Identifier", path.display()));
+        fs::write(stream(&source_path), b"[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        assert!(fs::metadata(stream(&source_path)).is_ok());
+        let source_bytes = fs::read(&source_path).unwrap();
+        let mut source = Sections::of_path(&source_path).unwrap().unwrap();
+        updated(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&NoFaults, &answering),
+        ));
+        // The updated copy holds the file's bytes alone, without the mark.
+        let copy = fixture.root.join(launcher_copy());
+        assert_eq!(fs::read(&copy).unwrap(), source_bytes);
+        let refused = fs::metadata(stream(&copy)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::NotFound, "{refused}");
+        // The downloaded file keeps its own.
+        assert!(fs::metadata(stream(&source_path)).is_ok());
     }
 
     /// A stand-in for the feed that holds a release's files itself: its checksum list, the list's
@@ -2939,6 +3117,122 @@ mod tests {
         (&held).read_to_end(&mut read).unwrap();
         assert_eq!(read, b"{}");
         assert_eq!(fs::read(&config).unwrap(), b"{}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_mapped_library_is_not_moved_when_unchanged() {
+        use crate::platform::map_image;
+
+        // The library is a program the system maps, as a running game holds the libraries it
+        // loaded.
+        let program = this_program();
+        let (dir, fixture) = installation_carrying_library(&program);
+        let root = fixture.root.clone();
+        let library = under(&root, LIBRARY);
+        let mapped = map_image(&library).unwrap();
+        let next = fixture.runtime.next(NEXT);
+        let (_, mut source) = carrying(dir.path(), "next-launcher", &zip_storing(&next, LIBRARY));
+        let done = updated(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&NoFaults, &answering),
+        ));
+        // Nothing the game loads changed: the library was not moved, the game was not probed, and
+        // the update cleaned up whole.
+        assert!(done.notices.is_empty(), "{:?}", done.notices);
+        let moved: Vec<RelPath> = done
+            .changes
+            .backup()
+            .into_iter()
+            .chain(done.changes.publish())
+            .collect();
+        assert!(
+            !moved.iter().any(|name| name.as_str() == LIBRARY),
+            "{moved:?}"
+        );
+        assert_eq!(done.probed, Probed::NotStaged);
+        assert_eq!(done.retired, RetiredCopy::Removed);
+        assert_eq!(journal_phase(&root), None);
+        assert_eq!(state_names(&root), [RECEIPT_FILE]);
+        assert!(
+            fs::read(&library).unwrap() == program,
+            "the library changed"
+        );
+        // What the system maps is still the library in place, which it still refuses to delete.
+        assert!(fs::remove_file(&library).is_err());
+        assert!(library.is_file());
+        drop(mapped);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_mapped_library_that_changes_defers_the_cleanup() {
+        use crate::platform::map_image;
+
+        // What the deferral rests on: the system renames a library it maps, but does not delete
+        // it until it is let go.
+        let program = this_program();
+        let pinned = tempfile::tempdir().unwrap();
+        let mapped_path = pinned.path().join(LIBRARY);
+        fs::write(&mapped_path, &program).unwrap();
+        let mapping = map_image(&mapped_path).unwrap();
+        let renamed = pinned.path().join("renamed.dll");
+        retry_locked(|| fs::rename(&mapped_path, &renamed)).unwrap();
+        assert!(fs::remove_file(&renamed).is_err());
+        assert!(renamed.is_file());
+        drop(mapping);
+        retry_locked(|| fs::remove_file(&renamed)).unwrap();
+
+        // An update that changes the library a running game maps.
+        let (dir, fixture) = installation_carrying_library(&program);
+        let root = fixture.root.clone();
+        let library = under(&root, LIBRARY);
+        let mapped = map_image(&library).unwrap();
+        let changed = another_build(&program);
+        let mut next = fixture.runtime.next(NEXT);
+        set_file(&mut next, LIBRARY, &changed);
+        let (_, mut source) = carrying(dir.path(), "next-launcher", &zip_storing(&next, LIBRARY));
+        let done = updated(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&NoFaults, &answering),
+        ));
+        assert!(
+            done.changes
+                .replaced
+                .iter()
+                .any(|name| name.as_str() == LIBRARY),
+            "{:?}",
+            done.changes
+        );
+        // The update stands, the new library in place and the mapped one moved aside, where it
+        // keeps the cleanup from finishing.
+        assert!(
+            matches!(done.notices.as_slice(), [UpdateNotice::CleanupLeft { .. }]),
+            "{:?}",
+            done.notices
+        );
+        assert_eq!(journal_phase(&root).as_deref(), Some("committed"));
+        assert_eq!(receipt_at(&root)["version"], json!(NEXT));
+        assert!(fs::read(&library).unwrap() == changed, "the new library");
+        let aside = under(&root.join(STATE_DIR).join(UPDATE_BACKUP), LIBRARY);
+        assert!(fs::read(&aside).unwrap() == program, "the mapped library");
+
+        // Once the game lets it go, the next start finishes the cleanup.
+        drop(mapped);
+        let recovered = recover_simply(&root, NEXT, &standing_in(&NoFaults, &answering));
+        assert_eq!(
+            recovered.unwrap(),
+            Recovered {
+                update: UpdateRecovery::CleanedUp,
+                ..nothing_recovered()
+            }
+        );
+        assert_eq!(state_names(&root), [RECEIPT_FILE]);
+        assert!(fs::read(&library).unwrap() == changed, "the new library");
     }
 
     #[test]
@@ -3761,6 +4055,317 @@ mod tests {
             written["installedDigests"][executable()],
             json!(sha256_hex(&game))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn successive_updates_of_a_changed_executable_keep_the_icon_and_a_tampered_executable_refuses()
+    {
+        // Two builds of one program: releases that each ship another executable.
+        let first = this_program();
+        let second = another_build(&first);
+        let (dir, fixture) = program_installation(&first);
+        let root = fixture.root.clone();
+        let game = root.join(executable());
+        // The shell is told of the executable, with the version the receipt then names.
+        let told = RefCell::new(Vec::new());
+        let notify = |executable: &Path| {
+            let version = receipt_at(&root)["version"].clone();
+            told.borrow_mut().push((executable.to_path_buf(), version));
+        };
+        let settings = setting_the_icon(&answering, &notify);
+        let mut runtime = fixture.runtime.clone();
+        let mut before = receipt_at(&root);
+        for (step, shipped) in [(NEXT, &second), (LATER, &first)] {
+            runtime = runtime.next(step);
+            let name = format!("launcher-{step}");
+            let mut source = carrying_program(dir.path(), &name, &mut runtime, shipped);
+            let done = updated(update_simply(&fixture, &mut source, step, &settings));
+            assert!(
+                done.changes
+                    .replaced
+                    .iter()
+                    .any(|name| name.as_str() == executable()),
+                "{step}: {:?}",
+                done.changes
+            );
+            assert_eq!(done.probed, Probed::Staged, "{step}");
+            assert!(done.notices.is_empty(), "{step}: {:?}", done.notices);
+            // The executable is the release's with the disc's icon set into it, and the receipt
+            // records it anew: its digest, and the release's executable the icon was set into.
+            let installed = fs::read(&game).unwrap();
+            assert!(
+                installed != *shipped,
+                "{step}: the executable is as shipped"
+            );
+            assert_carries_the_golden_icon(&game, ICON_RESOURCES);
+            let written = receipt_at(&root);
+            assert_eq!(
+                written["installedDigests"][executable()],
+                json!(sha256_hex(&installed)),
+                "{step}"
+            );
+            assert_ne!(
+                written["installedDigests"], before["installedDigests"],
+                "{step}"
+            );
+            assert_eq!(
+                written["discIcon"],
+                icon_record(&fixture.icon, shipped),
+                "{step}"
+            );
+            assert_ne!(written["discIcon"], before["discIcon"], "{step}");
+            // The shell was told once, of the installed executable, once the receipt stood.
+            assert_eq!(told.take(), [(game.clone(), json!(step))], "{step}");
+            before = written;
+        }
+
+        // An executable changed by hand is never overwritten.
+        let mut tampered = fs::read(&game).unwrap();
+        tampered.extend_from_slice(b"tampering");
+        fs::write(&game, &tampered).unwrap();
+        runtime = runtime.next(LAST);
+        let mut source = carrying_program(dir.path(), "launcher-last", &mut runtime, &second);
+        let unchanged = as_it_is(&root);
+        let failure = failed(update_simply(&fixture, &mut source, LAST, &settings));
+        match &failure.error {
+            UpdateError::OwnedFileChanged { name } => assert_eq!(&**name, executable()),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(failure.changes, Changes::None);
+        assert_eq!(as_it_is(&root), unchanged);
+        assert!(
+            fs::read(&game).unwrap() == tampered,
+            "the tampered executable"
+        );
+        assert!(told.borrow().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_unchanged_executable_keeps_its_icon_and_digests() {
+        let first = this_program();
+        let second = another_build(&first);
+        let (dir, fixture) = program_installation(&second);
+        let root = fixture.root.clone();
+        let game = root.join(executable());
+        let personalised = Cell::new(0);
+        let counting = |executable: &Path, tpl: &[u8]| {
+            personalised.set(personalised.get() + 1);
+            personalise(executable, tpl)
+        };
+        let told = Cell::new(0);
+        let notify = |_: &Path| told.set(told.get() + 1);
+        let settings = UpdateSettings {
+            personalise: &counting,
+            ..setting_the_icon(&answering, &notify)
+        };
+        // A first update ships another executable, which it stages and sets the icon into.
+        let mut runtime = fixture.runtime.next(NEXT);
+        let mut source = carrying_program(dir.path(), "launcher-next", &mut runtime, &first);
+        let done = updated(update_simply(&fixture, &mut source, NEXT, &settings));
+        assert_eq!(done.probed, Probed::Staged);
+        assert_eq!((personalised.get(), told.get()), (1, 1));
+        let installed = fs::read(&game).unwrap();
+        assert_carries_the_golden_icon(&game, ICON_RESOURCES);
+        let receipt = receipt_at(&root);
+        let digests = serde_json::to_vec(&receipt["installedDigests"]).unwrap();
+        let icon = serde_json::to_vec(&receipt["discIcon"]).unwrap();
+        assert_eq!(receipt["discIcon"], icon_record(&fixture.icon, &first));
+
+        // Two updates that ship that executable again leave it, its icon and its digests as they
+        // are: nothing stages it, sets an icon into it or tells the shell of it.
+        for step in [LATER, LAST] {
+            runtime = runtime.next(step);
+            let name = format!("launcher-{step}");
+            let mut source = carrying_program(dir.path(), &name, &mut runtime, &first);
+            let done = updated(update_simply(&fixture, &mut source, step, &settings));
+            let moved: Vec<RelPath> = done
+                .changes
+                .backup()
+                .into_iter()
+                .chain(done.changes.publish())
+                .collect();
+            assert!(
+                !moved.iter().any(|name| name.as_str() == executable()),
+                "{step}: {moved:?}"
+            );
+            assert_eq!(done.probed, Probed::NotStaged, "{step}");
+            assert!(done.notices.is_empty(), "{step}: {:?}", done.notices);
+            assert_eq!((personalised.get(), told.get()), (1, 1), "{step}");
+            assert!(
+                fs::read(&game).unwrap() == installed,
+                "{step}: the executable"
+            );
+            let written = receipt_at(&root);
+            assert_eq!(written["version"], json!(step));
+            assert_eq!(
+                serde_json::to_vec(&written["installedDigests"]).unwrap(),
+                digests,
+                "{step}"
+            );
+            assert_eq!(
+                serde_json::to_vec(&written["discIcon"]).unwrap(),
+                icon,
+                "{step}"
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_receipt_without_its_icon_gets_it_on_the_next_update() {
+        // An installation whose executable is as the release shipped it, its receipt with no
+        // record of the disc's icon, as one whose icon was never set.
+        let shipped = this_program();
+        let (dir, fixture) = program_installation(&shipped);
+        let root = fixture.root.clone();
+        let game = root.join(executable());
+        fs::write(&game, &shipped).unwrap();
+        let mut receipt = fixture.receipt();
+        receipt.as_object_mut().unwrap().remove("discIcon");
+        receipt["installedDigests"]
+            .as_object_mut()
+            .unwrap()
+            .remove(executable());
+        fixture.write_receipt(&receipt).unwrap();
+
+        // The next release ships the same executable, which the update stages all the same.
+        let told = RefCell::new(Vec::new());
+        let notify = |executable: &Path| told.borrow_mut().push(executable.to_path_buf());
+        let settings = setting_the_icon(&answering, &notify);
+        let mut runtime = fixture.runtime.next(NEXT);
+        let mut source = carrying_program(dir.path(), "next-launcher", &mut runtime, &shipped);
+        let done = updated(update_simply(&fixture, &mut source, NEXT, &settings));
+        assert!(
+            done.changes
+                .replaced
+                .iter()
+                .any(|name| name.as_str() == executable()),
+            "{:?}",
+            done.changes
+        );
+        assert_eq!(done.probed, Probed::Staged);
+        let installed = fs::read(&game).unwrap();
+        assert!(installed != shipped, "the executable is as shipped");
+        assert_carries_the_golden_icon(&game, ICON_RESOURCES);
+        let written = receipt_at(&root);
+        assert_eq!(written["discIcon"], icon_record(&fixture.icon, &shipped));
+        assert_eq!(
+            written["installedDigests"][executable()],
+            json!(sha256_hex(&installed))
+        );
+        assert_eq!(told.into_inner(), [game]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_icon_failure_takes_the_update_back() {
+        /// A personaliser whose resource update the system refuses.
+        fn refusing(
+            executable: &Path,
+            _: &[u8],
+        ) -> Result<crate::icon::Personalised, crate::icon::IconError> {
+            Err(crate::icon::IconError::Embed {
+                path: executable.to_path_buf(),
+                source: io::Error::other("the resources refuse"),
+            })
+        }
+
+        let shipped = this_program();
+        let (dir, fixture) = program_installation(&shipped);
+        let told = Cell::new(0);
+        let notify = |_: &Path| told.set(told.get() + 1);
+        let settings = UpdateSettings {
+            personalise: &refusing,
+            ..setting_the_icon(&answering, &notify)
+        };
+        let mut runtime = fixture.runtime.next(NEXT);
+        let changed = another_build(&shipped);
+        let mut source = carrying_program(dir.path(), "next-launcher", &mut runtime, &changed);
+        let before = as_it_is(&fixture.root);
+        let failure = failed(update_simply(&fixture, &mut source, NEXT, &settings));
+        assert!(
+            matches!(
+                failure.error,
+                UpdateError::Icon(crate::icon::IconError::Embed { .. })
+            ),
+            "{failure:?}"
+        );
+        assert_eq!(failure.rule(), "embed");
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert_eq!(as_it_is(&fixture.root), before);
+        assert_eq!(told.get(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_missing_disc_icon_refuses_the_update() {
+        let shipped = this_program();
+        let (dir, fixture) = program_installation(&shipped);
+        retry_locked(|| fs::remove_file(under(&fixture.root, crate::icon::DISC_ICON))).unwrap();
+        let told = Cell::new(0);
+        let notify = |_: &Path| told.set(told.get() + 1);
+        let settings = setting_the_icon(&answering, &notify);
+        let mut runtime = fixture.runtime.next(NEXT);
+        let changed = another_build(&shipped);
+        let mut source = carrying_program(dir.path(), "next-launcher", &mut runtime, &changed);
+        let before = as_it_is(&fixture.root);
+        let failure = failed(update_simply(&fixture, &mut source, NEXT, &settings));
+        // No icon is no TPL the personaliser decodes, which it refuses before it opens the
+        // executable.
+        assert!(
+            matches!(
+                failure.error,
+                UpdateError::Icon(crate::icon::IconError::Tpl(_))
+            ),
+            "{failure:?}"
+        );
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert_eq!(as_it_is(&fixture.root), before);
+        assert_eq!(told.get(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_long_root_update_sets_the_icon_and_runs_the_probe() {
+        // The longest folder an installation takes, so that the icon's edit, the probe's start and
+        // every move run on paths under it.
+        let base = tempfile::tempdir().unwrap();
+        let root = long_root(base.path(), MAX_INSTALL_ROOT_UTF16).unwrap();
+        let shipped = this_program();
+        let fixture = program_installation_at(&root, &shipped);
+        let told = RefCell::new(Vec::new());
+        let notify = |executable: &Path| told.borrow_mut().push(executable.to_path_buf());
+        let settings = setting_the_icon(&probe_game_version_with, &notify);
+        let mut runtime = fixture.runtime.next(NEXT);
+        let changed = another_build(&shipped);
+        let mut source = carrying_program(base.path(), "next-launcher", &mut runtime, &changed);
+        let done = updated(update_simply(&fixture, &mut source, NEXT, &settings));
+        // The copy of this program in the staging started and ended, and so did the installed
+        // one: its test harness takes no `--version`, and ends with a status of its own.
+        assert_eq!(done.probed, Probed::Staged);
+        match done.notices.as_slice() {
+            [
+                UpdateNotice::ProbeFailed {
+                    status: Some(status),
+                    ..
+                },
+            ] => assert_ne!(*status, 0),
+            other => panic!("{other:?}"),
+        }
+        let game = root.join(executable());
+        let installed = fs::read(&game).unwrap();
+        assert!(installed != changed, "the executable is as shipped");
+        assert_carries_the_golden_icon(&game, ICON_RESOURCES);
+        let written = receipt_at(&root);
+        assert_eq!(written["discIcon"], icon_record(&fixture.icon, &changed));
+        assert_eq!(
+            written["installedDigests"][executable()],
+            json!(sha256_hex(&installed))
+        );
+        assert_eq!(told.into_inner(), [game]);
+        assert_eq!(state_names(&root), [RECEIPT_FILE]);
     }
 
     #[test]
@@ -4774,6 +5379,63 @@ mod tests {
             );
         }
         assert_eq!(receipt_at(&fixture.root)["version"], json!(NEXT));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_backup_file_held_open_defers_the_cleanup() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        /// FILE_SHARE_READ: what a handle that lets others only read beside it shares, as a
+        /// program still reading an installed file it opened may.
+        const SHARE_READ: u32 = 0x1;
+
+        let (dir, fixture) = players_installation();
+        let root = fixture.root.clone();
+        let mut source = bundled(dir.path(), &fixture.runtime.next(NEXT));
+        let backed_up = under(&root.join(STATE_DIR).join(UPDATE_BACKUP), "VERSION");
+        // Once the journal records the update committed, before its cleanup begins, a file it
+        // moved aside is held so that it cannot be deleted.
+        let held = RefCell::new(None);
+        let hold = || {
+            let file = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(SHARE_READ)
+                .open(&backed_up)?;
+            *held.borrow_mut() = Some(file);
+            Ok(())
+        };
+        let holding = OnPass::new(FaultPoint::UpdateCommit, 3, &hold);
+        let done = updated(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&holding, &answering),
+        ));
+        assert!(held.borrow().is_some());
+        // The update stands, its cleanup left with the journal for the next start.
+        assert!(
+            matches!(done.notices.as_slice(), [UpdateNotice::CleanupLeft { .. }]),
+            "{:?}",
+            done.notices
+        );
+        assert_eq!(journal_phase(&root).as_deref(), Some("committed"));
+        assert_eq!(receipt_at(&root)["version"], json!(NEXT));
+        assert!(stagings(&root).is_empty());
+        assert_eq!(fs::read(&backed_up).unwrap(), b"1.0.0-beta\n");
+        assert_eq!(fs::read(root.join("VERSION")).unwrap(), b"1.0.0-beta.1\n");
+
+        // Once the file is let go, the next start finishes the cleanup.
+        drop(held.take());
+        let recovered = recover_simply(&root, NEXT, &standing_in(&NoFaults, &answering));
+        assert_eq!(
+            recovered.unwrap(),
+            Recovered {
+                update: UpdateRecovery::CleanedUp,
+                ..nothing_recovered()
+            }
+        );
+        assert_eq!(state_names(&root), [RECEIPT_FILE]);
     }
 
     #[test]
