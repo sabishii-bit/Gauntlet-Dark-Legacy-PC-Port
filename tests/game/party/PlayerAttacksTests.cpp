@@ -4750,6 +4750,81 @@ TEST_CASE("fire shield uses the retail one-unit contact band rather than its fla
     }
 }
 
+TEST_CASE("a shield harms only what lies ahead of its bearer, or what it stands inside",
+          "[game][player-attacks][shield]") {
+    // The shields strike the frame's one PlayerGetTarget pick (pmotion.c 1641): what the step
+    // met, when it lies ahead or the bearer stands inside it, else the nearest thing the search
+    // finds ahead, which must be a creature. The bearer faces +z.
+    const u32 shield = GENERATE(armor::kFireArmor, armor::kElectricArmor);
+    Vec3 grunt{0};
+    std::string barrelAt = "[0,0,-30]"; // out of the way
+    std::optional<Vec3> stepFrom;       // where this frame's step began, from where it ended
+    bool harmed = false;
+    SECTION("a grunt behind it, though against it, is spared") {
+        grunt = {0, 0, -2.5f};
+    }
+    SECTION("a grunt against it ahead and to one side is harmed") {
+        grunt = {1.0f, 0, 2.3f};
+        harmed = true;
+    }
+    SECTION("a barrel nearer ahead keeps it from a grunt beyond") {
+        grunt = {0, 0, 3.5f};
+        barrelAt = "[0,0,1.4]";
+    }
+    SECTION("with nothing nearer, that grunt is harmed") {
+        grunt = {0, 0, 3.5f};
+        harmed = true;
+    }
+    SECTION("a grunt it stands inside is harmed at any bearing") {
+        grunt = {0, 0, -1.0f};
+        harmed = true;
+    }
+    SECTION("but not once the step it kept this frame has left that grunt behind") {
+        grunt = {0, 0, -1.0f};
+        stepFrom = Vec3{0, 0, -0.5f};
+    }
+    CAPTURE(shield, grunt.x, grunt.z, barrelAt, stepFrom.has_value());
+    Fixture f;
+    const auto root = turboAssets();
+    writeTextFile(root / "PLAYERS/WAR/YEL/world.json",
+                  std::string(R"({"objects":[{"name":"BODY","position":[-100,0,0]}],"itemInfos":[
+      {"type":10,"subtype":43,"name":"BARREL","radius":0.5,"height":3,
+       "collisionOffset":[0,1.5,0],"armor":0}],"itemInstances":[{"info":0,"position":)") +
+                      barrelAt + "}]}");
+    LevelRef level;
+    level.directory = "PLAYERS/WAR/YEL";
+    REQUIRE(f.world.load(f.device, root, level));
+    f.fixtures.bind({f.device, f.world, f.weapons, f.effects, f.audio});
+    REQUIRE(f.fixtures.barrels().size() == 1);
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    auto& player = f.players[0];
+    player.figure = PlayerFigure::load(f.device, root, player.actor.save(), Entrance::Skip);
+    REQUIRE(player.figure);
+    player.actor.save().progress().inventory.addPowerup(powerup::kArmor, shield, 0, 60);
+    if (stepFrom) {
+        player.attackStep = PlayerRuntime::AttackStep{player.actor.followPoint() + *stepFrom,
+                                                      player.actor.followPoint()};
+    }
+    f.targets.players = f.players;
+    auto& enemies = f.opponents.enemies();
+    EnemyScales scales;
+    scales.health = 100.0f;
+    enemies.open(f.device, root, nullptr, 4, scales, 7);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    const auto id = enemies.spawn({.kind = kGruntKind, .position = grunt, .placed = true}, {});
+    REQUIRE(id);
+    // Each case's grunt is within the shields' unit past the whole width.
+    REQUIRE(std::hypot(grunt.x, grunt.z) - enemies.radiusOf(*id) <
+            player.actor.reach() + PlayerAttacks::kArmourReach);
+    const f32 full = enemies.healthOf(*id);
+    for (s32 frame = 0; frame < 30; ++frame) {
+        f.attacks.updateArmour(1.0f / 30, f.players, f.targets);
+    }
+    CHECK((enemies.healthOf(*id) < full) == harmed);
+    f.attacks.clear();
+    f.opponents.close();
+}
+
 TEST_CASE("a charge strikes the golem it is stopped against as the original's blow does",
           "[game][player-attacks][charge][critter-contact][assets]") {
     // The shove's 3 (0x80083020), 6 grown, goes through CritterDamage as any blow does: a

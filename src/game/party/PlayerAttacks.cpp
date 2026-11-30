@@ -1271,8 +1271,8 @@ std::optional<Vec3> PlayerAttacks::grabDeath(usize index, s32 ticks, bool allowe
     return at;
 }
 
-/** The fire and lightning shields (PlayerMotion, pmotion.c 1641): against a creature within
- * a unit of the body, a bearer free to go about burns it 3 a 30 Hz frame, never waiting, or
+/** The fire and lightning shields (PlayerMotion, pmotion.c 1641): against the frame's target
+ * (frameTarget), a bearer free to go about burns it 3 a 30 Hz frame, never waiting, or
  * shocks it for 20 (lightning, knocking down) at most once a second, the spark reaching
  * from the shield to it; the fire shield first. Doubled while grown. */
 void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
@@ -1280,7 +1280,6 @@ void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
     if (!m_resources.has_value()) {
         return;
     }
-    std::vector<MissileTarget> creatures;
     for (usize i = 0; i < players.size(); ++i) {
         PlayerRuntime& runtime = players[i];
         for (PlayerRuntime::ShockGap& gap : runtime.shockGaps) {
@@ -1299,48 +1298,43 @@ void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
             body.reacting() || body.turboing() || body.dying()) {
             continue;
         }
-        if (creatures.empty()) {
-            creatures = strikeTargets(targets);
-            std::erase_if(creatures,
-                          [](const MissileTarget& target) { return !isCreature(target.id); });
-        }
-        // PlayerMotion's shields take the target within col_radius, the class's whole width,
-        // and a unit (lbl_80347BD0) of the character.
+        // The heading is the stick's way, else the facing, as the motion chose it. The fire
+        // stick's heading (fireang) is not modelled.
         const PlayerActor& actor = runtime.actor;
-        const auto target =
-            TargetAssist::around(actor.position(), actor.height(), creatures,
-                                 actor.reach() + kArmourReach, &m_resources->world.collision());
-        if (!target) {
+        const auto chosen =
+            frameTarget(actor, targets, runtime.meleeFacing.value_or(actor.facing()));
+        if (!chosen) {
             continue;
         }
+        const MissileTarget& target = chosen->body;
         const f32 grown = worn.grown() ? 2.0f : 1.0f;
         // The port's melee pulse marks a creature the shield kills as well: the blow is the
         // bearer's, however it lands, and nothing else tells the hand.
-        const bool stood = creatureStanding(targets, target->id);
+        const bool stood = creatureStanding(targets, target.id);
         const auto pulseKill = [&] {
-            if (stood && !creatureStanding(targets, target->id)) {
+            if (stood && !creatureStanding(targets, target.id)) {
                 targets.attackHost.meleeHit(actor.player());
             }
         };
         if (fire) {
-            strikeTarget(*target, kFireShieldDamage * seconds * kFramesPerSecond * grown,
+            strikeTarget(target, kFireShieldDamage * seconds * kFramesPerSecond * grown,
                          kFireElement, actor, players, targets, BlowSource::Shield);
             pulseKill();
             continue;
         }
         if (std::ranges::any_of(runtime.shockGaps, [&](const PlayerRuntime::ShockGap& gap) {
-                return gap.target == target->id;
+                return gap.target == target.id;
             })) {
             continue;
         }
-        strikeTarget(*target, kLightningShieldDamage * grown, kShockFlags, actor, players, targets,
+        strikeTarget(target, kLightningShieldDamage * grown, kShockFlags, actor, players, targets,
                      BlowSource::Shield);
         pulseKill();
-        runtime.shockGaps.push_back({target->id, kShockGap});
+        runtime.shockGaps.push_back({target.id, kShockGap});
         // The spark leaves the shield on the arm and points at what it struck.
         const Mat4 placed = actor.transform();
         const Vec3 from = Vec3{runtime.figure->armAttachment(placed).value_or(placed)[3]};
-        const Vec3 toward = target->base + Vec3{0.0f, target->height * 0.5f, 0.0f} - from;
+        const Vec3 toward = target.base + Vec3{0.0f, target.height * 0.5f, 0.0f} - from;
         if (glm::length(toward) > 1e-4f) {
             const Vec3 forward = glm::normalize(toward);
             const Vec3 side = std::abs(forward.y) > 0.99f
@@ -2106,6 +2100,19 @@ std::optional<PlayerAttacks::MeleeTarget> PlayerAttacks::meleeTarget(const Playe
                            .contact = false};
     }
     return std::nullopt;
+}
+
+/** PlayerMotion asks PlayerGetTarget once a frame (pmotion.c 1565-1570) and acts on its pick
+ * within col_radius and a unit (lbl_80347BD0, pmotion.c 1641). When the search picks a barrel,
+ * a generator or another thing nearer ahead, no creature is the frame's target. */
+std::optional<PlayerAttacks::MeleeTarget> PlayerAttacks::frameTarget(const PlayerActor& actor,
+                                                                     const Targets& targets,
+                                                                     const Vec3& heading) const {
+    auto target = meleeTarget(actor, targets, heading, actor.reach() + kArmourReach);
+    if (!target || !isCreature(target->body.id)) {
+        return std::nullopt;
+    }
+    return target;
 }
 
 std::optional<MissileTarget> PlayerAttacks::contactEnemy(const PlayerActor& actor,

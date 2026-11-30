@@ -42,15 +42,17 @@ struct PlayerSimulation {
     PlayerActor actor;
     bool cursorAiming = false; ///< manual facing must not be redirected by controller assistance
     /** This movement step's requested attack direction, which may differ from the
-     * body yaw locked by a quick swing. Shared by acquisition and contact. */
+     * body yaw locked by a quick swing. Shared by acquisition, contact and the shields. */
     std::optional<Vec3> meleeFacing;
     struct AttackStep {
         Vec3 from{0};
         Vec3 to{0};
         bool operator==(const AttackStep&) const = default;
     };
-    /** This invocation's intended collision-centre segment before creature correction,
-     * never a retained target ID. Empty outside motion; queries then test standing contact. */
+    /** This frame's intended collision-centre segment before creature correction, never a
+     * retained target ID. Kept until the member's next motion begins, so the armour phase
+     * after the party's motion seeds from it; empty when the body has not stepped since, and
+     * queries then test standing contact. */
     std::optional<AttackStep> attackStep;
     PlayerCapture capture;
     ComboState combo; ///< its side of a two-player combo, none outside one

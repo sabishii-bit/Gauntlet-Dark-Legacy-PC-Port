@@ -191,7 +191,7 @@ test::MotionScript orderLog(std::vector<std::string>& log) {
                 }};
 }
 
-TEST_CASE("attack contact segments belong only to the current player's motion invocation",
+TEST_CASE("a member's attack step is its own, and stays until that member next steps",
           "[party-motion][alpha-contact-target]") {
     Fixture f;
     for (auto& player : f.players) {
@@ -200,6 +200,7 @@ TEST_CASE("attack contact segments belong only to the current player's motion in
     f.inputs[3].attack = true;
     f.inputs[1].attack = true;
     s32 queries = 0;
+    // Before its step, a member's own queries see no step: its last one went as its motion began.
     f.events.attackDeed = [&](usize i, bool, bool, const Vec3&) {
         CHECK_FALSE(f.players[i].attackStep);
         return PlayerDeed::Attack;
@@ -210,21 +211,45 @@ TEST_CASE("attack contact segments belong only to the current player's motion in
         CHECK(f.players[i].attackStep->from == f.players[i].actor.followPoint());
         CHECK(f.players[i].attackStep->to == f.players[i].actor.followPoint());
         if (i == 1) {
-            CHECK_FALSE(f.players[0].attackStep);
+            // The first member's step stays, and is its own, not the one the second's query
+            // reads.
+            REQUIRE(f.players[0].attackStep);
+            CHECK(f.players[0].attackStep->to == f.players[0].actor.followPoint());
+            CHECK(f.players[0].attackStep->to != f.players[1].attackStep->to);
         }
         return std::nullopt;
     };
     f.step();
     CHECK(queries == 2);
+    // After the step, each member that stepped holds its own, for what the frame does next.
     for (const auto& player : f.players) {
-        CHECK_FALSE(player.attackStep);
+        REQUIRE(player.attackStep);
+        CHECK(player.attackStep->from == player.actor.followPoint());
+        CHECK(player.attackStep->to == player.actor.followPoint());
     }
+    // One that walks holds the whole of its step, from where it began to where it ended.
+    f.inputs[3] = {};
+    f.inputs[3].move = {{0, 1}, 1};
+    const Vec3 start = f.players[0].actor.followPoint();
+    f.step();
+    REQUIRE(f.players[0].attackStep);
+    CHECK(f.players[0].attackStep->from == start);
+    CHECK(f.players[0].attackStep->to == f.players[0].actor.followPoint());
+    CHECK(f.players[0].attackStep->to.z > start.z);
+    f.inputs[3] = {};
+    f.inputs[3].attack = true;
     REQUIRE(f.players[0].transport.begin(Vec3{20, 0, 0}));
     f.players[0].attackStep = PlayerRuntime::AttackStep{Vec3{999}, Vec3{999}};
     queries = 0;
     f.step();
     CHECK(queries == 2); // the fade does not stop the motion, nor its floor probes
-    CHECK_FALSE(f.players[0].attackStep);
+    REQUIRE(f.players[0].attackStep);
+    CHECK(f.players[0].attackStep->to == f.players[0].actor.followPoint());
+    // A member that does not step holds none.
+    f.players[1].life = PlayerLife::InTower;
+    f.step();
+    CHECK(f.players[0].attackStep);
+    CHECK_FALSE(f.players[1].attackStep);
 }
 
 TEST_CASE("cursor facing survives backward movement and strafe without overriding cutscene holds",
@@ -325,7 +350,10 @@ TEST_CASE("contact segments preserve attempted movement and replace camera repla
     CHECK(attempted[1].x == 0);
     CHECK(attempted[1].z == Approx(attempted[0].z * 0.5f));
     CHECK(player.actor.position() == attempted[1] * 0.5f);
-    CHECK_FALSE(player.attackStep);
+    // The step stays as the limit left it, before the creatures took half of it.
+    REQUIRE(player.attackStep);
+    CHECK(player.attackStep->from == origin);
+    CHECK(player.attackStep->to == attempted[1] + origin);
 }
 
 TEST_CASE("cursor over the player preserves facing and forward movement without aim assist",

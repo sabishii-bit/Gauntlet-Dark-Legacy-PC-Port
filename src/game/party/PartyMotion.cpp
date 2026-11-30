@@ -718,9 +718,10 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             players[i].life = PlayerLife::InTower; // nothing to play: gone at once
             level.perform(i, Action::Fallen);
         }
+        // The step stays until this member's next motion: the shields, after the party's
+        // motion, take the frame's target from it as PlayerMotion's one PlayerGetTarget does.
         subjects.push_back(
             CameraSubject{actor.position(), actor.followPoint(), actor.height() * 0.5f});
-        players[i].attackStep.reset();
     }
     // Every rider hangs on its carrier's node as posed this frame; the camera sees it there.
     PartyCombo::carry(players);
