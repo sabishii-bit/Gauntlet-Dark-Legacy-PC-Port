@@ -337,19 +337,25 @@ TEST_CASE("contact segments preserve attempted movement and replace camera repla
         attempted.push_back(to);
         return from + (to - from) * 0.5f;
     };
+    std::vector<Vec3> limited;
     f.events.limitMovement = [&](usize i, const Vec3& from, const Vec3& to) {
         REQUIRE(i == 0);
         REQUIRE(attempted.size() == 1);
         REQUIRE(player.attackStep);
         CHECK(player.attackStep->to == attempted[0] + origin);
-        CHECK(to == attempted[0] * 0.5f);
+        limited.push_back(to);
         return Vec3{from.x, to.y, to.z};
     };
     f.step();
+    // The limit is asked where the creatures left the step and, that being cut, of the step as
+    // it came to them, which they then meet once more.
+    REQUIRE(limited.size() == 2);
+    CHECK(limited[0] == attempted[0] * 0.5f);
+    CHECK(limited[1] == attempted[0]);
     REQUIRE(attempted.size() == 2);
     CHECK(attempted[0].x > 0);
     CHECK(attempted[1].x == 0);
-    CHECK(attempted[1].z == Approx(attempted[0].z * 0.5f));
+    CHECK(attempted[1].z == Approx(attempted[0].z));
     CHECK(player.actor.position() == attempted[1] * 0.5f);
     // The step stays as the limit left it, before the creatures took half of it.
     REQUIRE(player.attackStep);
@@ -1062,6 +1068,33 @@ TEST_CASE("party motion resolves creatures before camera limits and snapshots",
     const auto subjects = f.step();
     CHECK(f.players[0].actor.position() == Vec3{0});
     CHECK(subjects[0].feet == Vec3{0});
+}
+
+TEST_CASE("the shared view holds a step as the creatures met it, so they slow a charge once",
+          "[game][party-motion][camera-limit][charge]") {
+    // The original limits the step to the view (0x8008228C) before PlayerCollideItems runs a
+    // charge on into the swarm at three quarters of it (0x80082724-0x80082760), once.
+    const auto walk = MoveInput{glm::normalize(Vec2{1, 1}), 1};
+    Fixture open;
+    open.players[1].life = PlayerLife::InTower;
+    open.inputs[3].move = walk;
+    open.step();
+    const f32 stride = open.players[0].actor.position().z;
+    REQUIRE(stride > 0);
+    Fixture f;
+    f.players[1].life = PlayerLife::InTower;
+    f.inputs[3].move = walk;
+    f.events.resolveMovement = [](usize, const Vec3& from, const Vec3& to) {
+        const Vec3 step = to - from;
+        return from + Vec3{0.75f * step.x, step.y, 0.75f * step.z};
+    };
+    // An edge of the view that refuses any step along x.
+    f.events.limitMovement = [](usize, const Vec3& from, const Vec3& to) {
+        return Vec3{from.x, to.y, to.z};
+    };
+    f.step();
+    CHECK(f.players[0].actor.position().x == Approx(0.0f).margin(1e-6f));
+    CHECK(f.players[0].actor.position().z == Approx(0.75f * stride));
 }
 
 TEST_CASE("collision corrections cannot push a player through a level wall",

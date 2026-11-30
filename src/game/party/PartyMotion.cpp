@@ -564,6 +564,7 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             return away;
         };
         Vec3 blockAway{0.0f};
+        Vec3 uncreatured = actor.position(); // the step as the creatures meet it
         if (!down && !flying) {
             // A member in the way meets the step as the stick and the knock meant it, put out
             // of the level's items, and is shoved by that before walls, floors or creatures
@@ -572,6 +573,7 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             const Vec3 meant = level.itemStep(i, before, actor.stepAim());
             contacts[i] = PartyCollision::step(players, i, before, meant, seconds, &collision);
             blockAway = block();
+            uncreatured = actor.position();
             // A body/fixture push is still movement, not a teleport. Sweep the
             // correction through the same walls and floor edges as the step.
             actor.slide(level.resolveMovement(i, before, actor.position()) - actor.position(),
@@ -580,12 +582,17 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         }
         // The shared view's limit holds the step, which then meets the members' blocking pass
         // and the creatures again, in the original's order (the limit comes first there,
-        // 0x8008228C); the recheck's blocking pass stands for the first's.
+        // 0x8008228C); the recheck's blocking pass stands for the first's. What is held is the
+        // step as the creatures met it, so that they meet it once (a charge's three quarters,
+        // 0x80082724, taken once), unless they carried it out of the view themselves.
         if (!down && !flying) {
             const Vec3 limited = level.limitMovement(i, before, actor.position());
             if (glm::distance(limited, actor.position()) > 1.0e-5f) {
+                const Vec3 heldBefore = level.limitMovement(i, before, uncreatured);
+                const Vec3 held =
+                    glm::distance(heldBefore, uncreatured) > 1.0e-5f ? heldBefore : limited;
                 actor.place(before);
-                actor.slide(limited - before, &collision);
+                actor.slide(held - before, &collision);
                 players[i].attackStep = PlayerRuntime::AttackStep{attackFrom, actor.followPoint()};
                 blockAway = block();
                 actor.slide(level.resolveMovement(i, before, actor.position()) - actor.position(),
