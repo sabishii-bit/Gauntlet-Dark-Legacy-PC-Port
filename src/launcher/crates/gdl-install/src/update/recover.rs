@@ -74,8 +74,9 @@ fn take_back(
 }
 
 /// Finishes the update `file` records, every move of which is made: its receipt written when it
-/// is not in place, judged by what it left when its write fails as the job's is, then the journal
-/// moved to committed, then the cleanup. The shell is told of the executable when the update put a
+/// is not in place, a write that failed the commit still when it left that receipt in place, and
+/// otherwise the recovery's failure with the journal kept; then the journal moved to committed,
+/// then the cleanup. The shell is told of the executable when the update put a
 /// new one in place.
 ///
 /// [`FaultPoint::UpdateCommit`] is passed as the job passes it, so that each pass stands for the
@@ -90,7 +91,8 @@ fn roll_forward(
     pass_commit(settings.faults, file.path())?;
     let receipt = file.journal().receipt.clone();
     if !receipt_committed(&receipt, folder) {
-        commit_receipt(&receipt, folder, settings.write_receipt).map_err(recovery_error)?;
+        commit_receipt(&receipt, folder, settings.write_receipt)
+            .map_err(|uncommitted| recovery_error(uncommitted.error))?;
     }
     pass_commit(settings.faults, &folder.state_dir().join(RECEIPT_FILE))?;
     file.committed().map_err(recovery_error)?;
@@ -396,6 +398,51 @@ mod tests {
         };
         let recovered = recover_simply(&fixture.root, NEXT, &settings);
         assert_eq!(recovered.unwrap().update, UpdateRecovery::Finished);
+        assert_eq!(contents_of(&fixture.root), expected);
+    }
+
+    #[test]
+    fn a_receipt_write_that_left_nothing_readable_is_finished_at_the_next_start() {
+        // The write's rename made, and then what stands in its place cannot be read as a receipt:
+        // whether the update is committed is not known, so it is not taken back, which could
+        // leave the installed files under the new receipt.
+        let expected = as_after();
+        let (dir, fixture) = players_installation();
+        let mut source = bundled(dir.path(), &fixture.runtime.newer(NEXT));
+        let renamed_then_unreadable =
+            |receipt: &Receipt, folder: &InstallFolder| -> Result<(), FilesError> {
+                receipt.write(folder)?;
+                let path = folder.state_dir().join(RECEIPT_FILE);
+                fs::write(&path, b"{").unwrap();
+                Err(FilesError::Io {
+                    path,
+                    source: io::Error::other("the folder's sync failed"),
+                })
+            };
+        let settings = UpdateSettings {
+            write_receipt: &renamed_then_unreadable,
+            ..standing_in(&NoFaults, &answering)
+        };
+        let failure = failed(update_simply(&fixture, &mut source, NEXT, &settings));
+        assert!(
+            matches!(failure.error, UpdateError::Files(FilesError::Io { .. })),
+            "{failure:?}"
+        );
+        assert_eq!(failure.changes, Changes::Kept);
+        // Every move stands, with the journal that records them.
+        assert_eq!(journal_phase(&fixture.root).as_deref(), Some("swapping"));
+        assert_eq!(retired_copies(&fixture.root, INSTALLED).len(), 1);
+
+        // The next start finishes the update from its moves, whichever receipt it finds.
+        let recovered = recover_simply(&fixture.root, NEXT, &standing_in(&NoFaults, &answering));
+        assert_eq!(
+            recovered.unwrap(),
+            Recovered {
+                update: UpdateRecovery::Finished,
+                ..nothing_recovered()
+            }
+        );
+        assert_eq!(receipt_at(&fixture.root)["version"], json!(NEXT));
         assert_eq!(contents_of(&fixture.root), expected);
     }
 

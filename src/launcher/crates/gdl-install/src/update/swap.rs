@@ -43,8 +43,9 @@ impl Update<'_> {
     /// Swaps the staged release in, writes its receipt and cleans up, as the module says, and
     /// gives what the update did, with what its recovery did first, `recovered`. A failure before
     /// the journal records the swap takes back what was staged; from then on until the receipt
-    /// stands, every move made is taken back from the journal; and past the receipt a failure is a
-    /// notice.
+    /// stands, every move made is taken back from the journal, but for a receipt write that failed
+    /// without the installed receipt read back in its place, which leaves the update to the next
+    /// start; and past the receipt a failure is a notice.
     pub(super) fn swap(
         &self,
         staged: Staged,
@@ -83,14 +84,14 @@ impl Update<'_> {
         if let Err(error) = journal.swapping(made.clone()) {
             return Err(self.taken_back(error, staging, Some(journal)));
         }
-        let swapped = self
+        let moved = self
             .pass(FaultPoint::UpdateCommit, journal.path())
-            .and_then(|()| self.moves(&staging, &journal, &backup, &publish, &made))
-            .and_then(|()| self.commit(&receipt));
-        if let Err(error) = swapped {
+            .and_then(|()| self.moves(&staging, &journal, &backup, &publish, &made));
+        if let Err(error) = moved {
             // The staging is kept, and the rollback takes it back by the name the journal gives.
             return Err(self.rolled_back(error, &mut journal));
         }
+        self.commit(&receipt, &mut journal)?;
         let retired_name = journal.journal().retired.clone();
         let committed = self
             .pass(FaultPoint::UpdateCommit, journal.path())
@@ -207,10 +208,26 @@ impl Update<'_> {
         self.pass(FaultPoint::LauncherReplace, &installed)
     }
 
-    /// Writes `receipt` as the installation's own: the commit point, as [`commit_receipt`] writes
-    /// it.
-    fn commit(&self, receipt: &Receipt) -> Result<(), UpdateError> {
-        commit_receipt(receipt, &self.folder, self.settings.write_receipt)
+    /// Writes `receipt` as the installation's own, once every move is made: the commit point, as
+    /// [`commit_receipt`] writes it. A write that failed is the update's failure: taken back from
+    /// `journal` when it left the installed receipt in place, since its rename was then not made;
+    /// and otherwise left as it stands, journal and all, since a write can fail after its rename,
+    /// and the installed files taken back under the new receipt would be neither release. The
+    /// next start's recovery then finishes the update from its moves, every one of which is made,
+    /// whichever receipt it finds.
+    fn commit(&self, receipt: &Receipt, journal: &mut JournalFile) -> Result<(), UpdateFailure> {
+        let Err(uncommitted) = commit_receipt(receipt, &self.folder, self.settings.write_receipt)
+        else {
+            return Ok(());
+        };
+        if uncommitted.found.as_deref() == Some(&self.receipt) {
+            return Err(self.rolled_back(uncommitted.error, journal));
+        }
+        Err(UpdateFailure {
+            error: uncommitted.error,
+            changes: Changes::Kept,
+            recovered: None,
+        })
     }
 
     /// The update's failure for `error` once the journal recorded the swap and before the
@@ -289,17 +306,34 @@ pub(super) fn clean_up(
 
 /// Writes `receipt` as the installation `folder`'s own, by `write`: the commit point. A write
 /// that failed is the commit too when it left the new receipt in place, as one can after its
-/// rename, in putting the rename on disk; otherwise it is the update's failure.
+/// rename, in putting the rename on disk; otherwise it is the update's failure, with what was
+/// read back in the receipt's place.
 pub(super) fn commit_receipt(
     receipt: &Receipt,
     folder: &InstallFolder,
     write: &WriteReceiptFn<'_>,
-) -> Result<(), UpdateError> {
-    match write(receipt, folder) {
-        Ok(()) => Ok(()),
-        Err(_) if receipt_committed(receipt, folder) => Ok(()),
-        Err(error) => Err(files_error(error)),
+) -> Result<(), Uncommitted> {
+    let Err(error) = write(receipt, folder) else {
+        return Ok(());
+    };
+    match receipt_in_place(folder) {
+        Some(found) if found == *receipt => Ok(()),
+        found => Err(Uncommitted {
+            error: files_error(error),
+            found: found.map(Box::new),
+        }),
     }
+}
+
+/// A receipt write that failed without leaving the new receipt in place.
+#[derive(Debug)]
+pub(super) struct Uncommitted {
+    /// Why the write failed.
+    pub(super) error: UpdateError,
+    /// The receipt read back in its place, as the installation's receipt is read; `None` when
+    /// nothing could be read there as one, which does not tell whether the write's rename was
+    /// made.
+    pub(super) found: Option<Box<Receipt>>,
 }
 
 /// Passes [`FaultPoint::UpdateCleanup`] at `faults`, a failure there reported as one at `at`, what
@@ -831,21 +865,20 @@ fn cleanup_left(error: &UpdateError) -> UpdateNotice {
 }
 
 /// Whether the receipt `new` is in place as `folder`'s receipt, as after a write of it that
-/// failed: read back, once a file is seen at its name, as the installation's receipt is read, and
-/// the same receipt.
+/// failed: read back as [`receipt_in_place`] reads it, and the same receipt.
 pub(super) fn receipt_committed(new: &Receipt, folder: &InstallFolder) -> bool {
-    let path = folder.state_dir().join(RECEIPT_FILE);
-    if !fs::symlink_metadata(&path).is_ok_and(|entry| entry.is_file()) {
-        return false;
-    }
-    committed_by(read_json_bounded(&path, MAX_RECEIPT_LEN), new)
+    receipt_in_place(folder).as_ref() == Some(new)
 }
 
-/// Whether a receipt write that failed committed `new`, as what was read back at the receipt's
-/// name, `read`, shows: only the new receipt itself is the commit; the old one, none and one that
-/// cannot be read are not.
-fn committed_by(read: Result<Receipt, FilesError>, new: &Receipt) -> bool {
-    read.is_ok_and(|read| read == *new)
+/// The receipt in `folder`'s receipt place, read back once a file is seen at its name, as the
+/// installation's receipt is read; `None` for no file there, or one that cannot be read as a
+/// receipt.
+fn receipt_in_place(folder: &InstallFolder) -> Option<Receipt> {
+    let path = folder.state_dir().join(RECEIPT_FILE);
+    if !fs::symlink_metadata(&path).is_ok_and(|entry| entry.is_file()) {
+        return None;
+    }
+    read_json_bounded(&path, MAX_RECEIPT_LEN).ok()
 }
 
 #[cfg(test)]
@@ -856,10 +889,11 @@ mod tests {
     use gdl_files::{FilesError, PAYLOAD_NAMES, RelPath, retry_locked};
     use gdl_fixtures::{InstallFixture, RuntimeFiles};
 
-    use super::{committed_by, folders_to_make, receipt_committed};
+    use super::{commit_receipt, folders_to_make, receipt_committed};
     use crate::folder::{InstallFolder, RECEIPT_FILE, STATE_DIR};
     use crate::receipt::Receipt;
     use crate::test_platform::this_platform;
+    use crate::update::UpdateError;
 
     /// An installation of the standard runtime, with its receipt as the launcher reads it.
     fn installation() -> (tempfile::TempDir, InstallFixture, Receipt) {
@@ -870,40 +904,65 @@ mod tests {
         (dir, fixture, receipt)
     }
 
+    /// A receipt write's failure, for the receipt in `folder`.
+    fn write_failed(folder: &InstallFolder) -> FilesError {
+        FilesError::Io {
+            path: folder.state_dir().join(RECEIPT_FILE),
+            source: io::Error::other("the write failed"),
+        }
+    }
+
     #[test]
     fn a_failed_write_is_judged_by_what_it_left() {
         let (_dir, fixture, old) = installation();
         let mut new = old.clone();
         new.version = "1.0.0-beta.1".to_owned();
         let path = fixture.root.join(STATE_DIR).join(RECEIPT_FILE);
-
-        // As read back: the old receipt, none, one that cannot be read, and the new one.
-        assert!(!committed_by(Ok(old.clone()), &new));
-        let gone = FilesError::Io {
-            path: path.clone(),
-            source: io::Error::from(io::ErrorKind::NotFound),
-        };
-        assert!(!committed_by(Err(gone), &new));
-        let unreadable = FilesError::Json {
-            path: path.clone(),
-            source: serde_json::from_slice::<Receipt>(b"{").unwrap_err(),
-        };
-        assert!(!committed_by(Err(unreadable), &new));
-        assert!(committed_by(Ok(new.clone()), &new));
-
-        // And at the receipt's place in the folder.
         let folder = InstallFolder::at(&fixture.root).unwrap();
+
+        // Refused before its rename: the installed receipt is read back.
+        let refused = |_: &Receipt, folder: &InstallFolder| Err(write_failed(folder));
+        match commit_receipt(&new, &folder, &refused) {
+            Err(uncommitted) => {
+                assert!(matches!(uncommitted.error, UpdateError::Files(_)));
+                assert_eq!(uncommitted.found.as_deref(), Some(&old));
+            }
+            other => panic!("{other:?}"),
+        }
         assert!(!receipt_committed(&new, &folder));
-        new.write(&folder).unwrap();
+        assert!(receipt_committed(&old, &folder));
+
+        // Failed after its rename: the new receipt is read back, and that is the commit.
+        let renamed = |receipt: &Receipt, folder: &InstallFolder| {
+            receipt.write(folder)?;
+            Err(write_failed(folder))
+        };
+        assert!(commit_receipt(&new, &folder, &renamed).is_ok());
         assert!(receipt_committed(&new, &folder));
         assert!(!receipt_committed(&old, &folder));
-        retry_locked(|| fs::remove_file(&path)).unwrap();
-        assert!(!receipt_committed(&new, &folder));
-        fs::write(&path, b"{").unwrap();
-        assert!(!receipt_committed(&new, &folder));
-        retry_locked(|| fs::remove_file(&path)).unwrap();
-        fs::create_dir(&path).unwrap();
-        assert!(!receipt_committed(&new, &folder));
+
+        // Nothing in its place, what cannot be read, and a folder: none of them tells whether
+        // the rename was made.
+        let unreadable: [&dyn Fn(); 3] = [
+            &|| retry_locked(|| fs::remove_file(&path)).unwrap(),
+            &|| fs::write(&path, b"{").unwrap(),
+            &|| {
+                retry_locked(|| fs::remove_file(&path)).unwrap();
+                fs::create_dir(&path).unwrap();
+            },
+        ];
+        for (index, leave) in unreadable.into_iter().enumerate() {
+            new.write(&folder).unwrap();
+            let left = |_: &Receipt, folder: &InstallFolder| {
+                leave();
+                Err(write_failed(folder))
+            };
+            match commit_receipt(&new, &folder, &left) {
+                Err(uncommitted) => assert!(uncommitted.found.is_none(), "{index}"),
+                other => panic!("{index}: {other:?}"),
+            }
+            assert!(!receipt_committed(&new, &folder), "{index}");
+        }
     }
 
     #[test]
