@@ -4170,10 +4170,15 @@ TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved 
     };
     const f32 full = enemies.healthOf(*death);
     f32 nearestContact = 1000;
+    f32 stride = 0; // the longest step up to the catch: a run's, with the figure
     std::optional<Vec3> caughtAt;
     for (s32 elapsed = 0; elapsed < 120; elapsed += ticks) {
         const f32 before = enemies.healthOf(*death);
+        const Vec3 from = actor.position();
         PartyMotion::step(f.players, inputs, false, 0, ticks, seconds, floor, motionLevel);
+        if (!caughtAt) {
+            stride = std::max(stride, glm::distance(actor.position(), from));
+        }
         if (f.players[0].deathHeld == *death && !caughtAt) {
             caughtAt = enemies.positionOf(*death);
         }
@@ -4186,12 +4191,13 @@ TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved 
         }
     }
     REQUIRE(caughtAt);
-    CAPTURE(tier, ticks, nearestContact, actor.position().y, hold, f.players[0].deathHeld,
+    CAPTURE(tier, ticks, nearestContact, actor.position().y, hold, stride, f.players[0].deathHeld,
             f.players[0].deathDrainTicks);
     // The step that first comes within that width catches him, and the hold stands the wearer
     // where it ended.
+    REQUIRE(stride > 0);
     CHECK(nearestContact < hold);
-    CHECK(nearestContact >= hold - actor.speed() * seconds - 1e-4f);
+    CHECK(nearestContact >= hold - stride - 1e-4f);
     CHECK(enemies.healthOf(*death) < full);
     CHECK(full - enemies.healthOf(*death) <= 60); // at most thirty points per second
     const auto returns = enemies.takeDeathEvents();
@@ -5416,15 +5422,23 @@ TEST_CASE("ranged prediction includes only live Hurt-mode party melee fallback",
     CHECK(f.attacks.rangedOnly(actor, f.targets));
 }
 
-TEST_CASE("automatic melee swings at either form of Death in contact for a player without the halo",
+TEST_CASE("automatic melee swings at either form of Death in contact, halo or none",
           "[game][player-attacks][combat-settings][auto-melee][death]") {
     // The forced swing asks nothing of the enemy's type (0x80083078-0x800830C4), so a Death
-    // that PlayerCollideItems met seeds it as any of the swarm does (pmotion.c 3655).
+    // that PlayerCollideItems met seeds it as any of the swarm does (pmotion.c 3655). Nor does
+    // it ask about the halo: a wearer's hold comes first only by running first (pmotion.c
+    // 1621-1639), so a wearer whose hold is refused swings at him.
     Fixture f;
     auto& enemies = f.opponents.enemies();
     enemies.open(f.device, test::deathArchive(), nullptr, 4, {}, 1);
     REQUIRE(enemies.loadKind(kDeathKind));
     const s32 tier = GENERATE(1, 2);
+    const bool halo = GENERATE(false, true);
+    CAPTURE(tier, halo);
+    if (halo) {
+        f.players[0].actor.save().progress().inventory.addPowerup(powerup::kArmor,
+                                                                  DeathRules::kProtection, 0, 60);
+    }
     const auto death = enemies.spawn(
         {.kind = kDeathKind, .tier = tier, .position = {0, 0, 2}, .placed = true}, {});
     REQUIRE(death);
