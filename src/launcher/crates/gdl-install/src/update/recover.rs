@@ -212,7 +212,9 @@ mod tests {
     use std::sync::Mutex;
 
     use gdl_files::{Cancel, FilesError, Hold, Job, retry_locked};
-    use gdl_fixtures::{InstallFixture, pretty_json, snapshot};
+    use gdl_fixtures::{
+        InstallFixture, link_folder, pretty_json, snapshot, symlink_file_where_allowed,
+    };
     use serde_json::{Map, Value, json};
     use tempfile::TempDir;
 
@@ -230,7 +232,7 @@ mod tests {
     };
     use super::{JournalFile, UpdateJournal, UpdatePhase, recovery_error, roll_back};
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass, PanicAt};
-    use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE, STATE_DIR};
+    use crate::folder::{InstallFolder, JOURNAL_DIR, LockError, RECEIPT_FILE, STATE_DIR};
     use crate::install::{Changes, RecoveryOutcome};
     use crate::payload::BUILD_INFO;
     use crate::probe::GameUseError;
@@ -965,6 +967,78 @@ mod tests {
         assert_eq!(asked.first(), Some(&installed));
         assert_eq!(asked[asked.len() - 2..], [installed, aside], "{asked:?}");
         assert_eq!(contents_of(&fixture.root), before);
+    }
+
+    #[test]
+    fn a_link_where_the_game_is_looked_for_refuses_the_recovery_before_its_hold() {
+        // An update left staged, and a link where its recovery looks for the game: the backup a
+        // link to a folder outside the installation, the backup's executable a link to a file
+        // outside, or the installed executable one. Each is refused as the link before anything
+        // is asked of the game, by the recovery and by an update, which recovers first, and
+        // nothing is changed.
+        for place in [
+            "the backup",
+            "the backup's executable",
+            "the installed executable",
+        ] {
+            let (dir, fixture, _) = left_staged();
+            let mut source = bundled(dir.path(), &fixture.runtime.newer(NEXT));
+            let installed = fixture.root.join(executable());
+            let backup = fixture.root.join(STATE_DIR).join(UPDATE_BACKUP);
+            let outside = dir.path().join("outside");
+            fs::create_dir(&outside).unwrap();
+            let program = outside.join(executable());
+            fs::write(&program, b"another program").unwrap();
+            let made = match place {
+                "the backup" => {
+                    link_folder(&backup, &outside).unwrap();
+                    Some(backup)
+                }
+                "the backup's executable" => {
+                    fs::create_dir(&backup).unwrap();
+                    let link = backup.join(executable());
+                    symlink_file_where_allowed(&link, &program).then_some(link)
+                }
+                _ => {
+                    retry_locked(|| fs::remove_file(&installed)).unwrap();
+                    symlink_file_where_allowed(&installed, &program).then_some(installed)
+                }
+            };
+            let Some(link) = made else {
+                eprintln!("skipped a link at {place}: this account may not make one");
+                continue;
+            };
+            let before = snapshot(dir.path()).unwrap();
+            let asked = Mutex::new(Vec::new());
+            let game_closed = |path: &Path| {
+                asked.lock().unwrap().push(path.to_path_buf());
+                Ok(())
+            };
+            let settings = UpdateSettings {
+                game_closed: &game_closed,
+                ..standing_in(&NoFaults, &answering)
+            };
+            match recover_simply(&fixture.root, NEXT, &settings) {
+                Err(RecoverError::Lock(LockError::Links { path })) => {
+                    assert_eq!(path, link, "{place}");
+                }
+                other => panic!("{place}: {other:?}"),
+            }
+            let failure = failed(update_simply(&fixture, &mut source, NEXT, &settings));
+            match &failure.error {
+                UpdateError::Lock(LockError::Links { path }) => assert_eq!(*path, link, "{place}"),
+                other => panic!("{place}: {other:?}"),
+            }
+            assert_eq!(failure.changes, Changes::None, "{place}");
+            let asked = asked.into_inner().unwrap();
+            assert!(asked.is_empty(), "{place}: {asked:?}");
+            assert_eq!(snapshot(dir.path()).unwrap(), before, "{place}");
+            assert_eq!(
+                journal_phase(&fixture.root).as_deref(),
+                Some("staged"),
+                "{place}"
+            );
+        }
     }
 
     #[test]

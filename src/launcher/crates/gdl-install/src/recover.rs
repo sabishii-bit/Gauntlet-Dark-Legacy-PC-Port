@@ -14,7 +14,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use gdl_files::{
-    FilesError, Job, PENDING_SUFFIX, is_absent, is_staging_name, pending_path, read_json_bounded,
+    FilesError, Job, PENDING_SUFFIX, is_absent, is_staging_name, no_links, pending_path,
+    read_json_bounded,
 };
 use gdl_release::{Platform, Version};
 
@@ -102,8 +103,8 @@ pub enum UpdateRecovery {
 #[derive(Debug, thiserror::Error)]
 pub enum RecoverError {
     /// The installation's lock was refused, for another reason than another job's hold, which is
-    /// waited out; or a link on the folder's path or in the state the lock guards was found before
-    /// anything was changed.
+    /// waited out; or a link on the folder's path, in the state the lock guards or where the game
+    /// is looked for was found before anything was changed.
     #[error(transparent)]
     Lock(LockError),
     /// Whether the game runs from the installation could not be told.
@@ -199,7 +200,8 @@ impl RecoverError {
 ///    expansion's job, which this launcher does not recover, as [`RecoverError::OtherJob`];
 /// 2. while an install's or an update's journal stands, the game is waited for until it is closed
 ///    at the installation's top and, beside an update's journal, in the update's backup, as an
-///    update moves it there;
+///    update moves it there, a link at either place refusing the recovery first as
+///    [`LockError::Links`];
 /// 3. the fresh install is recovered as [`recover_install`](crate::recover_install) recovers it,
 ///    an install journal that cannot be read refusing that part alone;
 /// 4. the update is recovered from its journal: one staged or rolling back is taken back as the
@@ -464,6 +466,11 @@ fn refuse_older(state: &Path, running: &Version) -> Result<(), RecoverError> {
 /// `platform`: at the installation's top, and, when `update_stands`, in the update's backup,
 /// where an update moves the installed executable aside. A place with nothing there is passed
 /// over, and the job holds while the game runs at one.
+///
+/// A link at either place, or at a folder above it, is refused first as
+/// [`LockError::Links`], before anything is asked of the game: the probe follows a link, so it
+/// would ask of a file outside the installation, holding for as long as another program had that
+/// file open, or refusing it as not writable.
 fn hold_for_game(
     folder: &InstallFolder,
     platform: Option<Platform>,
@@ -484,6 +491,12 @@ fn hold_for_game(
     } else {
         &places[..1]
     };
+    for place in places {
+        no_links(place).map_err(|error| match error {
+            FilesError::Link { path } => RecoverError::Lock(LockError::Links { path }),
+            other => RecoverError::Files(other),
+        })?;
+    }
     game_closed_holding(places, settings.game_closed, job, settings.hold_poll).map_err(|held| {
         match held {
             HeldGame::Game(error) => RecoverError::Game(error),
