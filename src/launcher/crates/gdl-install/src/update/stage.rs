@@ -3,8 +3,10 @@
 //! the installation records; the room measured and the game found closed; then, in a staging folder
 //! of the state folder's, each new or changed file, the files the game's probe runs beside them,
 //! the disc's icon on Windows and the launcher copy, each synced and closed before the next is
-//! made, and the journal that lists every move; then the staged game probed. A failure or a cancel
-//! takes back what was staged, and the installation is as it was.
+//! made, and the journal that lists every move; then the staged game probed, and every installed
+//! file the swap moves aside, the launcher copy among them, hashed once more, since the player may
+//! change one while the update waits for the game. A failure or a cancel takes back what was
+//! staged, and the installation is as it was.
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -132,7 +134,9 @@ impl Update<'_> {
     /// Reads the launcher file `source` and judges the names it moves, hashes the installed files
     /// again, measures the room, waits for the game to close, stages what the update puts in place
     /// and writes the journal, which names a release's download folder too, then probes the staged
-    /// game. Whatever stops it takes back what it staged.
+    /// game and hashes once more each installed file the swap moves aside: a wait for the game
+    /// lasts as long as the player plays, and a file changed meanwhile would otherwise be moved
+    /// aside and removed with the backup. Whatever stops it takes back what it staged.
     pub(super) fn stage(&self, source: LauncherFile<'_>) -> Result<Staged, UpdateFailure> {
         self.begin(VERIFY_DOWNLOAD).map_err(unchanged)?;
         let mut opened;
@@ -238,6 +242,9 @@ impl Update<'_> {
             Ok(probed) => probed,
             Err(error) => return Err(self.taken_back(error, staging, Some(journal))),
         };
+        if let Err(error) = self.unchanged_since_hashed(&owned, &backup) {
+            return Err(self.taken_back(error, staging, Some(journal)));
+        }
         Ok(Staged {
             staging,
             journal,
@@ -377,35 +384,78 @@ impl Update<'_> {
         let mut block = vec![0; BLOCK_LEN];
         for file in owned {
             let told = tally.part(&self.job);
-            let io = |source| UpdateError::Io {
-                path: file.path.clone(),
-                source,
-            };
-            let mut reader = match File::open(&file.path) {
-                Ok(reader) => reader,
-                Err(error) if is_absent(&error) => return Err(changed(file.name.as_str())),
-                Err(source) => return Err(io(source)),
-            };
-            let mut hasher = Sha256::new();
-            let mut done = 0;
-            loop {
-                self.job.cancel.check()?;
-                let read = fill_from(&mut reader, &mut block).map_err(io)?;
-                hasher.update(&block[..read]);
-                done += read as u64;
-                if read > 0 {
-                    told.advance(done, file.len, Some(&file.name));
-                }
-                if read < block.len() {
-                    break;
-                }
-            }
-            if Some(Sha256Digest(hasher.finalize().into())) != file.expected {
-                return Err(changed(file.name.as_str()));
-            }
+            let done = self.hash_owned(file, &mut block, &|done| {
+                told.advance(done, file.len, Some(&file.name));
+            })?;
             tally.done = tally.done.saturating_add(done);
         }
         Ok(())
+    }
+
+    /// Hashes once more, as [`rehash`](Self::rehash) does but telling no progress, each of `owned`
+    /// that the swap moves aside: the installed names of `backup`, in byte order, and the launcher
+    /// copy, each looked at first without following a link, as the first hash looked. The swap
+    /// removes what it moved aside once the update stands, so a file the player changed since the
+    /// first hash, as the update waited for the game to close, is refused here as
+    /// [`UpdateError::OwnedFileChanged`] rather than lost.
+    fn unchanged_since_hashed(
+        &self,
+        owned: &[Owned],
+        backup: &[RelPath],
+    ) -> Result<(), UpdateError> {
+        let launcher = installed_launcher_name(self.platform);
+        let mut block = vec![0; BLOCK_LEN];
+        let moved_aside = owned.iter().filter(|file| {
+            file.name.as_str() == launcher || backup.binary_search(&file.name).is_ok()
+        });
+        for file in moved_aside {
+            let name = file.name.as_str();
+            if file_len(&file.path, name)?.is_none() {
+                return Err(changed(name));
+            }
+            self.hash_owned(file, &mut block, &|_| {})?;
+        }
+        Ok(())
+    }
+
+    /// Hashes the installed file `file` through a handle opened as std opens one, a block of
+    /// `block`'s length at a time, the cancel looked at before each block and `told` how many
+    /// bytes are done after each that read any. Gives how many bytes it read; a file gone, or
+    /// whose bytes are not the ones the installation records, is
+    /// [`UpdateError::OwnedFileChanged`].
+    fn hash_owned(
+        &self,
+        file: &Owned,
+        block: &mut [u8],
+        told: &dyn Fn(u64),
+    ) -> Result<u64, UpdateError> {
+        let io = |source| UpdateError::Io {
+            path: file.path.clone(),
+            source,
+        };
+        let mut reader = match File::open(&file.path) {
+            Ok(reader) => reader,
+            Err(error) if is_absent(&error) => return Err(changed(file.name.as_str())),
+            Err(source) => return Err(io(source)),
+        };
+        let mut hasher = Sha256::new();
+        let mut done = 0;
+        loop {
+            self.job.cancel.check()?;
+            let read = fill_from(&mut reader, block).map_err(io)?;
+            hasher.update(&block[..read]);
+            done += read as u64;
+            if read > 0 {
+                told(done);
+            }
+            if read < block.len() {
+                break;
+            }
+        }
+        if Some(Sha256Digest(hasher.finalize().into())) != file.expected {
+            return Err(changed(file.name.as_str()));
+        }
+        Ok(done)
     }
 
     /// Refuses a receipt whose record of the disc's icon names another icon than the one at its

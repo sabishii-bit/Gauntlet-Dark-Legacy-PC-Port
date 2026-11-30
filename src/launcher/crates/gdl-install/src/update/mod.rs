@@ -938,7 +938,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs::{self, File};
-    use std::io;
+    use std::io::{self, Write};
     use std::path::{Path, PathBuf};
     use std::process::ExitStatus;
     use std::sync::Mutex;
@@ -3755,6 +3755,66 @@ mod tests {
         assert_eq!(heard.holds(), [Told::Held(Hold::GameRunning)]);
         assert_eq!(as_it_is(&fixture.root), before);
         assert_eq!(journal_phase(&fixture.root), None);
+    }
+
+    #[test]
+    fn a_file_the_player_changes_while_the_update_waits_is_never_moved_aside() {
+        // While the update waits for the game to close, before the staging or as the staged game
+        // is to be checked, the player changes a file the swap would move aside and remove with
+        // the backup: one the release replaces, one it removes, or the launcher copy. The bytes
+        // keep their length and the file its time, so only its contents tell.
+        for (closed_for, name) in [
+            (0, "data/text/en.json"),
+            (1, "data/text/en.json"),
+            (1, "shaders/test.spv"),
+            (1, launcher_copy()),
+        ] {
+            let (dir, fixture) = players_installation();
+            let mut source = bundled(dir.path(), &fixture.runtime.next(NEXT));
+            let before = contents_of(&fixture.root);
+            let path = under(&fixture.root, name);
+            let original = fs::read(&path).unwrap();
+            let mut edited = original.clone();
+            edited[0] ^= 1;
+            let game = StartedLater::new(closed_for);
+            let edit = |_: Hold| {
+                let modified = fs::metadata(&path).unwrap().modified().unwrap();
+                let mut file = File::options().write(true).open(&path).unwrap();
+                file.write_all(&edited).unwrap();
+                file.set_modified(modified).unwrap();
+                drop(file);
+                game.close();
+            };
+            let heard = Heard::new(&edit);
+            let cancel = Cancel::default();
+            let job = Job {
+                cancel: &cancel,
+                progress: &heard,
+            };
+            let game_closed = |path: &Path| game.closed(path);
+            let settings = UpdateSettings {
+                game_closed: &game_closed,
+                ..standing_in(&NoFaults, &answering)
+            };
+            let failure = failed(update_by(&fixture, &mut source, NEXT, &job, &settings));
+            match &failure.error {
+                UpdateError::OwnedFileChanged { name: refused } => {
+                    assert_eq!(&**refused, name, "{closed_for} {name}");
+                }
+                other => panic!("{closed_for} {name}: {other:?}"),
+            }
+            assert_eq!(failure.changes, Changes::RolledBack, "{closed_for} {name}");
+            assert_eq!(
+                heard.holds(),
+                [Told::Held(Hold::GameRunning), Told::Resumed],
+                "{closed_for} {name}"
+            );
+            // The player's change stands, and nothing else changed.
+            assert_eq!(fs::read(&path).unwrap(), edited, "{closed_for} {name}");
+            fs::write(&path, &original).unwrap();
+            assert_eq!(contents_of(&fixture.root), before, "{closed_for} {name}");
+            assert_eq!(journal_phase(&fixture.root), None, "{closed_for} {name}");
+        }
     }
 
     #[test]
