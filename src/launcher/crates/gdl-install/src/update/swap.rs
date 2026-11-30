@@ -14,15 +14,17 @@
 //! one up, the same way.
 
 use std::collections::BTreeSet;
-use std::fs;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
 use gdl_files::{
-    FilesError, PAYLOAD_NAMES, RelPath, Staging, is_absent, no_links, pending_path,
-    read_json_bounded, rename_noreplace, retry_locked,
+    BLOCK_LEN, FilesError, PAYLOAD_NAMES, RelPath, Staging, fill_from, is_absent, no_links,
+    pending_path, read_json_bounded, rename_noreplace, retry_locked,
 };
+use gdl_media::Sha256Digest;
 use gdl_release::Platform;
+use sha2::{Digest, Sha256};
 
 use super::journal::{
     DOWNLOAD_PREFIX, JournalFile, UPDATE_BACKUP, UPDATE_STAGING_PREFIX, UpdateJournal, UpdatePhase,
@@ -397,9 +399,10 @@ pub(super) struct TakenBack {
 ///
 /// 1. the launcher copy: a new one in place, the staging's copy gone, goes aside under a retired
 ///    name of its own, its version's, so that the staging never holds a program that may run;
-///    then the installed one comes back from its retired name. Without an installed one, the new
-///    one goes aside alone, while the staging stands; an installed one gone before it was moved
-///    aside leaves nothing to put back;
+///    then the installed one comes back from its retired name. When none was installed, or the
+///    installed one has gone from its retired name since it was moved aside, the new one goes
+///    aside alone while the staging stands, and nothing comes back; an installed one gone before
+///    it was moved aside leaves nothing to put back either;
 /// 2. each new name the swap put in place, last first, back into the staging: one in place and
 ///    gone from the staging, and, for one that replaced an installed name, only while the backup
 ///    holds that one, since otherwise what is in place is the installed file;
@@ -523,9 +526,25 @@ impl<'a> TakingBack<'a> {
         }
         let retired = self.state.join(&written.retired);
         if !is_there(&retired)? {
-            // Never moved aside, or back already; or gone from its place before the swap could
-            // move it aside, which leaves nothing to put back, and the next update puts a copy
-            // in place as it does for any installation without one.
+            // Never moved aside, or back already; or gone, from its place before the swap could
+            // move it aside or from its retired name since, as a scanner may quarantine a
+            // program. That leaves nothing to put back, and the next update puts a copy in place
+            // as it does for any installation without one. A new copy the swap put in place
+            // meanwhile goes aside alone, as it does when none was installed: the receipt that
+            // stands does not record it. One in place with other bytes is the installed copy put
+            // back; and once the staging is gone, one there was put back by hand.
+            if in_place
+                && !staged
+                && is_there(&self.staging)?
+                && holds_digest(&installed, &written.receipt.launcher.sha256).map_err(|source| {
+                    UpdateError::Io {
+                        path: installed.clone(),
+                        source,
+                    }
+                })?
+            {
+                self.move_back(&installed, &self.new_copy)?;
+            }
             return Ok(false);
         }
         if in_place {
@@ -708,6 +727,28 @@ fn rollback_files(error: FilesError) -> UpdateError {
         FilesError::Link { path } => inconsistent(format!("a link stands at {}", path.display())),
         other => UpdateError::Files(other),
     }
+}
+
+/// Whether a regular file is at `path`, not a link, and holds the bytes whose SHA-256 digest is
+/// `expected`, in lower-case hexadecimal.
+pub(super) fn holds_digest(path: &Path, expected: &str) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(entry) if entry.is_file() => {}
+        Ok(_) => return Ok(false),
+        Err(error) if is_absent(&error) => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut block = vec![0; BLOCK_LEN];
+    loop {
+        let read = fill_from(&mut file, &mut block)?;
+        hasher.update(&block[..read]);
+        if read < block.len() {
+            break;
+        }
+    }
+    Ok(Sha256Digest::from_hex(expected) == Some(Sha256Digest(hasher.finalize().into())))
 }
 
 /// Whether anything is at `path`, looked at without following a link.

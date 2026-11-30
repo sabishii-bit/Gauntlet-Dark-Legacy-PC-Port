@@ -3332,6 +3332,52 @@ mod tests {
     }
 
     #[test]
+    fn a_launcher_copy_gone_from_its_retired_name_leaves_no_new_copy_in_place() {
+        let (dir, fixture) = players_installation();
+        let copy = fixture.root.join(launcher_copy());
+        let old = fs::read(&copy).unwrap();
+        let (source_path, mut source) =
+            bundled_as(dir.path(), "next-launcher", &fixture.runtime.newer(NEXT));
+        let before = contents_of(&fixture.root);
+        let state = fixture.root.join(STATE_DIR);
+        // Once the new copy is in place, the installed one goes from its retired name, as a
+        // scanner may quarantine a program, and the swap fails before its receipt.
+        let quarantine = || {
+            for name in retired_copies(&fixture.root, INSTALLED) {
+                retry_locked(|| fs::remove_file(state.join(&name)))?;
+            }
+            Err(io::Error::other("the receipt's volume went away"))
+        };
+        let gone = OnPass::new(FaultPoint::LauncherReplace, 2, &quarantine);
+        let failure = failed(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&gone, &answering),
+        ));
+        assert_eq!(failure.rule(), "io", "{failure:?}");
+        // The runtime and the receipt are as they were, and the new copy, which that receipt does
+        // not record, is not left in place: no copy is.
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert!(!copy.exists());
+        assert!(retired_copies(&fixture.root, NEXT).is_empty());
+        fs::write(&copy, &old).unwrap();
+        assert_eq!(contents_of(&fixture.root), before);
+        retry_locked(|| fs::remove_file(&copy)).unwrap();
+
+        // The same update again puts the new copy in place.
+        let done = updated(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&NoFaults, &answering),
+        ));
+        assert_eq!(done.retired, RetiredCopy::NotMoved);
+        assert_eq!(fs::read(&copy).unwrap(), fs::read(&source_path).unwrap());
+        assert_eq!(state_names(&fixture.root), [RECEIPT_FILE]);
+    }
+
+    #[test]
     fn receipts_that_disagree_or_another_platform_are_refused() {
         let (dir, fixture) = players_installation();
         let mut receipt = fixture.receipt();

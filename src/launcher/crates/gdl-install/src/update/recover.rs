@@ -7,17 +7,14 @@
 //! put the new release in place whole, and only its receipt is left to write. Finishing it then
 //! leaves the new launcher copy, which may be what runs the recovery, where it stands.
 
-use std::fs::{self, File};
 use std::path::Path;
 
-use gdl_files::{BLOCK_LEN, FilesError, PAYLOAD_NAMES, RelPath, fill_from, is_absent};
-use gdl_media::Sha256Digest;
+use gdl_files::{FilesError, PAYLOAD_NAMES, RelPath};
 use gdl_release::Platform;
-use sha2::{Digest, Sha256};
 
 use super::journal::{JournalFile, UPDATE_BACKUP, UpdateJournal, UpdatePhase};
 use super::settings::UpdateSettings;
-use super::swap::{clean_up, commit_receipt, is_there, receipt_committed, roll_back};
+use super::swap::{clean_up, commit_receipt, holds_digest, is_there, receipt_committed, roll_back};
 use super::{RetiredCopy, UpdateError};
 use crate::faults::{FaultPoint, FaultPoints};
 use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE};
@@ -158,34 +155,17 @@ fn every_move_made(folder: &InstallFolder, journal: &UpdateJournal) -> Result<bo
         return Ok(false);
     }
     let receipt = &journal.receipt;
-    Ok(holds_digest(&launcher, &receipt.launcher.sha256)?
-        && holds_digest(&root.join(BUILD_INFO), &receipt.build_info_sha256)?)
+    Ok(digest_at(&launcher, &receipt.launcher.sha256)?
+        && digest_at(&root.join(BUILD_INFO), &receipt.build_info_sha256)?)
 }
 
-/// Whether a regular file is at `path`, not a link, and holds the bytes whose SHA-256 digest is
-/// `expected`, in lower-case hexadecimal.
-fn holds_digest(path: &Path, expected: &str) -> Result<bool, RecoverError> {
-    let io = |source| RecoverError::Io {
+/// Whether a regular file is at `path` that holds the bytes whose digest is `expected`, as
+/// [`holds_digest`] tells.
+fn digest_at(path: &Path, expected: &str) -> Result<bool, RecoverError> {
+    holds_digest(path, expected).map_err(|source| RecoverError::Io {
         path: path.to_path_buf(),
         source,
-    };
-    match fs::symlink_metadata(path) {
-        Ok(entry) if entry.is_file() => {}
-        Ok(_) => return Ok(false),
-        Err(error) if is_absent(&error) => return Ok(false),
-        Err(source) => return Err(io(source)),
-    }
-    let mut file = File::open(path).map_err(io)?;
-    let mut hasher = Sha256::new();
-    let mut block = vec![0; BLOCK_LEN];
-    loop {
-        let read = fill_from(&mut file, &mut block).map_err(io)?;
-        hasher.update(&block[..read]);
-        if read < block.len() {
-            break;
-        }
-    }
-    Ok(Sha256Digest::from_hex(expected) == Some(Sha256Digest(hasher.finalize().into())))
+    })
 }
 
 /// The name `text` an update's journal lists, as a name under the installation's top: one the
@@ -801,6 +781,45 @@ mod tests {
         assert!(!copy.exists());
         fs::write(&copy, &old).unwrap();
         assert_eq!(contents_of(&fixture.root), before);
+    }
+
+    #[test]
+    fn a_launcher_copy_gone_from_its_retired_name_is_taken_back_without_the_new_one() {
+        // Stopped as the new launcher copy was put in place; the installed one gone since from its
+        // retired name, as a scanner may quarantine a program. Not every move is found made, so
+        // the update is taken back, and the new copy, which the receipt that stands does not
+        // record, goes with it.
+        let (dir, fixture) = players_installation();
+        let copy = fixture.root.join(launcher_copy());
+        let old = fs::read(&copy).unwrap();
+        let (source_path, mut source) =
+            bundled_as(dir.path(), "next-launcher", &fixture.runtime.newer(NEXT));
+        let before = contents_of(&fixture.root);
+        panicked(
+            &fixture,
+            &mut source,
+            &PanicAt::new(FaultPoint::LauncherReplace, 2),
+        );
+        assert_eq!(journal_phase(&fixture.root).as_deref(), Some("swapping"));
+        for name in retired_copies(&fixture.root, INSTALLED) {
+            retry_locked(|| fs::remove_file(fixture.root.join(STATE_DIR).join(&name))).unwrap();
+        }
+        let recovered = recover_simply(&fixture.root, NEXT, &standing_in(&NoFaults, &answering));
+        assert_eq!(recovered.unwrap(), rolled_back(false, &[]));
+        assert!(!copy.exists());
+        fs::write(&copy, &old).unwrap();
+        assert_eq!(contents_of(&fixture.root), before);
+        retry_locked(|| fs::remove_file(&copy)).unwrap();
+
+        // The update again puts the new copy in place.
+        let done = updated(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&NoFaults, &answering),
+        ));
+        assert_eq!(fs::read(&copy).unwrap(), fs::read(&source_path).unwrap());
+        assert_eq!(done.to, version(NEXT));
     }
 
     #[test]
