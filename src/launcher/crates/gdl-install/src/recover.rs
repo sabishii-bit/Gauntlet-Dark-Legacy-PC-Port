@@ -34,8 +34,8 @@ use crate::probe::GameUseError;
 use crate::receipt::{MAX_RECEIPT_LEN, Receipt};
 use crate::update::{
     DOWNLOAD_PREFIX, FINISH_CLEANUP, RECOVER_UPDATE, UPDATE_BACKUP, UPDATE_JOURNAL,
-    UPDATE_STAGING_PREFIX, UpdateJournal, UpdateSettings, game_rule, is_retired_launcher_name,
-    recover_update, remove_folder, remove_named,
+    UPDATE_STAGING_PREFIX, UpdateJournal, UpdateSettings, is_retired_launcher_name, recover_update,
+    remove_folder, remove_named,
 };
 
 /// What recovering an installation's folder did.
@@ -168,7 +168,7 @@ impl RecoverError {
     pub fn rule(&self) -> &'static str {
         match self {
             RecoverError::Lock(error) => error.rule(),
-            RecoverError::Game(error) => game_rule(error),
+            RecoverError::Game(error) => error.rule(),
             RecoverError::Cancelled => "cancelled",
             RecoverError::NewerLauncher => "newerLauncher",
             RecoverError::OlderLauncher { .. } => "olderLauncher",

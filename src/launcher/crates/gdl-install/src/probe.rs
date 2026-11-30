@@ -572,6 +572,19 @@ pub enum GameUseError {
     },
 }
 
+impl GameUseError {
+    /// Why the game counts as in use, or could not be checked, as a stable machine name in
+    /// camelCase, for reports and logs.
+    pub fn rule(&self) -> &'static str {
+        match self {
+            GameUseError::Running => "running",
+            GameUseError::Missing => "missing",
+            GameUseError::NotWritable { .. } => "notWritable",
+            GameUseError::Io { .. } => "io",
+        }
+    }
+}
+
 /// Why the game did not answer when it was asked for its version, as technical detail for logs.
 /// What a player reads is chosen from it elsewhere.
 #[derive(Debug, thiserror::Error)]
@@ -1646,18 +1659,21 @@ mod tests {
         let shown = path.display();
         let denied = || io::Error::new(io::ErrorKind::PermissionDenied, "denied");
 
-        for (error, text) in [
+        for (error, text, rule) in [
             (
                 GameUseError::Running,
                 "Close the game before changing its installation".to_owned(),
+                "running",
             ),
             (
                 GameUseError::Missing,
                 "The installed executable is missing".to_owned(),
+                "missing",
             ),
             (
                 GameUseError::NotWritable { path: path.clone() },
                 format!("The installed executable is not writable: {shown}"),
+                "notWritable",
             ),
             (
                 GameUseError::Io {
@@ -1665,9 +1681,11 @@ mod tests {
                     source: denied(),
                 },
                 format!("{shown}: denied"),
+                "io",
             ),
         ] {
             assert_eq!(error.to_string(), text);
+            assert_eq!(error.rule(), rule, "{text}");
             match &error {
                 GameUseError::Io { .. } => {
                     assert_eq!(error.source().unwrap().to_string(), "denied");

@@ -910,7 +910,7 @@ impl UpdateError {
             UpdateError::Links { .. } => "links",
             UpdateError::OwnedFileChanged { .. } => "ownedFileChanged",
             UpdateError::Space { .. } => "space",
-            UpdateError::Game(error) => game_rule(error),
+            UpdateError::Game(error) => error.rule(),
             UpdateError::ProbeRefused { .. } => "probeRefused",
             UpdateError::Icon(error) => error.rule(),
             UpdateError::JournalTooLarge { .. } => "journalTooLarge",
@@ -920,16 +920,6 @@ impl UpdateError {
             UpdateError::Io { .. } => "io",
             UpdateError::Cancelled => "cancelled",
         }
-    }
-}
-
-/// The stable machine name of why the game counts as in use, or could not be checked.
-pub(crate) fn game_rule(error: &GameUseError) -> &'static str {
-    match error {
-        GameUseError::Running => "running",
-        GameUseError::Missing => "missing",
-        GameUseError::NotWritable { .. } => "notWritable",
-        GameUseError::Io { .. } => "io",
     }
 }
 
