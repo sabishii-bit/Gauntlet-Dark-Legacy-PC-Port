@@ -207,8 +207,9 @@ pub(crate) fn percent_decoded(path: &str) -> Option<String> {
     String::from_utf8(decoded).ok()
 }
 
-/// The value of the hexadecimal digit `digit`, in either case.
-fn hex_value(digit: u8) -> Option<u8> {
+/// The value of the hexadecimal digit `digit`, in either case, wherever a `%XX` escape is decoded:
+/// an asset's download path and the parts of a proxy address alike.
+pub(crate) fn hex_value(digit: u8) -> Option<u8> {
     char::from(digit)
         .to_digit(16)
         .and_then(|value| u8::try_from(value).ok())

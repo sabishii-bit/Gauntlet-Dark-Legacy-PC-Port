@@ -11,6 +11,7 @@ use std::fmt;
 use ureq::http::Uri;
 
 use crate::ReleaseError;
+use crate::http::hex_value;
 
 /// What a proxy variable's name ends in, after the protocol it serves.
 const PROXY_SUFFIX: &str = "_proxy";
@@ -573,13 +574,6 @@ fn unquoted(text: &str) -> String {
         }
     }
     String::from_utf8_lossy(&decoded).into_owned()
-}
-
-/// The value of the hexadecimal digit `digit`, in either case.
-fn hex_value(digit: u8) -> Option<u8> {
-    char::from(digit)
-        .to_digit(16)
-        .and_then(|value| u8::try_from(value).ok())
 }
 
 /// A proxy address's scheme, in lower case, and its authority (its user information, host and
