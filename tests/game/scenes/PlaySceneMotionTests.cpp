@@ -238,8 +238,8 @@ TEST_CASE("Auto Melee stops a strafing hero dead against an enemy while the hero
 TEST_CASE("under Auto Melee a hero's charge at an enemy runs on where a step stops dead",
           "[game][screens][assets][auto-attack-stop][charge]") {
     // Auto Attack zeroes a step into one of the swarm, but a charge into one runs on at three
-    // quarters of its pace (0x80082724-0x80082760); the port slides it, so it comes inside the
-    // whole width a step is held off by and rams the grunt.
+    // quarters of its pace (0x80082724-0x80082760), so it comes inside the whole width a step is
+    // held off by and rams the grunt.
     const auto root =
         test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path().parent_path().parent_path();
     const s32 fps = GENERATE(30, 60);

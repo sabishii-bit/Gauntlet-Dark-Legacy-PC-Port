@@ -39,11 +39,22 @@ namespace gdl::game {
 struct GeneratorFeedbackEmission;
 class ImportedOpponentCues;
 /** How a player's step answers the swarm, great ones and boss it runs into (PlayerMotion,
- * pmotion.c 1385-1417): under Auto Attack it stops dead, a charge only at the great ones and
- * the boss; otherwise it slides along them. */
+ * pmotion.c 1385-1417): a charge whose pick is one of the swarm runs on through it at three
+ * quarters of its pace; otherwise under Auto Attack it stops dead, and without it slides along
+ * them, a charge passing the swarm it does not pick. */
 struct CreatureContact {
     bool autoAttack = false; ///< the room's Auto Melee and the character's own control
     bool charging = false;   ///< the body is in its charge (SHOVE)
+};
+/** What a player's step meets of the swarm, the great ones and the boss, and which of them is
+ * its pick, as PlayerCollideItems finds them (pmotion.c 4101-4189): the one of the swarm met
+ * nearest the step's end, unless a wall stands between, else the first great one or boss met,
+ * which also takes the pick from the swarm when strictly nearer the step's end. */
+struct ItemContact {
+    std::optional<s32> enemy;             ///< the pick, when one of the swarm
+    std::optional<MissileTarget> critter; ///< the pick, when a great one's or boss's volume
+    s32 count = 0; ///< each of the swarm met, walled off or not; one for a great one or boss
+    f32 endpointDistance = 0; ///< how far along the ground the pick's contact lies from the end
 };
 /** Level enemy population, damage/reward routing and following combat cues.
  * Owns enemy archives, missiles, generators and the boss meter. Borrowed level services
@@ -201,6 +212,12 @@ public:
      * by its whole width, as resolveMovement sweeps them: their share of PlayerCollideEnemies'
      * first pass (pmotion.c 1124-1135), the step a member in the way is shoved by. */
     Vec3 itemStep(const PlayerActor& player, const Vec3& from, const Vec3& to) const;
+    /** What `player`'s step from `from` to `to`, its feet, meets about its collision centre by
+     * `range` (its whole width, or a combo flier's own), as PlayerCollideItems does: the swarm
+     * but IT, and the first of the great ones' solid parts and bodies, then the boss's body,
+     * by the port's flat distance. A body a wall keeps from the step still counts. */
+    ItemContact collideItems(const PlayerActor& player, const Vec3& from, const Vec3& to,
+                             f32 range) const;
     Vec3 resolveMovement(const PlayerActor& player, const Vec3& from, const Vec3& to,
                          CreatureContact contact = {}) const;
     /** Routes a contact by player identity; a breath or gated blow then holds its player off
@@ -262,11 +279,6 @@ public:
     static f32 attenuation(const Vec3& at, std::span<const Vec3> hearers);
 
 private:
-    /** Whether a player's step runs into one of the swarm (not while `charging`), one of the
-     * great ones' solid parts and bodies `critters`, or the boss, as PlayerCollideItems finds
-     * them (pmotion.c 4101-4234). */
-    bool meetsCreature(const PlayerActor& player, const Vec3& from, const Vec3& to, bool charging,
-                       std::span<const MissileTarget> critters) const;
     /** An imported level's own signal that its boss's floor moves it, sampled before the
      * update; true for a boss that does not wait for its floor, and on the base game, whose
      * triggers answer instead (supportTriggers). */

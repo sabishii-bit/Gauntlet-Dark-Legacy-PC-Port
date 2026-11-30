@@ -27,12 +27,12 @@ MeleeSelection::Target MeleeGeometry::candidate(const Vec3& feet, f32 height,
     return {target.base, offset, distance, score, low};
 }
 
-std::optional<MeleeGeometry::Contact> MeleeGeometry::contact(std::span<const Target> targets,
-                                                             const Vec3& from, const Vec3& to,
-                                                             f32 width, f32 halfHeight,
-                                                             const WorldCollision* collision) {
+std::optional<MeleeGeometry::Contact>
+MeleeGeometry::contact(std::span<const Target> targets, const Vec3& from, const Vec3& to, f32 width,
+                       f32 halfHeight, const WorldCollision* collision, s32* count) {
     std::optional<Contact> best;
     s32 bestCell = 0;
+    s32 met = 0;
     for (usize remaining = targets.size(); remaining > 0; --remaining) {
         const usize index = remaining - 1;
         const auto& target = targets[index];
@@ -55,6 +55,12 @@ std::optional<MeleeGeometry::Contact> MeleeGeometry::contact(std::span<const Tar
             best = Contact{index, distance};
             bestCell = target.contactCell;
         }
+        ++met;
+    }
+    // PlayerCollideItems counts every body met, the one a wall then rejects too (pmotion.c
+    // 4146-4169).
+    if (count != nullptr) {
+        *count = met;
     }
     if (best && collision != nullptr &&
         collision->wallBetween(from, targets[best->index].acquisition.point)) {

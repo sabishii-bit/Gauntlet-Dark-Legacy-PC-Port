@@ -2484,7 +2484,7 @@ std::vector<MeleeGeometry::Target> Enemies::meleeGeometry() const {
 }
 
 std::optional<s32> Enemies::playerContact(const Vec3& from, const Vec3& to, f32 width,
-                                          f32 halfHeight, f32* endpointDistance) const {
+                                          f32 halfHeight, f32* endpointDistance, s32* met) const {
     std::array<MeleeGeometry::Target, kMost> targets;
     usize count = 0;
     for (s32 i = 0; i < m_simulation.most; ++i) {
@@ -2494,7 +2494,7 @@ std::optional<s32> Enemies::playerContact(const Vec3& from, const Vec3& to, f32 
         }
     }
     const auto best = MeleeGeometry::contact(std::span{targets}.first(count), from, to, width,
-                                             halfHeight, m_collision);
+                                             halfHeight, m_collision, met);
     if (best && endpointDistance != nullptr) {
         *endpointDistance = best->endpointDistance;
     }

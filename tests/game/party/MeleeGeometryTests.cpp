@@ -69,6 +69,27 @@ TEST_CASE("a wall-rejected melee contact never promotes an overlapping runner-up
     CHECK_FALSE(MeleeGeometry::contact(targets, origin, origin, 2, 3, &collision));
 }
 
+TEST_CASE("a step's melee contact counts every body it meets, a wall-rejected winner among them",
+          "[player-attacks][melee-geometry]") {
+    // PlayerCollideItems counts each of the swarm a step meets, the pick a wall then drops too
+    // (pmotion.c 4146-4169).
+    const std::array targets{cylinder(0, {1, 0, 0}), cylinder(1, {0, 0, 2}),
+                             cylinder(2, {8, 0, 0})};
+    WorldCollision collision;
+    collision.build({{{0, 0, -1}, {Vec3{-10, 0, 1}, Vec3{10, 0, 1}, Vec3{0, 20, 1}}}});
+    const Vec3 origin{0, 3, 0};
+    s32 met = -1;
+    REQUIRE(MeleeGeometry::contact(targets, origin, origin, 2, 3, nullptr, &met));
+    CHECK(met == 2);
+    met = -1;
+    CHECK_FALSE(MeleeGeometry::contact(targets, origin, origin, 2, 3, &collision, &met));
+    CHECK(met == 2);
+    const Vec3 clear{20, 3, 0};
+    met = -1;
+    CHECK_FALSE(MeleeGeometry::contact(targets, clear, clear, 2, 3, nullptr, &met));
+    CHECK(met == 0);
+}
+
 TEST_CASE("moving melee geometry recomputes distance vertical range and authored acquisition",
           "[player-attacks][melee-geometry]") {
     std::array targets{cylinder(0, {0, 0, 8}), cylinder(1, {1, 0, 8})};

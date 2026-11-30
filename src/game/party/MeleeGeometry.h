@@ -38,10 +38,12 @@ public:
                                             const MissileTarget& target, bool low);
     /** Targets are in native acquisition order. Contact traversal reverses that
      * order and uses grid cell as the equal-distance tie breaker. A wall-blocked
-     * winner is rejected without promoting another overlapping target. */
+     * winner is rejected without promoting another overlapping target. `count`, when
+     * given, receives how many targets the step met, a rejected winner among them. */
     static std::optional<Contact> contact(std::span<const Target> targets, const Vec3& from,
                                           const Vec3& to, f32 width, f32 halfHeight,
-                                          const WorldCollision* collision = nullptr);
+                                          const WorldCollision* collision = nullptr,
+                                          s32* count = nullptr);
     static MeleeSelection::Snapshot snapshot(std::span<const Target> targets, const Vec3& feet,
                                              f32 height, f32 reach, f32 range, f32 facingDot,
                                              const Vec3& followPoint, const Vec3& from,

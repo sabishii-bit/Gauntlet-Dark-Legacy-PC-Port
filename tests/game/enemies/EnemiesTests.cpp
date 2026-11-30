@@ -223,7 +223,10 @@ TEST_CASE("player contact wall rejection follows the actor centres rather than a
     wall.vertices = {Vec3{0, wallY - rise * 0.1f, -1}, Vec3{0, wallY + rise * 0.1f, -1},
                      Vec3{0, wallY, 1}};
     collision.build({floor, wall});
-    const auto contact = enemies.playerContact(player, player, 1.5f, 3);
+    // The body is met either way, and counted though a wall keeps it from the step.
+    s32 met = -1;
+    const auto contact = enemies.playerContact(player, player, 1.5f, 3, nullptr, &met);
+    CHECK(met == 1);
     if (obstructed) {
         CHECK_FALSE(contact);
     } else {

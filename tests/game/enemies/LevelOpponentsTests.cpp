@@ -1624,11 +1624,29 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
     // A stopped step keeps its rise.
     CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0.5f, -2.75f}, kAuto) ==
           Vec3{0.6f, 0.5f, -3});
-    // A charge is not stopped by the grunt. The original runs it on into the grunt at three
-    // quarters of its pace (0x80082724-0x80082760, 0x80347C00); the port slides it round instead.
-    CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0, -2.75f}, kCharge) ==
-          Vec3{0.6f, 0, -2.75f});
-    CHECK(walk({0.6f, 0, -6}, north, kCharge).second < 3);
+    // A charge is not stopped by the grunt, with Auto Attack or without: a step it ends inside the
+    // grunt's reach runs on into it at three quarters of its pace (0x80082724-0x80082760,
+    // 0x80347C00). So it ploughs straight through, coming within its width of the grunt's middle:
+    // twelve whole strides to its reach, seventeen of three quarters on until a step heads away
+    // from the middle (the one leaving level with it still heads in), then whole strides again.
+    for (const CreatureContact contact : {kCharge, CreatureContact{.charging = true}}) {
+        CAPTURE(contact.autoAttack);
+        CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0, -2.75f}, contact) ==
+              Vec3{0.6f, 0, -2.8125f});
+        Vec3 at{0.6f, 0, -6};
+        f32 nearest = glm::length(Vec2{at.x, at.z});
+        bool straight = true;
+        for (s32 step = 0; step < 64; ++step) {
+            at = opponents.resolveMovement(player, at, at + north, contact);
+            straight = straight && at.x == 0.6f && at.y == 0;
+            nearest = std::min(nearest, glm::length(Vec2{at.x, at.z}));
+        }
+        CHECK(straight);
+        CHECK(nearest == Catch::Approx(0.6f));
+        constexpr s32 kSlowed = 17;
+        CHECK(at.z == Catch::Approx(-6.0f + static_cast<f32>(64 - kSlowed) * north.z +
+                                    static_cast<f32>(kSlowed) * 0.75f * north.z));
+    }
     // The golem's part stops a step that would touch it, a charge's too, where the slide holds
     // the player at its edge, 6.5.
     CHECK(walk({-20, 0, 10.1f}, south, {}).first.z == Catch::Approx(6.5f).margin(1e-3));
@@ -1653,6 +1671,92 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
     REQUIRE_FALSE(enemies.alive(*grunt));
     CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0, -2.75f}, kAuto) ==
           Vec3{0.6f, 0, -2.75f});
+    opponents.close();
+}
+
+TEST_CASE("a charge that meets the swarm and a great one together answers whichever lies nearer "
+          "where the step ends",
+          "[level-opponents][collision][auto-attack-stop][charge]") {
+    // PlayerCollideItems picks the one of the swarm met nearest the step's end; the first great
+    // one or boss met takes the pick only when strictly nearer (pmotion.c 4146-4153, 4179-4186).
+    // A charge runs on into a swarm pick at three quarters of its pace, before Auto Attack is
+    // asked (0x80082724-0x80082760); a great one's pick stops it under Auto Attack and otherwise
+    // turns it aside. The golem's solid part reaches 3.5 across about (0, 4, 3) from the player's
+    // collision centre, the grunt's middle 3 across.
+    struct Meeting {
+        std::string_view name;
+        Vec3 grunt;
+        Vec3 from;
+        Vec3 to;
+        bool swarm;              ///< whether the grunt keeps the pick
+        bool wall = false;       ///< a wall stands between the step and the grunt's middle
+        f32 critterDistance = 0; ///< how far the golem's contact lies from the step's end
+    };
+    const auto meeting = GENERATE(
+        // The step ends heading straight into the grunt and passes the golem's part beside it,
+        // nearest half a unit back along the step.
+        Meeting{"the grunt nearer", {3, 0, -0.25f}, {3, 0, 3.5f}, {3, 0, 2.5f}, true},
+        // Both are met where the step ends: the golem is not strictly nearer.
+        Meeting{"both at the end", {3, 0, 0.75f}, {3, 0, 4.5f}, {3, 0, 3.5f}, true},
+        // The step ends heading straight into the golem's part and passes the grunt beside it.
+        Meeting{"the golem nearer", {2.9f, 0, 6.9f}, {0, 0, 7.4f}, {0, 0, 6.4f}, false},
+        // A wall keeps the grunt from the step, though it is still met; the golem further from
+        // the step's end takes the pick.
+        Meeting{
+            "the grunt walled off", {3, 0, -0.25f}, {3, 0, 3.5f}, {3, 0, 2.5f}, false, true, 0.5f});
+    CAPTURE(meeting.name);
+    const auto root = writeContactGolem(4);
+    writeMeleeEnemy(root, kGruntKind);
+    WorldCollision collision;
+    CollisionTriangle floor;
+    floor.vertices = {Vec3{-50, 0, -50}, Vec3{50, 0, -50}, Vec3{0, 0, 50}};
+    CollisionTriangle wall;
+    wall.normal = {0, 0, 1};
+    wall.vertices = {Vec3{-10, 0, 1.5f}, Vec3{10, 0, 1.5f}, Vec3{0, 20, 1.5f}};
+    collision.build({floor, wall});
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    auto& enemies = opponents.enemies();
+    enemies.open(device, root, meeting.wall ? &collision : nullptr, 4, {}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    const auto grunt = enemies.spawn(
+        EnemySpawn{.kind = kGruntKind, .position = meeting.grunt, .placed = true, .asleep = true},
+        {});
+    REQUIRE(grunt);
+    opponents.critters().open(device, root, nullptr, {}, 'G');
+    REQUIRE(opponents.critters().spawnGolem(Vec3{0}, 0));
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, meeting.from, 0);
+    REQUIRE(player.reach() + enemies.radiusOf(*grunt) == 3);
+    // Both are met, each counted once.
+    const ItemContact met =
+        opponents.collideItems(player, meeting.from, meeting.to, player.reach());
+    CHECK(met.count == 2);
+    constexpr CreatureContact kCharge{.autoAttack = true, .charging = true};
+    constexpr CreatureContact kFreeCharge{.charging = true};
+    if (meeting.swarm) {
+        CHECK(met.enemy == grunt);
+        CHECK_FALSE(met.critter);
+        CHECK(met.endpointDistance == 0);
+        const Vec3 slowed = meeting.from + 0.75f * (meeting.to - meeting.from);
+        CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kCharge) == slowed);
+        CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kFreeCharge) == slowed);
+    } else {
+        CHECK_FALSE(met.enemy);
+        REQUIRE(met.critter);
+        CHECK(met.critter->node == 0);
+        CHECK(met.endpointDistance == Catch::Approx(meeting.critterDistance).margin(1e-4));
+        CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kCharge) == meeting.from);
+        // Without Auto Attack the port's slide turns it aside along the golem's part, past the
+        // grunt it does not pick.
+        const Vec3 slid = opponents.resolveMovement(player, meeting.from, meeting.to, kFreeCharge);
+        if (meeting.wall) {
+            CHECK(slid.x > meeting.from.x + 0.1f);
+        } else {
+            CHECK(slid.x == Catch::Approx(0.0f).margin(1e-4));
+            CHECK(slid.z == Catch::Approx(6.5f).margin(1e-3));
+        }
+    }
     opponents.close();
 }
 

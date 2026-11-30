@@ -16,6 +16,7 @@
 #include "game/characters/Progression.h"
 #include "game/characters/Vitality.h"
 #include "game/combat/ArmorFlags.h"
+#include "game/combat/BodyContact.h"
 #include "game/combat/DamageTypes.h"
 #include "game/combat/EffectFade.h"
 #include "game/combat/PowerupFlags.h"
@@ -73,6 +74,7 @@ constexpr f32 kSmokeFade = 0.5f;
 constexpr f32 kBlastSeconds = 1.0f; ///< the blast's and the cloud's first stage without art
 constexpr f32 kCloudSeconds = 2.0f / 3.0f;
 constexpr f32 kPlacementWakeReach = 10.0f; ///< a trigger wakes the placed enemy nearest within
+constexpr f32 kSwarmChargePace = 0.75f;    ///< lbl_80347C00, 0x80082740: a charge through the swarm
 
 bool cloudRealm(const std::string& level) {
     return !level.empty() && (level.front() == 'G' || level.front() == 'K');
@@ -547,26 +549,44 @@ void LevelOpponents::advanceDeathShots() {
     std::erase_if(m_sim.deathShots, [](const DeathShot& shot) { return shot.flying; });
 }
 
-bool LevelOpponents::meetsCreature(const PlayerActor& player, const Vec3& from, const Vec3& to,
-                                   bool charging, std::span<const MissileTarget> critters) const {
-    // The step's collision centre, met by col_radius, the class's whole width (pmotion.c
-    // 1357-1368).
+ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& from,
+                                         const Vec3& to, f32 range) const {
+    // The step's collision centre (pmotion.c 1357-1368).
     const Vec3 lift{0.0f, BodyCollision::contactHeight(player), 0.0f};
     const Vec3 start = from + lift;
     const Vec3 end = to + lift;
-    // A charge runs on into the swarm (0x80082724-0x80082760). Of the swarm only IT is passed,
-    // so Death stops the step too (pmotion.c 4126-4134); a halo wearer holds him through what
-    // the step met, before it was stopped.
-    if (!charging &&
-        m_enemies.playerContact(start, end, player.reach(), 0.5f * player.height()).has_value()) {
-        return true;
+    // Of the swarm only IT is passed, so Death is met too (pmotion.c 4126-4134); a halo wearer
+    // holds him through what the step met, before it was stopped.
+    ItemContact met;
+    f32 swarmDistance = 0.0f;
+    met.enemy = m_enemies.playerContact(start, end, range, 0.5f * player.height(), &swarmDistance,
+                                        &met.count);
+    if (met.enemy) {
+        met.endpointDistance = swarmDistance;
     }
-    // CritterMoveNodeCol meets a great one's solid parts or else its body; no boss part is
-    // solid, so a boss is met by its body.
-    std::vector<ContactCylinder> cylinders;
-    BodyCollision::addCritterContacts(cylinders, player, critters);
-    BodyCollision::addCritterContacts(cylinders, player, m_bosses.targets(true));
-    return BodyCollision::touches(start, end, cylinders);
+    // CritterMoveNodeCol answers the first great one met, by its solid parts or else its body;
+    // no boss part is solid, so a boss is met by its body. It takes the pick only when strictly
+    // nearer the step's end, or when a wall kept the swarm's from it (pmotion.c 4171-4188).
+    auto volumes = m_critters.targets(true);
+    const auto boss = m_bosses.targets(true);
+    volumes.insert(volumes.end(), boss.begin(), boss.end());
+    for (const MissileTarget& volume : volumes) {
+        const ContactCylinder cylinder = BodyCollision::critterContact(volume, range);
+        Vec3 touch{0.0f};
+        if (!movementTouchesBody(start, end, cylinder.centre, cylinder.radius, cylinder.halfHeight,
+                                 &touch)) {
+            continue;
+        }
+        ++met.count;
+        const f32 distance = portable::hypot(touch.x - end.x, touch.z - end.z);
+        if (!met.enemy || distance < met.endpointDistance) {
+            met.enemy.reset();
+            met.critter = volume;
+            met.endpointDistance = distance;
+        }
+        break;
+    }
+    return met;
 }
 
 Vec3 LevelOpponents::itemStep(const PlayerActor& player, const Vec3& from, const Vec3& to) const {
@@ -575,13 +595,22 @@ Vec3 LevelOpponents::itemStep(const PlayerActor& player, const Vec3& from, const
 
 Vec3 LevelOpponents::resolveMovement(const PlayerActor& player, const Vec3& from, const Vec3& to,
                                      CreatureContact contact) const {
-    // The stop and the slide meet the same solid parts and bodies.
-    const auto critters = m_critters.targets(true);
-    // Auto Attack stops the step dead and keeps only its rise (0x80082820-0x8008283C).
-    if (contact.autoAttack && meetsCreature(player, from, to, contact.charging, critters)) {
-        return {from.x, to.y, from.z};
+    if (contact.charging || contact.autoAttack) {
+        const ItemContact met = collideItems(player, from, to, player.reach());
+        // A charge whose pick is one of the swarm runs on into it at three quarters of the step
+        // the generators leave, before Auto Attack is asked (0x80082724-0x80082760).
+        if (contact.charging && met.enemy) {
+            const Vec3 d = itemStep(player, from, to) - from;
+            return from + Vec3{kSwarmChargePace * d.x, d.y, kSwarmChargePace * d.z};
+        }
+        // Auto Attack stops the step dead and keeps only its rise (0x80082820-0x8008283C).
+        if (contact.autoAttack && (met.enemy || met.critter)) {
+            return {from.x, to.y, from.z};
+        }
     }
-    auto bodies = m_enemies.targets();
+    // A charge passes the swarm it does not pick; it slides only along the great ones and boss.
+    auto bodies = contact.charging ? std::vector<MissileTarget>{} : m_enemies.targets();
+    const auto critters = m_critters.targets(true);
     const auto bosses = m_bosses.targets();
     bodies.insert(bodies.end(), bosses.begin(), bosses.end());
     const auto generators = m_generators.obstacles();
