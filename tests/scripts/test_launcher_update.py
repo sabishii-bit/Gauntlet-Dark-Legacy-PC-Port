@@ -1063,9 +1063,12 @@ def report_times(case: str, run: Run) -> None:
     from the old copy's exit to the new copy's sweep; and a `flag:` line when the latter passed
     HAND_OVER_FLAG_SECONDS, which a slow system may, without failing the case."""
     updated = first_line(run.out, lambda text: text.startswith("updated: "))
+    waited = first_line(run.out, lambda text: WAITED.fullmatch(text) is not None)
     swept = first_line(run.out, lambda text: SWEPT.fullmatch(text) is not None)
     to_update = updated.at - run.started
-    hand_over = swept.at - run.exited
+    # The old copy exited before the new copy said so: an exit noted after that line was noted
+    # late, by a thread the system woke after the one that read the line.
+    hand_over = swept.at - min(run.exited, waited.at)
     print(f"{case}: updated {to_update:.2f} s after the start; the new copy swept "
           f"{hand_over:.2f} s after the old one exited", file=sys.stderr)
     if hand_over > HAND_OVER_FLAG_SECONDS:
