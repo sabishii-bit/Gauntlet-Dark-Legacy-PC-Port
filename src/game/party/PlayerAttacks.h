@@ -118,9 +118,10 @@ public:
     /** How far the way to Death may turn from the body's yaw as its step began for the halo
      * to hold him (PlayerMotion's melee_yaw test, lbl_80347C38). */
     static constexpr f32 kHaloTurn = std::numbers::pi_v<f32> / 2;
-    /** The fire and lightning shields harm the frame's target of each bearer, and a charge's
-     * shove strikes it: the creature its step met ahead or that it stands inside, else the
-     * nearest thing ahead when that is a creature, within a unit of its whole width. */
+    /** The fire and lightning shields harm the frame's target of each bearer, in a charge too,
+     * and a charge's shove strikes it when no shield did: the creature its step met ahead or
+     * that it stands inside, else the nearest thing ahead when that is a creature, within a
+     * unit of its whole width. */
     void updateArmour(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);
     static constexpr f32 kArmourReach = 1.0f; ///< past the character's whole width (col_radius)
     static constexpr f32 kFireShieldDamage = 3.0f; ///< a 30 Hz frame, never waiting
@@ -290,8 +291,9 @@ private:
      * frame's motion kept, when it is a creature within a unit of the whole width. */
     std::optional<MeleeTarget> frameTarget(const PlayerActor& actor, const Targets& targets,
                                            const Vec3& heading) const;
-    /** Bearer `index`'s fire or lightning shield against `target`, its frame's target. */
-    void shield(usize index, f32 seconds, const MissileTarget& target,
+    /** Bearer `index`'s fire or lightning shield against `target`, its frame's target; whether
+     * it struck, which leaves the frame's shove nothing. */
+    bool shield(usize index, f32 seconds, const MissileTarget& target,
                 std::span<PlayerRuntime> players, const Targets& targets);
     /** Charger `index`'s shove against `target`, its frame's target (pmotion.c 1698-1702). */
     void chargeBlow(usize index, const MissileTarget& target, std::span<PlayerRuntime> players,

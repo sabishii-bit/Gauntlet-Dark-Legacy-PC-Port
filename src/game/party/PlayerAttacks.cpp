@@ -1304,9 +1304,10 @@ std::optional<Vec3> PlayerAttacks::grabDeath(usize index, s32 ticks, bool allowe
 }
 
 /** PlayerMotion's frame of each standing member in turn (pmotion.c 1641-1702): its shields, then
- * its shove, against the one target the frame finds (frameTarget). The shove strikes on the
- * frames that began in the charge, as the motion rams; a body a capture or a partner's combo
- * has aside takes no heading of its own and no charge. */
+ * its shove, against the one target the frame finds (frameTarget). A shield that strikes takes
+ * the frame (state_selected), so the shove strikes only what neither shield did. The shove
+ * strikes on the frames that began in the charge, as the motion rams; a body a capture or a
+ * partner's combo has aside takes no heading of its own and no charge. */
 void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
                                  const Targets& targets) {
     if (!m_resources.has_value()) {
@@ -1319,10 +1320,15 @@ void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
         }
         const auto worn = PowerupEffects::of(runtime.actor.save().progress().inventory);
         const PlayerAnimator& body = runtime.figure->animator();
-        const bool shielded = (worn.armor & (armor::kFireArmor | armor::kElectricArmor)) != 0 &&
-                              !body.meleeing() && !body.throwing() && !body.conjuring() &&
-                              !body.reacting() && !body.turboing() && !body.dying();
         const bool shoving = runtime.meleeFacing.has_value() && body.chargeFrame();
+        // The fire shield burns on a frame whose controls ask only to go about (fn_80088938's
+        // 1, 8 or 13), as a charge's do: the port hears nothing else in one. Out of a charge a
+        // body free to go about stands for that, and the lightning shield, which has no such
+        // gate, keeps to it too.
+        const bool free = shoving || (!body.meleeing() && !body.throwing() && !body.conjuring() &&
+                                      !body.turboing());
+        const bool shielded = (worn.armor & (armor::kFireArmor | armor::kElectricArmor)) != 0 &&
+                              free && !body.reacting() && !body.dying();
         if (!shielded && !shoving) {
             continue;
         }
@@ -1334,10 +1340,8 @@ void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
         if (!chosen) {
             continue;
         }
-        if (shielded) {
-            shield(i, seconds, chosen->body, players, targets);
-        }
-        if (shoving) {
+        const bool struck = shielded && shield(i, seconds, chosen->body, players, targets);
+        if (shoving && !struck) {
             chargeBlow(i, chosen->body, players, targets);
         }
     }
@@ -1347,8 +1351,9 @@ void PlayerAttacks::updateArmour(f32 seconds, std::span<PlayerRuntime> players,
  * its target 3 a 30 Hz frame, never waiting, or shocks it for 20 (lightning, knocking down),
  * the spark reaching from the shield to it; the fire shield first. Doubled while grown. The
  * shock's priority of a second refuses what still waits for the bearer and holds what it tries
- * a second more, a wait the shove shares (pmotion.c 1655-1657). */
-void PlayerAttacks::shield(usize index, f32 seconds, const MissileTarget& target,
+ * a second more, a wait the shove shares (pmotion.c 1655-1657). Whether it struck: a burn
+ * always does, a refused shock not (pmotion.c 1650, 1693). */
+bool PlayerAttacks::shield(usize index, f32 seconds, const MissileTarget& target,
                            std::span<PlayerRuntime> players, const Targets& targets) {
     PlayerRuntime& runtime = players[index];
     const PlayerActor& actor = runtime.actor;
@@ -1366,10 +1371,10 @@ void PlayerAttacks::shield(usize index, f32 seconds, const MissileTarget& target
         strikeTarget(target, kFireShieldDamage * seconds * kFramesPerSecond * grown, kFireElement,
                      actor, players, targets, BlowSource::Shield);
         pulseKill();
-        return;
+        return true;
     }
     if (waitsFor(targets.opponents, target.id, actor.player())) {
-        return;
+        return false;
     }
     strikeTarget(target, kLightningShieldDamage * grown, kShockFlags, actor, players, targets,
                  BlowSource::Shield);
@@ -1392,6 +1397,7 @@ void PlayerAttacks::shield(usize index, f32 seconds, const MissileTarget& target
                                                      Vec4{forward, 0.0f}, Vec4{from, 1.0f}});
         }
     }
+    return true;
 }
 
 void PlayerAttacks::updateShields(f32 seconds, std::span<PlayerRuntime> players,

@@ -1812,34 +1812,96 @@ TEST_CASE("a charge strikes what it is still against a second later, not sooner,
 TEST_CASE("a lightning shield's shock and a charge's blow share one wait on what they strike",
           "[game][player-attacks][charge][shield][hit-wait]") {
     // Both go through PlayerMotion_DamageTarget with a priority of a second (pmotion.c 1655-1657,
-    // 1698-1701), so either holds the body off the other for that bearer.
+    // 1698-1701), so either holds the body off the other for that bearer. In a charge the shock
+    // comes first and takes the frame (1693-1695); one refused leaves the shove to the same wait.
     const bool shockFirst = GENERATE(false, true);
     CAPTURE(shockFirst);
-    // A short charge, which ends well within the second, or a long one.
+    // A long charge, or a short one, which ends well within the second.
     ChargeScene s(shockFirst ? 90 : 6);
-    s.f.players[0].actor.save().progress().inventory.addPowerup(powerup::kArmor,
-                                                                armor::kElectricArmor, 0, 60);
+    auto& enemies = s.f.opponents.enemies();
+    const auto twin =
+        enemies.spawn({.kind = kGruntKind, .position = {20, 0, 20}, .placed = true}, {});
+    REQUIRE(twin);
+    auto& inventory = s.f.players[0].actor.save().progress().inventory;
+    inventory.addPowerup(powerup::kArmor, armor::kElectricArmor, 0, 60);
+    const PlayerActor& actor = s.f.players[0].actor;
+    // What the shock and the shove cost the grunt, struck on its twin.
+    const auto shock = [&] {
+        s.f.opponents.strikeEnemy(*twin, PlayerAttacks::kLightningShieldDamage,
+                                  damage::kElectric | damage::kKnockDown, actor.facing(),
+                                  actor.player(), s.f.players);
+    };
+    const auto shove = [&] {
+        s.f.opponents.strikeEnemy(*twin, 3.0f, damage::kKnockDown, actor.facing(), actor.player(),
+                                  s.f.players);
+    };
     const f32 whole = s.health();
     if (shockFirst) {
         s.frame(); // standing, the shield shocks it
-        REQUIRE(s.health() < whole);
+        shock();
         s.charge();
     } else {
+        inventory.powerups[0].on = false; // the shield put by, the charge shoves it
         s.charge();
-        s.frame(); // the charge's blow
-        REQUIRE(s.health() < whole);
+        s.frame();
+        shove();
+        inventory.powerups[0].on = true;
     }
+    REQUIRE(s.health() < whole);
+    REQUIRE(s.health() == enemies.healthOf(*twin));
     const f32 once = s.health();
     for (s32 frame = 1; frame < 30; ++frame) {
         CAPTURE(frame);
         s.frame();
         CHECK(s.health() == once);
     }
-    // The charge has ended or goes on: either way the other strikes once the second is out.
+    // The charge has ended or goes on: either way the shield shocks it once the second is out,
+    // and only once.
     REQUIRE(s.shoving() == shockFirst);
     s.frame();
     s.frame();
-    CHECK(s.health() < once);
+    shock();
+    CHECK(s.health() == enemies.healthOf(*twin));
+    s.f.opponents.close();
+}
+
+TEST_CASE("a shielded charger burns or shocks the creature ahead of it, and never shoves it",
+          "[game][player-attacks][charge][shield][hit-wait]") {
+    // A charge's controls ask only for the rush (fn_80088938's 1, 8 or 13), so the fire shield
+    // burns the frame's target, never waiting, and the lightning one shocks it; either that
+    // strikes takes the frame (state_selected, pmotion.c 1647-1650, 1693-1695), and a refused
+    // shock leaves the shove to the wait it shares (1698-1702). The charge is short: its last
+    // frame begins in it and ends it.
+    const u32 shield = GENERATE(armor::kFireArmor, armor::kElectricArmor);
+    const bool fire = shield == armor::kFireArmor;
+    CAPTURE(fire);
+    ChargeScene s(6);
+    auto& enemies = s.f.opponents.enemies();
+    const auto twin =
+        enemies.spawn({.kind = kGruntKind, .position = {20, 0, 20}, .placed = true}, {});
+    REQUIRE(twin);
+    s.f.players[0].actor.save().progress().inventory.addPowerup(powerup::kArmor, shield, 0, 60);
+    const PlayerActor& actor = s.f.players[0].actor;
+    // What the shield deals, struck on the grunt's twin: a burn a frame, or a shock a second.
+    const f32 burn = PlayerAttacks::kFireShieldDamage * ChargeScene::kFrame * 30.0f;
+    const auto shieldTwin = [&] {
+        s.f.opponents.strikeEnemy(*twin, fire ? burn : PlayerAttacks::kLightningShieldDamage,
+                                  fire ? damage::kFire : damage::kElectric | damage::kKnockDown,
+                                  actor.facing(), actor.player(), s.f.players);
+    };
+    s.charge();
+    for (s32 frame = 0; frame < 10; ++frame) {
+        CAPTURE(frame);
+        s.frame();
+        if (fire || frame == 0) {
+            shieldTwin();
+        }
+        CHECK(s.health() == enemies.healthOf(*twin));
+    }
+    REQUIRE_FALSE(s.shoving());
+    // The burns throw nothing down, as a shove would.
+    enemies.update(2, ChargeScene::kFrame, {});
+    CHECK(enemies.pushCountOf(s.grunt) == (fire ? 0 : 1));
     s.f.opponents.close();
 }
 
