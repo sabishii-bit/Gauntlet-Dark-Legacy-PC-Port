@@ -1142,6 +1142,17 @@ mod tests {
         let later = EXPANSION_LAYOUT + 1;
         let read_later = ExpansionReceipt::read(&later_layout, Expansion::N64, &running(), later);
         assert_eq!(writable(read_later).layout, later);
+        // A later layout is judged before the fields too: its tree may hold other manifests,
+        // held to a level this launcher does not know.
+        let mut other_fields = receipt.clone();
+        other_fields["layout"] = json!(EXPANSION_LAYOUT + 1);
+        other_fields["manifests"] = json!({"layout-manifest.json": "0".repeat(64)});
+        other_fields["verified"] = json!("signature");
+        let path = write_receipt(dir.path(), Expansion::N64, &other_fields);
+        assert_eq!(
+            read(&path, Expansion::N64),
+            Ok(ReceiptRead::Newer(NewerPart::Layout))
+        );
         // A later stamp is judged before the fields: a later launcher's receipt is not read
         // further, whatever it holds.
         let mut strange = receipt.clone();
@@ -1300,6 +1311,15 @@ mod tests {
                 )],
             ),
             (
+                "a short canonical SHA-256",
+                Expansion::N64,
+                n64_value.clone(),
+                vec![(
+                    "/source/canonicalSha256",
+                    n64_value["source"]["canonicalSha1"].clone(),
+                )],
+            ),
+            (
                 "an empty path",
                 Expansion::N64,
                 n64_value.clone(),
@@ -1380,6 +1400,12 @@ mod tests {
         };
         assert_eq!(cartridge.name, "a\u{FFFD}b");
         assert_eq!(cartridge.byte_order, "byte-swapped");
+        // Each digest goes to its own field, which a ROM in the cartridge's own order, whose two
+        // SHA-256 digests are one, cannot show.
+        assert_eq!(cartridge.size, 64);
+        assert_eq!(cartridge.sha256, Sha256Digest([1; 32]).hex());
+        assert_eq!(cartridge.canonical_sha1, Sha1Digest([2; 20]).hex());
+        assert_eq!(cartridge.canonical_sha256, Sha256Digest([3; 32]).hex());
         let receipt = ExpansionReceipt::installed(
             Expansion::N64,
             ExpansionSource::Cartridge(cartridge),

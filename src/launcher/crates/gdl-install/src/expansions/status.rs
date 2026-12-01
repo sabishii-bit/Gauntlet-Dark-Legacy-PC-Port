@@ -933,13 +933,26 @@ mod tests {
             let status = judged(&root, expansion);
             assert_state(&status, ExpansionState::Conflict, None);
             assert_eq!(status.trees, [TreeName::On, TreeName::Off]);
-            assert_eq!(status.receipt, Some(receipt));
+            assert_eq!(status.receipt.as_ref(), Some(&receipt));
             assert_eq!(status.used, own_copy(&root, expansion));
             // Without a receipt, both trees are still both trees.
             fs::remove_file(receipt_at(&root, expansion)).unwrap();
             let status = judged(&root, expansion);
             assert_state(&status, ExpansionState::Conflict, None);
             assert_eq!(status.receipt, None);
+            // So they are beside a receipt that cannot be read, or a later launcher's: the trees
+            // decide before the receipt, so that keeping one stays the change offered.
+            let mut later = serde_json::to_value(&receipt).unwrap();
+            later["minLauncher"] = json!("9.0.0");
+            for (what, bytes) in [
+                ("not JSON", b"{".to_vec()),
+                ("a later launcher's", pretty_json(&later)),
+            ] {
+                fs::write(receipt_at(&root, expansion), bytes).unwrap();
+                let status = judged(&root, expansion);
+                assert_state(&status, ExpansionState::Conflict, None);
+                assert_eq!(status.receipt, None, "{what}");
+            }
         }
     }
 
@@ -1577,6 +1590,31 @@ mod tests {
             Some(StatusReason::NotFolder),
         );
         assert_eq!(status.detail, Some(receipt.display().to_string()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_the_system_will_not_let_be_looked_into_is_foreign() {
+        // The launcher cannot vouch for what it cannot look at, and no change of its touches it.
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let n64 = root.join(Expansion::N64.as_str());
+        let denied = gdl_fixtures::DeniedAccess::deny(&[&n64]).unwrap();
+        if fs::read_dir(&n64).is_ok() {
+            eprintln!(
+                "skipped the folder that cannot be looked into: this user reads any, as root"
+            );
+            return;
+        }
+        let status = status(&root, Expansion::N64, &running());
+        drop(denied);
+        assert_state(
+            &status,
+            ExpansionState::Foreign,
+            Some(StatusReason::NotFolder),
+        );
+        let detail = status.detail.unwrap_or_default();
+        assert!(detail.starts_with(&*n64.display().to_string()), "{detail}");
     }
 
     // A volume that tells letter case apart holds names that differ only in it; Windows' do not,
