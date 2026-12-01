@@ -779,7 +779,8 @@ mod tests {
     use gdl_files::{Cancel, DISC_NAMES, Job, PhaseId, Progress, RelPath, Staging};
     use gdl_fixtures::{DiscSet, Edc, raw_sector, sha256_hex, sizes_rom, unhex};
     use gdl_media::{
-        BOOT_LBA, DataTrack, DumpRefusal, GdRom, MAX_SIZES_ROM_LEN, SCRIPT_RULES, Sha256Digest,
+        BOOT_LBA, DataTrack, DumpRefusal, GdRom, INSTALL_RULES, MAX_SIZES_ROM_LEN, SCRIPT_RULES,
+        Sha256Digest, US_DISC, US_SHA1,
     };
     use serde_json::Value;
 
@@ -795,11 +796,31 @@ mod tests {
         items_of, listed, phases_of, quiet, sector_place, stage_dreamcast, text, tree_listing,
         written_after_each_advance,
     };
-    use crate::{CHECK, ExtractError, ExtractSettings, READ_DISC, Strictness, UNPACK, render};
+    use crate::{
+        CHECK, ExtractError, ExtractSettings, Fingerprints, READ_DISC, Strictness, Trust, UNPACK,
+        render,
+    };
 
     /// The flag of a directory record whose file goes on in the next record's extent, which the
     /// extractor refuses.
     const MULTIEXTENT: u8 = 0x80;
+
+    /// The native files the catalog set's DISK.ROM packs, by their paths under `native` and what
+    /// they hold.
+    const CATALOG_NATIVE: [(&str, &[u8]); 6] = [
+        ("levels/levela1/worlds.rom", b"world a1"),
+        ("levels/levela1/objects.rom", b"objects a1"),
+        ("levels/levelt1/worlds.rom", b"world t1"),
+        ("levels/levelt1/objects.rom", b"objects t1"),
+        ("levels/levelt1/textures.rom", b"textures t1"),
+        (
+            "levels/levelt1/rombackup_3_20_00/textures.rom",
+            b"backup t1",
+        ),
+    ];
+
+    /// The folder an installation keeps an expansion's tree in, below the expansion's own.
+    const INSTALLED_TREE: &str = "extracted";
 
     /// An LBA between the cue sets' data tracks, where the audio track lies and no data track.
     const AUDIO_GAP_LBA: u32 = 45_050;
@@ -1671,5 +1692,118 @@ mod tests {
         drop(staging);
         drop(checked);
         folders.assert_staging_gone(&before);
+    }
+
+    #[test]
+    fn the_catalog_set_extracts() {
+        // Under the extractor's rules, the tree holds the six native files the catalog set's
+        // DISK.ROM packs, each restored to its own bytes.
+        let written = extract_set(&DiscSet::catalog(Edc::Zero));
+        let mut expected: Vec<Listed> = CATALOG_NATIVE
+            .iter()
+            .map(|(path, bytes)| {
+                let path = format!("native/{path}");
+                (path, bytes.len() as u64, sha256_hex(bytes))
+            })
+            .collect();
+        expected.sort();
+        let rows = written.listing.iter();
+        let native: Vec<Listed> = rows
+            .filter(|(path, _, _)| path.starts_with("native/"))
+            .cloned()
+            .collect();
+        assert_eq!(native, expected);
+        // DISK.ROM is the six files back to back, and the file the table lists outside it is
+        // listed with the size its row declares, and not written.
+        let disk: Vec<u8> = CATALOG_NATIVE
+            .iter()
+            .flat_map(|(_, bytes)| *bytes)
+            .copied()
+            .collect();
+        let held = ("disc/DISK.ROM".to_owned(), 56, sha256_hex(&disk));
+        assert!(written.listing.contains(&held), "{:?}", written.listing);
+        let external = &written.extraction.native.external;
+        let recorded: Vec<(&str, u32)> = external
+            .iter()
+            .map(|row| (row.path.as_str(), row.declared_size))
+            .collect();
+        assert_eq!(recorded, [("ext.str", 7)]);
+        // Every other disc file, the boot area among them, is the full set's.
+        let full = extract_set(&DiscSet::full(Edc::Zero));
+        let others = |written: &Written| -> Vec<Listed> {
+            let packed = ["disc/DISK.ROM", "disc/SIZES.ROM"];
+            let rows = written.listing.iter().filter(|(path, _, _)| {
+                (path == IP_BIN || path.starts_with("disc/")) && !packed.contains(&path.as_str())
+            });
+            rows.cloned().collect()
+        };
+        assert_eq!(others(&written), others(&full));
+        assert_eq!(others(&written).len(), 3);
+        // Its deepest path lies as deep below an installation's expansion folder as the game's
+        // deepest path does.
+        let paths = written.listing.iter().map(|(path, _, _)| path);
+        let deepest = paths.max_by_key(|path| path.len()).unwrap();
+        assert_eq!(
+            deepest,
+            "native/levels/levelt1/rombackup_3_20_00/textures.rom"
+        );
+        assert_eq!(format!("{INSTALLED_TREE}/{deepest}").len(), 62);
+        // What the extraction says it wrote is what it wrote.
+        let bytes: u64 = written.listing.iter().map(|(_, size, _)| size).sum();
+        assert_eq!(written.extraction.bytes, bytes);
+    }
+
+    #[test]
+    fn the_catalog_set_opens_under_install_rules() {
+        let set = DiscSet::catalog(Edc::Computed);
+        let folders = Folders::new();
+        let sheet = folders.disc(&set);
+        let cancel = Cancel::default();
+        let job = quiet(&cancel);
+        // Its sheet and every track's file, its audio track's among them, pass an installation's
+        // rules, every sector read held to its code.
+        let disc = GdRom::open(&sheet, &INSTALL_RULES, &job).unwrap();
+        assert_eq!(*disc.rules(), INSTALL_RULES);
+        drop(disc);
+
+        // Its fingerprints, made from an extraction under the extractor's rules: each disc file's
+        // row of the disc manifest, and the digest of the tree's own IP.BIN, which the rows do
+        // not hold.
+        let shipped = ExtractSettings::SHIPPED;
+        let script = Strictness::Script;
+        let (staging, extracted) =
+            stage_dreamcast(&sheet, &folders.parent, &script, &shipped, &job).unwrap();
+        let tree = dreamcast_root().path_under(staging.path());
+        let listing = tree_listing(&tree);
+        let ip_bin = Sha256Digest::of(&fs::read(tree.join(IP_BIN)).unwrap());
+        drop(staging);
+        let rows = extracted.disc.files.iter().map(|row| {
+            let path = disc_path(&row.path).as_str().to_owned();
+            (path, row.sha256)
+        });
+        let files = rows.chain([(IP_BIN.to_owned(), ip_bin)]);
+        let trust = Trust {
+            n64_canonical_sha1: US_SHA1,
+            disc: US_DISC,
+            fingerprints: Some(Fingerprints::from_files(files).unwrap()),
+        };
+
+        // Held to them, an installation's check passes and its extraction writes the tree the
+        // extractor's rules write.
+        let install = Strictness::Install(&trust);
+        let mut checked = check_dreamcast(&sheet, &install, &job).unwrap();
+        let staging = Staging::create_in(&folders.parent, STAGING_PREFIX).unwrap();
+        let root = dreamcast_root();
+        let installed = extract_dreamcast(&mut checked, &staging, &root, &job).unwrap();
+        assert_eq!(tree_listing(&root.path_under(staging.path())), listing);
+        assert_eq!(installed, extracted);
+        drop(staging);
+        drop(checked);
+
+        // Held to the full set's fingerprints, it is refused at the first file the two sets do
+        // not share, in the order the walk meets them.
+        let error = folders.refused_disc(&set, &Strictness::Install(&disc_trust()));
+        assert_eq!(error.rule(), "fingerprintDigest", "{error}");
+        assert_eq!(error.to_string(), "disc/DISK.ROM: fingerprintDigest");
     }
 }

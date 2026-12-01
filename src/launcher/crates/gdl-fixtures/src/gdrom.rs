@@ -4,7 +4,9 @@
 //! its directories, the packed file table SIZES.ROM beside its DISK.ROM, and the cue sheet or GDI
 //! that lists the tracks. A set built with [`Edc::Zero`] has the bytes that builder makes, which
 //! the shared vectors pin; one built with [`Edc::Computed`] carries each sector's error detection
-//! code as a real disc does, for the checks only an installation's extraction makes.
+//! code as a real disc does, for the checks only an installation's extraction makes. Beside the
+//! extractor tests' sets, [`DiscSet::catalog`] packs two of the Dreamcast expansion's maps, for the
+//! tests of the game's search over a tree the launcher installs.
 
 use std::fs::File;
 use std::io::{self, Seek, SeekFrom, Write};
@@ -179,8 +181,8 @@ const SMALL_VOLUME: &[u8] = b"TEST";
 /// The identifier the small set lists its one file by.
 const SMALL_FILE_NAME: &[u8] = b"TEST.WAD;1";
 
-/// What the cue sets keep at 45100, the small set's file and the full set's DISK.ROM, and what a
-/// disc of one file's file holds.
+/// What the small and full sets keep at 45100, the small set's file and the full set's DISK.ROM,
+/// and what a disc of one file's file holds.
 const HELLO: &[u8] = b"hello";
 
 /// The small set's cue sheet.
@@ -202,8 +204,8 @@ const SMALL_CUE: &str = concat!(
 /// directory and `AUDIO/`.
 const FULL_FIRST_SECTORS: u32 = 22;
 
-/// The sectors of the full set's second data track: DISK.ROM, SIZES.ROM and the two of
-/// `AUDIO/X.STR`.
+/// The sectors of the full set's second data track, and of the catalog set's: DISK.ROM, SIZES.ROM
+/// and the two of `AUDIO/X.STR`.
 const FULL_SECOND_SECTORS: u32 = 4;
 
 /// The volume the full set names.
@@ -212,10 +214,10 @@ const FULL_VOLUME: &[u8] = b"GAUNT1";
 /// Where the full set keeps its `AUDIO` folder, after the root directory.
 const AUDIO_LBA: u32 = ROOT_LBA + 1;
 
-/// Where the full set keeps DISK.ROM, which holds [`HELLO`].
+/// Where the full set and the catalog set keep DISK.ROM, in one sector.
 const DISK_ROM_LBA: u32 = SECOND_LBA;
 
-/// Where the full set keeps SIZES.ROM.
+/// Where the full set and the catalog set keep SIZES.ROM.
 const SIZES_ROM_LBA: u32 = SECOND_LBA + 1;
 
 /// Where the full set keeps `AUDIO/X.STR`, over two sectors.
@@ -224,16 +226,37 @@ const STREAM_LBA: u32 = SECOND_LBA + 2;
 /// Where the full set's root lists EMPTY.BIN, a file of no bytes: an LBA no track holds.
 const EMPTY_LBA: u32 = 999_999;
 
-/// The rows of the full set's SIZES.ROM: `levels/a.wad`, DISK.ROM's five bytes; `levels/b.rom`,
-/// empty, after them; and `ext.str`, seven bytes outside DISK.ROM.
-const SIZES_ROWS: [(u32, i32, [i16; 4]); 3] = [
-    (5, 0, [0, 7, -1, 0]),
-    (0, 5, [0, 13, -1, 0]),
-    (7, -1, [19, -1, 0, 0]),
+/// A file a set's DISK.ROM packs: its path, as SIZES.ROM gives it, and what it holds.
+type Packed = (&'static str, &'static [u8]);
+
+/// The files the full set's DISK.ROM packs: `levels/a.wad`, all of DISK.ROM's five bytes, and
+/// `levels/b.rom`, empty, after them.
+const FULL_PACKED: &[Packed] = &[("levels/a.wad", HELLO), ("levels/b.rom", b"")];
+
+/// The files the catalog set's DISK.ROM packs: the world and objects files of the maps `levela1`
+/// and `levelt1`, then a texture of the second, and another in a folder of its own, as deep as
+/// the game's deepest path.
+const CATALOG_PACKED: &[Packed] = &[
+    ("levels/levela1/worlds.rom", b"world a1"),
+    ("levels/levela1/objects.rom", b"objects a1"),
+    ("levels/levelt1/worlds.rom", b"world t1"),
+    ("levels/levelt1/objects.rom", b"objects t1"),
+    ("levels/levelt1/textures.rom", b"textures t1"),
+    (
+        "levels/levelt1/rombackup_3_20_00/textures.rom",
+        b"backup t1",
+    ),
 ];
 
-/// The pool of names those rows' components point into.
-const SIZES_POOL: &[u8] = b"levels\0a.wad\0b.rom\0ext.str\0";
+/// The file the tables list last, outside DISK.ROM, and the size its row declares: bytes the disc
+/// does not hold.
+const EXTERNAL: (&str, u32) = ("ext.str", 7);
+
+/// The place a SIZES.ROM row gives a file the disc keeps outside DISK.ROM.
+const OUTSIDE_DISK_ROM: i32 = -1;
+
+/// The component place that ends a SIZES.ROM row's path before its fourth component.
+const COMPONENTS_END: i16 = -1;
 
 /// The length of the full set's `AUDIO/X.STR`, the bytes 0 to 255 over and over.
 const STREAM_LEN: usize = 3000;
@@ -552,14 +575,28 @@ impl DiscSet {
     /// `track4.bin`, which the set leaves out, after a byte order mark, with CRLF line ends and
     /// indents.
     pub fn full(edc: Edc) -> DiscSet {
-        DiscSet::full_with_sizes_rom_len(edc, sizes_rom_len())
+        DiscSet::full_with_sizes_rom_len(edc, sizes_rom_len(FULL_PACKED))
+    }
+
+    /// The full set with SIZES.ROM listing the native files a catalog finds, and DISK.ROM
+    /// holding their bytes: `levels/levela1/{worlds,objects}.rom`,
+    /// `levels/levelt1/{worlds,objects,textures}.rom` and, as deep as the game's deepest path,
+    /// `levels/levelt1/rombackup_3_20_00/textures.rom`, beside the full set's external `ext.str`;
+    /// with a file for its audio track, as an installation's rules ask. DISK.ROM is one sector
+    /// holding the six files' bytes back to back, in that order. Every sector but DISK.ROM's,
+    /// SIZES.ROM's and the root directory's, whose records of the two give their sizes, is the
+    /// full set's.
+    pub fn catalog(edc: Edc) -> DiscSet {
+        let declared = sizes_rom_len(CATALOG_PACKED);
+        let [first, second] = data_tracks(CATALOG_PACKED, declared, edc);
+        behind_full_cue(first, second, u64::from(FULL_SECOND_SECTORS)).with_audio_files()
     }
 
     /// The full set's sectors behind a GDI, `full.gdi`, with CRLF line ends: `track03.bin` holds
     /// the 22 sectors from 45000 and `track05.bin` the four from 45100, without the pregap. The
     /// audio track it lists at 45050, `track04.raw`, is left out.
     pub fn full_gdi(edc: Edc) -> DiscSet {
-        let mut data = full_tracks(sizes_rom_len(), edc).into_iter();
+        let mut data = data_tracks(FULL_PACKED, sizes_rom_len(FULL_PACKED), edc).into_iter();
         let mut files = Vec::new();
         let mut lines = vec![GDI_TRACKS.len().to_string()];
         for (number, lba, kind, name) in GDI_TRACKS {
@@ -583,21 +620,11 @@ impl DiscSet {
     /// holds only the full set's sectors as chunks, so that its length takes no memory, and
     /// [`write`](Self::write) gives the rest by its length alone.
     pub fn full_with_sizes_rom_len(edc: Edc, declared: u32) -> DiscSet {
-        let [first, second] = full_tracks(declared, edc);
+        let [first, second] = data_tracks(FULL_PACKED, declared, edc);
         let extent = u64::from(declared).div_ceil(SECTOR as u64);
         let sectors =
             u64::from(FULL_SECOND_SECTORS).max(u64::from(SIZES_ROM_LBA - SECOND_LBA) + extent);
-        DiscSet {
-            files: vec![
-                (TRACK3.to_owned(), SparseFile::holding(first)),
-                (TRACK5.to_owned(), after_pregap(second, sectors)),
-                (
-                    FULL_CUE_NAME.to_owned(),
-                    SparseFile::holding(FULL_CUE.into()),
-                ),
-            ],
-            sheet: FULL_CUE_NAME.to_owned(),
-        }
+        behind_full_cue(first, second, sectors)
     }
 
     /// A disc of one file, as the shared name and path vectors were made on: `track3.bin`, the
@@ -733,19 +760,77 @@ const fn field<const N: usize>(text: &[u8], fill: u8) -> [u8; N] {
     bytes
 }
 
-/// The length of the full set's SIZES.ROM, which its root's record gives.
-fn sizes_rom_len() -> u32 {
-    u32::try_from(sizes_rom(&SIZES_ROWS, SIZES_POOL).len()).expect("a table of three rows")
+/// DISK.ROM of a set whose DISK.ROM packs `packed`: their bytes back to back, in their order.
+fn disk_rom(packed: &[Packed]) -> Vec<u8> {
+    packed
+        .iter()
+        .flat_map(|(_, bytes)| *bytes)
+        .copied()
+        .collect()
 }
 
-/// The full set's two data tracks, the second without its pregap, with SIZES.ROM's record in the
-/// root declaring `sizes_rom_len` bytes.
-fn full_tracks(sizes_rom_len: u32, edc: Edc) -> [Vec<u8>; 2] {
+/// SIZES.ROM of a set whose DISK.ROM packs `packed`, as [`sizes_rom`] lays a table out: a row for
+/// each of them, in their order, giving the place [`disk_rom`] puts it at, then [`EXTERNAL`]'s.
+/// Each row's components point into a pool that holds each name once, in the order the rows first
+/// name them; a path of fewer than four components ends them with -1, zeros after it. Panics when
+/// a path has more than four components, or a size or a place does not fit its field.
+fn packed_table(packed: &[Packed]) -> Vec<u8> {
+    let mut files = Vec::with_capacity(packed.len() + 1);
+    let mut next = 0;
+    for (path, bytes) in packed {
+        let size = u32::try_from(bytes.len()).expect("a packed file of a few bytes");
+        let place = i32::try_from(next).expect("a place within a sector");
+        files.push((*path, size, place));
+        next += bytes.len();
+    }
+    let (external, declared) = EXTERNAL;
+    files.push((external, declared, OUTSIDE_DISK_ROM));
+    let mut pool = Vec::new();
+    let mut pooled: Vec<(&str, i16)> = Vec::new();
+    let mut rows = Vec::with_capacity(files.len());
+    for (path, size, place) in files {
+        let names: Vec<&str> = path.split('/').collect();
+        let mut components = [0; 4];
+        assert!(
+            names.len() <= components.len(),
+            "{path} has more components than a row holds"
+        );
+        for (component, name) in components.iter_mut().zip(&names) {
+            let pooled_at = pooled.iter().find(|(held, _)| held == name);
+            *component = match pooled_at {
+                Some((_, at)) => *at,
+                None => {
+                    let at = i16::try_from(pool.len()).expect("a pool of a few names");
+                    pool.extend_from_slice(name.as_bytes());
+                    pool.push(0);
+                    pooled.push((name, at));
+                    at
+                }
+            };
+        }
+        if let Some(end) = components.get_mut(names.len()) {
+            *end = COMPONENTS_END;
+        }
+        rows.push((size, place, components));
+    }
+    sizes_rom(&rows, &pool)
+}
+
+/// The length of the SIZES.ROM of a set whose DISK.ROM packs `packed`, which its root's record
+/// gives.
+fn sizes_rom_len(packed: &[Packed]) -> u32 {
+    u32::try_from(packed_table(packed).len()).expect("a table of a few rows")
+}
+
+/// The two data tracks of a set laid out as the full set is, whose DISK.ROM packs `packed`, the
+/// second without its pregap, with SIZES.ROM's record in the root declaring `sizes_rom_len` bytes.
+fn data_tracks(packed: &[Packed], sizes_rom_len: u32, edc: Edc) -> [Vec<u8>; 2] {
     let len = |bytes: &[u8]| u32::try_from(bytes.len()).expect("a file of a few sectors");
+    let disk = disk_rom(packed);
     let stream: Vec<u8> = (0..STREAM_LEN).map(|at| at.to_le_bytes()[0]).collect();
     let entries = [
         record(b"AUDIO", AUDIO_LBA, u32::from(BLOCK_SIZE), FLAG_DIRECTORY),
-        record(b"DISK.ROM;1", DISK_ROM_LBA, len(HELLO), 0),
+        record(b"DISK.ROM;1", DISK_ROM_LBA, len(&disk), 0),
         record(b"EMPTY.BIN;1", EMPTY_LBA, 0, 0),
         record(b"SIZES.ROM;1", SIZES_ROM_LBA, sizes_rom_len, 0),
     ]
@@ -769,13 +854,13 @@ fn full_tracks(sizes_rom_len: u32, edc: Edc) -> [Vec<u8>; 2] {
         ],
         edc,
     );
-    let sizes = sizes_rom(&SIZES_ROWS, SIZES_POOL);
+    let sizes = packed_table(packed);
     let (stream_first, stream_second) = stream.split_at(SECTOR);
     let second = raw_track(
         SECOND_LBA,
         FULL_SECOND_SECTORS,
         &[
-            (DISK_ROM_LBA - SECOND_LBA, HELLO),
+            (DISK_ROM_LBA - SECOND_LBA, &disk),
             (SIZES_ROM_LBA - SECOND_LBA, &sizes),
             (STREAM_LBA - SECOND_LBA, stream_first),
             (STREAM_LBA + 1 - SECOND_LBA, stream_second),
@@ -783,6 +868,23 @@ fn full_tracks(sizes_rom_len: u32, edc: Edc) -> [Vec<u8>; 2] {
         edc,
     );
     [first, second]
+}
+
+/// A set behind the full set's cue sheet: `track3.bin` holding the raw sectors `first`, from LBA
+/// 45000, and `track5.bin` the pregap's zeros, then `sectors` sectors from 45100 that begin with
+/// the raw sectors `second`.
+fn behind_full_cue(first: Vec<u8>, second: Vec<u8>, sectors: u64) -> DiscSet {
+    DiscSet {
+        files: vec![
+            (TRACK3.to_owned(), SparseFile::holding(first)),
+            (TRACK5.to_owned(), after_pregap(second, sectors)),
+            (
+                FULL_CUE_NAME.to_owned(),
+                SparseFile::holding(FULL_CUE.into()),
+            ),
+        ],
+        sheet: FULL_CUE_NAME.to_owned(),
+    }
 }
 
 /// A one-sector directory at `lba`: its own record, its parent's at `parent`, then `entries`.
@@ -895,9 +997,10 @@ mod tests {
     use serde_json::Value;
 
     use super::{
-        BootFields, DiscSet, EDC_FIELD, EDC_SPAN, Edc, FULL_BOOT, RAW_SECTOR, RECORD_FIXED_LEN,
-        RECORD_SIZE_AT, SECTOR, SIZES_POOL, SIZES_ROWS, SMALL_BOOT, SYNC, USER_DATA, audio_files,
-        boot_sector, both16, both32, edc, pvd_sector, raw_sector, raw_track, record, sizes_rom,
+        BootFields, CATALOG_PACKED, DiscSet, EDC_FIELD, EDC_SPAN, Edc, FULL_BOOT, FULL_PACKED,
+        RAW_SECTOR, RECORD_FIXED_LEN, RECORD_SIZE_AT, SECTOR, SMALL_BOOT, SYNC, USER_DATA,
+        audio_files, boot_sector, both16, both32, disk_rom, edc, packed_table, pvd_sector,
+        raw_sector, raw_track, record, sizes_rom,
     };
     use crate::program::SparseFile;
     use crate::runtime::{hex, sha256_hex, unhex};
@@ -1113,14 +1216,14 @@ mod tests {
             assert!(zeros(&data[size..]), "{path}");
         }
         let sizes = tree.iter().find(|row| row[0] == "disc/SIZES.ROM").unwrap();
-        let table = sizes_rom(&SIZES_ROWS, SIZES_POOL);
+        let table = packed_table(FULL_PACKED);
         assert_eq!(table.len() as u64, sizes[1].as_u64().unwrap());
         assert_eq!(sha256_hex(&table), sizes[2].as_str().unwrap());
     }
 
     #[test]
     fn computed_edcs_hold_and_payloads_are_unchanged() {
-        let builds: [(&str, Build); 6] = [
+        let builds: [(&str, Build); 7] = [
             ("the small set", DiscSet::small),
             ("another record", |edc| {
                 DiscSet::small_with(b"OTHER.BIN;1", 45_050, 0x80, edc)
@@ -1133,6 +1236,7 @@ mod tests {
             ("one file in two folders", |edc| {
                 DiscSet::one_file(b"X;1", &[b"A", b"B"], edc)
             }),
+            ("the catalog set", DiscSet::catalog),
         ];
         for (case, build) in builds {
             let (zero, computed) = (build(Edc::Zero), build(Edc::Computed));
@@ -1177,7 +1281,7 @@ mod tests {
     #[test]
     fn a_lengthened_track_holds_only_its_sectors() {
         let full = DiscSet::full(Edc::Zero);
-        let table_len = u32::try_from(sizes_rom(&SIZES_ROWS, SIZES_POOL).len()).unwrap();
+        let table_len = u32::try_from(packed_table(FULL_PACKED).len()).unwrap();
         // At the table's own size, the record lengthens nothing.
         assert_eq!(
             files_of(&DiscSet::full_with_sizes_rom_len(Edc::Zero, table_len)),
@@ -1610,5 +1714,96 @@ mod tests {
         assert!(panics(|| full.file("none.bin").len));
         assert!(panics(|| full.clone().patched("none.bin", 0, b"x")));
         assert!(panics(move || set.file_mut("none.bin").len));
+    }
+
+    #[test]
+    fn packed_tables_are_laid_out_from_their_files() {
+        // The full set's table, as the extractor tests' builder writes it: `levels/a.wad`, five
+        // bytes at 0; `levels/b.rom`, empty, at 5; `ext.str`, seven bytes outside DISK.ROM.
+        let full = sizes_rom(
+            &[
+                (5, 0, [0, 7, -1, 0]),
+                (0, 5, [0, 13, -1, 0]),
+                (7, -1, [19, -1, 0, 0]),
+            ],
+            b"levels\0a.wad\0b.rom\0ext.str\0",
+        );
+        assert_eq!(hex(&packed_table(FULL_PACKED)), hex(&full));
+        assert_eq!(disk_rom(FULL_PACKED), b"hello");
+
+        // The catalog set's: each map file and texture at its place in DISK.ROM, the deepest with
+        // all four components, then the full set's external file; each name once in the pool.
+        let catalog = sizes_rom(
+            &[
+                (8, 0, [0, 7, 15, -1]),
+                (10, 8, [0, 7, 26, -1]),
+                (8, 18, [0, 38, 15, -1]),
+                (10, 26, [0, 38, 26, -1]),
+                (11, 36, [0, 38, 46, -1]),
+                (9, 47, [0, 38, 59, 46]),
+                (7, -1, [77, -1, 0, 0]),
+            ],
+            b"levels\0levela1\0worlds.rom\0objects.rom\0levelt1\0textures.rom\0\
+              rombackup_3_20_00\0ext.str\0",
+        );
+        assert_eq!(hex(&packed_table(CATALOG_PACKED)), hex(&catalog));
+        assert_eq!(
+            disk_rom(CATALOG_PACKED),
+            b"world a1objects a1world t1objects t1textures t1backup t1"
+        );
+        // A path of more components than a row holds is a test's mistake.
+        let five = [("a/b/c/d/e", &b"x"[..])];
+        assert!(panics(|| packed_table(&five)));
+    }
+
+    #[test]
+    fn the_catalog_set_is_the_full_sets_but_for_its_packed_files() {
+        for edc in [Edc::Zero, Edc::Computed] {
+            let full = DiscSet::full(edc).with_audio_files();
+            let catalog = DiscSet::catalog(edc);
+            assert_eq!(catalog.sheet, full.sheet);
+            assert_eq!(
+                names(&catalog),
+                ["track3.bin", "track5.bin", "track4.bin", "full.cue"]
+            );
+            for name in ["track4.bin", "full.cue"] {
+                assert_eq!(bytes_of(&catalog, name), bytes_of(&full, name), "{name}");
+            }
+
+            // The second track holds DISK.ROM's six files back to back in one sector and the
+            // catalog's table in the next; every other sector is the full set's.
+            let disk = disk_rom(CATALOG_PACKED);
+            let table = packed_table(CATALOG_PACKED);
+            let (second, full_second) = (
+                bytes_of(&catalog, "track5.bin"),
+                bytes_of(&full, "track5.bin"),
+            );
+            assert_eq!(second.len(), full_second.len());
+            let at = |sector: usize| (PREGAP + sector) * RAW_SECTOR;
+            assert_eq!(second[at(0)..at(1)], raw_sector(45_100, &disk, edc)[..]);
+            assert_eq!(second[at(1)..at(2)], raw_sector(45_101, &table, edc)[..]);
+            assert_eq!(second[..at(0)], full_second[..at(0)]);
+            assert_eq!(second[at(2)..], full_second[at(2)..]);
+
+            // The root directory's records of DISK.ROM and SIZES.ROM give those files' sizes;
+            // every other sector of the first track is the full set's.
+            let (first, full_first) = (
+                bytes_of(&catalog, "track3.bin"),
+                bytes_of(&full, "track3.bin"),
+            );
+            let root = 20 * RAW_SECTOR;
+            let mut listing = full_first[root..root + RAW_SECTOR][USER_DATA].to_vec();
+            let sizes: [(&[u8], usize); 2] =
+                [(b"DISK.ROM;1", disk.len()), (b"SIZES.ROM;1", table.len())];
+            for (name, size) in sizes {
+                let size_at = find(&listing, name) - RECORD_FIXED_LEN + RECORD_SIZE_AT;
+                let size = u32::try_from(size).unwrap();
+                listing[size_at..size_at + 8].copy_from_slice(&both32(size));
+            }
+            let root_sector = raw_sector(45_020, &listing, edc);
+            assert_eq!(first[root..root + RAW_SECTOR], root_sector[..]);
+            assert_eq!(first[..root], full_first[..root]);
+            assert_eq!(first[root + RAW_SECTOR..], full_first[root + RAW_SECTOR..]);
+        }
     }
 }

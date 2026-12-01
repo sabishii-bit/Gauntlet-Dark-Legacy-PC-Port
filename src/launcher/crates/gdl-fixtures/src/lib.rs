@@ -1,7 +1,7 @@
-//! Builders of synthetic discs and disc icons, ROMs, GD-ROM sets, payloads, release feeds, a test
-//! key's signatures, Linux launcher archives and installations, so the launcher's plain tests run
-//! without the player's own dumps; and where the trusted machine keeps those dumps, and what was
-//! made of them, for the ignored tests that read them.
+//! Builders of synthetic discs and disc icons, ROMs, GD-ROM sets, Legends maps, payloads, release
+//! feeds, a test key's signatures, Linux launcher archives and installations, so the launcher's
+//! plain tests run without the player's own dumps; and where the trusted machine keeps those
+//! dumps, and what was made of them, for the ignored tests that read them.
 #![forbid(unsafe_code)]
 
 mod feed;
@@ -9,6 +9,7 @@ mod folder;
 mod gamecube;
 mod gdrom;
 mod loopback;
+mod maps;
 mod minisign;
 mod n64;
 mod players;
@@ -38,11 +39,13 @@ pub use gdrom::{
     raw_sector, record, sizes_rom,
 };
 pub use loopback::{LoopbackServer, Reply, Request};
+pub use maps::{MAP_OBJECTS_TEXT, MAP_WORLD_TEXT, MapKind, map_at};
 pub use minisign::{TEST_KEY_ID, TEST_KEY_SEED, blake2b_512, sign_with_test_key, test_public_key};
 pub use n64::{
     BIG_ENDIAN_FIRST_WORD, BUILDER_UNKNOWN_WORD, BuiltRom, OVERLAY_TABLE_OFFSET, OverlaySpec,
-    ROM_HEADER_LEN, RomFile, WadOrder, default_rom_files, raw_deflate, reorder, rom,
-    rom_with_overlays, set_word, wad,
+    ROM_GAME_CODE_AT, ROM_HEADER_LEN, RomFile, WadOrder, default_rom_files, expansion_rom,
+    expansion_rom_files, raw_deflate, reorder, rom, rom_with_overlays, set_game_code, set_word,
+    wad,
 };
 pub use players::{
     PLAYERS_DREAMCAST_DISC_VARIABLE, PLAYERS_DREAMCAST_TREE_VARIABLE,

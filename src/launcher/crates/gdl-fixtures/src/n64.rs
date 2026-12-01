@@ -23,6 +23,10 @@ pub const ROM_HEADER_LEN: usize = 64;
 /// The first word of a ROM in the big-endian byte order, the one the extractor reads as it is.
 pub const BIG_ENDIAN_FIRST_WORD: [u8; 4] = [0x80, 0x37, 0x12, 0x40];
 
+/// Where a ROM's header keeps its game code, four bytes such as `NGXE`, in the big-endian byte
+/// order.
+pub const ROM_GAME_CODE_AT: usize = 0x3B;
+
 /// Where the US ROM keeps its table of executable overlays, and where [`rom_with_overlays`]
 /// writes its own.
 pub const OVERLAY_TABLE_OFFSET: usize = 0x12E0;
@@ -133,6 +137,39 @@ pub fn default_rom_files() -> Vec<RomFile> {
         RomFile::compressed("/levels/test/worlds.wad", &wad(WadOrder::Big, *b"TEST")),
         RomFile::plain("/texture.bin", b"native"),
     ]
+}
+
+/// The files of a ROM whose tree the game's search finds: two maps, `levels/mount1` and
+/// `levels/tower2`, each a world and an objects WAD, beside a font in the ROM's own letter case,
+/// a song whose name mixes cases, a texture, and a file as deep in its map as the game's
+/// deepest path. Each world is [`wad`]'s big-endian WAD tagged `WRLD`, kept raw-DEFLATEd, and
+/// each objects file the one tagged `OBJS`, kept plain; every other file is kept plain. A folder
+/// inside a map is no map, so the game lists `mount1` and `tower2` alone.
+pub fn expansion_rom_files() -> Vec<RomFile> {
+    let world = wad(WadOrder::Big, *b"WRLD");
+    let objects = wad(WadOrder::Big, *b"OBJS");
+    vec![
+        RomFile::compressed("/levels/mount1/worlds.wad", &world),
+        RomFile::plain("/levels/mount1/objects.wad", &objects),
+        RomFile::plain("/levels/mount1/rombackup_3_20_00/textures.bin", b"deep"),
+        RomFile::compressed("/levels/tower2/worlds.wad", &world),
+        RomFile::plain("/levels/tower2/objects.wad", &objects),
+        RomFile::plain("/Font/numfont.FNT", b"font"),
+        RomFile::plain("/audio/Towerchoon.song", b"song"),
+        RomFile::plain("/texture.bin", b"native"),
+    ]
+}
+
+/// [`rom`] of [`expansion_rom_files`]: always the same bytes, so its SHA-1 is stable. Like every
+/// ROM of the builder it has no executable overlays, and its game code is four NULs.
+pub fn expansion_rom() -> BuiltRom {
+    rom(&expansion_rom_files())
+}
+
+/// Writes `code` as the game code of `rom`, a ROM in the big-endian byte order, where its header
+/// keeps it. Panics when `rom` ends before the game code does.
+pub fn set_game_code(rom: &mut [u8], code: [u8; 4]) {
+    rom[ROM_GAME_CODE_AT..ROM_GAME_CODE_AT + code.len()].copy_from_slice(&code);
 }
 
 /// A ROM of `files`, laid out as the extractor tests' builder lays one out: the 64-byte header,
@@ -363,14 +400,16 @@ fn pad_to_word(bytes: &mut Vec<u8>) {
 #[cfg(test)]
 mod tests {
     use std::array;
+    use std::collections::BTreeMap;
 
     use flate2::{Decompress, FlushDecompress, Status};
     use serde_json::Value;
 
     use super::{
         BIG_ENDIAN_FIRST_WORD, BUILDER_UNKNOWN_WORD, OVERLAY_FILLER, OVERLAY_TABLE_OFFSET,
-        OverlaySpec, ROM_HEADER_LEN, ROMDISK_MAGIC, RomFile, WadOrder, default_rom_files,
-        raw_deflate, reorder, rom, rom_with_overlays, set_word, wad,
+        OverlaySpec, ROM_GAME_CODE_AT, ROM_HEADER_LEN, ROMDISK_MAGIC, RomFile, WadOrder,
+        default_rom_files, expansion_rom, expansion_rom_files, raw_deflate, reorder, rom,
+        rom_with_overlays, set_game_code, set_word, wad,
     };
     use crate::runtime::{hex, sha256_hex, unhex};
 
@@ -794,5 +833,108 @@ mod tests {
     fn a_romdisk_that_runs_into_the_overlay_table_has_no_overlays() {
         let files = [RomFile::plain("/large", &[0; OVERLAY_TABLE_OFFSET])];
         rom_with_overlays(&files, overlays());
+    }
+
+    #[test]
+    fn the_expansion_rom_is_stable() {
+        // Two builds give the same bytes, which are the builder's for the ROM's files.
+        let built = expansion_rom();
+        assert_eq!(built, expansion_rom());
+        assert_eq!(built, rom(&expansion_rom_files()));
+        assert_eq!(
+            layout(&built.bytes),
+            (built.base, built.table, built.records.clone())
+        );
+        // Its header is the builder's: the big-endian first word, then zeros, its game code
+        // among them; and the ROMDISK's magic occurs once, with no overlay table after it.
+        assert_eq!(built.bytes[..4], BIG_ENDIAN_FIRST_WORD);
+        assert!(all_are(&built.bytes[4..ROM_HEADER_LEN], 0));
+        let magics = built
+            .bytes
+            .windows(ROMDISK_MAGIC.len())
+            .filter(|window| *window == ROMDISK_MAGIC)
+            .count();
+        assert_eq!(magics, 1);
+        assert!(built.bytes.len() < OVERLAY_TABLE_OFFSET);
+    }
+
+    #[test]
+    fn the_expansion_roms_maps_lie_where_the_game_looks_for_them() {
+        let files = expansion_rom_files();
+        let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "/levels/mount1/worlds.wad",
+                "/levels/mount1/objects.wad",
+                "/levels/mount1/rombackup_3_20_00/textures.bin",
+                "/levels/tower2/worlds.wad",
+                "/levels/tower2/objects.wad",
+                "/Font/numfont.FNT",
+                "/audio/Towerchoon.song",
+                "/texture.bin",
+            ]
+        );
+        // The files each folder directly under `levels` holds itself: a world and an objects
+        // file in each of the two maps, and nothing in the folder inside the first.
+        let mut maps: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for path in &paths {
+            let Some(below) = path.strip_prefix("/levels/") else {
+                continue;
+            };
+            let (map, name) = below.split_once('/').unwrap();
+            if !name.contains('/') {
+                maps.entry(map).or_default().push(name);
+            }
+        }
+        let map_files = vec!["worlds.wad", "objects.wad"];
+        let expected = BTreeMap::from([("mount1", map_files.clone()), ("tower2", map_files)]);
+        assert_eq!(maps, expected);
+        // A world is the WAD tagged WRLD, kept raw-DEFLATEd; an objects file the one tagged OBJS,
+        // kept plain; and no file is empty.
+        for file in &files {
+            let path = &file.path;
+            if path.ends_with("/worlds.wad") {
+                assert_eq!(file.payload, wad(WadOrder::Big, *b"WRLD"), "{path}");
+                assert!(file.compressed, "{path}");
+            } else {
+                assert!(!file.compressed, "{path}");
+            }
+            if path.ends_with("/objects.wad") {
+                assert_eq!(file.payload, wad(WadOrder::Big, *b"OBJS"), "{path}");
+            }
+            assert!(!file.payload.is_empty(), "{path}");
+        }
+        // The deepest file lies as deep below an installation's expansion folder, under the tree's
+        // `extracted`, as the game's deepest path does below its own.
+        let deepest = paths.iter().max_by_key(|path| path.len()).unwrap();
+        assert_eq!(*deepest, "/levels/mount1/rombackup_3_20_00/textures.bin");
+        assert_eq!(format!("extracted{deepest}").len(), 54);
+    }
+
+    #[test]
+    fn a_game_code_is_set_where_the_header_keeps_it() {
+        let code = ROM_GAME_CODE_AT..ROM_GAME_CODE_AT + 4;
+        assert_eq!(code, 0x3B..0x3F);
+        assert!(code.end <= ROM_HEADER_LEN);
+        // The builder leaves the code four NULs; set, it is the code given, and nothing else of
+        // the ROM changes.
+        let built = expansion_rom().bytes;
+        assert_eq!(built[code.clone()], [0; 4]);
+        let mut coded = built.clone();
+        set_game_code(&mut coded, *b"NGXE");
+        assert_eq!(coded[code.clone()], *b"NGXE");
+        let mut restored = coded.clone();
+        restored[code.clone()].fill(0);
+        assert_eq!(restored, built);
+        // Set again, the new code replaces the old.
+        set_game_code(&mut coded, *b"NGDJ");
+        assert_eq!(coded[code], *b"NGDJ");
+    }
+
+    #[test]
+    #[should_panic(expected = "out of range")]
+    fn a_game_code_past_the_roms_end_panics() {
+        set_game_code(&mut [0; ROM_GAME_CODE_AT + 3], *b"NGXE");
     }
 }
