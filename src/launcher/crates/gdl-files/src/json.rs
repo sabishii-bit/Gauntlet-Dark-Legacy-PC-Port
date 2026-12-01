@@ -1,7 +1,8 @@
 //! The launcher's JSON state files: read to a bound, so that a damaged or hostile file cannot
 //! make the launcher read without end or wait for a writer, and written whole, so that a reader,
 //! or the next start after a crash, finds either the old file or the new one and never part of
-//! either.
+//! either. A state file made new elsewhere, such as one staged before it is moved into place,
+//! takes the same bytes.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -95,11 +96,10 @@ pub fn read_json_bounded<T: DeserializeOwned>(path: &Path, limit: u64) -> Result
     })
 }
 
-/// Writes `value` as the JSON state file `path`, whole: the JSON, indented by two spaces and
-/// ending in a newline, with LF line ends on every system, goes into the file [`pending_path`]
-/// names, made new, synced and closed, which then replaces `path` in one rename that is itself on
-/// disk before this returns. The caller holds the lock of the folder, which must have no link on
-/// its path.
+/// Writes `value` as the JSON state file `path`, whole: the bytes [`state_json`] gives it go into
+/// the file [`pending_path`] names, made new, synced and closed, which then replaces `path` in one
+/// rename that is itself on disk before this returns. The caller holds the lock of the folder,
+/// which must have no link on its path.
 ///
 /// `limit` is the most bytes the file may hold: the bound its readers read it to, so that the
 /// launcher never writes a state file it would then refuse to read. A value that has no JSON form
@@ -123,7 +123,7 @@ pub fn write_json_atomic(
         );
         return Err(FilesError::io(path, unnamed));
     }
-    let json = json_within(value, limit, path)?;
+    let json = state_json(value, limit, path)?;
     no_links(folder_of(path))?;
     let pending = pending_path(path);
     remove_stale(&pending)?;
@@ -142,10 +142,11 @@ pub fn write_json_atomic(
     written
 }
 
-/// `value` as the state file `path` holds it: JSON indented by two spaces, with LF line ends and
-/// a newline after it; refused when the value has no JSON form, or when that takes more than
-/// `limit` bytes.
-fn json_within(value: &impl Serialize, limit: u64, path: &Path) -> Result<Vec<u8>, FilesError> {
+/// `value` as the launcher's state files hold it: JSON indented by two spaces, with LF line ends
+/// on every system and a newline after it; refused as [`FilesError::Json`] when it has no JSON
+/// form, and as [`FilesError::TooLarge`] at `path` when it takes more than `limit` bytes. `path`,
+/// the file the bytes are for, is only named in a refusal: nothing is read or written there.
+pub fn state_json(value: &impl Serialize, limit: u64, path: &Path) -> Result<Vec<u8>, FilesError> {
     let mut json = serde_json::to_vec_pretty(value).map_err(|source| FilesError::Json {
         path: path.to_path_buf(),
         source,
@@ -214,7 +215,7 @@ mod tests {
 
     use super::{
         MAX_JSON_LEN, PENDING_SUFFIX, pending_path, read_bounded, read_json_bounded, read_to_bound,
-        write_json_atomic,
+        state_json, write_json_atomic,
     };
     use crate::FilesError;
     use crate::error::{assert_io, assert_link};
@@ -275,6 +276,48 @@ mod tests {
         // A value of any shape: an empty object is still a document of its own line.
         write_json_atomic(&path, &json!({}), MAX_JSON_LEN).unwrap();
         assert_eq!(fs::read(&path).unwrap(), b"{}\n");
+    }
+
+    #[test]
+    fn a_state_files_bytes_are_what_an_atomic_write_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("expansion.json");
+        let nested = json!({
+            "schema": 1,
+            "source": {
+                "name": "\u{e9}t\u{e9}.z64",
+                "tracks": [["track3.bin", 3], ["track4.bin", 4]],
+            },
+            "manifests": {"manifest.json": "ab12"},
+            "path": null,
+        });
+        let values = [serde_json::to_value(state()).unwrap(), nested, json!({})];
+        for value in values {
+            // The bytes are made without touching the file they are for.
+            let bytes = state_json(&value, MAX_JSON_LEN, &path).unwrap();
+            assert!(folder_names(dir.path()).unwrap().is_empty());
+            assert!(bytes.ends_with(b"\n"));
+            assert!(!bytes.contains(&b'\r'));
+
+            write_json_atomic(&path, &value, MAX_JSON_LEN).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{value}");
+            fs::remove_file(&path).unwrap();
+        }
+
+        // A typed state gives the bytes its value would, field order and absent values kept.
+        let typed = state_json(&state(), MAX_JSON_LEN, &path).unwrap();
+        write_json_atomic(&path, &state(), MAX_JSON_LEN).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), typed);
+        let back: State = serde_json::from_slice(&typed).unwrap();
+        assert_eq!(back, state());
+
+        // The file need not be there, nor its folder: nothing is read or written.
+        let elsewhere = dir.path().join("missing").join("expansion.json");
+        assert_eq!(
+            state_json(&state(), MAX_JSON_LEN, &elsewhere).unwrap(),
+            typed
+        );
+        assert_eq!(folder_names(dir.path()).unwrap(), ["expansion.json"]);
     }
 
     #[test]
@@ -443,16 +486,24 @@ mod tests {
         let before = fs::read(&path).unwrap();
 
         // JSON names an object's members only by strings, so a map keyed by pairs has no JSON
-        // form, and the write is refused before anything is made.
+        // form, and the write is refused before anything is made, as its bytes are.
         let keyed_by_pairs: BTreeMap<(u8, u8), u8> = [((1, 2), 3)].into();
-        for target in [path.clone(), dir.path().join("state.json")] {
-            match write_json_atomic(&target, &keyed_by_pairs, MAX_JSON_LEN) {
-                Err(FilesError::Json { path: at, source }) => {
-                    assert_eq!(at, target);
-                    assert!(!source.is_io(), "{source}");
-                }
-                other => panic!("{other:?}"),
+        let no_json_form = |result: Result<(), FilesError>, target: &Path| match result {
+            Err(FilesError::Json { path: at, source }) => {
+                assert_eq!(at, target);
+                assert!(!source.is_io(), "{source}");
             }
+            other => panic!("{other:?}"),
+        };
+        for target in [path.clone(), dir.path().join("state.json")] {
+            no_json_form(
+                write_json_atomic(&target, &keyed_by_pairs, MAX_JSON_LEN),
+                &target,
+            );
+            no_json_form(
+                state_json(&keyed_by_pairs, MAX_JSON_LEN, &target).map(drop),
+                &target,
+            );
         }
         assert_eq!(fs::read(&path).unwrap(), before);
         assert_eq!(folder_names(dir.path()).unwrap(), ["receipt.json"]);
@@ -510,23 +561,37 @@ mod tests {
             let padding = usize::try_from(len - INDENTED_FRAME).unwrap();
             json!({"pad": "x".repeat(padding)})
         };
-        // A document of exactly the bound is written, and read back to it.
+        let too_large = |result: Result<(), FilesError>, bound: u64| match result {
+            Err(FilesError::TooLarge { path: at, limit }) => {
+                assert_eq!(at, path);
+                assert_eq!(limit, bound);
+            }
+            other => panic!("{bound}: {other:?}"),
+        };
+
+        // A document of exactly the bound is written, and read back to it; its bytes are given
+        // whole for a file made new.
         write_json_atomic(&path, &padded(RECEIPT_LIMIT), RECEIPT_LIMIT).unwrap();
         let written = fs::read(&path).unwrap();
         assert_eq!(u64::try_from(written.len()).unwrap(), RECEIPT_LIMIT);
         read_json_bounded::<Value>(&path, RECEIPT_LIMIT).unwrap();
+        assert_eq!(
+            state_json(&padded(RECEIPT_LIMIT), RECEIPT_LIMIT, &path).unwrap(),
+            written
+        );
 
         // One a byte longer is refused before anything is made: the file there is kept, a stale
-        // pending file too, and no pending file is made.
+        // pending file too, and no pending file is made. Its bytes are refused at the same bound.
         let pending = pending_path(&path);
         fs::write(&pending, b"{\"round\": ").unwrap();
-        match write_json_atomic(&path, &padded(RECEIPT_LIMIT + 1), RECEIPT_LIMIT) {
-            Err(FilesError::TooLarge { path: at, limit }) => {
-                assert_eq!(at, path);
-                assert_eq!(limit, RECEIPT_LIMIT);
-            }
-            other => panic!("{other:?}"),
-        }
+        too_large(
+            write_json_atomic(&path, &padded(RECEIPT_LIMIT + 1), RECEIPT_LIMIT),
+            RECEIPT_LIMIT,
+        );
+        too_large(
+            state_json(&padded(RECEIPT_LIMIT + 1), RECEIPT_LIMIT, &path).map(drop),
+            RECEIPT_LIMIT,
+        );
         assert_eq!(fs::read(&path).unwrap(), written);
         assert_eq!(fs::read(&pending).unwrap(), b"{\"round\": ");
         fs::remove_file(&pending).unwrap();
@@ -536,12 +601,13 @@ mod tests {
         let small = json!({"version": "1.0.0-beta"});
         let length = u64::try_from(serde_json::to_vec_pretty(&small).unwrap().len() + 1).unwrap();
         for bound in [length - 1, 0] {
-            match write_json_atomic(&path, &small, bound) {
-                Err(FilesError::TooLarge { limit, .. }) => assert_eq!(limit, bound),
-                other => panic!("{bound}: {other:?}"),
-            }
+            too_large(write_json_atomic(&path, &small, bound), bound);
+            too_large(state_json(&small, bound, &path).map(drop), bound);
         }
+        let bytes = state_json(&small, length, &path).unwrap();
+        assert_eq!(u64::try_from(bytes.len()).unwrap(), length);
         write_json_atomic(&path, &small, length).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes);
         assert_eq!(read_json_bounded::<Value>(&path, length).unwrap(), small);
         assert_eq!(folder_names(dir.path()).unwrap(), ["receipt.json"]);
     }
