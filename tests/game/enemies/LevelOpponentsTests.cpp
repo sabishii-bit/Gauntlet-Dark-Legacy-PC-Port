@@ -1643,6 +1643,45 @@ TEST_CASE("a player's step passes a great one that CritterMoveNodeCol's prefilte
     opponents.close();
 }
 
+TEST_CASE(
+    "the Auto Attack stop holds a player off a great one's part by the original's fast length",
+    "[level-opponents][collision][critter-contact][auto-attack-stop]") {
+    // Under Auto Attack the pick holds the step where it began (pmotion.c 1412-1414), and
+    // LineCylinderCollide measures the way across by fqdist (combat.c 549-555): at a slant of
+    // atan(0.76) a player 1.5 wide meets the golem's part, two wide, only 3.419 out from its
+    // middle, not 3.5. Quarter steps in from 9.45 out take the one ending 3.45 out and are held
+    // there, where the true circle held them a step further out.
+    const auto root = writeContactGolem(2.5f);
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    opponents.critters().open(device, root, nullptr, {}, 'G');
+    REQUIRE(opponents.critters().spawnGolem(Vec3{0}, 0));
+    const Vec3 part{0, 0, 3};
+    const Vec3 out = glm::normalize(Vec3{0.76f, 0, 1});
+    const Vec3 step = -0.25f * out;
+    Vec3 at = part + 9.45f * out;
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, at, 0);
+    REQUIRE(player.reach() == 1.5f);
+    constexpr s32 kMostSteps = 64;
+    s32 taken = 0;
+    for (; taken < kMostSteps; ++taken) {
+        const Vec3 held = opponents.resolveMovement(player, at, at + step, {.autoAttack = true}).to;
+        if (glm::distance(held, at + step) > 1e-4f) {
+            CHECK(held == at);
+            break;
+        }
+        at = held;
+    }
+    const Vec3 across = at - part;
+    CAPTURE(taken, at.x, at.z);
+    CHECK(taken == 24);
+    CHECK(glm::length(Vec2{across.x, across.z}) == Catch::Approx(3.45f).margin(1e-4f));
+    CHECK(approximateFlatLength(across) > 3.5f);
+    CHECK(approximateFlatLength(across + step) <= 3.5f);
+    opponents.close();
+}
+
 TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a charge only at the "
           "great ones, and never at a generator",
           "[level-opponents][collision][auto-attack-stop]") {

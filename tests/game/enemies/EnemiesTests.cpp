@@ -47,6 +47,9 @@ using Catch::Approx;
 
 constexpr s32 kTicks = 2;
 constexpr f32 kStep = 1.0f / 30.0f;
+/** How long fqdist (combat.c 549-555) reads at most against the true length, just past a slant
+ * of three quarters: a contact it lets go may end that much inside the true circle. */
+constexpr f32 kLongestReading = (1.0f + 0.376f * 0.75f) / 1.25f;
 constexpr Vec3 kFarEye{0.0f, 1.0e6f, 0.0f}; ///< so high that a shadow is pulled straight up
 
 std::filesystem::path unpackedRoot() {
@@ -647,10 +650,8 @@ TEST_CASE("swarm movement cannot pass through the larger creatures' solid collis
     if (above) {
         CHECK(nearest < 2); // An upper-storey creature does not block the floor below.
     } else {
-        // The original meets the body by fqdist (combat.c 549-555), which reads up to 2.56% long,
-        // just past a slant of three quarters, so a step it lets go may end that much inside the
-        // true circle, and no further.
-        constexpr f32 kLongestReading = (1.0f + 0.376f * 0.75f) / 1.25f;
+        // The original meets the body by fqdist, so a step it lets go may end up to 2.5% of the
+        // reach inside the true circle, and no further.
         CHECK(nearest >= (3 + enemies.radiusOf(*id)) / kLongestReading - 0.01f);
         CHECK(enemies.positionOf(*id).z > 12); // Must route around, not deadlock against it.
     }
@@ -3083,16 +3084,19 @@ TEST_CASE("chasers pass a stationary enemy and can recover from an existing over
     REQUIRE(behind.has_value());
     const std::array party{playerAt(Vec3{0, 0, 22})};
     const f32 separation = enemies.radiusOf(*front) + enemies.radiusOf(*behind);
-    // How far apart they stand as the original's contact test measures it, by fqdist (combat.c
-    // 549-555).
+    // How far apart they truly stand. The original meets a body by fqdist, so a step from outside
+    // may end up to 2.5% of the separation inside the true circle, though within one band fqdist
+    // itself may fall on a step heading away; a step out of an overlap must lean away from the
+    // other's middle, so the true gap only grows.
     const auto apart = [&] {
-        return approximateFlatLength(enemies.positionOf(*front) - enemies.positionOf(*behind));
+        const Vec3 way = enemies.positionOf(*front) - enemies.positionOf(*behind);
+        return glm::length(Vec2{way.x, way.z});
     };
     for (s32 frame = 0; frame < 900; ++frame) {
         const f32 before = apart();
         enemies.update(kTicks, kStep, party);
         const f32 after = apart();
-        CHECK(after + 0.001f >= std::min(before, separation));
+        CHECK(after + 0.001f >= std::min(before, separation / kLongestReading));
     }
     CHECK(glm::distance(enemies.positionOf(*behind), party[0].position) < 4);
 }
