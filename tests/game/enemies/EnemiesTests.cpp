@@ -24,6 +24,7 @@
 #include "TestSupport.h"
 #include "fixtures/NativeModelFixture.h"
 #include "game/app/Scenario.h"
+#include "game/combat/BodyContact.h"
 #include "game/combat/DamageTypes.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
@@ -695,6 +696,41 @@ TEST_CASE("a knocked swarm enemy cannot tunnel through a combatant collision nod
         enemies.update(kTicks, kStep, {});
         CHECK(enemies.positionOf(*id).z <= 3 - 1 - enemies.radiusOf(*id) + 0.01f);
     }
+}
+
+TEST_CASE("a swarm body knocked out of a great one it overlaps goes on along a long step",
+          "[enemies][combatant-obstacles][assets]") {
+    // fn_8004646C meets the great ones through CritterMoveNodeCol (enemy.c 1923), which leaves
+    // out a body farther from where the step ends along the ground than its reach, with the
+    // step's squared length to spare (0x80037654-0x800376B0), before the cylinder that holds a
+    // step out of an overlap leaning away from the middle by under a hundredth.
+    test::FakeRenderDevice device;
+    Enemies enemies;
+    enemies.open(device, unpackedRoot(), nullptr, 1, {}, 7);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    EnemySpawn spawn;
+    spawn.placed = true;
+    const auto id = enemies.spawn(spawn, {});
+    REQUIRE(id);
+    const Vec3 start = enemies.positionOf(*id);
+    // A body a unit wide and eight high whose middle lies just inside the two radii by the fast
+    // length, leaning 0.0075 away from a knock along x.
+    const f32 reach = enemies.radiusOf(*id) + 1;
+    const Vec3 in = reach / 1.0006f * glm::normalize(Vec3{-0.0075f, 0, 1});
+    const std::array bodies{MissileTarget{0, start + in - Vec3{0, 4, 0}, 1, 8}};
+    enemies.setCombatantBodies(bodies);
+    EnemyHit hit;
+    hit.damage = 1;
+    hit.flags = EnemyHit::kKnockDown;
+    hit.direction = {1, 0, 0};
+    enemies.hurt(*id, hit);
+    enemies.update(kTicks, kStep, {});
+    const Vec3 end = enemies.positionOf(*id);
+    CAPTURE(end.x, end.y, end.z);
+    // The cylinder alone meets the step: it starts inside the body and leans away by too little.
+    CHECK(movementTouchesBody(start, end, start + in, reach, 8));
+    CHECK(end.x - start.x > 0.25f);
+    CHECK(end.z == Approx(start.z));
 }
 
 TEST_CASE("enemies ride descending platforms while gameplay is frozen",

@@ -1590,6 +1590,59 @@ TEST_CASE("a great one a step meets lies from the step's end by the original's f
     opponents.close();
 }
 
+TEST_CASE("a player's step passes a great one that CritterMoveNodeCol's prefilters leave out",
+          "[level-opponents][collision][critter-contact]") {
+    // PlayerCollideItems meets the great ones through CritterMoveNodeCol (pmotion.c 4172), which
+    // leaves out a solid part (CritterExpNodeColSub, 0x8003794C-0x80037998) or a body
+    // (0x80037654-0x800376B0) farther from where the step ends along the ground than its reach,
+    // with the step's squared length to spare, or above that end by more than its reach and the
+    // step's squared rise, before its cylinder test. The golem's part is two wide, so a player
+    // 1.5 wide meets it 3.5 out across and up or down from its collision centre, 2.5 over its
+    // feet; its body is far off.
+    f32 partY = 5.9f;
+    Vec3 from{3, 0, 3};
+    Vec3 to{2.8f, -0.5f, 3};
+    bool met = false;
+    SECTION("a step dropping past a part above it is left out by its rise") {
+        // It starts 3 across and 3.4 under the part, leaning toward it, which the cylinder meets;
+        // it ends 3.9 under it, past 3.5 + 0.25.
+    }
+    SECTION("the same met on a level step") {
+        to.y = 0;
+        met = true;
+    }
+    SECTION("a step out of an overlap at the side is left out along the ground") {
+        // It starts 3.499 out by the fast length and leans away by under a hundredth, which the
+        // cylinder still meets; its end lies 12.509 squared along the ground from the part, past
+        // 12.25 + 0.25.
+        partY = 2.5f;
+        from = {0.02625f, 0, 3 + 3.497375f};
+        to = from + Vec3{0.5f, 0, 0};
+    }
+    SECTION("the same overlap met on a short step") {
+        // Its end lies 12.248 squared from the part, within 12.25 + 0.01.
+        partY = 2.5f;
+        from = {0.02625f, 0, 3 + 3.497375f};
+        to = from + Vec3{0.1f, 0, 0};
+        met = true;
+    }
+    const auto root = writeContactGolem(partY);
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    opponents.critters().open(device, root, nullptr, {}, 'G');
+    REQUIRE(opponents.critters().spawnGolem(Vec3{0}, 0));
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, from, 0);
+    REQUIRE(player.reach() == 1.5f);
+    // The cylinder alone meets every one of these steps.
+    const Vec3 lift{0, 2.5f, 0};
+    REQUIRE(movementTouchesBody(from + lift, to + lift, {0, partY, 3}, 3.5f, 3.5f));
+    const ItemContact contact = opponents.collideItems(player, from, to, player.reach());
+    CHECK(contact.critter.has_value() == met);
+    CHECK_FALSE(contact.enemy);
+    opponents.close();
+}
+
 TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a charge only at the "
           "great ones, and never at a generator",
           "[level-opponents][collision][auto-attack-stop]") {

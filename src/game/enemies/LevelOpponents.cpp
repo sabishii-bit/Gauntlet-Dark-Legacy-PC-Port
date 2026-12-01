@@ -594,15 +594,19 @@ ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& 
         met.radius = m_enemies.radiusOf(*met.enemy);
         met.contact = swarmTouch - lift;
     }
-    // CritterMoveNodeCol answers the first great one met, by its solid parts or else its body;
-    // no boss part is solid, so a boss is met by its body. It takes the pick only when strictly
-    // nearer the step's end by the fast length, as the swarm's is measured, or when a wall kept
-    // the swarm's from it (pmotion.c 4171-4188, 0x80087C44).
+    // CritterMoveNodeCol answers the first great one met, by its solid parts or else its body,
+    // each left out first when clear of the step's end; no boss part is solid, so a boss is met by
+    // its body. It takes the pick only when strictly nearer the step's end by the fast length, as
+    // the swarm's is measured, or when a wall kept the swarm's from it (pmotion.c 4171-4188,
+    // 0x80087C44).
+    const StepSlack slack = stepSlack(start, end);
     const auto meets = [&](const Combatant& fighter, bool boss) {
         for (const MissileTarget& volume : fighter.bodyTargets(true)) {
             const ContactCylinder cylinder = BodyCollision::critterContact(volume, range);
             Vec3 touch{0.0f};
-            if (!movementTouchesBody(start, end, cylinder.centre, cylinder.radius,
+            if (nodeSweepLeavesOut(cylinder.centre, end, cylinder.radius, cylinder.halfHeight,
+                                   slack) ||
+                !movementTouchesBody(start, end, cylinder.centre, cylinder.radius,
                                      cylinder.halfHeight, &touch)) {
                 continue;
             }

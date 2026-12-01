@@ -75,31 +75,6 @@ Vec3 travelWorld(const WorldCollision& collision, const Vec3& from, const Vec3& 
     }
     return position;
 }
-
-/** What CritterMoveNodeCol's prefilters spare a step (0x80037520-0x8003755C): its squared
- * length along the ground, fused as the original's fmadds is, and its squared rise. */
-struct StepSlack {
-    f32 across = 0;
-    f32 rise = 0;
-};
-
-StepSlack stepSlack(const Vec3& from, const Vec3& to) {
-    const Vec3 step = to - from;
-    return {std::fma(step.x, step.x, step.z * step.z), step.y * step.y};
-}
-
-/** Whether CritterMoveNodeCol leaves out a volume `radius` wide and `halfHeight` high about
- * `centre` before its cylinder test (a part, CritterExpNodeColSub 0x8003794C-0x80037998; a body,
- * 0x80037654-0x800376B0): one farther from the step's end `to` along the ground than its radius
- * with the step's `slack` to spare, or above that end by more than its half height and the
- * step's squared rise. One below is left to the cylinder. */
-bool leftOut(const Vec3& centre, const Vec3& to, f32 radius, f32 halfHeight,
-             const StepSlack& slack) {
-    const f32 x = centre.x - to.x;
-    const f32 z = centre.z - to.z;
-    return std::fma(x, x, z * z) > std::fma(radius, radius, slack.across) ||
-           centre.y - to.y > halfHeight + slack.rise;
-}
 } // namespace
 void Combatant::rememberFloor() {
     Actor& actor = m_sim.actor;
@@ -382,7 +357,7 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
     const StepSlack slack = stepSlack(from, peerDestination);
     // A volume the prefilters keep is then swept as the cylinder meets it.
     const auto meets = [&](const Vec3& centre, f32 across, f32 halfHeight) {
-        return !leftOut(centre, peerDestination, across, halfHeight, slack) &&
+        return !nodeSweepLeavesOut(centre, peerDestination, across, halfHeight, slack) &&
                movementTouchesBody(from, peerDestination, centre, across, halfHeight);
     };
     for (const Combatant& peer : peers) {

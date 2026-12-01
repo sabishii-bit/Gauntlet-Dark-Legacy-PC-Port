@@ -55,4 +55,17 @@ bool movementTouchesBody(const Vec3& from, const Vec3& to, const Vec3& centre, f
     return true;
 }
 
+StepSlack stepSlack(const Vec3& from, const Vec3& to) {
+    const Vec3 step = to - from;
+    return {std::fma(step.x, step.x, step.z * step.z), step.y * step.y};
+}
+
+bool nodeSweepLeavesOut(const Vec3& centre, const Vec3& to, f32 radius, f32 halfHeight,
+                        const StepSlack& slack) {
+    const f32 x = centre.x - to.x;
+    const f32 z = centre.z - to.z;
+    return std::fma(x, x, z * z) > std::fma(radius, radius, slack.across) ||
+           centre.y - to.y > halfHeight + slack.rise;
+}
+
 } // namespace gdl::game

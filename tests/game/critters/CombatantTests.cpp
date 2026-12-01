@@ -6168,6 +6168,27 @@ TEST_CASE("a great one's step passes another great one that CritterMoveNodeCol's
         knock.y = 0;
         blocked = true;
     }
+    SECTION("one a longer drop passes under is met within the drop's squared rise") {
+        // A step of (0.2, -0.6, 0) ends 4.2 below it, within 4 + 0.36.
+        met.y = 3.6f;
+        knock = {0.6f, -1.8f, 0};
+        blocked = true;
+    }
+    SECTION("one past the longer drop's squared rise is left out") {
+        // 4.4 below the end of the same step, past 4 + 0.36.
+        knock = {0.6f, -1.8f, 0};
+    }
+    SECTION("one below the step's end is left to the cylinder however far") {
+        // A step of (0.2, 0.5, 0) ends 4.3 above it: only one above is left out by its height.
+        met.y = -3.8f;
+        knock = {0.6f, 1.5f, 0};
+        blocked = true;
+    }
+    SECTION("one overlapped at the side is left out of a step of half a unit away from it") {
+        // Its end lies 16.257 squared along the ground from it, past 16 + 0.25.
+        met = {-0.03f, 0, 3.997f};
+        knock = {1.5f, 0, 0};
+    }
     SECTION("one overlapped at the side is left out of a long step away from it") {
         // The step of a unit along x starts 3.999 off its middle by the fast length and leans
         // away from it by under a hundredth, which the cylinder lets meet it; its end lies

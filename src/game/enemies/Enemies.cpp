@@ -159,12 +159,16 @@ bool itemBlocksEnemy(const Obstacle& box, const Vec3& from, const Vec3& to, f32 
 
 /** fn_8004646C asks CritterMoveNodeCol before the swarm grid. Mode 2 uses only
  * solid nodes (and the root fallback), expanding their vertical radius by the
- * mover's radius, not its humanoid height. */
+ * mover's radius, not its humanoid height, and leaves out one clear of the step's end before
+ * sweeping it. */
 const EnemyBody* combatantContact(std::span<const EnemyBody> bodies, const Vec3& from,
                                   const Vec3& to, f32 radius) {
+    const StepSlack slack = stepSlack(from, to);
     for (const auto& body : bodies) {
-        if (movementTouchesBody(from, to, body.centre, radius + body.radius,
-                                radius + body.halfHeight)) {
+        const f32 across = radius + body.radius;
+        const f32 halfHeight = radius + body.halfHeight;
+        if (!nodeSweepLeavesOut(body.centre, to, across, halfHeight, slack) &&
+            movementTouchesBody(from, to, body.centre, across, halfHeight)) {
             return &body;
         }
     }

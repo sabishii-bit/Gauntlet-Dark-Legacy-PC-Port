@@ -1,3 +1,5 @@
+#include <cmath>
+
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
@@ -81,5 +83,26 @@ TEST_CASE("an overlapped body measures a step's lean away by the original's fast
     const Vec3 from{-0.79f, 0, -0.61f};
     CHECK(movementTouchesBody(from, {-1.413f, 0, 0.18f}, {}, 2, 3));
     CHECK_FALSE(movementTouchesBody(from, {-1.424f, 0, 0.162f}, {}, 2, 3));
+}
+
+TEST_CASE("a node sweep leaves out a volume clear of where the step ends", "[body-contact]") {
+    // CritterMoveNodeCol spares a step its squared length along the ground and its squared rise,
+    // whichever way it goes (0x80037520-0x8003755C).
+    const StepSlack slack = stepSlack({1, 2, 3}, {1.2f, 1.4f, 4});
+    CHECK(slack.across == Catch::Approx(1.04f));
+    CHECK(slack.rise == Catch::Approx(0.36f));
+    CHECK(stepSlack({1, 2, 3}, {1.2f, 2.6f, 4}).rise == Catch::Approx(0.36f));
+    const Vec3 end{0};
+    // Along the ground a volume four wide is left out past 4^2 and a step of 0.5's 0.25.
+    const StepSlack across = stepSlack({-0.5f, 0, 0}, end);
+    CHECK_FALSE(nodeSweepLeavesOut({0, 0, 3.9f}, end, 4, 4, across));
+    CHECK_FALSE(nodeSweepLeavesOut({0, 0, std::sqrt(16.2f)}, end, 4, 4, across));
+    CHECK(nodeSweepLeavesOut({0, 0, std::sqrt(16.3f)}, end, 4, 4, across));
+    // Above the end a volume four high is left out past 4 and a drop of 0.6's 0.36; one below
+    // is never left out by its height (0x80037988-0x80037994).
+    const StepSlack drop = stepSlack({0, 0.6f, 0}, end);
+    CHECK_FALSE(nodeSweepLeavesOut({0, 4.2f, 0}, end, 4, 4, drop));
+    CHECK(nodeSweepLeavesOut({0, 4.4f, 0}, end, 4, 4, drop));
+    CHECK_FALSE(nodeSweepLeavesOut({0, -4.5f, 0}, end, 4, 4, drop));
 }
 } // namespace
