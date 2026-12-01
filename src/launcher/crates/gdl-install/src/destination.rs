@@ -923,12 +923,12 @@ mod tests {
     use gdl_files::MAX_INSTALL_ROOT_UTF16;
     use gdl_files::{
         ALPHA_NAMES, Cancel, FilesError, FolderProbe, Job, NoProgress, PAYLOAD_NAMES, ProbedFolder,
-        RelPath, Volume,
+        RelPath, Volume, strip_verbatim,
     };
     use gdl_fixtures::{
-        InstallFixture, RuntimeFiles, append_sections, backdate, deny_writes, folder_names,
-        hold_closed, holds_bind, icon_iso, link_folder, make_alpha_markers, snapshot,
-        symlink_folder_where_allowed, tiny_elf, tiny_pe,
+        InstallFixture, MapKind, RuntimeFiles, append_sections, backdate, deny_writes,
+        folder_names, hold_closed, holds_bind, icon_iso, link_folder, make_alpha_markers, map_at,
+        snapshot, symlink_folder_where_allowed, tiny_elf, tiny_pe,
     };
     use gdl_media::GameCubeImage;
     use gdl_release::Version;
@@ -1985,6 +1985,56 @@ mod tests {
             assert_eq!(report.blockers.len(), 1, "{report:?}");
             assert_unasked(&report);
         }
+    }
+
+    #[test]
+    fn the_launchers_judging_warns_of_the_copies_the_game_would_find() {
+        // The judging the launcher makes asks the game's own search: a copy of each expansion's
+        // maps in the folder above the destination, which the game installed there would find,
+        // is warned of, the N64 copy first, before anything Windows warns of. Both lie in the
+        // test's own folder, where the search stops, so what lies above it plays no part.
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("Checkout");
+        let n64 = checkout.join("n64").join("extracted").join("levels");
+        map_at(&n64, "stray", MapKind::N64).unwrap();
+        let dreamcast = checkout
+            .join("dreamcast")
+            .join("extracted")
+            .join("native")
+            .join("levels");
+        map_at(&dreamcast, "levela1", MapKind::Dreamcast).unwrap();
+        let canonical = |path: &Path| strip_verbatim(&fs::canonicalize(path).unwrap());
+        let destination = checkout.join("Install");
+        let report = judge_destination(&destination, &names_of(&NAMES), 0).unwrap();
+        assert!(report.blockers.is_empty(), "{report:?}");
+        let found = report.warnings.len().min(2);
+        let (copies, machines) = report.warnings.split_at(found);
+        assert_eq!(
+            copies,
+            [
+                Warning::LegendsCopy {
+                    expansion: Expansion::N64,
+                    levels: canonical(&n64),
+                },
+                Warning::LegendsCopy {
+                    expansion: Expansion::Dreamcast,
+                    levels: canonical(&dreamcast),
+                },
+            ],
+            "{report:?}"
+        );
+        // On Windows the machine's own folders may call for warnings of their own after them;
+        // elsewhere nothing follows.
+        assert!(
+            machines
+                .iter()
+                .all(|warning| !matches!(warning, Warning::LegendsCopy { .. })),
+            "{report:?}"
+        );
+        if !cfg!(windows) {
+            assert!(machines.is_empty(), "{report:?}");
+        }
+        assert!(!destination.exists());
     }
 
     #[cfg(windows)]
