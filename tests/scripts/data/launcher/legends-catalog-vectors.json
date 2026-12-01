@@ -4,7 +4,7 @@
   "cases": [
     {
       "name": "configured assets are found whatever the launch folders",
-      "from": "LegendsMapCatalogTests.cpp:29-39",
+      "from": "LegendsMapCatalogTests.cpp, \"Legends map discovery follows configured assets independently of launch directory\"",
       "folders": [],
       "files": [],
       "maps": [{"levels": "Game Files/assets/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
@@ -16,7 +16,7 @@
     },
     {
       "name": "an installed extraction beside the executable is found",
-      "from": "LegendsMapCatalogTests.cpp:45-47",
+      "from": "LegendsMapCatalogTests.cpp, \"Legends map discovery supports direct installed roots and build directory ancestors\", section \"installed extraction beside the executable\"",
       "folders": [],
       "files": [],
       "maps": [{"levels": "Install Folder/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
@@ -28,7 +28,7 @@
     },
     {
       "name": "development assets beside an ancestor of the executable are found",
-      "from": "LegendsMapCatalogTests.cpp:48-50",
+      "from": "LegendsMapCatalogTests.cpp, \"Legends map discovery supports direct installed roots and build directory ancestors\", section \"development assets beside an ancestor of the executable\"",
       "folders": [],
       "files": [],
       "maps": [{"levels": "Install Folder/assets/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
@@ -40,7 +40,7 @@
     },
     {
       "name": "configured assets outrank the executable's and the working folder's",
-      "from": "LegendsMapCatalogTests.cpp:57-69, :74-77",
+      "from": "LegendsMapCatalogTests.cpp, \"Legends map discovery uses only the first usable catalog by location priority\", section \"configured assets outrank executable and working directories\"",
       "folders": [],
       "files": [],
       "maps": [
@@ -56,7 +56,7 @@
     },
     {
       "name": "an unusable configured extraction falls back to the executable's",
-      "from": "LegendsMapCatalogTests.cpp:57-65, :70-77",
+      "from": "LegendsMapCatalogTests.cpp, \"Legends map discovery uses only the first usable catalog by location priority\", section \"unusable configured extraction falls back to executable\"",
       "folders": ["configured/n64/extracted/levels/empty"],
       "files": [],
       "maps": [
@@ -71,7 +71,7 @@
     },
     {
       "name": "relative assets are resolved against the working folder",
-      "from": "LegendsMapCatalogTests.cpp:80-88",
+      "from": "LegendsMapCatalogTests.cpp, \"Legends map discovery resolves relative assets against the supplied working directory\"",
       "folders": [],
       "files": [],
       "maps": [{"levels": "assets/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
@@ -83,7 +83,7 @@
     },
     {
       "name": "the working folder is a fallback, and a folder found twice is listed once",
-      "from": "LegendsMapCatalogTests.cpp:90-101",
+      "from": "LegendsMapCatalogTests.cpp, \"Legends map discovery falls back to the working directory without duplicate entries\"",
       "folders": [],
       "files": [],
       "maps": [{"levels": "assets/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
@@ -98,7 +98,7 @@
     },
     {
       "name": "incomplete maps and nested trees are passed over",
-      "from": "LegendsMapCatalogTests.cpp:103-123",
+      "from": "LegendsMapCatalogTests.cpp, \"Legends map catalogs ignore incomplete files and do not scan nested map trees\"",
       "folders": ["assets/n64/extracted/levels/directory_instead_of_file/worlds.wad"],
       "files": [
         {"path": "assets/n64/extracted/levels/missing/worlds.wad", "text": "world only"},
@@ -120,7 +120,7 @@
     },
     {
       "name": "platforms are kept apart and a disc's letter case is found",
-      "from": "LegendsMapCatalogTests.cpp:125-145",
+      "from": "LegendsMapCatalogTests.cpp, \"Legends map discovery separates native platforms and handles disc casing\"",
       "folders": [],
       "files": [
         {"path": "ASSETS/N64/EXTRACTED/LEVELS/alpha/WORLDS.WAD", "text": "native world fixture"},
