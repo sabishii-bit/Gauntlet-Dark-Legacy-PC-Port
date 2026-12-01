@@ -86,19 +86,21 @@ pub struct LaunchRoots {
 }
 
 impl LaunchRoots {
-    /// The roots of the game the launcher starts in `root`: its `Gauntlet` folder found as the
-    /// game finds it, else `root/Gauntlet`; the executable's folder and the working folder both
-    /// `root`.
+    /// The roots of the game the launcher starts in `root`, absolute as the game's are: its
+    /// `Gauntlet` folder found as the game finds it, else `root/Gauntlet`; the executable's folder
+    /// and the working folder both `root`. A relative `root` is taken against the folder this
+    /// process works in, once, so that the search does not take it against itself again.
     pub fn of_installation(root: &Path) -> LaunchRoots {
-        let found = Locator::new(root)
+        let root = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
+        let found = Locator::new(&root)
             .and_then(|locator| locator.find(GAME_ASSETS))
             .ok()
             .flatten()
             .filter(|folder| is_folder(folder));
         LaunchRoots {
             asset_root: Some(found.unwrap_or_else(|| root.join(GAME_ASSETS))),
-            executable_directory: Some(root.to_path_buf()),
-            working_directory: Some(root.to_path_buf()),
+            executable_directory: Some(root.clone()),
+            working_directory: Some(root),
         }
     }
 }
@@ -283,8 +285,8 @@ mod tests {
     use serde::Deserialize;
 
     use super::{
-        Catalog, DREAMCAST_LEVELS, LaunchRoots, MapEntry, N64_LEVELS, first_usable, game_order,
-        legends_maps, levels_of, search,
+        Catalog, DREAMCAST_LEVELS, GAME_ASSETS, LaunchRoots, MapEntry, N64_LEVELS, first_usable,
+        game_order, legends_maps, levels_of, search,
     };
 
     /// The catalog cases the game's own tests run through its search as well.
@@ -832,5 +834,25 @@ mod tests {
                 Some(root.join("Gauntlet"))
             );
         }
+    }
+
+    #[test]
+    fn of_installation_takes_a_relative_folder_against_the_working_folder_once() {
+        // A relative installation has its absolute form's roots, so that the search starts at
+        // the installation's game folder and not at the installation's name joined to itself.
+        // Nothing is searched: the folder this process works in lies among the repository's
+        // sources, whose assets may hold the player's own trees.
+        let relative = Path::new("no installation here").join("Install");
+        let absolute = std::env::current_dir().unwrap().join(&relative);
+        let roots = LaunchRoots::of_installation(&relative);
+        assert_eq!(
+            roots,
+            LaunchRoots {
+                asset_root: Some(absolute.join(GAME_ASSETS)),
+                executable_directory: Some(absolute.clone()),
+                working_directory: Some(absolute.clone()),
+            }
+        );
+        assert_eq!(roots, LaunchRoots::of_installation(&absolute));
     }
 }
