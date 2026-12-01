@@ -6,6 +6,7 @@
 #include "engine/math/Math.h"
 #include "engine/world/WorldCollision.h"
 
+#include "game/party/AttackTargetId.h"
 #include "game/party/PlayerRuntime.h"
 #include "game/players/ComboMove.h"
 #include "game/players/PlayerControls.h"
@@ -30,6 +31,10 @@ public:
          * it. */
         virtual bool comboImpact(usize body, usize thrower, f32 blow, const Vec3& from,
                                  const Vec3& to) = 0;
+        /** What the same step meets of the swarm, the great ones and the boss: the one its
+         * strike takes, asked before anything is struck; none when it meets none. */
+        virtual std::optional<AttackTargetId> comboContact(usize body, const Vec3& from,
+                                                           const Vec3& to) const = 0;
         /** Runs member `index`'s turbo move on through the step. */
         virtual void advanceTurbo(usize index, s32 ticks, f32 seconds) = 0;
         /** The shared view's limit on a step (camera_debug_supervisor): where `after` may
@@ -59,11 +64,13 @@ public:
     static void advance(std::span<PlayerRuntime> players, usize grabber, s32 ticks);
     /** A warrior's pinball for the frame: thirty a second along its facing, turned three
      * eighths round by an item or another member (not its thrower for a while), reflected
-     * off walls, once in ten ticks. */
+     * off walls, once in ten ticks; a great one or boss it meets keeps it where it was along
+     * the ground and turns it in place of a wall. */
     static void fly(std::span<PlayerRuntime> players, usize flier, s32 ticks, f32 seconds,
                     const WorldCollision& collision, Level& level);
     /** A dwarf's charger for the frame: the dwarf's stick at half again the pace, turning
-     * half way a frame, turned round by an item it strikes. */
+     * half way a frame, turned round by an item it strikes; a great one or boss it meets
+     * keeps it where it was along the ground. */
     static void ride(std::span<PlayerRuntime> players, usize charger, const MoveInput& stick,
                      f32 cameraYaw, s32 ticks, f32 seconds, const WorldCollision& collision,
                      Level& level);

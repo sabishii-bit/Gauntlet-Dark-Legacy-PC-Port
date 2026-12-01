@@ -268,6 +268,17 @@ void applyRunEffect(const BlowRules& rules, std::span<PlayerRuntime> players, s3
     }
 }
 
+/** PlayerCollideItems' one pick over a flier's step from `from` to `to`, its collision centres,
+ * swept by four for a pinball and three for a charger (pmotion.c 1360-1367). */
+ItemContact comboPick(const PlayerRuntime& flier, const Vec3& from, const Vec3& to,
+                      const LevelOpponents& opponents) {
+    const PlayerActor& actor = flier.actor;
+    const f32 reach =
+        ComboMove::flies(flier.combo) ? ComboMove::kPinballReach : ComboMove::kChargerReach;
+    const Vec3 lift = actor.followPoint() - actor.position();
+    return opponents.collideItems(actor, from - lift, to - lift, reach);
+}
+
 } // namespace
 
 void PlayerAttacks::countEnemyBlow(const Targets& targets, std::span<PlayerRuntime> players,
@@ -519,14 +530,12 @@ bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, const Vec3
     // (0x800827A4): not on one refused, nor on a great one or boss asleep or dying (CritterDamage's
     // state under two, critter.c 5034).
     const bool pinball = ComboMove::flies(players[flier].combo);
-    const f32 reach = pinball ? ComboMove::kPinballReach : ComboMove::kChargerReach;
     const f32 bodyBlow =
         (pinball ? blow : ComboMove::kChargerBodyBlow) *
         (PowerupEffects::of(actor.save().progress().inventory).grown() ? 2.0f : 1.0f);
     const Vec3 facing = actor.facing();
     const s32 player = actor.player();
-    const Vec3 lift = actor.followPoint() - actor.position();
-    const ItemContact met = targets.opponents.collideItems(actor, from - lift, to - lift, reach);
+    const ItemContact met = comboPick(players[flier], from, to, targets.opponents);
     if (met.enemy) {
         const s32 id = *met.enemy;
         const s32 target = AttackTargetId::of(TargetFamily::Enemy, id).id();
@@ -577,6 +586,24 @@ bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, const Vec3
         }
     }
     return hit;
+}
+
+std::optional<AttackTargetId> PlayerAttacks::comboContact(usize flier, const Vec3& from,
+                                                          const Vec3& to,
+                                                          std::span<const PlayerRuntime> players,
+                                                          const Targets& targets) const {
+    if (!m_resources.has_value() || flier >= players.size()) {
+        return std::nullopt;
+    }
+    const ItemContact met = comboPick(players[flier], from, to, targets.opponents);
+    if (met.enemy) {
+        return AttackTargetId::of(TargetFamily::Enemy, *met.enemy);
+    }
+    if (met.critter) {
+        return AttackTargetId::of(met.boss ? TargetFamily::Boss : TargetFamily::Critter,
+                                  met.critter->id);
+    }
+    return std::nullopt;
 }
 
 /** The costume colour's effects, which hold the trees a class's moves show; loaded when

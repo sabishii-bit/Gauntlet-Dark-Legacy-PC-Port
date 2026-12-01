@@ -25,6 +25,7 @@
 #include "TestSupport.h"
 #include "fixtures/NativeModelFixture.h"
 #include "fixtures/NativeSoundBank.h"
+#include "game/bosses/Bosses.h"
 #include "game/characters/Progression.h"
 #include "game/characters/Vitality.h"
 #include "game/combat/ArmorFlags.h"
@@ -42,6 +43,7 @@
 #include "game/level/Chests.h"
 #include "game/level/SafeRocks.h"
 #include "game/level/ScriptedFixtures.h"
+#include "game/party/AttackTargetId.h"
 #include "game/party/BodyCollision.h"
 #include "game/party/PartyMotion.h"
 #include "game/party/PlayerAttacks.h"
@@ -2057,6 +2059,13 @@ bool flierStep(Fixture& f, usize thrower, f32 blow, const Vec3& from) {
                                  f.targets);
 }
 
+/** What the fixture's player, a flier, meets of the creatures on the same step, unstruck. */
+std::optional<AttackTargetId> flierContact(Fixture& f, const Vec3& from) {
+    const PlayerActor& actor = f.players[0].actor;
+    const Vec3 lift = actor.followPoint() - actor.position();
+    return f.attacks.comboContact(0, from + lift, actor.followPoint(), f.players, f.targets);
+}
+
 TEST_CASE("a charger and a pinball throw down the bodies they run into and pass the swarm by",
           "[game][screens][player-attacks][combo]") {
     // PlayerMotion sweeps the swarm about a flier (three for a charger, four for a pinball)
@@ -2284,13 +2293,22 @@ TEST_CASE("a pinball strikes a boss's body and is turned by it", "[game][player-
         bosses.wake();
         const f32 whole = bosses.view().health;
         actor.place(near);
+        // Its body is the step's pick, named before the strike.
+        const auto met = flierContact(f, actor.position());
+        REQUIRE(met);
+        CHECK(met->family() == TargetFamily::Boss);
+        CHECK(met->index() == Bosses::kTargetId);
+        CHECK(bosses.view().health == whole);
         CHECK(flierStep(f, 0, blow, actor.position()));
         // One player in the game: the boss takes its whole share.
         const f32 struck = pinball ? ComboMove::kWarriorBlow : ComboMove::kChargerBodyBlow;
         CHECK(bosses.view().health == Approx(whole - struck));
         CHECK(bosses.hitWaiting(key));
         CHECK(bursts() == 1);
-        // Held a second: refused, though it still turns the body.
+        // Held a second: still the pick, refused, though it still turns the body.
+        const auto waiting = flierContact(f, actor.position());
+        REQUIRE(waiting);
+        CHECK(waiting->id() == met->id());
         CHECK(flierStep(f, 0, blow, actor.position()));
         CHECK(bosses.view().health == Approx(whole - struck));
         CHECK(bursts() == 1);
@@ -2299,6 +2317,7 @@ TEST_CASE("a pinball strikes a boss's body and is turned by it", "[game][player-
         bosses.wake();
         const f32 whole = bosses.view().health;
         actor.place(Vec3{0, 0, -(3 + reach + 0.5f)});
+        CHECK_FALSE(flierContact(f, actor.position()));
         CHECK_FALSE(flierStep(f, 0, blow, actor.position()));
         CHECK(bosses.view().health == whole);
         CHECK_FALSE(bosses.hitWaiting(key));
@@ -2428,6 +2447,16 @@ TEST_CASE("a pinball strikes a great one met nearer where it goes than the swarm
     const f32 golemWhole = critters.healthOf(*golem);
     const f32 gruntWhole = enemies.healthOf(*grunt);
     actor.place(Vec3{0, 0, 1});
+    // The pick is named before anything is struck, as the strike then takes it.
+    const auto met = flierContact(f, Vec3{0});
+    REQUIRE(met);
+    const AttackTargetId picked = golemAhead ? AttackTargetId::of(TargetFamily::Critter, *golem)
+                                             : AttackTargetId::of(TargetFamily::Enemy, *grunt);
+    CHECK(met->id() == picked.id());
+    CHECK(critters.healthOf(*golem) == golemWhole);
+    CHECK(enemies.healthOf(*grunt) == gruntWhole);
+    CHECK_FALSE(critters.hitWaiting(*golem, key));
+    CHECK_FALSE(enemies.hitWaiting(*grunt, static_cast<usize>(key)));
     // Only a great one picked turns it.
     CHECK(flierStep(f, 1, blow, Vec3{0}) == golemAhead);
     if (golemAhead) {

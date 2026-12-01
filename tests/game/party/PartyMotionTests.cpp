@@ -27,6 +27,7 @@
 #include "game/enemies/LevelOpponents.h"
 #include "game/enemies/ScriptedOpponents.h"
 #include "game/hud/PowerupSelector.h"
+#include "game/party/AttackTargetId.h"
 #include "game/party/PartyCollision.h"
 #include "game/party/PartyCombo.h"
 #include "game/party/PartyMotion.h"
@@ -80,6 +81,7 @@ struct Fixture {
         .resolveMovement = {},
         .startPoint = {},
         .comboImpact = {},
+        .comboContact = {},
         .flying = {},
         .bearsLegend = {},
         .restraint = {}};
@@ -174,6 +176,11 @@ test::MotionScript orderLog(std::vector<std::string>& log) {
                 [note](usize i, usize, f32, const Vec3&, const Vec3&) {
                     note("comboImpact", i);
                     return false;
+                },
+            .comboContact =
+                [note](usize i, const Vec3&, const Vec3&) {
+                    note("comboContact", i);
+                    return std::optional<AttackTargetId>{};
                 },
             .flying =
                 [note](usize i) {
@@ -3137,6 +3144,7 @@ TEST_CASE("a movement level with nothing scripted answers as a level with nothin
     CHECK_FALSE(level.bearsLegend(0));
     CHECK(level.restraint(0) == PartyMotion::Restraint{});
     CHECK_FALSE(level.comboImpact(0, 1, ComboMove::kWarriorBlow, from, to));
+    CHECK_FALSE(level.comboContact(0, from, to));
 }
 
 TEST_CASE("a scripted movement level asks its script as the script stands at each question",
@@ -3165,6 +3173,11 @@ TEST_CASE("a scripted movement level asks its script as the script stands at eac
     script.restraint = [](usize index) {
         return PartyMotion::Restraint{.axisPace = 2.0f, .potionsBarred = index == 1};
     };
+    script.comboContact = [](usize index, const Vec3&, const Vec3& to) {
+        return index == 1 ? std::optional{AttackTargetId::of(TargetFamily::Critter,
+                                                             static_cast<s32>(to.z))}
+                          : std::nullopt;
+    };
     script.chainHeldMelee = true;
     CHECK(level.attackDeed(1, false, true, facing) == PlayerDeed::MeleeSlow);
     CHECK(level.meleeSense(1, true, facing) == MeleeSense{.range = MeleeRange::Step, .low = true});
@@ -3177,6 +3190,10 @@ TEST_CASE("a scripted movement level asks its script as the script stands at eac
     CHECK_FALSE(level.bearsLegend(1));
     CHECK(level.restraint(1) == PartyMotion::Restraint{.axisPace = 2.0f, .potionsBarred = true});
     CHECK_FALSE(level.restraint(0).potionsBarred);
+    const auto met = level.comboContact(1, Vec3{0}, Vec3{0, 0, 2});
+    REQUIRE(met);
+    CHECK(met->id() == AttackTargetId::of(TargetFamily::Critter, 2).id());
+    CHECK_FALSE(level.comboContact(0, Vec3{0}, Vec3{0, 0, 2}));
     CHECK(level.chainsHeldMelee());
 }
 

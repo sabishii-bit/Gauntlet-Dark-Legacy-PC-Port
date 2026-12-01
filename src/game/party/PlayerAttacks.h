@@ -16,6 +16,7 @@
 #include "game/level/LevelFixtures.h"
 #include "game/mechanics/MechanicsFacade.h"
 #include "game/party/AttackHost.h"
+#include "game/party/AttackTargetId.h"
 #include "game/party/MeleeGeometry.h"
 #include "game/party/MoveStrikes.h"
 #include "game/party/PlayerArsenal.h"
@@ -92,6 +93,11 @@ public:
      * great one or boss. */
     bool comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from, const Vec3& to,
                      std::span<PlayerRuntime> players, const Targets& targets);
+    /** The pick comboImpact strikes on that step, as it stands before the strike: one of the
+     * swarm, a great one or the boss's body or head, waiting for the flier or not. */
+    std::optional<AttackTargetId> comboContact(usize flier, const Vec3& from, const Vec3& to,
+                                               std::span<const PlayerRuntime> players,
+                                               const Targets& targets) const;
     /** Missiles, potion waves and item attacks fly on; first the elemental weapons' glow is
      * set at each hand for the frame. */
     void updateProjectiles(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);

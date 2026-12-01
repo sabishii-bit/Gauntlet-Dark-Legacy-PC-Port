@@ -7,6 +7,7 @@
 #include "engine/core/Types.h"
 #include "engine/math/Math.h"
 
+#include "game/party/AttackTargetId.h"
 #include "game/party/PartyCombo.h"
 #include "game/party/PartyMotion.h"
 #include "game/players/PlayerAnimator.h"
@@ -19,14 +20,16 @@ struct ComboScript {
     /** A flier or charger against what its step (its collision centres) meets: true when what
      * it met turns it. */
     std::function<bool(usize, usize, f32, const Vec3&, const Vec3&)> impact;
+    /** What the same step meets of the swarm, the great ones and the boss: the pick, if any. */
+    std::function<std::optional<game::AttackTargetId>(usize, const Vec3&, const Vec3&)> contact;
     std::function<void(usize, s32, f32)> advanceTurbo;
     /** The shared view's limit on a step: where `after` may end, given `before`. */
     std::function<Vec3(usize, const Vec3&, const Vec3&)> limitMovement;
 };
 
 /** A combo's level answering from a script it borrows, as the script stands at each question:
- * an unset report does nothing, an unset impact strikes nothing and an unset limit holds no
- * step back. */
+ * an unset report does nothing, an unset impact strikes nothing, an unset contact meets
+ * nothing and an unset limit holds no step back. */
 class ScriptedCombo final : public game::PartyCombo::Level {
 public:
     /** Answers from a script with nothing set. */
@@ -38,6 +41,10 @@ public:
     bool comboImpact(usize body, usize thrower, f32 blow, const Vec3& from,
                      const Vec3& to) override {
         return m_script.impact && m_script.impact(body, thrower, blow, from, to);
+    }
+    std::optional<game::AttackTargetId> comboContact(usize body, const Vec3& from,
+                                                     const Vec3& to) const override {
+        return m_script.contact ? m_script.contact(body, from, to) : std::nullopt;
     }
     void advanceTurbo(usize index, s32 ticks, f32 seconds) override {
         if (m_script.advanceTurbo) {
@@ -89,6 +96,9 @@ struct MotionScript {
     /** A combo's flier or charger (its index, its thrower's, the blow it deals) against what
      * its step (its collision centres) meets; true when what it met turns it. */
     std::function<bool(usize, usize, f32, const Vec3&, const Vec3&)> comboImpact;
+    /** What the same step meets of the swarm, the great ones and the boss: the pick, if any. */
+    std::function<std::optional<game::AttackTargetId>(usize, const Vec3&, const Vec3&)>
+        comboContact;
     /** Whether the developer console holds a player's body aloft (noclip). */
     std::function<bool(usize)> flying;
     /** Whether a member brings a boss's legend item into its fight, yet to throw it. */
@@ -101,9 +111,9 @@ struct MotionScript {
 
 /** A movement level answering from a script it borrows, as the script stands at each
  * question, the way a level with nothing in it would where the script is unset: reports do
- * nothing, the attack buttons ask a plain or strong attack, nothing is aimed at, sensed, held
- * or struck, nobody flies, bears a legend item or is restrained, and every step stands as it
- * was taken. */
+ * nothing, the attack buttons ask a plain or strong attack, nothing is aimed at, sensed, held,
+ * met or struck, nobody flies, bears a legend item or is restrained, and every step stands as
+ * it was taken. */
 class ScriptedMotion final : public game::PartyMotion::Level {
 public:
     /** Answers from a script with nothing set. */
@@ -181,6 +191,10 @@ public:
     bool comboImpact(usize body, usize thrower, f32 blow, const Vec3& from,
                      const Vec3& to) override {
         return m_script.comboImpact && m_script.comboImpact(body, thrower, blow, from, to);
+    }
+    std::optional<game::AttackTargetId> comboContact(usize body, const Vec3& from,
+                                                     const Vec3& to) const override {
+        return m_script.comboContact ? m_script.comboContact(body, from, to) : std::nullopt;
     }
     void advanceTurbo(usize index, s32 ticks, f32 seconds) override {
         if (m_script.advanceTurbo) {
