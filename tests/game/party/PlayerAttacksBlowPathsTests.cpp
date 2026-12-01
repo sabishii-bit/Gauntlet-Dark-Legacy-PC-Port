@@ -708,6 +708,11 @@ TEST_CASE("each party roster offers the families its blows land on, in its own o
 TEST_CASE("a charge's and a combo's ledger keys what they run into by its target id, and the "
           "creature either strikes waits on it instead",
           "[game][player-attacks][blow-paths][target-rosters]") {
+    // One path strikes the grunt and the great one in each run, so the wait each is left with,
+    // and the harm it took, are that path's own: within the second another path's blow by the
+    // same player is refused.
+    const BlowPath creatures = GENERATE(BlowPath::Charge, BlowPath::Combo);
+    CAPTURE(static_cast<s32>(creatures));
     BlowScene f;
     addGreatOne(f.root);
     loadFixtureWorld(f);
@@ -722,28 +727,32 @@ TEST_CASE("a charge's and a combo's ledger keys what they run into by its target
         BlowPath path;
         AttackTargetId key;
     };
-    const std::array<Touch, 8> touches{{
+    const std::array<Touch, 6> touches{{
         {{0, 0, 20}, 0.0f, BlowPath::Charge, AttackTargetId::of(TargetFamily::Wall, 0)},
         {{20, 0, 0}, 0.5f, BlowPath::Charge, AttackTargetId::of(TargetFamily::Barrel, 0)},
         {{-20, 0, 0}, 2.3f, BlowPath::Charge, AttackTargetId::of(TargetFamily::SafeRock, 0)},
-        {{20, 0, 20}, 1.5f, BlowPath::Charge, AttackTargetId::of(TargetFamily::Enemy, 0)},
-        {{20, 0, 20}, 1.5f, BlowPath::Combo, AttackTargetId::of(TargetFamily::Enemy, 0)},
+        {{20, 0, 20}, 1.5f, creatures, AttackTargetId::of(TargetFamily::Enemy, 0)},
         {{-20, 0, 20}, 1.0f, BlowPath::Combo, AttackTargetId::of(TargetFamily::Generator, 0)},
-        {{40, 0, 0}, 1.5f, BlowPath::Charge, AttackTargetId::of(TargetFamily::Critter, 0)},
-        {{40, 0, 0}, 1.5f, BlowPath::Combo, AttackTargetId::of(TargetFamily::Critter, 0)},
+        {{40, 0, 0}, 1.5f, creatures, AttackTargetId::of(TargetFamily::Critter, 0)},
     }};
     const s32 seat = f.striker().player();
     for (const Touch& touch : touches) {
         CAPTURE(touch.key.id());
         f.players[0].rammed.clear();
         f.standBefore(touch.at, touch.radius);
+        const TargetFamily family = touch.key.family();
+        const auto health = [&] {
+            return family == TargetFamily::Enemy ? f.opponents.enemies().healthOf(0)
+                                                 : f.opponents.critters().healthOf(0);
+        };
+        const f32 whole = health();
         land(f, touch.path, {}, 25, 0, touch.at);
         // What a charge's shove or a combo's flier strikes of the swarm or the great ones waits a
         // second for that player (PlayerMotion_DamageTarget's priority) instead of joining the
         // ledger.
-        const TargetFamily family = touch.key.family();
         if (family == TargetFamily::Enemy || family == TargetFamily::Critter) {
             CHECK(f.players[0].rammed.empty());
+            CHECK(health() < whole);
             CHECK((family == TargetFamily::Enemy
                        ? f.opponents.enemies().hitWaiting(0, static_cast<usize>(seat + 1))
                        : f.opponents.critters().hitWaiting(0, seat + 1)));
