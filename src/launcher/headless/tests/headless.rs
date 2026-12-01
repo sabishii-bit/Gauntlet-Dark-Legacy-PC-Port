@@ -1,7 +1,8 @@
 //! The headless program as the release scripts and developers run it: the version it reports, its
 //! check of the runtime its file carries, its reports of what a folder is to the launcher and to
-//! an install, its extraction of a Legends expansion's tree into a new folder, and its recovery of
-//! what jobs left unfinished in an installation's folder.
+//! an install, its extraction of a Legends expansion's tree into a new folder, its recovery of
+//! what jobs left unfinished in an installation's folder, and its report of the expansions in an
+//! installation.
 
 mod common;
 
@@ -15,13 +16,15 @@ use std::process::{Command, Output};
 use std::thread;
 use std::time::Instant;
 
-use gdl_files::{RETRY_INTERVAL, RETRY_WINDOW};
+use gdl_files::{RETRY_INTERVAL, RETRY_WINDOW, strip_verbatim};
 use gdl_fixtures::{
-    DiscSet, Edc, EntryState, InstallFixture, Listed, RuntimeFiles, append_sections_at, backdate,
-    listed, make_alpha_markers, snapshot, snapshot_outside, tree_listing, unhex,
+    DiscSet, Edc, EntryState, InstallFixture, Listed, MapKind, RuntimeFiles, append_sections_at,
+    backdate, listed, make_alpha_markers, map_at, pretty_json, sha256_hex, snapshot,
+    snapshot_outside, tree_listing, unhex,
 };
 use gdl_install::{
-    DOWNLOAD_PREFIX, RUNTIME_SECTION, STATE_DIR, UPDATE_STAGING_PREFIX, probe_game_version,
+    DOWNLOAD_PREFIX, MIN_LAUNCHER, RUNTIME_SECTION, STATE_DIR, UPDATE_STAGING_PREFIX,
+    probe_game_version,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -43,7 +46,7 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --inspect <dir> [--json] | --check-folder <dir> [--json] | \
                      --extract <n64|dreamcast> <dump> --output <dir> [--strict script] | \
                      --check-feed | --update <dir> [--yes] [--offline] | --recover <dir> | \
-                     --after-update <pid> | --version\n";
+                     --after-update <pid> | --expansions <dir> [--json] | --version\n";
 
 /// The line that answers arguments the program does not take, in a build with the test hooks,
 /// whose feed modes also read a loopback feed and which also installs and signs with the tests'
@@ -54,8 +57,8 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --extract <n64|dreamcast> <dump> --output <dir> [--strict script] | \
                      --check-feed [--feed <url>] | \
                      --update <dir> [--yes] [--offline | --feed <url>] | --recover <dir> | \
-                     --after-update <pid> | --install <image> <dir> | \
-                     --sign-test <file> <version> | --version\n";
+                     --after-update <pid> | --expansions <dir> [--json] | \
+                     --install <image> <dir> | --sign-test <file> <version> | --version\n";
 
 /// The features `--check-payload` lists for this build: none, as a release is built.
 #[cfg(not(feature = "test-hooks"))]
@@ -319,6 +322,12 @@ fn usage_errors_exit_2() {
         &["--after-update", ""],
         &["--after-update", "1", "--json"],
         &["--after-update", "1", "--recover", "folder"],
+        // Refused before any folder is looked at.
+        &["--expansions"],
+        &["--expansions", ""],
+        &["--expansions", "folder", "--json", "--json"],
+        &["--expansions", "folder", "--yes"],
+        &["--expansions", "folder", "--inspect", "folder"],
     ];
     for &args in cases {
         let output = run_program(args);
@@ -965,4 +974,129 @@ fn recover_refuses_an_installation_of_a_later_release() {
     assert_eq!(text(&output.stdout), "");
     // A job left by a later release's rules is that release's to recover.
     assert!(staging.is_dir(), "the staging was removed");
+}
+
+/// When the receipt the expansion test writes says its tree was installed, and last checked.
+const RECEIPT_TIME: &str = "2026-12-01T10:03:04Z";
+
+/// The receipt an install of the N64 expansion writes, by this program's version, for a tree
+/// whose manifest has the SHA-256 digest `manifest`: from a ROM of the test's own, whose path it
+/// remembers.
+fn n64_receipt(manifest: &str) -> Value {
+    json!({
+        "schema": 1,
+        "minLauncher": MIN_LAUNCHER,
+        "platform": "n64",
+        "layout": 1,
+        "source": {
+            "name": "legends.z64",
+            "size": 64,
+            "byteOrder": "big-endian",
+            "sha256": "1".repeat(64),
+            "canonicalSha1": "2".repeat(40),
+            "canonicalSha256": "3".repeat(64),
+            "path": "/dumps/legends.z64",
+        },
+        "verified": "cartridge",
+        "manifests": {"manifest.json": manifest},
+        "launcher": VERSION,
+        "installed": RECEIPT_TIME,
+        "checked": RECEIPT_TIME,
+        "intact": true,
+    })
+}
+
+#[test]
+fn expansions_reports_each_expansion_without_a_window() {
+    let Some(platform) = this_platform() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = RuntimeFiles::standard(platform, VERSION);
+    let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
+    // The N64 expansion on, as an install leaves it: its tree with its manifest at the top and
+    // two maps where the game looks, and its receipt beside it; and no Dreamcast expansion.
+    let n64 = fixture.root.join("n64");
+    let tree = n64.join("extracted");
+    let levels = tree.join("levels");
+    for map in ["mount1", "tower2"] {
+        map_at(&levels, map, MapKind::N64).unwrap();
+    }
+    let manifest = b"{\"files\": []}\n";
+    fs::write(tree.join("manifest.json"), manifest).unwrap();
+    let receipt = n64_receipt(&sha256_hex(manifest));
+    fs::write(n64.join("expansion.json"), pretty_json(&receipt)).unwrap();
+    let used = strip_verbatim(&fs::canonicalize(&levels).unwrap());
+    backdate(dir.path()).unwrap();
+    let before = snapshot(dir.path()).unwrap();
+
+    // In text, the folder given as a relative path, taken from the folder the program runs in.
+    let output = run_program_in(dir.path(), &["--expansions", "install"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(text(&output.stderr), "");
+    assert_eq!(
+        text(&output.stdout),
+        format!(
+            "expansion: n64\nstate: on\ntrees: extracted\nverified: cartridge\nlayout: 1\n\
+             installed: {RECEIPT_TIME}\nchecked: {RECEIPT_TIME}\nintact: yes\n\
+             source: legends.z64\ndumpPath: /dumps/legends.z64\nused: own {}\n\
+             expansion: dreamcast\nstate: absent\nused: none\n",
+            used.display()
+        )
+    );
+
+    // In JSON, every field of each, the receipt as it reads.
+    let output = run_program(&[
+        OsStr::new("--expansions"),
+        fixture.root.as_os_str(),
+        OsStr::new("--json"),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(text(&output.stderr), "");
+    assert!(text(&output.stdout).ends_with("}\n"), "{output:?}");
+    let parsed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        parsed,
+        json!({
+            "schema": 1,
+            "path": fixture.root.display().to_string(),
+            "expansions": [
+                {
+                    "expansion": "n64",
+                    "state": "on",
+                    "reason": null,
+                    "code": null,
+                    "detail": null,
+                    "trees": ["extracted"],
+                    "unknownNames": [],
+                    "variants": [],
+                    "cleanupPending": false,
+                    "receipt": receipt,
+                    "used": {
+                        "place": "own",
+                        "levels": used.display().to_string(),
+                        "maps": 2,
+                    },
+                },
+                {
+                    "expansion": "dreamcast",
+                    "state": "absent",
+                    "reason": null,
+                    "code": null,
+                    "detail": null,
+                    "trees": [],
+                    "unknownNames": [],
+                    "variants": [],
+                    "cleanupPending": false,
+                    "receipt": null,
+                    "used": null,
+                },
+            ],
+        })
+    );
+    // Neither report changed anything.
+    assert!(
+        snapshot(dir.path()).unwrap() == before,
+        "the folder changed"
+    );
 }

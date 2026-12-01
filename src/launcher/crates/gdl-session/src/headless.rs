@@ -6,15 +6,16 @@
 //! which reads the release feed once and reports its newest release for this system without
 //! downloading anything, `--update`, which plans an installation's update, or makes it, from the
 //! feed's newest release or the runtime the program's own file carries, `--recover`, which
-//! recovers whatever jobs a crash or a kill left unfinished in an installation's folder, and
+//! recovers whatever jobs a crash or a kill left unfinished in an installation's folder,
 //! `--after-update`, which a launcher copy that an update put in place runs first, to wait for
-//! the launcher that ran the update to exit and to remove the copy it ran from. A build with the
-//! test hooks also reads a loopback feed in place of GitHub's, holds the variable that names the
-//! fault point it kills itself at to naming one, and has `--install`, which installs the game from
-//! a GameCube disc's image as the window installs it, so that a rehearsal of an update makes its
-//! installation without one, and `--sign-test`, which signs a checksum list with the tests' own
-//! key as the release signing signs one, so that the rehearsal's release is checked as a signed
-//! release is.
+//! the launcher that ran the update to exit and to remove the copy it ran from, and
+//! `--expansions`, which reports the state of each Legends expansion in an installation's folder
+//! and the copy of it the game would use. A build with the test hooks also reads a loopback feed
+//! in place of GitHub's, holds the variable that names the fault point it kills itself at to
+//! naming one, and has `--install`, which installs the game from a GameCube disc's image as the
+//! window installs it, so that a rehearsal of an update makes its installation without one, and
+//! `--sign-test`, which signs a checksum list with the tests' own key as the release signing signs
+//! one, so that the rehearsal's release is checked as a signed release is.
 //! They run before anything builds a window, and what they print is technical text for whoever
 //! runs them, never words for players. A run is handed its arguments, its build, its own file's
 //! sections and the streams to write to, so that every mode runs inside a test as it runs in the
@@ -36,6 +37,7 @@ use gdl_files::{
 };
 #[cfg(feature = "test-hooks")]
 use gdl_files::{FilesError, read_bounded};
+use gdl_install::expansions;
 use gdl_install::{
     AFTER_UPDATE_OPTION, Access, Changes, ComponentAttributes, DestinationReport, FolderError,
     FolderState, INSPECTION_SCHEMA, Inspection, InstallFolder, InstallationSummary, Linger,
@@ -59,6 +61,7 @@ use gdl_release::{MAX_LIST_LEN, SIGNATURE_SUFFIX};
 use serde::Serialize;
 
 use crate::codes::{self, Report};
+use crate::expansion_report::{status_json, status_text};
 use crate::extraction::{
     Counts, ExtractRequest, ExtractSummary, StrictnessChoice, extract_to_new_folder, output_name,
 };
@@ -80,7 +83,7 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --inspect <dir> [--json] | --check-folder <dir> [--json] | \
                      --extract <n64|dreamcast> <dump> --output <dir> [--strict script] | \
                      --check-feed | --update <dir> [--yes] [--offline] | --recover <dir> | \
-                     --after-update <pid> | --version";
+                     --after-update <pid> | --expansions <dir> [--json] | --version";
 
 /// The line that answers arguments the program does not take, in a build with the test hooks,
 /// whose feed modes also read a loopback feed and which also installs and signs with the tests'
@@ -91,8 +94,8 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --extract <n64|dreamcast> <dump> --output <dir> [--strict script] | \
                      --check-feed [--feed <url>] | \
                      --update <dir> [--yes] [--offline | --feed <url>] | --recover <dir> | \
-                     --after-update <pid> | --install <image> <dir> | \
-                     --sign-test <file> <version> | --version";
+                     --after-update <pid> | --expansions <dir> [--json] | \
+                     --install <image> <dir> | --sign-test <file> <version> | --version";
 
 /// Whether this build carries the test hooks, whose feed modes take [`FEED_OPTION`].
 const TEST_HOOKS: bool = cfg!(feature = "test-hooks");
@@ -113,7 +116,7 @@ const CHECK_FOLDER_OPTION: &str = "--check-folder";
 /// file's own.
 const PAYLOAD_OPTION: &str = "--payload";
 
-/// The option of `--inspect` and `--check-folder` that makes them report in JSON.
+/// The option of `--inspect`, `--check-folder` and `--expansions` that makes them report in JSON.
 const JSON_OPTION: &str = "--json";
 
 /// The mode that extracts a Legends expansion's tree: the expansion, then the dump, follow it.
@@ -146,6 +149,10 @@ const OFFLINE_OPTION: &str = "--offline";
 /// The mode that recovers whatever jobs were left unfinished in the folder after it.
 const RECOVER_OPTION: &str = "--recover";
 
+/// The mode that reports the state of each Legends expansion in the installation in the folder
+/// after it.
+const EXPANSIONS_OPTION: &str = "--expansions";
+
 /// The option of `--check-feed` and `--update` that, in a build with the test hooks, reads the
 /// loopback feed at the URL after it in place of GitHub's.
 const FEED_OPTION: &str = "--feed";
@@ -163,7 +170,7 @@ const SIGN_TEST_OPTION: &str = "--sign-test";
 /// The options that choose a mode: arguments with none of them are no headless run. The last is
 /// the mode a hand-over starts the launcher copy an update put in place with, the id of the
 /// process that ran the update after it.
-const MODE_OPTIONS: [&str; 9] = [
+const MODE_OPTIONS: [&str; 10] = [
     VERSION_OPTION,
     CHECK_PAYLOAD_OPTION,
     INSPECT_OPTION,
@@ -172,6 +179,7 @@ const MODE_OPTIONS: [&str; 9] = [
     CHECK_FEED_OPTION,
     UPDATE_OPTION,
     RECOVER_OPTION,
+    EXPANSIONS_OPTION,
     AFTER_UPDATE_OPTION,
 ];
 
@@ -200,13 +208,13 @@ const OPTION_PREFIX: &str = "--";
 const NO_FEATURES: &str = "none";
 
 /// What joins the names of a list that a report gives on one line.
-const LIST_SEPARATOR: &str = ", ";
+pub(crate) const LIST_SEPARATOR: &str = ", ";
 
 /// The schema of the report `--check-folder` writes.
 const CHECK_FOLDER_SCHEMA: u32 = 1;
 
 /// How a text report writes a question that the judging answered yes.
-const YES: &str = "yes";
+pub(crate) const YES: &str = "yes";
 
 /// How a text report writes a question that the judging answered no.
 const NO: &str = "no";
@@ -215,9 +223,9 @@ const NO: &str = "no";
 const UNKNOWN: &str = "unknown";
 
 /// How a text report writes an entry that the judging looked for and found nowhere, a reparse tag
-/// that an entry does not have, and a release or a release's signature that the feed does not
-/// hold.
-const NOWHERE: &str = "none";
+/// that an entry does not have, a release or a release's signature that the feed does not hold,
+/// and a copy of an expansion the game would find nowhere or a dump a receipt names none of.
+pub(crate) const NOWHERE: &str = "none";
 
 /// How a plan, and an update, write that nothing newer than the installed release is at hand.
 const UP_TO_DATE: &str = "upToDate";
@@ -247,12 +255,12 @@ pub fn open_own_file() -> OwnFile {
 
 /// Runs the headless mode that `args`, the program's arguments after its own name, ask for, and
 /// gives back its exit code; or `None` when no argument is `--check-payload`, `--inspect`,
-/// `--check-folder`, `--extract`, `--check-feed`, `--update`, `--recover`, `--after-update` or
-/// `--version`, nor in a build with the test hooks `--install` or `--sign-test`, which is no
-/// headless run. A mode writes its report to `out` and a refusal to `err`. Arguments that ask for
-/// a mode in a form it does not take get the usage line on `err` and [`EXIT_USAGE`]. An option's
-/// value is the argument after it, which must not be empty or begin with `--`; options may come in
-/// any order, each at most once.
+/// `--check-folder`, `--extract`, `--check-feed`, `--update`, `--recover`, `--after-update`,
+/// `--expansions` or `--version`, nor in a build with the test hooks `--install` or `--sign-test`,
+/// which is no headless run. A mode writes its report to `out` and a refusal to `err`. Arguments
+/// that ask for a mode in a form it does not take get the usage line on `err` and [`EXIT_USAGE`].
+/// An option's value is the argument after it, which must not be empty or begin with `--`; options
+/// may come in any order, each at most once.
 ///
 /// - `--version` writes the build's version.
 /// - `--check-payload` checks the runtime the launcher file carries, its sections as `own` holds
@@ -362,6 +370,17 @@ pub fn open_own_file() -> OwnFile {
 ///   decimal of 1 or more, and not this process's own; any other is a usage error. A wait or a
 ///   sweep the system or the installation refused is the line
 ///   `error: <code> (<rule>): <detail>`, and [`EXIT_REFUSED`].
+/// - `--expansions <dir>` reports the state of each Legends expansion, N64 then Dreamcast, in the
+///   installation in the folder, `<dir>` made absolute, as [`expansions::status`] tells it for a
+///   launcher of the build's version, changing nothing and taking no lock, so that it runs beside
+///   a job. For each expansion it writes `expansion: <n64|dreamcast>` and `state: <state>`, then a
+///   `name: value` line for each field that holds something, a list's names on one line and a
+///   control character in a value written as its escape: the state's reason, code and detail, the
+///   trees that stand, what the receipt records, the names that are not the launcher's, whether a
+///   change's cleanup is left, and, for every state but `unavailable`, the copy the game would
+///   use, `used: <place> <folder>` or `used: none`. With `--json` it writes every field as JSON,
+///   the receipt as it reads among them. Whatever the folder holds, it exits [`EXIT_OK`]: what
+///   goes wrong is a state.
 ///
 /// A build with the test hooks, which a release never is, takes `--feed <url>` beside
 /// `--check-feed`, and beside `--update` without `--offline`: the mode then reads the loopback feed
@@ -396,8 +415,9 @@ pub fn open_own_file() -> OwnFile {
 /// quotes from a dump, hold. A report that cannot be written to its stream gives
 /// [`EXIT_REFUSED`], since nobody saw it.
 ///
-/// Panics when `--inspect`, `--check-feed`, `--update`, `--recover` or `--after-update` runs as a
-/// build whose version is not a semantic version, which no build script lets a build be.
+/// Panics when `--inspect`, `--check-feed`, `--update`, `--recover`, `--after-update` or
+/// `--expansions` runs as a build whose version is not a semantic version, which no build script
+/// lets a build be.
 pub fn run(
     args: &[OsString],
     build: &Build<'_>,
@@ -450,6 +470,7 @@ pub fn run(
         // A process never waits for itself: its own id names no launcher an update replaced.
         Mode::AfterUpdate { pid } if pid == process::id() => usage(err),
         Mode::AfterUpdate { pid } => after_update_mode(pid, build, out, err),
+        Mode::Expansions { folder, json } => expansions_mode(Path::new(folder), json, build, out),
         #[cfg(feature = "test-hooks")]
         Mode::Install { image, folder } => {
             install_mode(Path::new(image), Path::new(folder), build, own, out, err)
@@ -554,6 +575,9 @@ enum Mode<'a> {
     Recover { folder: &'a OsStr },
     /// `--after-update`, for the launcher process whose id is `pid`.
     AfterUpdate { pid: u32 },
+    /// `--expansions`, of the installation in `folder`, reported as JSON when `json` says so,
+    /// else as text.
+    Expansions { folder: &'a OsStr, json: bool },
     /// `--install`, from the GameCube disc image at `image` into `folder`.
     #[cfg(feature = "test-hooks")]
     Install { image: &'a OsStr, folder: &'a OsStr },
@@ -582,6 +606,8 @@ enum Chosen<'a> {
     Recover(&'a OsStr),
     /// `--after-update`, with the process id after it, as it was given.
     AfterUpdate(&'a OsStr),
+    /// `--expansions`, with the folder after it.
+    Expansions(&'a OsStr),
     /// `--install`, with the image and the folder after it.
     #[cfg(feature = "test-hooks")]
     Install(&'a OsStr, &'a OsStr),
@@ -628,6 +654,7 @@ fn parse(args: &[OsString]) -> Result<Mode<'_>, Misused> {
             Some(UPDATE_OPTION) => Chosen::Update(value(&mut rest)?),
             Some(RECOVER_OPTION) => Chosen::Recover(value(&mut rest)?),
             Some(AFTER_UPDATE_OPTION) => Chosen::AfterUpdate(value(&mut rest)?),
+            Some(EXPANSIONS_OPTION) => Chosen::Expansions(value(&mut rest)?),
             #[cfg(feature = "test-hooks")]
             Some(INSTALL_OPTION) => Chosen::Install(value(&mut rest)?, value(&mut rest)?),
             #[cfg(feature = "test-hooks")]
@@ -716,6 +743,9 @@ fn parse(args: &[OsString]) -> Result<Mode<'_>, Misused> {
         }
         (Some(Chosen::AfterUpdate(pid)), None, false, (None, false), (false, false, None)) => {
             process_id(pid).map(|pid| Mode::AfterUpdate { pid })
+        }
+        (Some(Chosen::Expansions(folder)), None, json, (None, false), (false, false, None)) => {
+            Ok(Mode::Expansions { folder, json })
         }
         #[cfg(feature = "test-hooks")]
         (
@@ -893,7 +923,7 @@ fn install_names() -> Vec<RelPath> {
 }
 
 /// `view` as a JSON report writes it: pretty, and ending in a line end.
-fn json_report(view: &impl Serialize) -> String {
+pub(crate) fn json_report(view: &impl Serialize) -> String {
     let mut text = serde_json::to_string_pretty(view).expect("a report's fields are all JSON");
     text.push('\n');
     text
@@ -1930,6 +1960,22 @@ fn print_retired(swept: &RetiredSweep, out: &mut dyn Write) -> io::Result<()> {
     written(out, &text_report(vec![("retired", what)]))
 }
 
+/// `--expansions`: reports to `out` the state of each expansion, N64 then Dreamcast, in the
+/// installation at `folder`, made absolute, as a launcher of the build's version finds it, as JSON
+/// when `json` says so. A folder that cannot be made absolute is looked at as it was given, as an
+/// expansion's status looks at one, and so is still reported.
+fn expansions_mode(folder: &Path, json: bool, build: &Build<'_>, out: &mut dyn Write) -> u8 {
+    let running = running_version(build);
+    let root = absolute_lexical(folder).unwrap_or_else(|_| folder.to_path_buf());
+    let statuses = Expansion::ALL.map(|expansion| expansions::status(&root, expansion, &running));
+    let report = if json {
+        status_json(&shown(&root), &statuses)
+    } else {
+        status_text(&statuses)
+    };
+    reported(out, &report)
+}
+
 /// `--install`, in a build with the test hooks: installs the game from the GameCube disc image at
 /// `image` into the folder at `folder`, from the runtime the program's own file, `own`, carries, as
 /// a launcher of the build's version plans and makes an install, recording the folder in no list
@@ -2347,7 +2393,7 @@ impl<'a> InspectionView<'a> {
 
 /// A text report of `lines`, each name and value pair a `name: value` line, the value written as
 /// [`text_value`] writes it, since a folder's names and records may hold any character.
-fn text_report(lines: Vec<(&str, String)>) -> String {
+pub(crate) fn text_report(lines: Vec<(&str, String)>) -> String {
     lines
         .into_iter()
         .map(|(name, value)| format!("{name}: {}\n", text_value(&value)))
@@ -2623,7 +2669,7 @@ impl ComponentView {
 
 /// How a text report writes the answer to a question: `yes`, `no`, or `unknown` when the judging
 /// did not ask it.
-fn answer(value: Option<bool>) -> String {
+pub(crate) fn answer(value: Option<bool>) -> String {
     match value {
         Some(true) => YES,
         Some(false) => NO,
@@ -2634,7 +2680,7 @@ fn answer(value: Option<bool>) -> String {
 
 /// `path` as a report shows it: without a verbatim prefix, and with a name that is not Unicode
 /// shown as near as it can be.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     strip_verbatim(path).display().to_string()
 }
 
@@ -3204,6 +3250,55 @@ mod tests {
             (&["--after-update", "1", "--version"], "two modes"),
             (&["--after-update", "1", "--recover", "folder"], "two modes"),
             (&["--update", "folder", "--after-update", "1"], "two modes"),
+            (&["--expansions"], "--expansions without a folder"),
+            (&["--expansions", ""], "--expansions with an empty folder"),
+            (
+                &["--expansions", "--json"],
+                "--expansions followed by an option",
+            ),
+            (&["--json", "--expansions"], "--expansions at the end"),
+            (&["--expansions", "folder", "other"], "a second folder"),
+            (
+                &["--expansions", "a", "--expansions", "b"],
+                "--expansions twice",
+            ),
+            (
+                &["--expansions", "folder", "--json", "--json"],
+                "--json twice",
+            ),
+            (
+                &["--expansions", "folder", "--yes"],
+                "--yes beside --expansions",
+            ),
+            (
+                &["--expansions", "folder", "--offline"],
+                "--offline beside --expansions",
+            ),
+            (
+                &["--expansions", "folder", "--payload", "a.zip"],
+                "--payload beside --expansions",
+            ),
+            (
+                &["--expansions", "folder", "--output", "out"],
+                "--output beside --expansions",
+            ),
+            (
+                &["--expansions", "folder", "--strict", "script"],
+                "--strict beside --expansions",
+            ),
+            (&["--expansions", "folder", "--version"], "two modes"),
+            (
+                &["--inspect", "folder", "--expansions", "folder"],
+                "two modes",
+            ),
+            (
+                &["--expansions", "folder", "--recover", "folder"],
+                "two modes",
+            ),
+            (
+                &["--after-update", "1", "--expansions", "folder"],
+                "two modes",
+            ),
         ];
         for &(args, what) in cases {
             let ran = run_release(args);
@@ -3221,7 +3316,8 @@ mod tests {
             "usage: gdl-launcher-headless --check-payload [--payload <zip>] | --inspect <dir> \
              [--json] | --check-folder <dir> [--json] | --extract <n64|dreamcast> <dump> \
              --output <dir> [--strict script] | --check-feed | --update <dir> [--yes] \
-             [--offline] | --recover <dir> | --after-update <pid> | --version"
+             [--offline] | --recover <dir> | --after-update <pid> | --expansions <dir> [--json] | \
+             --version"
         );
         // A build with the test hooks reads a loopback feed too, installs, and signs with the
         // tests' own key.
@@ -3232,7 +3328,8 @@ mod tests {
              [--json] | --check-folder <dir> [--json] | --extract <n64|dreamcast> <dump> \
              --output <dir> [--strict script] | --check-feed [--feed <url>] | --update <dir> \
              [--yes] [--offline | --feed <url>] | --recover <dir> | --after-update <pid> | \
-             --install <image> <dir> | --sign-test <file> <version> | --version"
+             --expansions <dir> [--json] | --install <image> <dir> | \
+             --sign-test <file> <version> | --version"
         );
     }
 
@@ -3317,6 +3414,7 @@ mod tests {
             &["--inspect", "dir", "--feed", LOOPBACK_BASE],
             &["--recover", "dir", "--feed", LOOPBACK_BASE],
             &["--after-update", "1", "--feed", LOOPBACK_BASE],
+            &["--expansions", "dir", "--feed", LOOPBACK_BASE],
             &["--check-feed", "--feed", "https://api.github.com/"],
             &["--check-feed", "--feed", "http://localhost:8080/"],
             &["--update", "dir", "--feed", "http://127.0.0.1:8080/x/"],
@@ -3860,6 +3958,8 @@ mod tests {
             &["--yes", "--offline", "folder"],
             &["--after-update=1"],
             &["--After-Update", "1"],
+            &["--expansions=folder"],
+            &["--Expansions", "folder"],
             &["--install=game.iso", "dir"],
             &["--Install", "game.iso", "dir"],
             &["--sign-test=list.txt", "1.0.0"],
@@ -4415,6 +4515,119 @@ mod tests {
         run_as(&["--inspect", "folder"], &build, &mut Ok(None));
     }
 
+    /// Tells the expansions of the folder at `root` as the release build, as JSON when `json` says
+    /// so, held to change nothing in the folder above it, and gives back the report, which the
+    /// mode always writes.
+    #[track_caller]
+    fn expansions_told(root: &Path, json: bool) -> String {
+        let watched = root.parent().unwrap();
+        backdate(watched).unwrap();
+        let before = snapshot(watched).unwrap();
+        let mut args = vec![OsStr::new("--expansions"), root.as_os_str()];
+        if json {
+            args.push(OsStr::new("--json"));
+        }
+        let ran = run_release(args.as_slice());
+        assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
+        assert_eq!(ran.err, "");
+        assert!(snapshot(watched).unwrap() == before, "the folder changed");
+        ran.out
+    }
+
+    #[test]
+    fn the_expansions_of_a_folder_are_told_in_text_and_json() {
+        let Some(platform) = this_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = RuntimeFiles::standard(platform.as_str(), VERSION);
+        let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
+        // A tree of N64 maps that the launcher did not write, beside a file of the player's.
+        let n64 = fixture.root.join(Expansion::N64.as_str());
+        let levels = n64.join("extracted").join("levels");
+        map_at(&levels, "mount1", MapKind::N64).unwrap();
+        fs::write(n64.join("notes.txt"), b"mine").unwrap();
+        let levels = strip_verbatim(&fs::canonicalize(&levels).unwrap());
+
+        // N64 first, then Dreamcast, each told as its status tells it.
+        assert_eq!(
+            expansions_told(&fixture.root, false),
+            format!(
+                "expansion: n64\nstate: foreign\ncode: expansion.foreign\ntrees: extracted\n\
+                 unknownNames: notes.txt\nused: own {}\nexpansion: dreamcast\nstate: absent\n\
+                 used: none\n",
+                levels.display()
+            )
+        );
+        let parsed: Value = serde_json::from_str(&expansions_told(&fixture.root, true)).unwrap();
+        assert_eq!(
+            parsed,
+            json!({
+                "schema": 1,
+                "path": fixture.root.display().to_string(),
+                "expansions": [
+                    {
+                        "expansion": "n64",
+                        "state": "foreign",
+                        "reason": null,
+                        "code": "expansion.foreign",
+                        "detail": null,
+                        "trees": ["extracted"],
+                        "unknownNames": ["notes.txt"],
+                        "variants": [],
+                        "cleanupPending": false,
+                        "receipt": null,
+                        "used": {
+                            "place": "own",
+                            "levels": levels.display().to_string(),
+                            "maps": 1,
+                        },
+                    },
+                    {
+                        "expansion": "dreamcast",
+                        "state": "absent",
+                        "reason": null,
+                        "code": null,
+                        "detail": null,
+                        "trees": [],
+                        "unknownNames": [],
+                        "variants": [],
+                        "cleanupPending": false,
+                        "receipt": null,
+                        "used": null,
+                    },
+                ],
+            })
+        );
+
+        // A folder that holds no installation of the launcher's: no expansion is there to tell
+        // of, nor a game to start, and the folder's state is the detail.
+        let empty = dir.path().join("empty");
+        fs::create_dir(&empty).unwrap();
+        let unavailable = |name: &str| {
+            format!(
+                "expansion: {name}\nstate: unavailable\nreason: noInstallation\n\
+                 code: expansion.baseMissing\ndetail: empty\n"
+            )
+        };
+        assert_eq!(
+            expansions_told(&empty, false),
+            unavailable("n64") + &unavailable("dreamcast")
+        );
+        let parsed: Value = serde_json::from_str(&expansions_told(&empty, true)).unwrap();
+        assert_eq!(parsed["path"], empty.display().to_string());
+        for (told, name) in parsed["expansions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(["n64", "dreamcast"])
+        {
+            assert_eq!(told["expansion"], name);
+            assert_eq!(told["state"], "unavailable");
+            assert_eq!(told["used"], Value::Null);
+        }
+    }
+
     #[test]
     fn a_report_that_cannot_be_written_fails_the_run() {
         let dir = tempfile::tempdir().unwrap();
@@ -4449,6 +4662,21 @@ mod tests {
         let recovering = [OsString::from("--recover"), dir.path().into()];
         assert_eq!(
             run(&recovering, &RELEASE, &mut own, &mut Closed, &mut err),
+            Some(EXIT_REFUSED)
+        );
+        // A folder's expansions told, in text and in JSON, whose report is lost.
+        let telling = [OsString::from("--expansions"), dir.path().into()];
+        assert_eq!(
+            run(&telling, &RELEASE, &mut own, &mut Closed, &mut err),
+            Some(EXIT_REFUSED)
+        );
+        let telling_json = [
+            OsString::from("--expansions"),
+            dir.path().into(),
+            OsString::from("--json"),
+        ];
+        assert_eq!(
+            run(&telling_json, &RELEASE, &mut own, &mut Closed, &mut err),
             Some(EXIT_REFUSED)
         );
         // A runtime that verifies and loses its report, as the release scripts' check could. No
