@@ -11,6 +11,7 @@ mod compat;
 #[cfg(all(test, windows))]
 mod default_error_mode;
 mod destination;
+pub mod expansions;
 mod faults;
 mod folder;
 #[cfg(test)]

@@ -1,0 +1,11 @@
+//! The Legends expansions in an installation the launcher made, installed from the player's own
+//! dumps. Under each expansion's folder the launcher owns only the expansion's tree, on or off,
+//! and the tree's receipt beside it, and leaves every other name there as it stands.
+
+mod names;
+
+pub use names::{
+    DREAMCAST_JOURNAL, DREAMCAST_RETIRED_PREFIX, DREAMCAST_STAGING_PREFIX, EXPANSION_RECEIPT,
+    EXTRACTED, EXTRACTED_OFF, N64_JOURNAL, N64_RETIRED_PREFIX, N64_STAGING_PREFIX, OWNED_NAMES,
+    TreeName, journal_name, retired_prefix, staging_prefix,
+};

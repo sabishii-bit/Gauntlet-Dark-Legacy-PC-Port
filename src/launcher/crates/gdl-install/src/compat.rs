@@ -11,6 +11,9 @@ use gdl_files::{PENDING_SUFFIX, is_staging_name, pending_path};
 use gdl_release::{FIRST_SCHEMA, Version, stamp_allows};
 use serde_json::{Map, Value};
 
+use crate::expansions::{
+    DREAMCAST_JOURNAL, DREAMCAST_STAGING_PREFIX, N64_JOURNAL, N64_STAGING_PREFIX,
+};
 use crate::folder::{JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE};
 use crate::install::{DISC_FILES, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX};
 use crate::update::{DOWNLOAD_PREFIX, UPDATE_BACKUP, UPDATE_JOURNAL, UPDATE_STAGING_PREFIX};
@@ -24,12 +27,13 @@ pub use gdl_release::MIN_LAUNCHER;
 pub const JOURNAL_SCHEMA: u64 = 1;
 
 /// The journals this launcher keeps under `.gdl-launcher/journal/`, one for each kind of job it
-/// runs: an install, an update and a change to either expansion.
+/// runs: an install, an update and a change to either expansion. Each is its job's constant, so
+/// that each name has one spelling.
 pub const JOURNAL_NAMES: [&str; 4] = [
     INSTALL_JOURNAL,
     UPDATE_JOURNAL,
-    "expansion-n64.json",
-    "expansion-dreamcast.json",
+    N64_JOURNAL,
+    DREAMCAST_JOURNAL,
 ];
 
 /// The key of a state file's schema, in its top-level object.
@@ -60,13 +64,13 @@ pub(crate) const FIXED_NAMES: [(&str, StateName); 8] = [
 
 /// The prefixes of the folders a job makes directly under `.gdl-launcher/`, each followed by a
 /// random part of [`STAGING_RANDOM_CHARS`](gdl_files::STAGING_RANDOM_CHARS) ASCII letters and
-/// digits, as [`is_staging_name`] tells, and what each holds. The install's and the update's are
-/// their jobs' constants.
+/// digits, as [`is_staging_name`] tells, and what each holds. Each is its job's constant: the
+/// install's, the update's and each expansion's.
 pub(crate) const RANDOM_PREFIXES: [(&str, StateName); 5] = [
     (INSTALL_STAGING_PREFIX, StateName::Staging),
     (UPDATE_STAGING_PREFIX, StateName::Staging),
-    ("stage-n64-", StateName::Staging),
-    ("stage-dreamcast-", StateName::Staging),
+    (N64_STAGING_PREFIX, StateName::Staging),
+    (DREAMCAST_STAGING_PREFIX, StateName::Staging),
     (DOWNLOAD_PREFIX, StateName::Download),
 ];
 
@@ -167,7 +171,9 @@ pub enum StateName {
     Download,
     /// `update-backup`: what an update or a repair replaced.
     UpdateBackup,
-    /// `retired-` and more: what an update or an expansion change put aside.
+    /// `retired-` and more: a launcher copy an update put aside (`retired-launcher-` and more), or
+    /// the names a change to an expansion moved out of its folder (`retired-n64-` or
+    /// `retired-dreamcast-` and a random part).
     Retired,
     /// `bin`: the copy of the window program a Linux launcher runs.
     Bin,
