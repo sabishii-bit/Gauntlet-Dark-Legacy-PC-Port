@@ -20,6 +20,10 @@ use crate::compat::Access;
 use crate::folder::InstallFolder;
 use crate::inspect::{FolderState, Inspection, InstallationSummary, Relation};
 
+/// How many times, at most, status reads an expansion's names while its journal keeps changing
+/// around them; past that, what it read last is judged.
+const MOST_NAME_READS: usize = 3;
+
 /// What an expansion's card shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExpansionState {
@@ -229,6 +233,27 @@ pub(crate) fn status_with(
     running: &Version,
     layout: u64,
 ) -> ExpansionStatus {
+    status_reading(root, expansion, running, layout, &|_| {})
+}
+
+/// What status reads of an expansion in turn, which a job beside it may change in between.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StatusRead {
+    /// The expansion's journal.
+    Journal,
+    /// What stands at the launcher's names in the expansion's folder, and the receipt.
+    Names,
+}
+
+/// The state of `expansion` as [`status_with`] tells it, calling `reading` before each read of
+/// the expansion's journal and of its names, so that a test can move a job on between them.
+fn status_reading(
+    root: &Path,
+    expansion: Expansion,
+    running: &Version,
+    layout: u64,
+    reading: &dyn Fn(StatusRead),
+) -> ExpansionStatus {
     let root = absolute_lexical(root).unwrap_or_else(|_| root.to_path_buf());
     let inspection = InstallFolder::inspect(&root, running);
     // A later launcher's state decides before the installation, whatever it holds; its receipt
@@ -243,7 +268,7 @@ pub(crate) fn status_with(
                 .alone(expansion);
         }
     };
-    let found = Found::at(&root, expansion, running, layout);
+    let found = Found::at(&root, expansion, running, layout, reading);
     let verdict = match installation {
         None => Verdict::of(ExpansionState::Newer, StatusReason::InstallationNewer),
         Some(installation) if installation.relation == Relation::Older => {
@@ -325,21 +350,45 @@ struct Found {
 
 impl Found {
     /// Reads what `expansion`'s state in the installation at `root` is told from, for the
-    /// launcher of version `running`, which writes trees of the layout `layout`.
-    fn at(root: &Path, expansion: Expansion, running: &Version, layout: u64) -> Found {
-        let looked = look(root, expansion);
-        let receipt = looked
-            .as_ref()
-            .is_ok_and(|looked| looked.receipt == Entry::File)
-            .then(|| {
-                let path = root.join(expansion.as_str()).join(EXPANSION_RECEIPT);
-                ExpansionReceipt::read(&path, expansion, running, layout)
-            });
-        Found {
-            journal: read_journal(root, expansion, running),
-            looked,
-            receipt,
-            used: shadow_report(root, expansion),
+    /// launcher of version `running`, which writes trees of the layout `layout`, calling
+    /// `reading` before each read of the journal and of the names.
+    ///
+    /// The journal is read before the names and again after them, and the names are judged
+    /// against the journal only when it read the same both times: a job beside the status that
+    /// moved on meanwhile may have moved a name, and the names are then read again, at most
+    /// [`MOST_NAME_READS`] times in all.
+    fn at(
+        root: &Path,
+        expansion: Expansion,
+        running: &Version,
+        layout: u64,
+        reading: &dyn Fn(StatusRead),
+    ) -> Found {
+        reading(StatusRead::Journal);
+        let mut journal = read_journal(root, expansion, running);
+        let mut reads = 0;
+        loop {
+            reads += 1;
+            reading(StatusRead::Names);
+            let looked = look(root, expansion);
+            let receipt = looked
+                .as_ref()
+                .is_ok_and(|looked| looked.receipt == Entry::File)
+                .then(|| {
+                    let path = root.join(expansion.as_str()).join(EXPANSION_RECEIPT);
+                    ExpansionReceipt::read(&path, expansion, running, layout)
+                });
+            reading(StatusRead::Journal);
+            let after = read_journal(root, expansion, running);
+            if after == journal || reads == MOST_NAME_READS {
+                return Found {
+                    journal: after,
+                    looked,
+                    receipt,
+                    used: shadow_report(root, expansion),
+                };
+            }
+            journal = after;
         }
     }
 
@@ -553,6 +602,7 @@ fn folder_state(inspection: &Inspection) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -567,7 +617,10 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{ExpansionState, ExpansionStatus, StatusReason, status, status_with};
+    use super::{
+        ExpansionState, ExpansionStatus, StatusRead, StatusReason, status, status_reading,
+        status_with,
+    };
     use crate::catalog::{ASSETS_FOLDER, CopyPlace, GAME_ASSETS, UsedCopy, levels_of};
     use crate::compat::{Access, MIN_LAUNCHER};
     use crate::expansions::journal::ExpansionJournal;
@@ -1392,6 +1445,77 @@ mod tests {
             ExpansionStatus {
                 cleanup_pending: true,
                 ..nothing_of(Expansion::Dreamcast)
+            }
+        );
+    }
+
+    /// The status of `expansion` in the installation at `root` for the first launcher, with
+    /// `between` called before each of its reads of the journal and of the names.
+    fn read_between(
+        root: &Path,
+        expansion: Expansion,
+        between: &dyn Fn(StatusRead),
+    ) -> ExpansionStatus {
+        status_reading(root, expansion, &running(), EXPANSION_LAYOUT, between)
+    }
+
+    #[test]
+    fn a_change_that_ends_while_its_names_are_read_is_told_as_it_ended() {
+        // A removal has moved the tree away and not yet the receipt, and it ends just after the
+        // names are first read: the receipt goes, and the journal is committed. Told against the
+        // journal that then stands, those names would be a receipt without its tree.
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        fs::remove_dir_all(tree_at(&root, Expansion::N64, TreeName::On)).unwrap();
+        let removal = shaped(ExpansionChange::Remove, Expansion::N64);
+        write_journal(&root, Expansion::N64, &journal_bytes(&removal));
+        let names_read = Cell::new(false);
+        let ended = Cell::new(false);
+        let status = read_between(&root, Expansion::N64, &|read| match read {
+            StatusRead::Names => names_read.set(true),
+            StatusRead::Journal if names_read.get() && !ended.replace(true) => {
+                fs::remove_file(receipt_at(&root, Expansion::N64)).unwrap();
+                let committed = ExpansionJournal {
+                    phase: ExpansionPhase::Committed,
+                    ..removal.clone()
+                };
+                write_journal(&root, Expansion::N64, &journal_bytes(&committed));
+            }
+            StatusRead::Journal => {}
+        });
+        assert!(ended.get());
+        assert_eq!(
+            status,
+            ExpansionStatus {
+                cleanup_pending: true,
+                ..nothing_of(Expansion::N64)
+            }
+        );
+    }
+
+    #[test]
+    fn a_change_that_begins_while_status_reads_is_installing() {
+        // No change stands as the journal is first read; a removal then begins and moves the tree
+        // away before the names are read. The journal read after them tells of the change.
+        let (_dir, root) = installation();
+        let receipt = install(&root, Expansion::N64, TreeName::On);
+        let began = Cell::new(false);
+        let status = read_between(&root, Expansion::N64, &|read| {
+            if read == StatusRead::Names && !began.replace(true) {
+                let removal = shaped(ExpansionChange::Remove, Expansion::N64);
+                write_journal(&root, Expansion::N64, &journal_bytes(&removal));
+                fs::remove_dir_all(tree_at(&root, Expansion::N64, TreeName::On)).unwrap();
+            }
+        });
+        assert!(began.get());
+        assert_eq!(
+            status,
+            ExpansionStatus {
+                state: ExpansionState::Installing,
+                reason: Some(StatusReason::JobLeft),
+                detail: Some("remove swapping".to_owned()),
+                receipt: Some(receipt),
+                ..nothing_of(Expansion::N64)
             }
         );
     }
