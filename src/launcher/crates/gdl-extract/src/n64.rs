@@ -501,10 +501,13 @@ mod tests {
     use std::fs;
 
     use gdl_files::{Cancel, Job, ROMDISK_NAMES, Staging};
-    use gdl_fixtures::{RomFile, WadOrder, reorder, rom, set_word, sha256_hex, unhex, wad};
+    use gdl_fixtures::{
+        RomFile, WadOrder, expansion_rom, expansion_rom_files, reorder, rom, set_game_code,
+        set_word, sha256_hex, unhex, wad,
+    };
     use gdl_media::{
-        COMPRESSED, MediaError, N64Rom, PROGRAM_FOLDER, PROGRAM_SUFFIX, ROMDISK_LIMITS,
-        RomdiskEntry, RomdiskLimits, Sha256Digest,
+        COMPRESSED, DumpRefusal, MediaError, N64Rom, PROGRAM_FOLDER, PROGRAM_SUFFIX,
+        ROMDISK_LIMITS, RomdiskEntry, RomdiskLimits, Sha256Digest,
     };
     use serde_json::Value;
 
@@ -518,7 +521,9 @@ mod tests {
         named, number, overlay_specs, phases_of, quiet, rom_with_table, stage_n64, text,
         tree_listing, word,
     };
-    use crate::{CHECK, ExtractError, ExtractSettings, READ_CARTRIDGE, Strictness, UNPACK, render};
+    use crate::{
+        CHECK, ExtractError, ExtractSettings, READ_CARTRIDGE, Strictness, Trust, UNPACK, render,
+    };
 
     /// Where the refusal sweep keeps a WAD in its ROMs: named in capitals, which make it a WAD all
     /// the same, and named by its refusal.
@@ -1104,6 +1109,74 @@ mod tests {
         let cartridge = N64Rom::from_bytes(named("maps.z64"), rom(&capitals).bytes).unwrap();
         let checked = check_n64(&cartridge, &script, &quiet(&cancel)).unwrap();
         assert!(checked.manifest().maps.is_empty());
+    }
+
+    #[test]
+    fn the_expansion_rom_extracts_with_its_maps() {
+        /// The game code the header of the US cartridge keeps.
+        const US_CARTRIDGE_CODE: [u8; 4] = *b"NGXE";
+
+        // The ROM the expansion tests install writes each file of its ROMDISK at its path, its
+        // bytes as they were built, beside the manifest, which lists its two maps alone.
+        let built = expansion_rom();
+        let name = OsStr::new("expansion.z64");
+        let written = extract_file(name, &built.bytes);
+        let row = |path: &str, bytes: &[u8]| {
+            let size = u64::try_from(bytes.len()).unwrap();
+            (path.to_owned(), size, sha256_hex(bytes))
+        };
+        let mut expected: Vec<Listed> = expansion_rom_files()
+            .iter()
+            .map(|file| row(file.path.strip_prefix('/').unwrap(), &file.payload))
+            .collect();
+        expected.push(row(N64_MANIFEST, &written.manifest));
+        expected.sort();
+        assert_eq!(written.listing, expected);
+        let map = |name: &str| MapRow {
+            name: name.to_owned(),
+            world: format!("levels/{name}/worlds.wad"),
+            objects: format!("levels/{name}/objects.wad"),
+        };
+        assert_eq!(
+            written.extraction.manifest.maps,
+            [map("mount1"), map("tower2")]
+        );
+
+        // Held to a trust that names its digest, an installation takes it and writes the same
+        // tree.
+        let folders = Folders::new();
+        let cancel = Cancel::default();
+        let job = quiet(&cancel);
+        let cartridge = N64Rom::from_bytes(named("expansion.z64"), built.bytes.clone()).unwrap();
+        let trust = Trust {
+            n64_canonical_sha1: cartridge.canonical_sha1(),
+            ..Trust::shipped()
+        };
+        let dump = folders.dump(name, &built.bytes);
+        let settings = ExtractSettings::SHIPPED;
+        let install = Strictness::Install(&trust);
+        let (staging, _) = stage_n64(&dump, &folders.parent, &install, &settings, &job).unwrap();
+        let tree = n64_root().path_under(staging.path());
+        assert_eq!(tree_listing(&tree), written.listing);
+        drop(staging);
+
+        // Held to a player's trust it is no cartridge of the game's; given the US cartridge's
+        // game code, it is that cartridge's code on other bytes.
+        let shipped = Trust::shipped();
+        let players = Strictness::Install(&shipped);
+        let mut coded = built.bytes.clone();
+        set_game_code(&mut coded, US_CARTRIDGE_CODE);
+        let refusals = [
+            (built.bytes, DumpRefusal::OtherGame),
+            (coded, DumpRefusal::HashMismatch),
+        ];
+        for (image, refusal) in refusals {
+            let error = folders.refused_rom(&image, &players, &settings);
+            assert!(
+                matches!(error, ExtractError::Refused { refusal: given } if given == refusal),
+                "{refusal:?}: {error:?}"
+            );
+        }
     }
 
     #[test]
