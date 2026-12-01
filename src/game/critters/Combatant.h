@@ -112,6 +112,9 @@ public:
     /** Whether `key`'s blows still wait on the part `partId`, as CritterNoHit asks: on the part
      * itself, then on its body for a head, or on any of its heads for a body. */
     bool hitWaiting(s32 key, s32 partId = -1) const;
+    /** Runs `seconds` of game time off its waits and its heads', whatever it is doing: the
+     * original's are times on the clock (CritterNoHit), which run out asleep too. */
+    void runDownHitWaits(f32 seconds);
     /** An effect of its own started (CritterDoTexmodNode, 0x8003D288): it holds a wait under
      * kOwnEffectKey for 999 seconds, unless it is a boss's. */
     void holdOwnEffect();

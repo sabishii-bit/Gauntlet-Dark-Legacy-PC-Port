@@ -1322,6 +1322,31 @@ TEST_CASE("asleep, a boss outside its territory is held inside it from its first
     CHECK(updates == 62); // the update after its two seconds
 }
 
+TEST_CASE("asleep, the waits a boss and its heads hold on a player's blows run out with the clock",
+          "[game][bosses][boss-activation][hit-wait]") {
+    // fn_80037ED0 sets a wait as a time on the clock and CritterNoHit compares the clock with it
+    // (critter.c 5473-5545), so one set on a sleeping boss ends a second on, as it would awake.
+    test::FakeRenderDevice device;
+    Bosses bosses;
+    bosses.open(device, test::headedBodyAssets(), nullptr, {}, 'A');
+    REQUIRE(bosses.spawn(boss_type::kChimera, Vec3{0}, 0));
+    constexpr s32 kKey = 4; // player 3's seat and one
+    constexpr s32 kHead = 2;
+    REQUIRE(bosses.fighter().child(kHead) != nullptr);
+    bosses.holdHits(kKey, 1.0f);
+    bosses.holdHits(kKey, 1.0f, kHead);
+    const std::array far{playerAt({0, 0, 500})};
+    bosses.update(kTicks, 0.5f, far);
+    REQUIRE_FALSE(bosses.view().awake);
+    CHECK(bosses.hitWaiting(kKey));
+    CHECK(bosses.hitWaiting(kKey, kHead));
+    bosses.update(kTicks, 0.6f, far);
+    REQUIRE_FALSE(bosses.view().awake);
+    // A body's question looks at its heads too, so neither wait is left.
+    CHECK_FALSE(bosses.hitWaiting(kKey));
+    CHECK_FALSE(bosses.hitWaiting(kKey, kHead));
+}
+
 TEST_CASE("an imported rite that wakes its boss at the deadline does so wherever the party "
           "stands, and only while the rite runs",
           "[game][bosses][boss-activation][legend]") {

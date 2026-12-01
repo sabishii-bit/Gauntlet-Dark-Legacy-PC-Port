@@ -492,6 +492,9 @@ void Bosses::update(s32 ticks, f32 seconds, std::span<const EnemyView> players,
             // stood it.
             if (ticks > 0) {
                 m_fighter.holdTerritory();
+                // A wait a blow set on it runs out by the clock asleep too (CritterNoHit), so it
+                // does not outlast its second into the fight.
+                m_fighter.runDownHitWaits(seconds);
             }
             const std::optional<FloorHit> support = m_fighter.settleOnFloor();
             advanceWakeClock(seconds, deadlineMayStart(activationReady, triggers, support));

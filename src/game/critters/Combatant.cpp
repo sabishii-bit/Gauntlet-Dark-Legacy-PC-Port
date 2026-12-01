@@ -545,17 +545,7 @@ void Combatant::updateActor(s32 ticks, f32 seconds, std::span<const EnemyView> p
         for (auto& child : children()) {
             updateHitFlashes(child->m_sim.actor, ticks);
         }
-        // The waits run out with game time (CritterNoHit reads the clock), a head's whatever
-        // drives its pose.
-        const auto runDown = [seconds](Actor& actor) {
-            for (HitWait& wait : actor.hitWaits) {
-                wait.seconds = std::max(0.0f, wait.seconds - seconds);
-            }
-        };
-        runDown(critter);
-        for (auto& child : children()) {
-            runDown(child->m_sim.actor);
-        }
+        runDownHitWaits(seconds);
         // CritterInitPlayerData recounts state-1 slots before processing the list.
         // This affects damage, experience and roar thresholds, not spawn population.
         // Until the first update, direct callers retain their supplied spawn count.
@@ -1179,6 +1169,19 @@ bool Combatant::hitWaiting(s32 key, s32 partId) const {
         return holds(*body);
     }
     return std::ranges::any_of(part->children(), [&](const auto& head) { return holds(*head); });
+}
+
+void Combatant::runDownHitWaits(f32 seconds) {
+    // A head's run out with its body's, whatever drives its pose.
+    const auto runDown = [seconds](Actor& actor) {
+        for (HitWait& wait : actor.hitWaits) {
+            wait.seconds = std::max(0.0f, wait.seconds - seconds);
+        }
+    };
+    runDown(m_sim.actor);
+    for (auto& child : children()) {
+        runDown(child->m_sim.actor);
+    }
 }
 
 void Combatant::holdOwnEffect() {
