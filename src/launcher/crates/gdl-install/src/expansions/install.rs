@@ -284,8 +284,9 @@ fn put_in_place(
 /// The installation at `root` judged for a change to `expansion` by the launcher of version
 /// `running`, with the lock that holds it: the lock taken, held for while another job has it;
 /// whatever jobs were left in the folder recovered under it, held for while the game runs where a
-/// journal stands; then the folder judged as the change's plan judges it. A folder that holds no
-/// state folder to lock is refused as the plan refuses it.
+/// journal stands; then the folder judged as the change's plan judges it. A folder that cannot be
+/// taken as an installation, or whose state folder cannot hold the lock, is refused as the plan
+/// refuses it, and as that says where the plan finds nothing to refuse.
 fn judged_under_lock(
     root: &Path,
     expansion: Expansion,
@@ -296,10 +297,10 @@ fn judged_under_lock(
     let folder = InstallFolder::at(root).map_err(|error| folder_refusal(root, running, error))?;
     let locked = |job: &Job<'_>| {
         lock_holding(&folder, job, settings.hold_poll).map_err(|held| match held {
-            HeldLock::Lock(LockError::NoStateFolder { path }) => judge_base(root, running)
+            HeldLock::Lock(LockError::Busy) => ExpansionError::Lock(LockError::Busy),
+            HeldLock::Lock(error) => judge_base(root, running)
                 .err()
-                .unwrap_or(ExpansionError::Lock(LockError::NoStateFolder { path })),
-            HeldLock::Lock(error) => ExpansionError::Lock(error),
+                .unwrap_or(ExpansionError::Lock(error)),
             HeldLock::Cancelled => ExpansionError::Cancelled,
         })
     };
@@ -397,30 +398,23 @@ fn game_closed(
     })
 }
 
-/// The change's refusal of the folder at `root` for the launcher of version `running`, which
-/// cannot hold an installation: a link on its path is refused as one, nothing there or something
-/// other than a folder as the change's plan refuses it.
+/// The change's refusal of the folder at `root` for the launcher of version `running`, which it
+/// could not take as an installation for `error`: refused as the change's plan refuses it,
+/// whatever kept the folder from being taken, a link on its path, nothing there, something other
+/// than a folder or the system's refusal to look at it; and as `error` says where the plan's
+/// judging finds nothing to refuse.
 fn folder_refusal(root: &Path, running: &Version, error: FolderError) -> ExpansionError {
-    match error {
+    let refused = match error {
         FolderError::Links { path } => ExpansionError::Links { path },
         FolderError::Absent { path } => {
-            judge_base(root, running)
-                .err()
-                .unwrap_or(ExpansionError::io(
-                    &path,
-                    std::io::ErrorKind::NotFound.into(),
-                ))
+            ExpansionError::io(&path, std::io::ErrorKind::NotFound.into())
         }
         FolderError::NotDirectory { path } => {
-            judge_base(root, running)
-                .err()
-                .unwrap_or(ExpansionError::io(
-                    &path,
-                    std::io::ErrorKind::NotADirectory.into(),
-                ))
+            ExpansionError::io(&path, std::io::ErrorKind::NotADirectory.into())
         }
         FolderError::Io { path, source } => ExpansionError::Io { path, source },
-    }
+    };
+    judge_base(root, running).err().unwrap_or(refused)
 }
 
 /// The change's failure for what refused the recovery it runs first. What a change refuses for
@@ -2672,7 +2666,14 @@ mod tests {
             fs::create_dir(&elsewhere).unwrap();
             link_folder(&folder.join(EXTRACTED), &elsewhere).unwrap();
         };
-        let cases: [Refusal<'_>; 11] = [
+        // The installation reached through a link to its folder.
+        let linked_root = |lay: &dyn Fn() -> Laid| -> Laid {
+            let (dir, root, dump) = lay();
+            let linked = dir.path().join("linked");
+            link_folder(&linked, &root).unwrap();
+            (dir, linked, dump)
+        };
+        let cases: [Refusal<'_>; 12] = [
             (
                 "an alpha folder",
                 "baseMissing",
@@ -2683,6 +2684,12 @@ mod tests {
                 "an empty folder",
                 "baseMissing",
                 &|| no_installation("empty", false),
+                test_trust(),
+            ),
+            (
+                "a link to the installation",
+                "baseMissing",
+                &|| linked_root(&with_n64_dump),
                 test_trust(),
             ),
             (
@@ -2753,7 +2760,7 @@ mod tests {
             let dump = write_n64_dump(&tree_at(&root, Expansion::N64));
             (dir, root, dump)
         };
-        let repairs: [Refusal<'_>; 12] = [
+        let repairs: [Refusal<'_>; 13] = [
             (
                 "an alpha folder",
                 "baseMissing",
@@ -2764,6 +2771,12 @@ mod tests {
                 "an empty folder",
                 "baseMissing",
                 &|| no_installation("empty", false),
+                test_trust(),
+            ),
+            (
+                "a link to the installation",
+                "baseMissing",
+                &|| linked_root(&|| with_tree(&with_n64_dump)),
                 test_trust(),
             ),
             (
@@ -2870,6 +2883,54 @@ mod tests {
             Ok(done) => panic!("{what}: {done:?}"),
         }
         assert_eq!(contents(dir.path()), before, "{what}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_installation_the_system_will_not_let_be_looked_into_is_refused_as_its_plan_refuses_it() {
+        let jobs: [(&str, PutInPlace, bool); 2] = [
+            ("the install", installed_with, false),
+            ("the repair", repaired_with, true),
+        ];
+        for (what, job, receipted) in jobs {
+            let (dir, root, dump) = with_n64_dump();
+            if receipted {
+                lay_out(&root, Expansion::N64, TreeName::On);
+            }
+            let before = contents(dir.path());
+            let denied = gdl_fixtures::DeniedAccess::deny(&[&root]).unwrap();
+            if fs::symlink_metadata(root.join(STATE_DIR)).is_ok() {
+                drop(denied);
+                eprintln!(
+                    "skipped the folder that cannot be looked into: this user looks, as root"
+                );
+                return;
+            }
+            let settings = standing_in(&NoFaults, &FOLDERS);
+            let cancel = Cancel::default();
+            let planned = plan_with(
+                &root,
+                Expansion::N64,
+                &dump,
+                &running(),
+                &quiet(&cancel),
+                &settings,
+            );
+            let done = job(&root, Expansion::N64, &dump, &settings);
+            drop(denied);
+            match planned {
+                Err(error) => assert_eq!(error.rule(), "baseMissing", "{what}: {error:?}"),
+                Ok(plan) => panic!("{what}: {plan:?}"),
+            }
+            match done {
+                Err(failure) => {
+                    assert_eq!(failure.error.rule(), "baseMissing", "{what}: {failure:?}");
+                    assert_eq!(failure.changes, Changes::None, "{what}");
+                }
+                Ok(done) => panic!("{what}: {done:?}"),
+            }
+            assert_eq!(contents(dir.path()), before, "{what}");
+        }
     }
 
     #[cfg(unix)]
