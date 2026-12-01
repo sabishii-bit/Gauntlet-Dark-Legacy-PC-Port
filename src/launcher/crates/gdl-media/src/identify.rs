@@ -238,6 +238,23 @@ impl DumpRefusal {
             DumpRefusal::Unrecognized => "unrecognized",
         }
     }
+
+    /// Whether the refusal, as identifying a dump gives it, is of the dump's container or content
+    /// rather than of its identity: a container the launcher does not read, a DiscJuggler image,
+    /// an archive, or content it does not know. Identity is the check's to hold to a trust, never
+    /// identification's.
+    pub fn refuses_container(self) -> bool {
+        // Every refusal is named, with no wildcard, so that one added later is placed on purpose.
+        match self {
+            DumpRefusal::UnsupportedContainer
+            | DumpRefusal::Cdi
+            | DumpRefusal::Archive
+            | DumpRefusal::Unrecognized => true,
+            DumpRefusal::OtherGame | DumpRefusal::OtherRevision | DumpRefusal::HashMismatch => {
+                false
+            }
+        }
+    }
 }
 
 /// How a dump stands against the values it is held to.
@@ -2129,6 +2146,41 @@ mod tests {
         ];
         for (refusal, name) in refusals {
             assert_eq!(refusal.as_str(), name);
+        }
+    }
+
+    #[test]
+    fn only_a_container_or_unknown_content_is_refused_before_the_check() {
+        // A container the launcher does not read, or content it does not know, is refused as the
+        // dump is identified; an identity is left to the check, which holds it to a trust.
+        let refusals = [
+            (DumpRefusal::OtherGame, false),
+            (DumpRefusal::OtherRevision, false),
+            (DumpRefusal::HashMismatch, false),
+            (DumpRefusal::UnsupportedContainer, true),
+            (DumpRefusal::Cdi, true),
+            (DumpRefusal::Archive, true),
+            (DumpRefusal::Unrecognized, true),
+        ];
+        for (refusal, before_the_check) in refusals {
+            let refused = refusal.refuses_container();
+            assert_eq!(refused, before_the_check, "{}", refusal.as_str());
+        }
+        // As identification gives them: an archive, content of no format, and the US cartridge's
+        // code on bytes that are not the US cartridge's.
+        let dir = tempfile::tempdir().unwrap();
+        let coded = rom_with_header(b"GAUNTLET LEGENDS    ", b"NGXE", 0);
+        let dumps = [
+            ("dump.zip", b"PK\x03\x04\x14\x00\x00\x00".to_vec(), true),
+            ("dump.bin", b"Gauntlet Legends (USA)\n".to_vec(), true),
+            ("dump.z64", coded, false),
+        ];
+        for (name, bytes, before_the_check) in dumps {
+            let path = file_in(dir.path(), name, &bytes);
+            let Verdict::Refused(refusal) = identified(&path).verdict else {
+                panic!("{name} is not refused");
+            };
+            assert_eq!(refusal.refuses_container(), before_the_check, "{name}");
         }
     }
 

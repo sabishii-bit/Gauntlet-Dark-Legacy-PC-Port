@@ -1,10 +1,44 @@
-//! Opening a file of the player's dump to read: only a regular file, and only once what is at its
-//! path has been seen to be one. A plain open of a FIFO waits for a writer, beyond the reach of a
-//! job's cancel, and an open of a device may do more than give bytes, so neither is ever opened.
+//! A file of the player's dump: its path read by its names, as the extraction scripts read one,
+//! and the file opened to read only when it is a regular file, once what is at its path has been
+//! seen to be one. A plain open of a FIFO waits for a writer, beyond the reach of a job's cancel,
+//! and an open of a device may do more than give bytes, so neither is ever opened.
 
+use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io;
-use std::path::Path;
+use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
+
+/// The path of the dump at `path` as the extraction scripts read one, by its names: a separator
+/// doubled or after the last name goes, and so does every `.` but a leading one, while a `..`
+/// stays where it was given. The names are joined as text, not pushed: a push reads each name as a
+/// path again, so a name that reads as a drive, such as the stream `x:rom.z64`, would take the
+/// place of everything before it, and under a `\\?\` prefix a push folds a `..` that the system
+/// does not.
+pub fn dump_path(path: &Path) -> PathBuf {
+    let mut text = OsString::with_capacity(path.as_os_str().len());
+    // A name goes after a separator unless the text so far ends in a prefix or a root: a root ends
+    // in one already, and a drive's letter alone, such as `D:`, reads its first name in that
+    // drive's own working folder.
+    let mut after_name = false;
+    for (at, component) in path.components().enumerate() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => {
+                text.push(component.as_os_str());
+                after_name = false;
+            }
+            // Only a verbatim path keeps a `.` past its start, where the system would not fold it.
+            Component::CurDir if at > 0 => {}
+            Component::CurDir | Component::ParentDir | Component::Normal(_) => {
+                if after_name {
+                    text.push(MAIN_SEPARATOR_STR);
+                }
+                text.push(component.as_os_str());
+                after_name = true;
+            }
+        }
+    }
+    PathBuf::from(text)
+}
 
 /// The file at `path` open to read, and its length, or `None`, unopened, when what is there is no
 /// regular file: a folder, a FIFO, a socket or a device. A link is followed, as the player may
@@ -77,8 +111,49 @@ pub(crate) mod fifo {
 mod tests {
     use std::fs;
     use std::io::{ErrorKind, Read};
+    use std::path::{MAIN_SEPARATOR_STR, Path};
 
-    use super::open_regular;
+    use super::{dump_path, open_regular};
+
+    #[test]
+    fn a_dump_path_keeps_each_name_as_it_was_given() {
+        // Compared as text, since paths compare by their components: a name that reads as a drive
+        // stays a name, and a `..` is never folded away.
+        let mut cases = vec![
+            ("rom.z64", "rom.z64"),
+            ("rom.z64/", "rom.z64"),
+            ("dumps//rom.z64/./", "dumps/rom.z64"),
+            ("./rom.z64/.", "./rom.z64"),
+            ("dumps/../rom.z64//", "dumps/../rom.z64"),
+            ("/dumps/rom.z64/", "/dumps/rom.z64"),
+        ];
+        if cfg!(windows) {
+            cases.extend([
+                (r"D:\dumps\q:rom.z64", r"D:\dumps\q:rom.z64"),
+                (r"D:\dumps\q:rom.z64\", r"D:\dumps\q:rom.z64"),
+                (r"dumps\q:rom.z64\.", r"dumps\q:rom.z64"),
+                (r".\q:rom.z64", r".\q:rom.z64"),
+                (r"D:dumps\rom.z64\", r"D:dumps\rom.z64"),
+                (
+                    r"\\?\D:\dumps\sub\..\rom.z64",
+                    r"\\?\D:\dumps\sub\..\rom.z64",
+                ),
+                (r"\\?\D:\dumps\rom.z64\.\", r"\\?\D:\dumps\rom.z64"),
+                (
+                    r"\\server\share\dumps\rom.z64\",
+                    r"\\server\share\dumps\rom.z64",
+                ),
+            ]);
+        }
+        for (given, read) in cases {
+            let read = read.replace('/', MAIN_SEPARATOR_STR);
+            assert_eq!(
+                dump_path(Path::new(given)).as_os_str(),
+                read.as_str(),
+                "{given}"
+            );
+        }
+    }
 
     #[test]
     fn only_a_regular_file_is_opened() {

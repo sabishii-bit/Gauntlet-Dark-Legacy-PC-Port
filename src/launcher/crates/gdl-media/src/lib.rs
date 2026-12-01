@@ -16,6 +16,7 @@ mod tpl;
 mod vectors;
 
 pub use digest::{Sha1Digest, Sha256Digest};
+pub use dump_file::dump_path;
 pub use error::{DiscRule, GameCubeRule, MediaError, RomRule, TplRule};
 pub use gamecube::{
     DISC_SIZE, DiscEntry, DiscEntryKind, DiscHeader, GameCubeImage, MAX_DISC_ENTRIES, MAX_FST_LEN,

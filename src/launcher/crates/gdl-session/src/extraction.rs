@@ -11,10 +11,9 @@
 //! own place, on whichever machine shares it, nor above the folder a Linux bind mount maps: an
 //! output reached through one is not known to lie in an installation.
 
-use std::ffi::OsString;
 use std::fs;
 use std::io;
-use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::slice;
 
 use gdl_extract::{
@@ -26,7 +25,7 @@ use gdl_files::{
     Staging, absolute_lexical, is_absent, no_links, strip_verbatim,
 };
 use gdl_install::{STATE_DIR, alpha_markers};
-use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, Source, Verdict, identify};
+use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, Source, Verdict, dump_path, identify};
 
 /// The rules an output's name is held to: any characters a component may hold, since a developer
 /// chooses it, but never the name of the launcher's state folder, in any letter case, which would
@@ -291,7 +290,7 @@ pub fn extract_to_new_folder(
     let dump = dump_path(request.dump);
     let identity = identify(&dump).map_err(read_failure)?;
     if let Verdict::Refused(refusal) = identity.verdict
-        && refuses_container(refusal)
+        && refusal.refuses_container()
     {
         return Err(ExtractionError::Refused { refusal });
     }
@@ -317,51 +316,6 @@ pub fn extract_to_new_folder(
         output: place.output,
         counts,
     })
-}
-
-/// Whether `refusal`, which identifying a dump gave, is of the dump's container or content rather
-/// than of its identity: a container the launcher does not read, a DiscJuggler image, an archive,
-/// or content it does not know. Identity is the check's to hold to a trust, never identification's.
-fn refuses_container(refusal: DumpRefusal) -> bool {
-    match refusal {
-        DumpRefusal::UnsupportedContainer
-        | DumpRefusal::Cdi
-        | DumpRefusal::Archive
-        | DumpRefusal::Unrecognized => true,
-        DumpRefusal::OtherGame | DumpRefusal::OtherRevision | DumpRefusal::HashMismatch => false,
-    }
-}
-
-/// The path of the dump at `path` as the extraction scripts read one, by its names: a separator
-/// doubled or after the last name goes, and so does every `.` but a leading one, while a `..`
-/// stays where it was given. The names are joined as text, not pushed: a push reads each name as a
-/// path again, so a name that reads as a drive, such as the stream `x:rom.z64`, would take the
-/// place of everything before it, and under a `\\?\` prefix a push folds a `..` that the system
-/// does not.
-fn dump_path(path: &Path) -> PathBuf {
-    let mut text = OsString::with_capacity(path.as_os_str().len());
-    // A name goes after a separator unless the text so far ends in a prefix or a root: a root ends
-    // in one already, and a drive's letter alone, such as `D:`, reads its first name in that
-    // drive's own working folder.
-    let mut after_name = false;
-    for (at, component) in path.components().enumerate() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => {
-                text.push(component.as_os_str());
-                after_name = false;
-            }
-            // Only a verbatim path keeps a `.` past its start, where the system would not fold it.
-            Component::CurDir if at > 0 => {}
-            Component::CurDir | Component::ParentDir | Component::Normal(_) => {
-                if after_name {
-                    text.push(MAIN_SEPARATOR_STR);
-                }
-                text.push(component.as_os_str());
-                after_name = true;
-            }
-        }
-    }
-    PathBuf::from(text)
 }
 
 /// What a reader's failure to read the dump reports: the reader's own, but for a stop the job
@@ -893,7 +847,7 @@ mod tests {
     use std::fs;
     use std::io;
     use std::ops::Range;
-    use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
+    use std::path::{Path, PathBuf};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -921,7 +875,7 @@ mod tests {
         quiet, trust_of, with_bad_stream,
     };
     use super::{
-        Counts, ExtractRequest, ExtractSummary, ExtractionError, StrictnessChoice, dump_path,
+        Counts, ExtractRequest, ExtractSummary, ExtractionError, StrictnessChoice,
         extract_to_new_folder, output_name, outside_installations, placed, staging_prefix,
     };
     use crate::codes::{self, Report};
@@ -1668,46 +1622,6 @@ mod tests {
                 }
                 folders.assert_published(&before, &output, &tree);
             }
-        }
-    }
-
-    #[test]
-    fn a_dump_path_keeps_each_name_as_it_was_given() {
-        // Compared as text, since paths compare by their components: a name that reads as a drive
-        // stays a name, and a `..` is never folded away.
-        let mut cases = vec![
-            ("rom.z64", "rom.z64"),
-            ("rom.z64/", "rom.z64"),
-            ("dumps//rom.z64/./", "dumps/rom.z64"),
-            ("./rom.z64/.", "./rom.z64"),
-            ("dumps/../rom.z64//", "dumps/../rom.z64"),
-            ("/dumps/rom.z64/", "/dumps/rom.z64"),
-        ];
-        if cfg!(windows) {
-            cases.extend([
-                (r"D:\dumps\q:rom.z64", r"D:\dumps\q:rom.z64"),
-                (r"D:\dumps\q:rom.z64\", r"D:\dumps\q:rom.z64"),
-                (r"dumps\q:rom.z64\.", r"dumps\q:rom.z64"),
-                (r".\q:rom.z64", r".\q:rom.z64"),
-                (r"D:dumps\rom.z64\", r"D:dumps\rom.z64"),
-                (
-                    r"\\?\D:\dumps\sub\..\rom.z64",
-                    r"\\?\D:\dumps\sub\..\rom.z64",
-                ),
-                (r"\\?\D:\dumps\rom.z64\.\", r"\\?\D:\dumps\rom.z64"),
-                (
-                    r"\\server\share\dumps\rom.z64\",
-                    r"\\server\share\dumps\rom.z64",
-                ),
-            ]);
-        }
-        for (given, read) in cases {
-            let read = read.replace('/', MAIN_SEPARATOR_STR);
-            assert_eq!(
-                dump_path(Path::new(given)).as_os_str(),
-                read.as_str(),
-                "{given}"
-            );
         }
     }
 
