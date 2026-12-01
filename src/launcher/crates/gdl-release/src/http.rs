@@ -392,7 +392,13 @@ fn rate_limit(
 /// secondary rate limit. A body that cannot be read names none; the cancel, looked at between
 /// its reads, is the only failure.
 fn names_a_secondary_limit(body: &mut Body, cancel: &Cancel) -> Result<bool, ReleaseError> {
-    let bytes = match read_bounded(body, MAX_ERROR_BODY, ReleaseError::ResponseTooLarge, cancel) {
+    let read = read_bounded(
+        body.as_reader(),
+        MAX_ERROR_BODY,
+        ReleaseError::ResponseTooLarge,
+        cancel,
+    );
+    let bytes = match read {
         Ok(bytes) => bytes,
         Err(ReleaseError::Cancelled) => return Err(ReleaseError::Cancelled),
         Err(_) => return Ok(false),
@@ -413,18 +419,18 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-/// Reads at most `limit` bytes of `body`, refusing one longer with `too_long`: one byte more than
-/// the limit is asked for, so a body of exactly the limit is read whole. The cancel is looked at
-/// before each read, as [`read_pieces`] looks at it.
+/// Reads at most `limit` bytes of `body`, an answer's body as its reader gives it, refusing one
+/// longer with `too_long`: one byte more than the limit is asked for, so a body of exactly the
+/// limit is read whole. The cancel is looked at before each read, as [`read_pieces`] looks at it.
 pub(crate) fn read_bounded(
-    body: &mut Body,
+    body: impl Read,
     limit: u64,
     too_long: ReleaseError,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ReleaseError> {
     let mut bytes = Vec::new();
     let mut piece = vec![0; PIECE_LEN];
-    let mut reader = body.as_reader().take(limit.saturating_add(1));
+    let mut reader = body.take(limit.saturating_add(1));
     read_pieces(&mut reader, &mut piece, cancel, |read| {
         bytes.extend_from_slice(read);
         Ok(())
@@ -552,7 +558,7 @@ mod tests {
         let cancel = Cancel::default();
         let mut response = transport.get(url, wanted, &cancel)?;
         read_bounded(
-            response.body_mut(),
+            response.body_mut().as_reader(),
             MAX_PAGE_BYTES,
             ReleaseError::ResponseTooLarge,
             &cancel,
@@ -1176,7 +1182,12 @@ mod tests {
             let too_long = ReleaseError::Oversize {
                 asset: "small".into(),
             };
-            read_bounded(response.body_mut(), limit, too_long, &Cancel::default())
+            read_bounded(
+                response.body_mut().as_reader(),
+                limit,
+                too_long,
+                &Cancel::default(),
+            )
         };
         assert_eq!(read(4).unwrap(), b"abcd");
         assert_eq!(read(5).unwrap(), b"abcd");
@@ -1200,7 +1211,7 @@ mod tests {
             let read = |cancel: &Cancel| {
                 let mut response = transport.get(&url, Wanted::Api, cancel)?;
                 read_bounded(
-                    response.body_mut(),
+                    response.body_mut().as_reader(),
                     MAX_PAGE_BYTES,
                     ReleaseError::ResponseTooLarge,
                     cancel,
@@ -1210,7 +1221,9 @@ mod tests {
             let result = thread::scope(|scope| {
                 let reading = scope.spawn(|| read(&cancel));
                 // The cancel comes while the body is held, and only then the rest of it: a read
-                // that waited for the whole body would have it all before it looked again.
+                // that waited for the whole body would have it all before it looked again. Whether
+                // the reading has begun by then is the threads' race, so the stub body of
+                // a_bounded_read_heeds_a_cancel_between_its_reads holds the look between reads.
                 let held = server.wait_for_hold(HOLD_DEADLINE);
                 cancel.cancel();
                 server.release();
@@ -1224,6 +1237,43 @@ mod tests {
             );
             assert_eq!(server.requests().len(), 1, "{what}");
         }
+    }
+
+    /// A body whose first read gives a byte and, with it, asks the reading to stop, and whose
+    /// next read fails the test: a reading that heeds the cancel never makes one.
+    struct CancelledAfterOne<'a> {
+        /// The cancel the first read sets.
+        cancel: &'a Cancel,
+        /// Whether the body has been read.
+        read: bool,
+    }
+
+    impl io::Read for CancelledAfterOne<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            assert!(!self.read, "the body was read again after the cancel");
+            self.read = true;
+            buffer[0] = b'[';
+            self.cancel.cancel();
+            Ok(1)
+        }
+    }
+
+    #[test]
+    fn a_bounded_read_heeds_a_cancel_between_its_reads() {
+        // The cancel comes with the body's first byte, before the body's end is known: the reading
+        // looks at it again before it asks for more.
+        let cancel = Cancel::default();
+        let body = CancelledAfterOne {
+            cancel: &cancel,
+            read: false,
+        };
+        let read = read_bounded(
+            body,
+            MAX_PAGE_BYTES,
+            ReleaseError::ResponseTooLarge,
+            &cancel,
+        );
+        assert!(matches!(read, Err(ReleaseError::Cancelled)), "{read:?}");
     }
 
     #[test]

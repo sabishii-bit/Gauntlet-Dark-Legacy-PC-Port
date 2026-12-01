@@ -375,7 +375,7 @@ impl Feed {
             let url = format!("{}?per_page={PAGE_LEN}&page={page}", self.config.api);
             let mut response = self.transport.get(&url, Wanted::Api, cancel)?;
             let body = read_bounded(
-                response.body_mut(),
+                response.body_mut().as_reader(),
                 MAX_PAGE_BYTES,
                 ReleaseError::ResponseTooLarge,
                 cancel,
