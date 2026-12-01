@@ -157,7 +157,7 @@ pub enum StateName {
     Lock,
     /// `journal`: the folder of the journals of the jobs under way.
     Journal,
-    /// `state.json`: the installation's remembered dump paths and launch preferences.
+    /// `state.json`: the installation's launch preferences.
     State,
     /// `disc-files.json`: the size and digest of every disc file the installation copied.
     DiscFiles,

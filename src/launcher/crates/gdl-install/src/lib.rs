@@ -33,6 +33,7 @@ mod system_proxy;
 #[cfg(test)]
 mod test_platform;
 mod update;
+mod utc;
 
 pub use awake::{KeepAwake, keep_awake};
 pub use compat::{
