@@ -671,6 +671,7 @@ pub(crate) mod tests {
         SPACE_MARGIN, Unrecorded, install_game_with, install_names, is_install_root, plan_install,
         plan_with,
     };
+    use crate::catalog::LegendsCopy;
     use crate::compat::{FIXED_NAMES, JOURNAL_NAMES, RANDOM_PREFIXES, RETIRED_PREFIX};
     use crate::destination::{
         Blocker, DestinationError, FolderChecks, alpha_name_in, no_legends_copies,
@@ -1899,6 +1900,28 @@ pub(crate) mod tests {
         let (result, heard) = install_heard(inputs, destination, &settings);
         assert!(heard.is_empty(), "{heard:?}");
         result.unwrap_err()
+    }
+
+    #[test]
+    fn the_job_judging_the_folder_again_makes_no_search_for_legends_copies() {
+        // The plan warned of the Legends copies the game would find. The job reads only what
+        // refuses the folder, before it makes anything and again under its lock, so a search
+        // that fails the test when asked is never asked, and the install goes through.
+        let inputs = Inputs::of(&icon_iso());
+        let unasked = |folder: &Path| -> Vec<LegendsCopy> {
+            panic!("the search was asked of {}", folder.display())
+        };
+        let folders = FolderChecks {
+            legends_copies: &unasked,
+            ..FolderChecks::SHIPPED
+        };
+        let settings = InstallSettings {
+            folders: &folders,
+            ..standing_in(&NoFaults, &answering)
+        };
+        let top = tempfile::tempdir().unwrap();
+        let (result, _) = install_heard(&inputs, &top.path().join("game"), &settings);
+        result.unwrap();
     }
 
     /// A folder probe that could not remove what it made, as the job judged the folder again

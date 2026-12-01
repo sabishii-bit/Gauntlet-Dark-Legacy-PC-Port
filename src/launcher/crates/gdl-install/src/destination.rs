@@ -517,9 +517,9 @@ impl FolderChecks<'static> {
     };
 }
 
-/// A search for Legends copies that finds none, for the tests that judge a folder in process: what
-/// the game's search finds above a test's temporary folder is the machine's, not the test's.
-#[cfg(test)]
+/// A search for Legends copies that finds none: for a judging that reads only what refuses a
+/// folder, and for the tests that judge a folder in process, where what the game's search finds
+/// above a test's temporary folder is the machine's, not the test's.
 pub(crate) fn no_legends_copies(_: &Path) -> Vec<LegendsCopy> {
     Vec::new()
 }

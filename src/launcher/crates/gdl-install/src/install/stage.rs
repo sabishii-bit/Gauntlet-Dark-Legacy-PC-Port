@@ -36,7 +36,7 @@ use super::{
 #[cfg(windows)]
 use super::{PERSONALISE, icon_entry};
 use crate::compat::MIN_LAUNCHER;
-use crate::destination::{Blocker, DestinationError, judge_with};
+use crate::destination::{Blocker, DestinationError, FolderChecks, judge_with, no_legends_copies};
 use crate::faults::FaultPoint;
 use crate::folder::{
     FolderError, InstallFolder, InstallLock, JOURNAL_DIR, LOCK_FILE, LockError, STATE_DIR,
@@ -359,19 +359,20 @@ impl<'a> Install<'a> {
 
     /// Judges the destination again, as the plan judged it, for the plan's roots and the state
     /// folder: the folder may have changed since. The host's finding, which cannot have, is taken
-    /// from the plan, before the folder's. The first finding refuses the install.
+    /// from the plan, before the folder's. The first finding refuses the install. Only what
+    /// refuses it is read, so the game's search for Legends copies, which only warns and which
+    /// the plan already made, is not made again.
     fn check_disc(&self) -> Result<(), InstallError> {
         self.begin(CHECK_DISC)?;
         let plan = self.plan;
         let mut names = plan.roots.clone();
         names.push(install_name(STATE_DIR));
-        let report = judge_with(
-            &plan.destination,
-            &names,
-            plan.needed_bytes,
-            self.settings.folders,
-        )
-        .map_err(InstallError::Destination)?;
+        let folders = FolderChecks {
+            legends_copies: &no_legends_copies,
+            ..*self.settings.folders
+        };
+        let report = judge_with(&plan.destination, &names, plan.needed_bytes, &folders)
+            .map_err(InstallError::Destination)?;
         let host = plan
             .blockers
             .iter()
