@@ -110,13 +110,13 @@ public:
         return m_scene.m_fixtures.pushOut(actor, m_scene.m_opponents.itemStep(actor, from, to));
     }
     CreatureStep resolveMovement(usize i, const Vec3& from, const Vec3& to,
-                                 bool stillOnFloor) const override {
+                                 bool walled) const override {
         const auto& player = m_scene.m_players[i];
         return m_scene.m_opponents.resolveMovement(
             player.actor, from, to,
             {.autoAttack = autoAttacks(i),
              .charging = player.figure != nullptr && player.figure->animator().shoving(),
-             .stillOnFloor = stillOnFloor});
+             .walled = walled});
     }
     std::optional<Vec3> startPoint() const override {
         if (const WorldLocator* start = m_scene.m_world->startPoint(0)) {

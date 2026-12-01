@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "engine/core/Types.h"
+#include "engine/math/ApproximateLength.h"
 #include "engine/math/PortableMath.h"
 
 #include "game/characters/Progression.h"
@@ -77,9 +78,9 @@ void PlayerActor::faceToward(const Vec3& point) {
     }
 }
 
-void PlayerActor::update(const MoveInput& input, f32 cameraYaw, f32 seconds,
-                         const WorldCollision* collision, f32 moveScale, bool keepFacing,
-                         const Vec3& slide, f32 axisLimit) {
+PlayerActor::StepAnswer PlayerActor::update(const MoveInput& input, f32 cameraYaw, f32 seconds,
+                                            const WorldCollision* collision, f32 moveScale,
+                                            bool keepFacing, const Vec3& slide, f32 axisLimit) {
     m_moving = input.any() && seconds > 0.0f;
     m_stepAim = m_position;
     Vec3 walk{0.0f};
@@ -98,10 +99,10 @@ void PlayerActor::update(const MoveInput& input, f32 cameraYaw, f32 seconds,
     const Vec3 dpos{std::clamp(walk.x + slide.x, -axisLimit, axisLimit), 0.0f,
                     std::clamp(walk.z + slide.z, -axisLimit, axisLimit)};
     if (dpos.x == 0.0f && dpos.z == 0.0f) {
-        return;
+        return StepAnswer::Still;
     }
     m_stepAim = m_position + dpos;
-    travel(dpos, collision);
+    return travel(dpos, collision);
 }
 
 void PlayerActor::slide(const Vec3& offset, const WorldCollision* collision) {
@@ -115,15 +116,17 @@ f32 PlayerActor::minimumWallY(f32 footHeight) const {
     return footHeight + m_followHeight + kWallOriginLift - reach();
 }
 
-void PlayerActor::travel(const Vec3& offset, const WorldCollision* collision) {
+PlayerActor::StepAnswer PlayerActor::travel(const Vec3& offset, const WorldCollision* collision) {
     Vec3 dpos{offset.x, 0.0f, offset.z};
     if (glm::dot(dpos, dpos) <= 0.0f) {
-        return;
+        return StepAnswer::Still;
     }
+    // PlayerCollideFloor's dq: the step's way along the ground once the walls have had it.
+    const auto still = [&] { return static_cast<f64>(approximateFlatLength(dpos)) < kStillStep; };
     if (collision == nullptr) {
         m_position += dpos;
         m_floorBase = m_position.y;
-        return;
+        return still() ? StepAnswer::Still : StepAnswer::Taken;
     }
     // fn_80088714: the wall sphere stands at the collision centre a unit up, as wide as the
     // body (PlayerWallCollide's radius is the class width). A wall met turns the step along
@@ -153,7 +156,7 @@ void PlayerActor::travel(const Vec3& offset, const WorldCollision* collision) {
             }
         }
         if (glm::dot(dpos, dpos) <= 0.0f) {
-            return;
+            return StepAnswer::Walled;
         }
     }
     // PlayerCollideFloor: the floor under where the step ends, found by FloorCollide's
@@ -173,19 +176,27 @@ void PlayerActor::travel(const Vec3& offset, const WorldCollision* collision) {
     Vec3 end = m_position + dpos;
     auto floor = floorAt(end);
     if (!floor) {
-        return; // nothing to stand on there: the step is refused, and fall() takes it
+        // Nothing to stand on there: the step is refused, and fall() takes it.
+        return StepAnswer::Walled;
     }
     // PlayerNewFloor: a lift that holds its riders keeps them on it.
     if (collision->floorExitBlocked(m_floorObject) && floor->object != m_floorObject) {
-        return;
+        return StepAnswer::Walled;
     }
+    // Once a floor is found, PlayerCollideFloor leaves a still step to the floor's own move
+    // (pmotion.c 4381-4398). Whatever else it refuses or pulls back answers other than 1, which
+    // counts as a wall met (1240-1242).
+    StepAnswer answer = walled    ? StepAnswer::Walled
+                        : still() ? StepAnswer::Still
+                                  : StepAnswer::Taken;
+    const auto cut = [&] { return answer == StepAnswer::Taken ? StepAnswer::Walled : answer; };
     // A floor more than a step from floor_base is refused: up, and down too (the lip),
     // with a unit more on the floor it already stands on.
     const f32 limit =
         kStepUp + (m_floorObject >= 0 && floor->object == m_floorObject ? kSameFloorStep : 0.0f);
     if (std::abs(floor->y - m_floorBase) > limit) {
         m_floorBase = m_position.y;
-        return;
+        return cut();
     }
     // Only a face under the point lets the step be taken as meant. With no wall, a sphere's
     // width further on is looked at too: an edge met there (a drop beyond it) pulls the
@@ -243,13 +254,14 @@ void PlayerActor::travel(const Vec3& offset, const WorldCollision* collision) {
         }
         dpos.x -= out.x * taken;
         dpos.z -= out.y * taken;
+        answer = cut();
         if (glm::dot(dpos, dpos) <= 0.0f) {
-            return;
+            return answer;
         }
         end = m_position + dpos;
         floor = floorAt(end);
         if (!floor) {
-            return;
+            return answer;
         }
     }
     m_floorBase = floor->y;
@@ -265,10 +277,11 @@ void PlayerActor::travel(const Vec3& offset, const WorldCollision* collision) {
             dpos *= horizontal / portable::hypot(horizontal, rise);
         }
         m_position = Vec3{m_position.x + dpos.x, m_floorBase, m_position.z + dpos.z};
-        return;
+        return answer;
     }
     m_position.x += dpos.x;
     m_position.z += dpos.z;
+    return answer;
 }
 
 void PlayerActor::slideAlongWall(Vec3& dpos, const Vec3& centre, const SphereHit& wall, f32 width) {

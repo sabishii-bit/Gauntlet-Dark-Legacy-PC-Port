@@ -41,15 +41,16 @@ struct GeneratorFeedbackEmission;
 class ImportedOpponentCues;
 /** How a player's step answers the swarm, great ones and boss it runs into (PlayerMotion,
  * pmotion.c 1385-1417): a charge whose pick is one of the swarm runs on through it at three
- * quarters of its pace; otherwise under Auto Attack, or standing still on a floor that has not
- * moved, it stops dead, and without either it is trimmed toward the point the pick puts it out
- * to, the rest of the way left to its push velocity. */
+ * quarters of its pace; otherwise under Auto Attack, or once the walls or the floor have held it,
+ * it stops dead, and without either it is trimmed toward the point the pick puts it out to, the
+ * rest of the way left to its push velocity. */
 struct CreatureContact {
     bool autoAttack = false; ///< the room's Auto Melee and the character's own control
     bool charging = false;   ///< the body is in its charge (SHOVE)
-    /** Its step goes under a thousandth along the ground, standing on a floor no more than a
-     * thousandth from the one it stood on (PlayerCollideFloor's 0, pmotion.c 4391-4398). */
-    bool stillOnFloor = false;
+    /** The walls or the floor held its step: a wall met it, the floor refused it or pulled it
+     * back from an edge, or it stood still over no floor or one that has not moved (wallResult,
+     * which every answer of PlayerCollideFloor but 1 sets, pmotion.c 1196-1242, 4357-4506). */
+    bool walled = false;
 };
 /** What a player's step meets of the swarm, the great ones and the boss, and which of them is
  * its pick, as PlayerCollideItems finds them (pmotion.c 4101-4189): the one of the swarm met

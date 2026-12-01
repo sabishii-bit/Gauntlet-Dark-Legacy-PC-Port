@@ -213,6 +213,40 @@ TEST_CASE("a step into a wall still aims a step past where the wall holds the bo
     REQUIRE(actor.stepAim() == actor.position());
 }
 
+TEST_CASE("a step answers whether a wall met it and the floor took it as meant",
+          "[game][players][actor][step-answer]") {
+    // fn_80088714's wall, then PlayerCollideFloor: 1 for a step over the floor as meant, a step
+    // under a thousandth by the fast length left to the floor's own move, and one refused or
+    // pulled back from an edge answered otherwise, which counts as a wall (pmotion.c 1196-1242,
+    // 4357-4506).
+    using Answer = PlayerActor::StepAnswer;
+    constexpr f32 kFrame = 1.0f / 30.0f;
+    const WorldCollision collision = room();
+    PlayerActor actor;
+    actor.spawn(0, {}, nullptr, Vec3{0.0f, 0.0f, 0.0f}, 0.0f);
+    CHECK(actor.update(push(0.0f, 1.0f), 0.0f, kFrame, &collision) == Answer::Taken);
+    CHECK(actor.update(MoveInput{}, 0.0f, kFrame, &collision) == Answer::Still);
+    // A thousandth along the ground, by the fast length, is the least a step must go.
+    const f32 stride = actor.speed() * kFrame;
+    CHECK(actor.update(push(1.0f, 1.0f), 0.0f, kFrame, &collision, 0.0009f / stride) ==
+          Answer::Still);
+    CHECK(actor.update(push(1.0f, 1.0f), 0.0f, kFrame, &collision, 0.0011f / stride) ==
+          Answer::Taken);
+    // Into the wall at x = 5 and along it.
+    actor.place(Vec3{5.0f - actor.reach() - 0.05f, 0.0f, 0.0f});
+    CHECK(actor.update(push(1.0f, 1.0f), 0.0f, kFrame, &collision) == Answer::Walled);
+    CHECK(actor.position().z > 0.0f);
+    // Toward the drop at x = -10 from nearer than a width: pulled back.
+    actor.place(Vec3{-10.0f + actor.reach() + 0.05f, 0.0f, 0.0f});
+    CHECK(actor.update(push(-1.0f, 0.0f), 0.0f, kFrame, &collision) == Answer::Walled);
+    // A stride that ends beyond any floor is refused.
+    actor.place(Vec3{-9.0f, 0.0f, 0.0f});
+    CHECK(actor.update(push(-1.0f, 0.0f), 0.0f, 1.0f, &collision) == Answer::Walled);
+    CHECK(actor.position() == Vec3{-9.0f, 0.0f, 0.0f});
+    // With no level, a step goes as meant.
+    CHECK(actor.update(push(1.0f, 0.0f), 0.0f, kFrame, nullptr) == Answer::Taken);
+}
+
 TEST_CASE("a player slides along a cliff without stepping down it or stopping its tangent",
           "[game][players][actor][cliff]") {
     f32 angle = 0;

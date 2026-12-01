@@ -2627,8 +2627,8 @@ TEST_CASE("without Auto Attack a body walking into an enemy is held where its st
     const Vec3 at = enemies.positionOf(*foe);
     const f32 reach = walker.reach() + enemies.radiusOf(*foe);
     REQUIRE(reach == 3);
-    f.events.resolveMovement = [&](usize i, const Vec3& from, const Vec3& to, bool still) {
-        return opponents.resolveMovement(f.players[i].actor, from, to, {.stillOnFloor = still});
+    f.events.resolveMovement = [&](usize i, const Vec3& from, const Vec3& to, bool walled) {
+        return opponents.resolveMovement(f.players[i].actor, from, to, {.walled = walled});
     };
     f.inputs[3].move = MoveInput{Vec2{0, 1}, 1};
     const auto across = [&] {
@@ -2683,12 +2683,13 @@ TEST_CASE("the way out a creature leaves a step goes to the push velocity, which
     CHECK_FALSE(f.players[0].knockback.pushed());
 }
 
-TEST_CASE("a body standing still on a floor that has not moved asks the creatures as one; one "
-          "walking, or one whose floor has moved under it, does not",
+TEST_CASE("a body standing still on a floor that has not moved, or over none, meets the creatures "
+          "as held by the level; one walking, or one whose floor has moved under it, does not",
           "[game][party-motion][collision][auto-attack-off]") {
     // PlayerCollideFloor answers 0 for a step under a thousandth along the ground on a floor no
-    // more than a thousandth from the one stood on, and 1 where the floor under the body moved
-    // (pmotion.c 4351, 4381-4398); a lift that carries its rider does not move floor_base.
+    // more than a thousandth from the one stood on, 1 where the floor under the body moved, and
+    // -2 over no floor (pmotion.c 4351, 4365-4377, 4381-4398); any answer but 1 counts as a wall
+    // (1240-1242). A lift that carries its rider does not move floor_base.
     Fixture f;
     f.players[1].life = PlayerLife::InTower;
     constexpr s32 kLift = 7;
@@ -2704,9 +2705,9 @@ TEST_CASE("a body standing still on a floor that has not moved asks the creature
     f.collision.setObjectTransform(kLift, Mat4{1.0f});
     std::vector<bool> asked;
     f.events.resolveMovement = [&](usize i, const Vec3&, const Vec3& to,
-                                   bool still) -> CreatureStep {
+                                   bool walled) -> CreatureStep {
         if (i == 0) {
-            asked.push_back(still);
+            asked.push_back(walled);
         }
         return {to};
     };
@@ -2723,7 +2724,88 @@ TEST_CASE("a body standing still on a floor that has not moved asks the creature
     f.step();
     CHECK(f.players[0].actor.position().y == Approx(0.5f));
     f.step();
-    CHECK(asked == std::vector<bool>{true, true, false, false, true});
+    // Standing high over the lift, with no floor within the probe's reach.
+    f.players[0].actor.place(Vec3{0, 20, 0});
+    REQUIRE_FALSE(FloorRiding::support(f.players[0].actor, f.collision));
+    f.step();
+    CHECK(asked == std::vector<bool>{true, true, false, false, true, true});
+}
+
+TEST_CASE("without Auto Attack a body walking along a wall or the edge of a drop into an enemy "
+          "stops dead, with nothing left to push it on",
+          "[game][party-motion][collision][auto-attack-off]") {
+    // A wall met (fn_80088714), or a floor that pulls the step back from an edge (an answer of
+    // PlayerCollideFloor's other than 1), sets wallResult (pmotion.c 1196-1242). A step with it
+    // set that meets a creature loses its way along the ground, as under Auto Attack, and never
+    // reaches PlayerCollideWalls, so it leaves the push velocity nothing (1412-1417).
+    const bool ledge = GENERATE(false, true);
+    CAPTURE(ledge);
+    Fixture f;
+    f.players[1].life = PlayerLife::InTower;
+    constexpr f32 kSide = 1.0f; // the wall, or the floor's edge, along x = 1
+    const auto face = [](const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& normal) {
+        CollisionTriangle out;
+        out.vertices = {a, b, c};
+        out.normal = normal;
+        return out;
+    };
+    const Vec3 up{0, 1, 0};
+    const f32 floorEnd = ledge ? kSide : 100.0f;
+    std::vector<CollisionTriangle> faces{
+        face({-100, 0, -100}, {floorEnd, 0, -100}, {floorEnd, 0, 100}, up),
+        face({-100, 0, -100}, {floorEnd, 0, 100}, {-100, 0, 100}, up)};
+    if (!ledge) {
+        const Vec3 back{-1, 0, 0};
+        faces.push_back(face({kSide, 0, -100}, {kSide, 10, -100}, {kSide, 10, 100}, back));
+        faces.push_back(face({kSide, 0, -100}, {kSide, 10, 100}, {kSide, 0, 100}, back));
+    }
+    f.collision.build(faces);
+    PlayerActor& walker = f.players[0].actor;
+    walker.place({-1, 0, 0});
+    // The wall holds the body a width off; the edge, a width ahead along its way.
+    const f32 along = ledge ? kSide - walker.reach() / std::sqrt(2.0f) : kSide - walker.reach();
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    auto& enemies = opponents.enemies();
+    enemies.open(device, test::deathArchive(), nullptr, 1, {}, 1);
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const auto foe = enemies.spawn({.kind = kDeathKind,
+                                    .tier = 1,
+                                    .position = {along - 1.5f, 0, 8},
+                                    .placed = true,
+                                    .asleep = true},
+                                   {});
+    REQUIRE(foe);
+    const Vec3 at = enemies.positionOf(*foe);
+    const f32 reach = walker.reach() + enemies.radiusOf(*foe);
+    f.events.resolveMovement = [&](usize i, const Vec3& from, const Vec3& to, bool walled) {
+        return opponents.resolveMovement(f.players[i].actor, from, to, {.walled = walled});
+    };
+    // Into the wall or toward the drop, and on along it.
+    f.inputs[3].move = MoveInput{glm::normalize(Vec2{1, 1}), 1};
+    std::optional<Vec3> held;
+    for (s32 frame = 0; frame < 90; ++frame) {
+        const Vec3 before = walker.position();
+        f.step();
+        CAPTURE(frame, walker.position().x, walker.position().z);
+        if (held) {
+            CHECK(walker.position() == *held);
+        } else if (walker.position() == before) {
+            held = walker.position();
+        }
+    }
+    REQUIRE(held);
+    CHECK(held->x == Approx(along).margin(0.05f));
+    const f32 across = glm::length(Vec2{held->x - at.x, held->z - at.z});
+    CHECK(across >= reach - 1e-4f);
+    CHECK(across < reach + strideOf(walker));
+    // With the enemy gone and the stick let go, nothing carries the body on.
+    f.events.resolveMovement = nullptr;
+    f.inputs[3].move = MoveInput{};
+    f.step();
+    CAPTURE(held->x, held->z, walker.position().x, walker.position().z);
+    CHECK(walker.position() == *held);
+    opponents.close();
 }
 
 TEST_CASE("a levitating body walks without a footfall", "[game][screens][party-motion][assets]") {

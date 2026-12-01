@@ -58,6 +58,20 @@ public:
     static constexpr f32 kDefaultHeight = 5.0f;
     static constexpr f32 kDefaultWidth = 1.5f;
     static constexpr f32 kDefaultFollowHeight = 2.5f;
+    /** PlayerCollideFloor's thousandth (lbl_80347D68, compared in double): a step shorter along
+     * the ground by the fast length stands still, and a floor no further from the one stood on
+     * has not moved. */
+    static constexpr f64 kStillStep = 0.001;
+
+    /** What the level's walls and floor made of a step (fn_80088714 and PlayerCollideFloor,
+     * pmotion.c 1196-1242), which update() returns and nothing keeps. A step that meets the
+     * floor off its end and heads back into it by less than a quarter is taken here, where the
+     * original answers 2 (4479-4485) by FloorCollide's contact on a slope, which is unread. */
+    enum class StepAnswer : u8 {
+        Taken,  ///< no wall met it and the floor took it as meant (PlayerCollideFloor's 1)
+        Still,  ///< no wall met it and it went under kStillStep: the floor's own move answers
+        Walled, ///< a wall met it, or the floor refused it or pulled it back from an edge
+    };
 
     /** Stands the character for player `player` at `position` facing `yaw`, sized and paced
      * by its class (`stats` may be null for the defaults). */
@@ -73,10 +87,12 @@ public:
      * `collision` the step is kept on a floor and pushed out of walls. `moveScale` is how
      * much of its pace the body's action leaves it: at none it turns to the stick and stays
      * where it is. `slide` goes with the walk, and the two together are held along each ground
-     * axis to `axisLimit` (PlayerMotion's dpos and moveLimit, 0x80081c00-0x80081c84). */
-    void update(const MoveInput& input, f32 cameraYaw, f32 seconds, const WorldCollision* collision,
-                f32 moveScale = 1.0f, bool keepFacing = false, const Vec3& slide = Vec3{0.0f},
-                f32 axisLimit = kUnlimited);
+     * axis to `axisLimit` (PlayerMotion's dpos and moveLimit, 0x80081c00-0x80081c84). Answers
+     * what the walls and the floor made of the step. */
+    StepAnswer update(const MoveInput& input, f32 cameraYaw, f32 seconds,
+                      const WorldCollision* collision, f32 moveScale = 1.0f,
+                      bool keepFacing = false, const Vec3& slide = Vec3{0.0f},
+                      f32 axisLimit = kUnlimited);
     /** The way `input` would send the character, as a heading about the upright. */
     static f32 headingOf(const MoveInput& input, f32 cameraYaw);
 
@@ -139,10 +155,12 @@ public:
     f32 height() const { return m_height; }
     /** How far the character's touch takes items: the class's whole width, as the original
      * counts it (col_radius), twice the footprint. The walls, the level's items and the other
-     * members hold the body off by it. It is also the width the swarm, the great ones and the
-     * bosses meet the character by, with their bodies, blows, shots, missiles, bursts, areas,
-     * webs and grabs, and the width the level fixtures' blasts and gas and the contact shields
-     * reach it by. */
+     * members hold the body off by it; it touches pickups, chests, gates, traps and the scenery
+     * that gives way to it by it, and its charge rams barrels, safe rocks and generators by it.
+     * Its own step meets the swarm, Death, the great ones and the bosses by it, stopped or
+     * trimmed. It is also the width the swarm, the great ones and the bosses meet the character
+     * by, with their bodies, blows, shots, missiles, bursts, areas, webs and grabs, and the
+     * width the level fixtures' blasts and gas and the contact shields reach it by. */
     f32 reach() const { return m_radius * 2.0f; }
     /** Lowest height of the native wall-contact sphere for the given foot height.
      * Both walking and post-body correction must ignore faces wholly below it. */
@@ -166,7 +184,7 @@ public:
 private:
     /** Steps the body by `offset` along the ground, as walking and sliding both do:
      * PlayerMotion's wall sweep, then its floor rule. */
-    void travel(const Vec3& offset, const WorldCollision* collision);
+    StepAnswer travel(const Vec3& offset, const WorldCollision* collision);
     static void slideAlongWall(Vec3& dpos, const Vec3& centre, const SphereHit& wall, f32 width);
     void noteContact(s32 object, const Vec3& point);
 

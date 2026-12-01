@@ -5260,8 +5260,8 @@ TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved 
     events.grabDeath = [&](usize index, s32 elapsed, bool allowed, f32 startYaw) {
         return f.attacks.grabDeath(index, elapsed, allowed, startYaw, f.players, f.targets);
     };
-    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
-        return f.opponents.resolveMovement(actor, from, to, {.stillOnFloor = still});
+    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool walled) {
+        return f.opponents.resolveMovement(actor, from, to, {.walled = walled});
     };
     // The seed is what the member's own step met, as the scene's targets hand it on.
     f.targets.players = f.players;
@@ -5379,9 +5379,8 @@ TEST_CASE("a halo wearer stopped dead short of Death by Auto Attack still drains
     events.grabDeath = [&](usize index, s32 elapsed, bool allowed, f32 startYaw) {
         return f.attacks.grabDeath(index, elapsed, allowed, startYaw, f.players, f.targets);
     };
-    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
-        return f.opponents.resolveMovement(actor, from, to,
-                                           {.autoAttack = true, .stillOnFloor = still});
+    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool walled) {
+        return f.opponents.resolveMovement(actor, from, to, {.autoAttack = true, .walled = walled});
     };
     const f32 full = enemies.healthOf(*death);
     f32 nearest = 1000;
@@ -6199,8 +6198,8 @@ TEST_CASE("Pojo keeps attacking while approaching a golem with held mouse attack
     events.meleeSense = [&](usize, bool held, const Vec3& facing) {
         return f.attacks.meleeSense(player.actor, held, f.targets, facing);
     };
-    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
-        return f.opponents.resolveMovement(player.actor, from, to, {.stillOnFloor = still});
+    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool walled) {
+        return f.opponents.resolveMovement(player.actor, from, to, {.walled = walled});
     };
     events.chainHeldMelee = true;
     s32 initial = 0;
@@ -6265,11 +6264,11 @@ TEST_CASE("a strafe is held at a golem by Auto Attack's stop or without it by th
             f.attacks.ramBarrels(index, f.players, f.targets);
         }
     };
-    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
+    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool walled) {
         return f.opponents.resolveMovement(player.actor, from, to,
                                            {.autoAttack = stop,
                                             .charging = player.figure->animator().shoving(),
-                                            .stillOnFloor = still});
+                                            .walled = walled});
     };
     std::array<PlayInput, 4> inputs;
     // The scene's order: the party's motion, the great ones, then the armour phase, where a
@@ -6495,8 +6494,8 @@ TEST_CASE("temporary Pojo can exchange real golem blows then retreat and reappro
     motion.meleeSense = [&](usize, bool held, const Vec3& facing) {
         return f.attacks.meleeSense(player.actor, held, f.targets, facing);
     };
-    motion.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
-        return f.opponents.resolveMovement(player.actor, from, to, {.stillOnFloor = still});
+    motion.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool walled) {
+        return f.opponents.resolveMovement(player.actor, from, to, {.walled = walled});
     };
     motion.chainHeldMelee = automatic;
     std::array<PlayInput, 1> inputs;

@@ -6,7 +6,6 @@
 #include <numbers>
 
 #include "engine/core/Types.h"
-#include "engine/math/ApproximateLength.h"
 #include "engine/math/PortableMath.h"
 
 #include "game/combat/ArmorFlags.h"
@@ -33,20 +32,19 @@ constexpr std::array<f32, 2 * static_cast<usize>(PartyMotion::kRescueSpots)> kRe
 constexpr f32 kPushedStep = 0.3f;
 /** A point nearer than this along the ground gives a held body no way to turn. */
 constexpr f32 kFacingFrom = 1.0e-5f;
-/** PlayerCollideFloor's thousandth (lbl_80347D68, compared in double): a step shorter along the
- * ground stands still, and a floor no further from the one stood on has not moved. */
-constexpr f64 kStillStep = 0.001;
-/** Whether a body's step from `from` to where it stands went under a thousandth along the ground
- * by the fast length, and the floor under it lies within a thousandth of `floorBase`, the floor it
- * stood on before anything moved it this step: PlayerCollideFloor's 0, a still body on a floor
- * that has not moved, where a lift that carried it answers 1 (pmotion.c 4351, 4381-4398). */
-bool standsStill(const PlayerActor& actor, const Vec3& from, f32 floorBase,
+/** Whether the walls or the floor held a step they answered as `answer`, the original's
+ * wallResult, which every answer of PlayerCollideFloor but 1 sets (pmotion.c 1240-1242): a wall
+ * met it, the floor refused it or pulled it back, or, still, it stands over no floor or one
+ * within a thousandth of `floorBase`, the floor it stood on before anything moved it this step
+ * (4365-4377, 4391-4398). A lift that carried a still body answers 1. */
+bool heldByLevel(PlayerActor::StepAnswer answer, const PlayerActor& actor, f32 floorBase,
                  const WorldCollision& collision) {
-    if (static_cast<f64>(approximateFlatLength(actor.position() - from)) >= kStillStep) {
-        return false;
+    if (answer != PlayerActor::StepAnswer::Still) {
+        return answer == PlayerActor::StepAnswer::Walled;
     }
     const auto floor = FloorRiding::support(actor, collision);
-    return floor.has_value() && static_cast<f64>(std::abs(floor->y - floorBase)) <= kStillStep;
+    return !floor.has_value() ||
+           static_cast<f64>(std::abs(floor->y - floorBase)) <= PlayerActor::kStillStep;
 }
 /** Whether the deed is a quick swing, pressed or not, at something not low: such a swing
  * starts without turning. */
@@ -557,8 +555,9 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         // A knock carrying it back against its walk lets the walk go nowhere; it still turns.
         const bool opposed = !down && !flying && !planted && walk.any() &&
                              Knockback::opposes(knocked, PlayerActor::headingOf(walk, cameraYaw));
-        actor.update(walk, cameraYaw, seconds, &collision, opposed ? 0.0f : pace, strafes,
-                     Vec3{slide.x, 0.0f, slide.z}, limit);
+        const PlayerActor::StepAnswer answer =
+            actor.update(walk, cameraYaw, seconds, &collision, opposed ? 0.0f : pace, strafes,
+                         Vec3{slide.x, 0.0f, slide.z}, limit);
         if (restraint.faceToward) {
             const Vec3 toward = *restraint.faceToward - before;
             if (portable::hypot(toward.x, toward.z) > kFacingFrom) {
@@ -568,10 +567,9 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         }
         // The step's rise lifts it no higher than its limit, and nothing presses it down.
         const f32 rise = std::clamp(slide.y, 0.0f, std::max(limit, 0.0f));
-        // Taken as the walls and the floor left it, before the members' pass, as
-        // PlayerCollideFloor takes it (pmotion.c 1212).
-        const bool stillOnFloor =
-            !down && !flying && standsStill(actor, before, floorBase, collision);
+        // As the walls and the floor answered the step, before the members' pass and the camera
+        // limit (pmotion.c 1196-1242).
+        const bool walled = !down && !flying && heldByLevel(answer, actor, floorBase, collision);
         if (!down) {
             players[i].attackStep = PlayerRuntime::AttackStep{attackFrom, actor.followPoint()};
         }
@@ -588,8 +586,7 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         // The creatures' pass trims the step too, and leaves the rest of the way out of what it
         // met to the push velocity after the members' (pmotion.c 4195-4232, 3262-3302).
         const auto meetCreatures = [&] {
-            const CreatureStep met =
-                level.resolveMovement(i, before, actor.position(), stillOnFloor);
+            const CreatureStep met = level.resolveMovement(i, before, actor.position(), walled);
             // A body/fixture push is still movement, not a teleport. Sweep the
             // correction through the same walls and floor edges as the step.
             actor.slide(met.to - actor.position(), &collision);

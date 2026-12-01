@@ -631,10 +631,11 @@ CreatureStep LevelOpponents::resolveMovement(const PlayerActor& player, const Ve
         }
         return {resolved};
     }
-    // Auto Attack, or a body standing still on a floor that has not moved (PlayerCollideFloor's
-    // 0, which counts as a wall), stops the step dead but for its rise (pmotion.c 1240-1242,
-    // 1412-1414; 0x80082820-0x8008283C).
-    if (contact.autoAttack || contact.stillOnFloor) {
+    // Auto Attack, or a step the walls or the floor held (wallResult, which PlayerCollideFloor's
+    // answers but 1 set: a body still on a floor that has not moved among them), stops it dead
+    // but for its rise, with nothing left to push (pmotion.c 1240-1242, 1412-1414;
+    // 0x80082820-0x8008283C).
+    if (contact.autoAttack || contact.walled) {
         return {stopped};
     }
     // Otherwise PlayerCollideWalls trims the step toward the point the one creature it met puts

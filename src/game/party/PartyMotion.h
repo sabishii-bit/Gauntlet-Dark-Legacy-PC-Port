@@ -93,11 +93,12 @@ public:
         }
         /** Where member `index`'s step from `from` to `to` ends once the creatures it meets have
          * answered it, before the camera limit and action events, and the way out of them left to
-         * its push velocity. `stillOnFloor`: the step goes under a thousandth along the ground
-         * on a floor no more than a thousandth from the one the body stood on, which a creature
-         * then holds where it is (PlayerCollideFloor, pmotion.c 4391-4398). */
+         * its push velocity. `walled`: the walls or the floor held the step (a wall met it, the
+         * floor refused it or pulled it back, or it stood still over no floor or one that has not
+         * moved), so a creature it meets stops it dead (wallResult, pmotion.c 1240-1242,
+         * 1412-1414). */
         virtual CreatureStep resolveMovement(usize index, const Vec3& from, const Vec3& to,
-                                             bool stillOnFloor) const = 0;
+                                             bool walled) const = 0;
         /** Where a body fallen out of the world with nobody to stand beside goes: the
          * level's start, when there is one. */
         virtual std::optional<Vec3> startPoint() const = 0;

@@ -169,8 +169,8 @@ public:
         return m_script.itemStep ? m_script.itemStep(index, from, to) : to;
     }
     game::CreatureStep resolveMovement(usize index, const Vec3& from, const Vec3& to,
-                                       bool stillOnFloor) const override {
-        return m_script.resolveMovement ? m_script.resolveMovement(index, from, to, stillOnFloor)
+                                       bool walled) const override {
+        return m_script.resolveMovement ? m_script.resolveMovement(index, from, to, walled)
                                         : game::CreatureStep{to};
     }
     std::optional<Vec3> startPoint() const override {

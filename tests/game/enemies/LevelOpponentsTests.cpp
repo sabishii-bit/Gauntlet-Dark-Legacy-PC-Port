@@ -2078,9 +2078,9 @@ TEST_CASE("without Auto Attack a step into one of the swarm is trimmed toward th
     CHECK(met.away.x == Catch::Approx(0.05261f).margin(1e-4));
     CHECK(met.away.z == 0);
     // Standing still on a floor that has not moved, a body a grunt has come up to is held as it
-    // stands, not pushed out (PlayerCollideFloor's 0, pmotion.c 4391-4398); one whose floor has
-    // risen under it is put out to the point like any other step.
-    met = opponents.resolveMovement(player, {0, 0, -2}, {0, 0, -2}, {.stillOnFloor = true});
+    // stands, not pushed out (PlayerCollideFloor's 0, which counts as a wall, pmotion.c
+    // 4391-4398); one whose floor has risen under it is put out to the point like any other step.
+    met = opponents.resolveMovement(player, {0, 0, -2}, {0, 0, -2}, {.walled = true});
     CHECK(met.to == Vec3{0, 0, -2});
     CHECK(met.away == Vec3{0});
     met = opponents.resolveMovement(player, {0, 0, -2}, {0, 0.5f, -2});
@@ -2094,6 +2094,47 @@ TEST_CASE("without Auto Attack a step into one of the swarm is trimmed toward th
     met = opponents.resolveMovement(player, {-1.2f, 0, -3.2f}, {-1.2f, 0, -2.6f});
     CHECK(met.to == Vec3{-1.2f, 0, -3.2f});
     CHECK(met.away == Vec3{0});
+    opponents.close();
+}
+
+TEST_CASE("without Auto Attack a step the walls or the floor held stops dead at one of the swarm, "
+          "with nothing left to push",
+          "[level-opponents][collision][auto-attack-off]") {
+    // A wall met, or a floor that refused the step or pulled it back from an edge, sets
+    // wallResult (fn_80088714; PlayerCollideFloor's answers but 1, pmotion.c 1240-1242), and a
+    // step with it set that meets a creature loses its way along the ground, as under Auto
+    // Attack, instead of going to PlayerCollideWalls (1412-1417). Each step below is one the
+    // trim would take in or push out.
+    const auto root = test::scratchDirectory("level-opponents-walled-step");
+    writeMeleeEnemy(root, kGruntKind);
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    auto& enemies = opponents.enemies();
+    enemies.open(device, root, nullptr, 4, {}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    REQUIRE(enemies.spawn(
+        EnemySpawn{.kind = kGruntKind, .position = {0, 0, 0}, .placed = true, .asleep = true}, {}));
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, {}, 0);
+    struct Step {
+        Vec3 from;
+        Vec3 to;
+    };
+    for (const Step& step : {Step{{0, 0, -3.2f}, {0, 0, -2.9f}}, Step{{0, 0, -2.6f}, {0, 0, -2.3f}},
+                             Step{{0.5f, 0, -2.6f}, {0.5f, 0.25f, -2.2f}}}) {
+        CAPTURE(step.from.x, step.from.z, step.to.x, step.to.z);
+        const Vec3 stopped{step.from.x, step.to.y, step.from.z};
+        const CreatureStep trimmed = opponents.resolveMovement(player, step.from, step.to);
+        REQUIRE((trimmed.to != stopped || trimmed.away != Vec3{0}));
+        const CreatureStep met =
+            opponents.resolveMovement(player, step.from, step.to, {.walled = true});
+        CHECK(met.to == stopped);
+        CHECK(met.away == Vec3{0});
+    }
+    // Clear of the swarm, the walls and the floor have had the step already: it goes on.
+    const Vec3 clear{6, 0, -6};
+    CHECK(opponents.resolveMovement(player, clear, clear + Vec3{0.3f, 0, 0}, {.walled = true}).to ==
+          clear + Vec3{0.3f, 0, 0});
     opponents.close();
 }
 
