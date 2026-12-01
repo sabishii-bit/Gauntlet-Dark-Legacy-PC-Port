@@ -6,8 +6,9 @@
 
 use std::io;
 
-use gdl_extract::ExtractError;
+use gdl_extract::{ExtractError, VerifyError};
 use gdl_files::{FilesError, Hold};
+use gdl_install::expansions::ExpansionState;
 use gdl_install::{
     Blocker, DestinationError, FolderError, FolderState, GameStartError, GameUseError, IconError,
     InstallError, InstallNotice, LockError, PayloadError, ReceiptError, RecoverError,
@@ -40,7 +41,8 @@ const SPACE_INSUFFICIENT: &str = "space.insufficient";
 /// its state folder, the lock file, the journal folder and the journals, the receipt and the files
 /// the receipt pins; a name of the runtime an update moves, or a folder on the way to one, which
 /// the update looks at again before each move; the folder chosen to install into, or a folder
-/// above it; or the folder chosen for an expansion's tree, or a folder above it.
+/// above it; the folder chosen for an expansion's tree, or a folder above it; or an expansion's
+/// tree being checked, a folder above it, or a manifest's place in it as the manifest is read.
 const FOLDER_LINKS: &str = "folder.links";
 
 /// A folder the launcher is to use is not one: nothing, or something other than a folder, is at
@@ -112,7 +114,10 @@ const INSTALL_RECEIPT_INVALID: &str = "install.receiptInvalid";
 const INSTALL_OTHER_PLATFORM: &str = "install.otherPlatform";
 
 /// A later launcher wrote the installation's state: the game stays playable, and this launcher
-/// changes nothing.
+/// changes nothing. An expansion shows it too when a later launcher wrote the installation's state
+/// or the expansion's receipt, when its tree is of a later layout than this launcher writes, or
+/// when this launcher is older than the installed release, since this launcher then changes
+/// nothing of the expansion either.
 const STATE_NEWER_LAUNCHER: &str = "state.newerLauncher";
 
 /// A journal of a job left unfinished cannot be read, so that job is left as it is.
@@ -230,12 +235,37 @@ const LAUNCHER_OLDER: &str = "launcher.older";
 
 /// A copy of a Legends expansion's maps lies in the folder chosen to install into, or in a folder
 /// above it, where the game installed there would find it and play it while no copy comes before
-/// it in its search: a warning, which refuses nothing.
+/// it in its search: a warning, which refuses nothing. An expansion's tree that is on and holds
+/// maps shows it too when the game would use another copy, in the installation's game folder or
+/// its assets folder, which its search comes to first.
 const EXPANSION_SHADOWED: &str = "expansion.shadowed";
+
+/// The folder holds no installation the launcher made, so it holds no expansion the launcher
+/// shows or changes.
+const EXPANSION_BASE_MISSING: &str = "expansion.baseMissing";
+
+/// An expansion's tree is of an earlier layout than the launcher of the installed release writes.
+const EXPANSION_LAYOUT_OUTDATED: &str = "expansion.layoutOutdated";
+
+/// A tree the launcher did not write stands in an expansion's folder, as one copied there by hand
+/// does; or a link, or something other than what the launcher writes there, stands at that folder
+/// or at a name the launcher owns in it, or the system refuses a look at that folder or into it.
+const EXPANSION_FOREIGN: &str = "expansion.foreign";
+
+/// Both of an expansion's trees stand, the one that is on and the one that is off.
+const EXPANSION_TOGGLE_CONFLICT: &str = "expansion.toggleConflict";
+
+/// An expansion's tree or its receipt does not hold: the receipt cannot be read or stands without
+/// its tree, a manifest it pins is not at the tree's top or is another than the one it pins, the
+/// tree's last check found damage, or the tree is on but holds no map the game would list. A tree
+/// being checked shows it too when a manifest it must hold is not there, is too large to be one
+/// or is not of its extractor's format, or when it holds more entries, or longer names, than any
+/// tree an extraction writes.
+const EXPANSION_DAMAGED: &str = "expansion.damaged";
 
 /// Every code this module's functions give, each once: the codes the page's string table holds
 /// words for.
-pub const CODES: [&str; 51] = [
+pub const CODES: [&str; 56] = [
     PAYLOAD_DAMAGED,
     IO_FAILED,
     SPACE_RAN_OUT,
@@ -287,6 +317,11 @@ pub const CODES: [&str; 51] = [
     UPDATE_CLEANUP_PENDING,
     LAUNCHER_OLDER,
     EXPANSION_SHADOWED,
+    EXPANSION_BASE_MISSING,
+    EXPANSION_LAYOUT_OUTDATED,
+    EXPANSION_FOREIGN,
+    EXPANSION_TOGGLE_CONFLICT,
+    EXPANSION_DAMAGED,
 ];
 
 /// What a refusal a job meets reports: that the job was asked to stop, or the problem it fails
@@ -726,6 +761,48 @@ pub fn extraction(error: &ExtractionError) -> Report {
     }
 }
 
+/// The code a check of an expansion's tree that could not be made reports. A cancel has none. A
+/// link on the way to the tree, its root included, or at a manifest's place as it was read, is
+/// `folder.links`, as the check's own look finds it. A manifest the tree must hold that is not
+/// there, is too large to be one or is not of its extractor's format, and a tree of more entries
+/// or longer names than any extraction writes, are `expansion.damaged`. The system's refusal to
+/// list a folder of the tree or to read a file of it is `io.failed` whatever it answered, since a
+/// check writes nothing.
+pub fn verify(error: &VerifyError) -> Report {
+    match error {
+        VerifyError::Cancelled => Report::Cancelled,
+        VerifyError::Links { .. } => Report::Error(FOLDER_LINKS),
+        VerifyError::Manifest { .. } | VerifyError::TooLarge { .. } => {
+            Report::Error(EXPANSION_DAMAGED)
+        }
+        VerifyError::Io { .. } => Report::Error(IO_FAILED),
+    }
+}
+
+/// The code of the problem an expansion's state shows, or `None` when the state is no problem: an
+/// expansion absent, on or off, or one whose change is under way or left for a recovery. A tree or
+/// a receipt that does not hold is `expansion.damaged`, a tree of an earlier layout than the
+/// installed release's launcher writes `expansion.layoutOutdated`, a tree that is on behind another
+/// copy the game would use `expansion.shadowed`, a tree the launcher did not write or what it does
+/// not write at one of its names `expansion.foreign`, and both trees `expansion.toggleConflict`. A
+/// later launcher's state, and a launcher older than the installation, are `state.newerLauncher`,
+/// and a folder that holds no installation of the launcher's `expansion.baseMissing`.
+pub fn expansion_state(state: ExpansionState) -> Option<&'static str> {
+    match state {
+        ExpansionState::Absent
+        | ExpansionState::Installing
+        | ExpansionState::On
+        | ExpansionState::Off => None,
+        ExpansionState::Damaged => Some(EXPANSION_DAMAGED),
+        ExpansionState::Outdated => Some(EXPANSION_LAYOUT_OUTDATED),
+        ExpansionState::Shadowed => Some(EXPANSION_SHADOWED),
+        ExpansionState::Foreign => Some(EXPANSION_FOREIGN),
+        ExpansionState::Conflict => Some(EXPANSION_TOGGLE_CONFLICT),
+        ExpansionState::Newer => Some(STATE_NEWER_LAUNCHER),
+        ExpansionState::Unavailable => Some(EXPANSION_BASE_MISSING),
+    }
+}
+
 /// The code a failure to read the release feed, check a release or download one of its files
 /// reports. A cancel has none. A host that could not be reached is `net.offline`; GitHub's spent
 /// limit on unauthenticated requests `net.rateLimited`, a refusal rather than a hold; a request or
@@ -1013,7 +1090,9 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
 
-    use gdl_extract::{Expansion, ExtractError, FingerprintRule, NativeRule, TreeRule};
+    use gdl_extract::{
+        Expansion, ExtractError, FingerprintRule, NativeRule, TreeRule, VerifyError, verify_tree,
+    };
     use gdl_files::{
         ALPHA_NAMES, Cancel, DISC_NAMES, FilesError, Hold, Job, MAX_INSTALL_ROOT_UTF16,
         MAX_JSON_LEN, NoProgress, PAYLOAD_NAMES, RelPath,
@@ -1025,6 +1104,9 @@ mod tests {
     };
     #[cfg(windows)]
     use gdl_fixtures::{fake_sign, long_root};
+    use gdl_install::expansions::{
+        self, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionState,
+    };
     use gdl_install::{
         Blocker, BuildInfo, Changes, DestinationError, FolderError, FolderState, GameStartError,
         GameUseError, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX, IconError, InstallError,
@@ -1046,9 +1128,10 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        CODES, Report, blocker, chosen_file, destination, dump_refusal, extract, extraction, files,
-        folder, game_start, game_use, hold, install, lock, media, notice, payload, receipt,
-        recover, recovery, refusal, release, sections, state, update, update_notice, warning,
+        CODES, Report, blocker, chosen_file, destination, dump_refusal, expansion_state, extract,
+        extraction, files, folder, game_start, game_use, hold, install, lock, media, notice,
+        payload, receipt, recover, recovery, refusal, release, sections, state, update,
+        update_notice, verify, warning,
     };
     use crate::extraction::{ExtractionError, output_name};
     use crate::privilege::Refusal;
@@ -1234,6 +1317,22 @@ mod tests {
     const HOLDS: [(Hold, &str); 2] = [
         (Hold::GameRunning, "game.running"),
         (Hold::LockBusy, "lock.busy"),
+    ];
+
+    /// Every state an expansion can be in, in the order of [`ExpansionState::ALL`], with the code
+    /// of the problem it shows.
+    const EXPANSION_STATES: [(ExpansionState, Option<&str>); 11] = [
+        (ExpansionState::Absent, None),
+        (ExpansionState::Installing, None),
+        (ExpansionState::On, None),
+        (ExpansionState::Off, None),
+        (ExpansionState::Damaged, Some("expansion.damaged")),
+        (ExpansionState::Outdated, Some("expansion.layoutOutdated")),
+        (ExpansionState::Shadowed, Some("expansion.shadowed")),
+        (ExpansionState::Foreign, Some("expansion.foreign")),
+        (ExpansionState::Conflict, Some("expansion.toggleConflict")),
+        (ExpansionState::Newer, Some("state.newerLauncher")),
+        (ExpansionState::Unavailable, Some("expansion.baseMissing")),
     ];
 
     /// The machine a program's header names for ARM64, a system that runs x64 programs only by
@@ -2034,6 +2133,33 @@ mod tests {
         refusals
     }
 
+    /// One failure of every kind a check of an expansion's tree meets, with what each reports: a
+    /// refused read once for each answer the system gives a refused write, since a check writes
+    /// nothing and so never runs out of room.
+    fn verify_refusals() -> Vec<(VerifyError, Report)> {
+        let damaged = Report::Error("expansion.damaged");
+        let mut refusals = vec![
+            (
+                VerifyError::Links { path: path() },
+                Report::Error("folder.links"),
+            ),
+            (
+                VerifyError::Manifest {
+                    path: path(),
+                    detail: detail(),
+                },
+                damaged,
+            ),
+            (VerifyError::TooLarge { path: path() }, damaged),
+            (VerifyError::Cancelled, Report::Cancelled),
+        ];
+        refusals.extend(write_failures().into_iter().map(|(source, _)| {
+            let path = path();
+            (VerifyError::Io { path, source }, FAILED)
+        }));
+        refusals
+    }
+
     /// One refusal of every kind an extraction into a new folder meets, with what each reports: the
     /// output's place by every rule, a dump of the wrong console or refused for its container, a
     /// reader's, the extraction's and the staging's failure once each, and a stop the job asked
@@ -2456,6 +2582,29 @@ mod tests {
         gdl_install::recover(root, &running, &mut Unrecorded, &job).unwrap_err()
     }
 
+    /// What checking the tree of `expansion` at `root` against its manifests alone fails with, the
+    /// check asked to stop before it begins when `cancelled`.
+    #[track_caller]
+    fn check_failure(root: &Path, expansion: Expansion, cancelled: bool) -> VerifyError {
+        let cancel = Cancel::default();
+        if cancelled {
+            cancel.cancel();
+        }
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        verify_tree(root, expansion, None, &job).unwrap_err()
+    }
+
+    /// The state of `expansion` in the folder `root`, for the launcher of [`VERSION`], with the code
+    /// of the problem it shows.
+    fn shown(root: &Path, expansion: Expansion) -> (ExpansionState, Option<&'static str>) {
+        let running = Version::parse(VERSION).unwrap();
+        let status = expansions::status(root, expansion, &running);
+        (status.state, expansion_state(status.state))
+    }
+
     #[test]
     fn every_refusal_maps_to_its_code() {
         for (error, expected) in payload_refusals() {
@@ -2672,6 +2821,90 @@ mod tests {
             let expected = Report::Error(dump_refusal(refused));
             let error = ExtractError::Refused { refusal: refused };
             assert_eq!(extract(&error), expected, "{}: {error}", error.rule());
+        }
+    }
+
+    #[test]
+    fn every_check_failure_has_its_code() {
+        for (error, expected) in verify_refusals() {
+            assert_eq!(verify(&error), expected, "{}: {error}", error.rule());
+        }
+        // What checking a tree fails with as it runs reports so, for each expansion: a tree that
+        // is not there, one without its manifests, the same tree reached through a link, and a
+        // check asked to stop.
+        let dir = tempfile::tempdir().unwrap();
+        let tree = dir.path().join(EXTRACTED);
+        let link = dir.path().join("link");
+        for expansion in Expansion::ALL {
+            let error = check_failure(&tree, expansion, false);
+            assert!(matches!(error, VerifyError::Io { .. }), "{error:?}");
+            assert_eq!(verify(&error), FAILED, "{}", expansion.as_str());
+        }
+        std::fs::create_dir(&tree).unwrap();
+        link_folder(&link, &tree).unwrap();
+        let checks = [
+            (
+                "without its manifests",
+                &tree,
+                "manifest",
+                "expansion.damaged",
+            ),
+            ("through a link", &link, "links", "folder.links"),
+        ];
+        for expansion in Expansion::ALL {
+            let name = expansion.as_str();
+            for (case, root, rule, code) in checks {
+                let error = check_failure(root, expansion, false);
+                assert_eq!(error.rule(), rule, "{name}, {case}: {error}");
+                assert_eq!(verify(&error), Report::Error(code), "{name}, {case}");
+            }
+            let error = check_failure(&tree, expansion, true);
+            assert!(matches!(error, VerifyError::Cancelled), "{name}: {error:?}");
+            assert_eq!(verify(&error), Report::Cancelled, "{name}");
+        }
+    }
+
+    #[test]
+    fn every_expansion_state_has_its_code() {
+        let listed = EXPANSION_STATES.map(|(listed, _)| listed);
+        assert_eq!(listed, ExpansionState::ALL, "every state, each once");
+        for (listed, expected) in EXPANSION_STATES {
+            assert_eq!(expansion_state(listed), expected, "{}", listed.as_str());
+        }
+        // What an expansion's status finds reports so, for each expansion: a folder that holds no
+        // installation, an installation newer than the launcher, an installation without the
+        // expansion, a tree the launcher did not write, both trees, and a receipt that cannot be
+        // read standing without a tree.
+        let dir = tempfile::tempdir().unwrap();
+        let empty = dir.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        let newer = installation(&dir.path().join("newer"), NEXT);
+        for expansion in Expansion::ALL {
+            let name = expansion.as_str();
+            let unavailable = (ExpansionState::Unavailable, Some("expansion.baseMissing"));
+            assert_eq!(shown(&empty, expansion), unavailable, "{name}");
+            let newer_state = (ExpansionState::Newer, Some("state.newerLauncher"));
+            assert_eq!(shown(&newer.root, expansion), newer_state, "{name}");
+            let fixture = installation(&dir.path().join(name), VERSION);
+            let root = &fixture.root;
+            assert_eq!(
+                shown(root, expansion),
+                (ExpansionState::Absent, None),
+                "{name}"
+            );
+            let folder = root.join(name);
+            std::fs::create_dir_all(folder.join(EXTRACTED)).unwrap();
+            let foreign = (ExpansionState::Foreign, Some("expansion.foreign"));
+            assert_eq!(shown(root, expansion), foreign, "{name}");
+            std::fs::create_dir(folder.join(EXTRACTED_OFF)).unwrap();
+            let conflict = (ExpansionState::Conflict, Some("expansion.toggleConflict"));
+            assert_eq!(shown(root, expansion), conflict, "{name}");
+            for tree in [EXTRACTED, EXTRACTED_OFF] {
+                std::fs::remove_dir(folder.join(tree)).unwrap();
+            }
+            std::fs::write(folder.join(EXPANSION_RECEIPT), b"{").unwrap();
+            let damaged = (ExpansionState::Damaged, Some("expansion.damaged"));
+            assert_eq!(shown(root, expansion), damaged, "{name}");
         }
     }
 
@@ -3219,6 +3452,16 @@ mod tests {
             extraction_refusals()
                 .iter()
                 .filter_map(|(error, _)| code_of(extraction(error))),
+        );
+        returned.extend(
+            verify_refusals()
+                .iter()
+                .filter_map(|(error, _)| code_of(verify(error))),
+        );
+        returned.extend(
+            EXPANSION_STATES
+                .into_iter()
+                .filter_map(|(listed, _)| expansion_state(listed)),
         );
         returned.extend(
             install_failures()
