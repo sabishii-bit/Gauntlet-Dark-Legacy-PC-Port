@@ -16,6 +16,7 @@ use super::look::{Entry, Look, look};
 use super::names::{EXPANSION_RECEIPT, TreeName};
 use super::receipt::{EXPANSION_LAYOUT, ExpansionReceipt, NewerPart, ReceiptProblem, ReceiptRead};
 use crate::catalog::{CopyPlace, UsedCopy, levels_of, maps_in, shadow_report};
+use crate::compat::Access;
 use crate::folder::InstallFolder;
 use crate::inspect::{FolderState, Inspection, InstallationSummary, Relation};
 
@@ -193,8 +194,9 @@ pub struct ExpansionStatus {
 /// The state of `expansion` in the installation at `root`, for the launcher of version `running`:
 /// the first of these that holds decides it.
 ///
-/// - The folder, inspected as [`InstallFolder::inspect`] inspects it: a later launcher's state
-///   makes the expansion [`ExpansionState::Newer`], as does a release later than this launcher;
+/// - The folder, inspected as [`InstallFolder::inspect`] inspects it: a later launcher's state,
+///   its receipt among it whatever journal stands beside it, makes the expansion
+///   [`ExpansionState::Newer`], as does a release later than this launcher;
 ///   no installation of the launcher's there makes it [`ExpansionState::Unavailable`].
 /// - The expansion's journal, read as recovery reads it: one that cannot be read, or that stands
 ///   uncommitted, makes it [`ExpansionState::Installing`]; one committed leaves its cleanup
@@ -229,9 +231,11 @@ pub(crate) fn status_with(
 ) -> ExpansionStatus {
     let root = absolute_lexical(root).unwrap_or_else(|_| root.to_path_buf());
     let inspection = InstallFolder::inspect(&root, running);
-    // A later launcher's state decides before the installation, whatever it holds.
+    // A later launcher's state decides before the installation, whatever it holds; its receipt
+    // does so too where a journal beside it decides the folder's state.
     let installation = match (inspection.state, &inspection.installation) {
         (FolderState::NewerLauncher, _) => None,
+        (_, Some(installation)) if installation.access == Access::ReadOnly => None,
         (_, Some(installation)) => Some(installation),
         (_, None) => {
             return Verdict::of(ExpansionState::Unavailable, StatusReason::NoInstallation)
@@ -565,7 +569,7 @@ mod tests {
 
     use super::{ExpansionState, ExpansionStatus, StatusReason, status, status_with};
     use crate::catalog::{ASSETS_FOLDER, CopyPlace, GAME_ASSETS, UsedCopy, levels_of};
-    use crate::compat::MIN_LAUNCHER;
+    use crate::compat::{Access, MIN_LAUNCHER};
     use crate::expansions::journal::ExpansionJournal;
     use crate::expansions::journal::tests::{
         journal_bytes, other_than, receipt_with, running, shaped, write_journal,
@@ -574,7 +578,8 @@ mod tests {
         EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXTRACTED, ExpansionChange, ExpansionPhase,
         ExpansionReceipt, MAX_EXPANSION_RECEIPT_LEN, TreeName, journal_name,
     };
-    use crate::folder::{JOURNAL_DIR, STATE_DIR};
+    use crate::folder::{InstallFolder, JOURNAL_DIR, STATE_DIR};
+    use crate::inspect::FolderState;
     use crate::test_platform::this_platform;
     use crate::update::UPDATE_JOURNAL;
 
@@ -1166,6 +1171,52 @@ mod tests {
         fs::write(journals.join(UPDATE_JOURNAL), pretty_json(&update)).unwrap();
         for expansion in Expansion::ALL {
             let status = judged(&root, expansion);
+            assert_state(
+                &status,
+                ExpansionState::Newer,
+                Some(StatusReason::InstallationNewer),
+            );
+        }
+    }
+
+    #[test]
+    fn a_later_receipt_beside_a_journal_makes_every_expansion_newer() {
+        // A journal of this launcher's beside a later launcher's receipt decides the folder's
+        // state, but the installation stays the later launcher's to change, and so does every
+        // expansion in it.
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = RuntimeFiles::standard(this_platform().as_str(), MIN_LAUNCHER);
+        let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
+        let root = &fixture.root;
+        install(root, Expansion::N64, TreeName::On);
+        let mut receipt = fixture.receipt();
+        receipt["minLauncher"] = json!("9.0.0");
+        fixture.write_receipt(&receipt).unwrap();
+        let journals = root.join(STATE_DIR).join(JOURNAL_DIR);
+        fs::create_dir_all(&journals).unwrap();
+        let update = journals.join(UPDATE_JOURNAL);
+        let staged = json!({"schema": 1, "minLauncher": MIN_LAUNCHER, "phase": "staged"});
+        fs::write(&update, pretty_json(&staged)).unwrap();
+        let inspection = InstallFolder::inspect(root, &running());
+        assert_eq!(inspection.state, FolderState::Pending, "{inspection:?}");
+        let access = inspection
+            .installation
+            .map(|installation| installation.access);
+        assert_eq!(access, Some(Access::ReadOnly));
+        for expansion in Expansion::ALL {
+            let status = judged(root, expansion);
+            assert_state(
+                &status,
+                ExpansionState::Newer,
+                Some(StatusReason::InstallationNewer),
+            );
+        }
+        // So does an expansion's own journal, which a later launcher's change would finish.
+        fs::remove_file(&update).unwrap();
+        let journal = shaped(ExpansionChange::Install, Expansion::Dreamcast);
+        write_journal(root, Expansion::Dreamcast, &journal_bytes(&journal));
+        for expansion in Expansion::ALL {
+            let status = judged(root, expansion);
             assert_state(
                 &status,
                 ExpansionState::Newer,
