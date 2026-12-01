@@ -20,7 +20,7 @@ use super::plan::{
 };
 use super::receipt::ExpansionSource;
 use super::settings::ExpansionSettings;
-use super::stage::{CheckedDump, NewTree, stage};
+use super::stage::{CheckedDump, NewTree, pass, stage};
 use super::swap::Swap;
 use super::{
     ExpansionChange, ExpansionError, ExpansionFailure, ExpansionInstalled, ExpansionNotice,
@@ -65,7 +65,11 @@ use crate::update::{CHECK_INSTALLED, CLEANUP};
 ///
 /// A failure or a cancel before the journal is written removes what the install made, and
 /// changes nothing else: [`Changes::None`]. One from the journal on, before the receipt is in
-/// place, leaves what it made with the journal for the next start, [`Changes::Kept`]. Past the
+/// place, a cancel while the install holds for the game among them, takes back what the install
+/// made from its journal, every move undone and the staging and the journal removed, and the
+/// installation is as it was: [`Changes::RolledBack`]. A rollback that stops leaves what it has
+/// not taken back, with the journal, for the next start, and one that leaves the expansion's
+/// folder it made, for something put in it since, leaves that: [`Changes::Kept`]. Past the
 /// receipt nothing fails the install: what stops its cleanup is a notice,
 /// [`ExpansionNotice::CleanupLeft`], with the journal kept for the next start; and a copy of the
 /// expansion's maps the game would use before the new tree is another,
@@ -127,22 +131,24 @@ pub(crate) fn install_with(
         made_folder: !judged.folder_stands,
         running,
     };
-    let mut staged = stage(
-        &judged.root.join(STATE_DIR),
-        &mut checked,
-        new,
-        job,
-        settings,
-    )?;
+    let state = judged.root.join(STATE_DIR);
+    let mut staged = stage(&state, &mut checked, new, job, settings)?;
     // The dump's files are let go before anything moves.
     drop(checked);
-    job.progress.phase(PUBLISH);
     let swap = Swap::new(&judged.root, expansion, running, settings);
-    game_closed(&judged.root, job, settings)
+    // From the journal on, until the receipt stands, whatever stops the install takes back what
+    // it made.
+    let swapped = pass(settings, FaultPoint::ExpansionStage, &state)
+        .and_then(|()| {
+            job.progress.phase(PUBLISH);
+            game_closed(&judged.root, job, settings)
+        })
         .and_then(|()| swap.begin(&mut staged, job))
         .and_then(|()| swap.publish(&staged))
-        .and_then(|()| swap.commit(&staged))
-        .map_err(kept)?;
+        .and_then(|()| swap.commit(&staged));
+    if let Err(error) = swapped {
+        return Err(swap.taken_back(error, staged));
+    }
     // The change stands from here on.
     let receipt = staged.receipt.clone();
     let mut notices = Vec::new();
@@ -342,14 +348,6 @@ fn unchanged(error: ExpansionError) -> ExpansionFailure {
     }
 }
 
-/// The change's failure for `error`, with what it made kept for its journal's recovery.
-fn kept(error: ExpansionError) -> ExpansionFailure {
-    ExpansionFailure {
-        error,
-        changes: Changes::Kept,
-    }
-}
-
 /// A job's progress, told each phase once however many of the steps that run in it begin it: an
 /// install tells the phase of reading the dump as it begins identifying it, and the checks and
 /// the measure it reads the dump with each begin that phase again.
@@ -433,7 +431,7 @@ mod tests {
         ExpansionState, MAX_EXPANSION_RECEIPT_LEN, PlannedChange, TreeName, VerifiedBy,
         journal_name, status,
     };
-    use crate::faults::{FailAt, FaultPoint, FaultPoints, NoFaults, OnPass};
+    use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass};
     use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, STATE_DIR};
     use crate::install::{Changes, PUBLISH};
     use crate::probe::GameUseError;
@@ -1369,6 +1367,390 @@ mod tests {
             );
             assert!(tree_at(&root, Expansion::N64).is_dir(), "{point:?}:{at}");
         }
+    }
+
+    /// Every entry of a folder by its kind, length and bytes.
+    type Bytes = BTreeMap<PathBuf, (fs::FileType, u64, Option<[u8; 32]>)>;
+
+    /// What [`as_it_is`] keeps, but every entry outside the state folder by its kind, length and
+    /// bytes alone: what a change that put names into a folder that stood and took them out again
+    /// leaves as it was, the folder's time of change aside.
+    fn bytes_as_they_are(root: &Path) -> (Bytes, BTreeMap<String, Option<String>>) {
+        let AsItWas { outside, state } = as_it_is(root);
+        let outside = outside
+            .into_iter()
+            .map(|(path, entry)| (path, (entry.file_type, entry.len, entry.digest)))
+            .collect();
+        (outside, state)
+    }
+
+    /// The staging the journal of `expansion` in the installation at `root` names.
+    fn staging_named(root: &Path, expansion: Expansion) -> PathBuf {
+        let journal = journal_at(root, expansion).unwrap();
+        root.join(STATE_DIR)
+            .join(journal["staging"].as_str().unwrap())
+    }
+
+    /// The dumps the rollback tests install from, written once in a folder of the test's own: the
+    /// expansion's fixture ROM, the catalog disc set, and the trust that holds the disc to its
+    /// own fingerprints.
+    struct Dumps {
+        _dir: tempfile::TempDir,
+        rom: PathBuf,
+        sheet: PathBuf,
+        disc_trust: Trust,
+    }
+
+    impl Dumps {
+        fn new() -> Dumps {
+            let dir = tempfile::tempdir().unwrap();
+            let rom = write_n64_dump(dir.path());
+            let disc = folder_in(dir.path(), "disc");
+            let sheet = DiscSet::catalog(Edc::Computed).write(&disc).unwrap();
+            let (_, disc_trust) = disc_script_tree(&sheet, dir.path());
+            Dumps {
+                _dir: dir,
+                rom,
+                sheet,
+                disc_trust,
+            }
+        }
+
+        /// The dump of `expansion`, and the trust it is held to.
+        fn of(&self, expansion: Expansion) -> (&Path, Trust) {
+            match expansion {
+                Expansion::N64 => (&self.rom, test_trust()),
+                Expansion::Dreamcast => (&self.sheet, self.disc_trust.clone()),
+            }
+        }
+    }
+
+    /// Installs `expansion` from `dumps` into a new installation, the expansion's folder standing
+    /// with a player's file in it when `stood`, the `at`-th pass of `point` failing; and holds
+    /// the install to have failed there leaving `changes`, its journal at `phase` as its rollback
+    /// first passed, if one ran, and the installation as it was.
+    fn fails_at(
+        dumps: &Dumps,
+        expansion: Expansion,
+        stood: bool,
+        (point, at): (FaultPoint, u32),
+        changes: Changes,
+        phase: Option<&str>,
+    ) {
+        let (_dir, root) = installation();
+        if stood {
+            let folder = folder_in(&root, expansion.as_str());
+            fs::write(folder.join("notes.txt"), b"the player's").unwrap();
+        }
+        let before = bytes_as_they_are(&root);
+        let seen = Mutex::new(None);
+        let look = || {
+            *seen.lock().unwrap() =
+                journal_at(&root, expansion).map(|journal| journal["phase"].clone());
+            Ok(())
+        };
+        let fail = FailAt::new(point, at);
+        let first = OnPass::new(FaultPoint::ExpansionRollback, 1, &look);
+        let faults = Faults(&[&fail, &first]);
+        let (dump, trust) = dumps.of(expansion);
+        let settings = ExpansionSettings {
+            trust,
+            ..standing_in(&faults, &FOLDERS)
+        };
+        let case = format!("{expansion:?} at {point:?}:{at}, its folder standing: {stood}");
+        match installed_with(&root, expansion, dump, &settings) {
+            Err(failure) => {
+                assert_eq!(failure.error.rule(), "io", "{case}: {failure:?}");
+                assert_eq!(failure.changes, changes, "{case}");
+            }
+            Ok(done) => panic!("{case}: {done:?}"),
+        }
+        assert_eq!(
+            *seen.lock().unwrap(),
+            phase.map(|phase| json!(phase)),
+            "{case}"
+        );
+        assert_eq!(bytes_as_they_are(&root), before, "{case}");
+        assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
+    }
+
+    #[test]
+    fn a_failure_at_each_step_rolls_back() {
+        let dumps = Dumps::new();
+        // Every pass before the receipt stands. Those before the journal leave nothing made; from
+        // the journal on, what was made is taken back, the journal moved to rolling back before
+        // anything moves back once it records the swap.
+        let staged = [
+            ((FaultPoint::ExpansionStage, 1), Changes::None, None),
+            ((FaultPoint::ExpansionStage, 2), Changes::None, None),
+            (
+                (FaultPoint::ExpansionStage, 3),
+                Changes::RolledBack,
+                Some("staged"),
+            ),
+            (
+                (FaultPoint::ExpansionCommit, 1),
+                Changes::RolledBack,
+                Some("rollingBack"),
+            ),
+        ];
+        // The expansion's folder made, then the tree moved into it.
+        let made = [
+            (
+                (FaultPoint::ExpansionPublish, 1),
+                Changes::RolledBack,
+                Some("rollingBack"),
+            ),
+            (
+                (FaultPoint::ExpansionPublish, 2),
+                Changes::RolledBack,
+                Some("rollingBack"),
+            ),
+        ];
+        // The tree moved into the folder that stood.
+        let into = [(
+            (FaultPoint::ExpansionPublish, 1),
+            Changes::RolledBack,
+            Some("rollingBack"),
+        )];
+        for expansion in Expansion::ALL {
+            for (pass, changes, phase) in staged.into_iter().chain(made) {
+                fails_at(&dumps, expansion, false, pass, changes, phase);
+            }
+        }
+        for (pass, changes, phase) in staged.into_iter().chain(into) {
+            fails_at(&dumps, Expansion::N64, true, pass, changes, phase);
+        }
+        // The receipt's move refused before it was made: the commit point is not reached.
+        let (_dir, root) = installation();
+        let before = as_it_is(&root);
+        let receipt = receipt_at(&root, Expansion::N64);
+        let refuse_receipt = |from: &Path, to: &Path| {
+            if to == receipt {
+                Err(io::Error::other("refused"))
+            } else {
+                rename_noreplace(from, to)
+            }
+        };
+        let settings = ExpansionSettings {
+            rename: &refuse_receipt,
+            ..standing_in(&NoFaults, &FOLDERS)
+        };
+        let failure = installed_with(&root, Expansion::N64, &dumps.rom, &settings).unwrap_err();
+        assert_eq!(failure.error.rule(), "io", "{failure:?}");
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert_eq!(as_it_is(&root), before);
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_cancel_held_at_the_game_rolls_back() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        let before = as_it_is(&root);
+        // The game runs, and the player cancels as they are told the install waits for it.
+        let cancel = Cancel::default();
+        let stop = |_: Hold| cancel.cancel();
+        let heard = Heard::new(&stop);
+        let running_game = |_: &Path| -> Result<(), GameUseError> { Err(GameUseError::Running) };
+        let settings = ExpansionSettings {
+            game_closed: &running_game,
+            ..standing_in(&NoFaults, &FOLDERS)
+        };
+        let job = Job {
+            cancel: &cancel,
+            progress: &heard,
+        };
+        let failure =
+            install_with(&root, Expansion::N64, &dump, &running(), &job, &settings).unwrap_err();
+        assert!(
+            matches!(failure.error, ExpansionError::Cancelled),
+            "{failure:?}"
+        );
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert_eq!(heard.holds(), [Told::Held(Hold::GameRunning)]);
+        assert_eq!(as_it_is(&root), before);
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_move_across_mounts_rolls_back_as_another_volume() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        let before = as_it_is(&root);
+        // The tree's move is refused as one across mounts of the same device would be.
+        let tree = tree_at(&root, Expansion::N64);
+        let across = |from: &Path, to: &Path| {
+            if to == tree {
+                Err(io::Error::from(io::ErrorKind::CrossesDevices))
+            } else {
+                rename_noreplace(from, to)
+            }
+        };
+        let settings = ExpansionSettings {
+            rename: &across,
+            ..standing_in(&NoFaults, &FOLDERS)
+        };
+        let failure = installed_with(&root, Expansion::N64, &dump, &settings).unwrap_err();
+        match &failure.error {
+            ExpansionError::OtherVolume { path } => assert_eq!(*path, root.join("n64")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert_eq!(as_it_is(&root), before);
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_move_another_program_refuses_rolls_back_in_use() {
+        /// What Windows answers a rename of a folder while another program holds a file in it
+        /// without sharing its deletion: a sharing violation.
+        const SHARING_VIOLATION: i32 = 32;
+
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        let before = as_it_is(&root);
+        let tree = tree_at(&root, Expansion::N64);
+        let held = |from: &Path, to: &Path| {
+            if to == tree {
+                Err(io::Error::from_raw_os_error(SHARING_VIOLATION))
+            } else {
+                rename_noreplace(from, to)
+            }
+        };
+        let settings = ExpansionSettings {
+            rename: &held,
+            ..standing_in(&NoFaults, &FOLDERS)
+        };
+        let failure = installed_with(&root, Expansion::N64, &dump, &settings).unwrap_err();
+        assert_eq!(failure.error.rule(), "inUse", "{failure:?}");
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert_eq!(as_it_is(&root), before);
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_rollback_that_stops_keeps_its_journal_rolling_back() {
+        // The install fails once its tree is in the folder it made; its rollback stops once the
+        // tree went back, and once the folder went.
+        for (at, folder_stays) in [(1, true), (2, false)] {
+            let (_dir, root) = installation();
+            let dump = n64_dump(&root);
+            let fail = FailAt::new(FaultPoint::ExpansionPublish, 2);
+            let stop = FailAt::new(FaultPoint::ExpansionRollback, at);
+            let faults = Faults(&[&fail, &stop]);
+            let failure = installed_with(
+                &root,
+                Expansion::N64,
+                &dump,
+                &standing_in(&faults, &FOLDERS),
+            )
+            .unwrap_err();
+            assert_eq!(failure.error.rule(), "io", "{at}: {failure:?}");
+            assert_eq!(failure.changes, Changes::Kept, "{at}");
+            // The journal records the rollback for the next start to go on with, and names the
+            // staging, which holds the tree and the receipt again.
+            let journal = journal_at(&root, Expansion::N64).unwrap();
+            assert_eq!(journal["phase"], json!("rollingBack"), "{at}");
+            let staging = staging_named(&root, Expansion::N64);
+            assert!(staging.join(EXTRACTED).is_dir(), "{at}");
+            assert!(staging.join(EXPANSION_RECEIPT).is_file(), "{at}");
+            assert!(!tree_at(&root, Expansion::N64).exists(), "{at}");
+            assert_eq!(root.join("n64").exists(), folder_stays, "{at}");
+        }
+    }
+
+    #[test]
+    fn a_rollback_keeps_a_folder_it_made_once_something_was_put_in_it() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        // Once the tree is in the folder the install made, a file of the player's is put beside
+        // it, and the install fails.
+        let notes = root.join("n64").join("notes.txt");
+        let put = || {
+            fs::write(&notes, b"the player's")?;
+            Err(io::Error::other("the test fails the install"))
+        };
+        let faults = OnPass::new(FaultPoint::ExpansionPublish, 2, &put);
+        let failure = installed_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &standing_in(&faults, &FOLDERS),
+        )
+        .unwrap_err();
+        assert_eq!(failure.error.rule(), "io", "{failure:?}");
+        assert_eq!(failure.changes, Changes::Kept);
+        // The tree went, and so did everything of the install's in the state folder; the folder
+        // and the player's file stay.
+        let names: Vec<String> = fs::read_dir(root.join("n64"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, ["notes.txt"]);
+        assert_eq!(fs::read(&notes).unwrap(), b"the player's");
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_rollback_that_finds_a_name_in_both_places_keeps_its_journal() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        // Once the tree is in place, a folder of its name stands in the staging again.
+        let put = || {
+            fs::create_dir(staging_named(&root, Expansion::N64).join(EXTRACTED))?;
+            Err(io::Error::other("the test fails the install"))
+        };
+        let faults = OnPass::new(FaultPoint::ExpansionPublish, 2, &put);
+        let failure = installed_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &standing_in(&faults, &FOLDERS),
+        )
+        .unwrap_err();
+        assert_eq!(failure.error.rule(), "io", "{failure:?}");
+        assert_eq!(failure.changes, Changes::Kept);
+        // Nothing is moved: both stand, and the journal records the rollback for whoever looks.
+        let journal = journal_at(&root, Expansion::N64).unwrap();
+        assert_eq!(journal["phase"], json!("rollingBack"));
+        assert!(tree_at(&root, Expansion::N64).join(N64_MANIFEST).is_file());
+        let staged = staging_named(&root, Expansion::N64).join(EXTRACTED);
+        assert_eq!(fs::read_dir(staged).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_journal_that_cannot_be_begun_takes_back_what_was_staged() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        let before = as_it_is(&root);
+        // As the receipt is staged, a file takes the journal folder's place.
+        let journals = root.join(STATE_DIR).join(JOURNAL_DIR);
+        let block = || {
+            if journals.is_dir() {
+                fs::remove_dir(&journals)?;
+            }
+            fs::write(&journals, b"not a folder")
+        };
+        let faults = OnPass::new(FaultPoint::ExpansionStage, 2, &block);
+        let failure = installed_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &standing_in(&faults, &FOLDERS),
+        )
+        .unwrap_err();
+        match &failure.error {
+            ExpansionError::Io { path, .. } => assert_eq!(*path, journals),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(failure.changes, Changes::RolledBack);
+        // The staging went, and the file stays as it was put there.
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+        assert_eq!(fs::read(&journals).unwrap(), b"not a folder");
+        fs::remove_file(&journals).unwrap();
+        assert_eq!(as_it_is(&root), before);
     }
 
     #[test]

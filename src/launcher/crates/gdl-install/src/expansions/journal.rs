@@ -319,11 +319,18 @@ impl JournalFile {
             Err(source) => return Err(ExpansionError::io(&folder, source)),
         }
         let file = JournalFile {
-            path: folder.join(journal_name(expansion)),
+            path: journal_path(state, expansion),
             journal,
         };
         file.write()?;
         Ok(file)
+    }
+
+    /// Removes what a [`begin`](Self::begin) of `expansion`'s journal in the state folder `state`
+    /// that failed may have left, as [`remove`](Self::remove) removes a journal: a write can fail
+    /// once its pending file is made, or once it is renamed into place.
+    pub(crate) fn remove_left(state: &Path, expansion: Expansion) -> Result<(), FilesError> {
+        remove_journal(&journal_path(state, expansion))
     }
 
     /// What the journal holds.
@@ -333,21 +340,35 @@ impl JournalFile {
 
     /// Moves the journal to swapping: the change's first move is next.
     pub(crate) fn swapping(&mut self) -> Result<(), ExpansionError> {
-        self.journal.phase = ExpansionPhase::Swapping;
-        self.write()
+        self.move_to(ExpansionPhase::Swapping)
+    }
+
+    /// Moves the journal to rolling back: what the change moved goes back next.
+    pub(crate) fn rolling_back(&mut self) -> Result<(), ExpansionError> {
+        self.move_to(ExpansionPhase::RollingBack)
     }
 
     /// Moves the journal to committed: the change stands, and only cleaning up is left.
     pub(crate) fn committed(&mut self) -> Result<(), ExpansionError> {
-        self.journal.phase = ExpansionPhase::Committed;
-        self.write()
+        self.move_to(ExpansionPhase::Committed)
     }
 
     /// Removes the journal file and then the pending file an interrupted write of it left, each
     /// counted removed when it is already gone. A file a scanner holds for a moment is waited for.
     pub(crate) fn remove(&self) -> Result<(), FilesError> {
-        remove_if_there(&self.path)?;
-        remove_if_there(&pending_path(&self.path)).map(drop)
+        remove_journal(&self.path)
+    }
+
+    /// Writes the journal whole at `phase`, and holds it at that phase once written. A write that
+    /// fails leaves it held at the phase before, the last one known on disk, though the file may
+    /// have reached the new one.
+    fn move_to(&mut self, phase: ExpansionPhase) -> Result<(), ExpansionError> {
+        let before = std::mem::replace(&mut self.journal.phase, phase);
+        let written = self.write();
+        if written.is_err() {
+            self.journal.phase = before;
+        }
+        written
     }
 
     /// Writes the journal whole, as the launcher's state files are written, to the bound its
@@ -358,6 +379,18 @@ impl JournalFile {
             other => ExpansionError::Files(other),
         })
     }
+}
+
+/// Where `expansion`'s journal lies in the state folder `state`.
+fn journal_path(state: &Path, expansion: Expansion) -> PathBuf {
+    state.join(JOURNAL_DIR).join(journal_name(expansion))
+}
+
+/// Removes the journal file at `path` and then the pending file an interrupted write of it left,
+/// each counted removed when it is already gone.
+fn remove_journal(path: &Path) -> Result<(), FilesError> {
+    remove_if_there(path)?;
+    remove_if_there(&pending_path(path)).map(drop)
 }
 
 /// What reading an expansion's journal found.
@@ -1243,8 +1276,9 @@ pub(in crate::expansions) mod tests {
         let on_disk = || -> Value { serde_json::from_slice(&fs::read(&path).unwrap()).unwrap() };
         let mut file = JournalFile::begin(dir.path(), expansion, journal.clone()).unwrap();
         type Step = fn(&mut JournalFile) -> Result<(), ExpansionError>;
-        let steps: [(&str, Step); 2] = [
+        let steps: [(&str, Step); 3] = [
             ("swapping", JournalFile::swapping),
+            ("rollingBack", JournalFile::rolling_back),
             ("committed", JournalFile::committed),
         ];
         assert_eq!(on_disk()["phase"], json!("staged"));
@@ -1309,5 +1343,63 @@ pub(in crate::expansions) mod tests {
             Ok(_) => panic!("a journal begun beside a file in its folder's place"),
         }
         assert_eq!(fs::read(&folder).unwrap(), b"not a folder");
+        // Nothing of the journal stands below it, so nothing is left to remove.
+        JournalFile::remove_left(state, Expansion::N64).unwrap();
+        assert_eq!(fs::read(&folder).unwrap(), b"not a folder");
+    }
+
+    #[test]
+    fn what_a_begin_that_failed_left_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let folder = state.join(JOURNAL_DIR);
+        fs::create_dir(&folder).unwrap();
+        let path = folder.join(journal_name(Expansion::Dreamcast));
+        let other = folder.join(journal_name(Expansion::N64));
+        // A journal renamed into place, and the pending file of one that was not; the other
+        // expansion's journal stays.
+        fs::write(&path, b"{}").unwrap();
+        fs::write(pending_path(&path), b"{").unwrap();
+        fs::write(&other, b"{}").unwrap();
+        JournalFile::remove_left(state, Expansion::Dreamcast).unwrap();
+        assert!(!path.exists());
+        assert!(!pending_path(&path).exists());
+        assert_eq!(fs::read(&other).unwrap(), b"{}");
+        // Nothing left counts as removed.
+        JournalFile::remove_left(state, Expansion::Dreamcast).unwrap();
+    }
+
+    #[test]
+    fn a_phase_whose_write_fails_is_not_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        let expansion = Expansion::N64;
+        let mut file = JournalFile::begin(
+            dir.path(),
+            expansion,
+            shaped(ExpansionChange::Install, expansion),
+        )
+        .unwrap();
+        // A folder in the pending file's place refuses every write, which leaves the journal as
+        // it was.
+        let path = dir.path().join(JOURNAL_DIR).join(journal_name(expansion));
+        let before = fs::read(&path).unwrap();
+        fs::create_dir(pending_path(&path)).unwrap();
+        type Step = fn(&mut JournalFile) -> Result<(), ExpansionError>;
+        let steps: [Step; 3] = [
+            JournalFile::swapping,
+            JournalFile::rolling_back,
+            JournalFile::committed,
+        ];
+        for step in steps {
+            assert!(step(&mut file).is_err());
+            assert_eq!(file.journal().phase, ExpansionPhase::Staged);
+            assert_eq!(fs::read(&path).unwrap(), before);
+        }
+        // Written, it is.
+        fs::remove_dir(pending_path(&path)).unwrap();
+        file.rolling_back().unwrap();
+        assert_eq!(file.journal().phase, ExpansionPhase::RollingBack);
+        let read: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(read["phase"], json!("rollingBack"));
     }
 }

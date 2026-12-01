@@ -24,7 +24,7 @@ use super::settings::ExpansionSettings;
 use super::{ExpansionError, ExpansionFailure};
 use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
 use crate::faults::FaultPoint;
-use crate::install::Changes;
+use crate::install::{Changes, remove_staging};
 
 /// The player's dump a change extracts a tree from, read and checked as an installation holds it.
 pub(crate) enum CheckedDump {
@@ -55,8 +55,9 @@ pub(crate) struct NewTree<'a> {
 }
 
 /// What a change has staged, under its journal: the staging and, when it puts names aside, the
-/// retired folder, both kept for the journal's recovery whatever stops the change, and the
-/// receipt it publishes.
+/// retired folder, both kept whatever stops the change, so that they go only by the names the
+/// journal gives, as it is rolled back, recovered or cleaned up after; and the receipt it
+/// publishes.
 pub(crate) struct Staged {
     /// The staging, holding the tree and the receipt at its top.
     pub(crate) staging: Staging,
@@ -77,10 +78,13 @@ pub(crate) struct Staged {
 ///    times the settings' clock's, and every folder of the staging synced; the stage passed;
 /// 3. the cancel looked at once more; then, for a change that puts names aside, a retired folder
 ///    made with the expansion's prefix; both kept, and the journal written as staged, listing the
-///    names put aside, then the tree and the receipt last; the stage passed.
+///    names put aside, then the tree and the receipt last. The pass after it is the caller's,
+///    which takes the change back from its journal whatever stops it from then on.
 ///
-/// Up to the journal a failure or a cancel removes what was made, [`Changes::None`]; from the
-/// journal on, what was made stays for the journal's recovery, [`Changes::Kept`].
+/// Before the journal a failure or a cancel removes what was made, [`Changes::None`]. A journal
+/// that cannot be written has moved nothing: the staging and the retired folder go, then whatever
+/// the write left of the journal, [`Changes::RolledBack`], or [`Changes::Kept`] when one of them
+/// stays.
 pub(crate) fn stage(
     state: &Path,
     checked: &mut CheckedDump,
@@ -91,10 +95,6 @@ pub(crate) fn stage(
     let unchanged = |error| ExpansionFailure {
         error,
         changes: Changes::None,
-    };
-    let kept = |error| ExpansionFailure {
-        error,
-        changes: Changes::Kept,
     };
     let expansion = new.expansion;
     let mut staging = Staging::create_in(state, staging_prefix(expansion))
@@ -145,8 +145,21 @@ pub(crate) fn stage(
         receipt: Some(receipt.clone()),
         other: Map::new(),
     };
-    let journal = JournalFile::begin(state, expansion, journal).map_err(kept)?;
-    pass(settings, FaultPoint::ExpansionStage, state).map_err(kept)?;
+    let journal = match JournalFile::begin(state, expansion, journal) {
+        Ok(journal) => journal,
+        Err(error) => {
+            // The stagings first, so that a journal the write left names nothing that stands.
+            let removed = remove_staging(staging)
+                .and_then(|()| retired.map_or(Ok(()), remove_staging))
+                .and_then(|()| JournalFile::remove_left(state, expansion));
+            let changes = if removed.is_ok() {
+                Changes::RolledBack
+            } else {
+                Changes::Kept
+            };
+            return Err(ExpansionFailure { error, changes });
+        }
+    };
     Ok(Staged {
         staging,
         retired,

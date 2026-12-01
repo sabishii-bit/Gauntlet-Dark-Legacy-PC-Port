@@ -57,12 +57,15 @@ pub(crate) enum FaultPoint {
     /// A step of an expansion change's cleanup was done: its retired folder, its staging or its
     /// journal went.
     ExpansionCleanup,
+    /// A step of taking an expansion change back was done: a name it moved went back to where it
+    /// was, or the expansion's folder it made, its staging, its retired folder or its journal went.
+    ExpansionRollback,
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
 impl FaultPoint {
     /// Every point a job passes.
-    pub(crate) const ALL: [FaultPoint; 15] = [
+    pub(crate) const ALL: [FaultPoint; 16] = [
         FaultPoint::Prepare,
         FaultPoint::Stage,
         FaultPoint::Publish,
@@ -78,6 +81,7 @@ impl FaultPoint {
         FaultPoint::ExpansionCommit,
         FaultPoint::ExpansionPublish,
         FaultPoint::ExpansionCleanup,
+        FaultPoint::ExpansionRollback,
     ];
 
     /// The point's name, as a test names the point it stops a job at.
@@ -98,6 +102,7 @@ impl FaultPoint {
             FaultPoint::ExpansionCommit => "expansion.commit",
             FaultPoint::ExpansionPublish => "expansion.publish",
             FaultPoint::ExpansionCleanup => "expansion.cleanup",
+            FaultPoint::ExpansionRollback => "expansion.rollback",
         }
     }
 
@@ -578,6 +583,7 @@ mod tests {
                 "expansion.commit",
                 "expansion.publish",
                 "expansion.cleanup",
+                "expansion.rollback",
             ]
         );
     }

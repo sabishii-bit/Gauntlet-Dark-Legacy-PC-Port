@@ -3,23 +3,29 @@
 //! folder, the expansion's folder made when none stood, the tree, and last the receipt, the point
 //! from which the change stands; and how it cleans up after it. Every move is on disk before the
 //! next is made, and each is passed as a fault point once made.
+//!
+//! Until the receipt stands, a change is taken back from its journal alone, from wherever it
+//! stopped: the journal moved to rolling back once it records the swap, every move undone in the
+//! reverse order, each name's place telling whether its move was made, then what the change made
+//! in the state folder removed, the journal last.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use gdl_extract::Expansion;
-use gdl_files::{Job, is_absent, no_links, sync_folder};
+use gdl_files::{FilesError, Job, Staging, is_absent, no_links, retry_locked, sync_folder};
 use gdl_release::Version;
 
-use super::ExpansionError;
-use super::names::{EXPANSION_RECEIPT, retired_prefix};
+use super::journal::{ExpansionJournal, ExpansionPhase, JournalFile};
+use super::names::{EXPANSION_RECEIPT, retired_prefix, staging_prefix};
 use super::receipt::{ExpansionReceipt, ReceiptRead};
 use super::settings::ExpansionSettings;
 use super::stage::{Staged, pass};
+use super::{ExpansionError, ExpansionFailure};
 use crate::faults::FaultPoint;
 use crate::folder::STATE_DIR;
-use crate::install::remove_staging;
+use crate::install::{Changes, remove_staging};
 use crate::update::remove_named;
 
 /// What Windows answers a rename of a folder that another program holds a file in, or that its
@@ -27,6 +33,14 @@ use crate::update::remove_named;
 /// and a sharing violation.
 #[cfg(windows)]
 const IN_USE_ERRORS: [i32; 2] = [5, 32];
+
+/// What taking a change to an expansion back left of it in the installation.
+#[derive(Debug)]
+pub(crate) struct TakenBack {
+    /// The names the change made that stay where they are: the expansion's folder, which it made,
+    /// when something was put in it since or something other than a folder stands in its place.
+    pub(crate) kept: Vec<String>,
+}
 
 /// An install's or a repair's moves in an installation, under its lock.
 pub(crate) struct Swap<'a> {
@@ -153,6 +167,189 @@ impl<'a> Swap<'a> {
         self.pass(FaultPoint::ExpansionCleanup)
     }
 
+    /// The change's failure for `error`, once its journal was written and before its receipt
+    /// stood: what it made is taken back from the journal `staged` holds, and the installation is
+    /// as it was, [`Changes::RolledBack`]. A rollback that stops leaves what it has not taken back,
+    /// its journal among it, for the next start, and one that leaves the expansion's folder the
+    /// change made leaves that: [`Changes::Kept`]. The failure reported is the change's own.
+    pub(crate) fn taken_back(&self, error: ExpansionError, staged: Staged) -> ExpansionFailure {
+        // The staging and the retired folder are kept: the rollback removes them by the names
+        // the journal gives.
+        let Staged { mut journal, .. } = staged;
+        let changes = match self.roll_back(&mut journal) {
+            Ok(taken) if taken.kept.is_empty() => Changes::RolledBack,
+            Ok(_) | Err(_) => Changes::Kept,
+        };
+        ExpansionFailure { error, changes }
+    }
+
+    /// Takes back the change whose journal is `journal`, from wherever it stopped, under the
+    /// installation's lock: the journal is moved to rolling back when it records the swap, and a
+    /// write that fails stops the rollback there; then, every move made with the settings' move
+    /// once neither its source nor the folder of its target holds a link on its path, and every
+    /// step counting a name already where it belongs as done:
+    ///
+    /// 1. each name the swap puts in place, last first, that stands in the expansion's folder,
+    ///    back into the staging; a name the change also puts aside only while the retired folder
+    ///    holds the one it replaces, since until then what stands is that one;
+    /// 2. the expansion's folder, when the change made it, removed while it holds nothing, and
+    ///    kept otherwise;
+    /// 3. each name the change puts aside, last first, that the retired folder holds, back into
+    ///    the expansion's folder;
+    /// 4. the staging, with what it holds;
+    /// 5. the retired folder, while it holds nothing;
+    /// 6. the journal, with its pending file.
+    ///
+    /// [`FaultPoint::ExpansionRollback`] is passed after each move and after each of the last four
+    /// steps that has something to remove. A name the swap put in place that stands both there and
+    /// in the staging, or with its staging gone; a name put aside that stands both in the
+    /// expansion's folder and in the retired folder, or in neither; and anything left in the
+    /// retired folder stop it as [`ExpansionError::Inconsistent`]. Whatever stops it, what is left,
+    /// its journal among it, is the next start's to take back.
+    pub(crate) fn roll_back(&self, journal: &mut JournalFile) -> Result<TakenBack, ExpansionError> {
+        if journal.journal().phase == ExpansionPhase::Swapping {
+            journal.rolling_back()?;
+        }
+        let written = journal.journal();
+        let staging = written.staging.as_ref().map(|name| self.state.join(name));
+        let retired = written.retired.as_ref().map(|name| self.state.join(name));
+        self.published_back(written, staging.as_deref(), retired.as_deref())?;
+        let kept = self.made_folder_back(written)?;
+        self.retired_back(written, retired.as_deref())?;
+        if let Some(name) = &written.staging {
+            remove_named(&self.state, staging_prefix(self.expansion), name)
+                .map_err(ExpansionError::files)?;
+            self.rolled_back(&self.state.join(name))?;
+        }
+        if let Some(name) = &written.retired {
+            remove_emptied(&self.state, retired_prefix(self.expansion), name)?;
+            self.rolled_back(&self.state.join(name))?;
+        }
+        journal.remove().map_err(ExpansionError::files)?;
+        self.rolled_back(&self.state)?;
+        Ok(TakenBack { kept })
+    }
+
+    /// Moves each name `written` puts in place back into the `staging` it came from, as
+    /// [`roll_back`](Self::roll_back)'s first step says, `retired` being the folder the names
+    /// `written` puts aside go into.
+    fn published_back(
+        &self,
+        written: &ExpansionJournal,
+        staging: Option<&Path>,
+        retired: Option<&Path>,
+    ) -> Result<(), ExpansionError> {
+        for name in written.publish.iter().rev() {
+            let target = self.folder.join(name);
+            if !is_there(&target)? {
+                continue;
+            }
+            if written.retire.contains(name) {
+                let aside = match retired {
+                    Some(retired) => is_there(&retired.join(name))?,
+                    None => false,
+                };
+                if !aside {
+                    continue;
+                }
+            }
+            let staging = match staging {
+                Some(staging) if is_there(staging)? => staging,
+                _ => {
+                    return Err(inconsistent(format!(
+                        "{name} stands in the expansion's folder, and the staging it came from is \
+                         gone"
+                    )));
+                }
+            };
+            let staged = staging.join(name);
+            if is_there(&staged)? {
+                return Err(inconsistent(format!(
+                    "{name} stands both in the expansion's folder and in the staging"
+                )));
+            }
+            self.checked_move(&target, &staged)?;
+            self.rolled_back(&staged)?;
+        }
+        Ok(())
+    }
+
+    /// Removes the expansion's folder when `written` says the change made it, as
+    /// [`roll_back`](Self::roll_back)'s second step says, and gives its name when it stays.
+    fn made_folder_back(&self, written: &ExpansionJournal) -> Result<Vec<String>, ExpansionError> {
+        if !written.made_folder {
+            return Ok(Vec::new());
+        }
+        let io = |source| ExpansionError::io(&self.folder, source);
+        let stays = match fs::symlink_metadata(&self.folder) {
+            Ok(entry) if entry.is_dir() => {
+                if fs::read_dir(&self.folder).map_err(io)?.next().is_some() {
+                    true
+                } else {
+                    match retry_locked(|| fs::remove_dir(&self.folder)) {
+                        Ok(()) => false,
+                        Err(error) if is_absent(&error) => false,
+                        Err(source) => return Err(io(source)),
+                    }
+                }
+            }
+            // Something other than a folder took its place: not the change's to remove.
+            Ok(_) => true,
+            Err(error) if is_absent(&error) => false,
+            Err(source) => return Err(io(source)),
+        };
+        self.rolled_back(&self.folder)?;
+        Ok(if stays {
+            vec![self.expansion.as_str().to_owned()]
+        } else {
+            Vec::new()
+        })
+    }
+
+    /// Moves each name `written` puts aside back from the `retired` folder into the expansion's
+    /// folder, as [`roll_back`](Self::roll_back)'s third step says.
+    fn retired_back(
+        &self,
+        written: &ExpansionJournal,
+        retired: Option<&Path>,
+    ) -> Result<(), ExpansionError> {
+        for name in written.retire.iter().rev() {
+            let target = self.folder.join(name);
+            let aside = match retired {
+                Some(retired) => {
+                    let aside = retired.join(name);
+                    is_there(&aside)?.then_some(aside)
+                }
+                None => None,
+            };
+            match (aside, is_there(&target)?) {
+                (Some(aside), false) => {
+                    self.checked_move(&aside, &target)?;
+                    self.rolled_back(&target)?;
+                }
+                (Some(_), true) => {
+                    return Err(inconsistent(format!(
+                        "{name} stands both in the expansion's folder and in the retired folder"
+                    )));
+                }
+                (None, true) => {}
+                (None, false) => {
+                    return Err(inconsistent(format!(
+                        "{name} stands neither in the expansion's folder nor in the retired \
+                         folder"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Passes [`FaultPoint::ExpansionRollback`], a failure there reported as one at `at`, what the
+    /// step before it took back.
+    fn rolled_back(&self, at: &Path) -> Result<(), ExpansionError> {
+        pass(self.settings, FaultPoint::ExpansionRollback, at)
+    }
+
     /// Passes `point`, a failure there reported as one in the expansion's folder.
     pub(crate) fn pass(&self, point: FaultPoint) -> Result<(), ExpansionError> {
         pass(self.settings, point, &self.folder)
@@ -210,5 +407,46 @@ fn make_folder(folder: &Path) -> Result<(), ExpansionError> {
         Ok(()) => Ok(()),
         Err(_) if fs::symlink_metadata(folder).is_ok_and(|entry| entry.is_dir()) => Ok(()),
         Err(source) => Err(ExpansionError::io(folder, source)),
+    }
+}
+
+/// Removes the folder `name` that a change made in the state folder `state` with `prefix` to put
+/// names aside into, while it holds nothing, once neither it nor a folder above it is a link; one
+/// already gone counts as removed. Anything left in it stays, kept for whoever looks, as
+/// [`ExpansionError::Inconsistent`].
+fn remove_emptied(state: &Path, prefix: &str, name: &str) -> Result<(), ExpansionError> {
+    let folder = match Staging::reopen(state, prefix, name) {
+        Ok(folder) => folder,
+        Err(FilesError::Io { source, .. }) if is_absent(&source) => return Ok(()),
+        Err(error) => return Err(ExpansionError::files(error)),
+    };
+    let path = folder.path();
+    let io = |source| ExpansionError::io(path, source);
+    if fs::read_dir(path).map_err(io)?.next().is_some() {
+        return Err(inconsistent(format!(
+            "{} still holds what the change put aside",
+            path.display()
+        )));
+    }
+    match retry_locked(|| fs::remove_dir(path)) {
+        Ok(()) => Ok(()),
+        Err(error) if is_absent(&error) => Ok(()),
+        Err(source) => Err(io(source)),
+    }
+}
+
+/// Whether anything is at `path`, looked at without following a link.
+fn is_there(path: &Path) -> Result<bool, ExpansionError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if is_absent(&error) => Ok(false),
+        Err(source) => Err(ExpansionError::io(path, source)),
+    }
+}
+
+/// The refusal to go on taking a change back, for what was found.
+fn inconsistent(detail: String) -> ExpansionError {
+    ExpansionError::Inconsistent {
+        detail: detail.into(),
     }
 }
