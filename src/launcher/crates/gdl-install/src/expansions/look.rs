@@ -1,15 +1,17 @@
 //! What an installation holds of an expansion, by the names the launcher gives it: the
 //! expansion's folder, the receipt and the two tree folders in it, each looked at by its exact
 //! path without following a link, the names that differ from those in letter case alone, and
-//! every other name in the folder. No file is opened, no link followed and nothing changed.
+//! every other name in the folder; and how much one of its trees holds. No file is opened, no
+//! link followed and nothing changed.
 
 use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use gdl_extract::Expansion;
-use gdl_files::{FilesError, is_absent};
+use gdl_extract::{Expansion, MAX_TREE_ENTRIES, MAX_TREE_NAME_BYTES, VerifyError};
+use gdl_files::{FilesError, is_absent, no_links};
 
+use super::ExpansionError;
 use super::names::{EXPANSION_RECEIPT, OWNED_NAMES, TreeName};
 use crate::folder::names_in;
 
@@ -52,17 +54,14 @@ pub(crate) enum Entry {
 impl Entry {
     /// What stands at `path`, looked at without following a link. A look the system refuses,
     /// other than for nothing being there, is an error.
-    fn at(path: &Path) -> Result<Entry, FilesError> {
+    fn at(path: &Path) -> Result<Entry, ExpansionError> {
         match fs::symlink_metadata(path) {
             Ok(metadata) if metadata.file_type().is_symlink() => Ok(Entry::Link),
             Ok(metadata) if metadata.is_dir() => Ok(Entry::Folder),
             Ok(metadata) if metadata.is_file() => Ok(Entry::File),
             Ok(_) => Ok(Entry::Other),
             Err(error) if is_absent(&error) => Ok(Entry::Missing),
-            Err(source) => Err(FilesError::Io {
-                path: path.to_path_buf(),
-                source,
-            }),
+            Err(source) => Err(ExpansionError::io(path, source)),
         }
     }
 }
@@ -103,8 +102,8 @@ impl Look {
 /// not in bytes is that very entry, and passed over, when the listing holds no name exactly so
 /// and the exact path found an entry, as on a volume that ignores letter case; otherwise it is
 /// another entry, named in [`Look::variants`]. A name that is not Unicode is never a variant.
-/// A listing or a look the system refuses is an error.
-pub(crate) fn look(root: &Path, expansion: Expansion) -> Result<Look, FilesError> {
+/// A listing or a look the system refuses is the system's refusal, [`ExpansionError::Io`].
+pub(crate) fn look(root: &Path, expansion: Expansion) -> Result<Look, ExpansionError> {
     let own = expansion.as_str();
     let folder_path = root.join(own);
     let folder = Entry::at(&folder_path)?;
@@ -136,11 +135,8 @@ pub(crate) fn look(root: &Path, expansion: Expansion) -> Result<Look, FilesError
 }
 
 /// The names in the folder at `path`, in byte order.
-fn listed(path: &Path) -> Result<Vec<OsString>, FilesError> {
-    let mut names = names_in(path).map_err(|source| FilesError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+fn listed(path: &Path) -> Result<Vec<OsString>, ExpansionError> {
+    let mut names = names_in(path).map_err(|source| ExpansionError::io(path, source))?;
     names.sort_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
     Ok(names)
 }
@@ -175,15 +171,196 @@ fn unknown_names(names: &[OsString]) -> Vec<String> {
         .collect()
 }
 
+/// How many files and bytes one of an expansion's trees holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TreeSize {
+    /// How many regular files it holds.
+    pub files: u64,
+    /// How many bytes they hold together.
+    pub bytes: u64,
+}
+
+/// How far a walk of a tree may go before it refuses the tree as too large.
+#[derive(Clone, Copy, Debug)]
+struct WalkBounds {
+    /// The most entries it lists, folders included.
+    entries: usize,
+    /// The most bytes of path text it keeps, each entry's path under the tree's top with `/`
+    /// between its names, taken together.
+    name_bytes: usize,
+}
+
+/// The bounds of a check's walk of a tree, which a walk that counts a tree is held to as well.
+const TREE_BOUNDS: WalkBounds = WalkBounds {
+    entries: MAX_TREE_ENTRIES,
+    name_bytes: MAX_TREE_NAME_BYTES,
+};
+
+/// The separator between the names of an entry's path in a tree, as the bounds count it.
+const SEPARATOR: char = '/';
+
+/// How many files and bytes `expansion`'s tree `tree` in the installation at `root` holds: each
+/// regular file's length, listed by one walk that never follows a link, as a check's walk lists a
+/// tree. A link of any kind, and anything else that is no regular file or folder, counts as an
+/// entry of no bytes. A walk that would list more than [`MAX_TREE_ENTRIES`] entries, or keep more
+/// than [`MAX_TREE_NAME_BYTES`] bytes of their paths, stops at the folder it is listing and
+/// refuses the tree as [`VerifyError::TooLarge`]. A link at the tree or above it is
+/// [`ExpansionError::Links`], and a listing the system refuses, nothing being there among it, is
+/// that refusal. Nothing is opened or changed.
+pub fn tree_size(
+    root: &Path,
+    expansion: Expansion,
+    tree: TreeName,
+) -> Result<TreeSize, ExpansionError> {
+    let top = root.join(expansion.as_str()).join(tree.as_str());
+    size_within(&top, TREE_BOUNDS)
+}
+
+/// How many files and bytes the tree at `top` holds, as [`tree_size`] counts them, the walk held
+/// to `bounds`.
+fn size_within(top: &Path, bounds: WalkBounds) -> Result<TreeSize, ExpansionError> {
+    no_links(top).map_err(|error| match error {
+        FilesError::Link { path } => ExpansionError::Links { path },
+        FilesError::Io { path, source } => ExpansionError::Io { path, source },
+        error => ExpansionError::Files(error),
+    })?;
+    let mut size = TreeSize { files: 0, bytes: 0 };
+    let mut listed: usize = 0;
+    let mut name_bytes: usize = 0;
+    let mut folders: Vec<(PathBuf, String)> = vec![(top.to_path_buf(), String::new())];
+    while let Some((folder, above)) = folders.pop() {
+        let failed = |source| ExpansionError::io(&folder, source);
+        for entry in fs::read_dir(&folder).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let path = format!("{above}{}", entry.file_name().to_string_lossy());
+            listed = listed.saturating_add(1);
+            name_bytes = name_bytes.saturating_add(path.len());
+            if listed > bounds.entries || name_bytes > bounds.name_bytes {
+                return Err(ExpansionError::Verify(VerifyError::TooLarge {
+                    path: folder,
+                }));
+            }
+            let looked = |source| ExpansionError::io(&entry.path(), source);
+            // The entry's own type and length, never a link's target's.
+            let file_type = entry.file_type().map_err(looked)?;
+            if file_type.is_dir() {
+                folders.push((entry.path(), format!("{path}{SEPARATOR}")));
+            } else if file_type.is_file() {
+                let len = entry.metadata().map_err(looked)?.len();
+                size.files = size.files.saturating_add(1);
+                size.bytes = size.bytes.saturating_add(len);
+            }
+        }
+    }
+    Ok(size)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use gdl_extract::Expansion;
-    use gdl_fixtures::link_folder;
+    use gdl_extract::{Expansion, VerifyError};
+    use gdl_fixtures::{link_folder, symlink_folder_where_allowed};
 
-    use super::{Entry, Look, look};
-    use crate::expansions::{EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, TreeName};
+    use super::{Entry, Look, TreeSize, WalkBounds, look, size_within, tree_size};
+    use crate::expansions::{
+        EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError, TreeName,
+    };
+
+    #[test]
+    fn a_trees_size_counts_its_files_and_never_follows_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let tree = root.join("n64").join(EXTRACTED);
+        fs::create_dir_all(tree.join("levels").join("mount1")).unwrap();
+        fs::create_dir(tree.join("empty")).unwrap();
+        fs::write(tree.join("manifest.json"), b"{}\n").unwrap();
+        fs::write(
+            tree.join("levels").join("mount1").join("worlds.wad"),
+            b"world",
+        )
+        .unwrap();
+        fs::write(tree.join("nothing.bin"), b"").unwrap();
+        let counted = TreeSize { files: 3, bytes: 8 };
+        assert_eq!(
+            tree_size(root, Expansion::N64, TreeName::On).unwrap(),
+            counted
+        );
+        // A link inside the tree counts nothing of what it leads to: a junction on Windows, and
+        // a symbolic link where one can be made.
+        let elsewhere = root.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("large.bin"), vec![0; 4096]).unwrap();
+        link_folder(&tree.join("joined"), &elsewhere).unwrap();
+        assert_eq!(
+            tree_size(root, Expansion::N64, TreeName::On).unwrap(),
+            counted
+        );
+        if symlink_folder_where_allowed(&tree.join("linked"), &elsewhere) {
+            assert_eq!(
+                tree_size(root, Expansion::N64, TreeName::On).unwrap(),
+                counted
+            );
+        }
+        // The other tree is its own.
+        fs::create_dir_all(root.join("n64").join(EXTRACTED_OFF)).unwrap();
+        assert_eq!(
+            tree_size(root, Expansion::N64, TreeName::Off).unwrap(),
+            TreeSize { files: 0, bytes: 0 }
+        );
+    }
+
+    #[test]
+    fn a_tree_that_is_a_link_or_missing_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let missing = tree_size(root, Expansion::Dreamcast, TreeName::On).unwrap_err();
+        assert!(
+            matches!(&missing, ExpansionError::Io { source, .. }
+                if source.kind() == std::io::ErrorKind::NotFound),
+            "{missing:?}"
+        );
+        let elsewhere = root.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let link = root.join("dreamcast").join(EXTRACTED);
+        fs::create_dir(root.join("dreamcast")).unwrap();
+        link_folder(&link, &elsewhere).unwrap();
+        match tree_size(root, Expansion::Dreamcast, TreeName::On) {
+            Err(ExpansionError::Links { path }) => assert_eq!(path, link),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_tree_past_its_bounds_is_too_large() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path().join("tree");
+        fs::create_dir_all(top.join("sub")).unwrap();
+        for name in ["a", "b", "c"] {
+            fs::write(top.join("sub").join(name), b"x").unwrap();
+        }
+        // Five entries in all, `sub` and its three, with 17 bytes of their paths: `sub` and
+        // `sub/a` to `sub/c`.
+        let within = |entries, name_bytes| {
+            size_within(
+                &top,
+                WalkBounds {
+                    entries,
+                    name_bytes,
+                },
+            )
+        };
+        assert_eq!(within(4, 64).unwrap(), TreeSize { files: 3, bytes: 3 });
+        assert_eq!(within(4, 18).unwrap(), TreeSize { files: 3, bytes: 3 });
+        for (entries, name_bytes) in [(3, 64), (4, 17)] {
+            match within(entries, name_bytes) {
+                Err(ExpansionError::Verify(VerifyError::TooLarge { path })) => {
+                    assert_eq!(path, top.join("sub"));
+                }
+                other => panic!("{entries} {name_bytes}: {other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn each_owned_name_is_looked_at_and_every_other_listed() {

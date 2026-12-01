@@ -1,0 +1,244 @@
+//! What a change to an expansion needs before it moves anything, judged the same way by the job,
+//! under the installation's lock, and by its plan, without it: an installation the launcher made
+//! and may change, a path the game reaches files below, the expansion's own journal readable,
+//! the launcher's names in the expansion's folder as the change can take them, and on Unix the
+//! expansion's folder on the device of the launcher's state, where a rename reaches. Nothing is
+//! changed.
+
+use std::path::{Path, PathBuf};
+
+use gdl_extract::Expansion;
+use gdl_files::{absolute_lexical, root_fits, root_utf16_len};
+use gdl_release::Version;
+
+use super::guard::refuse_player_files;
+use super::journal::{JournalRead, read_journal};
+use super::look::{Entry, Look, look};
+use super::names::{EXPANSION_RECEIPT, TreeName};
+use super::plan::PlannedChange;
+use super::receipt::{ExpansionReceipt, ReceiptProblem, ReceiptRead};
+use super::settings::ExpansionSettings;
+use super::status::folder_state;
+use super::{ExpansionError, ExpansionRefusal};
+use crate::compat::Access;
+use crate::folder::InstallFolder;
+use crate::inspect::{FolderState, Relation};
+
+/// What judging an install or a repair of an expansion found it would do.
+pub(crate) struct Judged {
+    /// The installation's folder, absolute and folded by name.
+    pub(crate) root: PathBuf,
+    /// The change the expansion's folder calls for: an install where the launcher owns no name
+    /// there, a repair where its receipt stands, a replace where a tree stands without one.
+    pub(crate) change: PlannedChange,
+    /// The tree the change publishes: the one that stands, so that a tree that is off stays off,
+    /// or the tree that is on where none stands.
+    pub(crate) tree: TreeName,
+    /// The tree the change puts aside, when one stands.
+    pub(crate) retired_tree: Option<TreeName>,
+    /// The names the launcher owns that the change puts aside, in the order of its names.
+    pub(crate) retire: Vec<&'static str>,
+    /// The receipt that stands, when it reads as this launcher's.
+    pub(crate) receipt: Option<ExpansionReceipt>,
+}
+
+impl Judged {
+    /// Refuses the change when it would take what the player keeps with what it puts aside: the
+    /// files of `dump`, the dump it reads, among them.
+    pub(crate) fn refuse_player_files(
+        &self,
+        expansion: Expansion,
+        dump: &[PathBuf],
+    ) -> Result<(), ExpansionError> {
+        refuse_player_files(
+            &self.root,
+            expansion,
+            &self.retire,
+            dump,
+            self.receipt.as_ref(),
+        )
+    }
+}
+
+/// Judges an install or a repair of `expansion` in the installation at `root` by the launcher of
+/// version `running`, asking the world through `settings`, as the change judges it before it reads
+/// the dump, in this order:
+///
+/// 1. the folder must hold an installation the launcher made, read through its receipt and the
+///    files it pins, as [`ExpansionError::Base`] says otherwise; one a later launcher's receipt or
+///    journal stands in is [`ExpansionError::NewerLauncher`], and one of a later release than
+///    `running` [`ExpansionError::OlderLauncher`];
+/// 2. its path must be one the game reaches files below, [`ExpansionError::TooLong`] otherwise;
+/// 3. the expansion's journal, when one stands, must read as recovery reads it, else the change is
+///    [`ExpansionError::Left`]; one that reads is recovered by the job before it changes anything;
+/// 4. the launcher's names in the expansion's folder, each looked at without following a link: a
+///    link at the folder or at any of them is [`ExpansionError::Links`]; a folder that is no
+///    folder, or a name of the wrong kind, [`ExpansionError::Foreign`]; both trees
+///    [`ExpansionError::Conflict`]; and a receipt a later launcher wrote
+///    [`ExpansionError::NewerReceipt`]. Names that differ from the launcher's in letter case alone
+///    are passed over. A receipt that cannot be read is put aside with its tree;
+/// 5. on Unix, the installation's folder, the expansion's and its tree must lie on the device of
+///    the launcher's state, [`ExpansionError::OtherVolume`] otherwise.
+///
+/// A look the system refuses is that refusal. Nothing is changed, and no lock is taken.
+pub(crate) fn judge_change(
+    root: &Path,
+    expansion: Expansion,
+    running: &Version,
+    settings: &ExpansionSettings<'_>,
+) -> Result<Judged, ExpansionError> {
+    let root = absolute_lexical(root).map_err(|source| ExpansionError::io(root, source))?;
+    judge_base(&root, running)?;
+    let fits = root_fits(&root).map_err(|source| ExpansionError::io(&root, source))?;
+    if !fits {
+        let units = root_utf16_len(&root).map_err(|source| ExpansionError::io(&root, source))?;
+        return Err(ExpansionError::TooLong { units });
+    }
+    match read_journal(&root, expansion, running) {
+        JournalRead::Unreadable(detail) => {
+            return Err(ExpansionError::Left {
+                refusal: ExpansionRefusal::JournalUnreadable,
+                detail,
+            });
+        }
+        JournalRead::Later => return Err(ExpansionError::NewerLauncher),
+        JournalRead::Absent | JournalRead::Held(_) => {}
+    }
+    let looked = look(&root, expansion)?;
+    let judged = judge_names(&root, expansion, &looked, running, settings.layout)?;
+    #[cfg(unix)]
+    same_device(&root, expansion, &looked, settings)?;
+    Ok(judged)
+}
+
+/// Holds the folder at `root` to an installation the launcher made and the launcher of version
+/// `running` may change, as step 1 of [`judge_change`] says.
+fn judge_base(root: &Path, running: &Version) -> Result<(), ExpansionError> {
+    let inspection = InstallFolder::inspect(root, running);
+    let installation = match (inspection.state, &inspection.installation) {
+        (FolderState::NewerLauncher, _) => return Err(ExpansionError::NewerLauncher),
+        (_, Some(installation)) => installation,
+        (_, None) => {
+            return Err(ExpansionError::Base {
+                detail: folder_state(&inspection).into(),
+            });
+        }
+    };
+    if installation.access == Access::ReadOnly {
+        return Err(ExpansionError::NewerLauncher);
+    }
+    if installation.relation == Relation::Older {
+        return Err(ExpansionError::OlderLauncher {
+            running: running.to_string().into(),
+            installed: installation.version.as_str().into(),
+        });
+    }
+    Ok(())
+}
+
+/// Judges what `looked` found at the launcher's names in `expansion`'s folder in the installation
+/// at `root`, its receipt read for the launcher of version `running`, which writes trees of the
+/// layout `layout`, as step 4 of [`judge_change`] says.
+fn judge_names(
+    root: &Path,
+    expansion: Expansion,
+    looked: &Look,
+    running: &Version,
+    layout: u64,
+) -> Result<Judged, ExpansionError> {
+    let folder = root.join(expansion.as_str());
+    let owned = looked.owned();
+    if looked.folder == Entry::Link {
+        return Err(ExpansionError::Links { path: folder });
+    }
+    if let Some((name, _)) = owned.iter().find(|&&(_, entry)| entry == Entry::Link) {
+        return Err(ExpansionError::Links {
+            path: folder.join(name),
+        });
+    }
+    if matches!(looked.folder, Entry::File | Entry::Other) {
+        return Err(ExpansionError::Foreign);
+    }
+    let wrong_kind = owned.iter().any(|&(name, entry)| match entry {
+        Entry::Missing | Entry::Link => false,
+        Entry::Folder => name == EXPANSION_RECEIPT,
+        Entry::File => name != EXPANSION_RECEIPT,
+        Entry::Other => true,
+    });
+    if wrong_kind {
+        return Err(ExpansionError::Foreign);
+    }
+    let trees = looked.trees();
+    if trees.len() > 1 {
+        return Err(ExpansionError::Conflict);
+    }
+    let (receipt_stands, receipt) = match looked.receipt {
+        Entry::File => {
+            let path = folder.join(EXPANSION_RECEIPT);
+            match ExpansionReceipt::read(&path, expansion, running, layout) {
+                Ok(ReceiptRead::Writable(receipt)) => (true, Some(*receipt)),
+                Ok(ReceiptRead::Newer(_)) => return Err(ExpansionError::NewerReceipt),
+                Err(ReceiptProblem::Links { path }) => {
+                    return Err(ExpansionError::Links { path });
+                }
+                // Gone since it was looked at: none stands.
+                Err(ReceiptProblem::Missing) => (false, None),
+                // A receipt that cannot be read is put aside, as a repair puts aside what it
+                // replaces.
+                Err(ReceiptProblem::Unreadable { .. }) => (true, None),
+            }
+        }
+        _ => (false, None),
+    };
+    let retired_tree = trees.first().copied();
+    let change = match (receipt_stands, retired_tree) {
+        (false, None) => PlannedChange::Add,
+        (false, Some(_)) => PlannedChange::Replace,
+        (true, _) => PlannedChange::Repair,
+    };
+    let retire = retired_tree
+        .map(TreeName::as_str)
+        .into_iter()
+        .chain(receipt_stands.then_some(EXPANSION_RECEIPT))
+        .collect();
+    Ok(Judged {
+        root: root.to_path_buf(),
+        change,
+        tree: retired_tree.unwrap_or(TreeName::On),
+        retired_tree,
+        retire,
+        receipt,
+    })
+}
+
+/// Refuses the installation at `root` when it, `expansion`'s folder or a tree that stands in it
+/// lies on another device than the launcher's state, where no rename between them reaches, as
+/// `looked` found them, the devices told through `settings`.
+#[cfg(unix)]
+fn same_device(
+    root: &Path,
+    expansion: Expansion,
+    looked: &Look,
+    settings: &ExpansionSettings<'_>,
+) -> Result<(), ExpansionError> {
+    let device =
+        |path: &Path| (settings.device_of)(path).map_err(|source| ExpansionError::io(path, source));
+    let state = device(&root.join(crate::folder::STATE_DIR))?;
+    let folder = root.join(expansion.as_str());
+    let mut places = vec![root.to_path_buf()];
+    if looked.folder == Entry::Folder {
+        places.push(folder.clone());
+        places.extend(
+            looked
+                .trees()
+                .into_iter()
+                .map(|tree| folder.join(tree.as_str())),
+        );
+    }
+    for place in places {
+        if device(&place)? != state {
+            return Err(ExpansionError::OtherVolume { path: place });
+        }
+    }
+    Ok(())
+}

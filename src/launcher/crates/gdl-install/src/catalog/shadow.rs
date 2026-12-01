@@ -167,7 +167,7 @@ fn is_named(path: &Path, name: &str) -> bool {
 /// `path` canonical as far as it exists: the longest beginning of it that exists, with links
 /// resolved and without a verbatim prefix, and the names after that beginning joined to it.
 /// `None` only when the path cannot be made absolute or no beginning of it exists.
-fn canonical(path: &Path) -> Option<PathBuf> {
+pub(crate) fn canonical(path: &Path) -> Option<PathBuf> {
     let absolute = absolute_lexical(path).ok()?;
     let mut existing = absolute.as_path();
     let mut missing = Vec::new();
@@ -187,7 +187,7 @@ fn canonical(path: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `path` is `folder` or lies below it, compared name by name as [`same_name`] compares.
-fn lies_in(path: &Path, folder: &Path) -> bool {
+pub(crate) fn lies_in(path: &Path, folder: &Path) -> bool {
     let mut names = path.components();
     folder.components().all(|name| {
         names

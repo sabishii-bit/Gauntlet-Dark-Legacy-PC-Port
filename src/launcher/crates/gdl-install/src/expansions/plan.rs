@@ -1,0 +1,929 @@
+//! What an install or a repair of an expansion from the player's dump would do, judged as the
+//! change judges it and read without the installation's lock, changing nothing: which change the
+//! expansion's folder calls for, the tree it publishes, how far the dump is held to what it should
+//! be, how many bytes the tree takes and whether the volume of the launcher's state has room for
+//! it beside what stands.
+
+use std::path::{Path, PathBuf};
+
+use gdl_extract::{Expansion, ExtractError, Strictness, check_n64, measure_dreamcast};
+use gdl_files::Job;
+use gdl_media::{MediaError, N64Rom, Source, Verdict, dump_path, identify};
+use gdl_release::Version;
+
+use super::ExpansionError;
+use super::judge::judge_change;
+use super::look::tree_size;
+use super::names::TreeName;
+use super::receipt::{MAX_EXPANSION_RECEIPT_LEN, VerifiedBy};
+use super::settings::ExpansionSettings;
+use super::status::{ExpansionStatus, status_with};
+use crate::folder::STATE_DIR;
+use crate::install::SPACE_MARGIN;
+
+/// Which change an install or a repair makes, as the expansion's folder calls for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlannedChange {
+    /// An install: the launcher owns no name in the expansion's folder.
+    Add,
+    /// A repair, or a refresh of a tree of an earlier layout: the expansion's receipt stands.
+    Repair,
+    /// A replace: a tree stands that the launcher wrote no receipt for, which a repair puts aside.
+    Replace,
+}
+
+impl PlannedChange {
+    /// Every change.
+    pub const ALL: [PlannedChange; 3] = [
+        PlannedChange::Add,
+        PlannedChange::Repair,
+        PlannedChange::Replace,
+    ];
+
+    /// The change's name in the launcher's reports, in camelCase.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PlannedChange::Add => "add",
+            PlannedChange::Repair => "repair",
+            PlannedChange::Replace => "replace",
+        }
+    }
+}
+
+/// How the room on the volume of the launcher's state stands against what a change needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpaceRule {
+    /// There is room for the new tree beside what stands.
+    Fits,
+    /// There is room for the new tree only once the old one is removed.
+    RemoveFirst,
+    /// There is no room for the new tree, even were the old one removed.
+    Short,
+}
+
+impl SpaceRule {
+    /// Every rule.
+    pub const ALL: [SpaceRule; 3] = [SpaceRule::Fits, SpaceRule::RemoveFirst, SpaceRule::Short];
+
+    /// The rule's name in the launcher's reports, in camelCase.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SpaceRule::Fits => "fits",
+            SpaceRule::RemoveFirst => "removeFirst",
+            SpaceRule::Short => "short",
+        }
+    }
+}
+
+/// What an install or a repair of an expansion from the player's dump would do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpansionPlan {
+    /// The expansion.
+    pub expansion: Expansion,
+    /// The change the expansion's folder calls for.
+    pub change: PlannedChange,
+    /// The tree the change publishes: the one that stands, so that a tree that is off stays off,
+    /// or the tree that is on where none stands.
+    pub tree: TreeName,
+    /// How far the change holds the tree to what it should be.
+    pub verified: VerifiedBy,
+    /// How many bytes the new tree takes once written.
+    pub tree_bytes: u64,
+    /// How many bytes the change needs on the volume of the launcher's state: the tree's, the
+    /// most its receipt may take, and the room kept free beyond.
+    pub needed_bytes: u64,
+    /// How many bytes that volume has for this process.
+    pub available_bytes: u64,
+    /// How many bytes the tree a repair or a replace puts aside holds; none where none stands.
+    pub old_bytes: Option<u64>,
+    /// How the room stands against what the change needs.
+    pub space: SpaceRule,
+    /// What stands now; [`ExpansionState::Installing`](super::ExpansionState::Installing) for an
+    /// unfinished change, which the job recovers first.
+    pub status: ExpansionStatus,
+}
+
+/// Plans an install or a repair of `expansion` in the installation at `root` from the dump at
+/// `dump`, by the launcher of version `running`, reading without the lock and changing nothing.
+///
+/// The folder is judged as the change judges it before it reads the dump, and what that refuses
+/// refuses the plan: a folder that holds no installation the launcher made, a later launcher's
+/// state, a launcher older than the installed release, a path the game does not reach files
+/// below, the expansion's own journal that cannot be read, a link or what the launcher does not
+/// write at its names, both trees, a receipt a later launcher wrote, and on Unix a folder on
+/// another device than the launcher's state. The dump's path is then read by its names, as the
+/// extraction scripts read one, and the dump identified by its content: a container the launcher
+/// does not read, or content it does not know, is refused, and so is a dump for another console.
+/// A repair or a replace is refused when the dump it reads, or the one its receipt remembers, or
+/// the game's save folder, lies inside what it puts aside. The dump is then held to the shipped
+/// trust as the change holds it: an N64 ROM read whole and checked, a Dreamcast disc opened and
+/// measured, no disc file but SIZES.ROM read. Last, the room on the volume of the launcher's state
+/// is measured against what the change needs. Room never refuses a plan: the change does.
+pub fn plan(
+    root: &Path,
+    expansion: Expansion,
+    dump: &Path,
+    running: &Version,
+    job: &Job<'_>,
+) -> Result<ExpansionPlan, ExpansionError> {
+    plan_with(
+        root,
+        expansion,
+        dump,
+        running,
+        job,
+        &ExpansionSettings::shipped(),
+    )
+}
+
+/// Plans the change as [`plan`] does, asking the world beyond the folder through `settings`.
+pub(crate) fn plan_with(
+    root: &Path,
+    expansion: Expansion,
+    dump: &Path,
+    running: &Version,
+    job: &Job<'_>,
+    settings: &ExpansionSettings<'_>,
+) -> Result<ExpansionPlan, ExpansionError> {
+    let judged = judge_change(root, expansion, running, settings)?;
+    let read = PlayersDump::identify(expansion, dump)?;
+    judged.refuse_player_files(expansion, &read.files)?;
+    let mode = Strictness::Install(&settings.trust);
+    let tree_bytes = read.tree_bytes(&mode, job)?;
+    let verified = match expansion {
+        Expansion::N64 => VerifiedBy::Cartridge,
+        Expansion::Dreamcast if settings.trust.fingerprints.is_some() => VerifiedBy::Fingerprints,
+        Expansion::Dreamcast => VerifiedBy::Identity,
+    };
+    let state = judged.root.join(STATE_DIR);
+    let available_bytes = (settings.folders.volume)(&state)
+        .map_err(|source| ExpansionError::io(&state, source))?
+        .available;
+    let old_bytes = match judged.retired_tree {
+        Some(tree) => Some(tree_size(&judged.root, expansion, tree)?.bytes),
+        None => None,
+    };
+    let needed_bytes = tree_bytes
+        .saturating_add(MAX_EXPANSION_RECEIPT_LEN)
+        .saturating_add(SPACE_MARGIN);
+    let space = if needed_bytes <= available_bytes {
+        SpaceRule::Fits
+    } else if old_bytes.is_some_and(|old| available_bytes.saturating_add(old) >= needed_bytes) {
+        SpaceRule::RemoveFirst
+    } else {
+        SpaceRule::Short
+    };
+    Ok(ExpansionPlan {
+        expansion,
+        change: judged.change,
+        tree: judged.tree,
+        verified,
+        tree_bytes,
+        needed_bytes,
+        available_bytes,
+        old_bytes,
+        space,
+        status: status_with(&judged.root, expansion, running, settings.layout),
+    })
+}
+
+/// The player's dump for an expansion, as identifying it found it.
+struct PlayersDump {
+    /// Where the change reads it: an N64 ROM, or a Dreamcast disc's sheet.
+    read_at: PathBuf,
+    /// Its files: the ROM, or the sheet and each track file beside it.
+    files: Vec<PathBuf>,
+    /// The expansion it is read for.
+    expansion: Expansion,
+}
+
+impl PlayersDump {
+    /// The dump at `dump` for `expansion`, its path read by its names as the extraction scripts
+    /// read one, identified by its content: one in a container the launcher does not read, or of
+    /// content it does not know, is [`ExpansionError::Refused`], and one for another console
+    /// [`ExpansionError::WrongSlot`]. Its identity is held to the trust by the check alone.
+    fn identify(expansion: Expansion, dump: &Path) -> Result<PlayersDump, ExpansionError> {
+        let dump = dump_path(dump);
+        let identity = identify(&dump).map_err(read_failure)?;
+        if let Verdict::Refused(refusal) = identity.verdict
+            && refusal.refuses_container()
+        {
+            return Err(ExpansionError::Refused { refusal });
+        }
+        match (expansion, identity.source) {
+            (Expansion::N64, Source::N64 { .. }) => Ok(PlayersDump {
+                read_at: dump.clone(),
+                files: vec![dump],
+                expansion,
+            }),
+            (Expansion::Dreamcast, Source::Dreamcast { sheet, tracks, .. }) => {
+                let folder = sheet.parent().unwrap_or(Path::new("")).to_path_buf();
+                let tracks = tracks.iter().map(|track| folder.join(&track.name));
+                Ok(PlayersDump {
+                    read_at: sheet.clone(),
+                    files: std::iter::once(sheet.clone()).chain(tracks).collect(),
+                    expansion,
+                })
+            }
+            _ => Err(ExpansionError::WrongSlot {
+                found: identity.console,
+            }),
+        }
+    }
+
+    /// How many bytes the dump's tree takes once written, the dump held as `mode` says: an N64
+    /// ROM read whole and checked, a Dreamcast disc opened and measured, reading no disc file but
+    /// SIZES.ROM.
+    fn tree_bytes(&self, mode: &Strictness<'_>, job: &Job<'_>) -> Result<u64, ExpansionError> {
+        match self.expansion {
+            Expansion::N64 => {
+                let rom = N64Rom::open(&self.read_at, job).map_err(read_failure)?;
+                let checked = check_n64(&rom, mode, job).map_err(extract_failure)?;
+                Ok(checked.bytes())
+            }
+            Expansion::Dreamcast => {
+                measure_dreamcast(&self.read_at, mode, job).map_err(extract_failure)
+            }
+        }
+    }
+}
+
+/// What a reader's failure to read the dump is: the reader's own, but for a stop the job asked
+/// for, which is the change's.
+fn read_failure(error: MediaError) -> ExpansionError {
+    match error {
+        MediaError::Cancelled => ExpansionError::Cancelled,
+        error => ExpansionError::Dump(error),
+    }
+}
+
+/// What a check's failure is: the check's own, but for a stop the job asked for, which is the
+/// change's.
+fn extract_failure(error: ExtractError) -> ExpansionError {
+    match error {
+        ExtractError::Cancelled => ExpansionError::Cancelled,
+        error => ExpansionError::Extract(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    use gdl_extract::{
+        Expansion, ExtractError, Strictness, Trust, check_dreamcast, check_n64, measure_dreamcast,
+    };
+    use gdl_files::{Cancel, Job, NoProgress, Volume};
+    use gdl_fixtures::{
+        DiscSet, RAW_SECTOR, ROM_GAME_CODE_AT, expansion_rom, link_folder, make_alpha_markers,
+        pretty_json, set_game_code, snapshot, synthetic_iso,
+    };
+    use gdl_media::{Console, DumpRefusal, N64Rom};
+    use serde_json::json;
+
+    use super::{ExpansionPlan, PlannedChange, SpaceRule, plan_with};
+    use crate::destination::FolderChecks;
+    use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
+    use crate::expansions::settings::ExpansionSettings;
+    use crate::expansions::status::tests::{install, installation, installation_of, receipt_at};
+    use crate::expansions::tests::{
+        N64_DUMP, full_disc, test_trust, write_dreamcast_dump, write_n64_dump,
+    };
+    use crate::expansions::{
+        EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionChange,
+        ExpansionError, ExpansionRefusal, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, PlayerFiles,
+        StatusReason, TreeName, VerifiedBy, tree_size,
+    };
+    use crate::install::SPACE_MARGIN;
+
+    /// A release later than the first launcher's.
+    const LATER_RELEASE: &str = "1.0.0-beta.1";
+
+    /// The full set's second data track, which holds DISK.ROM, SIZES.ROM and then X.STR.
+    const SECOND_TRACK: &str = "track5.bin";
+
+    /// Where X.STR's first sector begins in the second data track: after the track's 225 sectors
+    /// of pregap and the sectors of DISK.ROM and SIZES.ROM.
+    const STREAM_SECTOR_AT: usize = (225 + 2) * RAW_SECTOR;
+
+    /// Where a raw sector's user data begins.
+    const USER_DATA_AT: usize = 16;
+
+    /// Runs `run` with a job that is never cancelled and tells its progress to no one.
+    fn with_job<T>(run: impl FnOnce(&Job<'_>) -> T) -> T {
+        let cancel = Cancel::default();
+        run(&Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        })
+    }
+
+    /// Plans the change of `expansion` in the installation at `root` from the dump at `dump`, the
+    /// dump held to `trust` and the volume answering `available` bytes, held to change nothing in
+    /// the folder above the installation, where the tests keep their dumps too.
+    fn planned_with(
+        root: &Path,
+        expansion: Expansion,
+        dump: &Path,
+        available: u64,
+        trust: Trust,
+    ) -> Result<ExpansionPlan, ExpansionError> {
+        let volume = move |_: &Path| -> io::Result<Volume> {
+            Ok(Volume {
+                available,
+                noexec: false,
+            })
+        };
+        let folders = FolderChecks {
+            volume: &volume,
+            ..FolderChecks::SHIPPED
+        };
+        let settings = ExpansionSettings {
+            trust,
+            folders: &folders,
+            ..ExpansionSettings::shipped()
+        };
+        let watched = root.parent().unwrap();
+        let before = snapshot(watched).unwrap();
+        let plan = with_job(|job| plan_with(root, expansion, dump, &running(), job, &settings));
+        assert_eq!(snapshot(watched).unwrap(), before, "{plan:?}");
+        plan
+    }
+
+    /// Plans the change as [`planned_with`] does, with room to spare and the tests' trust.
+    fn planned(
+        root: &Path,
+        expansion: Expansion,
+        dump: &Path,
+    ) -> Result<ExpansionPlan, ExpansionError> {
+        planned_with(root, expansion, dump, u64::MAX, test_trust())
+    }
+
+    /// Writes the dump the tests give `expansion` into `folder`, and gives its path.
+    fn write_dump(folder: &Path, expansion: Expansion) -> PathBuf {
+        match expansion {
+            Expansion::N64 => write_n64_dump(folder),
+            Expansion::Dreamcast => write_dreamcast_dump(&folder.join("disc")),
+        }
+    }
+
+    /// Checks that `result` failed with an error whose rule is `rule`.
+    #[track_caller]
+    fn assert_rule(result: &Result<ExpansionPlan, ExpansionError>, rule: &str) {
+        match result {
+            Err(error) => assert_eq!(error.rule(), rule, "{error:?}"),
+            Ok(plan) => panic!("{plan:?}"),
+        }
+    }
+
+    #[test]
+    fn an_n64_plan_counts_the_tree_and_the_margin() {
+        let (dir, root) = installation();
+        let dump = write_n64_dump(dir.path());
+        let plan = planned(&root, Expansion::N64, &dump).unwrap();
+        let tree_bytes = with_job(|job| {
+            let rom = N64Rom::open(&dump, job).unwrap();
+            check_n64(&rom, &Strictness::Script, job).unwrap().bytes()
+        });
+        let needed = tree_bytes + MAX_EXPANSION_RECEIPT_LEN + SPACE_MARGIN;
+        assert_eq!(plan.expansion, Expansion::N64);
+        assert_eq!(plan.change, PlannedChange::Add);
+        assert_eq!(plan.tree, TreeName::On);
+        assert_eq!(plan.verified, VerifiedBy::Cartridge);
+        assert_eq!(plan.tree_bytes, tree_bytes);
+        assert_eq!(plan.needed_bytes, needed);
+        assert_eq!(plan.available_bytes, u64::MAX);
+        assert_eq!(plan.old_bytes, None);
+        assert_eq!(plan.space, SpaceRule::Fits);
+        assert_eq!(plan.status.state, ExpansionState::Absent);
+        // Exactly the room it needs fits; a byte less, with nothing to remove, is short.
+        let exact = planned_with(&root, Expansion::N64, &dump, needed, test_trust()).unwrap();
+        assert_eq!(exact.space, SpaceRule::Fits);
+        let short = planned_with(&root, Expansion::N64, &dump, needed - 1, test_trust()).unwrap();
+        assert_eq!(short.space, SpaceRule::Short);
+        assert_eq!(short.available_bytes, needed - 1);
+    }
+
+    #[test]
+    fn a_dreamcast_plan_reads_no_disc_file_but_sizes_rom() {
+        let (dir, root) = installation();
+        // X.STR's first sector, a byte of its user data changed, fails its error detection code.
+        let set = full_disc();
+        let held = set.file(SECOND_TRACK).contents();
+        let at = STREAM_SECTOR_AT + USER_DATA_AT;
+        let set: DiscSet = set.patched(SECOND_TRACK, at as u64, &[held[at] ^ 0xFF]);
+        let whole = write_dreamcast_dump(&dir.path().join("whole"));
+        let broken = {
+            let folder = dir.path().join("broken");
+            fs::create_dir(&folder).unwrap();
+            set.write(&folder).unwrap()
+        };
+        let trust = test_trust();
+        let measured = with_job(|job| {
+            check_dreamcast(&whole, &Strictness::Install(&trust), job).unwrap();
+            let refused = check_dreamcast(&broken, &Strictness::Install(&trust), job);
+            assert!(refused.is_err(), "{refused:?}");
+            measure_dreamcast(&whole, &Strictness::Script, job).unwrap()
+        });
+        let plan = planned(&root, Expansion::Dreamcast, &broken).unwrap();
+        assert_eq!(plan.change, PlannedChange::Add);
+        assert_eq!(plan.tree_bytes, measured);
+        assert_eq!(plan.verified, VerifiedBy::Fingerprints);
+        assert_eq!(
+            plan.needed_bytes,
+            measured + MAX_EXPANSION_RECEIPT_LEN + SPACE_MARGIN
+        );
+        // A trust without fingerprints holds the disc to its identity alone.
+        let identity = Trust {
+            fingerprints: None,
+            ..test_trust()
+        };
+        let plan = planned_with(&root, Expansion::Dreamcast, &whole, u64::MAX, identity).unwrap();
+        assert_eq!(plan.verified, VerifiedBy::Identity);
+        assert_eq!(plan.tree_bytes, measured);
+    }
+
+    #[test]
+    fn a_repair_short_of_room_beside_the_old_tree_is_remove_first() {
+        let (dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let tree = root.join("n64").join(EXTRACTED);
+        fs::write(tree.join("old.bin"), vec![0; 1 << 20]).unwrap();
+        let old = tree_size(&root, Expansion::N64, TreeName::On)
+            .unwrap()
+            .bytes;
+        assert!(old > 1 << 20, "{old}");
+        let dump = write_n64_dump(dir.path());
+        let roomy = planned(&root, Expansion::N64, &dump).unwrap();
+        assert_eq!(roomy.change, PlannedChange::Repair);
+        assert_eq!(roomy.tree, TreeName::On);
+        assert_eq!(roomy.old_bytes, Some(old));
+        assert_eq!(roomy.space, SpaceRule::Fits);
+        assert_eq!(roomy.status.state, ExpansionState::On);
+        let needed = roomy.needed_bytes;
+        for available in [needed - 1, needed - old] {
+            let plan = planned_with(&root, Expansion::N64, &dump, available, test_trust()).unwrap();
+            assert_eq!(plan.space, SpaceRule::RemoveFirst, "{available}");
+            assert_eq!(plan.old_bytes, Some(old));
+        }
+    }
+
+    #[test]
+    fn a_repair_short_even_without_it_is_short() {
+        let (dir, root) = installation();
+        install(&root, Expansion::Dreamcast, TreeName::Off);
+        let dump = write_dreamcast_dump(&dir.path().join("disc"));
+        let roomy = planned(&root, Expansion::Dreamcast, &dump).unwrap();
+        // A tree that is off is repaired as it stands, off.
+        assert_eq!(roomy.change, PlannedChange::Repair);
+        assert_eq!(roomy.tree, TreeName::Off);
+        let old = tree_size(&root, Expansion::Dreamcast, TreeName::Off)
+            .unwrap()
+            .bytes;
+        assert_eq!(roomy.old_bytes, Some(old));
+        let available = roomy.needed_bytes - old - 1;
+        let plan =
+            planned_with(&root, Expansion::Dreamcast, &dump, available, test_trust()).unwrap();
+        assert_eq!(plan.space, SpaceRule::Short);
+    }
+
+    #[test]
+    fn a_receipt_alone_is_repaired_as_a_tree_that_is_on() {
+        let (dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::Off);
+        fs::remove_dir_all(root.join("n64").join(EXTRACTED_OFF)).unwrap();
+        let dump = write_n64_dump(dir.path());
+        let plan = planned_with(&root, Expansion::N64, &dump, 0, test_trust()).unwrap();
+        assert_eq!(plan.change, PlannedChange::Repair);
+        assert_eq!(plan.tree, TreeName::On);
+        assert_eq!(plan.old_bytes, None);
+        // With no tree to remove first, too little room is short.
+        assert_eq!(plan.space, SpaceRule::Short);
+        assert_eq!(
+            (plan.status.state, plan.status.reason),
+            (ExpansionState::Damaged, Some(StatusReason::TreeMissing))
+        );
+    }
+
+    #[test]
+    fn a_tree_without_a_receipt_is_replaced_and_an_unreadable_receipt_repaired() {
+        let (dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::Off);
+        let receipt = receipt_at(&root, Expansion::N64);
+        fs::remove_file(&receipt).unwrap();
+        let dump = write_n64_dump(dir.path());
+        let replace = planned(&root, Expansion::N64, &dump).unwrap();
+        assert_eq!(replace.change, PlannedChange::Replace);
+        assert_eq!(replace.tree, TreeName::Off);
+        let old = tree_size(&root, Expansion::N64, TreeName::Off)
+            .unwrap()
+            .bytes;
+        assert_eq!(replace.old_bytes, Some(old));
+        assert_eq!(replace.status.state, ExpansionState::Foreign);
+        // A receipt that cannot be read is put aside with the tree, as a repair.
+        fs::write(&receipt, b"not json").unwrap();
+        let repair = planned(&root, Expansion::N64, &dump).unwrap();
+        assert_eq!(repair.change, PlannedChange::Repair);
+        assert_eq!(repair.tree, TreeName::Off);
+        assert_eq!(repair.status.state, ExpansionState::Damaged);
+    }
+
+    #[test]
+    fn a_synthetic_rom_is_refused_by_the_shipped_trust() {
+        let (dir, root) = installation();
+        // As built, its header names no game the trust knows.
+        let dump = write_n64_dump(dir.path());
+        let refused = planned_with(&root, Expansion::N64, &dump, u64::MAX, Trust::shipped());
+        assert!(
+            matches!(
+                refused,
+                Err(ExpansionError::Extract(ExtractError::Refused {
+                    refusal: DumpRefusal::OtherGame
+                }))
+            ),
+            "{refused:?}"
+        );
+        assert_rule(&refused, "otherGame");
+        // Given the US cartridge's game code, its bytes are not the cartridge's.
+        let mut bytes = expansion_rom().bytes;
+        set_game_code(&mut bytes, *b"NGXE");
+        assert_eq!(&bytes[ROM_GAME_CODE_AT..ROM_GAME_CODE_AT + 4], b"NGXE");
+        let named = dir.path().join("named.z64");
+        fs::write(&named, bytes).unwrap();
+        let refused = planned_with(&root, Expansion::N64, &named, u64::MAX, Trust::shipped());
+        assert!(
+            matches!(
+                refused,
+                Err(ExpansionError::Extract(ExtractError::Refused {
+                    refusal: DumpRefusal::HashMismatch
+                }))
+            ),
+            "{refused:?}"
+        );
+        assert_rule(&refused, "hashMismatch");
+    }
+
+    #[test]
+    fn a_gamecube_image_is_the_wrong_slot() {
+        let (dir, root) = installation();
+        let image = dir.path().join("game.iso");
+        fs::write(&image, synthetic_iso()).unwrap();
+        for expansion in Expansion::ALL {
+            let refused = planned(&root, expansion, &image);
+            assert!(
+                matches!(
+                    refused,
+                    Err(ExpansionError::WrongSlot {
+                        found: Some(Console::GameCube)
+                    })
+                ),
+                "{refused:?}"
+            );
+            assert_rule(&refused, "wrongSlot");
+        }
+        // Each expansion's dump is the other's wrong slot.
+        let rom = write_n64_dump(dir.path());
+        let sheet = write_dreamcast_dump(&dir.path().join("disc"));
+        for (expansion, dump, console) in [
+            (Expansion::Dreamcast, &rom, Console::Nintendo64),
+            (Expansion::N64, &sheet, Console::Dreamcast),
+        ] {
+            match planned(&root, expansion, dump) {
+                Err(ExpansionError::WrongSlot { found }) => assert_eq!(found, Some(console)),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_cdi_is_refused_as_its_container() {
+        let (dir, root) = installation();
+        // The end of a DiscJuggler image of its third version and a half: its version, then where
+        // its header lies.
+        let mut image = vec![0x55; 4096];
+        image.extend_from_slice(&0x8000_0006_u32.to_le_bytes());
+        image.extend_from_slice(&4000_u32.to_le_bytes());
+        let cdi = dir.path().join("disc.cdi");
+        fs::write(&cdi, image).unwrap();
+        let refused = planned(&root, Expansion::Dreamcast, &cdi);
+        assert!(
+            matches!(
+                refused,
+                Err(ExpansionError::Refused {
+                    refusal: DumpRefusal::Cdi
+                })
+            ),
+            "{refused:?}"
+        );
+        assert_rule(&refused, "refused");
+        // Content the launcher does not know is refused as such, before anything is checked.
+        let unknown = dir.path().join("unknown.bin");
+        fs::write(&unknown, b"nothing of a dump").unwrap();
+        let refused = planned(&root, Expansion::N64, &unknown);
+        assert!(
+            matches!(
+                refused,
+                Err(ExpansionError::Refused {
+                    refusal: DumpRefusal::Unrecognized
+                })
+            ),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn a_plan_beside_its_expansions_unreadable_journal_is_left() {
+        let (dir, root) = installation();
+        let unreadable = pretty_json(&json!({"schema": 1, "minLauncher": "1.0.0-beta"}));
+        write_journal(&root, Expansion::N64, &unreadable);
+        let rom = write_n64_dump(dir.path());
+        let left = planned(&root, Expansion::N64, &rom);
+        assert!(
+            matches!(
+                &left,
+                Err(ExpansionError::Left {
+                    refusal: ExpansionRefusal::JournalUnreadable,
+                    ..
+                })
+            ),
+            "{left:?}"
+        );
+        assert_rule(&left, "journalUnreadable");
+        // The other expansion is planned beside it.
+        let sheet = write_dreamcast_dump(&dir.path().join("disc"));
+        let plan = planned(&root, Expansion::Dreamcast, &sheet).unwrap();
+        assert_eq!(plan.change, PlannedChange::Add);
+        // A journal that reads is recovered by the change first, and the plan goes on.
+        let staged = shaped(ExpansionChange::Install, Expansion::N64);
+        write_journal(&root, Expansion::N64, &journal_bytes(&staged));
+        let plan = planned(&root, Expansion::N64, &rom).unwrap();
+        assert_eq!(plan.change, PlannedChange::Add);
+        assert_eq!(
+            (plan.status.state, plan.status.reason),
+            (ExpansionState::Installing, Some(StatusReason::JobLeft))
+        );
+    }
+
+    #[test]
+    fn a_plan_refuses_a_base_that_is_not_the_launchers() {
+        let dir = tempfile::tempdir().unwrap();
+        let rom = write_n64_dump(dir.path());
+        let empty = dir.path().join("empty");
+        fs::create_dir(&empty).unwrap();
+        let alpha = dir.path().join("alpha");
+        fs::create_dir(&alpha).unwrap();
+        make_alpha_markers(&alpha, &["installation.json"]).unwrap();
+        let missing = dir.path().join("missing");
+        for root in [&empty, &alpha, &missing] {
+            let refused = planned(root, Expansion::N64, &rom);
+            assert!(
+                matches!(&refused, Err(ExpansionError::Base { .. })),
+                "{refused:?}"
+            );
+            assert_rule(&refused, "baseMissing");
+        }
+    }
+
+    #[test]
+    fn a_plan_refuses_a_later_launchers_state_and_an_older_launcher() {
+        let (dir, root) = installation();
+        let rom = write_n64_dump(dir.path());
+        // A journal a later launcher stamped closes the whole installation.
+        let later = pretty_json(&json!({"schema": 1, "minLauncher": "9.0.0", "phase": "staged"}));
+        write_journal(&root, Expansion::Dreamcast, &later);
+        assert_rule(&planned(&root, Expansion::N64, &rom), "newerLauncher");
+        // A later launcher's receipt of the expansion closes that expansion.
+        let (dir, root) = installation();
+        let rom = write_n64_dump(dir.path());
+        let receipt = serde_json::to_value(install(&root, Expansion::N64, TreeName::On)).unwrap();
+        for (key, later) in [
+            ("minLauncher", json!("9.0.0")),
+            ("layout", json!(EXPANSION_LAYOUT + 1)),
+        ] {
+            let mut newer = receipt.clone();
+            newer[key] = later;
+            fs::write(receipt_at(&root, Expansion::N64), pretty_json(&newer)).unwrap();
+            let refused = planned(&root, Expansion::N64, &rom);
+            assert!(
+                matches!(refused, Err(ExpansionError::NewerReceipt)),
+                "{key}: {refused:?}"
+            );
+        }
+        // A launcher older than the installed release changes nothing in it.
+        let (dir, root) = installation_of(LATER_RELEASE);
+        let rom = write_n64_dump(dir.path());
+        match planned(&root, Expansion::N64, &rom) {
+            Err(ExpansionError::OlderLauncher {
+                running: from,
+                installed,
+            }) => {
+                assert_eq!(&*from, running().to_string());
+                assert_eq!(&*installed, LATER_RELEASE);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_plan_refuses_what_the_launcher_cannot_take_at_its_names() {
+        let (dir, root) = installation();
+        let rom = write_n64_dump(dir.path());
+        let n64 = root.join("n64");
+        // Both trees.
+        install(&root, Expansion::N64, TreeName::On);
+        fs::create_dir(n64.join(EXTRACTED_OFF)).unwrap();
+        assert_rule(&planned(&root, Expansion::N64, &rom), "conflict");
+        // A file where a tree should be, or a folder where the receipt should be.
+        fs::remove_dir(n64.join(EXTRACTED_OFF)).unwrap();
+        fs::write(n64.join(EXTRACTED_OFF), b"not a tree").unwrap();
+        assert_rule(&planned(&root, Expansion::N64, &rom), "foreign");
+        fs::remove_file(n64.join(EXTRACTED_OFF)).unwrap();
+        fs::remove_file(n64.join(EXPANSION_RECEIPT)).unwrap();
+        fs::create_dir(n64.join(EXPANSION_RECEIPT)).unwrap();
+        assert_rule(&planned(&root, Expansion::N64, &rom), "foreign");
+        // A link at a tree's name.
+        fs::remove_dir_all(&n64).unwrap();
+        fs::create_dir(&n64).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        link_folder(&n64.join(EXTRACTED), &elsewhere).unwrap();
+        match planned(&root, Expansion::N64, &rom) {
+            Err(ExpansionError::Links { path }) => assert_eq!(path, n64.join(EXTRACTED)),
+            other => panic!("{other:?}"),
+        }
+        // A link at the expansion's folder, or a file in its place. Removing a folder removes a
+        // link in it, or a link in its place, never what the link leads to.
+        fs::remove_dir_all(&n64).unwrap();
+        link_folder(&n64, &elsewhere).unwrap();
+        match planned(&root, Expansion::N64, &rom) {
+            Err(ExpansionError::Links { path }) => assert_eq!(path, n64),
+            other => panic!("{other:?}"),
+        }
+        fs::remove_dir_all(&n64).unwrap();
+        assert!(elsewhere.is_dir());
+        fs::write(&n64, b"not a folder").unwrap();
+        assert_rule(&planned(&root, Expansion::N64, &rom), "foreign");
+    }
+
+    #[test]
+    fn a_plan_refuses_a_dump_inside_the_tree_it_repairs() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let inside = write_n64_dump(&root.join("n64").join(EXTRACTED));
+        match planned(&root, Expansion::N64, &inside) {
+            Err(ExpansionError::PlayerFilesInside { what, path }) => {
+                assert_eq!((what, path), (PlayerFiles::Dump, inside.clone()));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Beside the tree, the dump is no part of what the repair puts aside.
+        let beside = root.join("n64").join(N64_DUMP);
+        fs::rename(&inside, &beside).unwrap();
+        let plan = planned(&root, Expansion::N64, &beside).unwrap();
+        assert_eq!(plan.change, PlannedChange::Repair);
+    }
+
+    #[test]
+    fn a_cancelled_plan_reads_no_further() {
+        let (dir, root) = installation();
+        let settings = ExpansionSettings {
+            trust: test_trust(),
+            ..ExpansionSettings::shipped()
+        };
+        for expansion in Expansion::ALL {
+            let dump = write_dump(dir.path(), expansion);
+            let cancel = Cancel::default();
+            cancel.cancel();
+            let job = Job {
+                cancel: &cancel,
+                progress: &NoProgress,
+            };
+            let cancelled = plan_with(&root, expansion, &dump, &running(), &job, &settings);
+            assert!(
+                matches!(cancelled, Err(ExpansionError::Cancelled)),
+                "{cancelled:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn planning_changes_nothing() {
+        // Each plan here, whatever it finds, leaves the folder and the dumps beside it as they
+        // were, byte for byte, as every plan of these tests is held to.
+        let (dir, root) = installation();
+        for expansion in Expansion::ALL {
+            let dump = write_dump(dir.path(), expansion);
+            planned(&root, expansion, &dump).unwrap();
+            install(&root, expansion, TreeName::On);
+            planned(&root, expansion, &dump).unwrap();
+            planned_with(&root, expansion, &dump, 1, test_trust()).unwrap();
+            // The shipped trust refuses the tests' ROM by its digest, while the disc, of the
+            // identity a player's disc has, is planned: its files are held to the fingerprints
+            // only as the change reads them.
+            let shipped = planned_with(&root, expansion, &dump, u64::MAX, Trust::shipped());
+            assert_eq!(shipped.is_err(), expansion == Expansion::N64, "{shipped:?}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_device_is_refused() {
+        use std::os::unix::fs::MetadataExt;
+
+        let (dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let rom = write_n64_dump(dir.path());
+        let n64 = root.join("n64");
+        for other in [n64.clone(), n64.join(EXTRACTED)] {
+            let device_of = |path: &Path| -> io::Result<u64> {
+                let device = fs::metadata(path)?.dev();
+                Ok(if path == other { device + 1 } else { device })
+            };
+            let settings = ExpansionSettings {
+                trust: test_trust(),
+                device_of: &device_of,
+                ..ExpansionSettings::shipped()
+            };
+            let refused =
+                with_job(|job| plan_with(&root, Expansion::N64, &rom, &running(), job, &settings));
+            match refused {
+                Err(ExpansionError::OtherVolume { path }) => assert_eq!(path, other),
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_the_system_will_not_let_be_looked_into_is_refused_as_it_answered() {
+        // Its status calls such a folder foreign; a change that cannot look at what it would
+        // move is refused with the system's answer.
+        let (dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let rom = write_n64_dump(dir.path());
+        let n64 = root.join("n64");
+        let denied = gdl_fixtures::DeniedAccess::deny(&[&n64]).unwrap();
+        if fs::read_dir(&n64).is_ok() {
+            eprintln!(
+                "skipped the folder that cannot be looked into: this user reads any, as root"
+            );
+            return;
+        }
+        let settings = ExpansionSettings {
+            trust: test_trust(),
+            ..ExpansionSettings::shipped()
+        };
+        let refused =
+            with_job(|job| plan_with(&root, Expansion::N64, &rom, &running(), job, &settings));
+        drop(denied);
+        match refused {
+            Err(ExpansionError::Io { path, source }) => {
+                assert!(path.starts_with(&n64), "{}", path.display());
+                assert_eq!(source.kind(), io::ErrorKind::PermissionDenied);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_root_past_the_cap_is_too_long() {
+        use gdl_files::{MAX_INSTALL_ROOT_UTF16, root_utf16_len};
+        use gdl_fixtures::{InstallFixture, RuntimeFiles, long_root};
+
+        use crate::compat::MIN_LAUNCHER;
+        use crate::test_platform::this_platform;
+
+        for (units, too_long) in [
+            (MAX_INSTALL_ROOT_UTF16 + 1, true),
+            (MAX_INSTALL_ROOT_UTF16, false),
+        ] {
+            let base = tempfile::tempdir().unwrap();
+            let rom = write_n64_dump(base.path());
+            let root = long_root(&base.path().join("long"), units).unwrap();
+            let runtime = RuntimeFiles::standard(this_platform().as_str(), MIN_LAUNCHER);
+            InstallFixture::write(&root, runtime).unwrap();
+            assert_eq!(root_utf16_len(&root).unwrap(), units);
+            match planned(&root, Expansion::N64, &rom) {
+                Err(ExpansionError::TooLong { units: found }) if too_long => {
+                    assert_eq!(found, units);
+                }
+                Ok(plan) if !too_long => assert_eq!(plan.change, PlannedChange::Add),
+                other => panic!("{units}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn every_change_and_rule_has_its_word() {
+        let changes: Vec<&str> = PlannedChange::ALL
+            .into_iter()
+            .map(PlannedChange::as_str)
+            .collect();
+        assert_eq!(changes, ["add", "repair", "replace"]);
+        let rules: Vec<&str> = SpaceRule::ALL.into_iter().map(SpaceRule::as_str).collect();
+        assert_eq!(rules, ["fits", "removeFirst", "short"]);
+    }
+}

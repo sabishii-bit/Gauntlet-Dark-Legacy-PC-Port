@@ -1,0 +1,529 @@
+//! What a change to an expansion never takes with a tree it moves: the player's dump it reads,
+//! the dump its receipt remembers, and the folder the game keeps the player's saves in, as the
+//! game's settings in the installation name it. Each place is compared with each name the change
+//! moves canonically, name by name, as the system reaches it, so that a short name, a junction or
+//! a substituted drive cannot pass for another folder. Nothing is changed.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use gdl_extract::Expansion;
+use gdl_files::{MAX_JSON_LEN, absolute_lexical, is_absent, strip_verbatim};
+use serde_json::Value;
+
+use super::ExpansionError;
+use super::receipt::{ExpansionReceipt, ExpansionSource};
+use crate::catalog::{canonical, lies_in};
+use crate::install::{CONFIG_FOLDER, SAVES_FOLDER};
+
+/// The game's settings in its installation, in [`CONFIG_FOLDER`].
+pub(crate) const SETTINGS_FILE: &str = "settings.json";
+
+/// The section of the game's settings that names where it keeps the player's saves.
+const SAVE_SECTION: &str = "save";
+
+/// The key of that section that names the folder.
+const SAVE_DIRECTORY: &str = "directory";
+
+/// What a change would take with a tree that the player keeps, or why that cannot be told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerFiles {
+    /// The player's dump: the one the change reads, or the one the receipt remembers.
+    Dump,
+    /// The folder the game keeps the player's saves in.
+    Saves,
+    /// The game's settings, which name that folder, could not be read.
+    Settings,
+}
+
+impl PlayerFiles {
+    /// Every kind.
+    pub const ALL: [PlayerFiles; 3] =
+        [PlayerFiles::Dump, PlayerFiles::Saves, PlayerFiles::Settings];
+
+    /// The refusal's stable machine name, in camelCase, for reports and logs.
+    pub fn rule(self) -> &'static str {
+        match self {
+            PlayerFiles::Dump => "dumpInside",
+            PlayerFiles::Saves => "savesInside",
+            PlayerFiles::Settings => "settingsUnread",
+        }
+    }
+
+    /// What a refusal for it says, in English, before the path it names.
+    pub(super) fn told(self) -> &'static str {
+        match self {
+            PlayerFiles::Dump => "The dump lies inside what this change would move",
+            PlayerFiles::Saves => "The save folder lies inside what this change would move",
+            PlayerFiles::Settings => {
+                "The game's settings cannot be read, so where its saves lie cannot be told"
+            }
+        }
+    }
+}
+
+/// Refuses a change to `expansion` in the installation at `root` that moves the names `moved` of
+/// the expansion's folder when what the player keeps lies at or below one of them: a file of
+/// `dump`, the dump the change reads; the dump `receipt` remembers, and for a disc each track file
+/// beside its sheet; or the folder the game keeps the saves in. That folder is the one the game's
+/// settings, `config/settings.json`, name, read as the game reads them, following a link: nothing
+/// there, a folder there, or settings that name none mean the game's own `saves`, and settings the
+/// system will not let be read, or longer than [`MAX_JSON_LEN`] bytes, refuse the change, since
+/// where the saves lie cannot then be told. A change that moves nothing is never refused, and
+/// reads nothing.
+///
+/// Each place is compared as the system reaches it, following links and `..`, and as it reads
+/// made absolute with its `.` and `..` folded by name, the longest beginning of it that exists
+/// made canonical: either form at or below a moved name refuses. Names are compared one by one,
+/// on Windows the same but for ASCII letter case.
+pub(crate) fn refuse_player_files(
+    root: &Path,
+    expansion: Expansion,
+    moved: &[&str],
+    dump: &[PathBuf],
+    receipt: Option<&ExpansionReceipt>,
+) -> Result<(), ExpansionError> {
+    if moved.is_empty() {
+        return Ok(());
+    }
+    let folder = root.join(expansion.as_str());
+    let moved: Vec<PathBuf> = moved
+        .iter()
+        .flat_map(|name| forms(&folder.join(name)))
+        .collect();
+    let inside = |place: &Path| {
+        forms(place)
+            .iter()
+            .any(|form| moved.iter().any(|name| lies_in(form, name)))
+    };
+    let refused = |what, path: &Path| ExpansionError::PlayerFilesInside {
+        what,
+        path: path.to_path_buf(),
+    };
+    for path in dump.iter().cloned().chain(remembered(receipt)) {
+        if inside(&path) {
+            return Err(refused(PlayerFiles::Dump, &path));
+        }
+    }
+    let saves = save_folder(root)?;
+    if inside(&saves) {
+        return Err(refused(PlayerFiles::Saves, &saves));
+    }
+    Ok(())
+}
+
+/// The forms `path` is compared in: as the system reaches it, when it exists, and as it reads,
+/// made canonical as far as it exists; or, when neither can be made, as it reads made absolute,
+/// or as it is.
+fn forms(path: &Path) -> Vec<PathBuf> {
+    let reached = fs::canonicalize(path)
+        .ok()
+        .map(|found| strip_verbatim(&found));
+    let read = canonical(path);
+    let mut forms: Vec<PathBuf> = reached.into_iter().chain(read).collect();
+    if forms.is_empty() {
+        forms.push(absolute_lexical(path).unwrap_or_else(|_| path.to_path_buf()));
+    }
+    forms
+}
+
+/// The files of the dump `receipt` remembers: a cartridge's ROM, or a disc's sheet and each track
+/// file the receipt records beside it.
+fn remembered(receipt: Option<&ExpansionReceipt>) -> Vec<PathBuf> {
+    match receipt.and_then(|receipt| receipt.source.as_ref()) {
+        Some(ExpansionSource::Cartridge(cartridge)) => {
+            cartridge.path.iter().map(PathBuf::from).collect()
+        }
+        Some(ExpansionSource::Disc(disc)) => {
+            let Some(sheet) = disc.path.as_deref().map(PathBuf::from) else {
+                return Vec::new();
+            };
+            let folder = sheet.parent().unwrap_or(Path::new("")).to_path_buf();
+            let tracks = disc.tracks.iter().map(|(name, _)| folder.join(name));
+            std::iter::once(sheet.clone()).chain(tracks).collect()
+        }
+        None => Vec::new(),
+    }
+}
+
+/// The folder the game in the installation at `root` keeps the player's saves in, as
+/// [`refuse_player_files`] reads it from the game's settings.
+fn save_folder(root: &Path) -> Result<PathBuf, ExpansionError> {
+    let settings = root.join(CONFIG_FOLDER).join(SETTINGS_FILE);
+    let default = root.join(SAVES_FOLDER);
+    let unread = || ExpansionError::PlayerFilesInside {
+        what: PlayerFiles::Settings,
+        path: settings.clone(),
+    };
+    let metadata = match fs::metadata(&settings) {
+        Ok(metadata) => metadata,
+        Err(error) if is_absent(&error) => return Ok(default),
+        Err(_) => return Err(unread()),
+    };
+    // The game reads no folder, nor anything else that is no file, as its settings, and keeps
+    // its defaults.
+    if !metadata.is_file() {
+        return Ok(default);
+    }
+    if metadata.len() > MAX_JSON_LEN {
+        return Err(unread());
+    }
+    let bytes = read_settings(&settings).ok_or_else(unread)?;
+    let named = serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .and_then(|settings| {
+            let directory = settings.get(SAVE_SECTION)?.get(SAVE_DIRECTORY)?.as_str()?;
+            (!directory.is_empty()).then(|| PathBuf::from(directory))
+        });
+    // A folder named absolute is the one the game takes; any other is beside the executable.
+    Ok(named.map_or(default, |directory| root.join(directory)))
+}
+
+/// The bytes of the settings at `path`, following a link, when they are a regular file of at most
+/// [`MAX_JSON_LEN`] bytes the system lets be read; `None` otherwise. On Unix the open never waits,
+/// as a plain open of a FIFO put there meanwhile would.
+fn read_settings(path: &Path) -> Option<Vec<u8>> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file: File = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_JSON_LEN + 1).read_to_end(&mut bytes).ok()?;
+    (u64::try_from(bytes.len()).ok()? <= MAX_JSON_LEN).then_some(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use gdl_extract::Expansion;
+    use gdl_files::MAX_JSON_LEN;
+    use gdl_fixtures::{link_folder, pretty_json};
+    use serde_json::json;
+
+    use super::{PlayerFiles, SETTINGS_FILE, refuse_player_files, save_folder};
+    use crate::expansions::receipt::{ExpansionReceipt, ExpansionSource};
+    use crate::expansions::status::tests::{install, installation};
+    use crate::expansions::{
+        EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError, TreeName,
+    };
+    use crate::install::{CONFIG_FOLDER, SAVES_FOLDER};
+
+    /// What a removal of a tree that is on, with its receipt, moves.
+    const REMOVED: [&str; 2] = [EXTRACTED, EXPANSION_RECEIPT];
+
+    /// What switching a tree that is on off moves.
+    const SWITCHED: [&str; 1] = [EXTRACTED];
+
+    /// Writes `settings` as the game's settings in the installation at `root`.
+    fn write_settings(root: &Path, settings: &[u8]) -> PathBuf {
+        let config = root.join(CONFIG_FOLDER);
+        fs::create_dir_all(&config).unwrap();
+        let path = config.join(SETTINGS_FILE);
+        fs::write(&path, settings).unwrap();
+        path
+    }
+
+    /// The settings that name `directory` as the save folder.
+    fn naming(directory: &str) -> Vec<u8> {
+        pretty_json(&json!({"save": {"directory": directory, "slots": 8}}))
+    }
+
+    /// Checks that `result` refused the change for `what`, at `path`.
+    #[track_caller]
+    fn assert_refused(result: Result<(), ExpansionError>, what: PlayerFiles, path: &Path) {
+        match result {
+            Err(ExpansionError::PlayerFilesInside {
+                what: found,
+                path: at,
+            }) => {
+                assert_eq!((found, at.as_path()), (what, path));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// `receipt` remembering the dump at `path`.
+    fn remembering(mut receipt: ExpansionReceipt, path: &Path) -> ExpansionReceipt {
+        let path = Some(path.to_string_lossy().into_owned());
+        match receipt.source.as_mut().expect("a source") {
+            ExpansionSource::Cartridge(cartridge) => cartridge.path = path,
+            ExpansionSource::Disc(disc) => disc.path = path,
+        }
+        receipt
+    }
+
+    #[test]
+    fn a_dump_inside_the_tree_refuses_a_repair() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let rom = root.join("n64").join(EXTRACTED).join("legends.z64");
+        fs::write(&rom, b"a dump").unwrap();
+        let repaired = refuse_player_files(
+            &root,
+            Expansion::N64,
+            &REMOVED,
+            std::slice::from_ref(&rom),
+            None,
+        );
+        assert_refused(repaired, PlayerFiles::Dump, &rom);
+        // Given by a path that steps into the tree through `..`, it is found all the same.
+        let stepping = root.join("n64").join("..").join("n64").join(EXTRACTED);
+        let stepping = stepping.join("legends.z64");
+        let repaired = refuse_player_files(
+            &root,
+            Expansion::N64,
+            &REMOVED,
+            std::slice::from_ref(&stepping),
+            None,
+        );
+        assert_refused(repaired, PlayerFiles::Dump, &stepping);
+    }
+
+    #[test]
+    fn a_track_file_inside_refuses_it() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::Dreamcast, TreeName::Off);
+        let dumps = root.parent().unwrap().join("dumps");
+        fs::create_dir(&dumps).unwrap();
+        let sheet = dumps.join("full.cue");
+        fs::write(&sheet, b"FILE").unwrap();
+        let track = root
+            .join("dreamcast")
+            .join(EXTRACTED_OFF)
+            .join("track3.bin");
+        fs::write(&track, b"a track").unwrap();
+        let moved = [EXTRACTED_OFF, EXPANSION_RECEIPT];
+        let files = [sheet.clone(), track.clone()];
+        let repaired = refuse_player_files(&root, Expansion::Dreamcast, &moved, &files, None);
+        assert_refused(repaired, PlayerFiles::Dump, &track);
+        // The sheet alone, beside the installation, takes nothing with it.
+        let sheet_alone = refuse_player_files(&root, Expansion::Dreamcast, &moved, &[sheet], None);
+        assert!(sheet_alone.is_ok(), "{sheet_alone:?}");
+    }
+
+    #[test]
+    fn a_save_folder_inside_refuses_a_removal() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        write_settings(&root, &naming("n64/extracted/saves"));
+        let saves = root.join("n64/extracted/saves");
+        let removed = refuse_player_files(&root, Expansion::N64, &REMOVED, &[], None);
+        assert_refused(removed, PlayerFiles::Saves, &saves);
+        // Moving the receipt alone takes no save with it.
+        let receipt = refuse_player_files(&root, Expansion::N64, &[EXPANSION_RECEIPT], &[], None);
+        assert!(receipt.is_ok(), "{receipt:?}");
+    }
+
+    #[test]
+    fn a_save_folder_inside_refuses_a_switch() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::Dreamcast, TreeName::On);
+        let saves = root.join("dreamcast").join(EXTRACTED).join("saves");
+        fs::create_dir(&saves).unwrap();
+        // Named absolute, as the game takes such a name.
+        write_settings(&root, &naming(&saves.to_string_lossy()));
+        let switched = refuse_player_files(&root, Expansion::Dreamcast, &SWITCHED, &[], None);
+        assert_refused(switched, PlayerFiles::Saves, &saves);
+    }
+
+    #[test]
+    fn a_remembered_dump_inside_refuses_a_switch() {
+        let (_dir, root) = installation();
+        for expansion in Expansion::ALL {
+            let receipt = install(&root, expansion, TreeName::On);
+            let inside = root.join(expansion.as_str()).join(EXTRACTED).join("dump");
+            let receipt = remembering(receipt, &inside);
+            let switched = refuse_player_files(&root, expansion, &SWITCHED, &[], Some(&receipt));
+            assert_refused(switched, PlayerFiles::Dump, &inside);
+        }
+        // A disc's track file beside its remembered sheet counts as the dump too.
+        let receipt = install(&root, Expansion::Dreamcast, TreeName::On);
+        let tree = root.join("dreamcast").join(EXTRACTED);
+        let receipt = remembering(receipt, &tree.join("..").join("..").join("full.cue"));
+        let Some(ExpansionSource::Disc(disc)) = &receipt.source else {
+            panic!("{receipt:?}");
+        };
+        assert_eq!(disc.tracks[0].0, "track3.bin");
+        let mut inside = receipt.clone();
+        if let Some(ExpansionSource::Disc(disc)) = &mut inside.source {
+            disc.tracks[0].0 = format!("{}/{EXTRACTED}/track3.bin", Expansion::Dreamcast.as_str());
+        }
+        let switched =
+            refuse_player_files(&root, Expansion::Dreamcast, &SWITCHED, &[], Some(&inside));
+        assert!(
+            matches!(
+                switched,
+                Err(ExpansionError::PlayerFilesInside {
+                    what: PlayerFiles::Dump,
+                    ..
+                })
+            ),
+            "{switched:?}"
+        );
+        // Beside the installation, nothing is taken.
+        let beside =
+            refuse_player_files(&root, Expansion::Dreamcast, &SWITCHED, &[], Some(&receipt));
+        assert!(beside.is_ok(), "{beside:?}");
+    }
+
+    #[test]
+    fn an_absolute_save_folder_elsewhere_refuses_nothing() {
+        let (dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let elsewhere = dir.path().join("saves");
+        write_settings(&root, &naming(&elsewhere.to_string_lossy()));
+        assert_eq!(save_folder(&root).unwrap(), elsewhere);
+        let removed = refuse_player_files(&root, Expansion::N64, &REMOVED, &[], None);
+        assert!(removed.is_ok(), "{removed:?}");
+    }
+
+    #[test]
+    fn a_settings_file_that_is_not_json_means_the_default_folder() {
+        let (_dir, root) = installation();
+        let default = root.join(SAVES_FOLDER);
+        // No settings at all, settings that are no JSON, that name no folder, or an empty one, or
+        // a folder in the settings' place: the game keeps its own.
+        assert_eq!(save_folder(&root).unwrap(), default);
+        for settings in [
+            b"not json".to_vec(),
+            pretty_json(&json!({"audio": {"masterVolume": 1}})),
+            pretty_json(&json!({"save": {"directory": ""}})),
+            pretty_json(&json!({"save": {"directory": 7}})),
+            pretty_json(&json!({"save": "saves"})),
+        ] {
+            write_settings(&root, &settings);
+            assert_eq!(save_folder(&root).unwrap(), default);
+        }
+        let settings = root.join(CONFIG_FOLDER).join(SETTINGS_FILE);
+        fs::remove_file(&settings).unwrap();
+        fs::create_dir(&settings).unwrap();
+        assert_eq!(save_folder(&root).unwrap(), default);
+        // A name of its own is taken beside the executable.
+        fs::remove_dir(&settings).unwrap();
+        write_settings(&root, &naming("Saved Games"));
+        assert_eq!(save_folder(&root).unwrap(), root.join("Saved Games"));
+    }
+
+    #[test]
+    fn a_settings_file_past_its_bound_refuses() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let mut settings = naming("saves");
+        settings.resize(usize::try_from(MAX_JSON_LEN).unwrap() + 1, b' ');
+        let path = write_settings(&root, &settings);
+        let removed = refuse_player_files(&root, Expansion::N64, &REMOVED, &[], None);
+        assert_refused(removed, PlayerFiles::Settings, &path);
+        // At the bound, it reads.
+        settings.truncate(usize::try_from(MAX_JSON_LEN).unwrap());
+        write_settings(&root, &settings);
+        assert_eq!(save_folder(&root).unwrap(), root.join("saves"));
+        // An install moves nothing, so reads nothing either.
+        settings.resize(usize::try_from(MAX_JSON_LEN).unwrap() + 1, b' ');
+        write_settings(&root, &settings);
+        assert!(refuse_player_files(&root, Expansion::N64, &[], &[], None).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn settings_the_system_will_not_let_be_read_refuse() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let path = write_settings(&root, &naming("saves"));
+        let denied = gdl_fixtures::DeniedAccess::deny(&[&root.join(CONFIG_FOLDER)]).unwrap();
+        if fs::metadata(&path).is_ok() {
+            eprintln!("skipped the settings that cannot be read: this user reads any, as root");
+            return;
+        }
+        let removed = refuse_player_files(&root, Expansion::N64, &REMOVED, &[], None);
+        drop(denied);
+        assert_refused(removed, PlayerFiles::Settings, &path);
+    }
+
+    #[test]
+    fn a_dump_beside_the_tree_refuses_nothing() {
+        let (_dir, root) = installation();
+        let receipt = install(&root, Expansion::N64, TreeName::On);
+        let beside = root.join("n64").join("rom.z64");
+        fs::write(&beside, b"a dump").unwrap();
+        let receipt = remembering(receipt, &beside);
+        // Nor does a name that begins as the tree's does.
+        let alike = root.join("n64").join("extracted2").join("rom.z64");
+        fs::create_dir(alike.parent().unwrap()).unwrap();
+        fs::write(&alike, b"a dump").unwrap();
+        let repaired = refuse_player_files(
+            &root,
+            Expansion::N64,
+            &REMOVED,
+            &[beside, alike],
+            Some(&receipt),
+        );
+        assert!(repaired.is_ok(), "{repaired:?}");
+    }
+
+    #[test]
+    fn a_save_folder_named_through_a_link_inside_refuses() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let elsewhere = root.join("elsewhere");
+        link_folder(&elsewhere, &root.join("n64").join(EXTRACTED)).unwrap();
+        write_settings(&root, &naming("elsewhere/saves"));
+        let saves = root.join("elsewhere/saves");
+        let removed = refuse_player_files(&root, Expansion::N64, &REMOVED, &[], None);
+        assert_refused(removed, PlayerFiles::Saves, &saves);
+        // A dump reached through the link is found inside too.
+        let rom = elsewhere.join("legends.z64");
+        fs::write(&rom, b"a dump").unwrap();
+        let repaired = refuse_player_files(
+            &root,
+            Expansion::N64,
+            &SWITCHED,
+            std::slice::from_ref(&rom),
+            None,
+        );
+        assert_refused(repaired, PlayerFiles::Dump, &rom);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_comparison_folds_letter_case() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let rom = root.join("N64").join("EXTRACTED").join("rom.z64");
+        fs::write(&rom, b"a dump").unwrap();
+        let repaired = refuse_player_files(
+            &root,
+            Expansion::N64,
+            &REMOVED,
+            std::slice::from_ref(&rom),
+            None,
+        );
+        assert_refused(repaired, PlayerFiles::Dump, &rom);
+        // A save folder not made yet, named in another case, is found by its names alone.
+        write_settings(&root, &naming("N64\\Extracted\\Saves"));
+        let removed = refuse_player_files(&root, Expansion::N64, &REMOVED, &[], None);
+        assert_refused(
+            removed,
+            PlayerFiles::Saves,
+            &root.join("N64\\Extracted\\Saves"),
+        );
+    }
+
+    #[test]
+    fn every_kind_has_its_rule() {
+        let rules: Vec<&str> = PlayerFiles::ALL
+            .into_iter()
+            .map(PlayerFiles::rule)
+            .collect();
+        assert_eq!(rules, ["dumpInside", "savesInside", "settingsUnread"]);
+    }
+}

@@ -7,6 +7,7 @@ mod locator;
 mod shadow;
 
 pub use shadow::{CopyPlace, LegendsCopy, UsedCopy, copies_for_destination, shadow_report};
+pub(crate) use shadow::{canonical, lies_in};
 
 use std::cmp::Ordering;
 use std::collections::HashSet;

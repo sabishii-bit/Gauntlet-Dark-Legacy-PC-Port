@@ -11,6 +11,7 @@ use gdl_files::{FilesError, MAX_JSON_LEN, absolute_lexical, is_absent, read_boun
 use gdl_media::Sha256Digest;
 use gdl_release::Version;
 
+use super::ExpansionError;
 use super::journal::{ExpansionPhase, JournalRead, read_journal};
 use super::look::{Entry, Look, look};
 use super::names::{EXPANSION_RECEIPT, TreeName};
@@ -341,7 +342,7 @@ struct Found {
     /// The expansion's journal.
     journal: JournalRead,
     /// What stands at the launcher's names, or why that could not be looked at.
-    looked: Result<Look, FilesError>,
+    looked: Result<Look, ExpansionError>,
     /// The receipt as it reads, when a file stands at its name.
     receipt: Option<Result<ReceiptRead, ReceiptProblem>>,
     /// The copy the game would use.
@@ -591,7 +592,7 @@ fn manifest_verdict(path: &Path, pinned: Option<&str>) -> Option<Verdict> {
 
 /// What a report tells of the state `inspection` found the folder in: the state's name, and the
 /// refusal that decided it when one did.
-fn folder_state(inspection: &Inspection) -> String {
+pub(super) fn folder_state(inspection: &Inspection) -> String {
     match &inspection.detail {
         Some(detail) => format!("{}: {detail}", inspection.state.as_str()),
         None => inspection.state.as_str().to_owned(),
@@ -599,7 +600,7 @@ fn folder_state(inspection: &Inspection) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::expansions) mod tests {
     use std::cell::Cell;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -650,7 +651,7 @@ mod tests {
     /// An installation of the standard runtime of `version` for the platform this test program
     /// was built for, as the launcher leaves one, in a folder of a folder of the test's own: the
     /// folder above the installation, where the game would find a copy after the installation's.
-    fn installation_of(version: &str) -> (TempDir, PathBuf) {
+    pub(in crate::expansions) fn installation_of(version: &str) -> (TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let runtime = RuntimeFiles::standard(this_platform().as_str(), version);
         let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
@@ -658,7 +659,7 @@ mod tests {
     }
 
     /// An installation of the standard runtime of the first launcher's version.
-    fn installation() -> (TempDir, PathBuf) {
+    pub(in crate::expansions) fn installation() -> (TempDir, PathBuf) {
         installation_of(MIN_LAUNCHER)
     }
 
@@ -711,7 +712,7 @@ mod tests {
     }
 
     /// The path of `expansion`'s receipt in the installation at `root`.
-    fn receipt_at(root: &Path, expansion: Expansion) -> PathBuf {
+    pub(in crate::expansions) fn receipt_at(root: &Path, expansion: Expansion) -> PathBuf {
         root.join(expansion.as_str()).join(EXPANSION_RECEIPT)
     }
 
@@ -725,7 +726,11 @@ mod tests {
 
     /// Lays out `expansion`'s tree `tree` with its receipt beside it in the installation at
     /// `root`, as an install leaves them, and gives the receipt.
-    fn install(root: &Path, expansion: Expansion, tree: TreeName) -> ExpansionReceipt {
+    pub(in crate::expansions) fn install(
+        root: &Path,
+        expansion: Expansion,
+        tree: TreeName,
+    ) -> ExpansionReceipt {
         let receipt = lay_tree(root, expansion, tree);
         write_receipt(root, expansion, &receipt);
         receipt
