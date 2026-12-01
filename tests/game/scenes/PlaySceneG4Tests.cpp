@@ -10,12 +10,20 @@
 #include "TestSupport.h"
 #include "game/app/Scenario.h"
 #include "game/config/GameConfig.h"
+#include "game/enemies/Enemies.h"
 #include "game/scenes/PlayScene.h"
 
 namespace {
 
 using namespace gdl;
 using namespace gdl::game;
+
+/** How slowly a walker pushing on may go, in units a second, and still count as held. */
+constexpr f32 kHeldPace = 0.5f;
+/** How far past touching one of the swarm a held walker counts it as beside it. */
+constexpr f32 kBeside = 0.5f;
+/** How often a held walker swings. */
+constexpr s32 kSwingsPerSecond = 3;
 
 TEST_CASE("G4 exit scenario walks both prerequisite switches and climbs the final stairs",
           "[game][screens][g4-scene-traversal][assets]") {
@@ -75,16 +83,40 @@ TEST_CASE("G4 exit scenario walks both prerequisite switches and climbs the fina
     REQUIRE_FALSE(scene.spawning());
     REQUIRE_FALSE(scene.animator(0)->entering());
 
+    // Without Auto Melee one of the swarm in the way holds a step where it began
+    // (PlayerCollideWalls, pmotion.c 3262-3302), so a walker held beside one swings at
+    // it, as a player fights through.
+    const auto besideSwarm = [&](const Vec3& at) {
+        for (s32 id = 0; id < Enemies::kMost; ++id) {
+            if (!scene.enemies().alive(id)) {
+                continue;
+            }
+            const Vec3 foe = scene.enemies().positionOf(id);
+            const f32 reach = scene.actor(0)->reach() + scene.enemies().radiusOf(id) + kBeside;
+            if (glm::length(Vec2{foe.x - at.x, foe.z - at.z}) < reach) {
+                return true;
+            }
+        }
+        return false;
+    };
     const auto walk = [&](Vec2 goal) {
+        Vec3 last = scene.actor(0)->position();
+        s32 held = 0;
         for (s32 frame = 0; frame < 20 * hz; ++frame) {
             const Vec3 position = scene.actor(0)->position();
             const Vec2 delta = goal - Vec2{position.x, position.z};
             if (glm::length(delta) < 0.5f) { // a body stops a width from a wall
                 return;
             }
+            const bool still = glm::length(Vec2{position.x - last.x, position.z - last.z}) <
+                               kHeldPace / static_cast<f32>(hz);
+            held = still && besideSwarm(position) ? held + 1 : 0;
+            last = position;
             const f32 heading = std::atan2(delta.x, delta.y) - scene.viewCamera().yaw;
             PlayScene::Inputs inputs{};
             inputs[0].move = MoveInput{Vec2{std::sin(heading), std::cos(heading)}, 1};
+            inputs[0].attack = held > 0;
+            inputs[0].attackPressed = held % (hz / kSwingsPerSecond) == 1;
             step(inputs);
         }
         const Vec3 position = scene.actor(0)->position();
