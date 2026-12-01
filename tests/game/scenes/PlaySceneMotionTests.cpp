@@ -18,6 +18,8 @@
 #include "game/combat/PowerupFlags.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
+#include "game/party/PlayerRuntime.h"
+#include "game/players/Knockback.h"
 #include "game/players/MeleeSelection.h"
 #include "game/players/PlayerAnimator.h"
 #include "game/scenes/PlayScene.h"
@@ -38,7 +40,7 @@ struct Controls {
 };
 
 /** An invulnerable warrior on open ground in the Fields, facing east, with the level's own
- * generators and swarm gone and one foe six units off to its north-east, facing `foeFacing`:
+ * generators and swarm gone and one foe `foeDistance` off to its north-east, facing `foeFacing`:
  * an asleep grunt, or, when `kind` is Death's, an awake Death. */
 struct FieldsFoe {
     static constexpr s32 kPlayer = 3;
@@ -55,7 +57,7 @@ struct FieldsFoe {
     s32 foe = -1;
 
     FieldsFoe(const std::filesystem::path& root, s32 fps, Controls controls, const Vec3& foeFacing,
-              f32 turbo = 0, s32 kind = kGruntKind) {
+              f32 turbo = 0, s32 kind = kGruntKind, f32 foeDistance = 6) {
         config.combat.autoMelee = controls.autoMelee;
         REQUIRE(levels.load(root));
         REQUIRE(world.load(device, root, *levels.byName("G1")));
@@ -103,7 +105,7 @@ struct FieldsFoe {
         spawn.kind = kind;
         spawn.placed = true;
         spawn.asleep = kind != kDeathKind;
-        spawn.position = start + 6.0f * toFoe();
+        spawn.position = start + foeDistance * toFoe();
         spawn.direction = foeFacing;
         const auto id = enemies.spawn(spawn, {});
         REQUIRE(id);
@@ -217,6 +219,37 @@ TEST_CASE("a strafing hero is held where it runs into an enemy, by Auto Melee's 
     }
     CHECK(across(actor.position(), freed) > 1);
     CHECK(across(actor.position(), at) > across(freed, at) + 1);
+}
+
+TEST_CASE("without Auto Melee a hero standing still within an enemy's reach is not pushed off "
+          "it",
+          "[game][screens][assets][auto-attack-off]") {
+    // A body standing still on a floor that has not moved answers PlayerCollideFloor's 0, which
+    // counts as a wall met (pmotion.c 4391-4398, 1240-1242), so a creature it meets zeroes its
+    // step with nothing left to push (1412-1414) instead of trimming it toward the point the
+    // creature puts it out to (4195-4232). A grunt asleep within the hero's whole width, short of
+    // that point, leaves the hero standing where it is with no push velocity: the trim would
+    // leave it one toward the point every update, which each step it carried would spend again.
+    const auto root =
+        test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path().parent_path().parent_path();
+    const s32 fps = GENERATE(30, 60);
+    CAPTURE(fps);
+    constexpr f32 kApart = 2.75f;
+    FieldsFoe fields{root, fps, Controls{false, true}, -FieldsFoe::toFoe(), 0, kGruntKind, kApart};
+    const PlayerActor& actor = fields.actor();
+    const Vec3 start = actor.position();
+    const f32 apart = across(start, fields.foeAt());
+    REQUIRE(apart < fields.held());
+    REQUIRE(apart > actor.reach() + std::trunc(fields.scene.enemies().radiusOf(fields.foe)));
+    const PlayerRuntime& hero = *fields.scene.runtime(FieldsFoe::kPlayer);
+    for (s32 frame = 0; frame < fps; ++frame) {
+        REQUIRE(fields.scene.update(fields.step, {}) == PlayOutcome::Running);
+        CAPTURE(frame);
+        CHECK(across(actor.position(), start) < 1e-4f);
+        // What the push velocity would carry the body over a native frame.
+        Knockback carried = hero.knockback;
+        CHECK(carried.step(1.0f / Knockback::kFrameRate, actor.speed()) == Vec3{0});
+    }
 }
 
 TEST_CASE("under Auto Melee a hero's charge at an enemy runs on where a step stops dead",
