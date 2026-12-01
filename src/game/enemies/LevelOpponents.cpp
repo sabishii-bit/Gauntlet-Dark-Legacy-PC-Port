@@ -596,7 +596,8 @@ ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& 
     }
     // CritterMoveNodeCol answers the first great one met, by its solid parts or else its body;
     // no boss part is solid, so a boss is met by its body. It takes the pick only when strictly
-    // nearer the step's end, or when a wall kept the swarm's from it (pmotion.c 4171-4188).
+    // nearer the step's end by the fast length, as the swarm's is measured, or when a wall kept
+    // the swarm's from it (pmotion.c 4171-4188, 0x80087C44).
     const auto meets = [&](const Combatant& fighter, bool boss) {
         for (const MissileTarget& volume : fighter.bodyTargets(true)) {
             const ContactCylinder cylinder = BodyCollision::critterContact(volume, range);
@@ -606,7 +607,7 @@ ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& 
                 continue;
             }
             ++met.count;
-            const f32 distance = portable::hypot(touch.x - end.x, touch.z - end.z);
+            const f32 distance = approximateFlatLength(touch - end);
             if (!met.enemy || distance < met.endpointDistance) {
                 met.enemy.reset();
                 met.critter = volume;

@@ -29,6 +29,7 @@
 #include "formats/CritterWad.h"
 #include "game/audio/LevelSoundscape.h"
 #include "game/bosses/Bosses.h"
+#include "game/combat/BodyContact.h"
 #include "game/combat/EffectFlags.h"
 #include "game/combat/HurtKind.h"
 #include "game/critters/Combatant.h"
@@ -2001,13 +2002,14 @@ formats::CritterFile swingCritter(s32 frameStart) {
     return source;
 }
 
-/** Writes the swinging general's tree under `root`: a ROOT standing `rootY` over its placement,
- * an ARM five along x from it and a HAND two along x from that. `ready` and `swing` end its
- * READY's and SWING's records; its SWING runs `swingFrames` frames. */
+/** Writes the swinging general's tree under `root`, or `family`'s: a ROOT standing `rootY` over
+ * its placement, an ARM five along x from it and a HAND two along x from that. `ready` and
+ * `swing` end its READY's and SWING's records; its SWING runs `swingFrames` frames. */
 void writeSwingTree(const std::filesystem::path& root, s32 rootY, const std::string& ready,
-                    const std::string& swing, s32 swingFrames = 12) {
-    auto archive = root / "MONSTERS" / General::definition().name;
-    if (General::definition().realmCostume) {
+                    const std::string& swing, s32 swingFrames = 12,
+                    const CombatantDefinition& family = General::definition()) {
+    auto archive = root / "MONSTERS" / family.name;
+    if (family.realmCostume) {
         archive /= "LEVELG";
     }
     writeTextFile(archive / "animations.json", R"({"trees":[{"name":"BODY","nodes":[
@@ -2434,6 +2436,62 @@ TEST_CASE("a fighter's hit gap decides when its held blow strikes again",
     CAPTURE(struck[0], struck[1]);
     CHECK(struck[1] - struck[0] >= gapTicks);
     CHECK(struck[1] - struck[0] <= gapTicks + 1);
+}
+
+/** The seats a fighter of `family` strikes through its SWING among `views`: swingCritter's blow
+ * from its first frame, reaching three from a still HAND seven along x from its feet. */
+std::vector<s32> stillHandStrikes(const CombatantDefinition& family,
+                                  std::span<const EnemyView> views) {
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    const auto root = familyAssets();
+    writeSwingTree(root, 0, {}, {}, 12, family);
+    REQUIRE(assets.load(device, root, family, 'G'));
+    auto source = swingCritter(0);
+    source.descriptors[0].type = static_cast<s16>(family.kind);
+    assets.data = CritterData::fromDecoded(family.name, source, 0);
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    const auto swing = assets.data.moveNamed("SWING");
+    REQUIRE(swing);
+    REQUIRE(actor.setMove(*swing, {.frame = 0, .target = 0, .yaw = std::nullopt}));
+    std::vector<s32> struck;
+    for (s32 update = 0; update < 6; ++update) {
+        actor.update(2, 1.0f / 30, views);
+        REQUIRE(actor.moveName() == "SWING");
+        for (const CombatBlow& blow : actor.takeBlows()) {
+            struck.push_back(blow.player);
+        }
+    }
+    std::ranges::sort(struck);
+    const auto repeats = std::ranges::unique(struck);
+    struck.erase(repeats.begin(), repeats.end());
+    return struck;
+}
+
+TEST_CASE("a blow reaches a player only inside the original's fast length, a boss's too",
+          "[game][combatant][critter-contact]") {
+    // CritterNodePlayerCollide meets a player through LineCylinderCollide (0x80036570), whose
+    // fqdist reads up to 2.5% long off the axes; the N64's Boss.bin (e0887154, through
+    // e0888598) and the Dreamcast's (8c08d4c0, through 8c084ac0) measure their bosses' blows the
+    // same way.
+    const bool boss = GENERATE(false, true);
+    const CombatantDefinition family = boss ? bossDefinition("LICH") : General::definition();
+    CAPTURE(family.name);
+    REQUIRE(family.boundsToHome == boss);
+    // Each a unit wide, so reached four across from the hand at (7, 0, 0).
+    std::array<EnemyView, 3> views;
+    for (s32 seat = 0; seat < 3; ++seat) {
+        views[static_cast<usize>(seat)].player = seat;
+    }
+    // 3.950 across truly, 4.044 by the fast length.
+    views[0].position = {7 - 3.145f, 0, -2.39f};
+    // 3.95 along the x axis either way.
+    views[1].position = {7 - 3.95f, 0, 0};
+    // 3.994 across truly, 3.996 by the fast length, clear of a band's edge.
+    views[2].position = {7 - 3.2f, 0, -2.39f};
+    CHECK(approximateFlatLength(Vec3{3.145f, 0, 2.39f}) > 4.04f);
+    CHECK(stillHandStrikes(family, views) == std::vector<s32>{1, 2});
 }
 
 TEST_CASE("a player's wait on a head holds its body, and one on the body holds its heads, as "
@@ -4754,6 +4812,43 @@ TEST_CASE("node-based critters use solid animated parts for player movement cont
     }
 }
 
+TEST_CASE("a great one shoves a player from the solid part nearest it by the original's fast "
+          "length",
+          "[combatant][critter-body-contact][critter-contact]") {
+    // CritterMoveNodeColSub (0x80037734) takes the part whose end lies nearest the player by
+    // fqdist (0x8003784C). Both parts hold the player: one 3.950 across truly but 4.044 by the
+    // fast length, the other 4 along the x axis either way; it is shoved out from the second.
+    const bool slantFirst = GENERATE(true, false);
+    CAPTURE(slantFirst);
+    const std::string slant = R"({"nodeName":"BODY","position":[-3.145,6,-2.39],"radius":3.5,
+                                  "flags":8})";
+    const std::string straight = R"({"nodeName":"BODY","position":[-4,6,0],"radius":3.5,
+                                     "flags":8})";
+    const auto root = familyAssets();
+    writeTextFile(root / "critter/GENERAL.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"GENERAL","type":8}],
+      "types":[{"moveCount":1,"maxHealth":100,"radius":2,"wallRadius":1,
+                "typeFlags":256,"colCount":2}],
+      "nodes":[)" + (slantFirst ? slant + "," + straight : straight + "," + slant) +
+                                                     R"(],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":0}]})");
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    REQUIRE(assets.data.parts().size() == 2);
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    EnemyView player;
+    player.player = 1;
+    player.collisionHeight = 6.0f;
+    actor.update(2, 1.0f / 30, std::span{&player, 1});
+    CHECK(actor.position() == Vec3{0});
+    const auto pushes = actor.takePushes();
+    REQUIRE(pushes.size() == 1);
+    // Twice its unit way out, the shove's least depth of one.
+    CHECK(pushes.front().velocity == Vec3{2, 0, 0});
+}
+
 /** A general a unit wide whose stance turns it three radians a second, its body centre as
  * high as a player's. */
 void loadStanceGeneral(test::FakeRenderDevice& device, CombatantAssets& assets) {
@@ -5384,6 +5479,82 @@ TEST_CASE("a still golem tramples the small enemy it stands over",
         CHECK(tramples[0].enemy == 5);
         CHECK(tramples[0].damage == 14);
     }
+}
+
+TEST_CASE("a golem tramples the one of the swarm met nearest its step's end by the original's "
+          "fast length",
+          "[combatant][critter-contact][critter-trample]") {
+    // CritterCollideEnemies (0x80034CFC) keeps the body met whose contact lies nearest where the
+    // step ends by fqdist (0x80034E7C). A still golem meets each of these two at one of its solid
+    // parts: one 3.950 from its middle truly but 4.044 by the fast length, the other 4 along the
+    // x axis either way, which it tramples.
+    const bool slantFirst = GENERATE(true, false);
+    CAPTURE(slantFirst);
+    const auto root = familyAssets();
+    writeTextFile(root / "critter/GOLEM.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"GOLEM","type":3}],
+      "types":[{"moveCount":1,"maxHealth":100,"radius":2,"wallRadius":1,"damageScale":7,
+                "typeFlags":256,"colCount":2}],
+      "nodes":[{"nodeName":"BODY","position":[3.145,0,2.39],"radius":0.5,"flags":8},
+               {"nodeName":"BODY","position":[4,0,0],"radius":0.5,"flags":8}],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":0}]})");
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, Golem::definition(), 'G'));
+    REQUIRE(assets.data.parts().size() == 2);
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    // Each stands on its own part, out of the other's reach.
+    const EnemyBody slant{5, {3.145f, 0, 2.39f}, 0.5f, 1};
+    const EnemyBody straight{9, {4, 0, 0}, 0.5f, 1};
+    const std::array swarm = slantFirst ? std::array{slant, straight} : std::array{straight, slant};
+    actor.setSwarm(swarm);
+    actor.update(2, 1.0f / 30, {});
+    CHECK(actor.position() == Vec3{0});
+    const auto tramples = actor.takeTramples();
+    REQUIRE(tramples.size() == 1);
+    CHECK(tramples[0].enemy == 9);
+    CHECK(glm::distance(tramples[0].position, straight.centre) < 1e-5f);
+}
+
+TEST_CASE("a golem tramples one of the swarm at its step's nearest point as the original finds it",
+          "[combatant][critter-contact][critter-trample]") {
+    // CritterCollideEnemies hands damage_enemy LineCylinderCollide's contact (critter.c
+    // 7401-7428): PointLineColl's nearest point, taken along the step's fast unit, which a slanted
+    // step puts a little short of the true nearest point.
+    test::FakeRenderDevice device;
+    const auto knock = [](Combatant& actor) {
+        EnemyHit hit;
+        hit.damage = 1;
+        hit.flags = kKnockOver;
+        hit.direction = {1, 0, 0.76f};
+        actor.hurt(hit);
+        actor.update(2, 1.0f, {});
+    };
+    CombatantAssets clearAssets;
+    Combatant clear;
+    spawnTramplingGolem(device, clearAssets, clear);
+    knock(clear);
+    const Vec3 to = clear.position();
+    REQUIRE(glm::length(to) > 1);
+    // One of the swarm a quarter wide and a unit high, half a unit beside the step's middle.
+    const Vec3 across = glm::normalize(Vec3{-to.z, 0, to.x});
+    const std::array swarm{EnemyBody{5, 0.5f * to + 0.5f * across, 0.25f, 1}};
+    // Its wall radius and the body's, its radius and the body's half height.
+    Vec3 contact{0};
+    REQUIRE(movementTouchesBody(Vec3{0}, to, swarm[0].centre, 1.25f, 3, &contact));
+    const f32 along = glm::dot(swarm[0].centre, to) / glm::dot(to, to);
+    REQUIRE(glm::distance(contact, along * to) > 0.01f);
+    CombatantAssets assets;
+    Combatant actor;
+    spawnTramplingGolem(device, assets, actor);
+    actor.setSwarm(swarm);
+    knock(actor);
+    CHECK(actor.position() == to);
+    const auto tramples = actor.takeTramples();
+    REQUIRE(tramples.size() == 1);
+    CHECK(tramples[0].enemy == 5);
+    CHECK(glm::distance(tramples[0].position, contact) < 1e-5f);
 }
 
 TEST_CASE("a still golem strikes the breakable item it stands against every step",

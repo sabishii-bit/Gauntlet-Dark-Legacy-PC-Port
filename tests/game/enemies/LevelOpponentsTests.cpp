@@ -1565,6 +1565,31 @@ TEST_CASE("a great one's solid part holds a player's collision centre a whole wi
     opponents.close();
 }
 
+TEST_CASE("a great one a step meets lies from the step's end by the original's fast length",
+          "[level-opponents][collision][critter-contact]") {
+    // PlayerCollideItems measures the great one CritterMoveNodeCol answers by fqdist from where
+    // the step ends (0x80087C44), as it measures the swarm's pick, so the two compare alike; a
+    // step slanting 0.76 off an axis reads over two per cent long.
+    const auto root = writeContactGolem(4);
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    opponents.critters().open(device, root, nullptr, {}, 'G');
+    REQUIRE(opponents.critters().spawnGolem(Vec3{0}, 0));
+    // Through the middle of its solid part, about (0, 4, 3).
+    const Vec3 from{-1, 0, 3 - 0.76f};
+    const Vec3 to{1.5f, 0, 3 + 1.14f};
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, from, 0);
+    const ItemContact met = opponents.collideItems(player, from, to, player.reach());
+    REQUIRE(met.critter);
+    CHECK_FALSE(met.enemy);
+    CHECK(met.count == 1);
+    const Vec3 back = met.contact - to;
+    CHECK(met.endpointDistance == approximateFlatLength(back));
+    CHECK(met.endpointDistance > 1.02f * std::hypot(back.x, back.z));
+    opponents.close();
+}
+
 TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a charge only at the "
           "great ones, and never at a generator",
           "[level-opponents][collision][auto-attack-stop]") {

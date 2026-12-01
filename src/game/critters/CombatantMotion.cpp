@@ -295,8 +295,9 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
                 const Vec3 from = partCentre(critter, part, nodes);
                 if (movementTouchesBody(from, from + offset, centre, width + part.radius,
                                         0.5f * player.height + part.radius)) {
-                    const f32 distance = glm::length(
-                        Vec2{centre.x - from.x - offset.x, centre.z - from.z - offset.z});
+                    // The part whose step ends nearest the player by the fast length
+                    // (CritterMoveNodeColSub, 0x8003784C).
+                    const f32 distance = approximateFlatLength(centre - (from + offset));
                     if (!separation || distance < nearest) {
                         nearest = distance;
                         separation = centre - from;
@@ -387,8 +388,9 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
 }
 
 bool Combatant::blockedBySwarm(Actor& critter, const Vec3& to, const TreePose::RigidNodes& nodes) {
-    // CritterCollideEnemies chooses one nearest contact. Only a golem may
-    // trample enemies whose half-height is at most two; other contacts stop it.
+    // CritterCollideEnemies chooses the contact nearest where the body's step ends, by the fast
+    // length (0x80034E7C). Only a golem may trample enemies whose half-height is at most two;
+    // other contacts stop it.
     const Vec3 from = bodyOrigin(critter);
     const Vec3 delta = to - critter.position;
     const EnemyBody* nearest = nullptr;
@@ -398,15 +400,13 @@ bool Combatant::blockedBySwarm(Actor& critter, const Vec3& to, const TreePose::R
         const f32 radius = critter.definition->wallRadius() + enemy.radius;
         const f32 height = critter.definition->radius() + enemy.halfHeight;
         std::optional<Vec3> hit;
+        // The contact is LineCylinderCollide's, the step's nearest point as PointLineColl finds it.
         const auto touch = [&](const Vec3& start, f32 r, f32 h) -> std::optional<Vec3> {
-            if (!movementTouchesBody(start, start + delta, enemy.centre, r, h)) {
+            Vec3 point{0};
+            if (!movementTouchesBody(start, start + delta, enemy.centre, r, h, &point)) {
                 return std::nullopt;
             }
-            const f32 length = glm::dot(delta, delta);
-            const f32 t =
-                length > 0 ? std::clamp(glm::dot(enemy.centre - start, delta) / length, 0.0f, 1.0f)
-                           : 0;
-            return start + t * delta;
+            return point;
         };
         if ((critter.definition->typeFlags() & CritterData::kSolidParts) != 0) {
             const auto parts = critter.definition->parts();
@@ -426,8 +426,7 @@ bool Combatant::blockedBySwarm(Actor& critter, const Vec3& to, const TreePose::R
             hit = touch(from, radius, height);
         }
         if (hit) {
-            const f32 distance =
-                glm::length(Vec2{hit->x - from.x - delta.x, hit->z - from.z - delta.z});
+            const f32 distance = approximateFlatLength(*hit - (from + delta));
             if (nearest == nullptr || distance < nearestDistance) {
                 nearest = &enemy;
                 nearestDistance = distance;

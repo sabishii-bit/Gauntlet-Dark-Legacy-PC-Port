@@ -95,10 +95,11 @@ void Combatant::strikeWith(Actor& critter, s32 id, const Mat4& moveFrame, s32 da
             within = breath->touches(*damage, contactCentre, view.width(), 0.5f * view.height);
         } else if (damage->type == AttackDefinition::kBlow) {
             // CritterNodePlayerCollide expands Player.effectpos/col_radius/col_height,
-            // not the smaller footprint used to keep the player off walls.
+            // not the smaller footprint used to keep the player off walls, and meets it through
+            // LineCylinderCollide (0x80036570), by the fast length across.
             const f32 playerRadius = view.width();
             const f32 playerCentre = feet.y + view.collisionHeight.value_or(0.5f * view.height);
-            within = flatDistance(centre, feet) <= reach + playerRadius &&
+            within = approximateFlatLength(centre - feet) <= reach + playerRadius &&
                      std::abs(centre.y - playerCentre) <= 0.5f * view.height + reach;
         } else {
             // A ring or targeted area reaches the player's whole width too (ProcessEffects).

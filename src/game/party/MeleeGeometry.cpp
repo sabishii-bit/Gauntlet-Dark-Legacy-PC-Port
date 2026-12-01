@@ -3,7 +3,7 @@
 #include <cmath>
 #include <vector>
 
-#include "engine/math/PortableMath.h"
+#include "engine/math/ApproximateLength.h"
 
 #include "game/combat/BodyContact.h"
 #include "game/party/TargetAssist.h"
@@ -49,7 +49,8 @@ MeleeGeometry::contact(std::span<const Target> targets, const Vec3& from, const 
             !movementTouchesBody(from, to, centre, radius, halfHeight + enemyHalfHeight, &touch)) {
             continue;
         }
-        const f32 distance = portable::hypot(touch.x - to.x, touch.z - to.z);
+        // Ranked by the fast length from where the step ends (pmotion.c 4146, 0x80087B4C).
+        const f32 distance = approximateFlatLength(touch - to);
         if (!best || distance < best->endpointDistance ||
             (distance == best->endpointDistance && target.contactCell < bestCell)) {
             best = Contact{index, distance, touch};

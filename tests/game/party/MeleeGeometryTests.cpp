@@ -1,8 +1,10 @@
 #include <array>
+#include <cmath>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/math/ApproximateLength.h"
 #include "engine/world/WorldCollision.h"
 
 #include "game/party/MeleeGeometry.h"
@@ -56,6 +58,20 @@ TEST_CASE("raw melee contact retains endpoint overlap escape and swept distance 
     CHECK_FALSE(MeleeGeometry::contact(targets, {-10, 3, 0}, {10, 3, 0}, kWidth, 3));
     CHECK_FALSE(MeleeGeometry::contact(targets, {0, 6, 0}, {0, 6, 0}, kWidth, 3));
     CHECK_FALSE(MeleeGeometry::contact(targets, {2, 3, 0}, {2, 3, 0}, kWidth, 3));
+}
+
+TEST_CASE("a step's melee contact lies from the step's end by the original's fast length",
+          "[player-attacks][melee-geometry]") {
+    // PlayerCollideItems ranks the swarm a step meets by fqdist from where it ends (0x80087B4C),
+    // which reads a step slanting 0.76 off an axis over two per cent long.
+    const std::array targets{cylinder(0, {0, 0, 0})};
+    const Vec3 from{-1, 3, -0.76f};
+    const Vec3 to{1.5f, 3, 1.14f};
+    const auto met = MeleeGeometry::contact(targets, from, to, 2, 3);
+    REQUIRE(met);
+    const Vec3 back = met->point - to;
+    CHECK(met->endpointDistance == approximateFlatLength(back));
+    CHECK(met->endpointDistance > 1.02f * std::hypot(back.x, back.z));
 }
 
 TEST_CASE("a wall-rejected melee contact never promotes an overlapping runner-up",
