@@ -270,17 +270,150 @@ fn is_folder(path: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
 
     use gdl_extract::Expansion;
     use gdl_files::strip_verbatim;
     use gdl_fixtures::{MapKind, link_folder, map_at, symlink_folder_where_allowed};
+    use serde::Deserialize;
 
     use super::{
         Catalog, DREAMCAST_LEVELS, LaunchRoots, MapEntry, N64_LEVELS, first_usable, game_order,
         legends_maps, levels_of, search,
     };
+
+    /// The catalog cases the game's own tests run through its search as well.
+    const SHARED_CASES: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../tests/scripts/data/launcher/legends-catalog-vectors.json"
+    ));
+
+    /// The names a search's roots go by in the shared cases.
+    const ROOT_KEYS: [&str; 3] = ["assetRoot", "executableDirectory", "workingDirectory"];
+
+    /// The shared file. An unknown field is refused, so none goes untested here.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct SharedCases {
+        format: String,
+        version: u32,
+        cases: Vec<SharedCase>,
+    }
+
+    /// Folders, files and maps laid out in a folder of the case's own, and the searches made
+    /// there. Every path lies below that folder, its names split at `/`.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct SharedCase {
+        name: String,
+        /// The game's lines the case re-expresses or rests on.
+        from: String,
+        /// Folders made, with every folder above them.
+        folders: Vec<String>,
+        files: Vec<SharedFile>,
+        maps: Vec<SharedMap>,
+        searches: Vec<SharedSearch>,
+    }
+
+    /// A file written whole, its folders made first.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct SharedFile {
+        path: String,
+        text: String,
+    }
+
+    /// A map laid out as the game's tests lay one out.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct SharedMap {
+        levels: String,
+        name: String,
+        platform: String,
+    }
+
+    /// A search, and the maps the game finds with it.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct SharedSearch {
+        platform: String,
+        /// Each root: `None` for the game's empty path, `""` for the case's folder itself, else a
+        /// path below it.
+        asset_root: Option<String>,
+        executable_directory: Option<String>,
+        working_directory: Option<String>,
+        /// The roots passed as written, relative, rather than below the case's folder.
+        as_given: Vec<String>,
+        /// The folder the maps are found in; `None` when the game finds none.
+        levels: Option<String>,
+        /// The maps found, in the game's order.
+        names: Vec<String>,
+        /// The installation whose launch the roots are, on a search from one.
+        installation: Option<String>,
+        /// Where the copy found lies against that installation; `None` when nothing is found.
+        place: Option<String>,
+    }
+
+    impl SharedSearch {
+        /// The roots of the search made in the case's folder `case`.
+        fn roots(&self, case: &Path) -> LaunchRoots {
+            let root = |key: &str, value: Option<&str>| {
+                value.map(|value| {
+                    if self.as_given.iter().any(|given| given == key) {
+                        PathBuf::from(value)
+                    } else {
+                        within(case, value)
+                    }
+                })
+            };
+            LaunchRoots {
+                asset_root: root("assetRoot", self.asset_root.as_deref()),
+                executable_directory: root(
+                    "executableDirectory",
+                    self.executable_directory.as_deref(),
+                ),
+                working_directory: root("workingDirectory", self.working_directory.as_deref()),
+            }
+        }
+    }
+
+    /// A shared case's `path` below the case's folder `case`; the empty path is the folder itself.
+    fn within(case: &Path, path: &str) -> PathBuf {
+        path.split('/')
+            .filter(|name| !name.is_empty())
+            .fold(case.to_path_buf(), |folder, name| folder.join(name))
+    }
+
+    /// The expansion a shared case names.
+    fn expansion_named(word: &str) -> Expansion {
+        Expansion::parse(word).unwrap_or_else(|| panic!("no expansion is named {word}"))
+    }
+
+    /// The kind of map an expansion's maps are.
+    fn map_kind(expansion: Expansion) -> MapKind {
+        match expansion {
+            Expansion::N64 => MapKind::N64,
+            Expansion::Dreamcast => MapKind::Dreamcast,
+        }
+    }
+
+    /// Lays a shared case out in `case`: its folders, then its files, then its maps.
+    fn lay_out(case: &Path, shared: &SharedCase) {
+        for folder in &shared.folders {
+            fs::create_dir_all(within(case, folder)).unwrap();
+        }
+        for file in &shared.files {
+            let path = within(case, &file.path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, &file.text).unwrap();
+        }
+        for map in &shared.maps {
+            let kind = map_kind(expansion_named(&map.platform));
+            map_at(&within(case, &map.levels), &map.name, kind).unwrap();
+        }
+    }
 
     /// The roots of a search: each a folder given, or the game's empty path.
     fn roots(
@@ -577,6 +710,63 @@ mod tests {
             assert_eq!(names(&found), ["levela1"]);
         } else {
             eprintln!("skipped the symbolic link: this account may not make one");
+        }
+    }
+
+    #[test]
+    fn the_shared_cases_find_what_the_game_finds() {
+        let shared: SharedCases =
+            serde_json::from_str(SHARED_CASES).expect("the shared cases parse");
+        assert_eq!(shared.format, "gdl-legends-catalog-cases");
+        assert_eq!(shared.version, 1);
+        assert!(!shared.cases.is_empty());
+        let mut named = HashSet::new();
+        for shared_case in &shared.cases {
+            let label = format!("{} ({})", shared_case.name, shared_case.from);
+            assert!(named.insert(&shared_case.name), "{label}: named twice");
+            let dir = tempfile::tempdir().unwrap();
+            let case = dir.path();
+            lay_out(case, shared_case);
+            for (index, search) in shared_case.searches.iter().enumerate() {
+                let label = format!("{label}, search {}", index + 1);
+                for key in &search.as_given {
+                    assert!(
+                        ROOT_KEYS.contains(&key.as_str()),
+                        "{label}: {key} is no root"
+                    );
+                }
+                let search_roots = search.roots(case);
+                // A search from an installation is made from the roots the launcher starts the
+                // game with there, and names where the copy it finds lies when it finds one.
+                match &search.installation {
+                    Some(installation) => {
+                        assert_eq!(
+                            search_roots,
+                            LaunchRoots::of_installation(&within(case, installation)),
+                            "{label}"
+                        );
+                        assert_eq!(search.place.is_some(), search.levels.is_some(), "{label}");
+                    }
+                    None => assert_eq!(search.place, None, "{label}"),
+                }
+
+                let found = legends_maps(expansion_named(&search.platform), &search_roots);
+                let found_names = found.as_ref().map(names).unwrap_or_default();
+                assert_eq!(found_names, search.names, "{label}");
+                match (&search.levels, &found) {
+                    (None, None) => {}
+                    (Some(levels), Some(catalog)) => {
+                        assert_eq!(catalog.levels, canonical(&within(case, levels)), "{label}");
+                        for map in &catalog.maps {
+                            assert_eq!(map.directory, catalog.levels.join(&map.name), "{label}");
+                            assert!(map.directory.is_absolute(), "{label}");
+                        }
+                    }
+                    (levels, found) => {
+                        panic!("{label}: the maps were to be in {levels:?}, and are {found:?}")
+                    }
+                }
+            }
         }
     }
 

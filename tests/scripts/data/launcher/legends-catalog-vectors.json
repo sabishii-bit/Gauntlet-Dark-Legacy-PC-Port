@@ -1,0 +1,266 @@
+{
+  "format": "gdl-legends-catalog-cases",
+  "version": 1,
+  "cases": [
+    {
+      "name": "configured assets are found whatever the launch folders",
+      "from": "LegendsMapCatalogTests.cpp:29-39",
+      "folders": [],
+      "files": [],
+      "maps": [{"levels": "Game Files/assets/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
+      "searches": [
+        {"platform": "n64", "assetRoot": "Game Files/assets/GUNE5D/Gauntlet", "executableDirectory": "Other App/bin",
+         "workingDirectory": "Unrelated Working Directory", "asGiven": [],
+         "levels": "Game Files/assets/n64/extracted/levels", "names": ["mount1"]}
+      ]
+    },
+    {
+      "name": "an installed extraction beside the executable is found",
+      "from": "LegendsMapCatalogTests.cpp:45-47",
+      "folders": [],
+      "files": [],
+      "maps": [{"levels": "Install Folder/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
+      "searches": [
+        {"platform": "n64", "assetRoot": null, "executableDirectory": "Install Folder/build/bin",
+         "workingDirectory": "unrelated", "asGiven": [],
+         "levels": "Install Folder/n64/extracted/levels", "names": ["mount1"]}
+      ]
+    },
+    {
+      "name": "development assets beside an ancestor of the executable are found",
+      "from": "LegendsMapCatalogTests.cpp:48-50",
+      "folders": [],
+      "files": [],
+      "maps": [{"levels": "Install Folder/assets/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
+      "searches": [
+        {"platform": "n64", "assetRoot": null, "executableDirectory": "Install Folder/build/bin",
+         "workingDirectory": "unrelated", "asGiven": [],
+         "levels": "Install Folder/assets/n64/extracted/levels", "names": ["mount1"]}
+      ]
+    },
+    {
+      "name": "configured assets outrank the executable's and the working folder's",
+      "from": "LegendsMapCatalogTests.cpp:57-69, :74-77",
+      "folders": [],
+      "files": [],
+      "maps": [
+        {"levels": "installed/assets/n64/extracted/levels", "name": "executable_map", "platform": "n64"},
+        {"levels": "working/assets/n64/extracted/levels", "name": "working_map", "platform": "n64"},
+        {"levels": "configured/n64/extracted/levels", "name": "configured_map", "platform": "n64"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "configured/GUNE5D/Gauntlet", "executableDirectory": "installed/bin",
+         "workingDirectory": "working", "asGiven": [],
+         "levels": "configured/n64/extracted/levels", "names": ["configured_map"]}
+      ]
+    },
+    {
+      "name": "an unusable configured extraction falls back to the executable's",
+      "from": "LegendsMapCatalogTests.cpp:57-65, :70-77",
+      "folders": ["configured/n64/extracted/levels/empty"],
+      "files": [],
+      "maps": [
+        {"levels": "installed/assets/n64/extracted/levels", "name": "executable_map", "platform": "n64"},
+        {"levels": "working/assets/n64/extracted/levels", "name": "working_map", "platform": "n64"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "configured/GUNE5D/Gauntlet", "executableDirectory": "installed/bin",
+         "workingDirectory": "working", "asGiven": [],
+         "levels": "installed/assets/n64/extracted/levels", "names": ["executable_map"]}
+      ]
+    },
+    {
+      "name": "relative assets are resolved against the working folder",
+      "from": "LegendsMapCatalogTests.cpp:80-88",
+      "folders": [],
+      "files": [],
+      "maps": [{"levels": "assets/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
+      "searches": [
+        {"platform": "n64", "assetRoot": "assets/GUNE5D/Gauntlet", "executableDirectory": null,
+         "workingDirectory": "", "asGiven": ["assetRoot"],
+         "levels": "assets/n64/extracted/levels", "names": ["mount1"]}
+      ]
+    },
+    {
+      "name": "the working folder is a fallback, and a folder found twice is listed once",
+      "from": "LegendsMapCatalogTests.cpp:90-101",
+      "folders": [],
+      "files": [],
+      "maps": [{"levels": "assets/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
+      "searches": [
+        {"platform": "n64", "assetRoot": null, "executableDirectory": null, "workingDirectory": "", "asGiven": [],
+         "levels": "assets/n64/extracted/levels", "names": ["mount1"]},
+        {"platform": "n64", "assetRoot": "assets", "executableDirectory": "./bin", "workingDirectory": "", "asGiven": [],
+         "levels": "assets/n64/extracted/levels", "names": ["mount1"]},
+        {"platform": "n64", "assetRoot": null, "executableDirectory": null, "workingDirectory": null, "asGiven": [],
+         "levels": null, "names": []}
+      ]
+    },
+    {
+      "name": "incomplete maps and nested trees are passed over",
+      "from": "LegendsMapCatalogTests.cpp:103-123",
+      "folders": ["assets/n64/extracted/levels/directory_instead_of_file/worlds.wad"],
+      "files": [
+        {"path": "assets/n64/extracted/levels/missing/worlds.wad", "text": "world only"},
+        {"path": "assets/n64/extracted/levels/empty/worlds.wad", "text": "native world fixture"},
+        {"path": "assets/n64/extracted/levels/empty/objects.wad", "text": ""},
+        {"path": "assets/n64/extracted/levels/empty_world/worlds.wad", "text": ""},
+        {"path": "assets/n64/extracted/levels/empty_world/objects.wad", "text": "native objects fixture"},
+        {"path": "assets/n64/extracted/levels/directory_instead_of_file/objects.wad", "text": "objects"}
+      ],
+      "maps": [
+        {"levels": "assets/n64/extracted/levels", "name": "valid", "platform": "n64"},
+        {"levels": "assets/n64/extracted/levels/nested", "name": "not_a_direct_map", "platform": "n64"},
+        {"levels": "elsewhere/n64/extracted/levels", "name": "not_searched", "platform": "n64"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "assets", "executableDirectory": null, "workingDirectory": "", "asGiven": [],
+         "levels": "assets/n64/extracted/levels", "names": ["valid"]}
+      ]
+    },
+    {
+      "name": "platforms are kept apart and a disc's letter case is found",
+      "from": "LegendsMapCatalogTests.cpp:125-145",
+      "folders": [],
+      "files": [
+        {"path": "ASSETS/N64/EXTRACTED/LEVELS/alpha/WORLDS.WAD", "text": "native world fixture"},
+        {"path": "ASSETS/N64/EXTRACTED/LEVELS/alpha/OBJECTS.WAD", "text": "native objects fixture"}
+      ],
+      "maps": [
+        {"levels": "ASSETS/N64/EXTRACTED/LEVELS", "name": "Zeta", "platform": "n64"},
+        {"levels": "ASSETS/N64/EXTRACTED/LEVELS", "name": "Beta", "platform": "n64"},
+        {"levels": "ASSETS/N64/EXTRACTED/LEVELS", "name": "wrong_platform", "platform": "dreamcast"},
+        {"levels": "ASSETS/DREAMCAST/EXTRACTED/NATIVE/LEVELS", "name": "levelA1", "platform": "dreamcast"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "assets/GUNE5D/Gauntlet", "executableDirectory": null, "workingDirectory": "",
+         "asGiven": [], "levels": "ASSETS/N64/EXTRACTED/LEVELS", "names": ["alpha", "Beta", "Zeta"]},
+        {"platform": "dreamcast", "assetRoot": "assets", "executableDirectory": null, "workingDirectory": "",
+         "asGiven": [], "levels": "ASSETS/DREAMCAST/EXTRACTED/NATIVE/LEVELS", "names": ["levelA1"]}
+      ]
+    },
+    {
+      "name": "the launcher's layout, with its receipt beside the tree, is found",
+      "from": "LegendsMapCatalog.cpp:68-93",
+      "folders": ["Install/Gauntlet"],
+      "files": [
+        {"path": "Install/n64/expansion.json", "text": "{}"},
+        {"path": "Install/dreamcast/expansion.json", "text": "{}"}
+      ],
+      "maps": [
+        {"levels": "Install/n64/extracted/levels", "name": "mount1", "platform": "n64"},
+        {"levels": "Install/dreamcast/extracted/native/levels", "name": "levela1", "platform": "dreamcast"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "Install/Gauntlet", "executableDirectory": "Install", "workingDirectory": "Install",
+         "asGiven": [], "levels": "Install/n64/extracted/levels", "names": ["mount1"],
+         "installation": "Install", "place": "own"},
+        {"platform": "dreamcast", "assetRoot": "Install/Gauntlet", "executableDirectory": "Install", "workingDirectory": "Install",
+         "asGiven": [], "levels": "Install/dreamcast/extracted/native/levels", "names": ["levela1"],
+         "installation": "Install", "place": "own"}
+      ]
+    },
+    {
+      "name": "a staging, a retired tree and a switched-off tree are not found",
+      "from": "LegendsMapCatalog.cpp:68-71, :78-105",
+      "folders": ["Install/Gauntlet"],
+      "files": [{"path": "Install/n64/expansion.json", "text": "{}"}],
+      "maps": [
+        {"levels": "Install/.gdl-launcher/stage-n64-AbC123xy/extracted/levels", "name": "mount1", "platform": "n64"},
+        {"levels": "Install/.gdl-launcher/retired-n64-AbC123xy/extracted/levels", "name": "mount1", "platform": "n64"},
+        {"levels": "Install/n64/extracted.off/levels", "name": "mount1", "platform": "n64"},
+        {"levels": "Install/dreamcast/extracted.off/native/levels", "name": "levela1", "platform": "dreamcast"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "Install/Gauntlet", "executableDirectory": "Install", "workingDirectory": "Install",
+         "asGiven": [], "levels": null, "names": [], "installation": "Install", "place": null},
+        {"platform": "dreamcast", "assetRoot": "Install/Gauntlet", "executableDirectory": "Install", "workingDirectory": "Install",
+         "asGiven": [], "levels": null, "names": [], "installation": "Install", "place": null}
+      ]
+    },
+    {
+      "name": "a removed expansion falls back to a copy above the installation",
+      "from": "LegendsMapCatalog.cpp:73-105",
+      "folders": ["Checkout/Install/Gauntlet"],
+      "files": [{"path": "Checkout/Install/n64/notes.txt", "text": "kept"}],
+      "maps": [{"levels": "Checkout/assets/n64/extracted/levels", "name": "mount1", "platform": "n64"}],
+      "searches": [
+        {"platform": "n64", "assetRoot": "Checkout/Install/Gauntlet", "executableDirectory": "Checkout/Install",
+         "workingDirectory": "Checkout/Install", "asGiven": [], "levels": "Checkout/assets/n64/extracted/levels",
+         "names": ["mount1"], "installation": "Checkout/Install", "place": "above"}
+      ]
+    },
+    {
+      "name": "a copy in the game's own folder comes before the launcher's",
+      "from": "LegendsMapCatalog.cpp:71-94; AssetRoots.cpp:28",
+      "folders": [],
+      "files": [],
+      "maps": [
+        {"levels": "Install/Gauntlet/assets/n64/extracted/levels", "name": "stray", "platform": "n64"},
+        {"levels": "Install/n64/extracted/levels", "name": "mount1", "platform": "n64"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "Install/Gauntlet", "executableDirectory": "Install", "workingDirectory": "Install",
+         "asGiven": [], "levels": "Install/Gauntlet/assets/n64/extracted/levels", "names": ["stray"],
+         "installation": "Install", "place": "gameFolder"}
+      ]
+    },
+    {
+      "name": "a copy in the installation's assets folder comes before the launcher's",
+      "from": "LegendsMapCatalog.cpp:71-94",
+      "folders": ["Install/Gauntlet"],
+      "files": [],
+      "maps": [
+        {"levels": "Install/assets/n64/extracted/levels", "name": "stray", "platform": "n64"},
+        {"levels": "Install/n64/extracted/levels", "name": "mount1", "platform": "n64"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "Install/Gauntlet", "executableDirectory": "Install", "workingDirectory": "Install",
+         "asGiven": [], "levels": "Install/assets/n64/extracted/levels", "names": ["stray"],
+         "installation": "Install", "place": "installationAssets"}
+      ]
+    },
+    {
+      "name": "the launcher's tree hides a copy above the installation",
+      "from": "LegendsMapCatalog.cpp:78-105",
+      "folders": ["Checkout/Install/Gauntlet"],
+      "files": [],
+      "maps": [
+        {"levels": "Checkout/assets/n64/extracted/levels", "name": "stray", "platform": "n64"},
+        {"levels": "Checkout/Install/n64/extracted/levels", "name": "mount1", "platform": "n64"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "Checkout/Install/Gauntlet", "executableDirectory": "Checkout/Install",
+         "workingDirectory": "Checkout/Install", "asGiven": [], "levels": "Checkout/Install/n64/extracted/levels",
+         "names": ["mount1"], "installation": "Checkout/Install", "place": "own"}
+      ]
+    },
+    {
+      "name": "a launcher tree with no usable map lets a copy above through",
+      "from": "LegendsMapCatalog.cpp:90-93",
+      "folders": ["Checkout/Install/Gauntlet", "Checkout/Install/n64/extracted/levels/empty"],
+      "files": [],
+      "maps": [{"levels": "Checkout/assets/n64/extracted/levels", "name": "stray", "platform": "n64"}],
+      "searches": [
+        {"platform": "n64", "assetRoot": "Checkout/Install/Gauntlet", "executableDirectory": "Checkout/Install",
+         "workingDirectory": "Checkout/Install", "asGiven": [], "levels": "Checkout/assets/n64/extracted/levels",
+         "names": ["stray"], "installation": "Checkout/Install", "place": "above"}
+      ]
+    },
+    {
+      "name": "a copy in the game's folder without an assets folder comes before the launcher's",
+      "from": "LegendsMapCatalog.cpp:71-94; AssetRoots.cpp:28",
+      "folders": [],
+      "files": [],
+      "maps": [
+        {"levels": "Install/Gauntlet/n64/extracted/levels", "name": "stray", "platform": "n64"},
+        {"levels": "Install/n64/extracted/levels", "name": "mount1", "platform": "n64"}
+      ],
+      "searches": [
+        {"platform": "n64", "assetRoot": "Install/Gauntlet", "executableDirectory": "Install", "workingDirectory": "Install",
+         "asGiven": [], "levels": "Install/Gauntlet/n64/extracted/levels", "names": ["stray"],
+         "installation": "Install", "place": "gameFolder"}
+      ]
+    }
+  ]
+}
