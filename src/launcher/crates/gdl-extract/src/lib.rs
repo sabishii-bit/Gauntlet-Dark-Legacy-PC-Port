@@ -22,7 +22,7 @@ pub use dreamcast::{
     CheckedDisc, DISC_FOLDER, DISC_FORMAT, DISC_MANIFEST, DISC_SCOPE, DISK_ROM, DiscFileRow,
     DiscManifest, DreamcastExtraction, ExternalRow, IP_BIN, NATIVE_BLOCK_LEN, NATIVE_FOLDER,
     NATIVE_FORMAT, NATIVE_MANIFEST, NATIVE_SCOPE, NativeFileRow, NativeManifest, SIZES_ROM,
-    check_dreamcast, extract_dreamcast,
+    check_dreamcast, extract_dreamcast, measure_dreamcast,
 };
 pub use error::{ExtractError, FingerprintRule, NativeRule, TreeRule};
 pub use fingerprints::{
@@ -76,6 +76,15 @@ impl Expansion {
         match self {
             Expansion::N64 => Console::Nintendo64,
             Expansion::Dreamcast => Console::Dreamcast,
+        }
+    }
+
+    /// The manifests the expansion's tree holds at its top, in the order the extraction writes
+    /// them: [`N64_MANIFEST`] for N64; [`DISC_MANIFEST`] and [`NATIVE_MANIFEST`] for Dreamcast.
+    pub fn manifests(self) -> &'static [&'static str] {
+        match self {
+            Expansion::N64 => &[N64_MANIFEST],
+            Expansion::Dreamcast => &[DISC_MANIFEST, NATIVE_MANIFEST],
         }
     }
 }
@@ -133,6 +142,7 @@ mod tests {
         CHECK, Expansion, ExtractSettings, MAX_TREE_ENTRIES, MAX_TREE_NAME_BYTES, READ_CARTRIDGE,
         READ_DISC, TreeBounds, UNPACK,
     };
+    use crate::vectors::{Listed, dreamcast_vectors, listed, n64_vectors};
 
     #[test]
     fn expansions_are_named_as_their_folders() {
@@ -155,6 +165,36 @@ mod tests {
             "dc",
         ] {
             assert_eq!(Expansion::parse(word), None, "{word:?}");
+        }
+    }
+
+    #[test]
+    fn each_expansion_names_its_manifests() {
+        assert_eq!(Expansion::N64.manifests(), ["manifest.json"]);
+        assert_eq!(
+            Expansion::Dreamcast.manifests(),
+            ["disc-manifest.json", "native-manifest.json"]
+        );
+        // They are the JSON files at the top of every tree the vectors record of the expansion,
+        // and there are no others: the files the extractor writes for the tree to be checked by.
+        let n64 = n64_vectors();
+        let dreamcast = dreamcast_vectors();
+        let n64_trees = n64["trees"].as_object().expect("the N64 trees").values();
+        let n64_trees = n64_trees.map(|tree| (Expansion::N64, listed(tree)));
+        let full = listed(&dreamcast["sets"]["full"]["tree"]);
+        let trees: Vec<(Expansion, Vec<Listed>)> =
+            n64_trees.chain([(Expansion::Dreamcast, full)]).collect();
+        assert!(trees.len() > 2, "{} trees", trees.len());
+        for (expansion, tree) in trees {
+            let mut at_top: Vec<&str> = tree
+                .iter()
+                .map(|(path, _, _)| path.as_str())
+                .filter(|path| !path.contains('/') && path.ends_with(".json"))
+                .collect();
+            at_top.sort_unstable();
+            let mut named = expansion.manifests().to_vec();
+            named.sort_unstable();
+            assert_eq!(at_top, named, "{}", expansion.as_str());
         }
     }
 

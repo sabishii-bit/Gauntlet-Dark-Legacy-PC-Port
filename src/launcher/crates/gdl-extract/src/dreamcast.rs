@@ -6,9 +6,11 @@
 //! of them, each file the disc keeps outside DISK.ROM, and SIZES.ROM's digest. [`check_dreamcast`]
 //! opens the disc, reads its native table and decides on the whole tree first, writing nothing,
 //! so that a staging is made only for a disc that passed; held to an installation's fingerprints,
-//! it reads every disc file then as well. [`extract_dreamcast`] then reads the disc again to write
-//! its tree there, and reads the sectors of a disc file the check did not read for the first time
-//! as it does.
+//! it reads every disc file then as well. [`measure_dreamcast`] opens the disc the same way and
+//! gives how many bytes its tree will hold, without reading a disc file but SIZES.ROM, so that the
+//! room a tree needs is known before the disc's files are read. [`extract_dreamcast`] then reads
+//! the disc again to write its tree there, and reads the sectors of a disc file the check did not
+//! read for the first time as it does.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -215,25 +217,26 @@ impl ExternalRow {
     }
 }
 
-/// A Dreamcast dump read and decided before anything is written: the disc opened under the rules
-/// of the strictness it was held to, its identity held to an installation's trust, SIZES.ROM read
-/// and its table parsed, every path of the tree planned, and, under a trust that holds
-/// fingerprints, every disc file and IP.BIN hashed against them. The disc stays open for the
-/// second read, which writes its files.
-pub struct CheckedDisc {
+/// A Dreamcast dump opened and decided on before any disc file but SIZES.ROM is read: the disc
+/// opened under the rules of the strictness it was held to, its identity held to an
+/// installation's trust, SIZES.ROM read and its table parsed, and every path of the tree planned.
+/// All the tree will hold is known then but the digests of its files.
+struct OpenedDisc {
     /// The disc, its data tracks' files open.
     disc: GdRom,
     /// Each file SIZES.ROM lists, in its order.
     packed: Vec<PackedFile>,
-    /// The SHA-256 digest of SIZES.ROM as the check read it.
+    /// The SHA-256 digest of SIZES.ROM as it was read.
     sizes_sha256: Sha256Digest,
-    /// The digest of each disc file, in the order the walk met them, as the check read them
-    /// against an installation's fingerprints; none when the check read no disc file but
-    /// SIZES.ROM.
-    first_read: Option<Vec<Sha256Digest>>,
 }
 
-impl CheckedDisc {
+impl OpenedDisc {
+    /// How many bytes the tree holds once written: every disc file's, the boot area's, both
+    /// manifests' and every native file's that DISK.ROM holds.
+    fn bytes(&self) -> u64 {
+        self.unpacked_len() + self.native_manifest_len()
+    }
+
     /// How many bytes the extraction writes before the native manifest: every disc file's, the
     /// boot area's, the disc manifest's, and every native file's that DISK.ROM holds.
     fn unpacked_len(&self) -> u64 {
@@ -266,22 +269,64 @@ impl CheckedDisc {
             .collect();
         render(&disc_manifest(&self.disc, rows).to_json()).len() as u64
     }
+
+    /// How many bytes the native manifest takes once written. What it records of a native file
+    /// but its digest is known from SIZES.ROM, and every digest is written in as many digits as
+    /// any other, so a manifest of stand-in digests is as long.
+    fn native_manifest_len(&self) -> u64 {
+        let stand_in = Sha256Digest::of(&[]);
+        let (mut files, mut external) = (Vec::new(), Vec::new());
+        for packed in &self.packed {
+            match packed.place {
+                PackedPlace::Disk { offset } => files.push(native_row(packed, offset, stand_in)),
+                PackedPlace::External => external.push(external_row(packed)),
+            }
+        }
+        let manifest = NativeManifest {
+            files,
+            external,
+            sizes_sha256: self.sizes_sha256,
+        };
+        render(&manifest.to_json()).len() as u64
+    }
+}
+
+/// A Dreamcast dump read and decided before anything is written: the disc opened under the rules
+/// of the strictness it was held to, its identity held to an installation's trust, SIZES.ROM read
+/// and its table parsed, every path of the tree planned, and, under a trust that holds
+/// fingerprints, every disc file and IP.BIN hashed against them. The disc stays open for the
+/// second read, which writes its files.
+pub struct CheckedDisc {
+    /// The disc as it was opened and decided on, before any other disc file was read.
+    opened: OpenedDisc,
+    /// The digest of each disc file, in the order the walk met them, as the check read them
+    /// against an installation's fingerprints; none when the check read no disc file but
+    /// SIZES.ROM.
+    first_read: Option<Vec<Sha256Digest>>,
+}
+
+impl CheckedDisc {
+    /// How many bytes the tree holds once written: every disc file's, the boot area's, both
+    /// manifests' and every native file's that DISK.ROM holds.
+    pub fn bytes(&self) -> u64 {
+        self.opened.bytes()
+    }
 }
 
 impl fmt::Debug for CheckedDisc {
     /// The disc as its own description gives it, and how many files its native table lists, in
     /// DISK.ROM and outside it: never a path or a byte of either.
     fn fmt(&self, to: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let external = self
-            .packed
+        let packed = &self.opened.packed;
+        let external = packed
             .iter()
             .filter(|file| file.place == PackedPlace::External)
             .count();
         to.debug_struct("CheckedDisc")
-            .field("disc", &self.disc)
-            .field("native_files", &(self.packed.len() - external))
+            .field("disc", &self.opened.disc)
+            .field("native_files", &(packed.len() - external))
             .field("external", &external)
-            .field("sizes_sha256", &self.sizes_sha256)
+            .field("sizes_sha256", &self.opened.sizes_sha256)
             .finish_non_exhaustive()
     }
 }
@@ -328,15 +373,45 @@ pub fn check_dreamcast(
     mode: &Strictness<'_>,
     job: &Job<'_>,
 ) -> Result<CheckedDisc, ExtractError> {
-    job.progress.phase(READ_DISC);
-    let mut disc = GdRom::open(sheet, mode.disc_rules(), job)?;
+    let mut opened = open_checked(sheet, mode, job)?;
     let fingerprints = match mode {
         Strictness::Script => None,
-        Strictness::Install(trust) => {
-            held(disc_verdict(disc.boot(), &trust.disc))?;
-            trust.fingerprints.as_ref()
-        }
+        Strictness::Install(trust) => trust.fingerprints.as_ref(),
     };
+    let first_read = match fingerprints {
+        Some(fingerprints) => Some(read_against(&mut opened.disc, fingerprints, job)?),
+        None => None,
+    };
+    Ok(CheckedDisc { opened, first_read })
+}
+
+/// Opens the disc whose sheet is at `sheet` as [`check_dreamcast`] opens it, held as `mode` says
+/// (its identity among it under [`Strictness::Install`]), and gives how many bytes its tree holds
+/// once written, reading no disc file but SIZES.ROM. It is refused as [`check_dreamcast`] refuses
+/// a disc before reading its files against an installation's fingerprints, which it never does:
+/// by its format's rules, its identity's, its native table's and the tree's.
+pub fn measure_dreamcast(
+    sheet: &Path,
+    mode: &Strictness<'_>,
+    job: &Job<'_>,
+) -> Result<u64, ExtractError> {
+    Ok(open_checked(sheet, mode, job)?.bytes())
+}
+
+/// Opens the disc whose sheet is at `sheet` and decides on it, as [`check_dreamcast`] does before
+/// its fingerprints: in the phase [`READ_DISC`], the disc opened by `mode`'s rules, its identity
+/// held to the trust's under [`Strictness::Install`], SIZES.ROM read and its table parsed against
+/// DISK.ROM's size, and every path of the tree planned. No disc file but SIZES.ROM is read.
+fn open_checked(
+    sheet: &Path,
+    mode: &Strictness<'_>,
+    job: &Job<'_>,
+) -> Result<OpenedDisc, ExtractError> {
+    job.progress.phase(READ_DISC);
+    let mut disc = GdRom::open(sheet, mode.disc_rules(), job)?;
+    if let Strictness::Install(trust) = mode {
+        held(disc_verdict(disc.boot(), &trust.disc))?;
+    }
     let sizes = root_file(&disc, SIZES_ROM)?;
     let disk = root_file(&disc, DISK_ROM)?;
     if sizes.size > MAX_SIZES_ROM_LEN {
@@ -351,15 +426,10 @@ pub fn check_dreamcast(
     let sizes_sha256 = disc.copy(&sizes, &mut table, job.cancel)?;
     let packed = packed_files(&table, u64::from(disk.size))?;
     plan_tree(&disc, &packed)?;
-    let first_read = match fingerprints {
-        Some(fingerprints) => Some(read_against(&mut disc, fingerprints, job)?),
-        None => None,
-    };
-    Ok(CheckedDisc {
+    Ok(OpenedDisc {
         disc,
         packed,
         sizes_sha256,
-        first_read,
     })
 }
 
@@ -484,13 +554,14 @@ pub(crate) fn extract_dreamcast_with(
     job: &Job<'_>,
 ) -> Result<DreamcastExtraction, ExtractError> {
     job.progress.phase(UNPACK);
-    let unpacked = checked.unpacked_len();
+    let opened = &mut checked.opened;
+    let unpacked = opened.unpacked_len();
     let mut writer = TreeWriter::new(into, root, job, unpacked, settings.block_len);
-    let files = checked.disc.files().to_vec();
+    let files = opened.disc.files().to_vec();
     let mut rows = Vec::with_capacity(files.len());
     for (index, file) in files.iter().enumerate() {
         let path = disc_path(&file.path);
-        let disc = &mut checked.disc;
+        let disc = &mut opened.disc;
         let sha256 = writer.write_with(&path, |to| {
             disc.copy(file, to, job.cancel)?;
             Ok(())
@@ -499,7 +570,7 @@ pub(crate) fn extract_dreamcast_with(
         // very table; and it must hold every file the check held to its fingerprint as it was
         // then.
         let first = checked.first_read.as_ref().and_then(|read| read.get(index));
-        let table_changed = file.path.as_str() == SIZES_ROM && sha256 != checked.sizes_sha256;
+        let table_changed = file.path.as_str() == SIZES_ROM && sha256 != opened.sizes_sha256;
         if table_changed || first.is_some_and(|first| *first != sha256) {
             return Err(ExtractError::Changed {
                 path: path.as_str().into(),
@@ -507,17 +578,17 @@ pub(crate) fn extract_dreamcast_with(
         }
         rows.push(disc_row(file, sha256));
     }
-    writer.write_bytes(&own_path(IP_BIN), checked.disc.boot().bytes())?;
-    let disc = disc_manifest(&checked.disc, rows);
+    writer.write_bytes(&own_path(IP_BIN), opened.disc.boot().bytes())?;
+    let disc = disc_manifest(&opened.disc, rows);
     let document = render(&disc.to_json());
     let disc_manifest_sha256 = writer.write_bytes(&own_path(DISC_MANIFEST), &document)?;
-    let (native_files, external) = restore_native(checked, &mut writer, job.cancel)?;
+    let (native_files, external) = restore_native(&opened.packed, &mut writer, job.cancel)?;
 
     job.progress.phase(CHECK);
     let native = NativeManifest {
         files: native_files,
         external,
-        sizes_sha256: checked.sizes_sha256,
+        sizes_sha256: opened.sizes_sha256,
     };
     let document = render(&native.to_json());
     let checked_len = document.len() as u64;
@@ -565,12 +636,12 @@ fn plan_tree(disc: &GdRom, packed: &[PackedFile]) -> Result<(), ExtractError> {
     plan.finish()
 }
 
-/// Restores, in SIZES.ROM's order, every file it lists that DISK.ROM holds, read back from the
-/// DISK.ROM `writer` has written, as the Dreamcast extractor restores them, and lists every file
-/// the disc keeps outside DISK.ROM, which is not written. `cancel` is looked at before each block
-/// read back. The DISK.ROM read back is closed before this returns.
+/// Restores, in the order of `table`, SIZES.ROM's, every file it lists that DISK.ROM holds, read
+/// back from the DISK.ROM `writer` has written, as the Dreamcast extractor restores them, and
+/// lists every file the disc keeps outside DISK.ROM, which is not written. `cancel` is looked at
+/// before each block read back. The DISK.ROM read back is closed before this returns.
 fn restore_native(
-    checked: &CheckedDisc,
+    table: &[PackedFile],
     writer: &mut TreeWriter<'_>,
     cancel: &Cancel,
 ) -> Result<(Vec<NativeFileRow>, Vec<ExternalRow>), ExtractError> {
@@ -581,23 +652,15 @@ fn restore_native(
         block: vec![0; NATIVE_BLOCK_LEN],
     };
     let (mut files, mut external) = (Vec::new(), Vec::new());
-    for packed in &checked.packed {
+    for packed in table {
         let PackedPlace::Disk { offset } = packed.place else {
-            external.push(ExternalRow {
-                path: packed.path.clone(),
-                declared_size: packed.size,
-            });
+            external.push(external_row(packed));
             continue;
         };
         let sha256 = writer.write_with(&native_path(&packed.path), |to| {
             disk.restore(offset, packed.size, to, cancel)
         })?;
-        files.push(NativeFileRow {
-            path: packed.path.clone(),
-            offset,
-            size: packed.size,
-            sha256,
-        });
+        files.push(native_row(packed, offset, sha256));
     }
     Ok((files, external))
 }
@@ -671,6 +734,26 @@ fn disc_row(file: &DiscFile, sha256: Sha256Digest) -> DiscFileRow {
     }
 }
 
+/// What the native manifest records of `file`, which DISK.ROM holds from `offset` and whose bytes
+/// have the digest `sha256`.
+fn native_row(file: &PackedFile, offset: u64, sha256: Sha256Digest) -> NativeFileRow {
+    NativeFileRow {
+        path: file.path.clone(),
+        offset,
+        size: file.size,
+        sha256,
+    }
+}
+
+/// What the native manifest records of `file`, which the disc keeps outside DISK.ROM: its path and
+/// the size its row declares.
+fn external_row(file: &PackedFile) -> ExternalRow {
+    ExternalRow {
+        path: file.path.clone(),
+        declared_size: file.size,
+    }
+}
+
 /// The extractor's own name `name`, of a file or a folder at the tree's top, as a path of the
 /// tree.
 pub(crate) fn own_path(name: &str) -> RelPath {
@@ -695,13 +778,15 @@ mod tests {
 
     use gdl_files::{Cancel, DISC_NAMES, Job, PhaseId, Progress, RelPath, Staging};
     use gdl_fixtures::{DiscSet, Edc, raw_sector, sha256_hex, sizes_rom, unhex};
-    use gdl_media::{BOOT_LBA, DataTrack, GdRom, MAX_SIZES_ROM_LEN, SCRIPT_RULES, Sha256Digest};
+    use gdl_media::{
+        BOOT_LBA, DataTrack, DumpRefusal, GdRom, MAX_SIZES_ROM_LEN, SCRIPT_RULES, Sha256Digest,
+    };
     use serde_json::Value;
 
     use super::{
         DISC_MANIFEST, DISK_ROM, DiscFileRow, DreamcastExtraction, IP_BIN, NATIVE_MANIFEST,
         SIZES_ROM, check_dreamcast, disc_manifest, disc_path, disc_row, extract_dreamcast,
-        extract_dreamcast_with, own_path,
+        extract_dreamcast_with, measure_dreamcast, own_path,
     };
     use crate::vectors::{
         CancelAt, ChangedAtUnpack, DISC_SWEEP, Folders, Listed, PanicAt, Recorded, STAGING_PREFIX,
@@ -928,6 +1013,124 @@ mod tests {
     }
 
     #[test]
+    fn a_measured_tree_is_the_tree_written() {
+        let vectors = dreamcast_vectors();
+        let unpack = unhex(&vectors["sizes"]["unpack"]["hex"]);
+        let trust = disc_trust();
+        // The set as a pressed disc's dump holds it, under the extractor's rules and under an
+        // installation's, held to the full set's trust; and under the extractor's rules, the set
+        // behind a GDI and the set whose table restores and lists other native files.
+        let runs = [
+            (Strictness::Script, installable_disc()),
+            (Strictness::Install(&trust), installable_disc()),
+            (Strictness::Script, DiscSet::full_gdi(Edc::Zero)),
+            (Strictness::Script, with_sizes_rom(&unpack)),
+        ];
+        let folders = Folders::new();
+        let cancel = Cancel::default();
+        let job = quiet(&cancel);
+        for (run, (mode, set)) in runs.iter().enumerate() {
+            let name = format!("{run}: {}", mode.as_str());
+            let sheet = folders.disc(set);
+            // What the disc measures is what its check counts, what its extraction says it wrote
+            // and what the staged tree holds.
+            let measured = measure_dreamcast(&sheet, mode, &job).unwrap();
+            let mut checked = check_dreamcast(&sheet, mode, &job).unwrap();
+            assert_eq!(checked.bytes(), measured, "{name}");
+            let staging = Staging::create_in(&folders.parent, STAGING_PREFIX).unwrap();
+            let root = dreamcast_root();
+            let extraction = extract_dreamcast(&mut checked, &staging, &root, &job).unwrap();
+            assert_eq!(extraction.bytes, measured, "{name}");
+            let tree = root.path_under(staging.path());
+            assert_eq!(bytes_under(&tree), measured, "{name}");
+        }
+    }
+
+    #[test]
+    fn measuring_reads_no_disc_file_but_sizes_rom() {
+        let vectors = dreamcast_vectors();
+        let golden = full_golden(&vectors);
+        let trust = disc_trust();
+        let install = Strictness::Install(&trust);
+        // The first file the walk meets, the stream, with a bit of each of its sectors' user data
+        // changed and their codes left as they were: sectors that fail their code wherever an
+        // installation reads them.
+        let first = &array(&golden["files"])[0];
+        assert_ne!(first["path"], SIZES_ROM);
+        let first_lba = first["lba"].as_u64().unwrap();
+        let sectors = first["size"]
+            .as_u64()
+            .unwrap()
+            .div_ceil(gdl_fixtures::SECTOR as u64);
+        assert!(sectors > 1, "{first}");
+        let mut damaged = installable_disc();
+        for lba in first_lba..first_lba + sectors {
+            let (track, place) = sector_place(&golden, lba);
+            let at = place + gdl_media::USER_DATA.start as u64;
+            let byte = damaged.file(&track).contents()[usize::try_from(at).unwrap()];
+            damaged = damaged.patched(&track, at, &[byte ^ 1]);
+        }
+
+        // The damaged disc measures as the whole one does, and its measure tells no byte read.
+        let folders = Folders::new();
+        let cancel = Cancel::default();
+        let whole = folders.disc(&installable_disc());
+        let measured = measure_dreamcast(&whole, &install, &quiet(&cancel)).unwrap();
+        let sheet = folders.disc(&damaged);
+        let progress = Recorded::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &progress,
+        };
+        assert_eq!(measure_dreamcast(&sheet, &install, &job).unwrap(), measured);
+        assert_eq!(phases_of(progress.told()), [(READ_DISC.0, Vec::new())]);
+
+        // Its check, which reads every disc file against the fingerprints before anything is
+        // written, refuses the stream's first sector.
+        let error = folders.refused_disc(&damaged, &install);
+        assert_eq!(error.rule(), "sectorEdc", "{error}");
+        let words = format!("Raw sector at LBA {first_lba} fails its error detection code");
+        assert_eq!(error.to_string(), words);
+    }
+
+    #[test]
+    fn a_measure_holds_the_identity() {
+        // The set as a pressed disc's dump holds it, its boot area naming another product, every
+        // sector keeping its code.
+        let golden = full_golden(&dreamcast_vectors());
+        let (track, place) = sector_place(&golden, u64::from(BOOT_LBA));
+        let set = installable_disc();
+        let held = set.file(&track).contents();
+        let sector = &held[usize::try_from(place).unwrap()..][..gdl_fixtures::RAW_SECTOR];
+        let mut boot = sector[gdl_media::USER_DATA].to_vec();
+        boot[gdl_media::PRODUCT].copy_from_slice(b"T9710P    ");
+        let other = set.patched(&track, place, &raw_sector(BOOT_LBA, &boot, Edc::Computed));
+
+        // Held to the full set's trust, it is refused as its check refuses it, and the disc the
+        // trust names is not; the extractor's rules, which hold no identity, measure it.
+        let folders = Folders::new();
+        let sheet = folders.disc(&other);
+        let trust = disc_trust();
+        let install = Strictness::Install(&trust);
+        let cancel = Cancel::default();
+        let job = quiet(&cancel);
+        let error = measure_dreamcast(&sheet, &install, &job).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ExtractError::Refused {
+                    refusal: DumpRefusal::OtherRevision
+                }
+            ),
+            "{error:?}"
+        );
+        assert_eq!(folders.refused_disc(&other, &install).rule(), error.rule());
+        let whole = folders.disc(&installable_disc());
+        measure_dreamcast(&whole, &install, &job).unwrap();
+        measure_dreamcast(&sheet, &Strictness::Script, &job).unwrap();
+    }
+
+    #[test]
     fn the_small_sets_disc_manifest_renders_as_the_extractor_wrote_it() {
         // The launcher refuses the small set's tree, whose disc holds no native table, but what
         // its disc manifest would record is the extractor's to the byte: a title followed by its
@@ -1142,6 +1345,7 @@ mod tests {
             let ending = table.name_rule.map(|rule| format!("({rule})"));
             cases.push((table.case, with_sizes_rom(&table.table), table.rule, ending));
         }
+        let cancel = Cancel::default();
         for (case, set, rule, ending) in cases {
             let error = folders.refused_disc(&set, &Strictness::Script);
             assert_eq!(error.rule(), rule, "{case}: {error}");
@@ -1149,6 +1353,14 @@ mod tests {
                 let detail = error.to_string();
                 assert!(detail.ends_with(&ending), "{case}: {detail}");
             }
+            // A measure opens the disc as the check does, and refuses it alike.
+            let sheet = folders.disc(&set);
+            let measured = measure_dreamcast(&sheet, &Strictness::Script, &quiet(&cancel));
+            assert_eq!(
+                measured.unwrap_err().to_string(),
+                error.to_string(),
+                "{case}"
+            );
         }
     }
 
@@ -1167,6 +1379,10 @@ mod tests {
         assert_eq!(error.rule(), "sizesTooLarge", "{error}");
         let detail = error.to_string();
         assert!(detail.contains(&declared.to_string()), "{detail}");
+        let sheet = folders.disc(&set);
+        let cancel = Cancel::default();
+        let measured = measure_dreamcast(&sheet, &Strictness::Script, &quiet(&cancel));
+        assert_eq!(measured.unwrap_err().to_string(), detail);
     }
 
     #[test]
