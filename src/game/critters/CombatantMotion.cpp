@@ -27,6 +27,11 @@ constexpr f32 kSupportReach = 0.1f;
 constexpr u32 kReturnFacing = 0x20;
 constexpr u32 kNodeMovement = 0x100;
 constexpr f32 kTrampleHeight = 2.0f; ///< the tallest half-height of a swarm body trampled
+/** A great one shoves a player it meets twice as deep as the player stands in it, that depth
+ * held to between one and three (CritterCollidePlayers, critter.c 7233-7246). */
+constexpr f32 kShoveScale = 2.0f;
+constexpr f32 kShoveLeastDepth = 1.0f; ///< the shallowest depth a shove counts
+constexpr f32 kShoveMostDepth = 3.0f;  ///< the deepest
 /** How far a boss's floor probe reaches up and down (CritterBossAI's FloorCollide). */
 constexpr f32 kBossFloorAbove = 4.0f;
 constexpr f32 kBossFloorBelow = 1000.0f;
@@ -339,8 +344,9 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
             // in, held to one to three (critter.c 7233-7246).
             const f32 depth = std::clamp(critter.definition->wallRadius() + other.width() -
                                              approximateLength(*separation),
-                                         1.0f, 3.0f);
-            m_sim.pushes.push_back({other.player, approximateUnit(*separation) * depth * 2.0f});
+                                         kShoveLeastDepth, kShoveMostDepth);
+            m_sim.pushes.push_back(
+                {other.player, approximateUnit(*separation) * depth * kShoveScale});
         }
     }
     if (stops) {
