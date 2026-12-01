@@ -9,10 +9,10 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use gdl_files::{FilesError, NameSet, PAYLOAD_NAMES, RelPath, is_absent, no_links};
+use gdl_files::{FilesError, PAYLOAD_NAMES, RelPath, is_absent, no_links};
 
 use super::UpdateError;
-use crate::payload::{BUILD_INFO, BuildInfo, PayloadError, check_root};
+use crate::payload::{BUILD_INFO, BuildInfo, PayloadError, check_root, names_apart};
 
 /// Which runtime names an update moves, each list in byte order and every name of either release
 /// in exactly one of them or counted as unchanged.
@@ -83,7 +83,11 @@ pub(crate) fn judge_names(
     })?;
     let new_names = names_of(new, |_, error| UpdateError::Runtime(error))?;
     check_letter_case(&old_names, &new_names)?;
-    check_names_apart(&old_names, &new_names)?;
+    // Both releases' names together, as one runtime's are held apart. Each release's own names
+    // were held apart when its record was read, and past the letter case a name the two share in
+    // any case is spelt alike in both, so only a name of one release above a name of the other is
+    // left to find.
+    names_apart(old_names.union(&new_names)).map_err(UpdateError::Runtime)?;
     for name in old_names.union(&new_names) {
         no_links(&name.path_under(root)).map_err(|error| links_error(error, root))?;
         if !old_names.contains(name) {
@@ -152,26 +156,6 @@ fn check_letter_case(
         }
     }
     Ok(())
-}
-
-/// Refuses the names of both releases together, as the names of one runtime are refused, when one
-/// of them is, in any ASCII letter case, the folder above another: a file and a folder cannot
-/// share a name. Each release's own names were held apart when its record was read, and past
-/// [`check_letter_case`] a name the two share in any letter case is spelt alike in both, so only
-/// a name of one release above a name of the other is left to find.
-fn check_names_apart(
-    old_names: &BTreeSet<RelPath>,
-    new_names: &BTreeSet<RelPath>,
-) -> Result<(), UpdateError> {
-    let mut names = NameSet::default();
-    for name in old_names.union(new_names) {
-        names
-            .insert(name.clone())
-            .map_err(|error| UpdateError::Runtime(PayloadError::Duplicate { name: error.name }))?;
-    }
-    names
-        .conflicts()
-        .map_err(|error| UpdateError::Runtime(PayloadError::Conflict { name: error.name }))
 }
 
 /// Refuses `name`, which the installed release does not hold, when anything is at it under `root`,

@@ -100,7 +100,7 @@ impl<R: Read + Seek> Payload<R> {
         for entry in &entries {
             check_root(&entry.name)?;
         }
-        check_names_apart(&entries)?;
+        names_apart(entries.iter().map(|entry| &entry.name))?;
         let record = check_sizes(&entries)?;
         let mut archive = check_with_zip(reader, &entries)?;
         let bytes = read_whole(&mut archive, &entries[record])?;
@@ -361,17 +361,17 @@ pub(crate) fn ends_with_ignoring_case(name: &str, suffix: &str) -> bool {
         .is_some_and(|end| end.eq_ignore_ascii_case(suffix.as_bytes()))
 }
 
-/// Refuses two entries of one name, in this or another ASCII letter case, which would be one file
-/// on a case-insensitive file system, and an entry that is also the folder above another.
-fn check_names_apart(entries: &[PayloadEntry]) -> Result<(), PayloadError> {
-    let mut names = NameSet::default();
-    for entry in entries {
-        names
-            .insert(entry.name.clone())
+/// Refuses two of `names` that are one name, in this or another ASCII letter case, which would be
+/// one file on a case-insensitive file system, and a name that is also the folder above another.
+pub(crate) fn names_apart<'a>(
+    names: impl IntoIterator<Item = &'a RelPath>,
+) -> Result<(), PayloadError> {
+    let mut set = NameSet::default();
+    for name in names {
+        set.insert(name.clone())
             .map_err(|error| PayloadError::Duplicate { name: error.name })?;
     }
-    names
-        .conflicts()
+    set.conflicts()
         .map_err(|error| PayloadError::Conflict { name: error.name })
 }
 
