@@ -610,17 +610,25 @@ Vec3 LevelOpponents::resolveMovement(const PlayerActor& player, const Vec3& from
             return {from.x, to.y, from.z};
         }
     }
+    const auto generators = m_generators.obstacles();
+    const auto* walls = m_resources ? &m_resources->world.collision() : nullptr;
+    if (contact.autoAttack) {
+        // Auto Attack never slides a step along a creature or a boss's limbs (pmotion.c
+        // 1412-1414); only the generators and the walls put it out. The creatures are met again
+        // along the step those leave, so a push out of a wall cannot carry it into one.
+        const Vec3 resolved =
+            BodyCollision::resolveMovement(player, from, to, {}, generators, walls);
+        const ItemContact met = collideItems(player, from, resolved, player.reach());
+        return met.enemy || met.critter ? Vec3{from.x, to.y, from.z} : resolved;
+    }
     // A charge passes the swarm it does not pick; it slides only along the great ones and boss.
     auto bodies = contact.charging ? std::vector<MissileTarget>{} : m_enemies.targets();
     const auto critters = m_critters.targets(true);
     const auto bosses = m_bosses.targets();
     bodies.insert(bodies.end(), bosses.begin(), bosses.end());
-    const auto generators = m_generators.obstacles();
     // A slide along a creature must still respect the level walls. If wall resolution
     // would move back inside a creature, retain the already-safe pre-step position.
-    return BodyCollision::resolveMovement(player, from, to, bodies, generators,
-                                          m_resources ? &m_resources->world.collision() : nullptr,
-                                          critters);
+    return BodyCollision::resolveMovement(player, from, to, bodies, generators, walls, critters);
 }
 
 bool LevelOpponents::saveLocal(LocalSnapshot& saved) const {

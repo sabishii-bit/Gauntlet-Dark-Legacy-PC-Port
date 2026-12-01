@@ -43,6 +43,7 @@
 #include "game/characters/Progression.h"
 #include "game/characters/Vitality.h"
 #include "game/combat/ArmorFlags.h"
+#include "game/combat/BodyContact.h"
 #include "game/combat/DamageTypes.h"
 #include "game/combat/EffectFlags.h"
 #include "game/combat/PowerupFlags.h"
@@ -1850,6 +1851,182 @@ TEST_CASE("Auto Attack stops a player's step at a boss's body, and its charge to
           Vec3{0, 0.5f, -4.75f});
     CHECK(opponents.resolveMovement(player, {4.6f, 0, -1}, {4.6f, 0, -0.75f}, kAuto) ==
           Vec3{4.6f, 0, -0.75f});
+    opponents.close();
+}
+
+TEST_CASE("under Auto Attack a creature is met by the stop alone, not slid round",
+          "[level-opponents][collision][auto-attack-stop]") {
+    // With Auto Attack on, PlayerMotion zeroes a step whose end PlayerCollideItems finds against
+    // a creature and never slides it along one (pmotion.c 1412-1414, 0x80082820-0x8008283C). Met
+    // at a slant, the golem's solid part holds the player where the stop's own test first meets
+    // a step, whatever measure that test takes, and not where a slide round its edge would.
+    const auto root = writeContactGolem(4);
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    opponents.critters().open(device, root, nullptr, {}, 'G');
+    REQUIRE(opponents.critters().spawnGolem(Vec3{0}, 0));
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, {}, 0);
+    constexpr CreatureContact kAuto{.autoAttack = true};
+    // Whether a step of the feet meets a solid part or the body as the stop meets them: about the
+    // collision centre, by the character's whole width.
+    const Vec3 lift{0, BodyCollision::contactHeight(player), 0};
+    const auto volumes = opponents.critters().targets(true);
+    const auto meets = [&](const Vec3& from, const Vec3& to) {
+        return std::ranges::any_of(volumes, [&](const MissileTarget& volume) {
+            const ContactCylinder cylinder = BodyCollision::critterContact(volume, player.reach());
+            return movementTouchesBody(from + lift, to + lift, cylinder.centre, cylinder.radius,
+                                       cylinder.halfHeight);
+        });
+    };
+    // Quarter steps in toward the part's middle, (0, 4, 3), from ten off it at a bearing of
+    // atan(0.76), the body lying behind the part.
+    const Vec3 way = -glm::normalize(Vec3{0.76f, 0, 1});
+    const Vec3 step = 0.25f * way;
+    const Vec3 start = Vec3{0, 0, 3} - 10.0f * way;
+    constexpr s32 kSteps = 64;
+    Vec3 held = start;
+    s32 taken = 0;
+    for (; taken < kSteps && !meets(held, held + step); ++taken) {
+        held += step;
+    }
+    REQUIRE(taken > 0);
+    REQUIRE(taken < kSteps);
+    Vec3 at = start;
+    for (s32 i = 0; i < kSteps; ++i) {
+        at = opponents.resolveMovement(player, at, at + step, kAuto);
+    }
+    CAPTURE(taken, at.x, at.z, held.x, held.z);
+    CHECK(at == held);
+    opponents.close();
+}
+
+TEST_CASE("under Auto Attack a step that a wall puts out into a creature's reach is refused",
+          "[level-opponents][collision][auto-attack-stop]") {
+    // The port puts a step back out of the level's walls after the creatures are met, where the
+    // original meets them along the step the walls leave (pmotion.c 1119-1368); so they are met
+    // again along that step, and one it would end in reach of keeps the player where it stood
+    // but for the step's rise, as Auto Attack's stop does (0x80082820-0x8008283C).
+    const auto root = writeContactGolem(6.25f); // the part over the band: the body alone counts
+    writeMeleeEnemy(root, kGruntKind);
+    const auto stage = test::sampleLevel("auto-attack-wall-push");
+    writeTextFile(stage / "world.json", R"({"objects":[
+      {"name":"GROUND","position":[0,0,0],"flags":4},
+      {"name":"WALL","position":[0,0,0],"flags":2}]})");
+    writeTextFile(stage / "collision.json", R"({"objects":[
+      {"object":0,"normals":[0,1,0,0,1,0],
+       "vertices":[-10,0,-10,10,0,-10,10,0,10,-10,0,-10,10,0,10,-10,0,10]},
+      {"object":1,"normals":[-1,0,0,-1,0,0],
+       "vertices":[4,0,-5,4,5,-5,4,5,5,4,0,-5,4,5,5,4,0,5]}]})");
+    test::FakeRenderDevice device;
+    LevelWorld world;
+    LevelRef level;
+    level.name = "test";
+    level.items = "missing";
+    REQUIRE(world.load(device, stage, level));
+    ItemArchive weapons;
+    EffectTrees effects;
+    LevelSoundscape audio;
+    std::array<PlayerRuntime, 1> players;
+    const PlayerActor& player = players[0].actor;
+    const Vec3 from{2, 0, -2};
+    players[0].actor.spawn(0, {}, nullptr, from, 0);
+    LevelOpponents opponents;
+    opponents.open({device, world, weapons, effects, audio, root, 1}, players);
+    constexpr CreatureContact kAuto{.autoAttack = true};
+    // A step into the wall at a slant is put back out of it to the character's whole width.
+    const Vec3 into{3.5f, 0, 2};
+    const Vec3 out = opponents.resolveMovement(player, from, into, kAuto);
+    REQUIRE(out.x == Catch::Approx(4 - player.reach()));
+    REQUIRE(out.z == Catch::Approx(into.z));
+    const auto met = [&](const Vec3& end) {
+        const ItemContact contact = opponents.collideItems(player, from, end, player.reach());
+        return contact.enemy.has_value() || contact.critter.has_value();
+    };
+    // Beside where the wall puts the step out stands a golem's body, two wide with the
+    // character's width, or a grunt, three wide with it; the step itself passes clear of either.
+    SECTION("a great one's body") {
+        REQUIRE(opponents.critters().spawnGolem({1, 0, 2}, 0, 'G'));
+    }
+    SECTION("one of the swarm") {
+        REQUIRE(opponents.enemies().loadKind(kGruntKind));
+        REQUIRE(opponents.enemies().spawn(
+            EnemySpawn{
+                .kind = kGruntKind, .position = {-0.2f, 0, 2}, .placed = true, .asleep = true},
+            {}));
+    }
+    REQUIRE_FALSE(met(into));
+    REQUIRE(met(out));
+    CHECK(opponents.resolveMovement(player, from, into, kAuto) == Vec3{from.x, into.y, from.z});
+    opponents.close();
+}
+
+/** A boss of its own making whose body stands two wide and four high either side of (0, 4, 0),
+ * with a hand, a part not flagged solid, a unit wide about (5, 1, 0). */
+std::filesystem::path writeHandedBoss() {
+    const auto root = test::scratchDirectory("level-opponents-handed-boss");
+    const auto archive = root / "MONSTERS/CHIMERA";
+    std::filesystem::create_directories(root / "critter");
+    std::filesystem::create_directories(archive / "models");
+    std::filesystem::create_directories(archive / "textures");
+    writeTextFile(archive / "models/body.obj",
+                  "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nusemtl tex0\nf 1//1 2//1 3//1\n");
+    writeTextFile(archive / "objects.json", R"({"objects":[
+      {"index":0,"name":"BODY","file":"models/body.obj","meshTriangles":1}]})");
+    writeFile(archive / "textures/skin.png", test::kTinyPng);
+    writeTextFile(archive / "textures.json", R"({"bitmaps":[
+      {"index":0,"name":"SKIN","file":"textures/skin.png","width":2,"height":2,"flags":0}]})");
+    test::convertModelFixture(archive);
+    writeTextFile(archive / "animations.json", R"({"trees":[{"name":"BODY",
+      "nodes":[{"name":"BODY","object":"BODY","parent":-1,"position":[0,0,0]},
+               {"name":"HAND","object":"BODY","parent":0,"position":[5,1,0]}],
+      "sequences":[{"name":"READY","frames":30}]}]})");
+    writeTextFile(root / "critter/CHIMERA.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"CHIMERA","type":4}],
+      "types":[{"moveCount":1,"maxHealth":1000,"radius":4,"wallRadius":2,
+                "originOffset":[0,4,0],"colCount":1}],
+      "nodes":[{"nodeName":"HAND","position":[0,0,0],"radius":1,"flags":0}],
+      "moves":[{"name":"READY","anim":"READY","type":32,"priority":512,"interrupt":20}]})");
+    return root;
+}
+
+TEST_CASE("under Auto Attack a step passes a boss's hand clear of its body",
+          "[level-opponents][collision][auto-attack-stop]") {
+    // CritterMoveNodeCol meets only parts flagged solid, and no boss part is, so a boss is met by
+    // its body alone (critter.c 5689, 5826-5848); with Auto Attack on, nothing else of it holds
+    // a step or turns it aside (pmotion.c 1412-1414).
+    const auto root = writeHandedBoss();
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    opponents.bosses().open(device, root, nullptr, {}, 'A');
+    REQUIRE(opponents.bosses().spawn(boss_type::kChimera, Vec3{0}, 0));
+    const auto solid = opponents.bosses().targets(true);
+    REQUIRE(solid.size() == 1);
+    const MissileTarget& body = solid.front();
+    const auto parts = opponents.bosses().targets();
+    REQUIRE(parts.size() == 2);
+    const MissileTarget& hand = parts.front();
+    REQUIRE(hand.node == 0);
+    REQUIRE(hand.base.x == Catch::Approx(5));
+    REQUIRE(hand.base.y == Catch::Approx(0));
+    REQUIRE(hand.base.z == Catch::Approx(0).margin(1e-5));
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, {}, 0);
+    REQUIRE(body.base.x == Catch::Approx(0).margin(1e-5));
+    REQUIRE(player.reach() + body.radius < hand.base.x);
+    constexpr CreatureContact kAuto{.autoAttack = true};
+    // Quarter steps north along the hand's line, clear of the body's whole width, go on through
+    // it untouched.
+    Vec3 at{5, 0, -8};
+    bool untouched = true;
+    for (s32 step = 0; step < 64; ++step) {
+        const Vec3 wanted = at + Vec3{0, 0, 0.25f};
+        at = opponents.resolveMovement(player, at, wanted, kAuto);
+        untouched = untouched && at == wanted;
+    }
+    CAPTURE(at.x, at.z);
+    CHECK(untouched);
+    CHECK(at == Vec3{5, 0, 8});
     opponents.close();
 }
 
