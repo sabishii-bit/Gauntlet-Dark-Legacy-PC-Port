@@ -8,7 +8,7 @@ use std::io;
 
 use gdl_extract::{ExtractError, VerifyError};
 use gdl_files::{FilesError, Hold};
-use gdl_install::expansions::ExpansionState;
+use gdl_install::expansions::{ExpansionError, ExpansionNotice, ExpansionRefusal, ExpansionState};
 use gdl_install::{
     Blocker, DestinationError, FolderError, FolderState, GameStartError, GameUseError, IconError,
     InstallError, InstallNotice, LockError, PayloadError, ReceiptError, RecoverError,
@@ -25,7 +25,9 @@ use crate::privilege::Refusal;
 /// journal can list.
 const PAYLOAD_DAMAGED: &str = "payload.damaged";
 
-/// Looking at, reading or writing a file or folder failed.
+/// Looking at, reading or writing a file or folder failed; or an expansion's folder, or the
+/// installation it lies in, is on another volume or mount than the launcher's state, where no
+/// rename reaches.
 const IO_FAILED: &str = "io.failed";
 
 /// Writing a file found the disk full or the quota spent.
@@ -33,7 +35,10 @@ const SPACE_RAN_OUT: &str = "space.ranOut";
 
 /// The volume of the folder chosen to install into has less room than the install needs, as
 /// measured before anything is written; or the volume of an installation's state has less room
-/// than an update needs for what it downloads or for what it stages, as measured before each.
+/// than an update needs for what it downloads or for what it stages, as measured before each. An
+/// expansion's install or repair shows it too when that volume has less room than the new tree
+/// needs beside what stands, as measured before the tree is written, and removing the old tree
+/// first would not make that room either.
 const SPACE_INSUFFICIENT: &str = "space.insufficient";
 
 /// A link or a junction stands where the launcher looks before it changes anything: the
@@ -41,8 +46,11 @@ const SPACE_INSUFFICIENT: &str = "space.insufficient";
 /// its state folder, the lock file, the journal folder and the journals, the receipt and the files
 /// the receipt pins; a name of the runtime an update moves, or a folder on the way to one, which
 /// the update looks at again before each move; the folder chosen to install into, or a folder
-/// above it; the folder chosen for an expansion's tree, or a folder above it; or an expansion's
-/// tree being checked, a folder above it, or a manifest's place in it as the manifest is read.
+/// above it; the folder chosen for an expansion's tree, or a folder above it; an expansion's tree
+/// being checked, a folder above it, or a manifest's place in it as the manifest is read; or, for
+/// a change to an expansion, its folder in the installation, a name the launcher owns there,
+/// anything in a tree the change measures, or a place on the way of what the change stages,
+/// writes or moves, which it looks at again before each move.
 const FOLDER_LINKS: &str = "folder.links";
 
 /// A folder the launcher is to use is not one: nothing, or something other than a folder, is at
@@ -70,15 +78,16 @@ const FOLDER_NOEXEC: &str = "folder.noexec";
 const FOLDER_ALPHA_INSTALL: &str = "folder.alphaInstall";
 
 /// Something is already where the launcher was to put what it made, and the launcher never
-/// replaces what it did not make.
+/// replaces what it did not make. An expansion's install shows it too when a name the launcher
+/// owns in the expansion's folder already stands there, which a repair takes instead.
 const FOLDER_COLLISION: &str = "folder.collision";
 
 /// The folder chosen for an expansion's tree, or to install into, lies in an installation, or in a
 /// folder being made into one, where only the installation's own jobs write.
 const FOLDER_INSIDE_INSTALLATION: &str = "folder.insideInstallation";
 
-/// The path of the folder chosen to install into is longer than the game can reach its files
-/// below, on Windows.
+/// The path of the folder chosen to install into, or of the installation an expansion is installed
+/// into or repaired in, is longer than the game can reach its files below, on Windows.
 const PATH_TOO_LONG: &str = "path.tooLong";
 
 /// A cloud provider keeps the folder chosen to install into in sync, and may take the game's
@@ -117,16 +126,24 @@ const INSTALL_OTHER_PLATFORM: &str = "install.otherPlatform";
 /// changes nothing. An expansion shows it too when a later launcher wrote the installation's state
 /// or the expansion's receipt, when its tree is of a later layout than this launcher writes, or
 /// when this launcher is older than the installed release, since this launcher then changes
-/// nothing of the expansion either.
+/// nothing of the expansion either. A change to the expansion, or its plan, is refused with it
+/// when a later launcher wrote the installation's state or the expansion's receipt, or the tree is
+/// of a later layout.
 const STATE_NEWER_LAUNCHER: &str = "state.newerLauncher";
 
-/// A journal of a job left unfinished cannot be read, so that job is left as it is.
+/// A journal of a job left unfinished cannot be read, so that job is left as it is. A change to an
+/// expansion, or its plan, reports it when that expansion's own journal cannot be read.
 const JOURNAL_UNREADABLE: &str = "journal.unreadable";
 
 /// A job left unfinished can be neither finished nor taken back, since what its journal records
 /// does not match what the folder holds, or since it is of a kind this launcher does not recover:
 /// the folder is left as it is, the journal with it. An update taken back because something was
-/// put in a place it was moving a file into reports it too.
+/// put in a place it was moving a file into reports it too. So does an expansion's change when a
+/// place it was moving a name into was taken meanwhile, or when taking it back finds the folder no
+/// longer as its journal records; and a change to an expansion whose interrupted change was left
+/// as it stood because its journal does not match the folder, or because its recovery met a link,
+/// or a refusal of a move or a removal that is not Windows' answer to another program's hold or
+/// to the folder's permissions.
 const RECOVER_FAILED: &str = "recover.failed";
 
 /// The system runs the launcher and the game, which are x64 programs, only by emulating them, as
@@ -237,11 +254,14 @@ const LAUNCHER_OLDER: &str = "launcher.older";
 /// above it, where the game installed there would find it and play it while no copy comes before
 /// it in its search: a warning, which refuses nothing. An expansion's tree that is on and holds
 /// maps shows it too when the game would use another copy, in the installation's game folder or
-/// its assets folder, which its search comes to first.
+/// its assets folder, which its search comes to first; and an install or a repair that stands
+/// reports it when the game would use another copy of the expansion's maps before the tree it put
+/// in place, on.
 const EXPANSION_SHADOWED: &str = "expansion.shadowed";
 
-/// The folder holds no installation the launcher made, so it holds no expansion the launcher
-/// shows or changes.
+/// The folder holds no installation the launcher made, such as nothing at all, an alpha
+/// installation or one whose receipt and files disagree, so it holds no expansion the launcher
+/// shows or changes: a change to an expansion there, or its plan, is refused.
 const EXPANSION_BASE_MISSING: &str = "expansion.baseMissing";
 
 /// An expansion's tree is of an earlier layout than the launcher of the installed release writes.
@@ -250,9 +270,13 @@ const EXPANSION_LAYOUT_OUTDATED: &str = "expansion.layoutOutdated";
 /// A tree the launcher did not write stands in an expansion's folder, as one copied there by hand
 /// does; or a link, or something other than what the launcher writes there, stands at that folder
 /// or at a name the launcher owns in it, or the system refuses a look at that folder or into it.
+/// A change to the expansion, or its plan, is refused with it when something other than what the
+/// launcher writes stands at that folder or at a name the launcher owns in it, or when the change
+/// would act on a tree the launcher wrote no receipt for without adopting or replacing it.
 const EXPANSION_FOREIGN: &str = "expansion.foreign";
 
-/// Both of an expansion's trees stand, the one that is on and the one that is off.
+/// Both of an expansion's trees stand, the one that is on and the one that is off: a change that
+/// needs one tree, or its plan, is refused until one of them is kept.
 const EXPANSION_TOGGLE_CONFLICT: &str = "expansion.toggleConflict";
 
 /// An expansion's tree or its receipt does not hold: the receipt cannot be read or stands without
@@ -260,12 +284,34 @@ const EXPANSION_TOGGLE_CONFLICT: &str = "expansion.toggleConflict";
 /// tree's last check found damage, or the tree is on but holds no map the game would list. A tree
 /// being checked shows it too when a manifest it must hold is not there, is too large to be one
 /// or is not of its extractor's format, or when it holds more entries, or longer names, than any
-/// tree an extraction writes.
+/// tree an extraction writes. A change that needs the expansion's receipt is refused with it when
+/// the receipt cannot be read, and one that takes a tree as it stands when the tree does not match
+/// its manifests.
 const EXPANSION_DAMAGED: &str = "expansion.damaged";
+
+/// The volume of an installation's state has too little room for an expansion's new tree beside
+/// the old one, as measured before the tree is written, but would have it once the old tree was
+/// removed: the expansion can be removed and then added again.
+const EXPANSION_SPACE_FOR_REPAIR: &str = "expansion.spaceForRepair";
+
+/// What the player keeps lies at or below a name a change to an expansion would move: the dump it
+/// reads or the one its receipt remembers, a disc's sheet and track files among them, or the
+/// folder the game keeps the saves in; or the game's settings, which name that folder, cannot be
+/// read, so where the saves lie cannot be told.
+const EXPANSION_PLAYER_FILES_INSIDE: &str = "expansion.playerFilesInside";
+
+/// Another program holds a file in an expansion's folder, or the folder's permissions refuse the
+/// change, so that Windows refused a move or a removal there that a change to the expansion, or
+/// the recovery of one left unfinished, made once the launcher's retries were spent.
+const EXPANSION_IN_USE: &str = "expansion.inUse";
+
+/// Nothing of an expansion stands in its folder for the change asked of it to act on, as when
+/// another launcher removed it meanwhile.
+const EXPANSION_ABSENT: &str = "expansion.absent";
 
 /// Every code this module's functions give, each once: the codes the page's string table holds
 /// words for.
-pub const CODES: [&str; 56] = [
+pub const CODES: [&str; 60] = [
     PAYLOAD_DAMAGED,
     IO_FAILED,
     SPACE_RAN_OUT,
@@ -322,6 +368,10 @@ pub const CODES: [&str; 56] = [
     EXPANSION_FOREIGN,
     EXPANSION_TOGGLE_CONFLICT,
     EXPANSION_DAMAGED,
+    EXPANSION_SPACE_FOR_REPAIR,
+    EXPANSION_PLAYER_FILES_INSIDE,
+    EXPANSION_IN_USE,
+    EXPANSION_ABSENT,
 ];
 
 /// What a refusal a job meets reports: that the job was asked to stop, or the problem it fails
@@ -803,6 +853,93 @@ pub fn expansion_state(state: ExpansionState) -> Option<&'static str> {
     }
 }
 
+/// What a change to an expansion, or its plan, fails with reports. A cancel has none. The lock's
+/// refusal reports what [`lock`] gives it, and a look at whether the game runs what [`game_use`]
+/// gives it, `lock.busy` and `game.running` among them, which are holds: the change can wait for
+/// either. The recovery the change makes first reports what [`recover`] gives it, and the
+/// expansion's own interrupted change left as it stood what [`expansion_refusal`] gives its
+/// refusal. A folder that holds no installation the launcher
+/// made is `expansion.baseMissing`; a later launcher's state or receipt, or a tree of a later
+/// layout, `state.newerLauncher`; a launcher file older than the installation `launcher.older`;
+/// an installation's path the game does not reach files below `path.tooLong`; and a link the
+/// change's own look finds `folder.links`. A name the launcher owns already standing where an
+/// install makes it is `folder.collision`; nothing of the expansion for the change to act on
+/// `expansion.absent`; what the launcher does not write, or a tree it wrote no receipt for,
+/// `expansion.foreign`; both trees `expansion.toggleConflict`; a receipt that cannot be read, and a
+/// tree that does not match its manifests, `expansion.damaged`; what the player keeps inside what
+/// the change would move, or settings that do not tell where the saves lie,
+/// `expansion.playerFilesInside`; and an expansion's folder on another volume or mount than the
+/// launcher's state `io.failed`. A reader's failure reports what [`media`] gives it, a dump for
+/// another console is `source.wrongSlot`, one refused for its container or content what
+/// [`dump_refusal`] gives the refusal, the dump's check or extraction what [`extract`] gives it,
+/// and a check of a tree what [`verify`] gives it. A volume found too small for the new tree,
+/// before it is written, is `expansion.spaceForRepair` where removing the old tree would make the
+/// room, else `space.insufficient`. A move that Windows refused for another program's hold or the
+/// folder's permissions is `expansion.inUse`, and moves that can be neither finished nor taken back
+/// `recover.failed`. A file operation reports what [`files`] gives it, and the system's refusal to
+/// look at, list or change a path what it answered: `space.ranOut` when the disk was full or the
+/// quota spent, else `io.failed`.
+pub fn expansion(error: &ExpansionError) -> Report {
+    match error {
+        ExpansionError::Cancelled => Report::Cancelled,
+        ExpansionError::Lock(error) => Report::Error(lock(error)),
+        ExpansionError::Game(error) => Report::Error(game_use(error)),
+        ExpansionError::Recover(error) => recover(error),
+        ExpansionError::Left { refusal, .. } => Report::Error(expansion_refusal(*refusal)),
+        ExpansionError::Base { .. } => Report::Error(EXPANSION_BASE_MISSING),
+        ExpansionError::NewerLauncher | ExpansionError::NewerReceipt => {
+            Report::Error(STATE_NEWER_LAUNCHER)
+        }
+        ExpansionError::OlderLauncher { .. } => Report::Error(LAUNCHER_OLDER),
+        ExpansionError::TooLong { .. } => Report::Error(PATH_TOO_LONG),
+        ExpansionError::Links { .. } => Report::Error(FOLDER_LINKS),
+        ExpansionError::Present => Report::Error(FOLDER_COLLISION),
+        ExpansionError::Absent => Report::Error(EXPANSION_ABSENT),
+        ExpansionError::Foreign => Report::Error(EXPANSION_FOREIGN),
+        ExpansionError::Conflict => Report::Error(EXPANSION_TOGGLE_CONFLICT),
+        ExpansionError::ReceiptUnreadable { .. } | ExpansionError::Damaged { .. } => {
+            Report::Error(EXPANSION_DAMAGED)
+        }
+        ExpansionError::PlayerFilesInside { .. } => Report::Error(EXPANSION_PLAYER_FILES_INSIDE),
+        ExpansionError::OtherVolume { .. } => Report::Error(IO_FAILED),
+        ExpansionError::Dump(error) => media(error),
+        ExpansionError::WrongSlot { .. } => Report::Error(SOURCE_WRONG_SLOT),
+        ExpansionError::Refused { refusal } => Report::Error(dump_refusal(*refusal)),
+        ExpansionError::Extract(error) => extract(error),
+        ExpansionError::Verify(error) => verify(error),
+        ExpansionError::Space { .. } => Report::Error(SPACE_INSUFFICIENT),
+        ExpansionError::SpaceForRepair { .. } => Report::Error(EXPANSION_SPACE_FOR_REPAIR),
+        ExpansionError::InUse { .. } => Report::Error(EXPANSION_IN_USE),
+        ExpansionError::Inconsistent { .. } => Report::Error(RECOVER_FAILED),
+        ExpansionError::Files(error) => Report::Error(files(error)),
+        ExpansionError::Io { source, .. } => Report::Error(written(source)),
+    }
+}
+
+/// The code of why an expansion's interrupted change was left as it stood: a journal that cannot
+/// be read is `journal.unreadable`, and one that does not match what the folder holds
+/// `recover.failed`; a move or a removal that Windows refused because another program holds a file
+/// in the expansion's folder, or the folder's permissions refuse it, is `expansion.inUse`, and a
+/// link met or any other refusal of the system's `recover.failed`.
+pub fn expansion_refusal(refusal: ExpansionRefusal) -> &'static str {
+    match refusal {
+        ExpansionRefusal::JournalUnreadable => JOURNAL_UNREADABLE,
+        ExpansionRefusal::Inconsistent | ExpansionRefusal::Failed => RECOVER_FAILED,
+        ExpansionRefusal::InUse => EXPANSION_IN_USE,
+    }
+}
+
+/// The code of what went wrong in a change to an expansion that stands, or of what the player
+/// should know of it: a cleanup that stopped part-way, which the next start finishes, is
+/// `io.failed`, and another copy of the expansion's maps that the game would use before the tree
+/// the change put in place `expansion.shadowed`.
+pub fn expansion_notice(notice: &ExpansionNotice) -> &'static str {
+    match notice {
+        ExpansionNotice::CleanupLeft { .. } => IO_FAILED,
+        ExpansionNotice::Shadowed(_) => EXPANSION_SHADOWED,
+    }
+}
+
 /// The code a failure to read the release feed, check a release or download one of its files
 /// reports. A cancel has none. A host that could not be reached is `net.offline`; GitHub's spent
 /// limit on unauthenticated requests `net.rateLimited`, a refusal rather than a hold; a request or
@@ -1098,14 +1235,16 @@ mod tests {
         MAX_JSON_LEN, NoProgress, PAYLOAD_NAMES, RelPath,
     };
     use gdl_fixtures::{
-        InstallFixture, RuntimeFiles, append_sections, icon_iso, link_folder, make_alpha_markers,
-        pretty_json, sign_with_test_key, synthetic_ciso, synthetic_iso, test_public_key, tiny_elf,
-        tiny_pe, tpl,
+        InstallFixture, RuntimeFiles, append_sections, expansion_rom, icon_iso, link_folder,
+        make_alpha_markers, pretty_json, sign_with_test_key, synthetic_ciso, synthetic_iso,
+        test_public_key, tiny_elf, tiny_pe, tpl,
     };
     #[cfg(windows)]
     use gdl_fixtures::{fake_sign, long_root};
+    use gdl_install::catalog::{CopyPlace, UsedCopy};
     use gdl_install::expansions::{
-        self, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionState,
+        self, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError, ExpansionFailure,
+        ExpansionNotice, ExpansionRefusal, ExpansionState, PlayerFiles,
     };
     use gdl_install::{
         Blocker, BuildInfo, Changes, DestinationError, FolderError, FolderState, GameStartError,
@@ -1128,10 +1267,10 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        CODES, Report, blocker, chosen_file, destination, dump_refusal, expansion_state, extract,
-        extraction, files, folder, game_start, game_use, hold, install, lock, media, notice,
-        payload, receipt, recover, recovery, refusal, release, sections, state, update,
-        update_notice, verify, warning,
+        CODES, Report, blocker, chosen_file, destination, dump_refusal, expansion,
+        expansion_notice, expansion_refusal, expansion_state, extract, extraction, files, folder,
+        game_start, game_use, hold, install, lock, media, notice, payload, receipt, recover,
+        recovery, refusal, release, sections, state, update, update_notice, verify, warning,
     };
     use crate::extraction::{ExtractionError, output_name};
     use crate::privilege::Refusal;
@@ -1333,6 +1472,15 @@ mod tests {
         (ExpansionState::Conflict, Some("expansion.toggleConflict")),
         (ExpansionState::Newer, Some("state.newerLauncher")),
         (ExpansionState::Unavailable, Some("expansion.baseMissing")),
+    ];
+
+    /// Every reason an expansion's interrupted change is left as it stood, in the order of
+    /// [`ExpansionRefusal::ALL`], with its code.
+    const EXPANSION_REFUSALS: [(ExpansionRefusal, &str); 4] = [
+        (ExpansionRefusal::JournalUnreadable, "journal.unreadable"),
+        (ExpansionRefusal::Inconsistent, "recover.failed"),
+        (ExpansionRefusal::InUse, "expansion.inUse"),
+        (ExpansionRefusal::Failed, "recover.failed"),
     ];
 
     /// The machine a program's header names for ARM64, a system that runs x64 programs only by
@@ -1909,6 +2057,32 @@ mod tests {
             ),
             (UpdateNotice::CleanupLeft { detail: detail() }, "io.failed"),
         ]
+    }
+
+    /// Every kind of thing that goes wrong in a change to an expansion that stands, or that the
+    /// player should know of it, with its code: a cleanup that stopped part-way, and another copy
+    /// of the expansion's maps the game would use first, in every place but the launcher's tree.
+    fn expansion_notices() -> Vec<(ExpansionNotice, &'static str)> {
+        let mut notices = vec![(
+            ExpansionNotice::CleanupLeft { detail: detail() },
+            "io.failed",
+        )];
+        let places = [
+            CopyPlace::GameFolder,
+            CopyPlace::InstallationAssets,
+            CopyPlace::Installation,
+            CopyPlace::Above,
+            CopyPlace::Elsewhere,
+        ];
+        notices.extend(places.map(|place| {
+            let used = UsedCopy {
+                levels: path(),
+                place,
+                maps: 2,
+            };
+            (ExpansionNotice::Shadowed(used), "expansion.shadowed")
+        }));
+        notices
     }
 
     /// The name of a staging an install made.
@@ -2516,6 +2690,138 @@ mod tests {
         failures
     }
 
+    /// One failure of every kind that planning or making a change to an expansion meets, with
+    /// what each reports: every refusal of the lock, of the look at whether the game runs, of the
+    /// recovery made first, of a reader, of the dump's check or extraction, of a check of a tree
+    /// and of a file operation; the expansion's interrupted change left for every reason, a dump
+    /// refused for every container and identity, the player's files of every kind inside what the
+    /// change moves, and the system's refusal to look or change once for each of its answers to a
+    /// write; every refusal of the change's own; and a cancel.
+    fn expansion_failures() -> Vec<(ExpansionError, Report)> {
+        let mut failures: Vec<(ExpansionError, Report)> = lock_refusals()
+            .into_iter()
+            .map(|(error, code)| (ExpansionError::Lock(error), Report::Error(code)))
+            .collect();
+        failures.extend(
+            game_use_refusals()
+                .into_iter()
+                .map(|(error, code)| (ExpansionError::Game(error), Report::Error(code))),
+        );
+        failures.extend(
+            recover_failures()
+                .into_iter()
+                .map(|(error, report)| (ExpansionError::Recover(error), report)),
+        );
+        failures.extend(EXPANSION_REFUSALS.map(|(refusal, code)| {
+            let detail = detail();
+            (
+                ExpansionError::Left { refusal, detail },
+                Report::Error(code),
+            )
+        }));
+        failures.extend(
+            media_refusals()
+                .into_iter()
+                .map(|(error, report)| (ExpansionError::Dump(error), report)),
+        );
+        failures.extend(
+            DUMP_REFUSALS
+                .map(|(refusal, code)| (ExpansionError::Refused { refusal }, Report::Error(code))),
+        );
+        failures.extend(
+            extract_refusals()
+                .into_iter()
+                .map(|(error, report)| (ExpansionError::Extract(error), report)),
+        );
+        failures.extend(
+            verify_refusals()
+                .into_iter()
+                .map(|(error, report)| (ExpansionError::Verify(error), report)),
+        );
+        failures.extend(
+            files_refusals()
+                .into_iter()
+                .map(|(error, code)| (ExpansionError::Files(error), Report::Error(code))),
+        );
+        failures.extend(write_failures().map(|(source, code)| {
+            let path = path();
+            (ExpansionError::Io { path, source }, Report::Error(code))
+        }));
+        failures.extend(PlayerFiles::ALL.map(|what| {
+            let error = ExpansionError::PlayerFilesInside { what, path: path() };
+            (error, Report::Error("expansion.playerFilesInside"))
+        }));
+        let refused = [
+            (
+                ExpansionError::Base { detail: detail() },
+                "expansion.baseMissing",
+            ),
+            (ExpansionError::NewerLauncher, "state.newerLauncher"),
+            (
+                ExpansionError::OlderLauncher {
+                    running: VERSION.into(),
+                    installed: NEXT.into(),
+                },
+                "launcher.older",
+            ),
+            (ExpansionError::NewerReceipt, "state.newerLauncher"),
+            (
+                ExpansionError::TooLong {
+                    units: MAX_INSTALL_ROOT_UTF16 + 1,
+                },
+                "path.tooLong",
+            ),
+            (ExpansionError::Links { path: path() }, "folder.links"),
+            (ExpansionError::Present, "folder.collision"),
+            (ExpansionError::Absent, "expansion.absent"),
+            (ExpansionError::Foreign, "expansion.foreign"),
+            (ExpansionError::Conflict, "expansion.toggleConflict"),
+            (
+                ExpansionError::ReceiptUnreadable { detail: detail() },
+                "expansion.damaged",
+            ),
+            (ExpansionError::OtherVolume { path: path() }, "io.failed"),
+            (
+                ExpansionError::WrongSlot {
+                    found: Some(Console::Dreamcast),
+                },
+                "source.wrongSlot",
+            ),
+            (
+                ExpansionError::WrongSlot { found: None },
+                "source.wrongSlot",
+            ),
+            (ExpansionError::Damaged { damage: 2 }, "expansion.damaged"),
+            (
+                ExpansionError::Space {
+                    needed: 2,
+                    available: 1,
+                },
+                "space.insufficient",
+            ),
+            (
+                ExpansionError::SpaceForRepair {
+                    needed: 3,
+                    available: 1,
+                    freed: 2,
+                },
+                "expansion.spaceForRepair",
+            ),
+            (ExpansionError::InUse { path: path() }, "expansion.inUse"),
+            (
+                ExpansionError::Inconsistent { detail: detail() },
+                "recover.failed",
+            ),
+        ];
+        failures.extend(
+            refused
+                .into_iter()
+                .map(|(error, code)| (error, Report::Error(code))),
+        );
+        failures.push((ExpansionError::Cancelled, Report::Cancelled));
+        failures
+    }
+
     /// A launcher file of this system's kind carrying `runtime`, written into `dir` outside the
     /// installation, signed on Windows as a release is, with its sections found as the launcher
     /// finds its own.
@@ -2603,6 +2909,55 @@ mod tests {
         let running = Version::parse(VERSION).unwrap();
         let status = expansions::status(root, expansion, &running);
         (status.state, expansion_state(status.state))
+    }
+
+    /// What planning an install or a repair of `expansion` in the folder `root` from the dump at
+    /// `dump`, by the launcher of [`VERSION`], fails with.
+    #[track_caller]
+    fn expansion_plan_failure(root: &Path, expansion: Expansion, dump: &Path) -> ExpansionError {
+        let running = Version::parse(VERSION).unwrap();
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        expansions::plan(root, expansion, dump, &running, &job).unwrap_err()
+    }
+
+    /// What installing `expansion` into the folder `root` from the dump at `dump`, or repairing it
+    /// there when `repair`, by the launcher of [`VERSION`], fails with.
+    #[track_caller]
+    fn expansion_change_failure(
+        root: &Path,
+        expansion: Expansion,
+        dump: &Path,
+        repair: bool,
+    ) -> ExpansionFailure {
+        let running = Version::parse(VERSION).unwrap();
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        let changed = if repair {
+            expansions::repair(root, expansion, dump, &running, &job)
+        } else {
+            expansions::install(root, expansion, dump, &running, &job)
+        };
+        changed.unwrap_err()
+    }
+
+    /// Holds what a change to an expansion, or its plan, failed with in the case `case` to the
+    /// rule `rule` and the code `code`.
+    #[track_caller]
+    fn assert_expansion_failure(
+        case: &str,
+        error: &ExpansionError,
+        rule: &str,
+        code: &'static str,
+    ) {
+        assert_eq!(error.rule(), rule, "{case}: {error}");
+        assert_eq!(expansion(error), Report::Error(code), "{case}: {error}");
     }
 
     #[test]
@@ -2909,6 +3264,126 @@ mod tests {
     }
 
     #[test]
+    fn every_expansion_failure_has_its_code() {
+        for (error, expected) in expansion_failures() {
+            assert_eq!(expansion(&error), expected, "{}: {error}", error.rule());
+        }
+        // What a change to an expansion, or its plan, fails with as it runs reports so, for each
+        // expansion and each before anything is changed: a folder that holds no installation, an
+        // installation of a later release, a repair where nothing of the expansion stands,
+        // something other than a folder at the expansion's folder, an install over a tree the
+        // launcher wrote no receipt for, a cartridge's ROM inside that tree, both trees, and a link
+        // at the expansion's folder.
+        let dir = tempfile::tempdir().unwrap();
+        let rom = dir.path().join("legends.z64");
+        std::fs::write(&rom, expansion_rom().bytes).unwrap();
+        let empty = dir.path().join("empty");
+        std::fs::create_dir(&empty).unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let newer = installation(&dir.path().join("newer"), NEXT);
+        for each in Expansion::ALL {
+            let name = each.as_str();
+            let refused = |case: &str, error: &ExpansionError, rule: &str, code: &'static str| {
+                assert_expansion_failure(&format!("{name}, {case}"), error, rule, code);
+            };
+            let error = expansion_plan_failure(&empty, each, &rom);
+            refused(
+                "no installation",
+                &error,
+                "baseMissing",
+                "expansion.baseMissing",
+            );
+            let failure = expansion_change_failure(&empty, each, &rom, false);
+            refused(
+                "no installation",
+                &failure.error,
+                "baseMissing",
+                "expansion.baseMissing",
+            );
+            assert_eq!(failure.changes, Changes::None, "{name}");
+            let error = expansion_plan_failure(&newer.root, each, &rom);
+            refused("a later release", &error, "olderLauncher", "launcher.older");
+            let fixture = installation(&dir.path().join(name), VERSION);
+            let root = &fixture.root;
+            let folder = root.join(name);
+            let failure = expansion_change_failure(root, each, &rom, true);
+            refused(
+                "nothing to repair",
+                &failure.error,
+                "absent",
+                "expansion.absent",
+            );
+            assert_eq!(failure.changes, Changes::None, "{name}");
+            std::fs::write(&folder, b"").unwrap();
+            let error = expansion_plan_failure(root, each, &rom);
+            refused("a file", &error, "foreign", "expansion.foreign");
+            std::fs::remove_file(&folder).unwrap();
+            let tree = folder.join(EXTRACTED);
+            std::fs::create_dir_all(&tree).unwrap();
+            let failure = expansion_change_failure(root, each, &rom, false);
+            refused(
+                "an install over a tree",
+                &failure.error,
+                "present",
+                "folder.collision",
+            );
+            assert_eq!(failure.changes, Changes::None, "{name}");
+            // A replace would put the tree aside, so a ROM in it is the player's own for the N64
+            // expansion; the Dreamcast one refuses it first as another console's dump.
+            let inside = tree.join("legends.z64");
+            std::fs::copy(&rom, &inside).unwrap();
+            let error = expansion_plan_failure(root, each, &inside);
+            let (rule, code) = match each {
+                Expansion::N64 => ("dumpInside", "expansion.playerFilesInside"),
+                Expansion::Dreamcast => ("wrongSlot", "source.wrongSlot"),
+            };
+            refused("a dump in the tree", &error, rule, code);
+            std::fs::create_dir(folder.join(EXTRACTED_OFF)).unwrap();
+            let error = expansion_plan_failure(root, each, &rom);
+            refused("both trees", &error, "conflict", "expansion.toggleConflict");
+            std::fs::remove_dir_all(&folder).unwrap();
+            link_folder(&folder, &elsewhere).unwrap();
+            let error = expansion_plan_failure(root, each, &rom);
+            refused("a link", &error, "links", "folder.links");
+        }
+    }
+
+    #[test]
+    fn every_expansion_refusal_has_its_code() {
+        let listed = EXPANSION_REFUSALS.map(|(listed, _)| listed);
+        assert_eq!(listed, ExpansionRefusal::ALL, "every refusal, each once");
+        for (refused, code) in EXPANSION_REFUSALS {
+            assert_eq!(expansion_refusal(refused), code, "{}", refused.rule());
+            // A change refused while its expansion's interrupted change is left as it stood
+            // reports what the reason it was left for does.
+            let error = ExpansionError::Left {
+                refusal: refused,
+                detail: detail(),
+            };
+            assert_eq!(expansion(&error), Report::Error(code), "{}", refused.rule());
+        }
+        // A plan beside its expansion's journal that cannot be read reports so, for each
+        // expansion, and leaves the journal as it was.
+        let dir = tempfile::tempdir().unwrap();
+        let rom = dir.path().join("legends.z64");
+        std::fs::write(&rom, expansion_rom().bytes).unwrap();
+        let fixture = installation(dir.path(), VERSION);
+        let journals = fixture.root.join(STATE_DIR).join(JOURNAL_DIR);
+        std::fs::create_dir_all(&journals).unwrap();
+        let stamp = pretty_json(&json!({ "schema": JOURNAL_SCHEMA, "minLauncher": MIN_LAUNCHER }));
+        for each in Expansion::ALL {
+            let name = each.as_str();
+            let journal = journals.join(expansions::journal_name(each));
+            std::fs::write(&journal, &stamp).unwrap();
+            let refused = expansion_plan_failure(&fixture.root, each, &rom);
+            let rule = ExpansionRefusal::JournalUnreadable.rule();
+            assert_expansion_failure(name, &refused, rule, "journal.unreadable");
+            assert_eq!(std::fs::read(&journal).unwrap(), stamp, "{name}");
+        }
+    }
+
+    #[test]
     fn a_cancelled_probe_reports_cancelled() {
         // A probe asked to stop is no failure of the game's, so it is never shown as one.
         assert_eq!(game_start(&GameStartError::Cancelled), Report::Cancelled);
@@ -3172,6 +3647,9 @@ mod tests {
         }
         for (told, code) in update_notices() {
             assert_eq!(update_notice(&told), code, "{told:?}");
+        }
+        for (told, code) in expansion_notices() {
+            assert_eq!(expansion_notice(&told), code, "{told:?}");
         }
     }
 
@@ -3490,6 +3968,21 @@ mod tests {
                 .filter_map(|(error, _)| code_of(update(error))),
         );
         returned.extend(update_notices().iter().map(|(told, _)| update_notice(told)));
+        returned.extend(
+            expansion_failures()
+                .iter()
+                .filter_map(|(error, _)| code_of(expansion(error))),
+        );
+        returned.extend(
+            EXPANSION_REFUSALS
+                .into_iter()
+                .map(|(refused, _)| expansion_refusal(refused)),
+        );
+        returned.extend(
+            expansion_notices()
+                .iter()
+                .map(|(told, _)| expansion_notice(told)),
+        );
         returned.extend(HOLDS.into_iter().map(|(held, _)| hold(held)));
         assert_eq!(returned, listed);
     }
