@@ -40,6 +40,9 @@ pub(crate) struct Judged {
     pub(crate) retire: Vec<&'static str>,
     /// The receipt that stands, when it reads as this launcher's.
     pub(crate) receipt: Option<ExpansionReceipt>,
+    /// Whether the expansion's folder stands, in whatever letter case the volume takes for the
+    /// launcher's name: a change that publishes makes it otherwise.
+    pub(crate) folder_stands: bool,
 }
 
 impl Judged {
@@ -113,7 +116,7 @@ pub(crate) fn judge_change(
 
 /// Holds the folder at `root` to an installation the launcher made and the launcher of version
 /// `running` may change, as step 1 of [`judge_change`] says.
-fn judge_base(root: &Path, running: &Version) -> Result<(), ExpansionError> {
+pub(super) fn judge_base(root: &Path, running: &Version) -> Result<(), ExpansionError> {
     let inspection = InstallFolder::inspect(root, running);
     let installation = match (inspection.state, &inspection.installation) {
         (FolderState::NewerLauncher, _) => return Err(ExpansionError::NewerLauncher),
@@ -208,6 +211,7 @@ fn judge_names(
         retired_tree,
         retire,
         receipt,
+        folder_stands: looked.folder == Entry::Folder,
     })
 }
 

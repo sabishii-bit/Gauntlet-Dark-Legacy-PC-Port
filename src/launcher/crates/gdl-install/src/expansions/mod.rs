@@ -1,8 +1,10 @@
 //! The Legends expansions in an installation the launcher made, installed from the player's own
 //! dumps. Under each expansion's folder the launcher owns only the expansion's tree, on or off,
-//! and the tree's receipt beside it, and leaves every other name there as it stands.
+//! and the tree's receipt beside it, and leaves every other name there as it stands. Every change
+//! is staged in the launcher's state folder under a journal and moved into place by rename.
 
 mod guard;
+mod install;
 mod journal;
 mod judge;
 mod look;
@@ -10,16 +12,19 @@ mod names;
 mod plan;
 mod receipt;
 mod settings;
+mod stage;
 mod status;
+mod swap;
 
 use std::io;
 use std::path::{Path, PathBuf};
 
-use gdl_extract::{ExtractError, VerifyError};
+use gdl_extract::{Expansion, ExtractError, VerifyError};
 use gdl_files::{FilesError, MAX_INSTALL_ROOT_UTF16};
 use gdl_media::{Console, DumpRefusal, MediaError};
 
 pub use guard::PlayerFiles;
+pub use install::install;
 pub use journal::{ExpansionChange, ExpansionPhase};
 pub use look::{TreeSize, tree_size};
 pub use names::{
@@ -35,12 +40,53 @@ pub use receipt::{
 };
 pub use status::{ExpansionState, ExpansionStatus, StatusReason, status};
 
+use crate::catalog::UsedCopy;
 use crate::folder::LockError;
+use crate::install::Changes;
 use crate::probe::GameUseError;
 use crate::recover::RecoverError;
 
 /// How a refusal names the console of a dump whose content tells none.
 const NO_CONSOLE: &str = "no console the launcher knows";
+
+/// A change to an expansion that did not happen, and what it left in the folder.
+#[derive(Debug, thiserror::Error)]
+#[error("{error}")]
+pub struct ExpansionFailure {
+    /// Why it did not happen.
+    pub error: ExpansionError,
+    /// What it left in the folder.
+    pub changes: Changes,
+}
+
+/// An expansion's tree put in place from the player's dump, with its receipt beside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpansionInstalled {
+    /// The expansion.
+    pub expansion: Expansion,
+    /// The change the expansion's folder called for.
+    pub change: PlannedChange,
+    /// The tree put in place: on, or off where a tree that was off was repaired.
+    pub tree: TreeName,
+    /// The receipt written beside it.
+    pub receipt: ExpansionReceipt,
+    /// What the player should be told of a change that stands, in the order it came.
+    pub notices: Vec<ExpansionNotice>,
+}
+
+/// What went wrong in a change to an expansion that stands, or what the player should know of it,
+/// as technical detail for logs. What a player reads is chosen from it elsewhere.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExpansionNotice {
+    /// The change stands, but its cleanup stopped part-way; its journal is kept for the next
+    /// start to finish it.
+    CleanupLeft {
+        /// What stopped it.
+        detail: Box<str>,
+    },
+    /// The change stands, but the game would use another copy of the expansion's maps first.
+    Shadowed(UsedCopy),
+}
 
 /// Why an expansion's interrupted change was left as it stood, for that expansion alone: the
 /// base game, its updates and the other expansion go on beside it.
@@ -311,6 +357,15 @@ impl ExpansionError {
         ExpansionError::Io {
             path: path.to_path_buf(),
             source,
+        }
+    }
+
+    /// What a file operation reported: a link refused as one, anything else as the operation's
+    /// own failure.
+    pub(crate) fn files(error: FilesError) -> ExpansionError {
+        match error {
+            FilesError::Link { path } => ExpansionError::Links { path },
+            other => ExpansionError::Files(other),
         }
     }
 }

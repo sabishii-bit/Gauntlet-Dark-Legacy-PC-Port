@@ -6,7 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-use gdl_extract::{Expansion, ExtractError, Strictness, check_n64, measure_dreamcast};
+use gdl_extract::{
+    CheckedRom, Expansion, ExtractError, Strictness, Trust, check_n64, measure_dreamcast,
+};
 use gdl_files::Job;
 use gdl_media::{MediaError, N64Rom, Source, Verdict, dump_path, identify};
 use gdl_release::Version;
@@ -150,22 +152,13 @@ pub(crate) fn plan_with(
     judged.refuse_player_files(expansion, &read.files)?;
     let mode = Strictness::Install(&settings.trust);
     let tree_bytes = read.tree_bytes(&mode, job)?;
-    let verified = match expansion {
-        Expansion::N64 => VerifiedBy::Cartridge,
-        Expansion::Dreamcast if settings.trust.fingerprints.is_some() => VerifiedBy::Fingerprints,
-        Expansion::Dreamcast => VerifiedBy::Identity,
-    };
-    let state = judged.root.join(STATE_DIR);
-    let available_bytes = (settings.folders.volume)(&state)
-        .map_err(|source| ExpansionError::io(&state, source))?
-        .available;
+    let verified = verified_by(expansion, &settings.trust);
+    let available_bytes = available_bytes(&judged.root, settings)?;
     let old_bytes = match judged.retired_tree {
         Some(tree) => Some(tree_size(&judged.root, expansion, tree)?.bytes),
         None => None,
     };
-    let needed_bytes = tree_bytes
-        .saturating_add(MAX_EXPANSION_RECEIPT_LEN)
-        .saturating_add(SPACE_MARGIN);
+    let needed_bytes = needed_bytes(tree_bytes);
     let space = if needed_bytes <= available_bytes {
         SpaceRule::Fits
     } else if old_bytes.is_some_and(|old| available_bytes.saturating_add(old) >= needed_bytes) {
@@ -187,12 +180,46 @@ pub(crate) fn plan_with(
     })
 }
 
+/// How many bytes a change that writes a tree of `tree_bytes` needs on the volume of the
+/// launcher's state: the tree's, the most its receipt may take, and the room kept free beyond.
+pub(super) fn needed_bytes(tree_bytes: u64) -> u64 {
+    tree_bytes
+        .saturating_add(MAX_EXPANSION_RECEIPT_LEN)
+        .saturating_add(SPACE_MARGIN)
+}
+
+/// How many bytes the volume of the launcher's state in the installation at `root` has for this
+/// process, measured through `settings`.
+pub(super) fn available_bytes(
+    root: &Path,
+    settings: &ExpansionSettings<'_>,
+) -> Result<u64, ExpansionError> {
+    let state = root.join(STATE_DIR);
+    let volume = (settings.folders.volume)(&state);
+    Ok(volume
+        .map_err(|source| ExpansionError::io(&state, source))?
+        .available)
+}
+
+/// How far an install from a dump of `expansion` held to `trust` holds the tree to what it should
+/// be: an N64 ROM by the cartridge's digest; a Dreamcast disc by its files' fingerprints, or by
+/// its identity alone under a trust that holds none.
+pub(super) fn verified_by(expansion: Expansion, trust: &Trust) -> VerifiedBy {
+    match expansion {
+        Expansion::N64 => VerifiedBy::Cartridge,
+        Expansion::Dreamcast if trust.fingerprints.is_some() => VerifiedBy::Fingerprints,
+        Expansion::Dreamcast => VerifiedBy::Identity,
+    }
+}
+
 /// The player's dump for an expansion, as identifying it found it.
-struct PlayersDump {
-    /// Where the change reads it: an N64 ROM, or a Dreamcast disc's sheet.
-    read_at: PathBuf,
+pub(super) struct PlayersDump {
+    /// Where the change reads it: an N64 ROM, by its path as read, or a Dreamcast disc's sheet.
+    pub(super) read_at: PathBuf,
     /// Its files: the ROM, or the sheet and each track file beside it.
-    files: Vec<PathBuf>,
+    pub(super) files: Vec<PathBuf>,
+    /// What identifying it read of it, which the receipt records.
+    pub(super) source: Source,
     /// The expansion it is read for.
     expansion: Expansion,
 }
@@ -202,7 +229,10 @@ impl PlayersDump {
     /// read one, identified by its content: one in a container the launcher does not read, or of
     /// content it does not know, is [`ExpansionError::Refused`], and one for another console
     /// [`ExpansionError::WrongSlot`]. Its identity is held to the trust by the check alone.
-    fn identify(expansion: Expansion, dump: &Path) -> Result<PlayersDump, ExpansionError> {
+    pub(super) fn identify(
+        expansion: Expansion,
+        dump: &Path,
+    ) -> Result<PlayersDump, ExpansionError> {
         let dump = dump_path(dump);
         let identity = identify(&dump).map_err(read_failure)?;
         if let Verdict::Refused(refusal) = identity.verdict
@@ -210,41 +240,54 @@ impl PlayersDump {
         {
             return Err(ExpansionError::Refused { refusal });
         }
-        match (expansion, identity.source) {
-            (Expansion::N64, Source::N64 { .. }) => Ok(PlayersDump {
-                read_at: dump.clone(),
-                files: vec![dump],
-                expansion,
-            }),
+        let (read_at, files) = match (expansion, &identity.source) {
+            (Expansion::N64, Source::N64 { .. }) => (dump.clone(), vec![dump]),
             (Expansion::Dreamcast, Source::Dreamcast { sheet, tracks, .. }) => {
                 let folder = sheet.parent().unwrap_or(Path::new("")).to_path_buf();
                 let tracks = tracks.iter().map(|track| folder.join(&track.name));
-                Ok(PlayersDump {
-                    read_at: sheet.clone(),
-                    files: std::iter::once(sheet.clone()).chain(tracks).collect(),
-                    expansion,
-                })
+                (
+                    sheet.clone(),
+                    std::iter::once(sheet.clone()).chain(tracks).collect(),
+                )
             }
-            _ => Err(ExpansionError::WrongSlot {
-                found: identity.console,
-            }),
-        }
+            _ => {
+                return Err(ExpansionError::WrongSlot {
+                    found: identity.console,
+                });
+            }
+        };
+        Ok(PlayersDump {
+            read_at,
+            files,
+            source: identity.source,
+            expansion,
+        })
     }
 
     /// How many bytes the dump's tree takes once written, the dump held as `mode` says: an N64
     /// ROM read whole and checked, a Dreamcast disc opened and measured, reading no disc file but
     /// SIZES.ROM.
-    fn tree_bytes(&self, mode: &Strictness<'_>, job: &Job<'_>) -> Result<u64, ExpansionError> {
+    pub(super) fn tree_bytes(
+        &self,
+        mode: &Strictness<'_>,
+        job: &Job<'_>,
+    ) -> Result<u64, ExpansionError> {
         match self.expansion {
-            Expansion::N64 => {
-                let rom = N64Rom::open(&self.read_at, job).map_err(read_failure)?;
-                let checked = check_n64(&rom, mode, job).map_err(extract_failure)?;
-                Ok(checked.bytes())
-            }
+            Expansion::N64 => Ok(self.checked_rom(mode, job)?.bytes()),
             Expansion::Dreamcast => {
                 measure_dreamcast(&self.read_at, mode, job).map_err(extract_failure)
             }
         }
+    }
+
+    /// The N64 ROM read whole and checked, held as `mode` says.
+    pub(super) fn checked_rom(
+        &self,
+        mode: &Strictness<'_>,
+        job: &Job<'_>,
+    ) -> Result<CheckedRom, ExpansionError> {
+        let rom = N64Rom::open(&self.read_at, job).map_err(read_failure)?;
+        check_n64(&rom, mode, job).map_err(extract_failure)
     }
 }
 
@@ -257,9 +300,9 @@ fn read_failure(error: MediaError) -> ExpansionError {
     }
 }
 
-/// What a check's failure is: the check's own, but for a stop the job asked for, which is the
-/// change's.
-fn extract_failure(error: ExtractError) -> ExpansionError {
+/// What a check's or an extraction's failure is: its own, but for a stop the job asked for,
+/// which is the change's.
+pub(super) fn extract_failure(error: ExtractError) -> ExpansionError {
     match error {
         ExtractError::Cancelled => ExpansionError::Cancelled,
         error => ExpansionError::Extract(error),

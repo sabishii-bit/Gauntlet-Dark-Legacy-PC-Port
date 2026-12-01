@@ -6,20 +6,27 @@
 //! tells each move's state from where its name is.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use gdl_extract::Expansion;
-use gdl_files::{FilesError, MAX_JSON_LEN, is_absent, is_staging_name, read_json_bounded};
+use gdl_files::{
+    FilesError, MAX_JSON_LEN, is_absent, is_staging_name, pending_path, read_json_bounded,
+    write_json_atomic,
+};
 use gdl_release::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use super::ExpansionError;
 use super::names::{
     EXPANSION_RECEIPT, OWNED_NAMES, TreeName, journal_name, retired_prefix, staging_prefix,
 };
 use super::receipt::ExpansionReceipt;
 use crate::compat::{Access, JOURNAL_SCHEMA, access, stamp_of};
 use crate::folder::{JOURNAL_DIR, STATE_DIR};
+use crate::install::remove_if_there;
 
 /// How far a change to an expansion has come, as its journal records it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,6 +291,75 @@ impl ExpansionJournal {
     }
 }
 
+/// The journal of a change to an expansion under way, and where it is written. Every phase writes
+/// it whole, through its pending file, so that a reader finds the journal as it was before the
+/// phase or as it is after it, never part of either; the keys it holds beyond the launcher's own
+/// are written back with it. The caller holds the installation's lock throughout.
+pub(crate) struct JournalFile {
+    /// The journal file.
+    path: PathBuf,
+    /// What it holds.
+    journal: ExpansionJournal,
+}
+
+impl JournalFile {
+    /// Writes `journal` as `expansion`'s journal in the state folder `state`, whose journal folder
+    /// is made when it is not there, and gives it back to be moved on as the change goes on.
+    pub(crate) fn begin(
+        state: &Path,
+        expansion: Expansion,
+        journal: ExpansionJournal,
+    ) -> Result<JournalFile, ExpansionError> {
+        let folder = state.join(JOURNAL_DIR);
+        match fs::create_dir(&folder) {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(&folder).is_ok_and(|entry| entry.is_dir()) => {}
+            Err(source) => return Err(ExpansionError::io(&folder, source)),
+        }
+        let file = JournalFile {
+            path: folder.join(journal_name(expansion)),
+            journal,
+        };
+        file.write()?;
+        Ok(file)
+    }
+
+    /// What the journal holds.
+    pub(crate) fn journal(&self) -> &ExpansionJournal {
+        &self.journal
+    }
+
+    /// Moves the journal to swapping: the change's first move is next.
+    pub(crate) fn swapping(&mut self) -> Result<(), ExpansionError> {
+        self.journal.phase = ExpansionPhase::Swapping;
+        self.write()
+    }
+
+    /// Moves the journal to committed: the change stands, and only cleaning up is left.
+    pub(crate) fn committed(&mut self) -> Result<(), ExpansionError> {
+        self.journal.phase = ExpansionPhase::Committed;
+        self.write()
+    }
+
+    /// Removes the journal file and then the pending file an interrupted write of it left, each
+    /// counted removed when it is already gone. A file a scanner holds for a moment is waited for.
+    pub(crate) fn remove(&self) -> Result<(), FilesError> {
+        remove_if_there(&self.path)?;
+        remove_if_there(&pending_path(&self.path)).map(drop)
+    }
+
+    /// Writes the journal whole, as the launcher's state files are written, to the bound its
+    /// readers read journals to.
+    fn write(&self) -> Result<(), ExpansionError> {
+        write_json_atomic(&self.path, &self.journal, MAX_JSON_LEN).map_err(|error| match error {
+            FilesError::Link { path } => ExpansionError::Links { path },
+            other => ExpansionError::Files(other),
+        })
+    }
+}
+
 /// What reading an expansion's journal found.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum JournalRead {
@@ -372,12 +448,16 @@ pub(in crate::expansions) mod tests {
     use gdl_release::Version;
     use serde_json::{Map, Value, json};
 
-    use super::{ExpansionChange, ExpansionJournal, ExpansionPhase, JournalRead, read_journal};
+    use gdl_files::{pending_path, state_json};
+
+    use super::{
+        ExpansionChange, ExpansionJournal, ExpansionPhase, JournalFile, JournalRead, read_journal,
+    };
     use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
     use crate::expansions::{
         CartridgeSource, DiscSource, EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF,
-        ExpansionReceipt, ExpansionSource, VerifiedBy, journal_name, retired_prefix,
-        staging_prefix,
+        ExpansionError, ExpansionReceipt, ExpansionSource, MAX_EXPANSION_RECEIPT_LEN, VerifiedBy,
+        journal_name, retired_prefix, staging_prefix,
     };
     use crate::folder::{JOURNAL_DIR, STATE_DIR};
 
@@ -1011,5 +1091,223 @@ pub(in crate::expansions) mod tests {
             matches!(read(Expansion::N64), JournalRead::Unreadable(_)),
             "a folder at the journal's name"
         );
+    }
+
+    /// The journal of a change of the kind `change` to `expansion` at `phase`, with the
+    /// launcher's stamp, moving nothing, through no staging or retired folder, publishing no
+    /// receipt and holding no keys beyond the launcher's own: what each test fills in.
+    fn journal_of(
+        expansion: Expansion,
+        phase: ExpansionPhase,
+        change: ExpansionChange,
+    ) -> ExpansionJournal {
+        ExpansionJournal {
+            schema: JOURNAL_SCHEMA,
+            min_launcher: MIN_LAUNCHER.to_owned(),
+            phase,
+            change,
+            platform: expansion.as_str().to_owned(),
+            staging: None,
+            retired: None,
+            retire: Vec::new(),
+            publish: Vec::new(),
+            made_folder: false,
+            receipt: None,
+            other: Map::new(),
+        }
+    }
+
+    /// Writes `journal` as `expansion`'s through the journal's own writer into a state folder of
+    /// the test's own, and gives what the file holds, as text.
+    fn written(expansion: Expansion, journal: ExpansionJournal) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let file = JournalFile::begin(dir.path(), expansion, journal).unwrap();
+        assert_eq!(file.journal().platform, expansion.as_str());
+        let path = dir.path().join(JOURNAL_DIR).join(journal_name(expansion));
+        String::from_utf8(fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn an_install_journal_is_byte_for_byte() {
+        let receipt = some_receipt(Expansion::N64);
+        let journal = ExpansionJournal {
+            staging: Some("stage-n64-AbC123xy".to_owned()),
+            publish: listed(&[EXTRACTED, EXPANSION_RECEIPT]),
+            made_folder: true,
+            receipt: Some(receipt.clone()),
+            ..journal_of(
+                Expansion::N64,
+                ExpansionPhase::Staged,
+                ExpansionChange::Install,
+            )
+        };
+        // The receipt stands two spaces deeper than in its own file.
+        let rendered = state_json(
+            &receipt,
+            MAX_EXPANSION_RECEIPT_LEN,
+            Path::new(EXPANSION_RECEIPT),
+        )
+        .unwrap();
+        let nested = String::from_utf8(rendered)
+            .unwrap()
+            .trim_end()
+            .replace('\n', "\n  ");
+        let expected = format!(
+            r#"{{
+  "schema": 1,
+  "minLauncher": "1.0.0-beta",
+  "phase": "staged",
+  "change": "install",
+  "platform": "n64",
+  "staging": "stage-n64-AbC123xy",
+  "retire": [],
+  "publish": [
+    "extracted",
+    "expansion.json"
+  ],
+  "madeFolder": true,
+  "receipt": {nested}
+}}
+"#
+        );
+        assert_eq!(written(Expansion::N64, journal), expected);
+    }
+
+    #[test]
+    fn a_removal_journal_is_byte_for_byte() {
+        let journal = ExpansionJournal {
+            retired: Some("retired-dreamcast-Qw3rTy12".to_owned()),
+            retire: listed(&[EXTRACTED, EXPANSION_RECEIPT]),
+            ..journal_of(
+                Expansion::Dreamcast,
+                ExpansionPhase::Swapping,
+                ExpansionChange::Remove,
+            )
+        };
+        let expected = r#"{
+  "schema": 1,
+  "minLauncher": "1.0.0-beta",
+  "phase": "swapping",
+  "change": "remove",
+  "platform": "dreamcast",
+  "retired": "retired-dreamcast-Qw3rTy12",
+  "retire": [
+    "extracted",
+    "expansion.json"
+  ],
+  "publish": [],
+  "madeFolder": false
+}
+"#;
+        assert_eq!(written(Expansion::Dreamcast, journal), expected);
+    }
+
+    #[test]
+    fn a_toggle_journal_is_byte_for_byte() {
+        let journal = ExpansionJournal {
+            retire: listed(&[EXTRACTED]),
+            publish: listed(&[EXTRACTED_OFF]),
+            ..journal_of(
+                Expansion::N64,
+                ExpansionPhase::Swapping,
+                ExpansionChange::Toggle,
+            )
+        };
+        let expected = r#"{
+  "schema": 1,
+  "minLauncher": "1.0.0-beta",
+  "phase": "swapping",
+  "change": "toggle",
+  "platform": "n64",
+  "retire": [
+    "extracted"
+  ],
+  "publish": [
+    "extracted.off"
+  ],
+  "madeFolder": false
+}
+"#;
+        assert_eq!(written(Expansion::N64, journal), expected);
+    }
+
+    #[test]
+    fn unknown_keys_are_kept_through_each_phase() {
+        let dir = tempfile::tempdir().unwrap();
+        let expansion = Expansion::Dreamcast;
+        let mut journal = shaped(ExpansionChange::Install, expansion);
+        journal
+            .other
+            .insert("laterKey".to_owned(), json!({"kept": [1, 2]}));
+        let path = dir.path().join(JOURNAL_DIR).join(journal_name(expansion));
+        let on_disk = || -> Value { serde_json::from_slice(&fs::read(&path).unwrap()).unwrap() };
+        let mut file = JournalFile::begin(dir.path(), expansion, journal.clone()).unwrap();
+        type Step = fn(&mut JournalFile) -> Result<(), ExpansionError>;
+        let steps: [(&str, Step); 2] = [
+            ("swapping", JournalFile::swapping),
+            ("committed", JournalFile::committed),
+        ];
+        assert_eq!(on_disk()["phase"], json!("staged"));
+        assert_eq!(on_disk()["laterKey"], json!({"kept": [1, 2]}));
+        for (phase, step) in steps {
+            step(&mut file).unwrap();
+            let read = on_disk();
+            assert_eq!(read["phase"], json!(phase));
+            assert_eq!(read["laterKey"], json!({"kept": [1, 2]}), "{phase}");
+            // What it holds is what it wrote, and reads back as the expansion's journal.
+            let Value::Object(object) = read else {
+                panic!("{read:?}")
+            };
+            let back = ExpansionJournal::from_object(&object, expansion).unwrap();
+            assert_eq!(&back, file.journal());
+            assert_eq!(back.other, journal.other);
+        }
+    }
+
+    #[test]
+    fn a_journal_is_begun_in_its_folder_and_removed_with_its_pending_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        // The journal folder is made where none stands, and taken where one does.
+        let n64 = JournalFile::begin(
+            state,
+            Expansion::N64,
+            shaped(ExpansionChange::Install, Expansion::N64),
+        )
+        .unwrap();
+        let dreamcast = JournalFile::begin(
+            state,
+            Expansion::Dreamcast,
+            shaped(ExpansionChange::Install, Expansion::Dreamcast),
+        )
+        .unwrap();
+        let folder = state.join(JOURNAL_DIR);
+        let path = folder.join(journal_name(Expansion::N64));
+        assert!(path.is_file());
+        assert!(folder.join(journal_name(Expansion::Dreamcast)).is_file());
+        // A pending file an interrupted write left goes with the journal; one already gone
+        // counts as removed.
+        fs::write(pending_path(&path), b"{").unwrap();
+        n64.remove().unwrap();
+        assert!(!path.exists());
+        assert!(!pending_path(&path).exists());
+        n64.remove().unwrap();
+        assert!(folder.join(journal_name(Expansion::Dreamcast)).is_file());
+        dreamcast.remove().unwrap();
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        // A file in the journal folder's place is refused, and left as it is.
+        fs::remove_dir(&folder).unwrap();
+        fs::write(&folder, b"not a folder").unwrap();
+        let refused = JournalFile::begin(
+            state,
+            Expansion::N64,
+            shaped(ExpansionChange::Install, Expansion::N64),
+        );
+        match refused {
+            Err(ExpansionError::Io { path, .. }) => assert_eq!(path, folder),
+            Err(error) => panic!("{error:?}"),
+            Ok(_) => panic!("a journal begun beside a file in its folder's place"),
+        }
+        assert_eq!(fs::read(&folder).unwrap(), b"not a folder");
     }
 }

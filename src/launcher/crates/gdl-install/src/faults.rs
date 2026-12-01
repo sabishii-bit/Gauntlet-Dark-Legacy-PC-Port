@@ -46,12 +46,23 @@ pub(crate) enum FaultPoint {
     UpdateCleanup,
     /// A step of taking an update back was done.
     UpdateRollback,
+    /// A step of an expansion change's staging was done: its tree extracted, its receipt staged
+    /// and the staging synced, or its journal written as staged.
+    ExpansionStage,
+    /// An expansion change's journal moved to swapping, before its first move, or to committed.
+    ExpansionCommit,
+    /// A name of an expansion change's swap moved: one put aside, the expansion's folder made,
+    /// the tree or the receipt put in place.
+    ExpansionPublish,
+    /// A step of an expansion change's cleanup was done: its retired folder, its staging or its
+    /// journal went.
+    ExpansionCleanup,
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
 impl FaultPoint {
     /// Every point a job passes.
-    pub(crate) const ALL: [FaultPoint; 11] = [
+    pub(crate) const ALL: [FaultPoint; 15] = [
         FaultPoint::Prepare,
         FaultPoint::Stage,
         FaultPoint::Publish,
@@ -63,6 +74,10 @@ impl FaultPoint {
         FaultPoint::UpdateCommit,
         FaultPoint::UpdateCleanup,
         FaultPoint::UpdateRollback,
+        FaultPoint::ExpansionStage,
+        FaultPoint::ExpansionCommit,
+        FaultPoint::ExpansionPublish,
+        FaultPoint::ExpansionCleanup,
     ];
 
     /// The point's name, as a test names the point it stops a job at.
@@ -79,6 +94,10 @@ impl FaultPoint {
             FaultPoint::UpdateCommit => "update.commit",
             FaultPoint::UpdateCleanup => "update.cleanup",
             FaultPoint::UpdateRollback => "update.rollback",
+            FaultPoint::ExpansionStage => "expansion.stage",
+            FaultPoint::ExpansionCommit => "expansion.commit",
+            FaultPoint::ExpansionPublish => "expansion.publish",
+            FaultPoint::ExpansionCleanup => "expansion.cleanup",
         }
     }
 
@@ -425,6 +444,10 @@ mod tests {
             named_pass("update.move:3"),
             Some((FaultPoint::UpdateMove, 3))
         );
+        assert_eq!(
+            named_pass("expansion.publish:2"),
+            Some((FaultPoint::ExpansionPublish, 2))
+        );
         for point in FaultPoint::ALL {
             let name = format!("{}:1", point.as_str());
             assert_eq!(named_pass(&name), Some((point, 1)), "{name:?}");
@@ -551,6 +574,10 @@ mod tests {
                 "update.commit",
                 "update.cleanup",
                 "update.rollback",
+                "expansion.stage",
+                "expansion.commit",
+                "expansion.publish",
+                "expansion.cleanup",
             ]
         );
     }
