@@ -24,7 +24,10 @@ check then runs clippy and the tests once more over the crates that carry the te
 (gdl-release, gdl-install, gdl-session and the headless program), with the hooks on, whose code
 the plain pass never compiles: with --package, over those of them it names, and not at all when
 it names none. Cargo never inherits GDL_LAUNCHER_FAULT, which names the pass a build with the test
-hooks ends itself at: one left exported in the shell would end those tests where none asked.
+hooks ends itself at: one left exported in the shell would end those tests where none asked. Only
+this script drops it for the whole run: a cargo test of the hooks started by hand still hands it
+to the install's and the session's own tests, which read it in their process, and the headless
+tests drop it only for the programs they start.
 
 build builds the whole workspace, or only the crates --package names. build --test-hooks builds
 the headless program with its test hooks (faults by name, a loopback feed, an install without the
