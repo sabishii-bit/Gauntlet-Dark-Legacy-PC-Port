@@ -2924,6 +2924,7 @@ TEST_CASE("a great one's blow strikes the swarm only inside the original's fast 
                            EnemyBody{3, {7 + 3.2f, 0, 2.39f}, 1, 1.5f}};
     const auto struck = swarmStrikes(cadenceCritter(MoveDefinition::kStepLeft, 0, 4, 8), swarm, 30);
     std::vector<s32> enemies;
+    enemies.reserve(struck.size());
     for (const auto& [update, trample] : struck) {
         enemies.push_back(trample.enemy);
     }

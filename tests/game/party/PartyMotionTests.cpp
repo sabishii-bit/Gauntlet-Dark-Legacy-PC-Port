@@ -2764,7 +2764,8 @@ TEST_CASE("without Auto Attack a body walking along a wall or the edge of a drop
     PlayerActor& walker = f.players[0].actor;
     walker.place({-1, 0, 0});
     // The wall holds the body a width off; the edge, a width ahead along its way.
-    const f32 along = ledge ? kSide - walker.reach() / std::sqrt(2.0f) : kSide - walker.reach();
+    const f32 along =
+        ledge ? kSide - walker.reach() / std::numbers::sqrt2_v<f32> : kSide - walker.reach();
     test::FakeRenderDevice device;
     LevelOpponents opponents;
     auto& enemies = opponents.enemies();

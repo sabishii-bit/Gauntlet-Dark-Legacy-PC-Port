@@ -16,7 +16,6 @@
 #include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
-#include "engine/math/ApproximateLength.h"
 #include "engine/world/WorldCollision.h"
 
 #include "FakeMechanic.h"
