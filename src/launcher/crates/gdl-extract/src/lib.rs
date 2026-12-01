@@ -35,7 +35,12 @@ pub use n64::{
 };
 pub use pyjson::{INDENT, JsonValue, render};
 pub use strictness::{Strictness, Trust};
-pub use verify::{Damage, DamageKind, VerifyError, VerifyLevel, VerifyReport, verify_tree};
+pub use verify::{
+    Damage, DamageKind, MAX_TREE_ENTRIES, MAX_TREE_NAME_BYTES, VerifyError, VerifyLevel,
+    VerifyReport, verify_tree,
+};
+
+use verify::TreeBounds;
 
 /// An expansion the launcher installs from the player's own dump, named as its folder in an
 /// installation is.
@@ -90,25 +95,32 @@ pub const UNPACK: PhaseId = PhaseId("unpack");
 /// every file it records is in the staging.
 pub const CHECK: PhaseId = PhaseId("check");
 
-/// What an extraction is held to and how it writes: the bounds of the ROMDISK, the boot table the
-/// overlays are read through, and the most bytes written between two looks at the job's cancel.
+/// What an extraction and a check of a tree are held to and how they work: the bounds of the
+/// ROMDISK, the boot table the overlays are read through, the most bytes written or read between
+/// two looks at the job's cancel, and how far a check's walk of a tree may go.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ExtractSettings {
     /// The most files a ROMDISK may list, and the most they may expand to.
     pub(crate) romdisk_limits: RomdiskLimits,
     /// Where the ROM keeps its table of executable overlays, for the ROM it is known for.
     pub(crate) overlays: OverlayTable,
-    /// The most bytes a file is written in between two looks at the job's cancel.
+    /// The most bytes a file is written in, or read in, between two looks at the job's cancel.
     pub(crate) block_len: usize,
+    /// How far a check's walk of a tree may go before it refuses the tree as too large.
+    pub(crate) tree_bounds: TreeBounds,
 }
 
 impl ExtractSettings {
     /// What a player's extraction is held to: the N64 extractor's limits, the US ROM's boot table,
-    /// and the blocks every long file operation works in.
+    /// the blocks every long file operation works in, and the bounds of a tree's walk.
     pub(crate) const SHIPPED: ExtractSettings = ExtractSettings {
         romdisk_limits: ROMDISK_LIMITS,
         overlays: US_OVERLAYS,
         block_len: BLOCK_LEN,
+        tree_bounds: TreeBounds {
+            entries: MAX_TREE_ENTRIES,
+            name_bytes: MAX_TREE_NAME_BYTES,
+        },
     };
 }
 
@@ -117,7 +129,10 @@ mod tests {
     use gdl_files::BLOCK_LEN;
     use gdl_media::{Console, ROMDISK_LIMITS, US_OVERLAYS};
 
-    use super::{CHECK, Expansion, ExtractSettings, READ_CARTRIDGE, READ_DISC, UNPACK};
+    use super::{
+        CHECK, Expansion, ExtractSettings, MAX_TREE_ENTRIES, MAX_TREE_NAME_BYTES, READ_CARTRIDGE,
+        READ_DISC, TreeBounds, UNPACK,
+    };
 
     #[test]
     fn expansions_are_named_as_their_folders() {
@@ -149,6 +164,14 @@ mod tests {
         assert_eq!(shipped.romdisk_limits, ROMDISK_LIMITS);
         assert_eq!(shipped.overlays, US_OVERLAYS);
         assert_eq!(shipped.block_len, BLOCK_LEN);
+        // A check walks a tree no further than the crate's public bounds, far above the largest
+        // tree an extraction writes.
+        let bounds = TreeBounds {
+            entries: MAX_TREE_ENTRIES,
+            name_bytes: MAX_TREE_NAME_BYTES,
+        };
+        assert_eq!(shipped.tree_bounds, bounds);
+        assert_eq!((MAX_TREE_ENTRIES, MAX_TREE_NAME_BYTES), (200_000, 16 << 20));
         // The phases' names, as a job's progress shows them.
         let phases = [READ_CARTRIDGE, READ_DISC, UNPACK, CHECK].map(|phase| phase.0);
         assert_eq!(phases, ["readCartridge", "readDisc", "unpack", "check"]);

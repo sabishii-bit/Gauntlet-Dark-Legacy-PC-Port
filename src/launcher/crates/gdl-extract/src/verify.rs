@@ -8,6 +8,8 @@
 //! what the tree's DISK.ROM holds where the native manifest places them, and that manifest must
 //! record the table the tree's SIZES.ROM gives. So a tree whose manifests were changed with its
 //! files, or cut short, does not pass. Whatever else the tree holds is reported, and is no damage.
+//! A tree of more entries, or of longer names, than any extraction writes is refused before
+//! anything in it is read.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
@@ -30,6 +32,23 @@ use crate::{
     DISC_FORMAT, DISC_MANIFEST, DISK_ROM, Expansion, ExtractSettings, Fingerprints, IP_BIN,
     N64_FORMAT, N64_MANIFEST, N64_VERSION, NATIVE_FORMAT, NATIVE_MANIFEST, SIZES_ROM,
 };
+
+/// The most entries a tree's walk lists, folders included: far above the largest tree an
+/// installation holds, the US disc's 1,520 files and their folders.
+pub const MAX_TREE_ENTRIES: usize = 200_000;
+
+/// The most bytes of path text a tree's walk keeps: the paths of the entries it lists, each under
+/// the tree's root with `/` between its names, taken together.
+pub const MAX_TREE_NAME_BYTES: usize = 16 << 20;
+
+/// How far a tree's walk may go before it refuses the tree as too large.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TreeBounds {
+    /// The most entries it lists, folders included.
+    pub(crate) entries: usize,
+    /// The most bytes of path text it keeps, as [`MAX_TREE_NAME_BYTES`] counts them.
+    pub(crate) name_bytes: usize,
+}
 
 /// What a manifest is refused as when the tree holds nothing of its name.
 const NO_MANIFEST: &str = "the tree holds no file of this name";
@@ -189,6 +208,15 @@ pub enum VerifyError {
         /// What is wrong, in English.
         detail: Box<str>,
     },
+    /// The tree holds more entries, or longer names, than any tree an extraction writes.
+    #[error(
+        "{}: the tree holds more than {MAX_TREE_ENTRIES} entries or {MAX_TREE_NAME_BYTES} bytes of names",
+        .path.display()
+    )]
+    TooLarge {
+        /// The folder whose listing went past the bound.
+        path: PathBuf,
+    },
     /// Listing a folder of the tree, or reading a file of it, failed.
     #[error("{}: {source}", .path.display())]
     Io {
@@ -203,6 +231,21 @@ pub enum VerifyError {
     Cancelled,
 }
 
+impl VerifyError {
+    /// The failure's stable machine name, in camelCase, for reports and logs.
+    pub fn rule(&self) -> &'static str {
+        // Every variant is named, with no wildcard, so that a failure added later is given its
+        // rule on purpose.
+        match self {
+            VerifyError::Links { .. } => "links",
+            VerifyError::Manifest { .. } => "manifest",
+            VerifyError::TooLarge { .. } => "tooLarge",
+            VerifyError::Io { .. } => "io",
+            VerifyError::Cancelled => "cancelled",
+        }
+    }
+}
+
 impl From<Cancelled> for VerifyError {
     /// A check stops where its job's cancel tells it to, before a folder is listed or a block
     /// read.
@@ -214,24 +257,26 @@ impl From<Cancelled> for VerifyError {
 /// Checks the tree of `expansion` at `root` against its manifests, and against `fingerprints` when
 /// they are given, writing nothing. A link on the way to the tree, its root included, refuses it.
 /// The tree's entries are listed by their exact names in one walk that follows no link, the job's
-/// cancel looked at before each folder is listed. The manifests are read next, each a regular file
-/// at exactly its name of at most [`MAX_JSON_LEN`] bytes, of its extractor's format, with rows
-/// whose paths are names the tree may hold and make one tree on every system, as the extraction
-/// holds the paths it writes; else the tree is refused as [`VerifyError::Manifest`]. Then each
-/// file they list, and a Dreamcast tree's IP.BIN, is found by its exact path among the entries,
-/// in the order the extraction writes them: one that is missing, there only in another letter
-/// case, no regular file or of another size is damage, and one of its size is read in blocks of
-/// at most [`BLOCK_LEN`](gdl_files::BLOCK_LEN) bytes, the cancel looked at before each, and its
-/// digest must be the one recorded. After each block, and past each file not read, the job's
-/// progress is told how many of the bytes the manifests expect have been read or passed over, in
-/// the phase the caller began. With fingerprints, IP.BIN and every file under `disc` must match
-/// its own as well, and every fingerprint must be of a file the manifests list. Each native file
-/// must then hold the bytes of the tree's DISK.ROM where its row of the native manifest places it,
-/// each part hashed as DISK.ROM is read; and the native manifest must record the table the tree's
-/// SIZES.ROM, of at most [`MAX_SIZES_ROM_LEN`] bytes and kept as it is read, gives against
-/// DISK.ROM, row by row in its order, with SIZES.ROM's digest. The fingerprints are of a disc's
-/// files, which an N64 tree holds none of, so each one given for it is damage. Whatever else the
-/// tree holds is reported as extra.
+/// cancel looked at before each folder is listed; a walk that would list more than
+/// [`MAX_TREE_ENTRIES`] entries, or keep more than [`MAX_TREE_NAME_BYTES`] bytes of their paths,
+/// stops at the folder it is listing and refuses the tree as [`VerifyError::TooLarge`] before
+/// anything in it is read. The manifests are read next, each a regular file at exactly its name of
+/// at most [`MAX_JSON_LEN`] bytes, of its extractor's format, with rows whose paths are names the
+/// tree may hold and make one tree on every system, as the extraction holds the paths it writes;
+/// else the tree is refused as [`VerifyError::Manifest`]. Then each file they list, and a Dreamcast
+/// tree's IP.BIN, is found by its exact path among the entries, in the order the extraction writes
+/// them: one that is missing, there only in another letter case, no regular file or of another size
+/// is damage, and one of its size is read in blocks of at most [`BLOCK_LEN`](gdl_files::BLOCK_LEN)
+/// bytes, the cancel looked at before each, and its digest must be the one recorded. After each
+/// block, and past each file not read, the job's progress is told how many of the bytes the
+/// manifests expect have been read or passed over, in the phase the caller began. With
+/// fingerprints, IP.BIN and every file under `disc` must match its own as well, and every
+/// fingerprint must be of a file the manifests list. Each native file must then hold the bytes of
+/// the tree's DISK.ROM where its row of the native manifest places it, each part hashed as DISK.ROM
+/// is read; and the native manifest must record the table the tree's SIZES.ROM, of at most
+/// [`MAX_SIZES_ROM_LEN`] bytes and kept as it is read, gives against DISK.ROM, row by row in its
+/// order, with SIZES.ROM's digest. The fingerprints are of a disc's files, which an N64 tree holds
+/// none of, so each one given for it is damage. Whatever else the tree holds is reported as extra.
 pub fn verify_tree(
     root: &Path,
     expansion: Expansion,
@@ -247,7 +292,7 @@ pub fn verify_tree(
     )
 }
 
-/// [`verify_tree`], reading in `settings`' blocks.
+/// [`verify_tree`], walking within `settings`' tree bounds and reading in its blocks.
 pub(crate) fn verify_tree_with(
     root: &Path,
     expansion: Expansion,
@@ -256,7 +301,7 @@ pub(crate) fn verify_tree_with(
     job: &Job<'_>,
 ) -> Result<VerifyReport, VerifyError> {
     no_links(root).map_err(|error| read_failure(error, root))?;
-    let listing = Listing::walk(root, job.cancel)?;
+    let listing = Listing::walk(root, settings.tree_bounds, job.cancel)?;
     let Expectations {
         manifests,
         files,
@@ -341,9 +386,12 @@ struct Listing {
 
 impl Listing {
     /// Lists every entry under `root` by its exact name, looking at `cancel` before each folder is
-    /// listed, and never through a link: a link is listed, and what it leads to is not.
-    fn walk(root: &Path, cancel: &Cancel) -> Result<Listing, VerifyError> {
+    /// listed, and never through a link: a link is listed, and what it leads to is not. An entry
+    /// past either of `bounds`, counted with every entry listed before it, stops the walk at the
+    /// folder it is listing before another entry is read.
+    fn walk(root: &Path, bounds: TreeBounds, cancel: &Cancel) -> Result<Listing, VerifyError> {
         let mut entries = BTreeMap::new();
+        let mut name_bytes: usize = 0;
         let mut folders = vec![(root.to_path_buf(), String::new())];
         while let Some((folder, above)) = folders.pop() {
             cancel.check()?;
@@ -354,6 +402,10 @@ impl Listing {
             for entry in fs::read_dir(&folder).map_err(failed)? {
                 let entry = entry.map_err(failed)?;
                 let path = format!("{above}{}", entry.file_name().to_string_lossy());
+                name_bytes = name_bytes.saturating_add(path.len());
+                if entries.len() >= bounds.entries || name_bytes > bounds.name_bytes {
+                    return Err(VerifyError::TooLarge { path: folder });
+                }
                 let file_type = entry.file_type().map_err(|source| VerifyError::Io {
                     path: entry.path(),
                     source,
@@ -1128,7 +1180,7 @@ mod tests {
     use gdl_fixtures::{
         DiscSet, Edc, PLAYERS_DREAMCAST_TREE_VARIABLE, PLAYERS_N64_TREE_VARIABLE, backdate,
         hold_closed, holds_bind, link_folder, players_dreamcast_tree, players_n64_tree, sha256_hex,
-        snapshot, symlink_file_where_allowed,
+        snapshot, symlink_file_where_allowed, tree_entries,
     };
     use gdl_media::{
         BOOT_LEN, N64Rom, PROGRAM_FOLDER, PROGRAM_SUFFIX, ROMDISK_LIMITS, Sha256Digest,
@@ -1136,8 +1188,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        Damage, DamageKind, NOT_WRITTEN_SO, VerifyError, VerifyLevel, VerifyReport, read_failure,
-        verify_tree, verify_tree_with,
+        Damage, DamageKind, MAX_TREE_ENTRIES, NO_MANIFEST, NOT_WRITTEN_SO, TreeBounds, VerifyError,
+        VerifyLevel, VerifyReport, read_failure, verify_tree, verify_tree_with,
     };
     use crate::vectors::{
         CancelAt, DISC_SWEEP, FULL_FINGERPRINTS, Folders, Listed, OVERLAYS_DUMP, Recorded, Told,
@@ -1369,6 +1421,7 @@ mod tests {
                 let name = path.file_name().unwrap_or_default();
                 format!("the manifest {}", name.to_string_lossy())
             }
+            VerifyError::TooLarge { .. } => "a tree too large to walk".to_owned(),
             VerifyError::Io { source, .. } => format!("a read failed: {:?}", source.kind()),
             VerifyError::Cancelled => "cancelled".to_owned(),
         }
@@ -1383,6 +1436,55 @@ mod tests {
             *kinds.entry(kind_name(&found.kind)).or_default() += 1;
         }
         assert!(kinds.is_empty(), "the {what} tree is damaged: {kinds:?}");
+    }
+
+    /// The settings a player's check is held to, but for a walk of a tree that lists at most
+    /// `entries` entries and keeps at most `name_bytes` bytes of their paths.
+    fn walking_within(entries: usize, name_bytes: usize) -> ExtractSettings {
+        ExtractSettings {
+            tree_bounds: TreeBounds {
+                entries,
+                name_bytes,
+            },
+            ..ExtractSettings::SHIPPED
+        }
+    }
+
+    /// What checking the tree of `expansion` at `root` under `settings` gives.
+    fn checked_with(
+        root: &Path,
+        expansion: Expansion,
+        settings: &ExtractSettings,
+    ) -> Result<VerifyReport, VerifyError> {
+        let cancel = Cancel::default();
+        verify_tree_with(root, expansion, None, settings, &quiet(&cancel))
+    }
+
+    /// The folder whose listing stops the walk of the tree of `expansion` at `root` under
+    /// `settings`, which refuses the tree as too large.
+    #[track_caller]
+    fn too_large_at(root: &Path, expansion: Expansion, settings: &ExtractSettings) -> PathBuf {
+        match checked_with(root, expansion, settings) {
+            Err(VerifyError::TooLarge { path }) => path,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Fails unless the walk of the tree of `expansion` at `root` under `settings` lists it whole,
+    /// so that the check goes on to the manifests, which the tree lacks.
+    #[track_caller]
+    fn walked_to_the_manifests(root: &Path, expansion: Expansion, settings: &ExtractSettings) {
+        match checked_with(root, expansion, settings) {
+            Err(VerifyError::Manifest { detail, .. }) => assert_eq!(&*detail, NO_MANIFEST),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// How many entries the tree at `root` holds, folders included, and how many bytes their paths
+    /// under it take together, each with `/` between its names.
+    fn walk_size(root: &Path) -> (usize, usize) {
+        let entries = tree_entries(root);
+        (entries.len(), entries.keys().map(String::len).sum())
     }
 
     #[test]
@@ -2228,6 +2330,122 @@ mod tests {
     }
 
     #[test]
+    fn a_tree_past_the_entry_bound_is_refused() {
+        let bound = walking_within(8, 1 << 20);
+        for expansion in Expansion::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            // Eight entries are within the bound: the walk lists them all, and the check goes on
+            // to the manifests.
+            for index in 0..8 {
+                fs::write(root.join(format!("{index}.bin")), b"").unwrap();
+            }
+            walked_to_the_manifests(root, expansion, &bound);
+            // A ninth stops the walk at the folder it is listing, before a manifest is read.
+            fs::write(root.join("8.bin"), b"").unwrap();
+            assert_eq!(too_large_at(root, expansion, &bound), root, "{expansion:?}");
+        }
+
+        // A folder is an entry as a file is, and the folder named is the one whose listing passes
+        // the bound: a folder and the seven files in it are within it, an eighth file is not.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("levels");
+        fs::create_dir(&folder).unwrap();
+        for index in 0..7 {
+            fs::write(folder.join(format!("{index}.bin")), b"").unwrap();
+        }
+        walked_to_the_manifests(dir.path(), Expansion::N64, &bound);
+        fs::write(folder.join("7.bin"), b"").unwrap();
+        assert_eq!(too_large_at(dir.path(), Expansion::N64, &bound), folder);
+
+        // A tree an extraction wrote is whole when the walk may list exactly its entries, and
+        // refused, though nothing in it is damaged, when it may list one fewer.
+        let tree = n64_tree();
+        let (entries, name_bytes) = walk_size(&tree.root);
+        let report = checked_with(
+            &tree.root,
+            Expansion::N64,
+            &walking_within(entries, name_bytes),
+        );
+        assert!(report.unwrap().is_intact());
+        let short = walking_within(entries - 1, name_bytes);
+        let stopped = too_large_at(&tree.root, Expansion::N64, &short);
+        let inside = stopped.starts_with(&tree.root) && stopped.is_dir();
+        assert!(inside, "{}", stopped.display());
+    }
+
+    #[test]
+    fn a_tree_past_the_name_bound_is_refused() {
+        let bound = walking_within(MAX_TREE_ENTRIES, 64);
+        for expansion in Expansion::ALL {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            // Four names of sixteen bytes fill the bound, and the walk lists them all.
+            for letter in ["a", "b", "c", "d"] {
+                fs::write(root.join(letter.repeat(16)), b"").unwrap();
+            }
+            walked_to_the_manifests(root, expansion, &bound);
+            // A byte more stops the walk at the folder it is listing.
+            fs::write(root.join("e"), b"").unwrap();
+            assert_eq!(too_large_at(root, expansion, &bound), root, "{expansion:?}");
+        }
+
+        // A path's bytes are those of the folders above it too: in a folder of three, a file of
+        // 57 bytes is a path of 61, which fills the bound with the folder's own; a name a byte
+        // longer passes it, at that folder, where alone at the top it would not.
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sub");
+        fs::create_dir(&folder).unwrap();
+        let name = "f".repeat(57);
+        fs::write(folder.join(&name), b"").unwrap();
+        walked_to_the_manifests(dir.path(), Expansion::Dreamcast, &bound);
+        rename(&folder.join(&name), &folder.join(format!("{name}f")));
+        assert_eq!(
+            too_large_at(dir.path(), Expansion::Dreamcast, &bound),
+            folder
+        );
+
+        // A tree an extraction wrote is whole when the walk may keep exactly its paths' bytes,
+        // and refused when it may keep one fewer.
+        let tree = dreamcast_tree();
+        let (entries, name_bytes) = walk_size(&tree.root);
+        let exact = walking_within(entries, name_bytes);
+        let report = checked_with(&tree.root, Expansion::Dreamcast, &exact);
+        assert!(report.unwrap().is_intact());
+        let short = walking_within(entries, name_bytes - 1);
+        let stopped = too_large_at(&tree.root, Expansion::Dreamcast, &short);
+        let inside = stopped.starts_with(&tree.root) && stopped.is_dir();
+        assert!(inside, "{}", stopped.display());
+    }
+
+    #[test]
+    fn every_failure_has_a_rule() {
+        let path = PathBuf::from("extracted");
+        let failures = [
+            (VerifyError::Links { path: path.clone() }, "links"),
+            (
+                VerifyError::Manifest {
+                    path: path.join(DISC_MANIFEST),
+                    detail: NO_MANIFEST.into(),
+                },
+                "manifest",
+            ),
+            (VerifyError::TooLarge { path: path.clone() }, "tooLarge"),
+            (
+                VerifyError::Io {
+                    path,
+                    source: io::ErrorKind::NotFound.into(),
+                },
+                "io",
+            ),
+            (VerifyError::Cancelled, "cancelled"),
+        ];
+        for (failure, rule) in failures {
+            assert_eq!(failure.rule(), rule, "{failure:?}");
+        }
+    }
+
+    #[test]
     fn errors_say_what_failed() {
         let link = Path::new("installs").join("n64");
         let error = VerifyError::Links { path: link.clone() };
@@ -2244,6 +2462,16 @@ mod tests {
         let words = format!(
             "{}: the tree holds no file of this name",
             manifest.display()
+        );
+        assert_eq!(error.to_string(), words);
+        assert!(error.source().is_none());
+        let folder = Path::new("extracted").join("levels");
+        let error = VerifyError::TooLarge {
+            path: folder.clone(),
+        };
+        let words = format!(
+            "{}: the tree holds more than 200000 entries or 16777216 bytes of names",
+            folder.display()
         );
         assert_eq!(error.to_string(), words);
         assert!(error.source().is_none());
