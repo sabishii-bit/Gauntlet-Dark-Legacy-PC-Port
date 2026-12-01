@@ -46,6 +46,19 @@ pub fn levels_of(expansion: Expansion) -> &'static str {
     }
 }
 
+/// Where the game looks for `expansion`'s maps below the folder `root`: in an installation, the
+/// launcher's own tree's place of maps.
+pub(crate) fn levels_below(root: &Path, expansion: Expansion) -> PathBuf {
+    below(root, levels_of(expansion))
+}
+
+/// `relative`, whose names are split at `/`, below `root`.
+pub(crate) fn below(root: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .fold(root.to_path_buf(), |folder, name| folder.join(name))
+}
+
 /// The two files a map of `expansion` holds.
 fn map_files(expansion: Expansion) -> [&'static str; 2] {
     match expansion {

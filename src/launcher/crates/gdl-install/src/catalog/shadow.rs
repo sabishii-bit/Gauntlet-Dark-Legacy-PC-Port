@@ -10,7 +10,7 @@ use gdl_extract::Expansion;
 use gdl_files::{absolute_lexical, strip_verbatim};
 
 use super::locator::{Locator, name_bytes};
-use super::{ASSETS_FOLDER, LaunchRoots, legends_maps, levels_of};
+use super::{ASSETS_FOLDER, LaunchRoots, legends_maps, levels_below, levels_of};
 
 /// Where a copy of an expansion's maps lies, against an installation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,7 +105,7 @@ pub fn copies_for_destination(destination: &Path) -> Vec<LegendsCopy> {
 /// in the order of [`CopyPlace`]. Every place is compared canonically, name by name, as the game
 /// keys a folder it found.
 fn place_of(levels: &Path, root: &Path, roots: &LaunchRoots, expansion: Expansion) -> CopyPlace {
-    let own = canonical(&below(root, levels_of(expansion)));
+    let own = canonical(&levels_below(root, expansion));
     if own.is_some_and(|own| same_folder(levels, &own)) {
         return CopyPlace::Own;
     }
@@ -162,13 +162,6 @@ fn searched_from(levels: &Path, expansion: Expansion) -> Option<&Path> {
 fn is_named(path: &Path, name: &str) -> bool {
     path.file_name()
         .is_some_and(|own| name_bytes(own).eq_ignore_ascii_case(name.as_bytes()))
-}
-
-/// `relative`, whose names are split at `/`, below `root`.
-fn below(root: &Path, relative: &str) -> PathBuf {
-    relative
-        .split('/')
-        .fold(root.to_path_buf(), |folder, name| folder.join(name))
 }
 
 /// `path` canonical as far as it exists: the longest beginning of it that exists, with links
@@ -229,13 +222,13 @@ mod tests {
     use gdl_fixtures::{MapKind, link_folder, map_at};
 
     use super::{
-        CopyPlace, LegendsCopy, UsedCopy, below, copies_for_destination, lies_in, same_folder,
+        CopyPlace, LegendsCopy, UsedCopy, copies_for_destination, lies_in, same_folder,
         searched_from, shadow_report,
     };
     use crate::catalog::tests::{
         canonical, expansion_named, lay_out, n64_map, shared_cases, within,
     };
-    use crate::catalog::{GAME_ASSETS, LaunchRoots, N64_LEVELS};
+    use crate::catalog::{GAME_ASSETS, LaunchRoots, N64_LEVELS, below};
 
     /// Every place, in its order.
     const PLACES: [CopyPlace; 6] = [

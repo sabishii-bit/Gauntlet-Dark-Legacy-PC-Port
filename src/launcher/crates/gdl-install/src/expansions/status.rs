@@ -15,7 +15,7 @@ use super::journal::{ExpansionPhase, JournalRead, read_journal};
 use super::look::{Entry, Look, look};
 use super::names::{EXPANSION_RECEIPT, TreeName};
 use super::receipt::{EXPANSION_LAYOUT, ExpansionReceipt, NewerPart, ReceiptProblem, ReceiptRead};
-use crate::catalog::{CopyPlace, UsedCopy, levels_of, maps_in, shadow_report};
+use crate::catalog::{CopyPlace, UsedCopy, levels_below, maps_in, shadow_report};
 use crate::compat::Access;
 use crate::folder::InstallFolder;
 use crate::inspect::{FolderState, Inspection, InstallationSummary, Relation};
@@ -521,9 +521,7 @@ impl Found {
         }
         // The game passes over a folder of no usable map and searches on, so a copy it then uses
         // tells nothing of a tree that holds none.
-        let levels = levels_of(expansion)
-            .split('/')
-            .fold(root.to_path_buf(), |path, name| path.join(name));
+        let levels = levels_below(root, expansion);
         if maps_in(&levels, expansion).is_ok_and(|maps| !maps.is_empty()) {
             Verdict::plain(ExpansionState::Shadowed)
         } else {
@@ -621,7 +619,9 @@ mod tests {
         ExpansionState, ExpansionStatus, StatusRead, StatusReason, status, status_reading,
         status_with,
     };
-    use crate::catalog::{ASSETS_FOLDER, CopyPlace, GAME_ASSETS, UsedCopy, levels_of};
+    use crate::catalog::{
+        ASSETS_FOLDER, CopyPlace, GAME_ASSETS, UsedCopy, below, levels_below, levels_of,
+    };
     use crate::compat::{Access, MIN_LAUNCHER};
     use crate::expansions::journal::ExpansionJournal;
     use crate::expansions::journal::tests::{
@@ -660,13 +660,6 @@ mod tests {
     /// An installation of the standard runtime of the first launcher's version.
     fn installation() -> (TempDir, PathBuf) {
         installation_of(MIN_LAUNCHER)
-    }
-
-    /// `relative`, whose names are split at `/`, below `folder`.
-    fn below(folder: &Path, relative: &str) -> PathBuf {
-        relative
-            .split('/')
-            .fold(folder.to_path_buf(), |path, name| path.join(name))
     }
 
     /// Which kind of map `expansion`'s trees hold.
@@ -741,7 +734,7 @@ mod tests {
     /// Lays out a copy of `expansion`'s maps, one map, where the game searching at `folder` finds
     /// it, and gives the folder the maps lie in.
     fn stray_copy(folder: &Path, expansion: Expansion) -> PathBuf {
-        let levels = below(folder, levels_of(expansion));
+        let levels = levels_below(folder, expansion);
         map_at(&levels, STRAY_MAP, kind_of(expansion)).unwrap();
         levels
     }
@@ -763,7 +756,7 @@ mod tests {
     /// The launcher's own tree of `expansion` in the installation at `root`, which the tests lay
     /// out with two maps, as the copy the game uses.
     fn own_copy(root: &Path, expansion: Expansion) -> Option<UsedCopy> {
-        copy(&below(root, levels_of(expansion)), CopyPlace::Own, 2)
+        copy(&levels_below(root, expansion), CopyPlace::Own, 2)
     }
 
     /// The status of `expansion` in the folder at `root` for the launcher of version `running`,
@@ -1112,7 +1105,7 @@ mod tests {
         let (dir, root) = installation();
         for expansion in Expansion::ALL {
             install(&root, expansion, TreeName::On);
-            let levels = below(&root, levels_of(expansion));
+            let levels = levels_below(&root, expansion);
             fs::remove_dir_all(&levels).unwrap();
             fs::create_dir(&levels).unwrap();
             let status = judged(&root, expansion);
@@ -1345,7 +1338,7 @@ mod tests {
             install(&root, expansion, TreeName::On);
             let outside = dir.path().join("outside").join(expansion.as_str());
             map_at(&outside, STRAY_MAP, kind_of(expansion)).unwrap();
-            let linked = below(&root.join(GAME_ASSETS), levels_of(expansion));
+            let linked = levels_below(&root.join(GAME_ASSETS), expansion);
             fs::create_dir_all(linked.parent().unwrap()).unwrap();
             link_folder(&linked, &outside).unwrap();
             let status = judged(&root, expansion);
