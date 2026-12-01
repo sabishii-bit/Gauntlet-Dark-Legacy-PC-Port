@@ -2445,7 +2445,8 @@ struct FolderView {
     noexec: Option<bool>,
     /// What refuses an install there, in the order the judging found them.
     blockers: Vec<FindingView>,
-    /// What to warn of, on Windows.
+    /// What to warn of: each Legends copy the game installed there would find, then, on Windows,
+    /// the folder's own warnings.
     warnings: Vec<FindingView>,
     /// What Windows shows of each entry on the path that is there, the nearest first.
     components: Vec<ComponentView>,
@@ -2649,10 +2650,12 @@ mod tests {
     use std::time::Duration;
 
     use gdl_extract::Expansion;
-    use gdl_files::{FolderProbe, Hold, PAYLOAD_NAMES, PhaseId, RelPath, root_utf16_len};
+    use gdl_files::{
+        FolderProbe, Hold, PAYLOAD_NAMES, PhaseId, RelPath, root_utf16_len, strip_verbatim,
+    };
     use gdl_fixtures::{
-        DiscSet, Edc, InstallFixture, RawEntry, RuntimeFiles, append_sections, backdate,
-        folder_names, make_alpha_markers, pretty_json, sha256_hex, snapshot, tiny_elf,
+        DiscSet, Edc, InstallFixture, MapKind, RawEntry, RuntimeFiles, append_sections, backdate,
+        folder_names, make_alpha_markers, map_at, pretty_json, sha256_hex, snapshot, tiny_elf,
     };
     use gdl_install::{
         Blocker, Changes, ComponentAttributes, DEFAULT_CONFIG, DOWNLOAD_PREFIX, DestinationReport,
@@ -5248,6 +5251,64 @@ mod tests {
                 eprintln!("skipped the verbatim path: the test's folder is on no drive");
             }
         }
+    }
+
+    #[test]
+    fn check_folder_warns_of_the_legends_copies_the_game_would_find() {
+        // A copy of each expansion's maps in the folder above the destination, which the game
+        // installed there would find: each is warned of in both reports, the N64 copy first, by
+        // its code, its rule and its canonical folder, before anything the machine's own folders
+        // call for. Both lie in the test's own folder, where the search stops.
+        let dir = tempfile::tempdir().unwrap();
+        let checkout = dir.path().join("Checkout");
+        let n64 = checkout.join("n64").join("extracted").join("levels");
+        map_at(&n64, "stray", MapKind::N64).unwrap();
+        let dreamcast = checkout
+            .join("dreamcast")
+            .join("extracted")
+            .join("native")
+            .join("levels");
+        map_at(&dreamcast, "levela1", MapKind::Dreamcast).unwrap();
+        let copies: Vec<Warning> = [(Expansion::N64, &n64), (Expansion::Dreamcast, &dreamcast)]
+            .into_iter()
+            .map(|(expansion, levels)| Warning::LegendsCopy {
+                expansion,
+                levels: strip_verbatim(&fs::canonicalize(levels).unwrap()),
+            })
+            .collect();
+        let destination = checkout.join("game");
+
+        let parsed: Value = serde_json::from_str(&checked(&destination, true)).unwrap();
+        assert_eq!(parsed["blockers"], json!([]));
+        let warnings = parsed["warnings"].as_array().expect("a list of warnings");
+        assert!(warnings.len() >= copies.len(), "{warnings:?}");
+        for (warning, copy) in warnings.iter().zip(&copies) {
+            let expected = json!({
+                "code": "expansion.shadowed",
+                "rule": "legendsCopy",
+                "detail": copy.to_string(),
+            });
+            assert_eq!(*warning, expected);
+        }
+        assert_only_the_machines_warnings(&Value::from(warnings[copies.len()..].to_vec()));
+
+        let text = checked(&destination, false);
+        let lines: Vec<String> = lines_of(&text)
+            .into_iter()
+            .filter(|(name, _)| name == "warning")
+            .map(|(_, line)| line)
+            .collect();
+        assert!(lines.len() >= copies.len(), "{text}");
+        for (line, copy) in lines.iter().zip(&copies) {
+            assert_eq!(*line, format!("expansion.shadowed (legendsCopy): {copy}"));
+        }
+        assert!(
+            lines[copies.len()..]
+                .iter()
+                .all(|line| is_the_machines_warning(line)),
+            "{text}"
+        );
+        assert!(!destination.exists());
     }
 
     #[test]
