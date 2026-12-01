@@ -500,7 +500,7 @@ mod tests {
     use gdl_files::{Cancel, Staging};
     use gdl_fixtures::{TarEntry, tar_gz};
     use gdl_release::{MAX_ASSET_LEN, Version, linux_member};
-    use tar::{EntryType, Header};
+    use tar::{EntryType, GnuExtSparseHeader, Header};
 
     use super::{
         EXTRA_ENTRY, INVALID_ARCHIVE, MAX_EXTENSION_LEN, MAX_EXTENSIONS, TRUNCATED_ARCHIVE,
@@ -557,6 +557,12 @@ mod tests {
         /// The entry, its header declaring `size` bytes whatever it holds.
         fn declaring(self, size: u64) -> Raw<'a> {
             Raw { size, ..self }
+        }
+
+        /// The entry, its GNU header saying that its sparse map runs on into the block after it.
+        fn map_running_on(mut self) -> Raw<'a> {
+            self.header.as_gnu_mut().unwrap().set_is_extended(true);
+            self
         }
     }
 
@@ -839,9 +845,17 @@ mod tests {
         assert_eq!(left, [member.as_str()]);
 
         // An extension declaring more is refused by its header, before tar reads it whole: one
-        // byte more of the same records, or a size no name needs, whatever follows it.
+        // byte more of the same records, or a size no name needs, whatever follows it. So is a
+        // member that is no regular file, before tar reads its sparse map: here one that runs on
+        // into a block after the header, out of order there, which tar would walk and refuse in
+        // its own words.
         let over = pax_naming(&member, most + 1);
         let named = format!("{member}\0");
+        let mut map = GnuExtSparseHeader::new();
+        for (block, (offset, length)) in map.sparse_mut().iter_mut().zip([(512, 512), (0, 512)]) {
+            block.set_offset(offset);
+            block.set_length(length);
+        }
         let refusals: Vec<(&str, Vec<Raw<'_>>, String)> = vec![
             (
                 "PAX records a byte past the bound",
@@ -888,6 +902,15 @@ mod tests {
                     "{PAX_NAME:?}, a XHeader entry of 100 bytes, past the {MAX_EXTENSIONS} \
                      extensions a member may have"
                 ),
+            ),
+            (
+                "a sparse member whose map runs on past its header",
+                vec![
+                    Raw::gnu(EntryType::GNUSparse, &member, map.as_bytes())
+                        .declaring(1024)
+                        .map_running_on(),
+                ],
+                format!("{member:?}, a GNUSparse entry of 1024 bytes"),
             ),
         ];
         for (what, entries, detail) in refusals {
