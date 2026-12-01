@@ -388,9 +388,11 @@ impl Listing {
     /// Lists every entry under `root` by its exact name, looking at `cancel` before each folder is
     /// listed, and never through a link: a link is listed, and what it leads to is not. An entry
     /// past either of `bounds`, counted with every entry listed before it, stops the walk at the
-    /// folder it is listing before another entry is read.
+    /// folder it is listing before another entry is read. Every entry read counts, those whose
+    /// paths read alike once what is not Unicode in them is replaced too.
     fn walk(root: &Path, bounds: TreeBounds, cancel: &Cancel) -> Result<Listing, VerifyError> {
         let mut entries = BTreeMap::new();
+        let mut listed: usize = 0;
         let mut name_bytes: usize = 0;
         let mut folders = vec![(root.to_path_buf(), String::new())];
         while let Some((folder, above)) = folders.pop() {
@@ -402,8 +404,9 @@ impl Listing {
             for entry in fs::read_dir(&folder).map_err(failed)? {
                 let entry = entry.map_err(failed)?;
                 let path = format!("{above}{}", entry.file_name().to_string_lossy());
+                listed = listed.saturating_add(1);
                 name_bytes = name_bytes.saturating_add(path.len());
-                if entries.len() >= bounds.entries || name_bytes > bounds.name_bytes {
+                if listed > bounds.entries || name_bytes > bounds.name_bytes {
                     return Err(VerifyError::TooLarge { path: folder });
                 }
                 let file_type = entry.file_type().map_err(|source| VerifyError::Io {
@@ -1168,7 +1171,7 @@ fn read_failure(error: FilesError, at: &Path) -> VerifyError {
 mod tests {
     use std::collections::BTreeMap;
     use std::error::Error;
-    use std::ffi::OsStr;
+    use std::ffi::{OsStr, OsString};
     use std::fs::{self, OpenOptions};
     use std::io::{self, Write};
     use std::path::{Path, PathBuf};
@@ -1485,6 +1488,30 @@ mod tests {
     fn walk_size(root: &Path) -> (usize, usize) {
         let entries = tree_entries(root);
         (entries.len(), entries.keys().map(String::len).sum())
+    }
+
+    /// The `index`th file name of `n` and a byte that is no part of UTF-8, as Linux holds one:
+    /// every such name reads alike once what is not Unicode in it is replaced.
+    #[cfg(unix)]
+    fn not_unicode(index: u8) -> OsString {
+        use std::os::unix::ffi::OsStringExt;
+
+        /// The first byte that is no part of UTF-8 on its own: a continuation byte.
+        const FIRST_CONTINUATION: u8 = 0x80;
+
+        OsString::from_vec(vec![b'n', FIRST_CONTINUATION + index])
+    }
+
+    /// The `index`th file name of `n` and an unpaired surrogate, as Windows holds one: every such
+    /// name reads alike once what is not Unicode in it is replaced.
+    #[cfg(windows)]
+    fn not_unicode(index: u8) -> OsString {
+        use std::os::windows::ffi::OsStringExt;
+
+        /// The first high surrogate, which pairs with nothing on its own.
+        const FIRST_HIGH_SURROGATE: u16 = 0xD800;
+
+        OsString::from_wide(&[u16::from(b'n'), FIRST_HIGH_SURROGATE + u16::from(index)])
     }
 
     #[test]
@@ -2357,6 +2384,17 @@ mod tests {
         walked_to_the_manifests(dir.path(), Expansion::N64, &bound);
         fs::write(folder.join("7.bin"), b"").unwrap();
         assert_eq!(too_large_at(dir.path(), Expansion::N64, &bound), folder);
+
+        // Every entry read counts, those whose paths read alike once what is not Unicode in them
+        // is replaced too, though the listing keeps them under one path: eight such names are
+        // within the bound, a ninth is not.
+        let dir = tempfile::tempdir().unwrap();
+        for index in 0..8 {
+            fs::write(dir.path().join(not_unicode(index)), b"").unwrap();
+        }
+        walked_to_the_manifests(dir.path(), Expansion::N64, &bound);
+        fs::write(dir.path().join(not_unicode(8)), b"").unwrap();
+        assert_eq!(too_large_at(dir.path(), Expansion::N64, &bound), dir.path());
 
         // A tree an extraction wrote is whole when the walk may list exactly its entries, and
         // refused, though nothing in it is damaged, when it may list one fewer.
