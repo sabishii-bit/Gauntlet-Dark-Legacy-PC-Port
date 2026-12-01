@@ -34,17 +34,22 @@
 #include "game/level/LevelWorld.h"
 #include "game/level/MissileStop.h"
 #include "game/mechanics/MechanicsFacade.h"
+#include "game/party/BodyCollision.h"
 #include "game/party/PlayerRuntime.h"
 namespace gdl::game {
 struct GeneratorFeedbackEmission;
 class ImportedOpponentCues;
 /** How a player's step answers the swarm, great ones and boss it runs into (PlayerMotion,
  * pmotion.c 1385-1417): a charge whose pick is one of the swarm runs on through it at three
- * quarters of its pace; otherwise under Auto Attack it stops dead, and without it slides along
- * them, a charge passing the swarm it does not pick. */
+ * quarters of its pace; otherwise under Auto Attack, or standing still on a floor that has not
+ * moved, it stops dead, and without either it is trimmed toward the point the pick puts it out
+ * to, the rest of the way left to its push velocity. */
 struct CreatureContact {
     bool autoAttack = false; ///< the room's Auto Melee and the character's own control
     bool charging = false;   ///< the body is in its charge (SHOVE)
+    /** Its step goes under a thousandth along the ground, standing on a floor no more than a
+     * thousandth from the one it stood on (PlayerCollideFloor's 0, pmotion.c 4391-4398). */
+    bool stillOnFloor = false;
 };
 /** What a player's step meets of the swarm, the great ones and the boss, and which of them is
  * its pick, as PlayerCollideItems finds them (pmotion.c 4101-4189): the one of the swarm met
@@ -58,6 +63,11 @@ struct ItemContact {
     bool boss = false;
     s32 count = 0; ///< each of the swarm met, walled off or not; one for a great one or boss
     f32 endpointDistance = 0; ///< how far along the ground the pick's contact lies from the end
+    /** Where the pick stands and how wide, as a step that meets it is put out from it
+     * (pmotion.c 4195-4219): one of the swarm by its coll_pos and rad, a great one or boss by its
+     * c.pos and wallRadius, whatever part of it was met. */
+    Vec3 centre{0};
+    f32 radius = 0;
 };
 /** Level enemy population, damage/reward routing and following combat cues.
  * Owns enemy archives, missiles, generators and the boss meter. Borrowed level services
@@ -221,8 +231,11 @@ public:
      * by the port's flat distance. A body a wall keeps from the step still counts. */
     ItemContact collideItems(const PlayerActor& player, const Vec3& from, const Vec3& to,
                              f32 range) const;
-    Vec3 resolveMovement(const PlayerActor& player, const Vec3& from, const Vec3& to,
-                         CreatureContact contact = {}) const;
+    /** Where `player`'s step from `from` to `to`, its feet, ends once what it meets has answered
+     * it as `contact` says (PlayerMotion, pmotion.c 1355-1417), then the generators and the walls
+     * have held it; trimmed, with the rest of the way out of its pick. */
+    CreatureStep resolveMovement(const PlayerActor& player, const Vec3& from, const Vec3& to,
+                                 CreatureContact contact = {}) const;
     /** Routes a contact by player identity; a breath or gated blow then holds its player off
      * for the blow's own breath gap, which every great one's breath and gated blow honours. */
     static bool applyCritterBlow(const CombatBlow& blow, std::span<PlayerRuntime> players,

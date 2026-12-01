@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <array>
 
 #include <catch2/catch_approx.hpp>
@@ -17,16 +16,6 @@ namespace {
 using namespace gdl;
 using namespace gdl::game;
 using Catch::Approx;
-
-TEST_CASE("body movement sweeps before contact instead of tunnelling through",
-          "[game][collision]") {
-    const std::array bodies{MissileTarget{0, {0, 0, 5}, 2, 6}};
-    const Vec3 stop = BodyCollision::resolve({0, 0, 0}, {0, 0, 20}, 1, 6, bodies);
-    CHECK(stop.z == Approx(2));
-    CHECK(stop.x == 0);
-    CHECK(BodyCollision::resolve({0, 7, 0}, {0, 7, 20}, 1, 6, bodies) == Vec3{0, 7, 20});
-    CHECK(BodyCollision::resolve({0, -8, 0}, {0, -8, 20}, 1, 6, bodies) == Vec3{0, -8, 20});
-}
 
 TEST_CASE("item movement keeps box corners and height instead of substituting a round body",
           "[game][collision][generator-collision]") {
@@ -64,18 +53,33 @@ TEST_CASE("a player's step is held a whole width off a generator's box",
     for (const WorldCollision* world : std::array<const WorldCollision*, 2>{nullptr, &floor}) {
         CAPTURE(world != nullptr);
         const Vec3 stop =
-            BodyCollision::resolveMovement(player, {0, 0, 0}, {0, 0, 4}, {}, generators, world);
+            BodyCollision::resolveMovement(player, {0, 0, 0}, {0, 0, 4}, generators, world);
         CHECK(stop.x == 0);
         CHECK(stop.z == Approx(4 - player.reach()));
         // Held there, a step along the box goes on, and one back off it goes freely.
-        const Vec3 along = BodyCollision::resolveMovement(player, stop, stop + Vec3{0.5f, 0, 0}, {},
+        const Vec3 along = BodyCollision::resolveMovement(player, stop, stop + Vec3{0.5f, 0, 0},
                                                           generators, world);
         CHECK(along.x == Approx(0.5f));
         CHECK(along.z == Approx(stop.z));
         const Vec3 back =
-            BodyCollision::resolveMovement(player, stop, Vec3{0, 0, 0}, {}, generators, world);
+            BodyCollision::resolveMovement(player, stop, Vec3{0, 0, 0}, generators, world);
         CHECK(glm::length(back) < 1e-5f);
     }
+}
+
+TEST_CASE("a step that meets nothing goes as it was taken, and one too short to measure stays",
+          "[game][collision]") {
+    // Its way along the ground added back to where it began, as a free step has always gone.
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, Vec3{0}, 0);
+    const Vec3 from{18.8f, 0.2f, 0.7f};
+    const Vec3 to{18.8f + 1.0f / 3.0f, 0.5f, 0.6f};
+    const Vec3 way = to - from;
+    CHECK(BodyCollision::resolveMovement(player, from, to, {}, nullptr) ==
+          Vec3{from.x + way.x, to.y, from.z + way.z});
+    // Under a hundred-thousandth along the ground it is not taken, though it keeps its height.
+    CHECK(BodyCollision::resolveMovement(player, from, from + Vec3{5e-6f, 0.25f, 5e-6f}, {},
+                                         nullptr) == Vec3{from.x, from.y + 0.25f, from.z});
 }
 
 TEST_CASE("a step is trimmed toward a point out of what it met, axis by axis, as "
@@ -111,43 +115,7 @@ TEST_CASE("a step is trimmed toward a point out of what it met, axis by axis, as
     CHECK(trim.away.z == Approx(0.4f));
 }
 
-TEST_CASE("body movement slides and lets an overlapping spawn escape", "[game][collision]") {
-    const std::array bodies{MissileTarget{0, {0, 0, 5}, 2, 6}};
-    const Vec3 slide = BodyCollision::resolve({0, 0, 0}, {4, 0, 10}, 1, 6, bodies);
-    CHECK(slide.x > 0);
-    CHECK(glm::distance(Vec2{slide.x, slide.z}, Vec2{0, 5}) >= 3 - 1e-5f);
-    CHECK(BodyCollision::resolve({0, 0, 3}, {0, 0, 1}, 1, 6, bodies) == Vec3{0, 0, 1});
-    CHECK(BodyCollision::resolve({0, 0, 3}, {0, 0, 4}, 1, 6, bodies) == Vec3{0, 0, 3});
-    CHECK(BodyCollision::resolve({0, 0, 5}, {0, 0, 6}, 1, 6, bodies) == Vec3{0, 0, 6});
-}
-
-TEST_CASE("a creature slide cannot tunnel through a neighbouring creature", "[game][collision]") {
-    const std::array bodies{MissileTarget{0, {-2, 0, 5}, 2, 6}, MissileTarget{1, {2, 0, 5}, 2, 6}};
-    const Vec3 stop = BodyCollision::resolve({0, 0, 0}, {0, 0, 20}, 1, 6, bodies);
-    CHECK(stop.z < 5);
-    for (const auto& body : bodies) {
-        CHECK(glm::distance(Vec2{stop.x, stop.z}, Vec2{body.base.x, body.base.z}) >= 3 - 1e-4f);
-    }
-}
-
-TEST_CASE("a slide resting against a body goes on round it", "[game][collision]") {
-    // A warrior's footprint walking north in quarter steps past a grunt's: a step that ends a
-    // rounding inside the reach slides on along it, rather than meeting it again where it stands.
-    const std::array bodies{MissileTarget{0, {0, 0, 0}, 1.5f, 6}};
-    Vec3 at{0.6f, 0, -6};
-    f32 nearest = glm::length(Vec2{at.x, at.z});
-    for (s32 step = 0; step < 64; ++step) {
-        const Vec3 from = at;
-        at = BodyCollision::resolve(from, from + Vec3{0, 0, 0.25f}, 0.75f, 5, bodies);
-        nearest = std::min(nearest, glm::length(Vec2{at.x, at.z}));
-        CAPTURE(step, at.x, at.z);
-        REQUIRE(glm::distance(at, from) > 0.05f);
-    }
-    CHECK(nearest >= 2.25f - 1e-4f);
-    CHECK(at.z > 2.25f);
-}
-
-TEST_CASE("a contact cylinder holds the collision centre at its radius and only within its height",
+TEST_CASE("a contact cylinder widens a part by the player's width across and up or down",
           "[game][collision][critter-contact]") {
     // A part two and a half wide and five high, met by a width of one and a half
     // (CritterExpNodeColSub): four across, and four up or down from its middle at y 4.
@@ -156,34 +124,6 @@ TEST_CASE("a contact cylinder holds the collision centre at its radius and only 
     CHECK(cylinder.centre == Vec3{0, 4, 10});
     CHECK(cylinder.radius == 4);
     CHECK(cylinder.halfHeight == 4);
-    const std::array cylinders{cylinder};
-    constexpr f32 kCentre = 2.5f; ///< the collision centre over the feet
-    const auto walk = [&](f32 feet) {
-        return BodyCollision::resolve({0, feet, 0}, {0, feet, 20}, 0.75f, 5, {}, kCentre,
-                                      cylinders);
-    };
-    const Vec3 stop = walk(0);
-    CHECK(stop.x == 0);
-    CHECK(stop.z == Approx(6));
-    // The band's edges still hold the centre; just past them it walks on.
-    CHECK(walk(5.5f).z == Approx(6));
-    CHECK(walk(-2.5f).z == Approx(6));
-    CHECK(walk(5.51f) == Vec3{0, 5.51f, 20});
-    CHECK(walk(-2.51f) == Vec3{0, -2.51f, 20});
-}
-
-TEST_CASE("bodies and contact cylinders share one sweep", "[game][collision][critter-contact]") {
-    const std::array bodies{MissileTarget{0, {-2, 0, 5}, 2, 6}};
-    const std::array cylinders{
-        BodyCollision::critterContact(MissileTarget{1, {2, 0, 5}, 1.5f, 6}, 1.5f)};
-    REQUIRE(cylinders.front().radius == 3);
-    const Vec3 stop = BodyCollision::resolve({0, 0, 0}, {0, 0, 20}, 1, 6, bodies, 2.5f, cylinders);
-    CHECK(stop.z < 5);
-    CHECK(glm::distance(Vec2{stop.x, stop.z}, Vec2{-2, 5}) >= 3 - 1e-4f);
-    CHECK(glm::distance(Vec2{stop.x, stop.z}, Vec2{2, 5}) >= 3 - 1e-4f);
-    // Without cylinders the sweep is the bodies' own.
-    CHECK(BodyCollision::resolve({0, 0, 0}, {3, 0, 20}, 1, 6, bodies, 2.5f, {}) ==
-          BodyCollision::resolve({0, 0, 0}, {3, 0, 20}, 1, 6, bodies));
 }
 
 TEST_CASE("a step meets a contact cylinder as the original's line-cylinder test does",

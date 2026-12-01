@@ -118,10 +118,8 @@ struct FieldsFoe {
     static Vec3 toFoe() { return {std::sin(kToFoe), 0, std::cos(kToFoe)}; }
     const PlayerActor& actor() const { return *scene.actor(kPlayer); }
     Vec3 foeAt() const { return scene.enemies().positionOf(foe); }
-    /** The original holds the collision centre col_radius, the whole width, off the body. */
+    /** The original meets the collision centre col_radius, the whole width, off the body. */
     f32 held() const { return actor().reach() + scene.enemies().radiusOf(foe); }
-    /** The port's slide holds the feet a footprint off it. */
-    f32 footprint() const { return actor().radius() + scene.enemies().radiusOf(foe); }
     /** The foe as a swing takes aim at it. */
     MissileTarget aimedAt() const {
         const auto targets = scene.enemies().targets();
@@ -145,13 +143,16 @@ struct FieldsFoe {
     }
 };
 
-TEST_CASE("Auto Melee stops a strafing hero dead against an enemy while the hero's own Auto "
-          "Attack is on, and otherwise the hero slides along",
-          "[game][screens][assets][auto-attack-stop]") {
+TEST_CASE("a strafing hero is held where it runs into an enemy, by Auto Melee's stop while the "
+          "hero's own Auto Attack is on and otherwise by the original's trim",
+          "[game][screens][assets][auto-attack-stop][auto-attack-off]") {
     // With Auto Attack on, PlayerMotion zeroes a step that would end within col_radius of the body
     // of one of the swarm (0x80082820-0x8008283C). A strafe never forces Auto Attack's swing
-    // (motions 9 to 12), so only the stop holds the hero; without the room's Auto Melee, or with
-    // the hero's own control off, the port slides it along the body.
+    // (motions 9 to 12), so only the stop holds the hero. Without the room's Auto Melee, or with
+    // the hero's own control off, the step is trimmed toward the point the grunt puts it out to,
+    // 2.5 off its middle, inside that reach (pmotion.c 4195-4232, 3262-3302): the strafe heads on
+    // toward that point along both ground axes, so it is held where it began all the same, and
+    // the push it leaves is spent on the steps held after it.
     const auto root =
         test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path().parent_path().parent_path();
     const s32 fps = GENERATE(30, 60);
@@ -179,13 +180,11 @@ TEST_CASE("Auto Melee stops a strafing hero dead against an enemy while the hero
     }
     const Vec3 at = fields.foeAt();
     const f32 held = fields.held();
-    const f32 footprint = fields.footprint();
     REQUIRE(across(start, at) > held + 2);
     f32 stride = 0;
     f32 nearest = across(start, at);
     std::optional<Vec3> rest;
-    std::optional<Vec3> touched;
-    for (s32 frame = 0; frame < fps * 3 && !rest && !touched; ++frame) {
+    for (s32 frame = 0; frame < fps * 3 && !rest; ++frame) {
         const Vec3 before = actor.position();
         fields.move(kStrafe, true);
         const f32 moved = across(actor.position(), before);
@@ -197,34 +196,19 @@ TEST_CASE("Auto Melee stops a strafing hero dead against an enemy while the hero
         if (stride > 0 && moved < 1e-4f) {
             rest = actor.position();
         }
-        // A slide's tangent carries the feet a little out again by the frame's end.
-        if (gap <= footprint + 0.05f) {
-            touched = actor.position();
-        }
     }
     REQUIRE(stride > 0);
-    CAPTURE(stride, nearest, held, footprint);
-    if (stops) {
-        REQUIRE(rest);
-        CAPTURE(across(*rest, at));
-        CHECK(across(*rest, at) >= held - 1e-4f);
-        CHECK(across(*rest, at) <= held + stride + 1e-4f);
-        for (s32 frame = 0; frame < 90; ++frame) {
-            fields.move(kStrafe, true);
-            nearest = std::min(nearest, across(actor.position(), at));
-            CHECK(across(actor.position(), *rest) < 1e-4f);
-        }
-        CHECK(nearest >= held - 1e-4f);
-    } else {
-        // It comes inside the original's distance to the footprint and goes on along the body.
-        REQUIRE(touched);
-        for (s32 frame = 0; frame < 90 && across(actor.position(), *touched) <= 1; ++frame) {
-            fields.move(kStrafe, true);
-            CHECK(across(actor.position(), at) >= footprint - 1e-3f);
-        }
-        CHECK(across(actor.position(), *touched) > 1);
-        CHECK(nearest < held);
+    CAPTURE(stride, nearest, held, stops);
+    REQUIRE(rest);
+    CAPTURE(across(*rest, at));
+    CHECK(across(*rest, at) >= held - 1e-4f);
+    CHECK(across(*rest, at) <= held + stride + 1e-4f);
+    for (s32 frame = 0; frame < 90; ++frame) {
+        fields.move(kStrafe, true);
+        nearest = std::min(nearest, across(actor.position(), at));
+        CHECK(across(actor.position(), *rest) < 1e-4f);
     }
+    CHECK(nearest >= held - 1e-4f);
     // Walking straight away frees the hero either way.
     const Vec3 freed = actor.position();
     const Vec3 away = freed - at;
@@ -256,7 +240,7 @@ TEST_CASE("under Auto Melee a hero's charge at an enemy runs on where a step sto
         fields.move(FieldsFoe::kToFoe, false);
         nearest = std::min(nearest, across(fields.actor().position(), at));
     }
-    CAPTURE(nearest, fields.held(), fields.footprint());
+    CAPTURE(nearest, fields.held());
     CHECK(nearest < fields.held() - 0.25f);
     CHECK(fields.scene.enemies().healthOf(fields.foe) < health);
 }
@@ -304,7 +288,9 @@ TEST_CASE("a hero without the Anti-Death halo walking at Death is held off him a
           "[game][screens][assets][death][auto-attack-stop][auto-melee]") {
     // PlayerCollideItems passes only IT of the swarm, so Death is met at col_radius and his
     // radius (pmotion.c 4126-4145): with Auto Attack the step stops dead there
-    // (0x80082820-0x8008283C), and otherwise the port's slide holds the feet a footprint off him.
+    // (0x80082820-0x8008283C), and otherwise it is trimmed toward the point he puts it out to,
+    // 2.5 off his middle, inside that reach, which holds a walk at him where it began all the
+    // same (pmotion.c 4195-4232).
     // What the stopped step met seeds the forced swing, which asks nothing of his type
     // (0x80083078-0x800830C4).
     const auto root =
@@ -317,7 +303,6 @@ TEST_CASE("a hero without the Anti-Death halo walking at Death is held off him a
     FieldsFoe fields{root, fps, controls, -FieldsFoe::toFoe(), 0, kDeathKind};
     const PlayerActor& actor = fields.actor();
     const f32 held = fields.held();
-    const f32 footprint = fields.footprint();
     REQUIRE(across(actor.position(), fields.foeAt()) > held + 2);
     f32 nearest = across(actor.position(), fields.foeAt());
     f32 stride = 0;
@@ -343,17 +328,12 @@ TEST_CASE("a hero without the Anti-Death halo walking at Death is held off him a
         swung = swung || fields.scene.animator(FieldsFoe::kPlayer)->meleeing();
     }
     REQUIRE(stride > 0);
-    CAPTURE(nearest, stride, held, footprint);
+    CAPTURE(nearest, stride, held);
     // Held off, he still comes to his own touch and drains.
     CHECK(drained);
     CHECK(swung == stops);
-    if (stops) {
-        REQUIRE(rest);
-        CHECK(nearest >= held - 1e-4f);
-        CHECK(nearest <= held + stride + 1e-4f);
-    } else {
-        CHECK(nearest >= footprint - 1e-3f);
-        CHECK(nearest < held);
-    }
+    REQUIRE(rest);
+    CHECK(nearest >= held - 1e-4f);
+    CHECK(nearest <= held + stride + 1e-4f);
 }
 } // namespace

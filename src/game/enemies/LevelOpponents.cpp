@@ -11,6 +11,7 @@
 
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
+#include "engine/math/ApproximateLength.h"
 #include "engine/math/PortableMath.h"
 
 #include "game/characters/Progression.h"
@@ -75,6 +76,9 @@ constexpr f32 kBlastSeconds = 1.0f; ///< the blast's and the cloud's first stage
 constexpr f32 kCloudSeconds = 2.0f / 3.0f;
 constexpr f32 kPlacementWakeReach = 10.0f; ///< a trigger wakes the placed enemy nearest within
 constexpr f32 kSwarmChargePace = 0.75f;    ///< lbl_80347C00, 0x80082740: a charge through the swarm
+/** A step's end nearer its pick's middle than this has no way out, and is held where it began
+ * (lbl_80347D68, compared in double at 0x80087D68). */
+constexpr f64 kNoWayOut = 0.001;
 
 bool cloudRealm(const std::string& level) {
     return !level.empty() && (level.front() == 'G' || level.front() == 'K');
@@ -563,30 +567,37 @@ ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& 
                                         &met.count);
     if (met.enemy) {
         met.endpointDistance = swarmDistance;
+        met.centre = m_enemies.positionOf(*met.enemy);
+        met.radius = m_enemies.radiusOf(*met.enemy);
     }
     // CritterMoveNodeCol answers the first great one met, by its solid parts or else its body;
     // no boss part is solid, so a boss is met by its body. It takes the pick only when strictly
     // nearer the step's end, or when a wall kept the swarm's from it (pmotion.c 4171-4188).
-    auto volumes = m_critters.targets(true);
-    const usize greatOnes = volumes.size();
-    const auto boss = m_bosses.targets(true);
-    volumes.insert(volumes.end(), boss.begin(), boss.end());
-    for (usize i = 0; i < volumes.size(); ++i) {
-        const ContactCylinder cylinder = BodyCollision::critterContact(volumes[i], range);
-        Vec3 touch{0.0f};
-        if (!movementTouchesBody(start, end, cylinder.centre, cylinder.radius, cylinder.halfHeight,
-                                 &touch)) {
-            continue;
+    const auto meets = [&](const Combatant& fighter, bool boss) {
+        for (const MissileTarget& volume : fighter.bodyTargets(true)) {
+            const ContactCylinder cylinder = BodyCollision::critterContact(volume, range);
+            Vec3 touch{0.0f};
+            if (!movementTouchesBody(start, end, cylinder.centre, cylinder.radius,
+                                     cylinder.halfHeight, &touch)) {
+                continue;
+            }
+            ++met.count;
+            const f32 distance = portable::hypot(touch.x - end.x, touch.z - end.z);
+            if (!met.enemy || distance < met.endpointDistance) {
+                met.enemy.reset();
+                met.critter = volume;
+                met.boss = boss;
+                met.endpointDistance = distance;
+                met.centre = fighter.origin();
+                met.radius = fighter.data()->wallRadius();
+            }
+            return true;
         }
-        ++met.count;
-        const f32 distance = portable::hypot(touch.x - end.x, touch.z - end.z);
-        if (!met.enemy || distance < met.endpointDistance) {
-            met.enemy.reset();
-            met.critter = volumes[i];
-            met.boss = i >= greatOnes;
-            met.endpointDistance = distance;
-        }
-        break;
+        return false;
+    };
+    if (std::ranges::none_of(m_critters.fighters(),
+                             [&](const Combatant& fighter) { return meets(fighter, false); })) {
+        meets(m_bosses.fighter(), true);
     }
     return met;
 }
@@ -595,40 +606,53 @@ Vec3 LevelOpponents::itemStep(const PlayerActor& player, const Vec3& from, const
     return BodyCollision::holdOff(player, from, to, m_generators.obstacles());
 }
 
-Vec3 LevelOpponents::resolveMovement(const PlayerActor& player, const Vec3& from, const Vec3& to,
-                                     CreatureContact contact) const {
-    if (contact.charging || contact.autoAttack) {
-        const ItemContact met = collideItems(player, from, to, player.reach());
-        // A charge whose pick is one of the swarm runs on into it at three quarters of the step
-        // the generators leave, before Auto Attack is asked (0x80082724-0x80082760).
-        if (contact.charging && met.enemy) {
-            const Vec3 d = itemStep(player, from, to) - from;
-            return from + Vec3{kSwarmChargePace * d.x, d.y, kSwarmChargePace * d.z};
-        }
-        // Auto Attack stops the step dead and keeps only its rise (0x80082820-0x8008283C).
-        if (contact.autoAttack && (met.enemy || met.critter)) {
-            return {from.x, to.y, from.z};
-        }
+CreatureStep LevelOpponents::resolveMovement(const PlayerActor& player, const Vec3& from,
+                                             const Vec3& to, CreatureContact contact) const {
+    const ItemContact met = collideItems(player, from, to, player.reach());
+    // A charge whose pick is one of the swarm runs on into it at three quarters of the step the
+    // generators leave, before Auto Attack is asked (0x80082724-0x80082760).
+    if (contact.charging && met.enemy) {
+        const Vec3 d = itemStep(player, from, to) - from;
+        return {from + Vec3{kSwarmChargePace * d.x, d.y, kSwarmChargePace * d.z}};
     }
     const auto generators = m_generators.obstacles();
     const auto* walls = m_resources ? &m_resources->world.collision() : nullptr;
-    if (contact.autoAttack) {
-        // Auto Attack never slides a step along a creature or a boss's limbs (pmotion.c
-        // 1412-1414); only the generators and the walls put it out. The creatures are met again
-        // along the step those leave, so a push out of a wall cannot carry it into one.
-        const Vec3 resolved =
-            BodyCollision::resolveMovement(player, from, to, {}, generators, walls);
-        const ItemContact met = collideItems(player, from, resolved, player.reach());
-        return met.enemy || met.critter ? Vec3{from.x, to.y, from.z} : resolved;
+    const Vec3 stopped{from.x, to.y, from.z};
+    if (!met.enemy && !met.critter) {
+        // Only the generators and the walls put a step that meets nothing out. Under Auto Attack
+        // the creatures are met again along the step those leave, so that a push out of a wall
+        // cannot carry it into one.
+        const Vec3 resolved = BodyCollision::resolveMovement(player, from, to, generators, walls);
+        if (contact.autoAttack) {
+            const ItemContact again = collideItems(player, from, resolved, player.reach());
+            if (again.enemy || again.critter) {
+                return {stopped};
+            }
+        }
+        return {resolved};
     }
-    // A charge passes the swarm it does not pick; it slides only along the great ones and boss.
-    auto bodies = contact.charging ? std::vector<MissileTarget>{} : m_enemies.targets();
-    const auto critters = m_critters.targets(true);
-    const auto bosses = m_bosses.targets();
-    bodies.insert(bodies.end(), bosses.begin(), bosses.end());
-    // A slide along a creature must still respect the level walls. If wall resolution
-    // would move back inside a creature, retain the already-safe pre-step position.
-    return BodyCollision::resolveMovement(player, from, to, bodies, generators, walls, critters);
+    // Auto Attack, or a body standing still on a floor that has not moved (PlayerCollideFloor's
+    // 0, which counts as a wall), stops the step dead but for its rise (pmotion.c 1240-1242,
+    // 1412-1414; 0x80082820-0x8008283C).
+    if (contact.autoAttack || contact.stillOnFloor) {
+        return {stopped};
+    }
+    // Otherwise PlayerCollideWalls trims the step toward the point the one creature it met puts
+    // its end out to: from the creature's middle, to the whole width and the creature's width
+    // cut to a whole number, by the fast length. Two met, or an end with no way out, hold it
+    // where it began (PlayerCollideItems, pmotion.c 4195-4232; fctiwz at 0x80087D08 and
+    // 0x80087D40, then fmadds).
+    Vec3 hit = from;
+    if (met.count == 1) {
+        const Vec3 out{to.x - met.centre.x, 0.0f, to.z - met.centre.z};
+        const f32 distance = approximateFlatLength(out);
+        if (static_cast<f64>(distance) > kNoWayOut) {
+            const f32 scale = (player.reach() + std::trunc(met.radius) - distance) / distance;
+            hit = {std::fma(out.x, scale, to.x), to.y, std::fma(out.z, scale, to.z)};
+        }
+    }
+    const BodyCollision::Trim trim = BodyCollision::trimToward(from, to, hit);
+    return {BodyCollision::resolveMovement(player, from, trim.to, generators, walls), trim.away};
 }
 
 bool LevelOpponents::saveLocal(LocalSnapshot& saved) const {

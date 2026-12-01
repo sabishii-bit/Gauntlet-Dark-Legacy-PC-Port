@@ -24,9 +24,11 @@
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/DamageTypes.h"
 #include "game/combat/PowerupFlags.h"
+#include "game/enemies/DeathTestSupport.h"
 #include "game/enemies/LevelOpponents.h"
 #include "game/enemies/ScriptedOpponents.h"
 #include "game/hud/PowerupSelector.h"
+#include "game/party/FloorRiding.h"
 #include "game/party/PartyCollision.h"
 #include "game/party/PartyCombo.h"
 #include "game/party/PartyMotion.h"
@@ -161,11 +163,10 @@ test::MotionScript orderLog(std::vector<std::string>& log) {
                     note("itemStep", i);
                     return to;
                 },
-            .resolveMovement =
-                [note](usize i, const Vec3&, const Vec3& to) {
-                    note("resolveMovement", i);
-                    return to;
-                },
+            .resolveMovement = [note](usize i, const Vec3&, const Vec3& to, bool) -> CreatureStep {
+                note("resolveMovement", i);
+                return {to};
+            },
             .startPoint = [&log]() -> std::optional<Vec3> {
                 log.emplace_back("startPoint");
                 return std::nullopt;
@@ -329,13 +330,14 @@ TEST_CASE("contact segments preserve attempted movement and replace camera repla
     f.inputs[3].move = {glm::normalize(Vec2{1, 1}), 1};
     const Vec3 origin = player.actor.followPoint();
     std::vector<Vec3> attempted;
-    f.events.resolveMovement = [&](usize i, const Vec3& from, const Vec3& to) {
+    f.events.resolveMovement = [&](usize i, const Vec3& from, const Vec3& to,
+                                   bool) -> CreatureStep {
         REQUIRE(i == 0);
         REQUIRE(player.attackStep);
         CHECK(player.attackStep->from == origin);
         CHECK(player.attackStep->to == to + origin);
         attempted.push_back(to);
-        return from + (to - from) * 0.5f;
+        return {from + (to - from) * 0.5f};
     };
     std::vector<Vec3> limited;
     f.events.limitMovement = [&](usize i, const Vec3& from, const Vec3& to) {
@@ -1058,8 +1060,8 @@ TEST_CASE("party motion resolves creatures before camera limits and snapshots",
           "[game][party-motion][collision]") {
     Fixture f;
     f.inputs[3].move = MoveInput{Vec2{0, 1}, 1};
-    f.events.resolveMovement = [](usize, const Vec3& from, const Vec3& to) {
-        return Vec3{from.x, to.y, from.z};
+    f.events.resolveMovement = [](usize, const Vec3& from, const Vec3& to, bool) -> CreatureStep {
+        return {Vec3{from.x, to.y, from.z}};
     };
     f.events.limitMovement = [](usize, const Vec3& from, const Vec3& to) {
         CHECK(from == to);
@@ -1084,9 +1086,9 @@ TEST_CASE("the shared view holds a step as the creatures met it, so they slow a 
     Fixture f;
     f.players[1].life = PlayerLife::InTower;
     f.inputs[3].move = walk;
-    f.events.resolveMovement = [](usize, const Vec3& from, const Vec3& to) {
+    f.events.resolveMovement = [](usize, const Vec3& from, const Vec3& to, bool) -> CreatureStep {
         const Vec3 step = to - from;
-        return from + Vec3{0.75f * step.x, step.y, 0.75f * step.z};
+        return {from + Vec3{0.75f * step.x, step.y, 0.75f * step.z}};
     };
     // An edge of the view that refuses any step along x.
     f.events.limitMovement = [](usize, const Vec3& from, const Vec3& to) {
@@ -1108,8 +1110,8 @@ TEST_CASE("collision corrections cannot push a player through a level wall",
     wall.normal = Vec3{-1, 0, 0};
     f.collision.build({floor, wall});
     SECTION("large creature or fixture correction crosses a thin wall") {
-        f.events.resolveMovement = [](usize i, const Vec3&, const Vec3& to) {
-            return i == 0 ? to + Vec3{4, 0, 0} : to;
+        f.events.resolveMovement = [](usize i, const Vec3&, const Vec3& to, bool) -> CreatureStep {
+            return {i == 0 ? to + Vec3{4, 0, 0} : to};
         };
     }
     SECTION("another party member crowds the player against the wall") {
@@ -1135,8 +1137,9 @@ TEST_CASE("creature corrections stay on the Desert entrance walkway",
         f.players[0].actor.place(Vec3{-60.875f, 0.7265625f, 29.8125f});
         f.players[0].actor.settle(f.collision);
         const f32 startHeight = f.players[0].actor.position().y;
-        f.events.resolveMovement = [direction](usize i, const Vec3&, const Vec3& to) {
-            return i == 0 ? to + Vec3{direction * 4, 0, 0} : to;
+        f.events.resolveMovement = [direction](usize i, const Vec3&, const Vec3& to,
+                                               bool) -> CreatureStep {
+            return {i == 0 ? to + Vec3{direction * 4, 0, 0} : to};
         };
         for (s32 tick = 0; tick < 30; ++tick) {
             f.step();
@@ -2212,8 +2215,8 @@ TEST_CASE("Death contact is queried before input and drained only after movement
         }
         return std::nullopt;
     };
-    f.events.resolveMovement = [](usize i, const Vec3&, const Vec3& to) {
-        return i == 0 ? Vec3{0, 0, 0.1f} : to;
+    f.events.resolveMovement = [](usize i, const Vec3&, const Vec3& to, bool) -> CreatureStep {
+        return {i == 0 ? Vec3{0, 0, 0.1f} : to};
     };
     f.events.grabDeath = [&](usize i, s32 ticks, bool allowed, f32) -> std::optional<Vec3> {
         if (i == 0) {
@@ -2360,8 +2363,8 @@ TEST_CASE("a step stopped dead at a creature still shoves the member it ran into
     // walker's step, not the shove it gave.
     Fixture f;
     standInTheWay(f);
-    f.events.resolveMovement = [](usize i, const Vec3& from, const Vec3& to) {
-        return i == 0 ? Vec3{from.x, to.y, from.z} : to;
+    f.events.resolveMovement = [](usize i, const Vec3& from, const Vec3& to, bool) -> CreatureStep {
+        return {i == 0 ? Vec3{from.x, to.y, from.z} : to};
     };
     f.step();
     CHECK(f.players[0].actor.position() == Vec3{0});
@@ -2378,14 +2381,14 @@ TEST_CASE("a creature's slide does not bend the shove",
     f.players[1].actor.place(Vec3{0, 0, apart + 0.02f});
     f.inputs[3].move = MoveInput{Vec2{0, 1}, 1};
     // Round a creature: half the step, turned a twelfth of a turn.
-    f.events.resolveMovement = [](usize i, const Vec3& from, const Vec3& to) {
+    f.events.resolveMovement = [](usize i, const Vec3& from, const Vec3& to, bool) -> CreatureStep {
         if (i != 0) {
-            return to;
+            return {to};
         }
         const f32 turn = std::numbers::pi_v<f32> / 6.0f;
         const Vec3 step = to - from;
-        return from + 0.5f * Vec3{step.x * std::cos(turn) + step.z * std::sin(turn), step.y,
-                                  step.z * std::cos(turn) - step.x * std::sin(turn)};
+        return {from + 0.5f * Vec3{step.x * std::cos(turn) + step.z * std::sin(turn), step.y,
+                                   step.z * std::cos(turn) - step.x * std::sin(turn)}};
     };
     f.step();
     CHECK(f.players[1].knockback.pushed());
@@ -2418,8 +2421,8 @@ TEST_CASE("IT passes on the raw step even when a creature stops it",
             tagged.push_back(i);
         }
     };
-    f.events.resolveMovement = [](usize i, const Vec3& from, const Vec3& to) {
-        return i == 0 ? Vec3{from.x, to.y, from.z} : to;
+    f.events.resolveMovement = [](usize i, const Vec3& from, const Vec3& to, bool) -> CreatureStep {
+        return {i == 0 ? Vec3{from.x, to.y, from.z} : to};
     };
     f.players[0].itTicks = PartyMotion::kItHold + 1;
     f.step();
@@ -2595,6 +2598,132 @@ TEST_CASE("the shared view's recheck meets the members at nine tenths of a width
     CHECK(f.players[0].actor.position().x == 0.0f);
     CHECK(f.players[0].actor.position().z == Approx(3.05f - held));
     CHECK_FALSE(f.players[1].knockback.pushed());
+}
+
+TEST_CASE("without Auto Attack a body walking into an enemy is held where its step first meets "
+          "it, never slid round it",
+          "[game][party-motion][collision][auto-attack-off]") {
+    // PlayerCollideItems puts a step that meets one of the swarm out to the whole width and the
+    // body's radius cut to a whole number, 2.5 here, inside the 3 it is met within;
+    // PlayerCollideWalls takes back each ground axis of the step that heads on toward that point
+    // and leaves the way to it to the push velocity (pmotion.c 4195-4232, 3262-3302). A walk into
+    // it, straight on or a little aside, is held where the step that would end within its reach
+    // began: the push, held to half the pace, carries no later step's end past that point either.
+    const bool aside = GENERATE(false, true);
+    CAPTURE(aside);
+    Fixture f;
+    f.players[1].life = PlayerLife::InTower;
+    PlayerActor& walker = f.players[0].actor;
+    const Vec3 start{aside ? 0.6f : 0.0f, 0, 0};
+    walker.place(start);
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    auto& enemies = opponents.enemies();
+    enemies.open(device, test::deathArchive(), nullptr, 1, {}, 1);
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const auto foe = enemies.spawn(
+        {.kind = kDeathKind, .tier = 1, .position = {0, 0, 6}, .placed = true, .asleep = true}, {});
+    REQUIRE(foe);
+    const Vec3 at = enemies.positionOf(*foe);
+    const f32 reach = walker.reach() + enemies.radiusOf(*foe);
+    REQUIRE(reach == 3);
+    f.events.resolveMovement = [&](usize i, const Vec3& from, const Vec3& to, bool still) {
+        return opponents.resolveMovement(f.players[i].actor, from, to, {.stillOnFloor = still});
+    };
+    f.inputs[3].move = MoveInput{Vec2{0, 1}, 1};
+    const auto across = [&] {
+        return glm::length(Vec2{walker.position().x - at.x, walker.position().z - at.z});
+    };
+    f32 nearest = across();
+    std::optional<Vec3> held;
+    for (s32 frame = 0; frame < 60; ++frame) {
+        const Vec3 before = walker.position();
+        f.step();
+        CAPTURE(frame, walker.position().x, walker.position().z);
+        nearest = std::min(nearest, across());
+        CHECK(walker.position().x == start.x);
+        if (held) {
+            CHECK(walker.position() == *held);
+        } else if (walker.position() == before) {
+            held = walker.position();
+        }
+    }
+    CAPTURE(nearest);
+    REQUIRE(held);
+    CHECK(nearest >= reach - 1e-4f);
+    CHECK(nearest < reach + strideOf(walker));
+    opponents.close();
+}
+
+TEST_CASE("the way out a creature leaves a step goes to the push velocity, which carries the body "
+          "on at no more than half its pace without showing a push",
+          "[game][party-motion][collision][auto-attack-off]") {
+    // PlayerCollideWalls adds the way to the point a creature puts the step out to, where the step
+    // does not head back to it, to light_vel times gClockFrameReciprocal (pmotion.c 3262-3302),
+    // which do_players holds to half the pace (player.c 2309-2323).
+    Fixture f;
+    f.players[1].life = PlayerLife::InTower;
+    bool met = true;
+    f.events.resolveMovement = [&](usize i, const Vec3& from, const Vec3& to,
+                                   bool) -> CreatureStep {
+        if (i == 0 && std::exchange(met, false)) {
+            return {Vec3{from.x, to.y, from.z}, Vec3{0, 0, 0.4f}};
+        }
+        return {to};
+    };
+    f.inputs[3].move = MoveInput{Vec2{0, 1}, 1};
+    f.step();
+    const PlayerActor& walker = f.players[0].actor;
+    CHECK(walker.position() == Vec3{0});
+    // With the stick let go, the push alone carries the body.
+    f.inputs[3].move = MoveInput{};
+    f.step();
+    CHECK(walker.position().x == 0);
+    CHECK(walker.position().z == Approx(0.5f * strideOf(walker)));
+    CHECK_FALSE(f.players[0].knockback.pushed());
+}
+
+TEST_CASE("a body standing still on a floor that has not moved asks the creatures as one; one "
+          "walking, or one whose floor has moved under it, does not",
+          "[game][party-motion][collision][auto-attack-off]") {
+    // PlayerCollideFloor answers 0 for a step under a thousandth along the ground on a floor no
+    // more than a thousandth from the one stood on, and 1 where the floor under the body moved
+    // (pmotion.c 4351, 4381-4398); a lift that carries its rider does not move floor_base.
+    Fixture f;
+    f.players[1].life = PlayerLife::InTower;
+    constexpr s32 kLift = 7;
+    CollisionTriangle first;
+    first.vertices = {Vec3{-10, 0, -10}, Vec3{10, 0, 10}, Vec3{10, 0, -10}};
+    first.object = kLift;
+    first.objectFlags |= FloorRiding::kMoving;
+    CollisionTriangle second = first;
+    second.vertices = {Vec3{-10, 0, -10}, Vec3{-10, 0, 10}, Vec3{10, 0, 10}};
+    f.collision.build({first, second});
+    const std::array<s32, 1> moving{kLift};
+    f.collision.setMovingObjects(moving);
+    f.collision.setObjectTransform(kLift, Mat4{1.0f});
+    std::vector<bool> asked;
+    f.events.resolveMovement = [&](usize i, const Vec3&, const Vec3& to,
+                                   bool still) -> CreatureStep {
+        if (i == 0) {
+            asked.push_back(still);
+        }
+        return {to};
+    };
+    // Standing on the lift while it stays where it is.
+    f.step();
+    REQUIRE(f.players[0].floor.object == kLift);
+    f.step();
+    // Walking.
+    f.inputs[3].move = MoveInput{Vec2{0, 1}, 1};
+    f.step();
+    f.inputs[3].move = MoveInput{};
+    // Standing while the lift carries the body up half a unit, then once it has stopped.
+    f.collision.setObjectTransform(kLift, glm::translate(Mat4{1.0f}, Vec3{0, 0.5f, 0}));
+    f.step();
+    CHECK(f.players[0].actor.position().y == Approx(0.5f));
+    f.step();
+    CHECK(asked == std::vector<bool>{true, true, false, false, true});
 }
 
 TEST_CASE("a levitating body walks without a footfall", "[game][screens][party-motion][assets]") {
@@ -3130,7 +3259,9 @@ TEST_CASE("a movement level with nothing scripted answers as a level with nothin
     CHECK_FALSE(level.grabDeath(0, 2, true, 0.0f));
     CHECK_FALSE(level.chainsHeldMelee());
     CHECK(level.itemStep(0, from, to) == to);
-    CHECK(level.resolveMovement(0, from, to) == to);
+    const CreatureStep met = level.resolveMovement(0, from, to, false);
+    CHECK(met.to == to);
+    CHECK(met.away == Vec3{0});
     CHECK(level.limitMovement(0, from, to) == to);
     CHECK_FALSE(level.startPoint());
     CHECK_FALSE(level.flying(0));

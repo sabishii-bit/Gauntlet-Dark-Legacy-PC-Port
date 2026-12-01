@@ -1370,11 +1370,11 @@ TEST_CASE("standing generators block player movement and release it when destroy
     // The box holds the body its whole width off, as the level's other items do.
     Vec3 stopped = from;
     for (s32 step = 0; step < 40; ++step) {
-        stopped = opponents.resolveMovement(player, stopped, stopped + Vec3{0, 0, 0.25f});
+        stopped = opponents.resolveMovement(player, stopped, stopped + Vec3{0, 0, 0.25f}).to;
         CHECK(glm::distance(box.pushOut(stopped, player.reach()), stopped) < 1e-4f);
     }
     CHECK(box.touchedBy(stopped, player.reach(), 1e-3f));
-    const Vec3 swept = opponents.resolveMovement(player, from, to);
+    const Vec3 swept = opponents.resolveMovement(player, from, to).to;
     CHECK(glm::distance(swept, to) > player.radius()); // The rotated box deflects the step.
     CHECK(glm::distance(box.pushOut(swept, player.reach()), swept) < 1e-4f);
     // The step a member in the way is shoved by meets the generators by the same width.
@@ -1384,11 +1384,11 @@ TEST_CASE("standing generators block player movement and release it when destroy
                         BodyCollision::resolveItems(from, to, player.radius(), player.height(),
                                                     opponents.generators().obstacles())) > 1e-3f);
     const Vec3 above{0, box.height + 1, -12};
-    CHECK(opponents.resolveMovement(player, above, above + Vec3{0, 0, 24}) ==
+    CHECK(opponents.resolveMovement(player, above, above + Vec3{0, 0, 24}).to ==
           above + Vec3{0, 0, 24});
     opponents.generators().strike(0, 1000000, 0);
     REQUIRE_FALSE(opponents.generators().standing(0));
-    CHECK(opponents.resolveMovement(player, from, to) == to);
+    CHECK(opponents.resolveMovement(player, from, to).to == to);
     CHECK(opponents.itemStep(player, from, to) == to);
     opponents.close();
 }
@@ -1428,7 +1428,7 @@ TEST_CASE("the opponent movement recheck preserves player wall clearance",
         const Vec3 before = actor.position();
         actor.slide({0.05f, 0, 0}, &world.collision());
         const Vec3 walked = actor.position();
-        const Vec3 rechecked = opponents.resolveMovement(actor, before, walked);
+        const Vec3 rechecked = opponents.resolveMovement(actor, before, walked).to;
         REQUIRE(glm::distance(walked, rechecked) < 1e-4f);
         actor.place(rechecked);
     }
@@ -1436,7 +1436,7 @@ TEST_CASE("the opponent movement recheck preserves player wall clearance",
     // This is not a bypass of the second wall check: an opponent could push
     // a body into a full-height wall, and that position must still be corrected, to a
     // width from the wall as PlayerWallCollide's sphere stands.
-    const Vec3 blocked = opponents.resolveMovement(actor, actor.position(), {3.8f, 0, 0});
+    const Vec3 blocked = opponents.resolveMovement(actor, actor.position(), {3.8f, 0, 0}).to;
     CHECK(blocked.x == Catch::Approx(4.0f - actor.reach()));
     opponents.close();
 }
@@ -1463,7 +1463,7 @@ TEST_CASE("mountain creatures stop players until their dying collision bodies ar
         bool contacted = false;
         for (s32 step = 0; step < 240 && !contacted; ++step) {
             const Vec3 wanted = stop + Vec3{0, 0, 0.25f};
-            stop = opponents.resolveMovement(player, stop, wanted);
+            stop = opponents.resolveMovement(player, stop, wanted).to;
             contacted = glm::distance(stop, wanted) > 1e-4f;
         }
         CAPTURE(static_cast<s32>(kind), stop.x, stop.y, stop.z);
@@ -1482,14 +1482,14 @@ TEST_CASE("mountain creatures stop players until their dying collision bodies ar
         CHECK(opponents.critters().targets().empty());
         CHECK_FALSE(opponents.critters().targets(true).empty());
         if (kind == CombatantKind::Golem) {
-            CHECK(glm::distance(opponents.resolveMovement(player, from, to), to) > 1);
+            CHECK(glm::distance(opponents.resolveMovement(player, from, to).to, to) > 1);
         }
         for (s32 frame = 0; frame < 600 && opponents.critters().count() > 0; ++frame) {
             opponents.critters().update(2, 1.0f / 30, {});
         }
         REQUIRE(opponents.critters().count() == 0);
         CHECK(opponents.critters().targets(true).empty());
-        CHECK(glm::distance(opponents.resolveMovement(player, from, to), to) < 1e-4f);
+        CHECK(glm::distance(opponents.resolveMovement(player, from, to).to, to) < 1e-4f);
         opponents.close();
     }
 }
@@ -1529,17 +1529,20 @@ TEST_CASE("a great one's solid part holds a player's collision centre a whole wi
           "[level-opponents][collision][critter-contact]") {
     // CritterMoveNodeCol (0x800374FC) meets a solid part col_radius, the class's whole width,
     // beyond its own radius, across and up or down from the player's collision centre; a part
-    // out of that band leaves the player to the body behind it.
+    // out of that band leaves the player to the body behind it. The step is put out toward a
+    // point about the great one's c.pos, its body half a unit wide cut to none (pmotion.c
+    // 4195-4219), which lies within either; so the step that would end within reach of the part
+    // or the body keeps none of its way in.
     f32 partY = 4;
-    f32 stopZ = 6.5f;
+    f32 stopZ = 6.75f;
     SECTION("the part's band holds the collision centre") {}
     SECTION("a part held over the band leaves the player to the body") {
         partY = 6.25f;
-        stopZ = 2;
+        stopZ = 2.25f;
     }
     SECTION("a part held under the band leaves the player to the body") {
         partY = -1.25f;
-        stopZ = 2;
+        stopZ = 2.25f;
     }
     const auto root = writeContactGolem(partY);
     test::FakeRenderDevice device;
@@ -1553,7 +1556,7 @@ TEST_CASE("a great one's solid part holds a player's collision centre a whole wi
     REQUIRE(player.followPoint().y - player.position().y == 2.5f);
     Vec3 stop = player.position();
     for (s32 step = 0; step < 120; ++step) {
-        stop = opponents.resolveMovement(player, stop, stop + Vec3{0, 0, -0.25f});
+        stop = opponents.resolveMovement(player, stop, stop + Vec3{0, 0, -0.25f}).to;
     }
     CHECK(stop.x == 0);
     CHECK(stop.y == 0);
@@ -1608,7 +1611,7 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
     const auto walk = [&](const Vec3& start, const Vec3& way, CreatureContact contact) {
         Walk walked{start, glm::length(Vec2{start.x, start.z}), true};
         for (s32 step = 0; step < 64; ++step) {
-            walked.at = opponents.resolveMovement(player, walked.at, walked.at + way, contact);
+            walked.at = opponents.resolveMovement(player, walked.at, walked.at + way, contact).to;
             walked.straight = walked.straight && walked.at.x == start.x && walked.at.y == start.y;
             walked.nearest = std::min(walked.nearest, glm::length(Vec2{walked.at.x, walked.at.z}));
         }
@@ -1616,21 +1619,21 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
     };
     const Vec3 north{0, 0, 0.25f};
     const Vec3 south{0, 0, -0.25f};
-    // Without Auto Attack the player slides round the grunt's footprint, nearer than the
-    // original's col_radius would let it come, and on past it.
-    const Walk slid = walk({0.6f, 0, -6}, north, {});
-    CHECK(slid.nearest == Catch::Approx(player.radius() + 1.5f).margin(1e-3));
-    CHECK(slid.at.x > 1.1f);
-    CHECK(slid.at.z > player.radius() + 1.5f);
+    // Without Auto Attack the step is trimmed toward the point the grunt puts it out to, 2.5 off
+    // its middle, inside that reach; so the first step to end within the reach keeps none of its
+    // way in either, nor does any after it while nothing pushes it on.
+    const Walk trimmed = walk({0.6f, 0, -6}, north, {});
+    CHECK(trimmed.at == Vec3{0.6f, 0, -3});
+    CHECK(trimmed.straight);
     // With it, the step from 3.06 off the grunt's middle that would end 2.81 off is the first
     // stopped, and so is every one after it; one ending 3.31 off goes on, as does a clear one.
     CHECK(walk({0.6f, 0, -6}, north, kAuto).at == Vec3{0.6f, 0, -3});
-    CHECK(opponents.resolveMovement(player, {0.6f, 0, -3.5f}, {0.6f, 0, -3.25f}, kAuto) ==
+    CHECK(opponents.resolveMovement(player, {0.6f, 0, -3.5f}, {0.6f, 0, -3.25f}, kAuto).to ==
           Vec3{0.6f, 0, -3.25f});
-    CHECK(opponents.resolveMovement(player, {5, 0, -6}, {5, 0, -5.75f}, kAuto) ==
+    CHECK(opponents.resolveMovement(player, {5, 0, -6}, {5, 0, -5.75f}, kAuto).to ==
           Vec3{5, 0, -5.75f});
     // A stopped step keeps its rise.
-    CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0.5f, -2.75f}, kAuto) ==
+    CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0.5f, -2.75f}, kAuto).to ==
           Vec3{0.6f, 0.5f, -3});
     // A charge is not stopped by the grunt, with Auto Attack or without: a step it ends inside the
     // grunt's reach runs on into it at three quarters of its pace (0x80082724-0x80082760,
@@ -1639,7 +1642,7 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
     // from the middle (the one leaving level with it still heads in), then whole strides again.
     for (const CreatureContact contact : {kCharge, CreatureContact{.charging = true}}) {
         CAPTURE(contact.autoAttack);
-        CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0, -2.75f}, contact) ==
+        CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0, -2.75f}, contact).to ==
               Vec3{0.6f, 0, -2.8125f});
         const Walk charged = walk({0.6f, 0, -6}, north, contact);
         CHECK(charged.straight);
@@ -1648,11 +1651,10 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
         CHECK(charged.at.z == Catch::Approx(-6.0f + static_cast<f32>(64 - kSlowed) * north.z +
                                             static_cast<f32>(kSlowed) * 0.75f * north.z));
     }
-    // The golem's part stops a step that would touch it, a charge's too, where the slide holds
-    // the player at its edge, 6.5.
-    CHECK(walk({-20, 0, 10.1f}, south, {}).at.z == Catch::Approx(6.5f).margin(1e-3));
-    for (const CreatureContact contact : {kAuto, kCharge}) {
-        CAPTURE(contact.charging);
+    // The golem's part stops a step that would touch it, a charge's too. Without Auto Attack the
+    // point it is put out to lies about the golem's c.pos, within the part, so it holds there too.
+    for (const CreatureContact contact : {kAuto, kCharge, CreatureContact{}}) {
+        CAPTURE(contact.autoAttack, contact.charging);
         const Vec3 stop = walk({-20, 0, 10.1f}, south, contact).at;
         CHECK(stop.x == -20);
         CHECK(stop.y == 0);
@@ -1661,16 +1663,16 @@ TEST_CASE("Auto Attack stops a player's step at the swarm and the great ones, a 
     // A generator pushes a step out the same way whatever its contact.
     const Vec3 from{10, 0, -12};
     const Vec3 to{10, 0, 12};
-    const Vec3 pushed = opponents.resolveMovement(player, from, to);
+    const Vec3 pushed = opponents.resolveMovement(player, from, to).to;
     CHECK(glm::distance(pushed, to) > player.radius());
-    CHECK(opponents.resolveMovement(player, from, to, kAuto) == pushed);
-    CHECK(opponents.resolveMovement(player, from, to, kCharge) == pushed);
+    CHECK(opponents.resolveMovement(player, from, to, kAuto).to == pushed);
+    CHECK(opponents.resolveMovement(player, from, to, kCharge).to == pushed);
     // A grunt killed stops nothing.
     EnemyHit hit;
     hit.damage = 1000000;
     enemies.hurt(*grunt, hit);
     REQUIRE_FALSE(enemies.alive(*grunt));
-    CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0, -2.75f}, kAuto) ==
+    CHECK(opponents.resolveMovement(player, {0.6f, 0, -3}, {0.6f, 0, -2.75f}, kAuto).to ==
           Vec3{0.6f, 0, -2.75f});
     opponents.close();
 }
@@ -1681,9 +1683,10 @@ TEST_CASE("a charge that meets the swarm and a great one together answers whiche
     // PlayerCollideItems picks the one of the swarm met nearest the step's end; the first great
     // one or boss met takes the pick only when strictly nearer (pmotion.c 4146-4153, 4179-4186).
     // A charge runs on into a swarm pick at three quarters of its pace, before Auto Attack is
-    // asked (0x80082724-0x80082760); a great one's pick stops it under Auto Attack and otherwise
-    // turns it aside. The golem's solid part reaches 3.5 across about (0, 4, 3) from the player's
-    // collision centre, the grunt's middle 3 across.
+    // asked (0x80082724-0x80082760); a great one's pick stops it under Auto Attack, and otherwise
+    // the two met leave it no point to be put out to but where it began (pmotion.c 4222-4226).
+    // The golem's solid part reaches 3.5 across about (0, 4, 3) from the player's collision
+    // centre, the grunt's middle 3 across.
     struct Meeting {
         std::string_view name;
         Vec3 grunt;
@@ -1740,24 +1743,21 @@ TEST_CASE("a charge that meets the swarm and a great one together answers whiche
         CHECK_FALSE(met.critter);
         CHECK(met.endpointDistance == 0);
         const Vec3 slowed = meeting.from + 0.75f * (meeting.to - meeting.from);
-        CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kCharge) == slowed);
-        CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kFreeCharge) == slowed);
+        CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kCharge).to == slowed);
+        CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kFreeCharge).to ==
+              slowed);
     } else {
         CHECK_FALSE(met.enemy);
         REQUIRE(met.critter);
         CHECK(met.critter->node == 0);
         CHECK_FALSE(met.boss); // a great one's, by its pool slot
         CHECK(met.endpointDistance == Catch::Approx(meeting.critterDistance).margin(1e-4));
-        CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kCharge) == meeting.from);
-        // Without Auto Attack the port's slide turns it aside along the golem's part, past the
-        // grunt it does not pick.
-        const Vec3 slid = opponents.resolveMovement(player, meeting.from, meeting.to, kFreeCharge);
-        if (meeting.wall) {
-            CHECK(slid.x > meeting.from.x + 0.1f);
-        } else {
-            CHECK(slid.x == Catch::Approx(0.0f).margin(1e-4));
-            CHECK(slid.z == Catch::Approx(6.5f).margin(1e-3));
-        }
+        CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kCharge).to ==
+              meeting.from);
+        const CreatureStep held =
+            opponents.resolveMovement(player, meeting.from, meeting.to, kFreeCharge);
+        CHECK(held.to == meeting.from);
+        CHECK(held.away == Vec3{0});
     }
     opponents.close();
 }
@@ -1766,8 +1766,9 @@ TEST_CASE("a step into Death meets him for every player, stopping dead under Aut
           "[level-opponents][death][auto-attack-stop]") {
     // PlayerCollideItems passes only IT of the swarm, so Death is met at col_radius and his
     // radius by every player, halo or not (pmotion.c 4126-4145): Auto Attack zeroes the step
-    // there (0x80082820-0x8008283C), and otherwise the port's slide holds the feet a footprint
-    // off him.
+    // there (0x80082820-0x8008283C), and otherwise it is trimmed toward the point he puts it out
+    // to, 2.5 off his middle, inside that reach, so the step that meets him keeps none of its way
+    // in either (pmotion.c 4195-4232).
     test::FakeRenderDevice device;
     LevelOpponents opponents;
     auto& enemies = opponents.enemies();
@@ -1786,15 +1787,14 @@ TEST_CASE("a step into Death meets him for every player, stopping dead under Aut
         }
         PlayerActor player;
         player.spawn(0, save, nullptr, at + Vec3{0, 0, -8}, 0);
-        Vec3 slid = player.position();
-        Vec3 stepped = slid;
+        Vec3 trimmed = player.position();
+        Vec3 stepped = trimmed;
         for (s32 step = 0; step < 48; ++step) {
-            slid = opponents.resolveMovement(player, slid, slid + Vec3{0, 0, kStep});
+            trimmed = opponents.resolveMovement(player, trimmed, trimmed + Vec3{0, 0, kStep}).to;
             stepped =
-                opponents.resolveMovement(player, stepped, stepped + Vec3{0, 0, kStep}, kAuto);
+                opponents.resolveMovement(player, stepped, stepped + Vec3{0, 0, kStep}, kAuto).to;
         }
-        const f32 touch = player.radius() + enemies.radiusOf(*death);
-        CHECK(slid.z - at.z == Catch::Approx(-touch).margin(1e-3));
+        CHECK(trimmed == stepped);
         // The first step that would end within the whole width is stopped, and every one after.
         const f32 held = player.reach() + enemies.radiusOf(*death);
         CAPTURE(stepped.z - at.z, held);
@@ -1803,7 +1803,7 @@ TEST_CASE("a step into Death meets him for every player, stopping dead under Aut
         CHECK(at.z - stepped.z < held + kStep);
         // A step ending clear of him goes on.
         const Vec3 clear = at + Vec3{0, 0, -held - 2 * kStep};
-        CHECK(opponents.resolveMovement(player, clear, clear + Vec3{0, 0, kStep}, kAuto) ==
+        CHECK(opponents.resolveMovement(player, clear, clear + Vec3{0, 0, kStep}, kAuto).to ==
               clear + Vec3{0, 0, kStep});
     }
     opponents.close();
@@ -1828,15 +1828,15 @@ TEST_CASE("Auto Attack stops a player's step at a boss's body, and its charge to
     const auto walk = [&](CreatureContact contact) {
         Vec3 at{0, 0, -10};
         for (s32 step = 0; step < 64; ++step) {
-            at = opponents.resolveMovement(player, at, at + Vec3{0, 0, 0.25f}, contact);
+            at = opponents.resolveMovement(player, at, at + Vec3{0, 0, 0.25f}, contact).to;
         }
         return at;
     };
-    // The slide holds the feet a footprint off the body, 3.75; the stop holds where it began
-    // the step that would end at the whole width, 4.5.
-    CHECK(walk({}).z == Catch::Approx(-3.75f).margin(1e-3));
-    for (const CreatureContact contact : {kAuto, kCharge}) {
-        CAPTURE(contact.charging);
+    // The stop holds where it began the step that would end at the whole width, 4.5. Without
+    // Auto Attack the point the step is put out to lies there too, the body's width being a
+    // whole number, so nothing of it is left to go in.
+    for (const CreatureContact contact : {kAuto, kCharge, CreatureContact{}}) {
+        CAPTURE(contact.autoAttack, contact.charging);
         CHECK(walk(contact) == Vec3{0, 0, -4.75f});
     }
     // The step's pick is the boss's body, named by its part's id rather than a great one's slot.
@@ -1847,9 +1847,9 @@ TEST_CASE("Auto Attack stops a player's step at a boss's body, and its charge to
     CHECK(met.critter->id == Bosses::kTargetId);
     CHECK(met.critter->radius == 3.0f);
     // A stopped step keeps its rise; one passing clear of the whole width goes on.
-    CHECK(opponents.resolveMovement(player, {0, 0, -4.75f}, {0, 0.5f, -4.5f}, kAuto) ==
+    CHECK(opponents.resolveMovement(player, {0, 0, -4.75f}, {0, 0.5f, -4.5f}, kAuto).to ==
           Vec3{0, 0.5f, -4.75f});
-    CHECK(opponents.resolveMovement(player, {4.6f, 0, -1}, {4.6f, 0, -0.75f}, kAuto) ==
+    CHECK(opponents.resolveMovement(player, {4.6f, 0, -1}, {4.6f, 0, -0.75f}, kAuto).to ==
           Vec3{4.6f, 0, -0.75f});
     opponents.close();
 }
@@ -1894,7 +1894,7 @@ TEST_CASE("under Auto Attack a creature is met by the stop alone, not slid round
     REQUIRE(taken < kSteps);
     Vec3 at = start;
     for (s32 i = 0; i < kSteps; ++i) {
-        at = opponents.resolveMovement(player, at, at + step, kAuto);
+        at = opponents.resolveMovement(player, at, at + step, kAuto).to;
     }
     CAPTURE(taken, at.x, at.z, held.x, held.z);
     CHECK(at == held);
@@ -1936,7 +1936,7 @@ TEST_CASE("under Auto Attack a step that a wall puts out into a creature's reach
     constexpr CreatureContact kAuto{.autoAttack = true};
     // A step into the wall at a slant is put back out of it to the character's whole width.
     const Vec3 into{3.5f, 0, 2};
-    const Vec3 out = opponents.resolveMovement(player, from, into, kAuto);
+    const Vec3 out = opponents.resolveMovement(player, from, into, kAuto).to;
     REQUIRE(out.x == Catch::Approx(4 - player.reach()));
     REQUIRE(out.z == Catch::Approx(into.z));
     const auto met = [&](const Vec3& end) {
@@ -1957,13 +1957,13 @@ TEST_CASE("under Auto Attack a step that a wall puts out into a creature's reach
     }
     REQUIRE_FALSE(met(into));
     REQUIRE(met(out));
-    CHECK(opponents.resolveMovement(player, from, into, kAuto) == Vec3{from.x, into.y, from.z});
+    CHECK(opponents.resolveMovement(player, from, into, kAuto).to == Vec3{from.x, into.y, from.z});
     opponents.close();
 }
 
-/** A boss of its own making whose body stands two wide and four high either side of (0, 4, 0),
- * with a hand, a part not flagged solid, a unit wide about (5, 1, 0). */
-std::filesystem::path writeHandedBoss() {
+/** A boss of its own making whose body stands `wallRadius` wide and four high either side of
+ * (0, 4, 0), with a hand, a part not flagged solid, a unit wide about (5, 1, 0). */
+std::filesystem::path writeHandedBoss(f32 wallRadius = 2) {
     const auto root = test::scratchDirectory("level-opponents-handed-boss");
     const auto archive = root / "MONSTERS/CHIMERA";
     std::filesystem::create_directories(root / "critter");
@@ -1981,12 +1981,13 @@ std::filesystem::path writeHandedBoss() {
       "nodes":[{"name":"BODY","object":"BODY","parent":-1,"position":[0,0,0]},
                {"name":"HAND","object":"BODY","parent":0,"position":[5,1,0]}],
       "sequences":[{"name":"READY","frames":30}]}]})");
-    writeTextFile(root / "critter/CHIMERA.json", R"({
-      "descriptors":[{"prefix":"BODY","name":"CHIMERA","type":4}],
-      "types":[{"moveCount":1,"maxHealth":1000,"radius":4,"wallRadius":2,
-                "originOffset":[0,4,0],"colCount":1}],
-      "nodes":[{"nodeName":"HAND","position":[0,0,0],"radius":1,"flags":0}],
-      "moves":[{"name":"READY","anim":"READY","type":32,"priority":512,"interrupt":20}]})");
+    writeTextFile(root / "critter/CHIMERA.json", std::format(R"({{
+      "descriptors":[{{"prefix":"BODY","name":"CHIMERA","type":4}}],
+      "types":[{{"moveCount":1,"maxHealth":1000,"radius":4,"wallRadius":{},
+                "originOffset":[0,4,0],"colCount":1}}],
+      "nodes":[{{"nodeName":"HAND","position":[0,0,0],"radius":1,"flags":0}}],
+      "moves":[{{"name":"READY","anim":"READY","type":32,"priority":512,"interrupt":20}}]}})",
+                                                             wallRadius));
     return root;
 }
 
@@ -2021,8 +2022,113 @@ TEST_CASE("under Auto Attack a step passes a boss's hand clear of its body",
     bool untouched = true;
     for (s32 step = 0; step < 64; ++step) {
         const Vec3 wanted = at + Vec3{0, 0, 0.25f};
-        at = opponents.resolveMovement(player, at, wanted, kAuto);
+        at = opponents.resolveMovement(player, at, wanted, kAuto).to;
         untouched = untouched && at == wanted;
+    }
+    CAPTURE(at.x, at.z);
+    CHECK(untouched);
+    CHECK(at == Vec3{5, 0, 8});
+    opponents.close();
+}
+
+TEST_CASE("without Auto Attack a step into one of the swarm is trimmed toward the original's ring, "
+          "never slid round it",
+          "[level-opponents][collision][auto-attack-off]") {
+    // With Auto Attack off, PlayerCollideItems sets the point a step that meets one body is put
+    // out to: its end pushed out from the body's coll_pos to the whole width and the body's
+    // radius cut to a whole number, by the fast length; with two met, where the step began.
+    // PlayerCollideWalls then trims each ground axis of the step that heads past that point back
+    // to it, and leaves the way to it along any other axis to the push velocity (pmotion.c
+    // 4195-4232, 3262-3302; fctiwz at 0x80087D40). A grunt is met within 3 of its middle and puts
+    // a step out to 2.5.
+    const auto root = test::scratchDirectory("level-opponents-auto-attack-off");
+    writeMeleeEnemy(root, kGruntKind);
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    auto& enemies = opponents.enemies();
+    enemies.open(device, root, nullptr, 4, {}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    const auto spawn = [&](const Vec3& at) {
+        return enemies.spawn(
+            EnemySpawn{.kind = kGruntKind, .position = at, .placed = true, .asleep = true}, {});
+    };
+    const auto grunt = spawn({0, 0, 0});
+    REQUIRE(grunt);
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, {}, 0);
+    REQUIRE(player.reach() + enemies.radiusOf(*grunt) == 3);
+    // A step ending within the reach short of that point keeps none of its way in, and leaves the
+    // way on to the point to the push.
+    CreatureStep met = opponents.resolveMovement(player, {0, 0, -3.2f}, {0, 0, -2.9f});
+    CHECK(met.to == Vec3{0, 0, -3.2f});
+    CHECK(met.away.x == 0);
+    CHECK(met.away.y == 0);
+    CHECK(met.away.z == Catch::Approx(0.4f));
+    // One heading past it gives up the way past, and leaves nothing.
+    met = opponents.resolveMovement(player, {0, 0, -2.6f}, {0, 0, -2.3f});
+    CHECK(met.to.x == 0);
+    CHECK(met.to.z == Catch::Approx(-2.5f));
+    CHECK(met.away == Vec3{0});
+    // Off the line each axis goes its own way: the way out across is left to the push, and the
+    // way in trimmed, to a point measured by the fast length (fqdist(0.5, 2.2) is 2.262, where
+    // the true length 2.2561 would put it at -2.4378, 0.0541 across).
+    met = opponents.resolveMovement(player, {0.5f, 0, -2.6f}, {0.5f, 0, -2.2f});
+    CHECK(met.to.x == 0.5f);
+    CHECK(met.to.z == Catch::Approx(-2.43148f).margin(1e-4));
+    CHECK(met.away.x == Catch::Approx(0.05261f).margin(1e-4));
+    CHECK(met.away.z == 0);
+    // Standing still on a floor that has not moved, a body a grunt has come up to is held as it
+    // stands, not pushed out (PlayerCollideFloor's 0, pmotion.c 4391-4398); one whose floor has
+    // risen under it is put out to the point like any other step.
+    met = opponents.resolveMovement(player, {0, 0, -2}, {0, 0, -2}, {.stillOnFloor = true});
+    CHECK(met.to == Vec3{0, 0, -2});
+    CHECK(met.away == Vec3{0});
+    met = opponents.resolveMovement(player, {0, 0, -2}, {0, 0.5f, -2});
+    CHECK(met.to == Vec3{0, 0.5f, -2});
+    CHECK(met.away.x == 0);
+    CHECK(met.away.z == Catch::Approx(-0.5f));
+    // A step that meets two is held where it began, with nothing left over.
+    REQUIRE(spawn({-2.4f, 0, 0}));
+    REQUIRE(opponents.collideItems(player, {-1.2f, 0, -3.2f}, {-1.2f, 0, -2.6f}, player.reach())
+                .count == 2);
+    met = opponents.resolveMovement(player, {-1.2f, 0, -3.2f}, {-1.2f, 0, -2.6f});
+    CHECK(met.to == Vec3{-1.2f, 0, -3.2f});
+    CHECK(met.away == Vec3{0});
+    opponents.close();
+}
+
+TEST_CASE("without Auto Attack a step is trimmed toward a boss's body and passes its hand",
+          "[level-opponents][collision][auto-attack-off]") {
+    // No boss part is solid, so CritterMoveNodeCol meets a boss by its body (critter.c 5689,
+    // 5826-5848), and the step is put out from its c.pos to the whole width and its wallRadius
+    // cut to a whole number (pmotion.c 4201-4219; fctiwz at 0x80087D08): a body two and a half
+    // wide meets the collision centre at 4 and puts the step out to 3.5. Its hand, clear of the
+    // body, neither holds a step nor turns it aside.
+    const auto root = writeHandedBoss(2.5f);
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    opponents.bosses().open(device, root, nullptr, {}, 'A');
+    REQUIRE(opponents.bosses().spawn(boss_type::kChimera, Vec3{0}, 0));
+    const auto solid = opponents.bosses().targets(true);
+    REQUIRE(solid.size() == 1);
+    REQUIRE(solid.front().radius == 2.5f);
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, {}, 0);
+    REQUIRE(player.reach() == 1.5f);
+    CreatureStep met = opponents.resolveMovement(player, {0, 0, -4.25f}, {0, 0, -3.75f});
+    CHECK(met.to == Vec3{0, 0, -4.25f});
+    CHECK(met.away.z == Catch::Approx(0.25f));
+    met = opponents.resolveMovement(player, {0, 0, -3.75f}, {0, 0, -3.25f});
+    CHECK(met.to.x == 0);
+    CHECK(met.to.z == Catch::Approx(-3.5f));
+    CHECK(met.away == Vec3{0});
+    Vec3 at{5, 0, -8};
+    bool untouched = true;
+    for (s32 step = 0; step < 64; ++step) {
+        const Vec3 wanted = at + Vec3{0, 0, 0.25f};
+        met = opponents.resolveMovement(player, at, wanted);
+        untouched = untouched && met.to == wanted && met.away == Vec3{0};
+        at = met.to;
     }
     CAPTURE(at.x, at.z);
     CHECK(untouched);
@@ -2032,10 +2138,13 @@ TEST_CASE("under Auto Attack a step passes a boss's hand clear of its body",
 
 TEST_CASE("great ones hold a player at the original's stand-off",
           "[level-opponents][collision][critter-contact][assets]") {
-    // Whatever part or body stops a step stands the player's collision centre a whole width
-    // (col_radius) out from it across, measured here as the port's true circle (the original's
-    // fqdist reaches a little short of it off the axes). A castle or Underworld golem's head,
-    // held higher than that width over the collision centre, no longer holds the player back.
+    // Whatever part or body a step meets holds the player where that step began: the point the
+    // step is put out to lies about the great one's c.pos, within its parts (pmotion.c
+    // 4195-4232). So the player's collision centre stands a whole width (col_radius) out from it
+    // across, or less than a step further, measured here as the port's true circle (the
+    // original's fqdist reaches a little short of it off the axes). A castle or Underworld
+    // golem's head, held higher than that width over the collision centre, no longer holds the
+    // player back.
     const auto root = test::assetOrSkip("CRITTER/GOLEM.WAD").parent_path().parent_path();
     using test::StandingGreatOne;
     const auto one =
@@ -2055,7 +2164,8 @@ TEST_CASE("great ones hold a player at the original's stand-off",
     REQUIRE(id);
     PlayerActor player;
     player.spawn(0, {}, nullptr, {0, 0, 30}, 0);
-    const auto cut = test::walkedInto(opponents, player);
+    constexpr f32 kStep = 0.25f;
+    const auto cut = test::walkedInto(opponents, player, {0, 0, -kStep});
     REQUIRE(cut);
     const Vec3 stop = *cut;
     const Vec3& anchor = critters.positionOf(*id);
@@ -2074,9 +2184,8 @@ TEST_CASE("great ones hold a player at the original's stand-off",
         nearest = nearest ? std::min(*nearest, gap) : gap;
     }
     REQUIRE(nearest);
-    // A step that met a part off its axis slides along it a little before it is cut.
     CHECK(*nearest >= player.reach() - 2e-3f);
-    CHECK(*nearest <= player.reach() + 0.01f);
+    CHECK(*nearest <= player.reach() + kStep + 2e-3f);
     opponents.close();
 }
 

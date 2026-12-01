@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <vector>
@@ -236,37 +237,39 @@ TEST_CASE("native opponent motion updates player collision",
     island.players[0].position = {0, 0, 0};
     const auto baseline = island.save();
     const Vec3 start = island.enemies.positionOf(slot);
-    const auto frozen = island.enemies.targets();
-    REQUIRE(frozen.size() == 1);
+    REQUIRE(island.enemies.targets().size() == 1);
     PlayerActor actor;
     actor.spawn(0, {}, nullptr, {0, 0, 0}, 0);
-    const Vec3 desired{0, 0, 12};
-    const Vec3 stale = BodyCollision::resolveMovement(actor, actor.position(), desired, frozen, {},
-                                                      &island.collision);
+    // A step that ends two past the body where it stands now, beyond it from the player.
+    const Vec3 desired = start + Vec3{0, 0, 2};
+    // What the player's step meets of the swarm about its collision centre, as PlayerCollideItems
+    // meets it: how far along the ground from the step's end the body it picks is touched.
+    const Vec3 lift{0, BodyCollision::contactHeight(actor), 0};
+    const auto meeting = [&] {
+        f32 distance = -1;
+        if (!island.enemies.playerContact(actor.position() + lift, desired + lift, actor.reach(),
+                                          0.5f * actor.height(), &distance)) {
+            return -1.0f;
+        }
+        return distance;
+    };
+    const f32 stale = meeting();
+    REQUIRE(stale >= 0);
     bool collisionChanged = false;
     for (s32 tick = 0; tick < 90; ++tick) {
         const auto before = island.save();
         island.native(island.frame());
         const auto native = island.save();
-        const auto nativeTargets = island.enemies.targets();
-        const Vec3 expected = BodyCollision::resolveMovement(actor, actor.position(), desired,
-                                                             nativeTargets, {}, &island.collision);
+        const f32 expected = meeting();
         island.restore(before);
         island.simulation.advance(island.frame());
         CHECK(island.holds(native));
-        const Vec3 resolved = BodyCollision::resolveMovement(
-            actor, actor.position(), desired, island.enemies.targets(), {}, &island.collision);
-        CHECK(glm::distance(resolved, expected) < 0.00001f);
-        collisionChanged = collisionChanged || glm::distance(resolved, stale) > 0.01f;
+        const f32 met = meeting();
+        CHECK(std::abs(met - expected) < 0.00001f);
+        collisionChanged = collisionChanged || std::abs(met - stale) > 0.01f;
     }
     REQUIRE(collisionChanged);
     CHECK(island.enemies.positionOf(slot) != start);
-    // Body resolution changes actual movement without mutating the character save.
-    const auto save = actor.save().toJson();
-    actor.place(BodyCollision::resolveMovement(actor, actor.position(), desired,
-                                               island.enemies.targets(), {}, &island.collision));
-    CHECK(glm::distance(actor.position(), stale) > 0.01f);
-    CHECK(actor.save().toJson() == save);
     island.restore(baseline);
     CHECK(island.holds(baseline));
 }

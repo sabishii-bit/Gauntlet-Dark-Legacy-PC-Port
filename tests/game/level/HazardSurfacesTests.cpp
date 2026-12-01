@@ -248,8 +248,8 @@ TEST_CASE("native trolleys and minecarts knock players down without dragging the
         events.perform = [](usize, PartyMotion::Action) {};
         events.select = [](usize, const SelectorInput&, s32) {};
         events.advanceTurbo = [](usize, s32, f32) {};
-        events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to) {
-            return opponents.resolveMovement(actor, from, to);
+        events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
+            return opponents.resolveMovement(actor, from, to, {.stillOnFloor = still});
         };
         const PlayerHealth::Events healthEvents{.block = [](f32, f32) {},
                                                 .sound = [](std::string_view) {},
@@ -270,7 +270,7 @@ TEST_CASE("native trolleys and minecarts knock players down without dragging the
                                          actor.height())) {
                 ++overlapping;
                 const Vec3 rechecked =
-                    opponents.resolveMovement(actor, crossing.position, crossing.position);
+                    opponents.resolveMovement(actor, crossing.position, crossing.position).to;
                 CAPTURE(frame, rechecked.x, rechecked.y, rechecked.z);
                 CHECK(rechecked == crossing.position);
             }

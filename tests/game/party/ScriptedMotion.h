@@ -83,8 +83,9 @@ struct MotionScript {
     /** Where a step ends once the level's items hold it off, before walls or creatures: the
      * step a member it runs into is shoved by. */
     std::function<Vec3(usize, const Vec3&, const Vec3&)> itemStep;
-    /** Dynamic creature collision, before the camera limit and action events. */
-    std::function<Vec3(usize, const Vec3&, const Vec3&)> resolveMovement;
+    /** Where a step ends once the creatures meet it, and the way out it leaves, before the
+     * camera limit and action events; told whether the body stands still on its floor. */
+    std::function<game::CreatureStep(usize, const Vec3&, const Vec3&, bool)> resolveMovement;
     /** Where a body fallen out of the world with nobody to stand beside goes. */
     std::function<std::optional<Vec3>()> startPoint;
     /** A combo's flier or charger (its index, its thrower's, the blow it deals) against what
@@ -167,8 +168,10 @@ public:
     Vec3 itemStep(usize index, const Vec3& from, const Vec3& to) const override {
         return m_script.itemStep ? m_script.itemStep(index, from, to) : to;
     }
-    Vec3 resolveMovement(usize index, const Vec3& from, const Vec3& to) const override {
-        return m_script.resolveMovement ? m_script.resolveMovement(index, from, to) : to;
+    game::CreatureStep resolveMovement(usize index, const Vec3& from, const Vec3& to,
+                                       bool stillOnFloor) const override {
+        return m_script.resolveMovement ? m_script.resolveMovement(index, from, to, stillOnFloor)
+                                        : game::CreatureStep{to};
     }
     std::optional<Vec3> startPoint() const override {
         return m_script.startPoint ? m_script.startPoint() : std::nullopt;

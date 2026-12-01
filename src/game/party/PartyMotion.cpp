@@ -6,6 +6,7 @@
 #include <numbers>
 
 #include "engine/core/Types.h"
+#include "engine/math/ApproximateLength.h"
 #include "engine/math/PortableMath.h"
 
 #include "game/combat/ArmorFlags.h"
@@ -32,6 +33,21 @@ constexpr std::array<f32, 2 * static_cast<usize>(PartyMotion::kRescueSpots)> kRe
 constexpr f32 kPushedStep = 0.3f;
 /** A point nearer than this along the ground gives a held body no way to turn. */
 constexpr f32 kFacingFrom = 1.0e-5f;
+/** PlayerCollideFloor's thousandth (lbl_80347D68, compared in double): a step shorter along the
+ * ground stands still, and a floor no further from the one stood on has not moved. */
+constexpr f64 kStillStep = 0.001;
+/** Whether a body's step from `from` to where it stands went under a thousandth along the ground
+ * by the fast length, and the floor under it lies within a thousandth of `floorBase`, the floor it
+ * stood on before anything moved it this step: PlayerCollideFloor's 0, a still body on a floor
+ * that has not moved, where a lift that carried it answers 1 (pmotion.c 4351, 4381-4398). */
+bool standsStill(const PlayerActor& actor, const Vec3& from, f32 floorBase,
+                 const WorldCollision& collision) {
+    if (static_cast<f64>(approximateFlatLength(actor.position() - from)) >= kStillStep) {
+        return false;
+    }
+    const auto floor = FloorRiding::support(actor, collision);
+    return floor.has_value() && static_cast<f64>(std::abs(floor->y - floorBase)) <= kStillStep;
+}
 /** Whether the deed is a quick swing, pressed or not, at something not low: such a swing
  * starts without turning. */
 bool quickSwing(PlayerDeed deed) {
@@ -493,6 +509,8 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         players[i].glow.step(seconds);
         // Held aloft by the console, the body rides no floor, meets nothing and never falls.
         const bool flying = level.flying(i);
+        // The floor it stood on (floor_base), which the original's carry leaves as it was.
+        const f32 floorBase = actor.floorBase();
         // Riding a moving floor, the body goes where the floor took it (PlayerCheckFloor).
         if (!down && !flying) {
             FloorRiding::carry(players[i], collision);
@@ -550,6 +568,10 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         }
         // The step's rise lifts it no higher than its limit, and nothing presses it down.
         const f32 rise = std::clamp(slide.y, 0.0f, std::max(limit, 0.0f));
+        // Taken as the walls and the floor left it, before the members' pass, as
+        // PlayerCollideFloor takes it (pmotion.c 1212).
+        const bool stillOnFloor =
+            !down && !flying && standsStill(actor, before, floorBase, collision);
         if (!down) {
             players[i].attackStep = PlayerRuntime::AttackStep{attackFrom, actor.followPoint()};
         }
@@ -563,7 +585,18 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             actor.slide(to - actor.position(), &collision);
             return away;
         };
+        // The creatures' pass trims the step too, and leaves the rest of the way out of what it
+        // met to the push velocity after the members' (pmotion.c 4195-4232, 3262-3302).
+        const auto meetCreatures = [&] {
+            const CreatureStep met =
+                level.resolveMovement(i, before, actor.position(), stillOnFloor);
+            // A body/fixture push is still movement, not a teleport. Sweep the
+            // correction through the same walls and floor edges as the step.
+            actor.slide(met.to - actor.position(), &collision);
+            return met.away;
+        };
         Vec3 blockAway{0.0f};
+        Vec3 creatureAway{0.0f};
         Vec3 uncreatured = actor.position(); // the step as the creatures meet it
         if (!down && !flying) {
             // A member in the way meets the step as the stick and the knock meant it, put out
@@ -574,10 +607,7 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             contacts[i] = PartyCollision::step(players, i, before, meant, seconds, &collision);
             blockAway = block();
             uncreatured = actor.position();
-            // A body/fixture push is still movement, not a teleport. Sweep the
-            // correction through the same walls and floor edges as the step.
-            actor.slide(level.resolveMovement(i, before, actor.position()) - actor.position(),
-                        &collision);
+            creatureAway = meetCreatures();
             FloorRiding::land(players, i, before, collision);
         }
         // The shared view's limit holds the step, which then meets the members' blocking pass
@@ -595,11 +625,11 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
                 actor.slide(heldStep - before, &collision);
                 players[i].attackStep = PlayerRuntime::AttackStep{attackFrom, actor.followPoint()};
                 blockAway = block();
-                actor.slide(level.resolveMovement(i, before, actor.position()) - actor.position(),
-                            &collision);
+                creatureAway = meetCreatures();
                 FloorRiding::land(players, i, before, collision);
             }
             players[i].knockback.pushOut(blockAway);
+            players[i].knockback.pushOut(creatureAway);
         }
         // A floor gone from under it lets it sink; lost under the world, it stands again
         // beside another, or at the start.

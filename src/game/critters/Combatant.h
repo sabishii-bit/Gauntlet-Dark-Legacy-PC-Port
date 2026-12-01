@@ -176,6 +176,9 @@ public:
     static f32 roarThreshold(s32 players);
     f32 maxHealth() const { return m_sim.actor.maxHealth; }
     const Vec3& position() const { return m_sim.actor.position; }
+    /** The original's c.pos (targetingOrigin): what its targeting measures from, and what a
+     * player's step that meets it is put out from. Only while it is present. */
+    Vec3 origin() const { return targetingOrigin(m_sim.actor); }
     /** Retained native support, including the dying pose. */
     s32 floorObject() const {
         return present() && m_sim.actor.floor ? m_sim.actor.floor->object : -1;

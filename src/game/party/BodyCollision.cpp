@@ -2,36 +2,27 @@
 
 #include <algorithm>
 #include <cmath>
-#include <vector>
 
 #include "game/players/PlayerActor.h"
 
 namespace gdl::game {
 namespace {
-/** What a step may not cross: a centre along the ground and how near it lets the step come. */
-struct Circle {
-    Vec2 centre{0};
-    f32 reach = 0;
-};
-
-/** How far a step may head in toward a body's middle and still run along it, as a share of its
- * length times its distance from the middle: what rounding leaves of a slide along the body. */
-constexpr f32 kAlongSlack = 1e-4f;
+/** Where a step free of everything ends: its way along the ground added back to where it began,
+ * and a step shorter than a hundred-thousandth not taken at all. That is the rounding a free
+ * step has always had here, which recorded play keeps. */
+Vec3 freeStep(const Vec3& from, const Vec3& to) {
+    const Vec2 way{to.x - from.x, to.z - from.z};
+    if (glm::dot(way, way) < 1e-10f) {
+        return {from.x, to.y, from.z};
+    }
+    const Vec2 end = Vec2{from.x, from.z} + way;
+    return {end.x, to.y, end.y};
+}
 } // namespace
 
 ContactCylinder BodyCollision::critterContact(const MissileTarget& volume, f32 width) {
     const f32 halfHeight = 0.5f * volume.height;
     return {volume.base + Vec3{0, halfHeight, 0}, width + volume.radius, width + halfHeight};
-}
-
-void BodyCollision::addCritterContacts(std::vector<ContactCylinder>& cylinders,
-                                       const PlayerActor& player,
-                                       std::span<const MissileTarget> volumes) {
-    // PlayerCollideItems meets the great ones by col_radius, the class's whole width
-    // (CritterMoveNodeCol, 0x800374FC).
-    for (const MissileTarget& volume : volumes) {
-        cylinders.push_back(critterContact(volume, player.reach()));
-    }
 }
 
 f32 BodyCollision::contactHeight(const PlayerActor& player) {
@@ -89,110 +80,18 @@ Vec3 BodyCollision::resolveItems(const Vec3& from, const Vec3& to, f32 radius, f
     return position;
 }
 
-Vec3 BodyCollision::resolve(const Vec3& from, const Vec3& to, f32 radius, f32 height,
-                            std::span<const MissileTarget> bodies) {
-    return resolve(from, to, radius, height, bodies, 0, {});
-}
-
-Vec3 BodyCollision::resolve(const Vec3& from, const Vec3& to, f32 radius, f32 height,
-                            std::span<const MissileTarget> bodies, f32 centreHeight,
-                            std::span<const ContactCylinder> cylinders) {
-    std::vector<Circle> circles;
-    circles.reserve(bodies.size() + cylinders.size());
-    for (const auto& body : bodies) {
-        if (body.radius <= 0 || body.height <= 0 ||
-            std::min(from.y, to.y) >= body.base.y + body.height ||
-            std::max(from.y, to.y) + height <= body.base.y) {
-            continue;
-        }
-        circles.push_back({{body.base.x, body.base.z}, radius + body.radius});
-    }
-    // LineCylinderCollide (0x8002FA70) lets the centre pass only beyond the half height, so a
-    // band's edges still hold it.
-    const f32 lowest = std::min(from.y, to.y) + centreHeight;
-    const f32 highest = std::max(from.y, to.y) + centreHeight;
-    for (const auto& cylinder : cylinders) {
-        if (cylinder.radius <= 0 || cylinder.centre.y - cylinder.halfHeight > highest ||
-            cylinder.centre.y + cylinder.halfHeight < lowest) {
-            continue;
-        }
-        circles.push_back({{cylinder.centre.x, cylinder.centre.z}, cylinder.radius});
-    }
-    Vec2 position{from.x, from.z};
-    Vec2 remaining{to.x - from.x, to.z - from.z};
-    // Re-sweep the slide, so resolving one body cannot push through another.
-    for (s32 iteration = 0; iteration < 4; ++iteration) {
-        const f32 lengthSquared = glm::dot(remaining, remaining);
-        if (lengthSquared < 1e-10f) {
-            break;
-        }
-        f32 first = 1;
-        Vec2 normal{0};
-        bool hit = false;
-        for (const Circle& circle : circles) {
-            const Vec2 delta = position - circle.centre;
-            const f32 separation = glm::dot(delta, delta) - circle.reach * circle.reach;
-            const f32 toward = glm::dot(delta, remaining);
-            // A spawn/animation may begin overlapping. Allow escape, not a deeper step. A slide
-            // along a body it rests against is no deeper step either, though rounding leaves it
-            // heading in by a hair, which would meet the body again where it stands.
-            if (toward >= -kAlongSlack * std::sqrt(lengthSquared * glm::dot(delta, delta))) {
-                continue;
-            }
-            const f32 discriminant = toward * toward - lengthSquared * separation;
-            if (discriminant < 0) {
-                continue;
-            }
-            const f32 time =
-                separation <= 0 ? 0 : (-toward - std::sqrt(discriminant)) / lengthSquared;
-            if (time < 0 || time > first) {
-                continue;
-            }
-            const Vec2 contact = delta + remaining * time;
-            const f32 distance = glm::length(contact);
-            if (distance <= 1e-5f) {
-                continue;
-            }
-            first = time;
-            normal = contact / distance;
-            hit = true;
-        }
-        position += remaining * first;
-        if (!hit) {
-            break;
-        }
-        remaining *= 1 - first;
-        remaining -= normal * std::min(glm::dot(remaining, normal), 0.0f);
-    }
-    return {position.x, to.y, position.y};
-}
-
 Vec3 BodyCollision::resolveMovement(const PlayerActor& player, const Vec3& from, const Vec3& to,
-                                    std::span<const MissileTarget> bodies,
                                     std::span<const Obstacle> generators,
-                                    const WorldCollision* collision,
-                                    std::span<const MissileTarget> critters) {
-    // The great ones are met about the collision centre.
-    std::vector<ContactCylinder> cylinders;
-    cylinders.reserve(critters.size());
-    addCritterContacts(cylinders, player, critters);
-    const f32 centreHeight = contactHeight(player);
-    Vec3 resolved =
-        resolve(from, to, player.radius(), player.height(), bodies, centreHeight, cylinders);
+                                    const WorldCollision* collision) {
     // The generators hold the body its whole width off, as the level's other items do.
-    resolved = holdOff(player, from, resolved, generators);
+    Vec3 resolved = holdOff(player, from, freeStep(from, to), generators);
     if (collision != nullptr) {
-        // A body's push can leave the player in a wall: put PlayerWallCollide's sphere
-        // back out of the still faces it is in front of. Animated contacts have already
-        // been swept. A face the player stands behind is air to it (BTriLineCol), so it
-        // is never put through a one-sided railing.
-        const Vec3 lift{0.0f, centreHeight + PlayerActor::kWallSphereLift, 0.0f};
+        // A box's push can leave the player in a wall: put PlayerWallCollide's sphere back out
+        // of the still faces it is in front of. Animated contacts have already been swept. A
+        // face the player stands behind is air to it (BTriLineCol), so it is never put through
+        // a one-sided railing.
+        const Vec3 lift{0.0f, contactHeight(player) + PlayerActor::kWallSphereLift, 0.0f};
         resolved = collision->resolveSphere(resolved + lift, player.reach(), true) - lift;
-        const Vec3 checked = resolve(from, resolved, player.radius(), player.height(), bodies,
-                                     centreHeight, cylinders);
-        if (glm::distance(checked, resolved) > 1e-4f) {
-            return {from.x, to.y, from.z};
-        }
         const Vec3 itemChecked = holdOff(player, resolved, resolved, generators);
         if (glm::distance(itemChecked, resolved) > 1e-4f) {
             return {from.x, to.y, from.z};

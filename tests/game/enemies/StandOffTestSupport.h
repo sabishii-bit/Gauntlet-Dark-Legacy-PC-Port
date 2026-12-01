@@ -26,7 +26,7 @@ inline std::optional<Vec3> walkedInto(const game::LevelOpponents& opponents,
     Vec3 stop = actor.position();
     for (s32 i = 0; i < kMostSteps; ++i) {
         const Vec3 wanted = stop + step;
-        stop = opponents.resolveMovement(actor, stop, wanted);
+        stop = opponents.resolveMovement(actor, stop, wanted).to;
         if (glm::distance(stop, wanted) > 1e-4f) {
             return stop;
         }

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <span>
-#include <vector>
 
 #include "engine/core/Types.h"
 #include "engine/math/Math.h"
@@ -19,8 +18,15 @@ struct ContactCylinder {
     f32 halfHeight = 0;
 };
 
-/** Swept horizontal movement against the same upright volumes used for hit tests.
- * Does not move the obstacles or retain the supplied view. */
+/** Where a player's step ends once the creatures in its way have met it, and the rest of the way
+ * out of the one it was trimmed toward, for the push velocity (Knockback::pushOut). */
+struct CreatureStep {
+    Vec3 to{0};
+    Vec3 away{0};
+};
+
+/** A player's step against the upright volumes the creatures meet it by, the generators' boxes
+ * and the level's walls. Does not move the obstacles or retain the supplied view. */
 class BodyCollision {
 public:
     /** A step trimmed toward a point out of what it ran into, and the way out left over. */
@@ -29,20 +35,8 @@ public:
         Vec3 away{0}; ///< the rest of the way out, for the push velocity (Knockback::pushOut)
     };
 
-    static Vec3 resolve(const Vec3& from, const Vec3& to, f32 radius, f32 height,
-                        std::span<const MissileTarget> bodies);
-    /** The same sweep over `bodies` and `cylinders` at once; a cylinder counts where its band
-     * holds the step's collision centre, `centreHeight` over its feet. */
-    static Vec3 resolve(const Vec3& from, const Vec3& to, f32 radius, f32 height,
-                        std::span<const MissileTarget> bodies, f32 centreHeight,
-                        std::span<const ContactCylinder> cylinders);
     /** `volume` as a player `width` wide meets it (CritterMoveNodeCol, CritterExpNodeColSub). */
     static ContactCylinder critterContact(const MissileTarget& volume, f32 width);
-    /** Adds `volumes`, great ones' solid parts and bodies or a boss's, to `cylinders` as
-     * `player`'s collision centre meets them: each by the character's whole width. */
-    static void addCritterContacts(std::vector<ContactCylinder>& cylinders,
-                                   const PlayerActor& player,
-                                   std::span<const MissileTarget> volumes);
     /** How high over its feet `player`'s collision centre stands. */
     static f32 contactHeight(const PlayerActor& player);
     /** The step from `from` to `to` trimmed toward `hit`, the point out of what it ran into,
@@ -58,15 +52,12 @@ public:
     /** Slide against authored item boxes, subdividing long steps to prevent tunnelling. */
     static Vec3 resolveItems(const Vec3& from, const Vec3& to, f32 radius, f32 height,
                              std::span<const Obstacle> items);
-    /** Native opponent/generator response, including static-world rechecks. The
-     * ordered geometry is observational; this never changes any contacted body. The great
-     * ones' solid parts and bodies, `critters`, meet the player's collision centre by its
-     * whole width; the other bodies meet its footprint, and the `generators` hold it its
-     * whole width off their boxes. */
+    /** `player`'s step from `from` to `to` once the `generators` hold it its whole width off
+     * their boxes and `collision`'s walls put it back out of them, as a step the creatures have
+     * met goes on; the start, but for the step's height, when the walls would put it back into
+     * a box. */
     static Vec3 resolveMovement(const PlayerActor& player, const Vec3& from, const Vec3& to,
-                                std::span<const MissileTarget> bodies,
                                 std::span<const Obstacle> generators,
-                                const WorldCollision* collision,
-                                std::span<const MissileTarget> critters = {});
+                                const WorldCollision* collision);
 };
 } // namespace gdl::game

@@ -5260,9 +5260,11 @@ TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved 
     events.grabDeath = [&](usize index, s32 elapsed, bool allowed, f32 startYaw) {
         return f.attacks.grabDeath(index, elapsed, allowed, startYaw, f.players, f.targets);
     };
-    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to) {
-        return BodyCollision::resolve(from, to, actor.radius(), actor.height(), enemies.targets());
+    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
+        return f.opponents.resolveMovement(actor, from, to, {.stillOnFloor = still});
     };
+    // The seed is what the member's own step met, as the scene's targets hand it on.
+    f.targets.players = f.players;
     const f32 full = enemies.healthOf(*death);
     f32 nearestContact = 1000;
     f32 stride = 0; // the longest step up to the catch: a run's, with the figure
@@ -5288,11 +5290,11 @@ TEST_CASE("a halo wearer can catch and drain a retreating Death during resolved 
     REQUIRE(caughtAt);
     CAPTURE(tier, ticks, nearestContact, actor.position().y, hold, stride, f.players[0].deathHeld,
             f.players[0].deathDrainTicks);
-    // The step that first comes within that width catches him, and the hold stands the wearer
-    // where it ended.
+    // The step that would first come within that width catches him; without Auto Attack the
+    // point he puts it out to lies inside that width, so the wearer is held where it began.
     REQUIRE(stride > 0);
-    CHECK(nearestContact < hold);
-    CHECK(nearestContact >= hold - stride - 1e-4f);
+    CHECK(nearestContact >= hold - 1e-4f);
+    CHECK(nearestContact < hold + stride);
     CHECK(enemies.healthOf(*death) < full);
     CHECK(full - enemies.healthOf(*death) <= 60); // at most thirty points per second
     const auto returns = enemies.takeDeathEvents();
@@ -5377,8 +5379,9 @@ TEST_CASE("a halo wearer stopped dead short of Death by Auto Attack still drains
     events.grabDeath = [&](usize index, s32 elapsed, bool allowed, f32 startYaw) {
         return f.attacks.grabDeath(index, elapsed, allowed, startYaw, f.players, f.targets);
     };
-    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to) {
-        return f.opponents.resolveMovement(actor, from, to, {.autoAttack = true});
+    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
+        return f.opponents.resolveMovement(actor, from, to,
+                                           {.autoAttack = true, .stillOnFloor = still});
     };
     const f32 full = enemies.healthOf(*death);
     f32 nearest = 1000;
@@ -6196,8 +6199,8 @@ TEST_CASE("Pojo keeps attacking while approaching a golem with held mouse attack
     events.meleeSense = [&](usize, bool held, const Vec3& facing) {
         return f.attacks.meleeSense(player.actor, held, f.targets, facing);
     };
-    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to) {
-        return f.opponents.resolveMovement(player.actor, from, to);
+    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
+        return f.opponents.resolveMovement(player.actor, from, to, {.stillOnFloor = still});
     };
     events.chainHeldMelee = true;
     s32 initial = 0;
@@ -6221,11 +6224,15 @@ TEST_CASE("Pojo keeps attacking while approaching a golem with held mouse attack
     f.opponents.close();
 }
 
-TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without it they slide",
-          "[game][player-attacks][auto-attack-stop][assets]") {
+TEST_CASE("a strafe is held at a golem by Auto Attack's stop or without it by the original's trim, "
+          "and a charge by the stop",
+          "[game][player-attacks][auto-attack-stop][auto-attack-off][assets]") {
     // PlayerCollideItems meets a great one's solid parts and body, and Auto Attack zeroes the step,
-    // a charge's as well (pmotion.c 1385-1417, 0x80082820-0x8008283C). A grown charge still
-    // throws down the great one it is held short of, again each second it is held there.
+    // a charge's as well (pmotion.c 1385-1417, 0x80082820-0x8008283C). Without it the step is
+    // trimmed toward a point about the golem's c.pos, which lies within it (pmotion.c 4195-4232),
+    // so a strafe is held where it began all the same; a charge's longer stride can carry it to
+    // that point, within the golem's parts. A grown charge still throws down the great one it is
+    // held short of, again each second it is held there.
     const auto root = test::assetOrSkip("CRITTER/GOLEM.WAD").parent_path().parent_path();
     test::assetOrSkip("MONSTERS/GOLEM/LEVELG/ANIM.PS2");
     test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2");
@@ -6258,10 +6265,11 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
             f.attacks.ramBarrels(index, f.players, f.targets);
         }
     };
-    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to) {
-        return f.opponents.resolveMovement(
-            player.actor, from, to,
-            {.autoAttack = stop, .charging = player.figure->animator().shoving()});
+    events.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
+        return f.opponents.resolveMovement(player.actor, from, to,
+                                           {.autoAttack = stop,
+                                            .charging = player.figure->animator().shoving(),
+                                            .stillOnFloor = still});
     };
     std::array<PlayInput, 4> inputs;
     // The scene's order: the party's motion, the great ones, then the armour phase, where a
@@ -6297,23 +6305,17 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
             update();
             const Vec3 now = player.actor.position();
             const f32 moved = across(now, before);
-            if (stop) {
-                CHECK_FALSE(inside());
-                if (cut) {
-                    CHECK(across(now, *cut) < 1e-4f);
-                } else if (moved < 0.5f * stride) {
-                    cut = now;
-                }
+            CHECK_FALSE(inside());
+            if (cut) {
+                CHECK(across(now, *cut) < 1e-4f);
+            } else if (moved < 0.5f * stride) {
+                cut = now;
             }
             stride = std::max(stride, moved);
         }
         CAPTURE(stride, player.actor.position().x, player.actor.position().z);
-        if (stop) {
-            REQUIRE(cut);
-            CHECK(cut->z < critters.positionOf(*golem).z);
-        } else {
-            CHECK(player.actor.position().z > critters.positionOf(*golem).z + 3);
-        }
+        REQUIRE(cut);
+        CHECK(cut->z < critters.positionOf(*golem).z);
         // Turning back frees the body either way.
         const Vec3 turned = player.actor.position();
         inputs[3].move = {{0, -1}, 1};
@@ -6338,8 +6340,10 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
         f.targets.players = f.players;
         const f32 stride = player.actor.speed() * PlayerAnimator::kChargePace / 30;
         REQUIRE(stride > 0.6f);
-        // Where a walk up z from the south first touches the golem.
-        const auto contact = test::walkedInto(f.opponents, player.actor, {0, 0, 0.25f});
+        // Where a walk up z from the south in quarter steps is first held by the golem: the step
+        // from there would have touched it.
+        constexpr f32 kWalkStep = 0.25f;
+        const auto contact = test::walkedInto(f.opponents, player.actor, {0, 0, kWalkStep});
         REQUIRE(contact);
         REQUIRE(contact->z < 0);
         constexpr s32 kStarts = 8;
@@ -6383,7 +6387,7 @@ TEST_CASE("Auto Attack stops a strafe and a charge dead at a golem where without
             if (stop) {
                 REQUIRE(held);
                 CAPTURE(across(*held, *contact));
-                CHECK(held->z < contact->z);
+                CHECK(held->z < contact->z + kWalkStep);
             }
             for (s32 tick = 0; tick < 60 && player.figure->animator().shoving(); ++tick) {
                 update();
@@ -6491,8 +6495,8 @@ TEST_CASE("temporary Pojo can exchange real golem blows then retreat and reappro
     motion.meleeSense = [&](usize, bool held, const Vec3& facing) {
         return f.attacks.meleeSense(player.actor, held, f.targets, facing);
     };
-    motion.resolveMovement = [&](usize, const Vec3& from, const Vec3& to) {
-        return f.opponents.resolveMovement(player.actor, from, to);
+    motion.resolveMovement = [&](usize, const Vec3& from, const Vec3& to, bool still) {
+        return f.opponents.resolveMovement(player.actor, from, to, {.stillOnFloor = still});
     };
     motion.chainHeldMelee = automatic;
     std::array<PlayInput, 1> inputs;
