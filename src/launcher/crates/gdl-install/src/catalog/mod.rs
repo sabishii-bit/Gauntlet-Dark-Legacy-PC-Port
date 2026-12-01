@@ -109,9 +109,10 @@ impl LaunchRoots {
 /// executable's folder and the working folder in turn, a relative one taken against the working
 /// folder and its `.` and `..` folded by name, at that folder and at every folder above it, first
 /// `assets/` and the expansion's place of maps below it, then that place alone. A folder found
-/// again, the same once links are resolved, is passed over; a folder whose names cannot be listed
-/// ends the search at the folder it was found from, and the search goes on above it. `None` when
-/// no folder holds a usable map.
+/// again, the same once links are resolved, is passed over. A folder that cannot be opened holds
+/// nothing; one whose listing fails part-way while a name is looked up in it ends the search at
+/// the folder being tried, both places there, and the search goes on above it. `None` when no
+/// folder holds a usable map.
 pub fn legends_maps(expansion: Expansion, roots: &LaunchRoots) -> Option<Catalog> {
     search(expansion, roots, &mut |levels| maps_in(levels, expansion))
 }

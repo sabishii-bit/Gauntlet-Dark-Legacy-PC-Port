@@ -44,6 +44,7 @@ pub(crate) use stage::{FILE_MODE, PROGRAM_MODE, set_mode};
 use self::settings::InstallSettings;
 use self::stage::Install;
 use crate::awake::keep_awake;
+use crate::catalog::GAME_ASSETS;
 use crate::destination::{
     Blocker, DestinationError, DestinationReport, FolderChecks, Warning, judge_with,
 };
@@ -98,7 +99,7 @@ pub const SPACE_MARGIN: u64 = 64 << 20;
 
 /// The folders at the top of the disc's tree that an install copies, spelled as the game's disc
 /// spells them: the names a folder is held to when no disc is at hand to give its own spelling.
-const DISC_ROOTS: [&str; 2] = ["Gauntlet", "carddemo"];
+const DISC_ROOTS: [&str; 2] = [GAME_ASSETS, "carddemo"];
 
 /// What a plan found of the disc it copies: the disc's `Gauntlet` and `carddemo` trees.
 #[derive(Clone, Debug, PartialEq, Eq)]

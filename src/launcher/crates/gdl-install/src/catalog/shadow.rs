@@ -404,6 +404,25 @@ mod tests {
     }
 
     #[test]
+    fn a_differently_cased_game_folder_is_the_game_folder() {
+        // The game takes its asset folder in whatever case the installation holds it, and a copy
+        // below it before the launcher's tree.
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Install");
+        let stray = root.join("GAUNTLET/n64/extracted/levels");
+        n64_map(&stray, "stray");
+        n64_map(&below(&root, N64_LEVELS), "mount1");
+        assert_eq!(
+            shadow_report(&root, Expansion::N64),
+            Some(UsedCopy {
+                levels: canonical(&stray),
+                place: CopyPlace::GameFolder,
+                maps: 1,
+            })
+        );
+    }
+
+    #[test]
     fn a_linked_levels_folder_inside_is_the_installations() {
         // The installation's assets folder leads, through a link, to maps kept elsewhere in it:
         // the copy lies where the link leads.
