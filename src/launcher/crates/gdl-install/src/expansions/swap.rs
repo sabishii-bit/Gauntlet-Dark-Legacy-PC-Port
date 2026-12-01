@@ -4,11 +4,13 @@
 //! from which the change stands; and how it cleans up after it. Every move is on disk before the
 //! next is made, and each is passed as a fault point once made.
 //!
-//! Until the receipt stands, a change is taken back from its journal alone, from wherever it
-//! stopped: the journal moved to rolling back once it records the swap, every move undone in the
-//! reverse order, each name's place telling whether its move was made, then what the change made
-//! in the state folder removed, the journal last.
+//! Until the receipt stands, a change is taken back from its journal, from wherever it stopped:
+//! the journal moved to rolling back once it records the swap, every move undone in the reverse
+//! order, each name's place telling whether its move was made, then what the change made in the
+//! state folder removed, the journal last. A change whose journal never recorded the swap moved
+//! nothing, and only what it made in the state folder goes.
 
+use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -56,6 +58,10 @@ pub(crate) struct Swap<'a> {
     running: &'a Version,
     /// What the change asks of the world beyond the folder.
     settings: &'a ExpansionSettings<'a>,
+    /// The name the swap was to put in place that it found taken in the expansion's folder, by
+    /// something put there during the change: its move was never made, so what stands there is
+    /// another's, which the rollback leaves.
+    taken: RefCell<Option<String>>,
 }
 
 impl<'a> Swap<'a> {
@@ -74,6 +80,7 @@ impl<'a> Swap<'a> {
             expansion,
             running,
             settings,
+            taken: RefCell::new(None),
         }
     }
 
@@ -118,7 +125,7 @@ impl<'a> Swap<'a> {
             .iter()
             .filter(|name| *name != EXPANSION_RECEIPT)
         {
-            self.checked_move(&staged.staging.path().join(name), &self.folder.join(name))?;
+            self.put_in_place(staged, name)?;
             self.pass(FaultPoint::ExpansionPublish)?;
         }
         Ok(())
@@ -131,7 +138,7 @@ impl<'a> Swap<'a> {
     pub(crate) fn commit(&self, staged: &Staged) -> Result<(), ExpansionError> {
         let from = staged.staging.path().join(EXPANSION_RECEIPT);
         let to = self.folder.join(EXPANSION_RECEIPT);
-        match self.checked_move(&from, &to) {
+        match self.put_in_place(staged, EXPANSION_RECEIPT) {
             Ok(()) => Ok(()),
             Err(_)
                 if self.receipt_landed(&from, &to, staged.journal.journal().receipt.as_ref()) =>
@@ -140,6 +147,17 @@ impl<'a> Swap<'a> {
             }
             Err(error) => Err(error),
         }
+    }
+
+    /// Moves `name` from the staging `staged` holds into the expansion's folder. A name found
+    /// taken there, [`ExpansionError::Inconsistent`], was never moved, and the swap remembers it
+    /// for its rollback.
+    fn put_in_place(&self, staged: &Staged, name: &str) -> Result<(), ExpansionError> {
+        let moved = self.checked_move(&staged.staging.path().join(name), &self.folder.join(name));
+        if matches!(moved, Err(ExpansionError::Inconsistent { .. })) {
+            *self.taken.borrow_mut() = Some(name.to_owned());
+        }
+        moved
     }
 
     /// Cleans up after a change that stands, as `staged` left it: its retired folder removed with
@@ -191,7 +209,8 @@ impl<'a> Swap<'a> {
     ///
     /// 1. each name the swap puts in place, last first, that stands in the expansion's folder,
     ///    back into the staging; a name the change also puts aside only while the retired folder
-    ///    holds the one it replaces, since until then what stands is that one;
+    ///    holds the one it replaces, since until then what stands is that one; and not the name
+    ///    the swap found taken, whose move was never made;
     /// 2. the expansion's folder, when the change made it, removed while it holds nothing, and
     ///    kept otherwise;
     /// 3. each name the change puts aside, last first, that the retired folder holds, back into
@@ -200,22 +219,32 @@ impl<'a> Swap<'a> {
     /// 5. the retired folder, while it holds nothing;
     /// 6. the journal, with its pending file.
     ///
+    /// A journal still at staged never recorded the swap, so nothing moved: the first three steps
+    /// have nothing to take back, and are not taken, whatever was put in the expansion's folder or
+    /// taken from it meanwhile.
+    ///
     /// [`FaultPoint::ExpansionRollback`] is passed after each move and after each of the last four
     /// steps that has something to remove. A name the swap put in place that stands both there and
-    /// in the staging, or with its staging gone; a name put aside that stands both in the
-    /// expansion's folder and in the retired folder, or in neither; and anything left in the
-    /// retired folder stop it as [`ExpansionError::Inconsistent`]. Whatever stops it, what is left,
-    /// its journal among it, is the next start's to take back.
+    /// in the staging, but the one it found taken, or with its staging gone; a name put aside that
+    /// stands both in the expansion's folder and in the retired folder, or in neither; and anything
+    /// left in the retired folder stop it as [`ExpansionError::Inconsistent`]. Whatever stops it,
+    /// what is left, its journal among it, is the next start's to take back.
     pub(crate) fn roll_back(&self, journal: &mut JournalFile) -> Result<TakenBack, ExpansionError> {
+        let moved = journal.journal().phase != ExpansionPhase::Staged;
         if journal.journal().phase == ExpansionPhase::Swapping {
             journal.rolling_back()?;
         }
         let written = journal.journal();
         let staging = written.staging.as_ref().map(|name| self.state.join(name));
         let retired = written.retired.as_ref().map(|name| self.state.join(name));
-        self.published_back(written, staging.as_deref(), retired.as_deref())?;
-        let kept = self.made_folder_back(written)?;
-        self.retired_back(written, retired.as_deref())?;
+        let kept = if moved {
+            self.published_back(written, staging.as_deref(), retired.as_deref())?;
+            let kept = self.made_folder_back(written)?;
+            self.retired_back(written, retired.as_deref())?;
+            kept
+        } else {
+            Vec::new()
+        };
         if let Some(name) = &written.staging {
             remove_named(&self.state, staging_prefix(self.expansion), name)
                 .map_err(ExpansionError::files)?;
@@ -264,6 +293,9 @@ impl<'a> Swap<'a> {
             };
             let staged = staging.join(name);
             if is_there(&staged)? {
+                if self.taken.borrow().as_deref() == Some(name.as_str()) {
+                    continue;
+                }
                 return Err(inconsistent(format!(
                     "{name} stands both in the expansion's folder and in the staging"
                 )));

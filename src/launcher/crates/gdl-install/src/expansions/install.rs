@@ -1948,6 +1948,115 @@ mod tests {
     }
 
     #[test]
+    fn a_name_made_where_the_tree_goes_stops_the_swap_and_stays() {
+        // As the swap begins into the expansion's folder that stood, or once it made the folder,
+        // the player makes a folder of the tree's name with a file in it: the tree's move finds
+        // the name taken, and what the install made is taken back around the player's folder.
+        let cases = [
+            (true, (FaultPoint::ExpansionCommit, 1), Changes::RolledBack),
+            (false, (FaultPoint::ExpansionPublish, 1), Changes::Kept),
+        ];
+        for (stood, (point, at), changes) in cases {
+            let (_dir, root) = installation();
+            let dump = n64_dump(&root);
+            let folder = root.join("n64");
+            if stood {
+                folder_in(&root, "n64");
+            }
+            let notes = folder.join(EXTRACTED).join("notes.txt");
+            let make = || {
+                fs::create_dir(notes.parent().unwrap())?;
+                fs::write(&notes, b"the player's")
+            };
+            let made = OnPass::new(point, at, &make);
+            let failure =
+                installed_with(&root, Expansion::N64, &dump, &standing_in(&made, &FOLDERS))
+                    .unwrap_err();
+            let case = format!("the folder stood: {stood}");
+            match &failure.error {
+                ExpansionError::Inconsistent { detail } => {
+                    assert!(
+                        detail.contains("was taken during the change"),
+                        "{case}: {detail}"
+                    );
+                }
+                other => panic!("{case}: {other:?}"),
+            }
+            assert_eq!(failure.changes, changes, "{case}");
+            // The player's folder stays as it was made, and nothing of the install's is left: a
+            // folder the install made stays for what the player put in it.
+            assert_eq!(names_in(&folder), [EXTRACTED], "{case}");
+            assert_eq!(names_in(notes.parent().unwrap()), ["notes.txt"], "{case}");
+            assert_eq!(fs::read(&notes).unwrap(), b"the player's", "{case}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
+        }
+    }
+
+    /// What the player does to the expansion's folder in the installation at the root it is given.
+    type PlayersChange<'a> = &'a (dyn Fn(&Path) + Sync);
+
+    #[test]
+    fn a_change_cancelled_before_its_swap_takes_back_its_stagings_alone() {
+        // While the change waits for the game, with everything staged under its journal and
+        // nothing moved, the player changes the expansion's folder, and then cancels: whatever
+        // the folder holds then is the player's, and only the change's stagings and journal go.
+        let make_tree = |root: &Path| {
+            let tree = root.join("n64").join(EXTRACTED);
+            fs::create_dir_all(&tree).unwrap();
+            fs::write(tree.join("notes.txt"), b"the player's").unwrap();
+        };
+        let make_folder = |root: &Path| {
+            let folder = folder_in(root, "n64");
+            fs::write(folder.join("notes.txt"), b"the player's").unwrap();
+        };
+        let remove_receipt =
+            |root: &Path| fs::remove_file(receipt_at(root, Expansion::N64)).unwrap();
+        let cases: [(&str, bool, PlayersChange<'_>); 3] = [
+            ("a tree made where none stood", false, &make_tree),
+            ("the folder made", false, &make_folder),
+            ("the receipt removed", true, &remove_receipt),
+        ];
+        for (what, repair, change) in cases {
+            let (_dir, root) = installation();
+            let dump = n64_dump(&root);
+            if repair {
+                lay_out(&root, Expansion::N64, TreeName::On);
+            }
+            let cancel = Cancel::default();
+            let left = Mutex::new(None);
+            let changed_then_cancelled = |_: Hold| {
+                change(&root);
+                *left.lock().unwrap() = Some(snapshot(&root.join("n64")).unwrap());
+                cancel.cancel();
+            };
+            let heard = Heard::new(&changed_then_cancelled);
+            let running_game =
+                |_: &Path| -> Result<(), GameUseError> { Err(GameUseError::Running) };
+            let settings = ExpansionSettings {
+                game_closed: &running_game,
+                ..standing_in(&NoFaults, &FOLDERS)
+            };
+            let job = Job {
+                cancel: &cancel,
+                progress: &heard,
+            };
+            let change_of = if repair { repair_with } else { install_with };
+            let failure =
+                change_of(&root, Expansion::N64, &dump, &running(), &job, &settings).unwrap_err();
+            assert!(
+                matches!(failure.error, ExpansionError::Cancelled),
+                "{what}: {failure:?}"
+            );
+            assert_eq!(failure.changes, Changes::RolledBack, "{what}");
+            assert_eq!(heard.holds(), [Told::Held(Hold::GameRunning)], "{what}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{what}");
+            // The folder is as the player left it, to its times of change.
+            let left = left.lock().unwrap().take();
+            assert_eq!(snapshot(&root.join("n64")).ok(), left, "{what}");
+        }
+    }
+
+    #[test]
     fn a_journal_that_cannot_be_begun_takes_back_what_was_staged() {
         let (_dir, root) = installation();
         let dump = n64_dump(&root);
