@@ -18,6 +18,7 @@
 #include "engine/audio/AudioMixer.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/math/ApproximateLength.h"
 #include "engine/world/SampleLevel.h"
 
 #include "FakeMechanic.h"
@@ -6392,13 +6393,14 @@ TEST_CASE("a strafe is held at a golem by Auto Attack's stop or without it by th
     const auto across = [](const Vec3& a, const Vec3& b) {
         return glm::length(Vec2{a.x - b.x, a.z - b.z});
     };
-    // Whether the collision centre stands inside a solid part's or the body's whole-width reach.
+    // Whether the collision centre stands inside a solid part's or the body's whole-width reach,
+    // measured as the original's contact test measures it, by fqdist (combat.c 549-555).
     const auto inside = [&] {
         const Vec3 centre = player.actor.followPoint();
         return std::ranges::any_of(critters.targets(true), [&](const MissileTarget& volume) {
             const auto cylinder = BodyCollision::critterContact(volume, player.actor.reach());
             return std::abs(centre.y - cylinder.centre.y) <= cylinder.halfHeight &&
-                   across(centre, cylinder.centre) < cylinder.radius - 1e-4f;
+                   approximateFlatLength(centre - cylinder.centre) < cylinder.radius - 1e-4f;
         });
     };
     SECTION("a strafe") {

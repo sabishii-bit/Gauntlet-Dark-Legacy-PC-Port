@@ -16,6 +16,7 @@
 #include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/math/ApproximateLength.h"
 #include "engine/world/WorldCollision.h"
 
 #include "FakeMechanic.h"
@@ -645,7 +646,11 @@ TEST_CASE("swarm movement cannot pass through the larger creatures' solid collis
     if (above) {
         CHECK(nearest < 2); // An upper-storey creature does not block the floor below.
     } else {
-        CHECK(nearest >= 3 + enemies.radiusOf(*id) - 0.01f);
+        // The original meets the body by fqdist (combat.c 549-555), which reads up to 2.56% long,
+        // just past a slant of three quarters, so a step it lets go may end that much inside the
+        // true circle, and no further.
+        constexpr f32 kLongestReading = (1.0f + 0.376f * 0.75f) / 1.25f;
+        CHECK(nearest >= (3 + enemies.radiusOf(*id)) / kLongestReading - 0.01f);
         CHECK(enemies.positionOf(*id).z > 12); // Must route around, not deadlock against it.
     }
 }
@@ -3042,10 +3047,15 @@ TEST_CASE("chasers pass a stationary enemy and can recover from an existing over
     REQUIRE(behind.has_value());
     const std::array party{playerAt(Vec3{0, 0, 22})};
     const f32 separation = enemies.radiusOf(*front) + enemies.radiusOf(*behind);
+    // How far apart they stand as the original's contact test measures it, by fqdist (combat.c
+    // 549-555).
+    const auto apart = [&] {
+        return approximateFlatLength(enemies.positionOf(*front) - enemies.positionOf(*behind));
+    };
     for (s32 frame = 0; frame < 900; ++frame) {
-        const f32 before = glm::distance(enemies.positionOf(*front), enemies.positionOf(*behind));
+        const f32 before = apart();
         enemies.update(kTicks, kStep, party);
-        const f32 after = glm::distance(enemies.positionOf(*front), enemies.positionOf(*behind));
+        const f32 after = apart();
         CHECK(after + 0.001f >= std::min(before, separation));
     }
     CHECK(glm::distance(enemies.positionOf(*behind), party[0].position) < 4);

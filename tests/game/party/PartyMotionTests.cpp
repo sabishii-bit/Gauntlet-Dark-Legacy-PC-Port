@@ -18,6 +18,7 @@
 #include "engine/assets/AnimationSet.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/math/ApproximateLength.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
@@ -2796,7 +2797,8 @@ TEST_CASE("without Auto Attack a body walking along a wall or the edge of a drop
     }
     REQUIRE(held);
     CHECK(held->x == Approx(along).margin(0.05f));
-    const f32 across = glm::length(Vec2{held->x - at.x, held->z - at.z});
+    // Out of reach as the original's contact test measures it, by fqdist (combat.c 549-555).
+    const f32 across = approximateFlatLength(*held - at);
     CHECK(across >= reach - 1e-4f);
     CHECK(across < reach + strideOf(walker));
     // With the enemy gone and the stick let go, nothing carries the body on.

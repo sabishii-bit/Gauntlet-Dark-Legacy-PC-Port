@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/core/Types.h"
+#include "engine/math/ApproximateLength.h"
 #include "engine/math/Math.h"
 #include "engine/world/WorldCollision.h"
 
@@ -158,5 +159,31 @@ TEST_CASE("a step meets a contact cylinder as the original's line-cylinder test 
     CHECK_FALSE(meets({0, -0.01f, 0}, {0, -0.01f, 20}));
     CHECK(meets({0, 8, 0}, {0, 8, 20}));
     CHECK(meets({0, 0, 0}, {0, 0, 20}));
+}
+
+TEST_CASE("the Auto Attack stop meets a contact cylinder at the original's fast length",
+          "[game][collision][critter-contact]") {
+    // Four across about (0, 4, 10), as above. LineCylinderCollide measures the way across by
+    // fqdist (combat.c 549-555), so at a slant of atan(0.76) it reaches only 3.9075 out, not 4.
+    // Quarter steps in from 9.95 out, each refused where it meets the cylinder as the stop
+    // refuses it (pmotion.c 1412-1414), take the one ending 3.95 out and are held there.
+    const ContactCylinder cylinder =
+        BodyCollision::critterContact(MissileTarget{0, {0, 1.5f, 10}, 2.5f, 5}, 1.5f);
+    const Vec3 out = glm::normalize(Vec3{0.76f, 0, 1});
+    const Vec3 step = -0.25f * out;
+    constexpr s32 kSteps = 64;
+    Vec3 at = cylinder.centre + 9.95f * out;
+    s32 taken = 0;
+    for (; taken < kSteps && !movementTouchesBody(at, at + step, cylinder.centre, cylinder.radius,
+                                                  cylinder.halfHeight);
+         ++taken) {
+        at += step;
+    }
+    const Vec3 across = at - cylinder.centre;
+    CAPTURE(taken, at.x, at.z);
+    CHECK(taken == 24);
+    CHECK(glm::length(Vec2{across.x, across.z}) == Approx(3.95f));
+    CHECK(approximateFlatLength(across) > cylinder.radius);
+    CHECK(approximateFlatLength(across + step) <= cylinder.radius);
 }
 } // namespace

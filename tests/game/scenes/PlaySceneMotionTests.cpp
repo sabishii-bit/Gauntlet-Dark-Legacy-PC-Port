@@ -9,6 +9,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "engine/core/Types.h"
+#include "engine/math/ApproximateLength.h"
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
@@ -31,6 +32,12 @@ using namespace gdl::game;
 /** How far apart two points stand along the ground. */
 f32 across(const Vec3& a, const Vec3& b) {
     return glm::length(Vec2{a.x - b.x, a.z - b.z});
+}
+
+/** How far apart two points stand along the ground as the original's contacts measure it
+ * (fqdist, combat.c 549-555): a little further than `across` off the axes. */
+f32 fastAcross(const Vec3& a, const Vec3& b) {
+    return approximateFlatLength(a - b);
 }
 
 /** The room's Auto Melee and the hero's own Auto Attack control. */
@@ -154,7 +161,8 @@ TEST_CASE("a strafing hero is held where it runs into an enemy, by Auto Melee's 
     // the hero's own control off, the step is trimmed toward the point the grunt puts it out to,
     // 2.5 off its middle, inside that reach (pmotion.c 4195-4232, 3262-3302): the strafe heads on
     // toward that point along both ground axes, so it is held where it began all the same, and
-    // the push it leaves is spent on the steps held after it.
+    // the push it leaves is spent on the steps held after it. The reach is measured as the
+    // original's contact test measures it, by fqdist.
     const auto root =
         test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path().parent_path().parent_path();
     const s32 fps = GENERATE(30, 60);
@@ -184,13 +192,13 @@ TEST_CASE("a strafing hero is held where it runs into an enemy, by Auto Melee's 
     const f32 held = fields.held();
     REQUIRE(across(start, at) > held + 2);
     f32 stride = 0;
-    f32 nearest = across(start, at);
+    f32 nearest = fastAcross(start, at);
     std::optional<Vec3> rest;
     for (s32 frame = 0; frame < fps * 3 && !rest; ++frame) {
         const Vec3 before = actor.position();
         fields.move(kStrafe, true);
         const f32 moved = across(actor.position(), before);
-        const f32 gap = across(actor.position(), at);
+        const f32 gap = fastAcross(actor.position(), at);
         nearest = std::min(nearest, gap);
         if (gap > held + 1) {
             stride = std::max(stride, moved);
@@ -202,12 +210,12 @@ TEST_CASE("a strafing hero is held where it runs into an enemy, by Auto Melee's 
     REQUIRE(stride > 0);
     CAPTURE(stride, nearest, held, stops);
     REQUIRE(rest);
-    CAPTURE(across(*rest, at));
-    CHECK(across(*rest, at) >= held - 1e-4f);
-    CHECK(across(*rest, at) <= held + stride + 1e-4f);
+    CAPTURE(fastAcross(*rest, at));
+    CHECK(fastAcross(*rest, at) >= held - 1e-4f);
+    CHECK(fastAcross(*rest, at) <= held + stride + 1e-4f);
     for (s32 frame = 0; frame < 90; ++frame) {
         fields.move(kStrafe, true);
-        nearest = std::min(nearest, across(actor.position(), at));
+        nearest = std::min(nearest, fastAcross(actor.position(), at));
         CHECK(across(actor.position(), *rest) < 1e-4f);
     }
     CHECK(nearest >= held - 1e-4f);

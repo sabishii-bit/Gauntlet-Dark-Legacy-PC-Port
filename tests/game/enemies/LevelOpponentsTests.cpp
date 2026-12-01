@@ -24,6 +24,7 @@
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/io/NativeStateDigest.h"
+#include "engine/math/ApproximateLength.h"
 #include "engine/math/Math.h"
 #include "engine/render/RenderDevice.h"
 #include "engine/world/SampleLevel.h"
@@ -2308,10 +2309,9 @@ TEST_CASE("great ones hold a player at the original's stand-off",
     // Whatever part or body a step meets holds the player where that step began: the point the
     // step is put out to lies about the great one's c.pos, within its parts (pmotion.c
     // 4195-4232). So the player's collision centre stands a whole width (col_radius) out from it
-    // across, or less than a step further, measured here as the port's true circle (the
-    // original's fqdist reaches a little short of it off the axes). A castle or Underworld
-    // golem's head, held higher than that width over the collision centre, no longer holds the
-    // player back.
+    // across, or less than a step further, measured as the original's line-cylinder test
+    // measures it, by fqdist (combat.c 549-555). A castle or Underworld golem's head, held
+    // higher than that width over the collision centre, no longer holds the player back.
     const auto root = test::assetOrSkip("CRITTER/GOLEM.WAD").parent_path().parent_path();
     using test::StandingGreatOne;
     const auto one =
@@ -2336,7 +2336,7 @@ TEST_CASE("great ones hold a player at the original's stand-off",
     REQUIRE(cut);
     const Vec3 stop = *cut;
     const Vec3& anchor = critters.positionOf(*id);
-    CAPTURE(stop.x, stop.z, glm::length(Vec2{stop.x - anchor.x, stop.z - anchor.z}));
+    CAPTURE(stop.x, stop.z, approximateFlatLength(stop - anchor));
     const f32 centre = stop.y + player.followPoint().y - player.position().y;
     std::optional<f32> nearest;
     for (const MissileTarget& volume : critters.targets(true)) {
@@ -2344,8 +2344,7 @@ TEST_CASE("great ones hold a player at the original's stand-off",
         if (std::abs(centre - middle) > player.reach() + 0.5f * volume.height) {
             continue;
         }
-        const f32 gap =
-            glm::length(Vec2{stop.x - volume.base.x, stop.z - volume.base.z}) - volume.radius;
+        const f32 gap = approximateFlatLength(stop - volume.base) - volume.radius;
         CAPTURE(volume.node, gap);
         CHECK(gap >= player.reach() - 2e-3f);
         nearest = nearest ? std::min(*nearest, gap) : gap;
