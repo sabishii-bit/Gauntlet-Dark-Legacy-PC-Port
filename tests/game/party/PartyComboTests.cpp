@@ -55,6 +55,26 @@ WorldCollision arena() {
     return collision;
 }
 
+/** Flat ground to z = 10, then a ramp rising half a unit each unit along +z: one floor object. */
+WorldCollision ramp() {
+    std::vector<CollisionTriangle> triangles;
+    const auto add = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 normal) {
+        CollisionTriangle triangle;
+        triangle.vertices = {a, b, c};
+        triangle.normal = normal;
+        triangle.object = 0;
+        triangles.push_back(triangle);
+    };
+    add(Vec3{-100, 0, -100}, Vec3{100, 0, -100}, Vec3{100, 0, 10}, Vec3{0, 1, 0});
+    add(Vec3{-100, 0, -100}, Vec3{100, 0, 10}, Vec3{-100, 0, 10}, Vec3{0, 1, 0});
+    const Vec3 up = glm::normalize(Vec3{0, 2, -1});
+    add(Vec3{-100, 0, 10}, Vec3{100, 0, 10}, Vec3{100, 10, 30}, up);
+    add(Vec3{-100, 0, 10}, Vec3{100, 10, 30}, Vec3{-100, 10, 30}, up);
+    WorldCollision collision;
+    collision.build(triangles);
+    return collision;
+}
+
 struct Fixture {
     std::array<PlayerRuntime, 2> players;
     WorldCollision collision = arena();
@@ -400,6 +420,43 @@ TEST_CASE("a pinball or charger that meets a great one or boss does not take tha
         CHECK(actor.position().z == Approx(before.z + pace * kStep));
         CHECK(actor.yaw() == Approx(0.0f));
     }
+}
+
+TEST_CASE("a pinball or charger held where it was keeps the height its step climbed to",
+          "[game][screens][combo]") {
+    // The creature pass zeroes only the step's x and z (pmotion.c 1407-1409): the rise to the
+    // floor where it would have ended, which the floor pass added first (1213-1235), stays, and
+    // the body falls from there.
+    const bool pinball = GENERATE(true, false);
+    CAPTURE(pinball);
+    const auto climb = [pinball](const ComboImpact& met) {
+        Fixture f;
+        f.collision = ramp();
+        f.struck = met;
+        PartyCombo::begin(f.players, 0, 1);
+        f.players[1].combo.role = ComboRole::Thrown;
+        if (!pinball) {
+            f.players[0].combo.grabberClass = ComboMove::kDwarf;
+            f.players[1].combo.grabberClass = ComboMove::kDwarf;
+        }
+        PlayerActor& actor = f.players[1].actor;
+        actor.place(Vec3{0, 0, 10});
+        actor.turnTo(0.0f);
+        if (pinball) {
+            PartyCombo::fly(f.players, 1, kTicks, kStep, f.collision, f.level);
+        } else {
+            PartyCombo::ride(f.players, 1, MoveInput{Vec2{0, 1}, 1}, 0.0f, kTicks, kStep,
+                             f.collision, f.level);
+        }
+        return actor.position();
+    };
+    const Vec3 taken = climb({});
+    REQUIRE(taken.z > 10.1f);
+    REQUIRE(taken.y > 0.05f); // up the ramp
+    const Vec3 held = climb({.turns = true, .holds = true});
+    CHECK(held.x == Approx(0.0f).margin(1e-5f));
+    CHECK(held.z == Approx(10.0f));
+    CHECK(held.y == Approx(taken.y));
 }
 
 TEST_CASE("a pinball that meets a great one at a wall bounces off the great one",
