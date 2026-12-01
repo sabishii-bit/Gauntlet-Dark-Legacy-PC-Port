@@ -373,16 +373,28 @@ impl ExpansionError {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::collections::BTreeMap;
+    use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
 
-    use gdl_extract::{ExtractError, Fingerprints, Trust, VerifyError};
-    use gdl_files::{FilesError, MAX_INSTALL_ROOT_UTF16};
-    use gdl_fixtures::{DiscSet, Edc, expansion_rom};
+    use gdl_extract::{Expansion, ExtractError, Fingerprints, Trust, VerifyError};
+    use gdl_files::{Cancel, FilesError, Hold, Job, MAX_INSTALL_ROOT_UTF16, NoProgress};
+    use gdl_fixtures::{DiscSet, Edc, EntryState, backdate, expansion_rom, snapshot, tree_entries};
     use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, SourceName, US_DISC};
 
-    use super::{ExpansionError, ExpansionFailure, ExpansionRefusal, PlayerFiles};
-    use crate::folder::LockError;
+    use super::install::tests::{Dumps, FOLDERS, Heard, Told, standing_in};
+    use super::install::{install_with, repair_with};
+    use super::journal::tests::running;
+    use super::settings::ExpansionSettings;
+    use super::status::tests::{install as lay_out, installation};
+    use super::{
+        ExpansionError, ExpansionFailure, ExpansionRefusal, ExpansionState, PlayerFiles, TreeName,
+        status,
+    };
+    use crate::faults::NoFaults;
+    use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, STATE_DIR};
     use crate::probe::GameUseError;
     use crate::recover::RecoverError;
 
@@ -605,5 +617,154 @@ pub(crate) mod tests {
     fn an_expansion_error_is_small() {
         assert!(size_of::<ExpansionError>() <= MOST_ERROR_BYTES);
         assert!(size_of::<ExpansionFailure>() <= MOST_ERROR_BYTES);
+    }
+
+    /// A change to an expansion as the tests that hold every change to one rule run it.
+    struct Change {
+        /// What it is, as a case names it.
+        name: &'static str,
+        /// Lays out what the change needs of the expansion it is given in the installation at the
+        /// root it is given.
+        lay: fn(&Path, Expansion),
+        /// Makes the change to the expansion it is given in the installation at the root it is
+        /// given, from the dump at the path it is given, with the job and the settings given.
+        make: ChangeOf,
+    }
+
+    /// How a [`Change`] is made.
+    type ChangeOf = fn(
+        &Path,
+        Expansion,
+        &Path,
+        &Job<'_>,
+        &ExpansionSettings<'_>,
+    ) -> Result<(), ExpansionFailure>;
+
+    /// Every change to an expansion, each over what it needs standing.
+    fn every_change() -> [Change; 2] {
+        [
+            Change {
+                name: "an install",
+                lay: |_, _| {},
+                make: |root, expansion, dump, job, settings| {
+                    install_with(root, expansion, dump, &running(), job, settings).map(drop)
+                },
+            },
+            Change {
+                name: "a repair",
+                lay: |root, expansion| {
+                    lay_out(root, expansion, TreeName::On);
+                },
+                make: |root, expansion, dump, job, settings| {
+                    repair_with(root, expansion, dump, &running(), job, settings).map(drop)
+                },
+            },
+        ]
+    }
+
+    /// The dump of `expansion` in `dumps`, and the world beyond the folder as the tests give it,
+    /// with that dump held to the trust that is its own.
+    fn trusting(dumps: &Dumps, expansion: Expansion) -> (&Path, ExpansionSettings<'static>) {
+        let (dump, trust) = dumps.of(expansion);
+        let settings = ExpansionSettings {
+            trust,
+            ..standing_in(&NoFaults, &FOLDERS)
+        };
+        (dump, settings)
+    }
+
+    #[test]
+    fn every_change_holds_while_another_job_has_the_lock() {
+        let dumps = Dumps::new();
+        for change in every_change() {
+            for expansion in Expansion::ALL {
+                let case = format!("{} of {expansion:?}", change.name);
+                let (_dir, root) = installation();
+                (change.lay)(&root, expansion);
+                // Another job's lock, which it lets go once the change is told it waits.
+                let held = Mutex::new(Some(InstallFolder::at(&root).unwrap().lock().unwrap()));
+                let let_go = |_: Hold| {
+                    held.lock().unwrap().take();
+                };
+                let heard = Heard::new(&let_go);
+                let cancel = Cancel::default();
+                let job = Job {
+                    cancel: &cancel,
+                    progress: &heard,
+                };
+                let (dump, settings) = trusting(&dumps, expansion);
+                let made = (change.make)(&root, expansion, dump, &job, &settings);
+                assert!(made.is_ok(), "{case}: {made:?}");
+                assert_eq!(
+                    heard.holds(),
+                    [Told::Held(Hold::LockBusy), Told::Resumed],
+                    "{case}"
+                );
+                assert_eq!(
+                    status(&root, expansion, &running()).state,
+                    ExpansionState::On,
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    /// Holds every change to `changed` to leave the installation as it was outside the
+    /// expansion's folder and the launcher's state, `other`'s tree and a file of the player's
+    /// beside it among it, each entry to its time of change; and the launcher's state as it was
+    /// but for the lock.
+    fn every_change_leaves_the_other_alone(changed: Expansion, other: Expansion) {
+        let dumps = Dumps::new();
+        let outside = |root: &Path| -> BTreeMap<PathBuf, EntryState> {
+            snapshot(root)
+                .unwrap()
+                .into_iter()
+                .filter(|(path, _)| {
+                    !path.as_os_str().is_empty()
+                        && !path.starts_with(STATE_DIR)
+                        && !path.starts_with(changed.as_str())
+                })
+                .collect()
+        };
+        // A change makes the journal folder it writes in, and leaves it.
+        let state = |root: &Path| {
+            let mut entries = tree_entries(&root.join(STATE_DIR));
+            entries.remove(LOCK_FILE);
+            if entries.get(JOURNAL_DIR) == Some(&None)
+                && !entries
+                    .keys()
+                    .any(|path| path.starts_with(&format!("{JOURNAL_DIR}/")))
+            {
+                entries.remove(JOURNAL_DIR);
+            }
+            entries
+        };
+        for change in every_change() {
+            let (_dir, root) = installation();
+            lay_out(&root, other, TreeName::On);
+            fs::write(root.join(other.as_str()).join("notes.txt"), b"the player's").unwrap();
+            (change.lay)(&root, changed);
+            backdate(&root).unwrap();
+            let before = (outside(&root), state(&root));
+            let cancel = Cancel::default();
+            let job = Job {
+                cancel: &cancel,
+                progress: &NoProgress,
+            };
+            let (dump, settings) = trusting(&dumps, changed);
+            let made = (change.make)(&root, changed, dump, &job, &settings);
+            assert!(made.is_ok(), "{}: {made:?}", change.name);
+            assert_eq!((outside(&root), state(&root)), before, "{}", change.name);
+        }
+    }
+
+    #[test]
+    fn the_dreamcast_change_never_touches_n64() {
+        every_change_leaves_the_other_alone(Expansion::Dreamcast, Expansion::N64);
+    }
+
+    #[test]
+    fn the_n64_change_never_touches_dreamcast() {
+        every_change_leaves_the_other_alone(Expansion::N64, Expansion::Dreamcast);
     }
 }

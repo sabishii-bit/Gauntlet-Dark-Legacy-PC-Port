@@ -485,7 +485,7 @@ impl Progress for OncePerPhase<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::io;
@@ -549,7 +549,7 @@ mod tests {
 
     /// What the tests ask of a folder: what the system answers, but for a search for Legends
     /// copies, which finds none, whatever lies above the test's temporary folder.
-    const FOLDERS: FolderChecks<'static> = FolderChecks {
+    pub(in crate::expansions) const FOLDERS: FolderChecks<'static> = FolderChecks {
         legends_copies: &no_legends_copies,
         ..FolderChecks::SHIPPED
     };
@@ -567,7 +567,7 @@ mod tests {
     /// The world beyond the folder as the install tests give it: the tests' trust, `folders`,
     /// `faults`, a game that is closed, the tests' clock, holds that look again every [`POLL`]
     /// and the system's moves; and the recovery run first the same.
-    fn standing_in<'a>(
+    pub(in crate::expansions) fn standing_in<'a>(
         faults: &'a dyn FaultPoints,
         folders: &'a FolderChecks<'a>,
     ) -> ExpansionSettings<'a> {
@@ -838,21 +838,21 @@ mod tests {
 
     /// A progress that keeps the phases and holds it is told, and runs `on_hold` as a hold
     /// begins.
-    struct Heard<'a> {
+    pub(in crate::expansions) struct Heard<'a> {
         told: Mutex<Vec<Told>>,
         on_hold: &'a (dyn Fn(Hold) + Sync),
     }
 
     /// What a job told its progress of its phases and holds.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum Told {
+    pub(in crate::expansions) enum Told {
         Phase(&'static str),
         Held(Hold),
         Resumed,
     }
 
     impl<'a> Heard<'a> {
-        fn new(on_hold: &'a (dyn Fn(Hold) + Sync)) -> Heard<'a> {
+        pub(in crate::expansions) fn new(on_hold: &'a (dyn Fn(Hold) + Sync)) -> Heard<'a> {
             Heard {
                 told: Mutex::default(),
                 on_hold,
@@ -871,7 +871,7 @@ mod tests {
         }
 
         /// The holds and their ends told, in order.
-        fn holds(&self) -> Vec<Told> {
+        pub(in crate::expansions) fn holds(&self) -> Vec<Told> {
             let told = self.told.lock().unwrap();
             told.iter()
                 .copied()
@@ -1220,48 +1220,66 @@ mod tests {
 
     #[test]
     fn the_game_running_holds_the_publish() {
-        let (_dir, root) = installation();
-        let dump = n64_dump(&root);
-        // The game runs until the player is told the install waits for it, and closes it then.
-        let running_game = AtomicBool::new(true);
-        let seen = Mutex::new(None);
-        let close = |_: Hold| {
-            let staged = journal_at(&root, Expansion::N64).map(|journal| journal["phase"].clone());
-            *seen.lock().unwrap() = Some((staged, leftovers(&root).len()));
-            running_game.store(false, Ordering::SeqCst);
-        };
-        let heard = Heard::new(&close);
-        let game = |_: &Path| {
-            if running_game.load(Ordering::SeqCst) {
-                Err(GameUseError::Running)
-            } else {
-                Ok(())
+        // An install, with its staging and its journal standing as it waits; and a repair, with
+        // its retired folder too, and the old tree and receipt where they were.
+        for (repair, staged_names) in [(false, 2), (true, 3)] {
+            let (_dir, root) = installation();
+            let dump = n64_dump(&root);
+            if repair {
+                lay_out(&root, Expansion::N64, TreeName::On);
             }
-        };
-        let settings = ExpansionSettings {
-            game_closed: &game,
-            ..standing_in(&NoFaults, &FOLDERS)
-        };
-        let cancel = Cancel::default();
-        let job = Job {
-            cancel: &cancel,
-            progress: &heard,
-        };
-        let done = install_with(&root, Expansion::N64, &dump, &running(), &job, &settings);
-        assert!(done.is_ok(), "{done:?}");
-        assert_eq!(
-            heard.holds(),
-            [Told::Held(Hold::GameRunning), Told::Resumed]
-        );
-        // It held with everything staged under its journal, and nothing moved.
-        assert_eq!(*seen.lock().unwrap(), Some((Some(json!("staged")), 2)));
-        let phases = heard.phases();
-        let publishing = phases.iter().position(|phase| *phase == PUBLISH.0).unwrap();
-        assert_eq!(phases[publishing + 1..], [CLEANUP.0]);
-        assert_eq!(
-            status(&root, Expansion::N64, &running()).state,
-            ExpansionState::On
-        );
+            let folder_before = snapshot(&root.join("n64")).ok();
+            // The game runs until the player is told the change waits for it, and closes it then.
+            let running_game = AtomicBool::new(true);
+            let seen = Mutex::new(None);
+            let close = |_: Hold| {
+                let staged =
+                    journal_at(&root, Expansion::N64).map(|journal| journal["phase"].clone());
+                let folder = snapshot(&root.join("n64")).ok();
+                *seen.lock().unwrap() = Some((staged, leftovers(&root).len(), folder));
+                running_game.store(false, Ordering::SeqCst);
+            };
+            let heard = Heard::new(&close);
+            let game = |_: &Path| {
+                if running_game.load(Ordering::SeqCst) {
+                    Err(GameUseError::Running)
+                } else {
+                    Ok(())
+                }
+            };
+            let settings = ExpansionSettings {
+                game_closed: &game,
+                ..standing_in(&NoFaults, &FOLDERS)
+            };
+            let cancel = Cancel::default();
+            let job = Job {
+                cancel: &cancel,
+                progress: &heard,
+            };
+            let change = if repair { repair_with } else { install_with };
+            let done = change(&root, Expansion::N64, &dump, &running(), &job, &settings);
+            assert!(done.is_ok(), "repair {repair}: {done:?}");
+            assert_eq!(
+                heard.holds(),
+                [Told::Held(Hold::GameRunning), Told::Resumed],
+                "repair {repair}"
+            );
+            // It held with everything staged under its journal, and nothing moved.
+            assert_eq!(
+                *seen.lock().unwrap(),
+                Some((Some(json!("staged")), staged_names, folder_before)),
+                "repair {repair}"
+            );
+            let phases = heard.phases();
+            let publishing = phases.iter().position(|phase| *phase == PUBLISH.0).unwrap();
+            assert_eq!(phases[publishing + 1..], [CLEANUP.0], "repair {repair}");
+            assert_eq!(
+                status(&root, Expansion::N64, &running()).state,
+                ExpansionState::On,
+                "repair {repair}"
+            );
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "repair {repair}");
+        }
     }
 
     #[test]
@@ -1522,7 +1540,7 @@ mod tests {
     /// The dumps the rollback tests install from, written once in a folder of the test's own: the
     /// expansion's fixture ROM, the catalog disc set, and the trust that holds the disc to its
     /// own fingerprints.
-    struct Dumps {
+    pub(in crate::expansions) struct Dumps {
         _dir: tempfile::TempDir,
         rom: PathBuf,
         sheet: PathBuf,
@@ -1530,7 +1548,7 @@ mod tests {
     }
 
     impl Dumps {
-        fn new() -> Dumps {
+        pub(in crate::expansions) fn new() -> Dumps {
             let dir = tempfile::tempdir().unwrap();
             let rom = write_n64_dump(dir.path());
             let disc = folder_in(dir.path(), "disc");
@@ -1545,7 +1563,7 @@ mod tests {
         }
 
         /// The dump of `expansion`, and the trust it is held to.
-        fn of(&self, expansion: Expansion) -> (&Path, Trust) {
+        pub(in crate::expansions) fn of(&self, expansion: Expansion) -> (&Path, Trust) {
             match expansion {
                 Expansion::N64 => (&self.rom, test_trust()),
                 Expansion::Dreamcast => (&self.sheet, self.disc_trust.clone()),
@@ -2048,6 +2066,179 @@ mod tests {
             let left = left.lock().unwrap().take();
             assert_eq!(snapshot(&root.join("n64")).ok(), left, "{what}");
         }
+    }
+
+    /// Moves the folder `folder` to `elsewhere` and leaves a link to it in its place, and gives
+    /// what it held.
+    fn linked_away(
+        folder: &Path,
+        elsewhere: &Path,
+    ) -> io::Result<BTreeMap<String, Option<String>>> {
+        fs::rename(folder, elsewhere)?;
+        link_folder(folder, elsewhere)?;
+        Ok(tree_entries(elsewhere))
+    }
+
+    #[test]
+    fn a_link_planted_before_the_swap_refuses_it() {
+        let (dir, root) = installation();
+        let dump = n64_dump(&root);
+        let folder = folder_in(&root, "n64");
+        fs::write(folder.join("notes.txt"), b"the player's").unwrap();
+        let outside = dir.path().join("outside");
+        // Once everything is staged under its journal, the expansion's folder is moved outside
+        // the installation and a link to it takes its place.
+        let held = Mutex::new(None);
+        let plant = || {
+            *held.lock().unwrap() = Some(linked_away(&folder, &outside)?);
+            Ok(())
+        };
+        let planted = OnPass::new(FaultPoint::ExpansionStage, 3, &plant);
+        let swapped = AtomicBool::new(false);
+        let swap = || {
+            swapped.store(true, Ordering::SeqCst);
+            Ok(())
+        };
+        let recorded = OnPass::new(FaultPoint::ExpansionCommit, 1, &swap);
+        let faults = Faults(&[&planted, &recorded]);
+        let failure = installed_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &standing_in(&faults, &FOLDERS),
+        )
+        .unwrap_err();
+        match &failure.error {
+            ExpansionError::Links { path } => assert_eq!(*path, folder),
+            other => panic!("{other:?}"),
+        }
+        // Refused before the journal recorded the swap: nothing moved, nothing reached the folder
+        // the link leads to, and nothing of the install's is left.
+        assert!(!swapped.load(Ordering::SeqCst));
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert_eq!(Some(tree_entries(&outside)), held.lock().unwrap().take());
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_link_planted_mid_swap_stops_the_moves() {
+        let (dir, root) = installation();
+        let dump = n64_dump(&root);
+        lay_out(&root, Expansion::N64, TreeName::On);
+        let folder = root.join("n64");
+        fs::write(folder.join("notes.txt"), b"the player's").unwrap();
+        let outside = dir.path().join("outside");
+        // Once the repair put the old tree aside, the expansion's folder, holding the old receipt
+        // still, is moved outside the installation and a link to it takes its place.
+        let held = Mutex::new(None);
+        let plant = || {
+            *held.lock().unwrap() = Some(linked_away(&folder, &outside)?);
+            Ok(())
+        };
+        let planted = OnPass::new(FaultPoint::ExpansionPublish, 1, &plant);
+        let failure = repaired_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &standing_in(&planted, &FOLDERS),
+        )
+        .unwrap_err();
+        match &failure.error {
+            ExpansionError::Links { path } => assert_eq!(*path, folder),
+            other => panic!("{other:?}"),
+        }
+        // Neither the next move aside nor the rollback's move back went through the link: the
+        // folder outside holds what it held, the old tree waits in the retired folder, and the
+        // journal records the rollback for the next start to go on with.
+        assert_eq!(failure.changes, Changes::Kept);
+        let held = held.lock().unwrap().take().unwrap();
+        assert!(held.contains_key(EXPANSION_RECEIPT), "{held:?}");
+        assert!(!held.contains_key(EXTRACTED), "{held:?}");
+        assert_eq!(tree_entries(&outside), held);
+        let journal = journal_at(&root, Expansion::N64).unwrap();
+        assert_eq!(journal["phase"], json!("rollingBack"));
+        let retired = root
+            .join(STATE_DIR)
+            .join(journal["retired"].as_str().unwrap());
+        assert!(retired.join(EXTRACTED).join(N64_MANIFEST).is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_the_game_refuses_the_publish() {
+        let (dir, root) = installation();
+        let dump = n64_dump(&root);
+        let executable = root.join(gdl_release::Platform::of_this_build().unwrap().executable());
+        let game = dir.path().join("game");
+        // Once everything is staged under its journal, a link to a program outside the
+        // installation takes the game's place.
+        let plant = || {
+            fs::rename(&executable, &game)?;
+            std::os::unix::fs::symlink(&game, &executable)
+        };
+        let planted = OnPass::new(FaultPoint::ExpansionStage, 3, &plant);
+        let probed = AtomicBool::new(false);
+        let probe = |_: &Path| {
+            probed.store(true, Ordering::SeqCst);
+            Ok(())
+        };
+        let settings = ExpansionSettings {
+            game_closed: &probe,
+            ..standing_in(&planted, &FOLDERS)
+        };
+        let failure = installed_with(&root, Expansion::N64, &dump, &settings).unwrap_err();
+        match &failure.error {
+            ExpansionError::Links { path } => assert_eq!(*path, executable),
+            other => panic!("{other:?}"),
+        }
+        // The probe, which follows a link, never looked through it.
+        assert!(!probed.load(Ordering::SeqCst));
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert!(!root.join("n64").exists());
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_track_file_inside_the_tree_refuses_the_repair_as_its_plan() {
+        let (dir, root) = installation();
+        lay_out(&root, Expansion::Dreamcast, TreeName::On);
+        let sheet = catalog_disc(&root);
+        // One of the disc's track files moved into the tree, a link to it left under its name
+        // beside the sheet, which the dump's reader follows.
+        let mut tracks: Vec<PathBuf> = fs::read_dir(sheet.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| *path != sheet)
+            .collect();
+        tracks.sort();
+        let track = tracks.pop().unwrap();
+        let inside = tree_at(&root, Expansion::Dreamcast).join(track.file_name().unwrap());
+        fs::rename(&track, &inside).unwrap();
+        std::os::unix::fs::symlink(&inside, &track).unwrap();
+        let before = contents(dir.path());
+        let settings = standing_in(&NoFaults, &FOLDERS);
+        let cancel = Cancel::default();
+        let inside_at = |error: &ExpansionError| match error {
+            ExpansionError::PlayerFilesInside {
+                what: PlayerFiles::Dump,
+                path,
+            } => assert_eq!(*path, track),
+            other => panic!("{other:?}"),
+        };
+        let planned = plan_with(
+            &root,
+            Expansion::Dreamcast,
+            &sheet,
+            &running(),
+            &quiet(&cancel),
+            &settings,
+        );
+        inside_at(&planned.unwrap_err());
+        let failure = repaired_with(&root, Expansion::Dreamcast, &sheet, &settings).unwrap_err();
+        inside_at(&failure.error);
+        assert_eq!(failure.changes, Changes::None);
+        assert_eq!(contents(dir.path()), before);
     }
 
     #[cfg(unix)]
