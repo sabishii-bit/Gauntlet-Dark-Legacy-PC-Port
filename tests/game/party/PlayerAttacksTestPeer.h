@@ -81,7 +81,7 @@ struct PlayerAttacksTestPeer {
         const auto chosen = attacks.frameTarget(
             charger.actor, targets, charger.meleeFacing.value_or(charger.actor.facing()));
         if (chosen) {
-            attacks.chargeBlow(index, chosen->body, players, targets);
+            PlayerAttacks::chargeBlow(index, chosen->body, players, targets);
         }
     }
     static void potion(PlayerAttacks& attacks) {
