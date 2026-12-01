@@ -592,7 +592,7 @@ ComboImpact PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, con
                 fireStrike(thrower, stats->moves.comboHit, players, actor.position());
             }
             if (pickBurst) {
-                fireStrike(thrower, stats->moves.comboHit, players, *pickBurst);
+                fireStrike(thrower, stats->moves.comboHit, players, pickBurst);
             }
         }
     }
