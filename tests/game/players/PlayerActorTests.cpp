@@ -232,6 +232,11 @@ TEST_CASE("a step answers whether a wall met it and the floor took it as meant",
           Answer::Still);
     CHECK(actor.update(push(1.0f, 1.0f), 0.0f, kFrame, &collision, 0.0011f / stride) ==
           Answer::Taken);
+    // By the fast length, not the true one: a slant it puts just over a thousandth is taken,
+    // though it is just under a thousandth long.
+    const Vec3 slant{0.000988f, 0.0f, 0.0001245f};
+    REQUIRE(slant.x * slant.x + slant.z * slant.z < 0.001f * 0.001f);
+    CHECK(actor.update(MoveInput{}, 0.0f, kFrame, &collision, 1.0f, false, slant) == Answer::Taken);
     // Into the wall at x = 5 and along it.
     actor.place(Vec3{5.0f - actor.reach() - 0.05f, 0.0f, 0.0f});
     CHECK(actor.update(push(1.0f, 1.0f), 0.0f, kFrame, &collision) == Answer::Walled);
@@ -245,6 +250,44 @@ TEST_CASE("a step answers whether a wall met it and the floor took it as meant",
     CHECK(actor.position() == Vec3{-9.0f, 0.0f, 0.0f});
     // With no level, a step goes as meant.
     CHECK(actor.update(push(1.0f, 0.0f), 0.0f, kFrame, nullptr) == Answer::Taken);
+}
+
+TEST_CASE("a step onto a floor too far down, or off a lift that holds its riders, answers as a "
+          "wall met",
+          "[game][players][actor][step-answer]") {
+    // PlayerCollideFloor refuses a floor further than a step from floor_base, a unit more on the
+    // floor stood on, and one other than a held lift's (pmotion.c 4357-4377, 4400-4408): answers
+    // other than 1, which count as a wall met (1240-1242). A stride of four from two short of one
+    // floor's edge lands two past it, where FloorCollide's sphere meets the other floor alone.
+    using Answer = PlayerActor::StepAnswer;
+    constexpr f32 kFrame = 1.0f / 30.0f;
+    constexpr f32 kStride = 4.0f;
+    const auto floors = [](f32 drop) {
+        const Vec3 up{0.0f, 1.0f, 0.0f};
+        std::vector faces{triangle({-10, 0, -4}, {0, 0, -4}, {0, 0, 4}, up),
+                          triangle({-10, 0, -4}, {0, 0, 4}, {-10, 0, 4}, up),
+                          triangle({0, -drop, -4}, {10, -drop, -4}, {10, -drop, 4}, up),
+                          triangle({0, -drop, -4}, {10, -drop, 4}, {0, -drop, 4}, up)};
+        faces[0].object = faces[1].object = 1;
+        faces[2].object = faces[3].object = 2;
+        WorldCollision collision;
+        collision.build(std::move(faces));
+        return collision;
+    };
+    const auto stride = [&](const WorldCollision& collision) {
+        PlayerActor actor;
+        actor.spawn(0, {}, nullptr, Vec3{-2.0f, 0.0f, 0.0f}, 0.0f);
+        return actor.update(push(1.0f, 0.0f), 0.0f, kFrame, &collision,
+                            kStride / (actor.speed() * kFrame));
+    };
+    // Down two and a half is a step; three and a half, onto another floor, is not.
+    CHECK(stride(floors(2.5f)) == Answer::Taken);
+    CHECK(stride(floors(3.5f)) == Answer::Walled);
+    // Level, onto another floor: refused only off a lift that holds its riders.
+    WorldCollision lift = floors(0.0f);
+    CHECK(stride(lift) == Answer::Taken);
+    lift.setFloorExitBlocked(1, true);
+    CHECK(stride(lift) == Answer::Walled);
 }
 
 TEST_CASE("a player slides along a cliff without stepping down it or stopping its tangent",
