@@ -1,6 +1,7 @@
 //! Builders of synthetic discs and disc icons, ROMs, GD-ROM sets, payloads, release feeds, a test
 //! key's signatures, Linux launcher archives and installations, so the launcher's plain tests run
-//! without the player's own dumps.
+//! without the player's own dumps; and where the trusted machine keeps those dumps, and what was
+//! made of them, for the ignored tests that read them.
 #![forbid(unsafe_code)]
 
 mod feed;
@@ -10,6 +11,7 @@ mod gdrom;
 mod loopback;
 mod minisign;
 mod n64;
+mod players;
 mod program;
 mod runtime;
 mod ustar;
@@ -41,6 +43,13 @@ pub use n64::{
     BIG_ENDIAN_FIRST_WORD, BUILDER_UNKNOWN_WORD, BuiltRom, OVERLAY_TABLE_OFFSET, OverlaySpec,
     ROM_HEADER_LEN, RomFile, WadOrder, default_rom_files, raw_deflate, reorder, rom,
     rom_with_overlays, set_word, wad,
+};
+pub use players::{
+    PLAYERS_DREAMCAST_DISC_VARIABLE, PLAYERS_DREAMCAST_TREE_VARIABLE,
+    PLAYERS_GAMECUBE_IMAGE_VARIABLE, PLAYERS_GAMECUBE_TREE_VARIABLE, PLAYERS_INSTALLATION_VARIABLE,
+    PLAYERS_N64_ROM_VARIABLE, PLAYERS_N64_TREE_VARIABLE, players_dreamcast_disc,
+    players_dreamcast_tree, players_gamecube_image, players_gamecube_tree, players_installation,
+    players_n64_rom, players_n64_tree, repository_root,
 };
 pub use program::{
     FAKE_CERTIFICATE_LEN, SparseFile, TRAILER_MAGIC, append_sections, append_sections_at,

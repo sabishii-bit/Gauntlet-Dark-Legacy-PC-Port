@@ -628,7 +628,6 @@ fn install_name(name: &str) -> RelPath {
 pub(crate) mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, BTreeSet};
-    use std::env;
     use std::fs;
     use std::io::{self, Cursor, Read, Seek};
     use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -647,11 +646,12 @@ pub(crate) mod tests {
     #[cfg(windows)]
     use gdl_files::{MAX_INSTALL_ROOT_UTF16, root_utf16_len};
     use gdl_fixtures::{
-        EntryState, FstEntry, ICON_DATA_AT, ICON_DISC_FILES, RawEntry, RawZip, RuntimeFiles,
-        SYNTHETIC_ISO_LEN, WritesDenied, append_sections, backdate, deny_writes, folder_names, fst,
-        icon_disc_receipt, icon_iso, iso_of, sha256_hex, snapshot, snapshot_outside, symlink_file,
-        symlink_file_where_allowed, synthetic_ciso, synthetic_iso, tiny_elf, tiny_pe, tpl,
-        tree_entries,
+        EntryState, FstEntry, ICON_DATA_AT, ICON_DISC_FILES, PLAYERS_GAMECUBE_TREE_VARIABLE,
+        RawEntry, RawZip, RuntimeFiles, SYNTHETIC_ISO_LEN, WritesDenied, append_sections, backdate,
+        deny_writes, folder_names, fst, icon_disc_receipt, icon_iso, iso_of,
+        players_gamecube_image, players_gamecube_tree, repository_root, sha256_hex, snapshot,
+        snapshot_outside, symlink_file, symlink_file_where_allowed, synthetic_ciso, synthetic_iso,
+        tiny_elf, tiny_pe, tpl, tree_entries,
     };
     #[cfg(windows)]
     use gdl_fixtures::{deny_writes_below, fake_sign, long_root};
@@ -2993,7 +2993,7 @@ pub(crate) mod tests {
     /// it is rather than deflated, so that its megabytes build fast; and the program's bytes.
     #[cfg(windows)]
     fn carrying_this_program() -> (Inputs, Vec<u8>) {
-        let program = fs::read(env::current_exe().unwrap()).unwrap();
+        let program = fs::read(std::env::current_exe().unwrap()).unwrap();
         let mut runtime = standard_runtime(Platform::WindowsX64);
         let zip = runtime.zip_with_program(&program);
         (Inputs::carrying(&icon_iso(), runtime, &zip), program)
@@ -3114,22 +3114,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// The variable that names the player's own GameCube disc image, an ISO or a CISO, for the
-    /// tests that run on the trusted machine. It has no default, since the repository's assets
-    /// hold no image.
-    const IMAGE_VARIABLE: &str = "GDL_GAMECUBE_IMAGE";
-
-    /// The variable that names the player's extracted GameCube disc: the folder that holds its
-    /// `Gauntlet` and `carddemo` trees.
-    const TREE_VARIABLE: &str = "GDL_GAMECUBE_TREE";
-
-    /// Where the player's extracted disc lies in the repository's assets, when the variable names
-    /// no other place.
-    const TREE_IN_ASSETS: &str = "assets/GUNE5D";
-
-    /// The repository's top, from this crate's folder.
-    const REPOSITORY_FROM_CRATE: &str = "../../../..";
-
     /// Where in the repository the install of the player's disc is made, and taken away once it
     /// is checked.
     const PLAYERS_INSTALL: &str = "build/launcher-disc-install";
@@ -3141,35 +3125,14 @@ pub(crate) mod tests {
     /// included, as the image lists its entries.
     const PLAYERS_DISC_FOLDERS: usize = 766;
 
-    /// `path` under the repository's top.
-    fn in_repository(path: &str) -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join(REPOSITORY_FROM_CRATE)
-            .join(path)
-    }
-
-    /// The player's own disc image, which the variable [`IMAGE_VARIABLE`] names. Fails, naming the
-    /// variable, when it names no file.
-    fn players_image() -> PathBuf {
-        let image = env::var_os(IMAGE_VARIABLE)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| panic!("set {IMAGE_VARIABLE} to the player's GameCube disc image"));
-        assert!(
-            image.is_file(),
-            "no disc image at {}: set {IMAGE_VARIABLE} to the player's GameCube disc image",
-            image.display()
-        );
-        image
-    }
-
-    /// The player's extracted disc: the folder the variable [`TREE_VARIABLE`] names, else the one
-    /// in the repository's assets. Fails, naming the variable, when it is no folder.
+    /// The player's extracted disc: the folder [`PLAYERS_GAMECUBE_TREE_VARIABLE`] names, else the
+    /// one in the repository's assets. Fails, naming the variable, when it is no folder.
     fn players_tree() -> PathBuf {
-        let tree =
-            env::var_os(TREE_VARIABLE).map_or_else(|| in_repository(TREE_IN_ASSETS), PathBuf::from);
+        let tree = players_gamecube_tree();
         assert!(
             tree.is_dir(),
-            "no extracted disc at {}: set {TREE_VARIABLE} to the player's extracted GameCube disc",
+            "no extracted disc at {}: set {PLAYERS_GAMECUBE_TREE_VARIABLE} to the player's \
+             extracted GameCube disc",
             tree.display()
         );
         tree
@@ -3178,7 +3141,7 @@ pub(crate) mod tests {
     /// The player's disc image, opened and judged whole as an install opens it. A refusal names
     /// only the rule the image breaks.
     fn players_disc() -> GameCubeImage {
-        GameCubeImage::open(&players_image())
+        GameCubeImage::open(&players_gamecube_image())
             .unwrap_or_else(|error| panic!("the image is refused: {}", error.rule()))
     }
 
@@ -3304,7 +3267,7 @@ pub(crate) mod tests {
         // with the tests' launcher file and stand-ins: the disc's list of what it copied names
         // every file of the extracted tree, of its size and digest, and every folder. The folder
         // is taken away afterwards, as it is first when an earlier run left it.
-        let destination = in_repository(PLAYERS_INSTALL);
+        let destination = repository_root().join(PLAYERS_INSTALL);
         remove_folder(&destination);
         let removed = RemovedAfter(destination.clone());
         let mut image = players_disc();

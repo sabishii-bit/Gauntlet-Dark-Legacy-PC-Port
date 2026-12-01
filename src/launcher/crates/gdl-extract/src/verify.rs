@@ -1115,7 +1115,6 @@ fn read_failure(error: FilesError, at: &Path) -> VerifyError {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::env;
     use std::error::Error;
     use std::ffi::OsStr;
     use std::fs::{self, OpenOptions};
@@ -1127,8 +1126,9 @@ mod tests {
         retry_locked,
     };
     use gdl_fixtures::{
-        DiscSet, Edc, backdate, hold_closed, holds_bind, link_folder, sha256_hex, snapshot,
-        symlink_file_where_allowed,
+        DiscSet, Edc, PLAYERS_DREAMCAST_TREE_VARIABLE, PLAYERS_N64_TREE_VARIABLE, backdate,
+        hold_closed, holds_bind, link_folder, players_dreamcast_tree, players_n64_tree, sha256_hex,
+        snapshot, symlink_file_where_allowed,
     };
     use gdl_media::{
         BOOT_LEN, N64Rom, PROGRAM_FOLDER, PROGRAM_SUFFIX, ROMDISK_LIMITS, Sha256Digest,
@@ -1183,23 +1183,6 @@ mod tests {
 
     /// The most bytes an error may take, so that returning one by value stays cheap.
     const MOST_ERROR_BYTES: usize = 128;
-
-    /// The repository's root, from this crate's folder.
-    const REPOSITORY_FROM_CRATE: &str = "../../../..";
-
-    /// The variable that names the N64 tree the extraction scripts wrote of the player's own
-    /// cartridge, for the test that needs it.
-    const N64_TREE_VARIABLE: &str = "GDL_LEGENDS_N64_TREE";
-
-    /// Where that tree lies in the repository's assets, when the variable names no other place.
-    const N64_TREE_IN_ASSETS: &str = "assets/n64/extracted";
-
-    /// The variable that names the Dreamcast tree the extraction scripts wrote of the player's own
-    /// disc, for the test that needs it.
-    const DREAMCAST_TREE_VARIABLE: &str = "GDL_LEGENDS_DREAMCAST_TREE";
-
-    /// Where that tree lies in the repository's assets, when the variable names no other place.
-    const DREAMCAST_TREE_IN_ASSETS: &str = "assets/dreamcast/extracted";
 
     /// How many paths the player's N64 tree's manifest expects: its 618 files, its 4 overlays and
     /// itself.
@@ -1352,18 +1335,10 @@ mod tests {
         assert_eq!(rows.len() + 1, before, "{path}");
     }
 
-    /// A tree the extraction scripts wrote of one of the player's own dumps, `what` it is: the
-    /// folder the variable `variable` names, else the one at `in_assets` in the repository. Fails,
-    /// naming the variable to set, when there is none.
-    fn reference_tree(variable: &str, in_assets: &str, what: &str) -> PathBuf {
-        let path = env::var_os(variable).map_or_else(
-            || {
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join(REPOSITORY_FROM_CRATE)
-                    .join(in_assets)
-            },
-            PathBuf::from,
-        );
+    /// A tree the extraction scripts wrote of one of the player's own dumps, `what` it is, at
+    /// `path`, the folder the variable `variable` names or else the one in the repository's
+    /// assets. Fails, naming the variable to set, when there is none.
+    fn reference_tree(path: PathBuf, variable: &str, what: &str) -> PathBuf {
         assert!(
             path.is_dir(),
             "no {what} tree at {}: set {variable} to the tree the extraction scripts wrote of the \
@@ -2314,7 +2289,7 @@ mod tests {
         // The N64 tree the extraction scripts wrote of the player's cartridge is whole against its
         // manifest: every file of the ROMDISK, every overlay and the manifest, with the research
         // tools' audio catalogue beside them.
-        let n64 = reference_tree(N64_TREE_VARIABLE, N64_TREE_IN_ASSETS, "N64");
+        let n64 = reference_tree(players_n64_tree(), PLAYERS_N64_TREE_VARIABLE, "N64");
         let report = verify_tree(&n64, Expansion::N64, None, &job)
             .unwrap_or_else(|error| panic!("the N64 tree is refused: {}", failure_kind(&error)));
         assert_whole(&report, "N64");
@@ -2336,8 +2311,8 @@ mod tests {
         // launcher carries: every disc file, IP.BIN, every native file and both manifests, with
         // the research tools' audio folder beside them.
         let dreamcast = reference_tree(
-            DREAMCAST_TREE_VARIABLE,
-            DREAMCAST_TREE_IN_ASSETS,
+            players_dreamcast_tree(),
+            PLAYERS_DREAMCAST_TREE_VARIABLE,
             "Dreamcast",
         );
         let committed = Fingerprints::committed();

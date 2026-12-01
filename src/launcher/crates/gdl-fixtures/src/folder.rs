@@ -107,7 +107,7 @@ const ADD_ENTRIES_BELOW: &str = "(CI)(IO)(WD,AD)";
 
 /// The creation flag that runs a console program without a window of its own.
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// How long after the Unix epoch the time lies that [`backdate`] gives an entry: September 2001,
 /// long before any test runs, and a time every file system the launcher meets can hold.

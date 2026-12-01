@@ -3,49 +3,26 @@
 //! dumps, the names the N64 extractor was given those dumps under, the tracks a sheet lists as the
 //! cases write them, with the LBA a GDI gives each, a disc's data tracks and files as its manifest
 //! records them, and the files a packed file table lists as the cases and the native manifests
-//! write them. Beside them, where the trusted machine keeps the player's own dumps and the icon
-//! of their extracted GameCube disc, a disc set's boot area as its head reads it, changed where a
-//! test needs it, the job a reader runs in when nobody follows it, and a writer that takes
-//! nothing, as a full disk does.
+//! write them. Beside them, the player's own dumps and the icon of their extracted GameCube disc,
+//! where the trusted machine keeps them, a disc set's boot area as its head reads it, changed
+//! where a test needs it, the job a reader runs in when nobody follows it, and a writer that
+//! takes nothing, as a full disk does.
 
-use std::env;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gdl_files::{Cancel, Job, NoProgress};
-use gdl_fixtures::{DiscSet, unhex};
+use gdl_fixtures::{
+    DiscSet, PLAYERS_DREAMCAST_DISC_VARIABLE, PLAYERS_GAMECUBE_TREE_VARIABLE,
+    PLAYERS_N64_ROM_VARIABLE, players_dreamcast_disc, players_gamecube_tree, players_n64_rom,
+    unhex,
+};
 use serde_json::{Value, json};
 
 use crate::{
     DataTrack, DiscFile, IpBin, MediaError, PackedFile, PackedPlace, SCRIPT_RULES, SheetTrack,
     SourceName, TrackMode, read_head,
 };
-
-/// The repository's root, from this crate's folder.
-const REPOSITORY_FROM_CRATE: &str = "../../../..";
-
-/// The variable that names the player's own N64 ROM for the tests that need it.
-const ROM_VARIABLE: &str = "GDL_LEGENDS_N64_ROM";
-
-/// Where the player's N64 ROM lies in the repository's assets, when the variable names no other
-/// place.
-const ROM_IN_ASSETS: &str = "assets/n64/Gauntlet Legends (USA).z64";
-
-/// The variable that names the player's own Dreamcast disc for the tests that need it: the cue
-/// sheet of its dump.
-const DISC_VARIABLE: &str = "GDL_LEGENDS_DREAMCAST_DISC";
-
-/// Where the player's disc lies in the repository's assets, when the variable names no other
-/// place.
-const DISC_IN_ASSETS: &str = "assets/dreamcast/Gauntlet Legends (USA)/Gauntlet Legends (USA).cue";
-
-/// The variable that names the player's extracted GameCube disc for the tests that need it: the
-/// folder that holds its `Gauntlet` and `carddemo` trees.
-const TREE_VARIABLE: &str = "GDL_GAMECUBE_TREE";
-
-/// Where the player's extracted disc lies in the repository's assets, when the variable names no
-/// other place.
-const TREE_IN_ASSETS: &str = "assets/GUNE5D";
 
 /// Where the extracted disc keeps its icon.
 const DISC_ICON: &str = "carddemo/icon.tpl";
@@ -357,50 +334,43 @@ pub(crate) fn with_boot_bytes(set: DiscSet, at: usize, bytes: &[u8]) -> DiscSet 
 /// The player's own N64 ROM, for the tests that run on the trusted machine, as [`players_dump`]
 /// finds it.
 pub(crate) fn players_rom() -> PathBuf {
-    players_dump(ROM_VARIABLE, ROM_IN_ASSETS, "N64 ROM")
+    players_dump(players_n64_rom(), PLAYERS_N64_ROM_VARIABLE, "N64 ROM")
 }
 
 /// The cue sheet of the player's own Dreamcast disc, for the tests that run on the trusted
 /// machine, as [`players_dump`] finds it.
 pub(crate) fn players_disc() -> PathBuf {
-    players_dump(DISC_VARIABLE, DISC_IN_ASSETS, "Dreamcast disc")
+    players_dump(
+        players_dreamcast_disc(),
+        PLAYERS_DREAMCAST_DISC_VARIABLE,
+        "Dreamcast disc",
+    )
 }
 
 /// The icon of the player's extracted GameCube disc, for the tests that run on the trusted
-/// machine: in the tree the variable `GDL_GAMECUBE_TREE` names, else in the one in the
+/// machine: in the tree [`PLAYERS_GAMECUBE_TREE_VARIABLE`] names, else in the one in the
 /// repository's assets. Fails, naming the variable to set, when there is none.
 pub(crate) fn players_disc_icon() -> PathBuf {
-    let icon = players_place(TREE_VARIABLE, TREE_IN_ASSETS).join(DISC_ICON);
+    let icon = players_gamecube_tree().join(DISC_ICON);
     assert!(
         icon.is_file(),
-        "no disc icon at {}: set {TREE_VARIABLE} to the player's extracted GameCube disc",
+        "no disc icon at {}: set {PLAYERS_GAMECUBE_TREE_VARIABLE} to the player's extracted \
+         GameCube disc",
         icon.display()
     );
     icon
 }
 
-/// The player's own dump, `what` it is: the file the variable `variable` names, else the one at
-/// `in_assets` in the repository. Fails, naming the variable to set, when there is none.
-fn players_dump(variable: &str, in_assets: &str, what: &str) -> PathBuf {
-    let path = players_place(variable, in_assets);
+/// The player's own dump, `what` it is, at `path`, the place the variable `variable` names or
+/// else the one in the repository's assets. Fails, naming the variable to set, when there is
+/// none.
+fn players_dump(path: PathBuf, variable: &str, what: &str) -> PathBuf {
     assert!(
         path.is_file(),
         "no {what} at {}: set {variable} to the player's dump",
         path.display()
     );
     path
-}
-
-/// What the variable `variable` names, else `in_assets` in the repository.
-fn players_place(variable: &str, in_assets: &str) -> PathBuf {
-    env::var_os(variable).map_or_else(
-        || {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join(REPOSITORY_FROM_CRATE)
-                .join(in_assets)
-        },
-        PathBuf::from,
-    )
 }
 
 /// A track's mode as a cue sheet spells it.
