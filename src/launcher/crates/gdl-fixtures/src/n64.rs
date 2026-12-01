@@ -905,8 +905,10 @@ mod tests {
             }
             assert!(!file.payload.is_empty(), "{path}");
         }
-        // The deepest file lies as deep below an installation's expansion folder, under the tree's
-        // `extracted`, as the game's deepest path does below its own.
+        // The deepest file lies 54 characters below an installation's expansion folder, under the
+        // tree's `extracted`: as deep within its map as the game's deepest path lies within its
+        // own, so that under the longest root an installation may have, its staged and retired
+        // paths run past MAX_PATH.
         let deepest = paths.iter().max_by_key(|path| path.len()).unwrap();
         assert_eq!(*deepest, "/levels/mount1/rombackup_3_20_00/textures.bin");
         assert_eq!(format!("extracted{deepest}").len(), 54);
