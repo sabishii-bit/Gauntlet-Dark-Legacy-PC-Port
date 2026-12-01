@@ -2056,6 +2056,59 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_staging_the_system_keeps_before_the_journal_is_told() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        // Once the tree is written, the folder holding it lets nothing in it be removed, and the
+        // install fails.
+        let state = root.join(STATE_DIR);
+        let staged_tree = Mutex::new(None);
+        let shut = || {
+            let staging = fs::read_dir(&state)?
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .starts_with("stage-")
+                })
+                .unwrap();
+            let tree = staging.join(EXTRACTED);
+            fs::set_permissions(&tree, fs::Permissions::from_mode(0o555))?;
+            *staged_tree.lock().unwrap() = Some(tree);
+            Err(io::Error::other("the test fails the install"))
+        };
+        let faults = OnPass::new(FaultPoint::ExpansionStage, 1, &shut);
+        let failure = installed_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &standing_in(&faults, &FOLDERS),
+        )
+        .unwrap_err();
+        let tree = staged_tree.lock().unwrap().take().unwrap();
+        let entries = fs::read_dir(&tree).map(Iterator::count).unwrap_or(0);
+        if tree.exists() {
+            fs::set_permissions(&tree, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        if entries == 0 {
+            eprintln!("skipped the staging kept: this user removes anything, as root");
+            return;
+        }
+        assert_eq!(failure.error.rule(), "io", "{failure:?}");
+        // What stays is told, and left for the next start's sweep.
+        assert_eq!(failure.changes, Changes::Kept);
+        let left = leftovers(&root);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].starts_with("stage-n64-"), "{left:?}");
+        assert!(!root.join("n64").exists());
+    }
+
     #[test]
     fn a_journal_that_cannot_be_begun_takes_back_what_was_staged() {
         let (_dir, root) = installation();

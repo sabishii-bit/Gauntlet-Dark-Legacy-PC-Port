@@ -85,10 +85,11 @@ pub(crate) struct Staged {
 ///    names put aside, then the tree and the receipt last. The pass after it is the caller's,
 ///    which takes the change back from its journal whatever stops it from then on.
 ///
-/// Before the journal a failure or a cancel removes what was made, [`Changes::None`]. A journal
-/// that cannot be written has moved nothing: the staging and the retired folder go, then whatever
-/// the write left of the journal, [`Changes::RolledBack`], or [`Changes::Kept`] when one of them
-/// stays.
+/// Before the journal a failure or a cancel removes what was made, waiting out a scanner's hold on
+/// a file as a removal does: [`Changes::None`], or [`Changes::Kept`] when the system keeps some of
+/// it, which the next start sweeps. A journal that cannot be written has moved nothing: the
+/// staging and the retired folder go, then whatever the write left of the journal,
+/// [`Changes::RolledBack`], or [`Changes::Kept`] when one of them stays.
 pub(crate) fn stage(
     state: &Path,
     checked: &mut CheckedDump,
@@ -96,48 +97,31 @@ pub(crate) fn stage(
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
 ) -> Result<Staged, ExpansionFailure> {
-    let unchanged = |error| ExpansionFailure {
-        error,
-        changes: Changes::None,
-    };
     let expansion = new.expansion;
-    let mut staging = Staging::create_in(state, staging_prefix(expansion))
-        .map_err(|error| unchanged(ExpansionError::files(error)))?;
-    let manifests = extract(checked, &staging, new.tree, job).map_err(unchanged)?;
-    pass(settings, FaultPoint::ExpansionStage, staging.path()).map_err(unchanged)?;
-    let mut receipt = ExpansionReceipt::installed(
-        expansion,
-        new.source,
-        new.verified,
-        &manifests,
-        new.running,
-        (settings.clock)(),
-        settings.layout,
-    );
-    if let Some(old) = new.replaces {
-        receipt.keep_unknown_keys_of(old);
-    }
-    receipt
-        .stage(&staging)
-        .and_then(|()| staging.sync_folders())
-        .map_err(|error| unchanged(ExpansionError::files(error)))?;
-    pass(settings, FaultPoint::ExpansionStage, staging.path()).map_err(unchanged)?;
-    // Looked at once more, so that a cancel made as the receipt was staged stops the change
-    // before its journal names anything.
-    job.cancel
-        .check()
-        .map_err(|_| unchanged(ExpansionError::Cancelled))?;
-    let mut retired = if new.retire.is_empty() {
+    let mut staging =
+        Staging::create_in(state, staging_prefix(expansion)).map_err(|error| ExpansionFailure {
+            error: ExpansionError::files(error),
+            changes: Changes::None,
+        })?;
+    // Kept from the start, so that whatever stops the change removes it below, where a removal
+    // the system refuses for a moment is tried again and one it keeps refusing is told.
+    staging.keep();
+    let staged = staged_receipt(&staging, checked, &new, job, settings);
+    let receipt = match staged {
+        Ok(receipt) => receipt,
+        Err(error) => return Err(dropped(error, staging, None)),
+    };
+    let retired = if new.retire.is_empty() {
         None
     } else {
-        let made = Staging::create_in(state, retired_prefix(expansion))
-            .map_err(|error| unchanged(ExpansionError::files(error)))?;
-        Some(made)
+        match Staging::create_in(state, retired_prefix(expansion)) {
+            Ok(mut made) => {
+                made.keep();
+                Some(made)
+            }
+            Err(error) => return Err(dropped(ExpansionError::files(error), staging, None)),
+        }
     };
-    staging.keep();
-    if let Some(retired) = &mut retired {
-        retired.keep();
-    }
     let journal = ExpansionJournal {
         schema: JOURNAL_SCHEMA,
         min_launcher: MIN_LAUNCHER.to_owned(),
@@ -173,6 +157,55 @@ pub(crate) fn stage(
         journal,
         receipt,
     })
+}
+
+/// Writes the tree of `new`, extracted from `checked`, into `staging`, and its receipt beside it,
+/// as the first two steps of [`stage`] say, and gives the receipt once the job's cancel was looked
+/// at once more.
+fn staged_receipt(
+    staging: &Staging,
+    checked: &mut CheckedDump,
+    new: &NewTree<'_>,
+    job: &Job<'_>,
+    settings: &ExpansionSettings<'_>,
+) -> Result<ExpansionReceipt, ExpansionError> {
+    let manifests = extract(checked, staging, new.tree, job)?;
+    pass(settings, FaultPoint::ExpansionStage, staging.path())?;
+    let mut receipt = ExpansionReceipt::installed(
+        new.expansion,
+        new.source.clone(),
+        new.verified,
+        &manifests,
+        new.running,
+        (settings.clock)(),
+        settings.layout,
+    );
+    if let Some(old) = new.replaces {
+        receipt.keep_unknown_keys_of(old);
+    }
+    receipt
+        .stage(staging)
+        .and_then(|()| staging.sync_folders())
+        .map_err(ExpansionError::files)?;
+    pass(settings, FaultPoint::ExpansionStage, staging.path())?;
+    // Looked at once more, so that a cancel made as the receipt was staged stops the change
+    // before its journal names anything.
+    job.cancel.check().map_err(|_| ExpansionError::Cancelled)?;
+    Ok(receipt)
+}
+
+/// The change's failure for `error`, before its journal named anything: `staging` and the
+/// `retired` folder removed, [`Changes::None`], or [`Changes::Kept`] when the system keeps either.
+fn dropped(error: ExpansionError, staging: Staging, retired: Option<Staging>) -> ExpansionFailure {
+    let removed = remove_staging(staging).and_then(|()| retired.map_or(Ok(()), remove_staging));
+    ExpansionFailure {
+        error,
+        changes: if removed.is_ok() {
+            Changes::None
+        } else {
+            Changes::Kept
+        },
+    }
 }
 
 /// Writes the tree of `checked` into `staging`, at its top under the name of `tree`, and gives the
