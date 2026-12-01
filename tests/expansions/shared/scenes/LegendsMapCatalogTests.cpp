@@ -1,11 +1,15 @@
 #include <filesystem>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/platform/Paths.h"
 
 #include "TestSupport.h"
 #include "expansions/shared/scenes/LegendsMapCatalog.h"
@@ -13,6 +17,7 @@
 namespace {
 using namespace gdl;
 using namespace gdl::game;
+using Json = nlohmann::json;
 
 std::filesystem::path mapAt(const std::filesystem::path& levels, std::string_view name,
                             LegendsPlatform platform = LegendsPlatform::N64) {
@@ -23,6 +28,61 @@ std::filesystem::path mapAt(const std::filesystem::path& levels, std::string_vie
     writeTextFile(directory / (platform == LegendsPlatform::N64 ? "objects.wad" : "objects.rom"),
                   "native objects fixture");
     return directory;
+}
+
+/** The catalog cases the launcher's own search is held to as well, shared with its tests. */
+std::filesystem::path sharedCatalogCases() {
+    const auto path = test::dataDirectory().parent_path() /
+                      "tests/scripts/data/launcher/legends-catalog-vectors.json";
+    INFO("the shared cases were looked for at " << paths::utf8(path));
+    REQUIRE(std::filesystem::is_regular_file(path));
+    return path;
+}
+
+/** The platform a shared case names: "n64" or "dreamcast", nothing else. */
+LegendsPlatform platformNamed(const Json& name) {
+    const auto text = name.get<std::string>();
+    INFO("the platform named " << text);
+    REQUIRE((text == "n64" || text == "dreamcast"));
+    return text == "n64" ? LegendsPlatform::N64 : LegendsPlatform::Dreamcast;
+}
+
+/** A shared case's path below its scratch folder; the empty path is the folder itself. */
+std::filesystem::path within(const std::filesystem::path& scratch, const std::string& path) {
+    return path.empty() ? scratch : scratch / paths::fromUtf8(path);
+}
+
+/** Lays a shared case out below `scratch`: its folders, then its files, then its maps. */
+void layOut(const std::filesystem::path& scratch, const Json& shared) {
+    for (const auto& folder : shared.at("folders")) {
+        std::filesystem::create_directories(within(scratch, folder.get<std::string>()));
+    }
+    for (const auto& file : shared.at("files")) {
+        const auto path = within(scratch, file.at("path").get<std::string>());
+        std::filesystem::create_directories(path.parent_path());
+        writeTextFile(path, file.at("text").get<std::string>());
+    }
+    for (const auto& map : shared.at("maps")) {
+        mapAt(within(scratch, map.at("levels").get<std::string>()),
+              map.at("name").get<std::string>(), platformNamed(map.at("platform")));
+    }
+}
+
+/** A search's root `key`: the empty path for null, the text itself when the search names the
+ * root in `asGiven`, else the text below the scratch folder. */
+std::filesystem::path searchRoot(const std::filesystem::path& scratch, const Json& search,
+                                 const std::string& key) {
+    const auto& value = search.at(key);
+    if (value.is_null()) {
+        return {};
+    }
+    const auto text = value.get<std::string>();
+    for (const auto& given : search.at("asGiven")) {
+        if (given.get<std::string>() == key) {
+            return paths::fromUtf8(text);
+        }
+    }
+    return within(scratch, text);
 }
 } // namespace
 
@@ -188,6 +248,45 @@ TEST_CASE("Quit destinations stay in the current platform's extraction and requi
     CHECK_FALSE(legendsTowerPath(LegendsPlatform::Dreamcast, currentDc));
 }
 
+TEST_CASE("Legends map discovery finds what the launcher's shared catalog cases say",
+          "[legends][catalog][launcher]") {
+    const auto document = Json::parse(readTextFile(sharedCatalogCases()));
+    REQUIRE(document.at("format").get<std::string>() == "gdl-legends-catalog-cases");
+    REQUIRE(document.at("version").get<u32>() == 1);
+    REQUIRE_FALSE(document.at("cases").empty());
+    for (usize index = 0; const auto& shared : document.at("cases")) {
+        INFO(shared.at("name").get<std::string>()
+             << " (" << shared.at("from").get<std::string>() << ")");
+        const auto scratch =
+            test::scratchDirectory(std::format("legends-catalog-shared-{}", index++));
+        layOut(scratch, shared);
+        for (usize number = 1; const auto& search : shared.at("searches")) {
+            INFO("search " << number++);
+            const auto entries = legendsMaps(platformNamed(search.at("platform")),
+                                             searchRoot(scratch, search, "assetRoot"),
+                                             searchRoot(scratch, search, "executableDirectory"),
+                                             searchRoot(scratch, search, "workingDirectory"));
+            std::vector<std::string> names;
+            names.reserve(entries.size());
+            for (const auto& entry : entries) {
+                names.push_back(entry.name);
+            }
+            CHECK(names == search.at("names").get<std::vector<std::string>>());
+            const auto& levels = search.at("levels");
+            if (levels.is_null()) {
+                CHECK(entries.empty());
+                continue;
+            }
+            CHECK_FALSE(entries.empty());
+            for (const auto& entry : entries) {
+                CHECK(entry.directory.is_absolute());
+                CHECK(std::filesystem::equivalent(entry.directory.parent_path(),
+                                                  within(scratch, levels.get<std::string>())));
+            }
+        }
+    }
+}
+
 TEST_CASE("Legends discovery catalogs the complete extracted native map corpus",
           "[legends][catalog][assets]") {
     const auto root = test::dataDirectory().parent_path();
@@ -212,5 +311,44 @@ TEST_CASE("Legends discovery catalogs the complete extracted native map corpus",
         REQUIRE(current);
         CHECK(legendsTowerPath(LegendsPlatform::Dreamcast, *current) ==
               legendsMapPath(entries, "levelt1"));
+    }
+}
+
+TEST_CASE("Legends discovery catalogs a launcher-made installation's expansions",
+          "[legends][catalog][assets]") {
+    constexpr usize kN64Maps = 34;
+    constexpr usize kDreamcastMaps = 41;
+    // Unset and set empty both name no installation, as the launcher's tests read the variable.
+    const auto installation = paths::environment("GDL_LEGENDS_INSTALLATION");
+    if (installation.empty()) {
+        SKIP("Set GDL_LEGENDS_INSTALLATION to the installation the launcher's ignored expansion "
+             "tests made from the player's dumps");
+    }
+    INFO("GDL_LEGENDS_INSTALLATION names " << paths::utf8(installation));
+    REQUIRE(installation.is_absolute());
+    // Whether a map lies in the installation's own tree, not in a copy the search found first.
+    const auto under = [&installation](const LegendsMapEntry& entry,
+                                       const std::filesystem::path& levels) {
+        return std::filesystem::equivalent(entry.directory.parent_path(), installation / levels);
+    };
+    // Each search starts from the roots the launcher starts the game with: the installation's
+    // asset folder, and the installation as the executable's folder and the working folder.
+    SECTION("N64") {
+        const auto entries = legendsMaps(LegendsPlatform::N64, installation / "Gauntlet",
+                                         installation, installation);
+        CHECK(entries.size() == kN64Maps);
+        CHECK(legendsMapPath(entries, "MOUNT1").has_value());
+        for (const auto& entry : entries) {
+            CHECK(under(entry, "n64/extracted/levels"));
+        }
+    }
+    SECTION("Dreamcast") {
+        const auto entries = legendsMaps(LegendsPlatform::Dreamcast, installation / "Gauntlet",
+                                         installation, installation);
+        CHECK(entries.size() == kDreamcastMaps);
+        CHECK(legendsMapPath(entries, "LEVELA1").has_value());
+        for (const auto& entry : entries) {
+            CHECK(under(entry, "dreamcast/extracted/native/levels"));
+        }
     }
 }
