@@ -18,13 +18,6 @@ struct ContactCylinder {
     f32 halfHeight = 0;
 };
 
-/** Where a player's step ends once the creatures in its way have met it, and the rest of the way
- * out of the one it was trimmed toward, for the push velocity (Knockback::pushOut). */
-struct CreatureStep {
-    Vec3 to{0};
-    Vec3 away{0};
-};
-
 /** A player's step against the upright volumes the creatures meet it by, the generators' boxes
  * and the level's walls. Does not move the obstacles or retain the supplied view. */
 class BodyCollision {
@@ -60,4 +53,9 @@ public:
                                 std::span<const Obstacle> generators,
                                 const WorldCollision* collision);
 };
+
+/** Where a player's step ends once the creatures in its way have met it, and the rest of the way
+ * out of the one it was trimmed toward, for the push velocity (Knockback::pushOut): the creature
+ * pass's trim. */
+using CreatureStep = BodyCollision::Trim;
 } // namespace gdl::game

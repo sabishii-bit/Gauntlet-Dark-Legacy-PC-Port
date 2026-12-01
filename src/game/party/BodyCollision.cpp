@@ -7,12 +7,15 @@
 
 namespace gdl::game {
 namespace {
+/** A step whose way along the ground is shorter than a hundred-thousandth, squared here, is not
+ * taken. */
+constexpr f32 kLeastStepSquared = 1.0e-10f;
+
 /** Where a step free of everything ends: its way along the ground added back to where it began,
- * and a step shorter than a hundred-thousandth not taken at all. That is the rounding a free
- * step has always had here, which recorded play keeps. */
+ * rounded as the digested play pins hold it, and not taken at all under kLeastStepSquared. */
 Vec3 freeStep(const Vec3& from, const Vec3& to) {
     const Vec2 way{to.x - from.x, to.z - from.z};
-    if (glm::dot(way, way) < 1e-10f) {
+    if (glm::dot(way, way) < kLeastStepSquared) {
         return {from.x, to.y, from.z};
     }
     const Vec2 end = Vec2{from.x, from.z} + way;

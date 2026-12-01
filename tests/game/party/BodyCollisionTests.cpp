@@ -69,14 +69,17 @@ TEST_CASE("a player's step is held a whole width off a generator's box",
 
 TEST_CASE("a step that meets nothing goes as it was taken, and one too short to measure stays",
           "[game][collision]") {
-    // Its way along the ground added back to where it began, as a free step has always gone.
+    // Its way along the ground added back to where it began, which rounds otherwise than the end
+    // it was given: 18.8 + (0.6 - 18.8) is 0.6000004 and -3.2 + (0.7 + 3.2) 0.70000005.
     PlayerActor player;
     player.spawn(0, {}, nullptr, Vec3{0}, 0);
-    const Vec3 from{18.8f, 0.2f, 0.7f};
-    const Vec3 to{18.8f + 1.0f / 3.0f, 0.5f, 0.6f};
+    const Vec3 from{18.8f, 0.2f, -3.2f};
+    const Vec3 to{0.6f, 0.5f, 0.7f};
     const Vec3 way = to - from;
-    CHECK(BodyCollision::resolveMovement(player, from, to, {}, nullptr) ==
-          Vec3{from.x + way.x, to.y, from.z + way.z});
+    const Vec3 taken = BodyCollision::resolveMovement(player, from, to, {}, nullptr);
+    CHECK(taken == Vec3{from.x + way.x, to.y, from.z + way.z});
+    CHECK(taken.x != to.x);
+    CHECK(taken.z != to.z);
     // Under a hundred-thousandth along the ground it is not taken, though it keeps its height.
     CHECK(BodyCollision::resolveMovement(player, from, from + Vec3{5e-6f, 0.25f, 5e-6f}, {},
                                          nullptr) == Vec3{from.x, from.y + 0.25f, from.z});
