@@ -1,10 +1,12 @@
 //! The install folder: its receipt, payload policy, embedded sections, lock and probes; installing
 //! the game, updating it and the launcher, the hand-over to the launcher copy an update put in
-//! place, recovering interrupted work, the expansions, the disc icon and launching; and the proxy
-//! the system's settings name. Only its `platform` module may call the OS directly.
+//! place, recovering interrupted work, the expansions and where the game finds their maps, the
+//! disc icon and launching; and the proxy the system's settings name. Only its `platform` module
+//! may call the OS directly.
 #![deny(unsafe_code)]
 
 mod awake;
+pub mod catalog;
 mod compat;
 #[cfg(all(test, windows))]
 mod default_error_mode;
