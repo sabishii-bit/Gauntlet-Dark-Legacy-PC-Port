@@ -225,7 +225,7 @@ fn visit_key(path: &Path) -> Vec<u8> {
 /// or a link to one, holding a world file and an objects file of more than nothing, each found as
 /// the game finds it. A folder that cannot be listed, or whose listing fails part-way, holds none,
 /// since the game publishes no partial listing; an error looking a map's files up is given back.
-fn maps_in(levels: &Path, expansion: Expansion) -> io::Result<Vec<MapEntry>> {
+pub(crate) fn maps_in(levels: &Path, expansion: Expansion) -> io::Result<Vec<MapEntry>> {
     let Ok(listing) = fs::read_dir(levels) else {
         return Ok(Vec::new());
     };

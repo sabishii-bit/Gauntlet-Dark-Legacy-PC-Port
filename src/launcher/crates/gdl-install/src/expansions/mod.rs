@@ -2,9 +2,13 @@
 //! dumps. Under each expansion's folder the launcher owns only the expansion's tree, on or off,
 //! and the tree's receipt beside it, and leaves every other name there as it stands.
 
+mod journal;
+mod look;
 mod names;
 mod receipt;
+mod status;
 
+pub use journal::{ExpansionChange, ExpansionPhase};
 pub use names::{
     DREAMCAST_JOURNAL, DREAMCAST_RETIRED_PREFIX, DREAMCAST_STAGING_PREFIX, EXPANSION_RECEIPT,
     EXTRACTED, EXTRACTED_OFF, N64_JOURNAL, N64_RETIRED_PREFIX, N64_STAGING_PREFIX, OWNED_NAMES,
@@ -15,3 +19,4 @@ pub use receipt::{
     ExpansionSource, MAX_EXPANSION_RECEIPT_LEN, MAX_SOURCE_TRACKS, NewerPart, ReceiptProblem,
     ReceiptRead, VerifiedBy,
 };
+pub use status::{ExpansionState, ExpansionStatus, StatusReason, status};
