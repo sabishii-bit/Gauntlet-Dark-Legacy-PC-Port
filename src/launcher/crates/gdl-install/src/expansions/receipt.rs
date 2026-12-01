@@ -179,8 +179,9 @@ pub struct CartridgeSource {
     pub canonical_sha1: String,
     /// The SHA-256 digest of the ROM in that order, in lower-case hexadecimal.
     pub canonical_sha256: String,
-    /// Where the dump was read from, absolute; left out when the path is not Unicode, or once
-    /// the player has the launcher forget it.
+    /// Where the dump was read from, absolute, as the launcher that read it took the path
+    /// against its working folder; left out when the path is not Unicode, or once the player has
+    /// the launcher forget it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// The keys the record holds beyond these, kept as they are.
@@ -205,8 +206,9 @@ pub struct DiscSource {
     pub version: String,
     /// The areas of the world the boot area was held to, without its padding.
     pub area: String,
-    /// Where the sheet was read from; left out when the path is not Unicode, or once the player
-    /// has the launcher forget it.
+    /// Where the sheet was read from, absolute, as the launcher that read it took the path
+    /// against its working folder; left out when the path is not Unicode, or once the player has
+    /// the launcher forget it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// The keys the record holds beyond these, kept as they are.
@@ -267,7 +269,8 @@ impl ReceiptProblem {
 
 impl ExpansionSource {
     /// What a receipt records of the N64 ROM `source`, as identifying the dump read it, read by
-    /// the path `path`, absolute: `None` when `source` is no N64 ROM's.
+    /// the path `path`, which the receipt remembers taken absolute against the working folder:
+    /// `None` when `source` is no N64 ROM's.
     pub fn cartridge(source: &Source, path: &Path) -> Option<ExpansionSource> {
         let Source::N64 {
             name,
@@ -293,7 +296,8 @@ impl ExpansionSource {
     }
 
     /// What a receipt records of the Dreamcast disc `source`, as identifying the dump read it,
-    /// with `disc`, the identity its boot area was held to: `None` when `source` is no Dreamcast
+    /// its sheet's path remembered taken absolute against the working folder, with `disc`, the
+    /// identity its boot area was held to: `None` when `source` is no Dreamcast
     /// disc's, or when the system showed no file for one of the tracks its sheet lists, as a
     /// disc an installation's check passed never has.
     pub fn disc(source: &Source, disc: &DiscIdentity) -> Option<ExpansionSource> {
@@ -612,12 +616,18 @@ fn read_problem(error: FilesError) -> ReceiptProblem {
     }
 }
 
-/// The path a receipt remembers a dump by: `path` as text, or none when it is not Unicode, which
-/// a JSON string cannot hold, or is empty.
+/// The path a receipt remembers a dump by: `path` taken absolute as the system takes it against
+/// the working folder, so that a launcher working elsewhere later finds the same file, as text.
+/// Unix keeps a `..`, which leaves whatever folder a link before it leads to; Windows folds it by
+/// name, as it does when it opens the path. None when the path is empty or cannot be made
+/// absolute, or is not Unicode, which a JSON string cannot hold.
 fn remembered(path: &Path) -> Option<String> {
-    path.to_str()
+    std::path::absolute(path)
+        .ok()?
+        .into_os_string()
+        .into_string()
+        .ok()
         .filter(|text| !text.is_empty())
-        .map(str::to_owned)
 }
 
 /// Refuses a remembered path that is given but empty.
@@ -1448,6 +1458,52 @@ mod tests {
     }
 
     #[test]
+    fn a_dump_named_against_the_working_folder_is_remembered_absolute() {
+        // A later launcher, working in another folder, must find the dump where this one read
+        // it. Unix keeps a `..`, which leaves whatever folder a link before it leads to; Windows
+        // folds it by name, as it does when it opens the path.
+        let working = std::env::current_dir().unwrap();
+        let relative = |name: &str| Path::new(DUMPS).join("..").join(name);
+        let absolute = |name: &str| {
+            if cfg!(windows) {
+                working.join(name)
+            } else {
+                working.join(relative(name))
+            }
+        };
+        let source = n64_source_named("rom.z64".encode_utf16().collect());
+        let Some(ExpansionSource::Cartridge(cartridge)) =
+            ExpansionSource::cartridge(&source, &relative("rom.z64"))
+        else {
+            panic!("an N64 ROM's source is a cartridge's");
+        };
+        assert_eq!(cartridge.path.as_deref(), absolute("rom.z64").to_str());
+        let disc = Source::Dreamcast {
+            sheet: relative("disc.cue"),
+            sheet_name: SourceName::from_units("disc.cue".encode_utf16().collect()),
+            kind: gdl_media::SheetKind::Cue,
+            tracks: vec![gdl_media::TrackFile {
+                name: "track3.bin".to_owned(),
+                mode: gdl_media::TrackMode::Mode1Raw,
+                size: Some(1),
+            }],
+        };
+        let Some(ExpansionSource::Disc(disc)) = ExpansionSource::disc(&disc, &US_DISC) else {
+            panic!("a Dreamcast disc's source is a disc's");
+        };
+        assert_eq!(disc.path.as_deref(), absolute("disc.cue").to_str());
+        // A path given absolute is remembered as it was given.
+        let dir = tempfile::tempdir().unwrap();
+        let dump = dir.path().join(DUMPS).join(N64_DUMP);
+        let Some(ExpansionSource::Cartridge(cartridge)) =
+            ExpansionSource::cartridge(&source, &dump)
+        else {
+            panic!("an N64 ROM's source is a cartridge's");
+        };
+        assert_eq!(cartridge.path.as_deref(), dump.to_str());
+    }
+
+    #[test]
     fn a_source_is_made_only_from_its_own_kind_of_dump() {
         let n64 = n64_source_named("rom.z64".encode_utf16().collect());
         let path = Path::new("rom.z64");
@@ -1481,7 +1537,8 @@ mod tests {
                 ("track02.raw".to_owned(), 4704)
             ]
         );
-        assert_eq!(record.path.as_deref(), Some("disc.gdi"));
+        let absolute = std::env::current_dir().unwrap().join("disc.gdi");
+        assert_eq!(record.path.as_deref(), absolute.to_str());
         // A track the system showed no file for leaves nothing a receipt could record.
         let Source::Dreamcast {
             mut tracks,
