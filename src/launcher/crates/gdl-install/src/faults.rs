@@ -104,7 +104,7 @@ const PASS_SEPARATOR: char = ':';
 /// The pass `name` names, `<point>:<pass>`: a point by its name, as [`FaultPoint::as_str`] gives
 /// it, and a pass counted from 1, in ASCII digits alone; `None` for anything else.
 #[cfg(any(test, feature = "test-hooks"))]
-pub(crate) fn named_pass(name: &str) -> Option<(FaultPoint, u32)> {
+fn named_pass(name: &str) -> Option<(FaultPoint, u32)> {
     let (point, at) = name.split_once(PASS_SEPARATOR)?;
     let point = FaultPoint::named(point)?;
     if at.is_empty() || !at.bytes().all(|byte| byte.is_ascii_digit()) {

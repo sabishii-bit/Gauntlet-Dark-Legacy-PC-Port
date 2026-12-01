@@ -15,7 +15,7 @@ pub const MIN_LAUNCHER: &str = "1.0.0-beta";
 
 /// Whether `schema` is one that a launcher reading a kind of state file in schemas up to
 /// `known_schema` knows: from [`FIRST_SCHEMA`] to that one.
-pub fn schema_known(schema: u64, known_schema: u64) -> bool {
+pub(crate) fn schema_known(schema: u64, known_schema: u64) -> bool {
     (FIRST_SCHEMA..=known_schema).contains(&schema)
 }
 

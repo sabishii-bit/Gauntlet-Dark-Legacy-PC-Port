@@ -37,5 +37,5 @@ pub use names::{
 };
 pub use platform::Platform;
 pub use proxy::{InternetSettings, ProxySettings};
-pub use stamp::{FIRST_SCHEMA, MIN_LAUNCHER, schema_known, stamp_allows};
+pub use stamp::{FIRST_SCHEMA, MIN_LAUNCHER, stamp_allows};
 pub use version::{Version, VersionError};
