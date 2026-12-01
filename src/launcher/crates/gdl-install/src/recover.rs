@@ -624,7 +624,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{RecoverError, Recovered, UpdateRecovery, leftover, recover_with, sweep};
-    use crate::destination::FolderChecks;
+    use crate::destination::{FolderChecks, no_legends_copies};
     use crate::faults::NoFaults;
     use crate::folder::{
         InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, RECEIPT_FILE, STATE_DIR,
@@ -731,7 +731,10 @@ mod tests {
     ) -> UpdateSettings<'a> {
         UpdateSettings {
             faults: &NoFaults,
-            folders: &FolderChecks::SHIPPED,
+            folders: &FolderChecks {
+                legends_copies: &no_legends_copies,
+                ..FolderChecks::SHIPPED
+            },
             probe: &unprobed,
             game_closed,
             #[cfg(windows)]

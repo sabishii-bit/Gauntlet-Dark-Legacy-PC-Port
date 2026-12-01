@@ -11,6 +11,7 @@ use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use gdl_extract::Expansion;
 #[cfg(any(windows, test))]
 use gdl_files::strip_verbatim;
 use gdl_files::{
@@ -18,6 +19,7 @@ use gdl_files::{
     absolute_lexical, is_absent, nearest_existing, probe_folder, root_utf16_len, volume_of,
 };
 
+use crate::catalog::{LegendsCopy, copies_for_destination};
 use crate::folder::{STATE_DIR, check_links, markers_among, names_in};
 use crate::host::Unsupported;
 #[cfg(windows)]
@@ -319,6 +321,15 @@ pub enum Warning {
         /// The system's build.
         build: u32,
     },
+    /// A copy of a Legends expansion's maps lies in the destination or in a folder above it, where
+    /// the game installed there would find it: the game plays that copy while no copy comes before
+    /// it in the game's search, as before the expansion is installed.
+    LegendsCopy {
+        /// The expansion whose maps the copy holds.
+        expansion: Expansion,
+        /// The folder its maps lie in, canonical: links resolved, without a verbatim prefix.
+        levels: PathBuf,
+    },
 }
 
 impl Warning {
@@ -328,6 +339,7 @@ impl Warning {
             Warning::CloudSynced { .. } => "cloudSynced",
             Warning::Protected { .. } => "protected",
             Warning::NonAsciiOldWindows { .. } => "nonAsciiOldWindows",
+            Warning::LegendsCopy { .. } => "legendsCopy",
         }
     }
 }
@@ -351,6 +363,12 @@ impl fmt::Display for Warning {
                 formatter,
                 "This Windows build ({build}) predates 1903, and the destination's path is not \
                  ASCII"
+            ),
+            Warning::LegendsCopy { expansion, levels } => write!(
+                formatter,
+                "A Legends {} copy lies where the game would find it first: {}",
+                expansion.as_str(),
+                levels.display()
             ),
         }
     }
@@ -388,7 +406,8 @@ pub struct DestinationReport {
     pub noexec: Option<bool>,
     /// What refuses an install there, in the order the judging found them.
     pub blockers: Vec<Blocker>,
-    /// What to warn of, on Windows.
+    /// What to warn of: each Legends copy the game installed there would find, then on Windows
+    /// the destination's own warnings.
     pub warnings: Vec<Warning>,
     /// What Windows shows of each entry on the path that is there, the nearest first.
     pub components: Vec<ComponentAttributes>,
@@ -464,6 +483,9 @@ pub(crate) struct FolderChecks<'a> {
     pub(crate) refuse_folded_case: bool,
     /// Whether a file system that runs no program refuses the folder, as it does on Linux.
     pub(crate) refuse_noexec: bool,
+    /// Each Legends copy the game installed into a folder would find, as
+    /// [`copies_for_destination`] finds them.
+    pub(crate) legends_copies: &'a dyn Fn(&Path) -> Vec<LegendsCopy>,
     /// The user's known folders that the judging warns of, each with where it is, as the shell
     /// names them.
     #[cfg(windows)]
@@ -478,13 +500,14 @@ pub(crate) struct FolderChecks<'a> {
 
 impl FolderChecks<'static> {
     /// What the launcher asks: the folder probe and the volume's measure themselves, Linux's two
-    /// rules on Linux alone, and on Windows the system's own known folders, OneDrive accounts and
-    /// build.
+    /// rules on Linux alone, the game's own search for Legends copies, and on Windows the system's
+    /// own known folders, OneDrive accounts and build.
     pub(crate) const SHIPPED: FolderChecks<'static> = FolderChecks {
         probe: &probe_folder,
         volume: &volume_of,
         refuse_folded_case: cfg!(target_os = "linux"),
         refuse_noexec: cfg!(target_os = "linux"),
+        legends_copies: &copies_for_destination,
         #[cfg(windows)]
         known_folders: &known_folders,
         #[cfg(windows)]
@@ -492,6 +515,13 @@ impl FolderChecks<'static> {
         #[cfg(windows)]
         windows_build: &platform::windows_build,
     };
+}
+
+/// A search for Legends copies that finds none, for the tests that judge a folder in process: what
+/// the game's search finds above a test's temporary folder is the machine's, not the test's.
+#[cfg(test)]
+pub(crate) fn no_legends_copies(_: &Path) -> Vec<LegendsCopy> {
+    Vec::new()
 }
 
 /// The user's known folders that the shell names, each with where it is.
@@ -517,9 +547,10 @@ fn known_folders() -> Vec<(KnownFolder, PathBuf)> {
 /// ignoring letter case; its file system, on Linux, running no program; and its volume too small.
 /// Each of the first seven ends the judging, and so does a destination that holds a state folder,
 /// another installation's or one being made, so that nothing in such a folder is made, opened or
-/// asked of its volume. A judging that goes on to the end warns, on Windows, of a destination that
-/// a cloud provider keeps, that lies in a known folder, or whose path is not ASCII on a build
-/// before 1903.
+/// asked of its volume. A judging that goes on to the end warns of each Legends expansion's copy
+/// that the game installed there would find, in the destination or in a folder above it, and, on
+/// Windows, of a destination that a cloud provider keeps, that lies in a known folder, or whose
+/// path is not ASCII on a build before 1903.
 ///
 /// Before anything on the path is looked at, the system is set to fail a call that meets a
 /// critical error, as on a drive that holds no medium, rather than show a dialog.
@@ -668,6 +699,13 @@ fn judge_into(
             available: volume.available,
         });
     }
+    let copies = (checks.legends_copies)(&path);
+    report
+        .warnings
+        .extend(copies.into_iter().map(|copy| Warning::LegendsCopy {
+            expansion: copy.expansion,
+            levels: copy.levels,
+        }));
     #[cfg(windows)]
     warn(report, &nearest, checks)?;
     Ok(())
@@ -880,6 +918,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::slice;
 
+    use gdl_extract::Expansion;
     #[cfg(windows)]
     use gdl_files::MAX_INSTALL_ROOT_UTF16;
     use gdl_files::{
@@ -897,10 +936,11 @@ mod tests {
     use super::{
         Blocker, CLOUD_ATTRIBUTES, DestinationError, DestinationReport, FIRST_UTF8_BUILD,
         FolderChecks, KnownFolder, OFFLINE, PINNED, RECALL_ON_DATA_ACCESS, RECALL_ON_OPEN,
-        UNPINNED, Warning, is_cloud_marked, judge_destination, judge_with, non_ascii_warning,
-        protection_of, under_cloud_roots,
+        UNPINNED, Warning, is_cloud_marked, judge_destination, judge_with, no_legends_copies,
+        non_ascii_warning, protection_of, under_cloud_roots,
     };
     use crate::MIN_LAUNCHER;
+    use crate::catalog::LegendsCopy;
     use crate::folder::STATE_DIR;
     use crate::host::Unsupported;
     use crate::install::{
@@ -943,14 +983,19 @@ mod tests {
             .collect()
     }
 
-    /// Judges `destination` for an install of [`NAMES`] that needs no room.
+    /// Judges `destination` for an install of [`NAMES`] that needs no room, as the launcher judges
+    /// it but for the search for Legends copies, which finds none.
     #[track_caller]
     fn judge(destination: &Path) -> DestinationReport {
-        judge_destination(destination, &names_of(&NAMES), 0).unwrap()
+        let checks = FolderChecks {
+            legends_copies: &no_legends_copies,
+            ..FolderChecks::SHIPPED
+        };
+        judge_with(destination, &names_of(&NAMES), 0, &checks).unwrap()
     }
 
     /// What the launcher asks of the system, but for the folder probe and the volume's measure,
-    /// which `probe` and `volume` stand in for.
+    /// which `probe` and `volume` stand in for, and a search for Legends copies that finds none.
     fn standing_in<'a>(
         probe: &'a dyn Fn(&Path, ProbedFolder) -> Result<FolderProbe, FilesError>,
         volume: &'a dyn Fn(&Path) -> io::Result<Volume>,
@@ -958,6 +1003,7 @@ mod tests {
         FolderChecks {
             probe,
             volume,
+            legends_copies: &no_legends_copies,
             ..FolderChecks::SHIPPED
         }
     }
@@ -1802,6 +1848,145 @@ mod tests {
         assert!(folder_names(top).unwrap().is_empty());
     }
 
+    #[test]
+    fn a_legends_copy_above_the_folder_warns() {
+        // A search that finds an N64 copy above the folder: the folder is warned of and taken,
+        // and the search was asked of the destination itself. On Windows no known folder or cloud
+        // account is named, and the build keeps the game's code page.
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path();
+        let destination = top.join("game");
+        let n64 = top.join("n64").join("extracted").join("levels");
+        let asked = RefCell::new(Vec::new());
+        let copies = |folder: &Path| -> Vec<LegendsCopy> {
+            asked.borrow_mut().push(folder.to_path_buf());
+            vec![LegendsCopy {
+                expansion: Expansion::N64,
+                levels: n64.clone(),
+            }]
+        };
+        #[cfg(windows)]
+        let no_known_folders = || -> Vec<(KnownFolder, PathBuf)> { Vec::new() };
+        #[cfg(windows)]
+        let no_cloud_roots = || -> Vec<PathBuf> { Vec::new() };
+        #[cfg(windows)]
+        let new_build = || FIRST_UTF8_BUILD;
+        let checks = FolderChecks {
+            legends_copies: &copies,
+            #[cfg(windows)]
+            known_folders: &no_known_folders,
+            #[cfg(windows)]
+            cloud_roots: &no_cloud_roots,
+            #[cfg(windows)]
+            windows_build: &new_build,
+            ..FolderChecks::SHIPPED
+        };
+        let report = judge_with(&destination, &names_of(&NAMES), 0, &checks).unwrap();
+        assert!(report.blockers.is_empty(), "{report:?}");
+        assert_eq!(*asked.borrow(), slice::from_ref(&destination));
+        let n64_copy = Warning::LegendsCopy {
+            expansion: Expansion::N64,
+            levels: n64.clone(),
+        };
+        // An entry of the test's own path that a cloud provider keeps would be warned of after.
+        #[cfg(windows)]
+        let machines: Vec<Warning> = report
+            .components
+            .iter()
+            .find(|entry| is_cloud_marked(entry.attributes, entry.reparse_tag))
+            .map(|entry| Warning::CloudSynced {
+                path: entry.path.clone(),
+            })
+            .into_iter()
+            .collect();
+        #[cfg(not(windows))]
+        let machines: Vec<Warning> = Vec::new();
+        assert_eq!(report.warnings, [vec![n64_copy.clone()], machines].concat());
+        assert!(folder_names(top).unwrap().is_empty());
+
+        // A finding that leaves the judging going, as a volume with too little room, warns all
+        // the same: of each copy found, in the search's order.
+        let dreamcast = top
+            .join("assets")
+            .join("dreamcast")
+            .join("extracted")
+            .join("native")
+            .join("levels");
+        let both = |_: &Path| -> Vec<LegendsCopy> {
+            vec![
+                LegendsCopy {
+                    expansion: Expansion::N64,
+                    levels: n64.clone(),
+                },
+                LegendsCopy {
+                    expansion: Expansion::Dreamcast,
+                    levels: dreamcast.clone(),
+                },
+            ]
+        };
+        let checks = FolderChecks {
+            legends_copies: &both,
+            ..checks
+        };
+        let report = judge_with(&destination, &names_of(&NAMES), NEEDED, &checks).unwrap();
+        assert!(
+            matches!(report.blockers.as_slice(), [Blocker::Space { .. }]),
+            "{report:?}"
+        );
+        let dreamcast_copy = Warning::LegendsCopy {
+            expansion: Expansion::Dreamcast,
+            levels: dreamcast,
+        };
+        assert_eq!(report.warnings[..2], [n64_copy, dreamcast_copy]);
+        assert!(
+            !report.warnings[2..]
+                .iter()
+                .any(|warning| matches!(warning, Warning::LegendsCopy { .. })),
+            "{report:?}"
+        );
+        assert!(folder_names(top).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_blocked_folder_is_not_searched() {
+        // Each finding that ends the judging ends it before the search for Legends copies, which
+        // fails the test when asked: an alpha installer's name on the path, a link, a file, a
+        // folder inside an installation, an alpha installation, and an installation's top, whose
+        // state folder ends the judging.
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path();
+        let file = top.join("file.txt");
+        fs::write(&file, b"kept").unwrap();
+        let real = top.join("real");
+        fs::create_dir(&real).unwrap();
+        let link = top.join("link");
+        link_folder(&link, &real).unwrap();
+        let installation = top.join("installation");
+        fs::create_dir_all(installation.join(STATE_DIR)).unwrap();
+        let alpha = top.join("alpha");
+        fs::create_dir(&alpha).unwrap();
+        make_alpha_markers(&alpha, &[ALPHA_NAMES[0]]).unwrap();
+        let unasked = |folder: &Path| -> Vec<LegendsCopy> {
+            panic!("the search was asked of {}", folder.display())
+        };
+        let checks = FolderChecks {
+            legends_copies: &unasked,
+            ..FolderChecks::SHIPPED
+        };
+        for destination in [
+            top.join(ALPHA_NAMES[0]).join("game"),
+            link.join("game"),
+            file.join("game"),
+            installation.join("game"),
+            alpha.clone(),
+            installation.clone(),
+        ] {
+            let report = judge_with(&destination, &names_of(&NAMES), 0, &checks).unwrap();
+            assert_eq!(report.blockers.len(), 1, "{report:?}");
+            assert_unasked(&report);
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn the_warnings_hold_the_destinations_own_path() {
@@ -1816,6 +2001,7 @@ mod tests {
         let roots = || vec![documents.clone()];
         let old_build = || 17_763_u32;
         let checks = FolderChecks {
+            legends_copies: &no_legends_copies,
             known_folders: &known,
             cloud_roots: &roots,
             windows_build: &old_build,
@@ -1846,6 +2032,7 @@ mod tests {
         // Outside both folders, on a build that keeps the game's code page, nothing is warned of.
         let new_build = || FIRST_UTF8_BUILD;
         let checks = FolderChecks {
+            legends_copies: &no_legends_copies,
             known_folders: &known,
             cloud_roots: &roots,
             windows_build: &new_build,
@@ -2219,6 +2406,24 @@ mod tests {
                 "This Windows build (17763) predates 1903, and the destination's path is not \
                  ASCII"
                     .to_owned(),
+            ),
+            (
+                Warning::LegendsCopy {
+                    expansion: Expansion::N64,
+                    levels: path.clone(),
+                },
+                "legendsCopy",
+                format!("A Legends n64 copy lies where the game would find it first: {shown}"),
+            ),
+            (
+                Warning::LegendsCopy {
+                    expansion: Expansion::Dreamcast,
+                    levels: path.clone(),
+                },
+                "legendsCopy",
+                format!(
+                    "A Legends dreamcast copy lies where the game would find it first: {shown}"
+                ),
             ),
         ];
         for (warning, rule, text) in warnings {

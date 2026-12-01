@@ -965,7 +965,7 @@ mod tests {
         UpdateError, UpdateFailure, UpdateNotice, UpdateOutcome, UpdatePlan, UpdateRequest,
         UpdateSource, Updated, plan_update, update_with,
     };
-    use crate::destination::{FolderChecks, alpha_name_in};
+    use crate::destination::{FolderChecks, alpha_name_in, no_legends_copies};
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass, PanicAt};
     use crate::folder::{
         InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, RECEIPT_FILE, STATE_DIR,
@@ -1768,7 +1768,10 @@ mod tests {
     ) -> UpdateSettings<'a> {
         UpdateSettings {
             faults,
-            folders: &FolderChecks::SHIPPED,
+            folders: &FolderChecks {
+                legends_copies: &no_legends_copies,
+                ..FolderChecks::SHIPPED
+            },
             probe,
             game_closed: &closed,
             #[cfg(windows)]
@@ -3429,6 +3432,7 @@ mod tests {
         };
         let folders = FolderChecks {
             volume: &full,
+            legends_copies: &no_legends_copies,
             ..FolderChecks::SHIPPED
         };
         let settings = UpdateSettings {

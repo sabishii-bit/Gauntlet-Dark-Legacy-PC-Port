@@ -672,7 +672,9 @@ pub(crate) mod tests {
         plan_with,
     };
     use crate::compat::{FIXED_NAMES, JOURNAL_NAMES, RANDOM_PREFIXES, RETIRED_PREFIX};
-    use crate::destination::{Blocker, DestinationError, FolderChecks, alpha_name_in};
+    use crate::destination::{
+        Blocker, DestinationError, FolderChecks, alpha_name_in, no_legends_copies,
+    };
     use crate::faults::{
         FailAt, FaultPoint, FaultPoints, Faults, INJECTED, NoFaults, OnPass, PanicAt,
     };
@@ -816,6 +818,7 @@ pub(crate) mod tests {
         let checks = FolderChecks {
             probe: &probe,
             volume: &volume,
+            legends_copies: &no_legends_copies,
             ..FolderChecks::SHIPPED
         };
         plan_with(
@@ -1499,7 +1502,10 @@ pub(crate) mod tests {
     ) -> InstallSettings<'a> {
         InstallSettings {
             faults,
-            folders: &FolderChecks::SHIPPED,
+            folders: &FolderChecks {
+                legends_copies: &no_legends_copies,
+                ..FolderChecks::SHIPPED
+            },
             probe,
             #[cfg(windows)]
             personalise: &marking,
@@ -1883,6 +1889,7 @@ pub(crate) mod tests {
     ) -> InstallFailure {
         let folders = FolderChecks {
             probe,
+            legends_copies: &no_legends_copies,
             ..FolderChecks::SHIPPED
         };
         let settings = InstallSettings {

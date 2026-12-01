@@ -228,9 +228,14 @@ const UPDATE_CLEANUP_PENDING: &str = "update.cleanupPending";
 /// may follow newer rules than its own.
 const LAUNCHER_OLDER: &str = "launcher.older";
 
+/// A copy of a Legends expansion's maps lies in the folder chosen to install into, or in a folder
+/// above it, where the game installed there would find it and play it while no copy comes before
+/// it in its search: a warning, which refuses nothing.
+const EXPANSION_SHADOWED: &str = "expansion.shadowed";
+
 /// Every code this module's functions give, each once: the codes the page's string table holds
 /// words for.
-pub const CODES: [&str; 50] = [
+pub const CODES: [&str; 51] = [
     PAYLOAD_DAMAGED,
     IO_FAILED,
     SPACE_RAN_OUT,
@@ -281,6 +286,7 @@ pub const CODES: [&str; 50] = [
     UPDATE_CASE_CHANGE,
     UPDATE_CLEANUP_PENDING,
     LAUNCHER_OLDER,
+    EXPANSION_SHADOWED,
 ];
 
 /// What a refusal a job meets reports: that the job was asked to stop, or the problem it fails
@@ -416,13 +422,15 @@ pub fn blocker(blocker: &Blocker) -> &'static str {
 }
 
 /// The code of what a player is warned of in a folder an install may still go into: one that a
-/// cloud provider keeps in sync, one in a known folder that Controlled Folder Access may guard,
-/// and a path that is not ASCII on a Windows build before 1903.
+/// cloud provider keeps in sync, one in a known folder that Controlled Folder Access may guard, a
+/// path that is not ASCII on a Windows build before 1903, and a Legends copy the game installed
+/// there would find.
 pub fn warning(warning: &Warning) -> &'static str {
     match warning {
         Warning::CloudSynced { .. } => FOLDER_CLOUD_SYNCED,
         Warning::Protected { .. } => FOLDER_PROTECTED,
         Warning::NonAsciiOldWindows { .. } => FOLDER_NON_ASCII_OLD_WINDOWS,
+        Warning::LegendsCopy { .. } => EXPANSION_SHADOWED,
     }
 }
 
@@ -1596,7 +1604,7 @@ mod tests {
     }
 
     /// One warning of every kind of a folder an install may still go into, with its code: a
-    /// destination in each known folder.
+    /// destination in each known folder, and each expansion's Legends copy.
     fn warnings() -> Vec<(Warning, &'static str)> {
         let mut warnings = vec![
             (Warning::CloudSynced { path: path() }, "folder.cloudSynced"),
@@ -1610,6 +1618,11 @@ mod tests {
         warnings.extend(KNOWN_FOLDERS.map(|folder| {
             let path = path();
             (Warning::Protected { folder, path }, "folder.protected")
+        }));
+        warnings.extend(Expansion::ALL.map(|expansion| {
+            let levels = path();
+            let copy = Warning::LegendsCopy { expansion, levels };
+            (copy, "expansion.shadowed")
         }));
         warnings
     }
