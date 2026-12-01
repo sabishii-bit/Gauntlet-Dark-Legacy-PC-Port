@@ -283,10 +283,10 @@ TEST_CASE("native scene hash detects hidden player projectile world and fixture 
     changed();
     // The wait a player's shock or charge leaves on what it strikes, here on the swarm's first
     // slot (fxhittime[seat + 1]): nothing stands this early in G2, and no great one at all.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    auto& swarm = const_cast<Enemies&>(fixture->scene.enemies());
-    swarm.holdHits(0, static_cast<usize>(player.actor.player() + 1), 0.125f);
-    REQUIRE(swarm.hitWaiting(0, static_cast<usize>(player.actor.player() + 1)));
+    auto& swarm = fixture->scene.enemies();
+    const auto owner = static_cast<usize>(player.actor.player()) + 1;
+    swarm.holdHits(0, owner, 0.125f);
+    REQUIRE(swarm.hitWaiting(0, owner));
     changed();
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
     auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.enemyMissiles());

@@ -2533,7 +2533,7 @@ TEST_CASE("a strike that starts an effect of the fighter's own takes a wait for 
     REQUIRE(assets.load(device, root, General::definition(), 'G'));
     auto source = swingCritter(4);
     source.damages[0].sfxIndex = 0;
-    source.sounds.push_back({.name = "SWINGFX"});
+    source.sounds.emplace_back().name = "SWINGFX";
     if (boss) {
         source.descriptors[0].type = static_cast<s16>(CombatantKind::Boss);
     }
@@ -2543,7 +2543,7 @@ TEST_CASE("a strike that starts an effect of the fighter's own takes a wait for 
     REQUIRE((actor.kind() == CombatantKind::Boss) == boss);
     const auto swing = assets.data.moveNamed("SWING");
     REQUIRE(swing);
-    REQUIRE(actor.setMove(*swing, {.target = 0}));
+    REQUIRE(actor.setMove(*swing, {.frame = 0, .target = 0, .yaw = std::nullopt}));
     // Out of its reach: the effect starts with the strike whether it lands or not.
     EnemyView player;
     player.player = 0;
@@ -2578,7 +2578,7 @@ TEST_CASE("every way a great one starts an effect of its own takes a wait, and n
     auto& row = source.damages[0];
     row.sfxIndex = 0;
     if (recorded) {
-        source.sounds.push_back({.name = "SWINGFX"});
+        source.sounds.emplace_back().name = "SWINGFX";
     }
     switch (start) {
     case Start::Breath: row.type = AttackDefinition::kBreath; break;
@@ -2615,7 +2615,7 @@ TEST_CASE("every way a great one starts an effect of its own takes a wait, and n
     } else {
         const auto swing = assets.data.moveNamed("SWING");
         REQUIRE(swing);
-        REQUIRE(actor.setMove(*swing, {.target = 0}));
+        REQUIRE(actor.setMove(*swing, {.frame = 0, .target = 0, .yaw = std::nullopt}));
         // Out of its reach: the effect starts on the strike's first edge whatever it meets.
         EnemyView player;
         player.player = 0;

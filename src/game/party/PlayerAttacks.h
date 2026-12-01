@@ -301,8 +301,8 @@ private:
     bool armourStrike(usize index, f32 seconds, const MissileTarget& target,
                       std::span<PlayerRuntime> players, const Targets& targets);
     /** Charger `index`'s shove against `target`, its frame's target (pmotion.c 1698-1702). */
-    void chargeBlow(usize index, const MissileTarget& target, std::span<PlayerRuntime> players,
-                    const Targets& targets);
+    static void chargeBlow(usize index, const MissileTarget& target,
+                           std::span<PlayerRuntime> players, const Targets& targets);
     static MeleeSense senseOf(const PlayerActor& actor, bool held, const MeleeTarget& selected);
     /** Player melee is a forward-cone fallback, never displacing an enemy or item. */
     static std::optional<MissileTarget>

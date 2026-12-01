@@ -6717,7 +6717,7 @@ TEST_CASE("an active elemental shield takes priority over automatic melee even d
     inventory.addPowerup(powerup::kArmor, shield, 0, 60);
     for (const f32 gap : {0.0f, 0.5f}) {
         // The grunt waits on the bearer's shock, or not (fxhittime[seat + 1]).
-        enemies.holdHits(0, static_cast<usize>(actor.player() + 1), gap);
+        enemies.holdHits(0, static_cast<usize>(actor.player()) + 1, gap);
         CHECK(f.attacks.automaticMeleeDeed(actor, f.targets, actor.facing()) == PlayerDeed::None);
         CHECK(f.attacks.attackDeed(actor, false, f.targets) == PlayerDeed::Melee);
     }

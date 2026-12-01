@@ -1396,7 +1396,7 @@ void PlayerAttacks::strikeFrameTargets(f32 seconds, std::span<PlayerRuntime> pla
  * always does, a refused shock not (pmotion.c 1650, 1693). */
 bool PlayerAttacks::armourStrike(usize index, f32 seconds, const MissileTarget& target,
                                  std::span<PlayerRuntime> players, const Targets& targets) {
-    PlayerRuntime& runtime = players[index];
+    const PlayerRuntime& runtime = players[index];
     const PlayerActor& actor = runtime.actor;
     const auto worn = PowerupEffects::of(actor.save().progress().inventory);
     const f32 grown = worn.grown() ? 2.0f : 1.0f;
