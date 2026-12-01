@@ -6,12 +6,20 @@
 #include "engine/math/Math.h"
 #include "engine/world/WorldCollision.h"
 
-#include "game/party/AttackTargetId.h"
 #include "game/party/PlayerRuntime.h"
 #include "game/players/ComboMove.h"
 #include "game/players/PlayerControls.h"
 
 namespace gdl::game {
+
+/** What a combo's flier or charger met on a step (PlayerMotion's item and creature passes). */
+struct ComboImpact {
+    bool turns = false; ///< something it struck turns it three eighths round
+    /** A great one or boss was the step's pick: the body keeps where it was along the ground,
+     * its blow answered or not (pmotion.c 1407-1411). */
+    bool holds = false;
+    bool operator==(const ComboImpact&) const = default;
+};
 
 /**
  * How the party's two-player combos are carried out each step (PlayerMotion's grab and
@@ -27,14 +35,10 @@ public:
     public:
         virtual ~Level() = default;
         /** A flier or charger (its index, its thrower's, the blow it deals) against what its
-         * step from `from` to `to`, its collision centres, meets: true when what it met turns
-         * it. */
-        virtual bool comboImpact(usize body, usize thrower, f32 blow, const Vec3& from,
-                                 const Vec3& to) = 0;
-        /** What the same step meets of the swarm, the great ones and the boss: the one its
-         * strike takes, asked before anything is struck; none when it meets none. */
-        virtual std::optional<AttackTargetId> comboContact(usize body, const Vec3& from,
-                                                           const Vec3& to) const = 0;
+         * step from `from` to `to`, its collision centres, meets: whether what it struck turns
+         * it, and whether the creature it picked, struck after the level's things, holds it. */
+        virtual ComboImpact comboImpact(usize body, usize thrower, f32 blow, const Vec3& from,
+                                        const Vec3& to) = 0;
         /** Runs member `index`'s turbo move on through the step. */
         virtual void advanceTurbo(usize index, s32 ticks, f32 seconds) = 0;
         /** The shared view's limit on a step (camera_debug_supervisor): where `after` may

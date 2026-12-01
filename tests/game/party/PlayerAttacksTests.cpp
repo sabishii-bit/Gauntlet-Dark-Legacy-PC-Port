@@ -43,8 +43,8 @@
 #include "game/level/Chests.h"
 #include "game/level/SafeRocks.h"
 #include "game/level/ScriptedFixtures.h"
-#include "game/party/AttackTargetId.h"
 #include "game/party/BodyCollision.h"
+#include "game/party/PartyCombo.h"
 #include "game/party/PartyMotion.h"
 #include "game/party/PlayerAttacks.h"
 #include "game/party/PlayerAttacksFixture.h"
@@ -2052,19 +2052,17 @@ TEST_CASE("an unshielded charger strikes the creature ahead of it from its charg
 
 /** Flier 0's step from `from` to where it stands now, both its feet, met as the motion meets
  * it: between the step's collision centres. A step from where it stands is a still body. */
-bool flierStep(Fixture& f, usize thrower, f32 blow, const Vec3& from) {
+ComboImpact flierStep(Fixture& f, usize thrower, f32 blow, const Vec3& from) {
     const PlayerActor& actor = f.players[0].actor;
     const Vec3 lift = actor.followPoint() - actor.position();
     return f.attacks.comboImpact(0, thrower, blow, from + lift, actor.followPoint(), f.players,
                                  f.targets);
 }
 
-/** What the fixture's player, a flier, meets of the creatures on the same step, unstruck. */
-std::optional<AttackTargetId> flierContact(Fixture& f, const Vec3& from) {
-    const PlayerActor& actor = f.players[0].actor;
-    const Vec3 lift = actor.followPoint() - actor.position();
-    return f.attacks.comboContact(0, from + lift, actor.followPoint(), f.players, f.targets);
-}
+/** What a step answers whose pick is a great one or boss: turned, and held where it was. */
+constexpr ComboImpact kHeld{.turns = true, .holds = true};
+/** And one that strikes only the level's things: turned, and let go on. */
+constexpr ComboImpact kTurned{.turns = true};
 
 TEST_CASE("a charger and a pinball throw down the bodies they run into and pass the swarm by",
           "[game][screens][player-attacks][combo]") {
@@ -2099,7 +2097,7 @@ TEST_CASE("a charger and a pinball throw down the bodies they run into and pass 
     combo.grabberClass = pinball ? ComboMove::kWarrior : ComboMove::kDwarf;
     const f32 blow = pinball ? ComboMove::kWarriorBlow : ComboMove::kDwarfBlow;
     const Vec3 still = f.players[0].actor.position();
-    CHECK_FALSE(flierStep(f, 1, blow, still)); // not stopped
+    CHECK(flierStep(f, 1, blow, still) == ComboImpact{}); // not stopped
     const f32 taken = whole - enemies.healthOf(against);
     CHECK(taken > 0.0f);
     CHECK(taken <= (pinball ? ComboMove::kWarriorBlow : ComboMove::kChargerBodyBlow));
@@ -2108,7 +2106,7 @@ TEST_CASE("a charger and a pinball throw down the bodies they run into and pass 
     enemies.update(2, 1.0f / 30, {});
     CHECK(enemies.pushCountOf(against) == 1); // thrown down
     const f32 once = enemies.healthOf(against);
-    CHECK_FALSE(flierStep(f, 1, blow, still));
+    CHECK(flierStep(f, 1, blow, still) == ComboImpact{});
     CHECK(enemies.healthOf(against) == once); // it waits a second for the flier
     f.opponents.close();
 }
@@ -2210,20 +2208,20 @@ TEST_CASE("a pinball meets a great one by its solid parts or else its body",
     SECTION("a fist that is not solid is passed by") {
         // Within the sweep and its width of the fist alone.
         actor.place(Vec3{4 + reach + 1, 0, 0});
-        CHECK_FALSE(flierStep(f, 0, blow, actor.position()));
+        CHECK(flierStep(f, 0, blow, actor.position()) == ComboImpact{});
         CHECK(critters.healthOf(*golem) == whole);
         CHECK_FALSE(critters.hitWaiting(*golem, key));
         CHECK(comboHitBursts(f.attacks) == 0);
     }
     SECTION("a solid torso stops it and is struck") {
         actor.place(Vec3{0, 0, 3 + reach + 0.5f});
-        CHECK(flierStep(f, 0, blow, actor.position()));
+        CHECK(flierStep(f, 0, blow, actor.position()) == kHeld);
         CHECK(critters.healthOf(*golem) < whole);
         CHECK(comboHitBursts(f.attacks) == 1);
     }
     SECTION("the body stops it and is struck") {
         actor.place(Vec3{-(reach + 0.5f), 0, 0});
-        CHECK(flierStep(f, 0, blow, actor.position()));
+        CHECK(flierStep(f, 0, blow, actor.position()) == kHeld);
         CHECK(critters.healthOf(*golem) < whole);
         CHECK(comboHitBursts(f.attacks) == 1);
     }
@@ -2235,7 +2233,7 @@ TEST_CASE("a pinball meets a great one by its solid parts or else its body",
         REQUIRE(critters.dying(*golem));
         const f32 left = critters.healthOf(*golem);
         actor.place(Vec3{-(reach + 0.5f), 0, 0});
-        CHECK(flierStep(f, 0, blow, actor.position()));
+        CHECK(flierStep(f, 0, blow, actor.position()) == kHeld);
         CHECK(critters.healthOf(*golem) == left);
         CHECK(critters.dying(*golem));
         CHECK(comboHitBursts(f.attacks) == 0);
@@ -2293,23 +2291,15 @@ TEST_CASE("a pinball strikes a boss's body and is turned by it", "[game][player-
         bosses.wake();
         const f32 whole = bosses.view().health;
         actor.place(near);
-        // Its body is the step's pick, named before the strike.
-        const auto met = flierContact(f, actor.position());
-        REQUIRE(met);
-        CHECK(met->family() == TargetFamily::Boss);
-        CHECK(met->index() == Bosses::kTargetId);
-        CHECK(bosses.view().health == whole);
-        CHECK(flierStep(f, 0, blow, actor.position()));
+        // Its body is the step's pick.
+        CHECK(flierStep(f, 0, blow, actor.position()) == kHeld);
         // One player in the game: the boss takes its whole share.
         const f32 struck = pinball ? ComboMove::kWarriorBlow : ComboMove::kChargerBodyBlow;
         CHECK(bosses.view().health == Approx(whole - struck));
-        CHECK(bosses.hitWaiting(key));
+        CHECK(bosses.hitWaiting(key, Bosses::kTargetId));
         CHECK(bursts() == 1);
-        // Held a second: still the pick, refused, though it still turns the body.
-        const auto waiting = flierContact(f, actor.position());
-        REQUIRE(waiting);
-        CHECK(waiting->id() == met->id());
-        CHECK(flierStep(f, 0, blow, actor.position()));
+        // Held a second: still the pick, refused, though it still holds and turns the body.
+        CHECK(flierStep(f, 0, blow, actor.position()) == kHeld);
         CHECK(bosses.view().health == Approx(whole - struck));
         CHECK(bursts() == 1);
     }
@@ -2317,8 +2307,7 @@ TEST_CASE("a pinball strikes a boss's body and is turned by it", "[game][player-
         bosses.wake();
         const f32 whole = bosses.view().health;
         actor.place(Vec3{0, 0, -(3 + reach + 0.5f)});
-        CHECK_FALSE(flierContact(f, actor.position()));
-        CHECK_FALSE(flierStep(f, 0, blow, actor.position()));
+        CHECK(flierStep(f, 0, blow, actor.position()) == ComboImpact{});
         CHECK(bosses.view().health == whole);
         CHECK_FALSE(bosses.hitWaiting(key));
         CHECK(bursts() == 0);
@@ -2326,7 +2315,7 @@ TEST_CASE("a pinball strikes a boss's body and is turned by it", "[game][player-
     SECTION("asleep, it stops it, though it takes no harm") {
         const f32 whole = bosses.view().health;
         actor.place(near);
-        CHECK(flierStep(f, 0, blow, actor.position()));
+        CHECK(flierStep(f, 0, blow, actor.position()) == kHeld);
         CHECK(bosses.view().health == whole);
         CHECK_FALSE(bosses.view().awake);
         CHECK(bursts() == 0);
@@ -2342,7 +2331,7 @@ TEST_CASE("a pinball strikes a boss's body and is turned by it", "[game][player-
         REQUIRE(bosses.targets(true).size() == 1);
         const f32 left = bosses.view().health;
         actor.place(near);
-        CHECK(flierStep(f, 0, blow, actor.position()));
+        CHECK(flierStep(f, 0, blow, actor.position()) == kHeld);
         CHECK(bosses.view().health == left);
         CHECK(bursts() == 0);
     }
@@ -2399,13 +2388,13 @@ TEST_CASE("a pinball strikes one body a step, the nearest to where it goes",
     auto& actor = f.players[0].actor;
     actor.place(Vec3{0, 0, 1});
     const Vec3 from{0, 0, 0};
-    CHECK_FALSE(flierStep(f, 1, blow, from)); // the swarm never stops it
+    CHECK(flierStep(f, 1, blow, from) == ComboImpact{}); // the swarm never stops it
     CHECK(enemies.healthOf(*ahead) < whole);
     CHECK(enemies.healthOf(*aside) == whole);
     const f32 once = enemies.healthOf(*ahead);
     CHECK(enemies.hitWaiting(*ahead, static_cast<usize>(actor.player() + 1)));
     // The same step again within the second: the same pick, refused.
-    CHECK_FALSE(flierStep(f, 1, blow, from));
+    CHECK(flierStep(f, 1, blow, from) == ComboImpact{});
     CHECK(enemies.healthOf(*ahead) == once);
     CHECK(enemies.healthOf(*aside) == whole);
     f.opponents.close();
@@ -2447,18 +2436,8 @@ TEST_CASE("a pinball strikes a great one met nearer where it goes than the swarm
     const f32 golemWhole = critters.healthOf(*golem);
     const f32 gruntWhole = enemies.healthOf(*grunt);
     actor.place(Vec3{0, 0, 1});
-    // The pick is named before anything is struck, as the strike then takes it.
-    const auto met = flierContact(f, Vec3{0});
-    REQUIRE(met);
-    const AttackTargetId picked = golemAhead ? AttackTargetId::of(TargetFamily::Critter, *golem)
-                                             : AttackTargetId::of(TargetFamily::Enemy, *grunt);
-    CHECK(met->id() == picked.id());
-    CHECK(critters.healthOf(*golem) == golemWhole);
-    CHECK(enemies.healthOf(*grunt) == gruntWhole);
-    CHECK_FALSE(critters.hitWaiting(*golem, key));
-    CHECK_FALSE(enemies.hitWaiting(*grunt, static_cast<usize>(key)));
-    // Only a great one picked turns it.
-    CHECK(flierStep(f, 1, blow, Vec3{0}) == golemAhead);
+    // Only a great one picked turns and holds it.
+    CHECK(flierStep(f, 1, blow, Vec3{0}) == (golemAhead ? kHeld : ComboImpact{}));
     if (golemAhead) {
         CHECK(critters.healthOf(*golem) < golemWhole);
         CHECK(critters.hitWaiting(*golem, key));
@@ -2470,6 +2449,69 @@ TEST_CASE("a pinball strikes a great one met nearer where it goes than the swarm
         CHECK(critters.healthOf(*golem) == golemWhole);
         CHECK_FALSE(critters.hitWaiting(*golem, key));
     }
+    f.opponents.close();
+}
+
+TEST_CASE("a pinball picks what it meets once the barrel it breaks has let out what it held",
+          "[game][player-attacks][combo][hit-wait]") {
+    // PlayerMotion's first item pass strikes the level's things along the step (pmotion.c
+    // 1124-1149) before PlayerCollideItems picks the creature (1365), so what a broken barrel
+    // lets out is met with the rest. Here one of the swarm comes out where the step ends, nearer
+    // than a golem beside its middle, and takes the pick: the flier is turned by the barrel but
+    // passes on unheld, and the golem it would have met alone is spared. Let nothing out, and the
+    // golem is the pick.
+    const bool letsOut = GENERATE(true, false);
+    CAPTURE(letsOut);
+    const auto root = turboAssets();
+    Fixture f;
+    writeTextFile(root / "PLAYERS/WAR/YEL/world.json", R"({"objects":[
+      {"name":"BODY","position":[-100,0,0],"flags":4100}],"itemInfos":[
+      {"type":2,"subtype":43,"name":"BARREL","radius":0.5,"height":3,"hitPoints":1,"armor":0},
+      {"type":4,"name":"GRU"}],
+      "itemInstances":[{"info":0,"position":[0,0,3.2],"params":[1,0,0,0,1,0,0,0,0,0,0,0]}]})");
+    LevelRef level;
+    level.directory = "PLAYERS/WAR/YEL";
+    REQUIRE(f.world.load(f.device, root, level));
+    f.fixtures.bind({f.device, f.world, f.weapons, f.effects, f.audio});
+    REQUIRE(f.fixtures.barrels().size() == 1);
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 8, EnemyScales{.health = 100}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    auto& critters = f.opponents.critters();
+    critters.open(f.device, plainGolemAssets(), nullptr, {}, 'G');
+    const auto golem = critters.spawnGolem({3, 0, 0.5f}, 0);
+    REQUIRE(golem);
+    critters.freeze(*golem, std::numeric_limits<s32>::max());
+    std::optional<s32> released;
+    f.fixtureEvents.releaseEnemy = [&](s32, const Vec3& at, s32) {
+        if (letsOut) {
+            released = enemies.spawn({.kind = kGruntKind, .position = at, .placed = true}, {});
+        }
+        return released.has_value();
+    };
+    throwFlier(f, true);
+    auto& actor = f.players[0].actor;
+    const s32 key = actor.player() + 1;
+    const f32 golemWhole = critters.healthOf(*golem);
+    // A unit along +z: the barrel's near side is within the flier's touch of where it ends.
+    actor.place(Vec3{0, 0, 1});
+    CHECK(flierStep(f, 1, ComboMove::kWarriorBlow, Vec3{0}) == (letsOut ? kTurned : kHeld));
+    CHECK_FALSE(f.fixtures.barrels().standing(0));
+    CHECK(released.has_value() == letsOut);
+    if (letsOut) {
+        CHECK(enemies.hitWaiting(*released, static_cast<usize>(key)));
+        const auto fresh =
+            enemies.spawn({.kind = kGruntKind, .position = {0, 0, 100}, .placed = true}, {});
+        REQUIRE(fresh);
+        CHECK(enemies.healthOf(*released) < enemies.healthOf(*fresh));
+        CHECK(critters.healthOf(*golem) == golemWhole);
+        CHECK_FALSE(critters.hitWaiting(*golem, key));
+    } else {
+        CHECK(critters.healthOf(*golem) < golemWhole);
+        CHECK(critters.hitWaiting(*golem, key));
+    }
+    f.fixtures.clear();
     f.opponents.close();
 }
 
@@ -2557,18 +2599,18 @@ TEST_CASE("a great one whose own attack starts as a pinball's wait runs may be s
     const auto& actor = f.players[0].actor;
     const s32 key = actor.player() + 1;
     const f32 whole = critters.healthOf(*golem);
-    CHECK(flierStep(f, 1, blow, actor.position()));
+    CHECK(flierStep(f, 1, blow, actor.position()) == kHeld);
     const f32 once = critters.healthOf(*golem);
     CHECK(once < whole);
     CHECK(critters.hitWaiting(*golem, key));
-    // Still held: refused, though it turns the flier.
-    CHECK(flierStep(f, 1, blow, actor.position()));
+    // Still held: refused, though it holds and turns the flier.
+    CHECK(flierStep(f, 1, blow, actor.position()) == kHeld);
     CHECK(critters.healthOf(*golem) == once);
     // The great one starts another attack's effect, which takes the flier's place.
     critters.holdHits(*golem, Combatant::kOwnEffectKey, kOwnEffectWait);
     CHECK_FALSE(critters.hitWaiting(*golem, key));
     critters.update(6, 0.1f, {});
-    CHECK(flierStep(f, 1, blow, actor.position()));
+    CHECK(flierStep(f, 1, blow, actor.position()) == kHeld);
     CHECK(critters.healthOf(*golem) < once);
     f.opponents.close();
 }
@@ -2680,7 +2722,7 @@ TEST_CASE("a charge and a pinball still break what they are held off at a whole 
         flierStep(f, 1, ComboMove::kWarriorBlow, actor.position());
         CHECK(f.fixtures.barrels().standing(0));
         actor.place(Vec3{0, 0, barrelSide - 1.7f});
-        CHECK(flierStep(f, 1, ComboMove::kWarriorBlow, actor.position()));
+        CHECK(flierStep(f, 1, ComboMove::kWarriorBlow, actor.position()) == kTurned);
         CHECK_FALSE(f.fixtures.barrels().standing(0));
         const s32 whole = rocks.rock(0).health;
         const Obstacle& rock = rocks.rock(0).obstacle;
@@ -2690,7 +2732,7 @@ TEST_CASE("a charge and a pinball still break what they are held off at a whole 
         flierStep(f, 1, ComboMove::kWarriorBlow, actor.position());
         CHECK(rocks.rock(0).health == whole);
         actor.place(Vec3{20, 0, rockSide - 1.7f});
-        CHECK(flierStep(f, 1, ComboMove::kWarriorBlow, actor.position()));
+        CHECK(flierStep(f, 1, ComboMove::kWarriorBlow, actor.position()) == kTurned);
         CHECK(rocks.rock(0).health < whole);
         f.fixtures.clear();
     }
@@ -2718,10 +2760,10 @@ TEST_CASE("a charge and a pinball still break what they are held off at a whole 
         combo.grabberClass = ComboMove::kWarrior;
         const f32 whole = generators.healthOf(0);
         actor.place(Vec3{0, 0, side - 1.9f});
-        CHECK_FALSE(flierStep(f, 1, ComboMove::kWarriorBlow, actor.position()));
+        CHECK(flierStep(f, 1, ComboMove::kWarriorBlow, actor.position()) == ComboImpact{});
         CHECK(generators.healthOf(0) == whole);
         actor.place(Vec3{0, 0, side - 1.7f});
-        CHECK(flierStep(f, 1, ComboMove::kWarriorBlow, actor.position()));
+        CHECK(flierStep(f, 1, ComboMove::kWarriorBlow, actor.position()) == kTurned);
         CHECK(generators.healthOf(0) < whole);
         f.opponents.close();
     }

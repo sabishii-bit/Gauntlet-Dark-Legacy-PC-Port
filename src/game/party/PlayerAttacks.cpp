@@ -443,11 +443,11 @@ void PlayerAttacks::comboStart(usize index, std::span<PlayerRuntime> players) {
                                   LegendShow::chargeTree(grabber.actor.save().color), at, burst);
 }
 
-bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
-                                const Vec3& to, std::span<PlayerRuntime> players,
-                                const Targets& targets) {
+ComboImpact PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
+                                       const Vec3& to, std::span<PlayerRuntime> players,
+                                       const Targets& targets) {
     if (!m_resources.has_value() || flier >= players.size()) {
-        return false;
+        return {};
     }
     const PlayerActor& actor = players[flier].actor;
     std::vector<usize>& struck = players[flier].rammed;
@@ -517,18 +517,19 @@ bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, const Vec3
             });
         }
     }
-    // PlayerCollideItems answers one creature a step, swept about the step's collision centres by
-    // four for a pinball and three for a charger (pmotion.c 1360-1367): the one of the swarm met
-    // nearest the step's end, unless the first great one or boss met, by its solid parts or its
-    // body, a dying one's too (CritterMoveNodeCol mode 2, pmotion.c 4172), lies strictly nearer
-    // or a wall keeps the swarm's from it. PlayerMotion_DamageTarget throws that one down (0x20)
-    // for a pinball's blow or a charger's twenty, twice for a grown body, with a priority of a
-    // second: one still waiting for the flier refuses it, and an attempt not refused holds it a
-    // second more (0x80086A24), a wait the shove and the lightning shield share. The swarm is
-    // passed through; a great one or the boss stops and turns the body whatever the blow did
-    // (pmotion.c 1407-1411). The thrower's combo-hit row bursts only where the blow is answered
-    // (0x800827A4): not on one refused, nor on a great one or boss asleep or dying (CritterDamage's
-    // state under two, critter.c 5034).
+    // Once the level's things are struck (pmotion.c 1124-1149), PlayerCollideItems answers one
+    // creature a step, swept about the step's collision centres by four for a pinball and three
+    // for a charger (pmotion.c 1360-1367), so a body a broken barrel lets out may be it: the one
+    // of the swarm met nearest the step's end, unless the first great one or boss met, by its
+    // solid parts or its body, a dying one's too (CritterMoveNodeCol mode 2, pmotion.c 4172),
+    // lies strictly nearer or a wall keeps the swarm's from it. PlayerMotion_DamageTarget throws
+    // that one down (0x20) for a pinball's blow or a charger's twenty, twice for a grown body,
+    // with a priority of a second: one still waiting for the flier refuses it, and an attempt not
+    // refused holds it a second more (0x80086A24), a wait the shove and the lightning shield
+    // share. The swarm is passed through; a great one or the boss stops, holds and turns the body
+    // whatever the blow did (pmotion.c 1407-1411). The thrower's combo-hit row bursts only where
+    // the blow is answered (0x800827A4): not on one refused, nor on a great one or boss asleep or
+    // dying (CritterDamage's state under two, critter.c 5034).
     const bool pinball = ComboMove::flies(players[flier].combo);
     const f32 bodyBlow =
         (pinball ? blow : ComboMove::kChargerBodyBlow) *
@@ -585,25 +586,7 @@ bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, const Vec3
             fireStrike(thrower, stats->moves.comboHit, players, actor.position());
         }
     }
-    return hit;
-}
-
-std::optional<AttackTargetId> PlayerAttacks::comboContact(usize flier, const Vec3& from,
-                                                          const Vec3& to,
-                                                          std::span<const PlayerRuntime> players,
-                                                          const Targets& targets) const {
-    if (!m_resources.has_value() || flier >= players.size()) {
-        return std::nullopt;
-    }
-    const ItemContact met = comboPick(players[flier], from, to, targets.opponents);
-    if (met.enemy) {
-        return AttackTargetId::of(TargetFamily::Enemy, *met.enemy);
-    }
-    if (met.critter) {
-        return AttackTargetId::of(met.boss ? TargetFamily::Boss : TargetFamily::Critter,
-                                  met.critter->id);
-    }
-    return std::nullopt;
+    return {.turns = hit, .holds = met.critter.has_value()};
 }
 
 /** The costume colour's effects, which hold the trees a class's moves show; loaded when

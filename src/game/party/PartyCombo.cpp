@@ -40,13 +40,6 @@ bool takeable(const PlayerRuntime& runtime) {
     return clearToCombo(runtime) && runtime.figure->animator().comboTakeable();
 }
 
-/** Whether what a flier's step met keeps it where it was: a great one or the boss, never one of
- * the swarm (pmotion.c 1407-1411). */
-bool holdsFlier(const std::optional<AttackTargetId>& met) {
-    return met.has_value() &&
-           (met->family() == TargetFamily::Critter || met->family() == TargetFamily::Boss);
-}
-
 /** Puts a flier back where its step began along the ground, its height kept for the fall. */
 void holdBack(PlayerActor& actor, const Vec3& before) {
     actor.place(Vec3{before.x, actor.position().y, before.z});
@@ -252,13 +245,14 @@ void PartyCombo::fly(std::span<PlayerRuntime> players, usize flier, s32 ticks, f
     }
     // What it strikes turns it: an item or another member three eighths round, a wall by
     // reflection; not its thrower until the grace is over (pmotion.c 1157). What it meets of
-    // the creatures is met along the step it took (pmotion.c 1365-1368), and a great one or
-    // boss met there keeps it where it was and turns it three eighths round, a wall met too
-    // or not, as that pass follows the walls' (1196, 1407-1411).
-    const Vec3 end = actor.followPoint();
-    const bool held = holdsFlier(level.comboContact(flier, start, end));
+    // the creatures is picked along the step it took once the level's things there are struck
+    // (pmotion.c 1124-1149, 1365-1368), and a great one or boss picked keeps it where it was
+    // and turns it three eighths round, a wall met too or not, as that pass follows the walls'
+    // (1196, 1407-1411).
+    const ComboImpact impact =
+        level.comboImpact(flier, thrower, ComboMove::kWarriorBlow, start, actor.followPoint());
     std::optional<f32> turned;
-    if (level.comboImpact(flier, thrower, ComboMove::kWarriorBlow, start, end)) {
+    if (impact.turns) {
         turned = ComboMove::bounceYaw(actor.yaw());
     }
     if (other.has_value() && (*other != thrower || state.graceSeconds <= 0.0f)) {
@@ -267,7 +261,7 @@ void PartyCombo::fly(std::span<PlayerRuntime> players, usize flier, s32 ticks, f
     if (wall) {
         turned = ComboMove::reflectedYaw(actor.yaw(), pushed);
     }
-    if (held) {
+    if (impact.holds) {
         holdBack(actor, before);
         turned = ComboMove::bounceYaw(actor.yaw());
     }
@@ -317,13 +311,12 @@ void PartyCombo::ride(std::span<PlayerRuntime> players, usize charger, const Mov
     }
     // A great one or boss its step meets keeps it where it was (pmotion.c 1407-1411).
     const auto dwarf = static_cast<usize>(std::max(state.partner, 0));
-    const Vec3 end = actor.followPoint();
-    const bool held = holdsFlier(level.comboContact(charger, start, end));
-    const bool struck = level.comboImpact(charger, dwarf, ComboMove::kDwarfBlow, start, end);
-    if (held) {
+    const ComboImpact impact =
+        level.comboImpact(charger, dwarf, ComboMove::kDwarfBlow, start, actor.followPoint());
+    if (impact.holds) {
         holdBack(actor, before);
     }
-    if ((struck || held) && ComboMove::takeTurn(state)) {
+    if ((impact.turns || impact.holds) && ComboMove::takeTurn(state)) {
         actor.turnTo(ComboMove::bounceYaw(actor.yaw()));
     }
     if (collision.loaded()) {

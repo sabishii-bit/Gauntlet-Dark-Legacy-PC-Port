@@ -15,7 +15,6 @@
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
-#include "game/party/AttackTargetId.h"
 #include "game/party/FloorRiding.h"
 #include "game/party/PartyCombo.h"
 #include "game/party/PlayerHealth.h"
@@ -61,7 +60,7 @@ struct Fixture {
     WorldCollision collision = arena();
     std::vector<std::string> calls;
     std::vector<std::pair<Vec3, Vec3>> steps; ///< each impact's step, its collision centres
-    bool struck = false;
+    ComboImpact struck;                       ///< what every impact answers
     test::ComboScript events{
         .impact =
             [this](usize flier, usize thrower, f32 blow, const Vec3& from, const Vec3& to) {
@@ -70,7 +69,6 @@ struct Fixture {
                 steps.emplace_back(from, to);
                 return struck;
             },
-        .contact = {},
         .advanceTurbo = [this](usize i, s32, f32) { calls.push_back("turbo" + std::to_string(i)); },
         .limitMovement = {}};
     test::ScriptedCombo level{events};
@@ -88,8 +86,8 @@ TEST_CASE("a combo level with nothing scripted strikes nothing and holds no step
     test::ScriptedCombo scripted;
     PartyCombo::Level& level = scripted;
     level.advanceTurbo(1, kTicks, kStep);
-    CHECK_FALSE(level.comboImpact(1, 0, ComboMove::kWarriorBlow, Vec3{0}, Vec3{0, 0, 2}));
-    CHECK_FALSE(level.comboContact(1, Vec3{0}, Vec3{0, 0, 2}));
+    CHECK(level.comboImpact(1, 0, ComboMove::kWarriorBlow, Vec3{0}, Vec3{0, 0, 2}) ==
+          ComboImpact{});
     CHECK(level.limitMovement(1, Vec3{0}, Vec3{0, 0, 2}) == Vec3{0, 0, 2});
 }
 
@@ -241,7 +239,7 @@ TEST_CASE("a pinball flies thirty a second along its facing and reflects off a w
     f.players[1].actor.turnTo(0.0f);
     f.players[1].actor.place(Vec3{5, 0, 0});
     f.players[1].combo.turnTicks = 0;
-    f.struck = true;
+    f.struck.turns = true;
     PartyCombo::fly(f.players, 1, kTicks, kStep, f.collision, f.level);
     REQUIRE(f.players[1].actor.yaw() == Approx(ComboMove::kBounceTurn));
     PartyCombo::fly(f.players, 1, kTicks, kStep, f.collision, f.level);
@@ -366,18 +364,10 @@ TEST_CASE("a pinball or charger that meets a great one or boss does not take tha
     // turns the body three eighths round (dpos x and z, hitKind 1: 1407-1411); one of the swarm
     // is struck in passing and the step is taken.
     const bool pinball = GENERATE(true, false);
-    const TargetFamily family =
-        GENERATE(TargetFamily::Critter, TargetFamily::Boss, TargetFamily::Enemy);
-    CAPTURE(pinball, family);
+    const bool greatOne = GENERATE(true, false); // else one of the swarm
+    CAPTURE(pinball, greatOne);
     Fixture f;
-    std::vector<std::pair<Vec3, Vec3>> asked;
-    f.events.contact = [&](usize body, const Vec3& from,
-                           const Vec3& to) -> std::optional<AttackTargetId> {
-        CHECK(body == 1);
-        CHECK(f.steps.empty()); // asked before anything is struck
-        asked.emplace_back(from, to);
-        return AttackTargetId::of(family, 0);
-    };
+    f.struck = {.turns = greatOne, .holds = greatOne};
     PartyCombo::begin(f.players, 0, 1);
     f.players[1].combo.role = ComboRole::Thrown;
     if (!pinball) {
@@ -397,21 +387,18 @@ TEST_CASE("a pinball or charger that meets a great one or boss does not take tha
         PartyCombo::ride(f.players, 1, MoveInput{Vec2{0, 1}, 1}, 0.0f, kTicks, kStep, f.collision,
                          f.level);
     }
-    // Both the pick and the strike go by the step it would have taken.
-    REQUIRE(asked.size() == 1);
-    CHECK(asked[0].first == start);
-    CHECK(asked[0].second.x == Approx(end.x));
-    CHECK(asked[0].second.y == Approx(end.y));
-    CHECK(asked[0].second.z == Approx(end.z));
+    // The pick and the strike go by the step it would have taken.
     REQUIRE(f.steps.size() == 1);
-    CHECK(f.steps[0].first == asked[0].first);
-    CHECK(f.steps[0].second == asked[0].second);
-    if (family == TargetFamily::Enemy) {
-        CHECK(actor.position().z == Approx(before.z + pace * kStep));
-        CHECK(actor.yaw() == Approx(0.0f));
-    } else {
+    CHECK(f.steps[0].first == start);
+    CHECK(f.steps[0].second.x == Approx(end.x));
+    CHECK(f.steps[0].second.y == Approx(end.y));
+    CHECK(f.steps[0].second.z == Approx(end.z));
+    if (greatOne) {
         CHECK(actor.position() == before);
         CHECK(actor.yaw() == Approx(ComboMove::kBounceTurn));
+    } else {
+        CHECK(actor.position().z == Approx(before.z + pace * kStep));
+        CHECK(actor.yaw() == Approx(0.0f));
     }
 }
 
@@ -423,13 +410,7 @@ TEST_CASE("a pinball that meets a great one at a wall bounces off the great one"
     const bool greatOne = GENERATE(true, false);
     CAPTURE(greatOne);
     Fixture f;
-    f.events.contact = [greatOne](usize, const Vec3&,
-                                  const Vec3&) -> std::optional<AttackTargetId> {
-        if (!greatOne) {
-            return std::nullopt;
-        }
-        return AttackTargetId::of(TargetFamily::Critter, 0);
-    };
+    f.struck = {.turns = greatOne, .holds = greatOne};
     PartyCombo::begin(f.players, 0, 1);
     f.players[1].combo.role = ComboRole::Thrown;
     PlayerActor& actor = f.players[1].actor;

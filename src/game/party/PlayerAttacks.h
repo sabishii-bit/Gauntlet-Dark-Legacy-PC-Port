@@ -16,9 +16,9 @@
 #include "game/level/LevelFixtures.h"
 #include "game/mechanics/MechanicsFacade.h"
 #include "game/party/AttackHost.h"
-#include "game/party/AttackTargetId.h"
 #include "game/party/MeleeGeometry.h"
 #include "game/party/MoveStrikes.h"
+#include "game/party/PartyCombo.h"
 #include "game/party/PlayerArsenal.h"
 #include "game/party/TargetAssist.h"
 #include "game/party/TurboEmission.h"
@@ -89,15 +89,10 @@ public:
      * knocked down (PlayerMotion_HitTarget, pmotion.c 1302); of the swarm, the great ones and
      * the boss only the step's pick is struck (PlayerCollideItems, pmotion.c 1365), unless it
      * still waits for the flier, and each attempt holds it a second. The thrower's combo-hit row
-     * bursts where a blow is answered. True when what it met turns it: a thing it struck, or a
-     * great one or boss. */
-    bool comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from, const Vec3& to,
-                     std::span<PlayerRuntime> players, const Targets& targets);
-    /** The pick comboImpact strikes on that step, as it stands before the strike: one of the
-     * swarm, a great one or the boss's body or head, waiting for the flier or not. */
-    std::optional<AttackTargetId> comboContact(usize flier, const Vec3& from, const Vec3& to,
-                                               std::span<const PlayerRuntime> players,
-                                               const Targets& targets) const;
+     * bursts where a blow is answered. What it met turns it when it is a thing it struck, or a
+     * great one or boss, which as the pick, made once the things are struck, also holds it. */
+    ComboImpact comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from, const Vec3& to,
+                            std::span<PlayerRuntime> players, const Targets& targets);
     /** Missiles, potion waves and item attacks fly on; first the elemental weapons' glow is
      * set at each hand for the frame. */
     void updateProjectiles(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);

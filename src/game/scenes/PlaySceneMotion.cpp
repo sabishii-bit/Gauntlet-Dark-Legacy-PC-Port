@@ -15,7 +15,6 @@
 #include "game/hud/HelpMessages.h"
 #include "game/level/ImportedLevel.h"
 #include "game/level/LevelFixtures.h"
-#include "game/party/AttackTargetId.h"
 #include "game/party/PartyMotion.h"
 #include "game/players/PlayerAnimator.h"
 #include "game/players/PlayerControls.h"
@@ -123,15 +122,10 @@ public:
         }
         return std::nullopt;
     }
-    bool comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
-                     const Vec3& to) override {
+    ComboImpact comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
+                            const Vec3& to) override {
         return m_scene.m_attacks.comboImpact(flier, thrower, blow, from, to, m_scene.m_players,
                                              m_scene.attackTargets());
-    }
-    std::optional<AttackTargetId> comboContact(usize flier, const Vec3& from,
-                                               const Vec3& to) const override {
-        return m_scene.m_attacks.comboContact(flier, from, to, m_scene.m_players,
-                                              m_scene.attackTargets());
     }
     bool flying(usize i) const override {
         return m_scene.cheats(m_scene.m_players[i].actor.player()).noclip;
