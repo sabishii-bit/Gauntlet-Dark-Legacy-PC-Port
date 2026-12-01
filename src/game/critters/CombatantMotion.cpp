@@ -75,6 +75,31 @@ Vec3 travelWorld(const WorldCollision& collision, const Vec3& from, const Vec3& 
     }
     return position;
 }
+
+/** What CritterMoveNodeCol's prefilters spare a step (0x80037520-0x8003755C): its squared
+ * length along the ground, fused as the original's fmadds is, and its squared rise. */
+struct StepSlack {
+    f32 across = 0;
+    f32 rise = 0;
+};
+
+StepSlack stepSlack(const Vec3& from, const Vec3& to) {
+    const Vec3 step = to - from;
+    return {std::fma(step.x, step.x, step.z * step.z), step.y * step.y};
+}
+
+/** Whether CritterMoveNodeCol leaves out a volume `radius` wide and `halfHeight` high about
+ * `centre` before its cylinder test (a part, CritterExpNodeColSub 0x8003794C-0x80037998; a body,
+ * 0x80037654-0x800376B0): one farther from the step's end `to` along the ground than its radius
+ * with the step's `slack` to spare, or above that end by more than its half height and the
+ * step's squared rise. One below is left to the cylinder. */
+bool leftOut(const Vec3& centre, const Vec3& to, f32 radius, f32 halfHeight,
+             const StepSlack& slack) {
+    const f32 x = centre.x - to.x;
+    const f32 z = centre.z - to.z;
+    return std::fma(x, x, z * z) > std::fma(radius, radius, slack.across) ||
+           centre.y - to.y > halfHeight + slack.rise;
+}
 } // namespace
 void Combatant::rememberFloor() {
     Actor& actor = m_sim.actor;
@@ -335,13 +360,12 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
         }
         if (separation) {
             touched = true;
-            const f32 length = glm::length(*separation);
-            if (length > 0) {
-                const f32 width = other.width();
-                const f32 depth =
-                    std::clamp(critter.definition->wallRadius() + width - length, 1.0f, 3.0f);
-                m_sim.pushes.push_back({other.player, *separation * (2.0f * depth / length)});
-            }
+            // Out along NormalVector's unit, twice as deep as its fast length leaves the player
+            // in, held to one to three (critter.c 7233-7246).
+            const f32 depth = std::clamp(critter.definition->wallRadius() + other.width() -
+                                             approximateLength(*separation),
+                                         1.0f, 3.0f);
+            m_sim.pushes.push_back({other.player, approximateUnit(*separation) * depth * 2.0f});
         }
     }
     if (stops) {
@@ -352,14 +376,20 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
     if (blockedBySwarm(critter, to, nodes)) {
         return touched;
     }
+    const Vec3 from = bodyOrigin(critter);
+    const Vec3 peerDestination = from + to - critter.position;
+    const f32 radius = critter.definition->wallRadius();
+    const StepSlack slack = stepSlack(from, peerDestination);
+    // A volume the prefilters keep is then swept as the cylinder meets it.
+    const auto meets = [&](const Vec3& centre, f32 across, f32 halfHeight) {
+        return !leftOut(centre, peerDestination, across, halfHeight, slack) &&
+               movementTouchesBody(from, peerDestination, centre, across, halfHeight);
+    };
     for (const Combatant& peer : peers) {
         const Actor& other = peer.m_sim.actor;
         if (&other == &critter || other.state == State::Inactive) {
             continue;
         }
-        const Vec3 from = bodyOrigin(critter);
-        const Vec3 peerDestination = from + to - critter.position;
-        const f32 radius = critter.definition->wallRadius();
         // CritterMoveNodeCol mode 1 checks active nodes, then the body's fallback.
         // Dying critters keep that body until their instance is removed.
         if ((other.definition->typeFlags() & CritterData::kByParts) != 0) {
@@ -370,16 +400,14 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
                 if (other.hitNodes[i].health <= 0 || !nodeAvailable(other, part.node)) {
                     continue;
                 }
-                const Vec3 centre = partCentre(other, part, otherNodes);
-                if (movementTouchesBody(from, peerDestination, centre, radius + part.radius,
-                                        radius + part.radius)) {
+                if (meets(partCentre(other, part, otherNodes), radius + part.radius,
+                          radius + part.radius)) {
                     return touched;
                 }
             }
         }
-        if (movementTouchesBody(from, peerDestination, bodyOrigin(other),
-                                radius + other.definition->wallRadius(),
-                                radius + other.definition->radius())) {
+        if (meets(bodyOrigin(other), radius + other.definition->wallRadius(),
+                  radius + other.definition->radius())) {
             return touched;
         }
     }
@@ -393,6 +421,7 @@ bool Combatant::blockedBySwarm(Actor& critter, const Vec3& to, const TreePose::R
     // other contacts stop it.
     const Vec3 from = bodyOrigin(critter);
     const Vec3 delta = to - critter.position;
+    const Vec3 end = from + delta;
     const EnemyBody* nearest = nullptr;
     Vec3 contact{0};
     f32 nearestDistance = 0;
@@ -423,10 +452,18 @@ bool Combatant::blockedBySwarm(Actor& critter, const Vec3& to, const TreePose::R
                 }
             }
         } else {
+            // The body's cylinder tries only one within the two radii of where the step ends
+            // along the ground, unfused (0x80034DF4-0x80034E40): a long step passes one it meets
+            // only on its way. The parts' sweep has no such test.
+            const f32 x = enemy.centre.x - end.x;
+            const f32 z = enemy.centre.z - end.z;
+            if (x * x + z * z > radius * radius) {
+                continue;
+            }
             hit = touch(from, radius, height);
         }
         if (hit) {
-            const f32 distance = approximateFlatLength(*hit - (from + delta));
+            const f32 distance = approximateFlatLength(*hit - end);
             if (nearest == nullptr || distance < nearestDistance) {
                 nearest = &enemy;
                 nearestDistance = distance;

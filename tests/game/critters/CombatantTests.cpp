@@ -5165,9 +5165,10 @@ TEST_CASE("a great one meets players along the step its walls leave",
     const auto pushes = actor.takePushes();
     REQUIRE(pushes.size() == (met ? 1 : 0));
     if (met) {
-        // Held to a push of one past the separation, twice over.
+        // Held to a push of one past the separation, twice over, along NormalVector's unit: two
+        // by the fast length.
         CHECK(pushes.front().player == 0);
-        CHECK(glm::length(pushes.front().velocity) == Approx(2));
+        CHECK(approximateLength(pushes.front().velocity) == Approx(2));
     }
     // Its stance turns it toward the player unless it met the player.
     CHECK(std::abs(actor.yaw()) == Approx(met ? 0.0f : 3 * kSeconds));
@@ -5434,6 +5435,36 @@ TEST_CASE("a still great one shoves a player inside it and holds its turn",
     CHECK(actor.yaw() == Approx(met ? 0.0f : 3 * kSeconds));
 }
 
+TEST_CASE("a great one shoves a player out by the original's fast length",
+          "[combatant][critter-contact]") {
+    // CritterCollidePlayers (0x800351B0) measures the way out with NormalVector (0x8003533C):
+    // its fast length of (3, 1, 0) is 3.181, not 3.162, and its unit is as much short. The
+    // player is in 5 - 3.181 = 1.819, so it is shoved at (3.431, 1.144, 0), not (3.487, 1.162,
+    // 0).
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    loadStanceGeneral(device, assets);
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    EnemyView player;
+    player.player = 0;
+    player.position = {3, 0, 0};
+    player.collisionHeight = 7.0f; // a unit over its body's middle
+    player.collisionRadius = 4.0f; // with its wall radius, five across
+    actor.update(2, 1.0f / 30, std::span{&player, 1});
+    const auto pushes = actor.takePushes();
+    REQUIRE(pushes.size() == 1);
+    const Vec3 separation{3, 1, 0};
+    const f32 length = approximateLength(separation);
+    REQUIRE(length == Approx(3.181f));
+    const Vec3 expected = approximateUnit(separation) * (5.0f - length) * 2.0f;
+    CHECK(pushes.front().velocity.x == Approx(expected.x));
+    CHECK(pushes.front().velocity.y == Approx(expected.y));
+    CHECK(pushes.front().velocity.z == Approx(0).margin(1e-6f));
+    CHECK(pushes.front().velocity.x == Approx(3.43100f).epsilon(1e-5f));
+    CHECK(pushes.front().velocity.y == Approx(1.14367f).epsilon(1e-5f));
+}
+
 TEST_CASE("a still great one is hurt by the harmful ground it stands on",
           "[combatant][critter-contact][hazards]") {
     // CritterCollideWorld's floor probe runs on a step that goes nowhere too and harms it from
@@ -5537,9 +5568,10 @@ TEST_CASE("a golem tramples one of the swarm at its step's nearest point as the 
     knock(clear);
     const Vec3 to = clear.position();
     REQUIRE(glm::length(to) > 1);
-    // One of the swarm a quarter wide and a unit high, half a unit beside the step's middle.
+    // One of the swarm a quarter wide and a unit high, half a unit beside the step nine tenths
+    // along it, near enough where it ends for its body to try it (0x80034DF4-0x80034E40).
     const Vec3 across = glm::normalize(Vec3{-to.z, 0, to.x});
-    const std::array swarm{EnemyBody{5, 0.5f * to + 0.5f * across, 0.25f, 1}};
+    const std::array swarm{EnemyBody{5, 0.9f * to + 0.5f * across, 0.25f, 1}};
     // Its wall radius and the body's, its radius and the body's half height.
     Vec3 contact{0};
     REQUIRE(movementTouchesBody(Vec3{0}, to, swarm[0].centre, 1.25f, 3, &contact));
@@ -6080,6 +6112,71 @@ TEST_CASE("critter crowd contact respects height sweep and directional overlap e
     CHECK(actors[0].position().x == Approx(blocked ? 0.0f : 10.0f * seconds));
 }
 
+TEST_CASE("a great one's step passes another great one that CritterMoveNodeCol's prefilters "
+          "leave out",
+          "[combatant][critter-body-contact]") {
+    // Before its cylinder test, CritterMoveNodeCol (0x800374FC) leaves out a part
+    // (CritterExpNodeColSub, 0x8003794C-0x80037998) or a body (0x80037654-0x800376B0) farther
+    // from where the step ends along the ground than its reach, with the step's own squared
+    // length to spare, or above that end by more than its reach and the step's squared rise.
+    // Here the reach is four both ways: two wall radii of two, or a wall radius and a part's
+    // radius of two.
+    const bool byPart = GENERATE(false, true);
+    CAPTURE(byPart);
+    const auto root = familyAssets();
+    // Its one part stands thirty along z from its body, out of reach whichever is met.
+    writeTextFile(root / "critter/GENERAL.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"GENERAL","type":8}],
+      "types":[{"moveCount":1,"maxHealth":100,"radius":2,"wallRadius":2,
+                "typeFlags":2,"colCount":1}],
+      "nodes":[{"nodeName":"BODY","position":[0,0,30],"radius":2,"flags":8}],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":0}]})");
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    REQUIRE(assets.data.parts().size() == 1);
+    Vec3 met{3, 3.8f, 0}; ///< what the step meets, from where it starts
+    Vec3 knock{0.6f, -1.5f, 0};
+    bool blocked = false;
+    SECTION("one a step down passes under is left out by the rise") {
+        // A step of (0.2, -0.5, 0) ends 4.3 below it, past 4 + 0.25. The cylinder alone meets
+        // it: the step's nearest point is its start, 3 across and 3.8 below it, and the step
+        // leans toward it.
+    }
+    SECTION("the same met on a level step") {
+        // 3.8 below the step's end, within 4 + 0.
+        knock.y = 0;
+        blocked = true;
+    }
+    SECTION("one overlapped at the side is left out of a long step away from it") {
+        // The step of a unit along x starts 3.999 off its middle by the fast length and leans
+        // away from it by under a hundredth, which the cylinder lets meet it; its end lies
+        // 17.04 squared along the ground from it, past 16 + 1.
+        met = {-0.03f, 0, 3.997f};
+        knock = {3, 0, 0};
+    }
+    SECTION("the same overlap met on a short step away from it") {
+        // A step of 0.2 ends 16.03 squared from it, within 16 + 0.04.
+        met = {-0.03f, 0, 3.997f};
+        knock = {0.6f, 0, 0};
+        blocked = true;
+    }
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    Combatant peer;
+    REQUIRE(peer.spawn(assets, 1, byPart ? met - Vec3{0, 0, 30} : met, 0, nullptr, {}, 'G'));
+    REQUIRE(peer.bodyTargets().size() == 2);
+    EnemyHit hit;
+    hit.damage = 1;
+    hit.flags = kKnockOver;
+    hit.direction = knock;
+    actor.hurt(hit);
+    constexpr f32 kSeconds = 1.0f / 30;
+    actor.update(2, kSeconds, {}, std::span{&peer, 1});
+    const Vec3 step = knock * 10.0f * kSeconds;
+    CHECK(glm::distance(actor.position(), blocked ? Vec3{0} : step) < 1e-5f);
+}
+
 TEST_CASE("great ones stop at swarm bodies but golems trample small enemies",
           "[combatant][critter-body-contact][critter-trample]") {
     const auto root = familyAssets();
@@ -6136,6 +6233,49 @@ TEST_CASE("great ones stop at swarm bodies but golems trample small enemies",
         }
         CHECK(actor.takeTramples().empty());
     }
+}
+
+TEST_CASE("a great one's long step passes one of the swarm its body meets short of the step's end",
+          "[combatant][critter-body-contact]") {
+    // CritterCollideEnemies (0x80034CFC) tries a body's cylinder only on one of the swarm within
+    // the two radii of where the step ends along the ground (0x80034DF4-0x80034E40); its solid
+    // parts' sweep (CritterMoveNodeColSub, 0x80034DEC) tries every one. A step of ten along x
+    // meets one 3 along and 1 aside at its nearest point, (3, 0, 0), but ends 7.07 from it.
+    EnemyBody body{5, {3, 0, 1}, 1, 1};
+    bool byParts = false;
+    bool blocked = false;
+    SECTION("its body passes one it meets on the way") {}
+    SECTION("its body stops at one near the step's end") {
+        // 1.12 from the step's end, within the two radii of 2.
+        body.centre.x = 9.5f;
+        blocked = true;
+    }
+    SECTION("its solid part stops at one it meets on the way") {
+        byParts = true;
+        blocked = true;
+    }
+    const auto root = familyAssets();
+    writeTextFile(root / "critter/GENERAL.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"GENERAL","type":8}],
+      "types":[{"moveCount":1,"maxHealth":100,"radius":2,"wallRadius":1,"typeFlags":)" +
+                                                     std::to_string(byParts ? 256 : 0) +
+                                                     R"(,"colCount":1}],
+      "nodes":[{"nodeName":"BODY","position":[0,0,0],"radius":0.5,"flags":8}],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":0}]})");
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, {}, 0, nullptr, {}, 'G'));
+    const std::array swarm{body};
+    actor.setSwarm(swarm);
+    EnemyHit hit;
+    hit.damage = 1;
+    hit.flags = kKnockOver;
+    hit.direction = {1, 0, 0};
+    actor.hurt(hit);
+    actor.update(2, 1.0f, {});
+    CHECK(actor.position().x == Approx(blocked ? 0.0f : 10.0f));
 }
 
 TEST_CASE(
