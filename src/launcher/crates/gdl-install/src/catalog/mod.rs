@@ -1,9 +1,12 @@
 //! Where the game finds each Legends expansion's maps: the folders the game started by the
 //! launcher searches, in its order, its names matched as it matches them and links followed as it
-//! follows them, so that the launcher can tell which copy of an expansion the game would use.
-//! The search reads and never writes.
+//! follows them, so that the launcher can tell which copy of an expansion the game would use and
+//! where that copy lies. The search reads and never writes.
 
 mod locator;
+mod shadow;
+
+pub use shadow::{CopyPlace, LegendsCopy, UsedCopy, copies_for_destination, shadow_report};
 
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -296,25 +299,25 @@ mod tests {
     /// The shared file. An unknown field is refused, so none goes untested here.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct SharedCases {
+    pub(super) struct SharedCases {
         format: String,
         version: u32,
-        cases: Vec<SharedCase>,
+        pub(super) cases: Vec<SharedCase>,
     }
 
     /// Folders, files and maps laid out in a folder of the case's own, and the searches made
     /// there. Every path lies below that folder, its names split at `/`.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct SharedCase {
-        name: String,
+    pub(super) struct SharedCase {
+        pub(super) name: String,
         /// The game's lines the case re-expresses or rests on.
-        from: String,
+        pub(super) from: String,
         /// Folders made, with every folder above them.
         folders: Vec<String>,
         files: Vec<SharedFile>,
         maps: Vec<SharedMap>,
-        searches: Vec<SharedSearch>,
+        pub(super) searches: Vec<SharedSearch>,
     }
 
     /// A file written whole, its folders made first.
@@ -337,8 +340,8 @@ mod tests {
     /// A search, and the maps the game finds with it.
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields, rename_all = "camelCase")]
-    struct SharedSearch {
-        platform: String,
+    pub(super) struct SharedSearch {
+        pub(super) platform: String,
         /// Each root: `None` for the game's empty path, `""` for the case's folder itself, else a
         /// path below it.
         asset_root: Option<String>,
@@ -347,18 +350,19 @@ mod tests {
         /// The roots passed as written, relative, rather than below the case's folder.
         as_given: Vec<String>,
         /// The folder the maps are found in; `None` when the game finds none.
-        levels: Option<String>,
+        pub(super) levels: Option<String>,
         /// The maps found, in the game's order.
-        names: Vec<String>,
+        pub(super) names: Vec<String>,
         /// The installation whose launch the roots are, on a search from one.
-        installation: Option<String>,
-        /// Where the copy found lies against that installation; `None` when nothing is found.
-        place: Option<String>,
+        pub(super) installation: Option<String>,
+        /// Where the copy found lies against that installation, as [`super::CopyPlace::as_str`]
+        /// names it; `None` when nothing is found.
+        pub(super) place: Option<String>,
     }
 
     impl SharedSearch {
         /// The roots of the search made in the case's folder `case`.
-        fn roots(&self, case: &Path) -> LaunchRoots {
+        pub(super) fn roots(&self, case: &Path) -> LaunchRoots {
             let root = |key: &str, value: Option<&str>| {
                 value.map(|value| {
                     if self.as_given.iter().any(|given| given == key) {
@@ -379,15 +383,25 @@ mod tests {
         }
     }
 
+    /// The shared cases, read and held to their format.
+    pub(super) fn shared_cases() -> SharedCases {
+        let shared: SharedCases =
+            serde_json::from_str(SHARED_CASES).expect("the shared cases parse");
+        assert_eq!(shared.format, "gdl-legends-catalog-cases");
+        assert_eq!(shared.version, 1);
+        assert!(!shared.cases.is_empty());
+        shared
+    }
+
     /// A shared case's `path` below the case's folder `case`; the empty path is the folder itself.
-    fn within(case: &Path, path: &str) -> PathBuf {
+    pub(super) fn within(case: &Path, path: &str) -> PathBuf {
         path.split('/')
             .filter(|name| !name.is_empty())
             .fold(case.to_path_buf(), |folder, name| folder.join(name))
     }
 
     /// The expansion a shared case names.
-    fn expansion_named(word: &str) -> Expansion {
+    pub(super) fn expansion_named(word: &str) -> Expansion {
         Expansion::parse(word).unwrap_or_else(|| panic!("no expansion is named {word}"))
     }
 
@@ -400,7 +414,7 @@ mod tests {
     }
 
     /// Lays a shared case out in `case`: its folders, then its files, then its maps.
-    fn lay_out(case: &Path, shared: &SharedCase) {
+    pub(super) fn lay_out(case: &Path, shared: &SharedCase) {
         for folder in &shared.folders {
             fs::create_dir_all(within(case, folder)).unwrap();
         }
@@ -429,7 +443,7 @@ mod tests {
     }
 
     /// `path` as the search gives a folder it found: links resolved, without a verbatim prefix.
-    fn canonical(path: &Path) -> PathBuf {
+    pub(super) fn canonical(path: &Path) -> PathBuf {
         strip_verbatim(&fs::canonicalize(path).unwrap())
     }
 
@@ -439,7 +453,7 @@ mod tests {
     }
 
     /// Lays out the N64 map `name` under `levels`, as the game's tests lay one out.
-    fn n64_map(levels: &Path, name: &str) -> PathBuf {
+    pub(super) fn n64_map(levels: &Path, name: &str) -> PathBuf {
         map_at(levels, name, MapKind::N64).unwrap()
     }
 
@@ -715,11 +729,7 @@ mod tests {
 
     #[test]
     fn the_shared_cases_find_what_the_game_finds() {
-        let shared: SharedCases =
-            serde_json::from_str(SHARED_CASES).expect("the shared cases parse");
-        assert_eq!(shared.format, "gdl-legends-catalog-cases");
-        assert_eq!(shared.version, 1);
-        assert!(!shared.cases.is_empty());
+        let shared = shared_cases();
         let mut named = HashSet::new();
         for shared_case in &shared.cases {
             let label = format!("{} ({})", shared_case.name, shared_case.from);
