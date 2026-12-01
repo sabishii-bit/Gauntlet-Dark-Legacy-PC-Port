@@ -26,6 +26,10 @@ const SAVE_SECTION: &str = "save";
 /// The key of that section that names the folder.
 const SAVE_DIRECTORY: &str = "directory";
 
+/// The mark an editor may write at the start of a file of UTF-8 text, which the game's reader of
+/// its settings passes over.
+const UTF8_BYTE_ORDER_MARK: &[u8] = b"\xEF\xBB\xBF";
+
 /// What a change would take with a tree that the player keeps, or why that cannot be told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlayerFiles {
@@ -170,14 +174,51 @@ fn save_folder(root: &Path) -> Result<PathBuf, ExpansionError> {
         return Err(unread());
     }
     let bytes = read_settings(&settings).ok_or_else(unread)?;
-    let named = serde_json::from_slice::<Value>(&bytes)
+    // Read as the game reads its settings, which passes over a byte order mark at the start.
+    let text = bytes.strip_prefix(UTF8_BYTE_ORDER_MARK).unwrap_or(&bytes);
+    let named = serde_json::from_slice::<Value>(text)
         .ok()
         .and_then(|settings| {
             let directory = settings.get(SAVE_SECTION)?.get(SAVE_DIRECTORY)?.as_str()?;
             (!directory.is_empty()).then(|| PathBuf::from(directory))
         });
-    // A folder named absolute is the one the game takes; any other is beside the executable.
-    Ok(named.map_or(default, |directory| root.join(directory)))
+    Ok(named.map_or(default, |directory| beside(root, &directory)))
+}
+
+/// The folder `named` taken as the game takes a save folder its settings name, beside its
+/// executable in `root`: one named absolute as it is, any other below `root`. On Windows a name
+/// that gives a drive but no folder at its root, `C:saves`, is below `root` when `root` lies on
+/// that drive, as the game joins it, and taken as it is otherwise.
+fn beside(root: &Path, named: &Path) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let mut components = named.components();
+        if !named.has_root()
+            && let Some(drive) = components.next().and_then(drive_of)
+            && root
+                .components()
+                .next()
+                .and_then(drive_of)
+                .is_some_and(|at| at.eq_ignore_ascii_case(&drive))
+        {
+            return root.join(components.as_path());
+        }
+    }
+    root.join(named)
+}
+
+/// The drive letter `component` names, when it is a path's beginning that names one.
+#[cfg(windows)]
+fn drive_of(component: std::path::Component<'_>) -> Option<u8> {
+    use std::path::{Component, Prefix};
+
+    match component {
+        Component::Prefix(prefix) => match prefix.kind() {
+            Prefix::Disk(drive) | Prefix::VerbatimDisk(drive) => Some(drive),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The bytes of the settings at `path`, following a link, when they are a regular file of at most
@@ -210,7 +251,9 @@ mod tests {
     use gdl_fixtures::{link_folder, pretty_json};
     use serde_json::json;
 
-    use super::{PlayerFiles, SETTINGS_FILE, refuse_player_files, save_folder};
+    use super::{
+        PlayerFiles, SETTINGS_FILE, UTF8_BYTE_ORDER_MARK, refuse_player_files, save_folder,
+    };
     use crate::expansions::receipt::{ExpansionReceipt, ExpansionSource};
     use crate::expansions::status::tests::{install, installation};
     use crate::expansions::{
@@ -412,6 +455,84 @@ mod tests {
         fs::remove_dir(&settings).unwrap();
         write_settings(&root, &naming("Saved Games"));
         assert_eq!(save_folder(&root).unwrap(), root.join("Saved Games"));
+    }
+
+    #[test]
+    fn settings_that_begin_with_a_byte_order_mark_are_read_as_the_game_reads_them() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let marked = |settings: &[u8]| [UTF8_BYTE_ORDER_MARK, settings].concat();
+        write_settings(&root, &marked(&naming("n64/extracted/saves")));
+        let saves = root.join("n64/extracted/saves");
+        assert_eq!(save_folder(&root).unwrap(), saves);
+        let removed = refuse_player_files(&root, Expansion::N64, &REMOVED, &[], None);
+        assert_refused(removed, PlayerFiles::Saves, &saves);
+        let switched = refuse_player_files(&root, Expansion::N64, &SWITCHED, &[], None);
+        assert_refused(switched, PlayerFiles::Saves, &saves);
+        // Marked settings that name no folder, and a mark alone, mean the game's own.
+        for settings in [
+            marked(&pretty_json(&json!({"audio": {"masterVolume": 1}}))),
+            marked(b""),
+        ] {
+            write_settings(&root, &settings);
+            assert_eq!(save_folder(&root).unwrap(), root.join(SAVES_FOLDER));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_save_folder_named_by_its_drive_alone_is_joined_as_the_game_joins_it() {
+        use std::path::{Component, Prefix};
+
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let Some(Component::Prefix(prefix)) = root.components().next() else {
+            panic!("{}", root.display());
+        };
+        let Prefix::Disk(drive) = prefix.kind() else {
+            panic!("{}", root.display());
+        };
+        // On the installation's drive, in either letter case, below the installation.
+        for letter in [drive.to_ascii_uppercase(), drive.to_ascii_lowercase()] {
+            let named = format!("{}:n64\\extracted\\saves", char::from(letter));
+            write_settings(&root, &naming(&named));
+            let saves = root.join("n64\\extracted\\saves");
+            assert_eq!(save_folder(&root).unwrap(), saves, "{named}");
+            let removed = refuse_player_files(&root, Expansion::N64, &REMOVED, &[], None);
+            assert_refused(removed, PlayerFiles::Saves, &saves);
+        }
+        // On another drive, as it is named.
+        let other = if drive.eq_ignore_ascii_case(&b'Q') {
+            'R'
+        } else {
+            'Q'
+        };
+        let named = format!("{other}:saves");
+        write_settings(&root, &naming(&named));
+        assert_eq!(save_folder(&root).unwrap(), PathBuf::from(&named));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dump_named_through_a_link_and_back_out_is_where_the_system_finds_it() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let tree = root.join("n64").join(EXTRACTED);
+        fs::create_dir(tree.join("sub")).unwrap();
+        fs::write(tree.join("legends.z64"), b"a dump").unwrap();
+        let link = root.join("link");
+        link_folder(&link, &tree.join("sub")).unwrap();
+        // Read by its names, it lies beside the installation's folders; the system steps back out
+        // of the link's target, into the tree.
+        let rom = link.join("..").join("legends.z64");
+        let repaired = refuse_player_files(
+            &root,
+            Expansion::N64,
+            &REMOVED,
+            std::slice::from_ref(&rom),
+            None,
+        );
+        assert_refused(repaired, PlayerFiles::Dump, &rom);
     }
 
     #[test]
