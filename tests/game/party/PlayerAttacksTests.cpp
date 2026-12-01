@@ -2057,12 +2057,14 @@ TEST_CASE("an unshielded charger strikes the creature ahead of it from its charg
 }
 
 /** Flier 0's step from `from` to where it stands now, both its feet, met as the motion meets
- * it: between the step's collision centres. A step from where it stands is a still body. */
-ComboImpact flierStep(Fixture& f, usize thrower, f32 blow, const Vec3& from) {
+ * it: between the step's collision centres, with the flier's own Auto Attack as `autoAttack`.
+ * A step from where it stands is a still body. */
+ComboImpact flierStep(Fixture& f, usize thrower, f32 blow, const Vec3& from,
+                      bool autoAttack = false) {
     const PlayerActor& actor = f.players[0].actor;
     const Vec3 lift = actor.followPoint() - actor.position();
-    return f.attacks.comboImpact(0, thrower, blow, from + lift, actor.followPoint(), f.players,
-                                 f.targets);
+    return f.attacks.comboImpact(0, thrower, blow, from + lift, actor.followPoint(), autoAttack,
+                                 f.players, f.targets);
 }
 
 /** What a step answers whose pick is a great one or boss: turned, and held where it was. */
@@ -2645,6 +2647,115 @@ TEST_CASE("the thrower's combo-hit row bursts where its flier's blow is answered
     CHECK(health() < once);
     CHECK(comboHitBursts(f.attacks) == 2);
     f.attacks.clear();
+    f.opponents.close();
+    f.effects.clear();
+}
+
+TEST_CASE("the thrower's combo-hit row bursts where PlayerCollideItems puts its flier's step at "
+          "the pick",
+          "[game][player-attacks][combo]") {
+    // PlyrSfxDoDamage bursts the pick's row at PlayerCollideItems' hit (0x800827F4 passes
+    // r1+0x198, as 0x80082794 passes it to PlayerMotion_DamageTarget): with the flier's own Auto
+    // Attack, where the step met the pick, its point nearest the pick's middle; without it, with
+    // the one creature met, the step's end put out from its middle to the flier's sweep and its
+    // width cut to a whole number, by the fast length; with two met, where the step began
+    // (pmotion.c 4189-4232). The step crosses a grunt's front, passing three off its middle.
+    const bool pinball = GENERATE(true, false);
+    CAPTURE(pinball);
+    // The flier stands in for its thrower, the fixture's one player.
+    const auto root = comboHitAssets();
+    Fixture f;
+    REQUIRE(f.classes.load(root / "pdata"));
+    f.players[0].figure =
+        PlayerFigure::load(f.device, root, f.players[0].actor.save(), Entrance::Skip);
+    REQUIRE(f.players[0].figure);
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 8, EnemyScales{.health = 100}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    const auto grunt =
+        enemies.spawn({.kind = kGruntKind, .position = {0, 0, 10}, .placed = true}, {});
+    REQUIRE(grunt);
+    REQUIRE(enemies.radiusOf(*grunt) == 1.5f);
+    throwFlier(f, pinball);
+    const f32 blow = pinball ? ComboMove::kWarriorBlow : ComboMove::kDwarfBlow;
+    const Vec3 from{-2, 0, 7};
+    f.players[0].actor.place(Vec3{2, 0, 7});
+    const auto burst = [&] {
+        REQUIRE(comboHitBursts(f.attacks) == 1);
+        REQUIRE(f.attacks.strikes().count() == 1);
+        return f.attacks.strikes().strike(0).position;
+    };
+    SECTION("with the flier's Auto Attack, where the step met the grunt") {
+        flierStep(f, 0, blow, from, true);
+        const Vec3 at = burst();
+        CHECK(at.x == Approx(0).margin(1e-5));
+        CHECK(at.y == Approx(0).margin(1e-5));
+        CHECK(at.z == Approx(7));
+    }
+    SECTION("without it, at the point the grunt puts the step's end out to") {
+        // The end lies (2, -3) off the grunt's middle, 3.666 by the fast length; it is put out to
+        // the sweep and a unit, five for a pinball and four for a charger.
+        flierStep(f, 0, blow, from, false);
+        const f32 scale = ((pinball ? 5.0f : 4.0f) - 3.666f) / 3.666f;
+        const Vec3 at = burst();
+        CHECK(at.x == Approx(2 + 2 * scale));
+        CHECK(at.y == Approx(0).margin(1e-5));
+        CHECK(at.z == Approx(7 - 3 * scale));
+    }
+    SECTION("without it, with two met, where the step began") {
+        REQUIRE(enemies.spawn({.kind = kGruntKind, .position = {4, 0, 7}, .placed = true}, {}));
+        flierStep(f, 0, blow, from, false);
+        CHECK(burst() == from);
+    }
+    f.attacks.clear();
+    f.opponents.close();
+    f.effects.clear();
+}
+
+TEST_CASE("the thrower's combo-hit row bursts at the step's end for the level's things its flier "
+          "strikes, then again for its pick",
+          "[game][player-attacks][combo]") {
+    // PlayerMotion bursts the thrower's row in its first item pass at the step's end (pmotion.c
+    // 1145) and again in its creature pass at PlayerCollideItems' hit (0x800827F4), so a step
+    // that breaks a barrel and strikes a grunt bursts twice, the barrel's first.
+    const auto root = comboHitAssets();
+    Fixture f;
+    writeTextFile(root / "PLAYERS/WAR/YEL/world.json", R"({"objects":[
+      {"name":"BODY","position":[-100,0,0],"flags":4100}],"itemInfos":[
+      {"type":2,"subtype":43,"name":"BARREL","radius":0.5,"height":3,"hitPoints":1,"armor":0},
+      {"type":4,"name":"GRU"}],
+      "itemInstances":[{"info":0,"position":[0,0,3.2],"params":[1,0,0,0,1,0,0,0,0,0,0,0]}]})");
+    LevelRef level;
+    level.directory = "PLAYERS/WAR/YEL";
+    REQUIRE(f.world.load(f.device, root, level));
+    f.fixtures.bind({f.device, f.world, f.weapons, f.effects, f.audio});
+    REQUIRE(f.fixtures.barrels().size() == 1);
+    REQUIRE(f.classes.load(root / "pdata"));
+    f.players[0].figure =
+        PlayerFigure::load(f.device, root, f.players[0].actor.save(), Entrance::Skip);
+    REQUIRE(f.players[0].figure);
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 8, EnemyScales{.health = 100}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    REQUIRE(enemies.spawn({.kind = kGruntKind, .position = {3, 0, 1}, .placed = true}, {}));
+    f.fixtureEvents.releaseEnemy = [](s32, const Vec3&, s32) { return false; };
+    throwFlier(f, true);
+    // A unit along +z: the barrel's near side is within the flier's touch of where it ends, and
+    // the grunt three off that end is put out to a pinball's sweep and a unit, at x -2.
+    f.players[0].actor.place(Vec3{0, 0, 1});
+    CHECK(flierStep(f, 0, ComboMove::kWarriorBlow, Vec3{0}) == kTurned);
+    CHECK_FALSE(f.fixtures.barrels().standing(0));
+    REQUIRE(comboHitBursts(f.attacks) == 2);
+    REQUIRE(f.attacks.strikes().count() == 2);
+    CHECK(f.attacks.strikes().strike(0).position == Vec3{0, 0, 1});
+    const Vec3 pick = f.attacks.strikes().strike(1).position;
+    CHECK(pick.x == Approx(-2));
+    CHECK(pick.y == Approx(0).margin(1e-5));
+    CHECK(pick.z == Approx(1));
+    f.attacks.clear();
+    f.fixtures.clear();
     f.opponents.close();
     f.effects.clear();
 }

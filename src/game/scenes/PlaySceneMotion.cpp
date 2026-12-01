@@ -126,8 +126,8 @@ public:
     }
     ComboImpact comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
                             const Vec3& to) override {
-        return m_scene.m_attacks.comboImpact(flier, thrower, blow, from, to, m_scene.m_players,
-                                             m_scene.attackTargets());
+        return m_scene.m_attacks.comboImpact(flier, thrower, blow, from, to, autoAttacks(flier),
+                                             m_scene.m_players, m_scene.attackTargets());
     }
     bool flying(usize i) const override {
         return m_scene.cheats(m_scene.m_players[i].actor.player()).noclip;

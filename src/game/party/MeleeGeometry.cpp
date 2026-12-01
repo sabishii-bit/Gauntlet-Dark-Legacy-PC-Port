@@ -52,7 +52,7 @@ MeleeGeometry::contact(std::span<const Target> targets, const Vec3& from, const 
         const f32 distance = portable::hypot(touch.x - to.x, touch.z - to.z);
         if (!best || distance < best->endpointDistance ||
             (distance == best->endpointDistance && target.contactCell < bestCell)) {
-            best = Contact{index, distance};
+            best = Contact{index, distance, touch};
             bestCell = target.contactCell;
         }
         ++met;

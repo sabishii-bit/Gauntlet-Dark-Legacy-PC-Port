@@ -29,6 +29,7 @@ public:
     struct Contact {
         usize index = 0;
         f32 endpointDistance = 0;
+        Vec3 point{0}; ///< where the step meets the body: its point nearest the body's middle
     };
 
     static MissileTarget body(const Target& target);

@@ -2484,7 +2484,8 @@ std::vector<MeleeGeometry::Target> Enemies::meleeGeometry() const {
 }
 
 std::optional<s32> Enemies::playerContact(const Vec3& from, const Vec3& to, f32 width,
-                                          f32 halfHeight, f32* endpointDistance, s32* met) const {
+                                          f32 halfHeight, f32* endpointDistance, s32* met,
+                                          Vec3* point) const {
     std::array<MeleeGeometry::Target, kMost> targets;
     usize count = 0;
     for (s32 i = 0; i < m_simulation.most; ++i) {
@@ -2497,6 +2498,9 @@ std::optional<s32> Enemies::playerContact(const Vec3& from, const Vec3& to, f32 
                                              halfHeight, m_collision, met);
     if (best && endpointDistance != nullptr) {
         *endpointDistance = best->endpointDistance;
+    }
+    if (best && point != nullptr) {
+        *point = best->point;
     }
     return best ? std::optional{targets[best->index].id} : std::nullopt;
 }

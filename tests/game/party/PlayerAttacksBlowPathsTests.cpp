@@ -188,7 +188,7 @@ void land(BlowScene& f, BlowPath path, const MissileTarget& target, f32 damage, 
         break;
     case BlowPath::Combo: {
         const Vec3 still = f.striker().followPoint();
-        (void)f.attacks.comboImpact(0, 1, damage, still, still, f.players, f.targets);
+        (void)f.attacks.comboImpact(0, 1, damage, still, still, false, f.players, f.targets);
         break;
     }
     case BlowPath::Charge:

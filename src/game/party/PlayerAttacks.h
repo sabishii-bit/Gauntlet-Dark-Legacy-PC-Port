@@ -89,10 +89,13 @@ public:
      * knocked down (PlayerMotion_HitTarget, pmotion.c 1302); of the swarm, the great ones and
      * the boss only the step's pick is struck (PlayerCollideItems, pmotion.c 1365), unless it
      * still waits for the flier, and each attempt holds it a second. The thrower's combo-hit row
-     * bursts where a blow is answered. What it met turns it when it is a thing it struck, or a
-     * great one or boss, which as the pick, made once the things are struck, also holds it. */
+     * bursts where a blow is answered: for the things struck at the step's end, for the pick
+     * where PlayerCollideItems puts the step, as the flier's `autoAttack` has it. What it met
+     * turns it when it is a thing it struck, or a great one or boss, which as the pick, made
+     * once the things are struck, also holds it. */
     ComboImpact comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from, const Vec3& to,
-                            std::span<PlayerRuntime> players, const Targets& targets);
+                            bool autoAttack, std::span<PlayerRuntime> players,
+                            const Targets& targets);
     /** Missiles, potion waves and item attacks fly on; first the elemental weapons' glow is
      * set at each hand for the frame. */
     void updateProjectiles(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);

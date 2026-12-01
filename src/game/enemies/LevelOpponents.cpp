@@ -556,6 +556,25 @@ void LevelOpponents::advanceDeathShots() {
     std::erase_if(m_sim.deathShots, [](const DeathShot& shot) { return shot.flying; });
 }
 
+Vec3 ItemContact::hit(const Vec3& from, const Vec3& to, f32 range, bool autoAttack) const {
+    if (!enemy && !critter) {
+        return from;
+    }
+    if (autoAttack) {
+        return contact;
+    }
+    if (count != 1) {
+        return from;
+    }
+    const Vec3 out{to.x - centre.x, 0.0f, to.z - centre.z};
+    const f32 distance = approximateFlatLength(out);
+    if (static_cast<f64>(distance) <= kNoWayOut) {
+        return from;
+    }
+    const f32 scale = (range + std::trunc(radius) - distance) / distance;
+    return {std::fma(out.x, scale, to.x), to.y, std::fma(out.z, scale, to.z)};
+}
+
 ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& from,
                                          const Vec3& to, f32 range) const {
     // The step's collision centre (pmotion.c 1357-1368).
@@ -566,12 +585,14 @@ ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& 
     // holds him through what the step met, before it was stopped.
     ItemContact met;
     f32 swarmDistance = 0.0f;
+    Vec3 swarmTouch{0.0f};
     met.enemy = m_enemies.playerContact(start, end, range, 0.5f * player.height(), &swarmDistance,
-                                        &met.count);
+                                        &met.count, &swarmTouch);
     if (met.enemy) {
         met.endpointDistance = swarmDistance;
         met.centre = m_enemies.positionOf(*met.enemy);
         met.radius = m_enemies.radiusOf(*met.enemy);
+        met.contact = swarmTouch - lift;
     }
     // CritterMoveNodeCol answers the first great one met, by its solid parts or else its body;
     // no boss part is solid, so a boss is met by its body. It takes the pick only when strictly
@@ -593,13 +614,20 @@ ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& 
                 met.endpointDistance = distance;
                 met.centre = fighter.origin();
                 met.radius = fighter.data()->wallRadius();
+                met.contact = touch - lift;
             }
             return true;
         }
         return false;
     };
-    if (std::ranges::none_of(m_critters.fighters(),
-                             [&](const Combatant& fighter) { return meets(fighter, false); })) {
+    bool greatOneMet = false;
+    for (const Combatant& fighter : m_critters.fighters()) {
+        if (meets(fighter, false)) {
+            greatOneMet = true;
+            break;
+        }
+    }
+    if (!greatOneMet) {
         meets(m_bosses.fighter(), true);
     }
     return met;
@@ -656,18 +684,9 @@ CreatureStep LevelOpponents::resolveMovement(const PlayerActor& player, const Ve
     // Otherwise PlayerCollideWalls trims the step toward the point the one creature it met puts
     // its end out to: from the creature's middle, to the whole width and the creature's width
     // cut to a whole number, by the fast length. Two met, or an end with no way out, hold it
-    // where it began (PlayerCollideItems, pmotion.c 4195-4232; fctiwz at 0x80087D08 and
-    // 0x80087D40, then fmadds).
-    Vec3 hit = from;
-    if (met.count == 1) {
-        const Vec3 out{to.x - met.centre.x, 0.0f, to.z - met.centre.z};
-        const f32 distance = approximateFlatLength(out);
-        if (static_cast<f64>(distance) > kNoWayOut) {
-            const f32 scale = (player.reach() + std::trunc(met.radius) - distance) / distance;
-            hit = {std::fma(out.x, scale, to.x), to.y, std::fma(out.z, scale, to.z)};
-        }
-    }
-    const BodyCollision::Trim trim = BodyCollision::trimToward(from, to, hit);
+    // where it began (PlayerCollideItems, pmotion.c 4195-4232).
+    const CreatureStep trim =
+        BodyCollision::trimToward(from, to, met.hit(from, to, player.reach(), contact.autoAttack));
     return settle(trim.to, trim.away);
 }
 

@@ -69,6 +69,16 @@ struct ItemContact {
      * c.pos and wallRadius, whatever part of it was met. */
     Vec3 centre{0};
     f32 radius = 0;
+    /** Where the step met the pick: its point nearest the pick's middle, at the feet as the
+     * step's ends are. */
+    Vec3 contact{0};
+
+    /** PlayerCollideItems' `hit` for this pick of a step from `from` to `to`, its feet, swept at
+     * `range` (pmotion.c 4189-4232): under Auto Attack where the step met it; otherwise, with
+     * the one creature met, the step's end put out from its middle to `range` and its width cut
+     * to a whole number, by the fast length (fctiwz at 0x80087D08 and 0x80087D40, then fmadds);
+     * else, and with nothing met, where the step began. */
+    Vec3 hit(const Vec3& from, const Vec3& to, f32 range, bool autoAttack) const;
 };
 /** Level enemy population, damage/reward routing and following combat cues.
  * Owns enemy archives, missiles, generators and the boss meter. Borrowed level services

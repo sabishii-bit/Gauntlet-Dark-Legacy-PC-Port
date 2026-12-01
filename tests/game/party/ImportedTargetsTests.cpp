@@ -216,8 +216,9 @@ TEST_CASE("Imported ram combo and blast contacts use disjoint one-hit ledgers",
     }
     SECTION("combo") {
         const Vec3 still = f.players[0].actor.followPoint();
-        CHECK(f.attacks.comboImpact(0, 1, 25, still, still, f.players, f.targets).turns);
-        CHECK_FALSE(f.attacks.comboImpact(0, 1, 25, still, still, f.players, f.targets).turns);
+        CHECK(f.attacks.comboImpact(0, 1, 25, still, still, false, f.players, f.targets).turns);
+        CHECK_FALSE(
+            f.attacks.comboImpact(0, 1, 25, still, still, false, f.players, f.targets).turns);
     }
     SECTION("blast") {
         std::vector<s32> reached;

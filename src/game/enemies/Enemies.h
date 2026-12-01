@@ -379,10 +379,12 @@ public:
     /** PlayerCollideItems' swarm contact, separate from missile/physical movement reach.
      * Positions are collision centres; width is the player's full native col_radius.
      * Returns the contact nearest the step endpoint, not the nearest enemy centre.
-     * On success, optionally writes its horizontal distance from that endpoint. `met`, when
-     * given, receives how many bodies the step met, one a wall keeps from it among them. */
+     * On success, optionally writes its horizontal distance from that endpoint, and `point`
+     * where the step meets it. `met`, when given, receives how many bodies the step met, one a
+     * wall keeps from it among them. */
     std::optional<s32> playerContact(const Vec3& from, const Vec3& to, f32 width, f32 halfHeight,
-                                     f32* endpointDistance = nullptr, s32* met = nullptr) const;
+                                     f32* endpointDistance = nullptr, s32* met = nullptr,
+                                     Vec3* point = nullptr) const;
     /** The nearest live enemy whose body a blow sweeping from `from` to `to` with `radius`
      * touches. */
     std::optional<s32> struckBy(const Vec3& from, const Vec3& to, f32 radius) const;

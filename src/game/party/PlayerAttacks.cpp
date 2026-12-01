@@ -268,15 +268,10 @@ void applyRunEffect(const BlowRules& rules, std::span<PlayerRuntime> players, s3
     }
 }
 
-/** PlayerCollideItems' one pick over a flier's step from `from` to `to`, its collision centres,
- * swept by four for a pinball and three for a charger (pmotion.c 1360-1367). */
-ItemContact comboPick(const PlayerRuntime& flier, const Vec3& from, const Vec3& to,
-                      const LevelOpponents& opponents) {
-    const PlayerActor& actor = flier.actor;
-    const f32 reach =
-        ComboMove::flies(flier.combo) ? ComboMove::kPinballReach : ComboMove::kChargerReach;
-    const Vec3 lift = actor.followPoint() - actor.position();
-    return opponents.collideItems(actor, from - lift, to - lift, reach);
+/** How far PlayerCollideItems sweeps about a flier's step: four for a pinball and three for a
+ * charger (pmotion.c 1360-1367). */
+f32 flierReach(const PlayerRuntime& flier) {
+    return ComboMove::flies(flier.combo) ? ComboMove::kPinballReach : ComboMove::kChargerReach;
 }
 
 /** PlayerMotion_DamageTarget (0x80086A24) for `actor`'s blow on one of the swarm, a great one or
@@ -482,15 +477,15 @@ void PlayerAttacks::comboStart(usize index, std::span<PlayerRuntime> players) {
 }
 
 ComboImpact PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
-                                       const Vec3& to, std::span<PlayerRuntime> players,
-                                       const Targets& targets) {
+                                       const Vec3& to, bool autoAttack,
+                                       std::span<PlayerRuntime> players, const Targets& targets) {
     if (!m_resources.has_value() || flier >= players.size()) {
         return {};
     }
     const PlayerActor& actor = players[flier].actor;
     std::vector<usize>& struck = players[flier].rammed;
     bool hit = false;
-    bool any = false;
+    bool thingStruck = false;
     // Each thing once a flight; what stops the body (hitKind 1) and what it passes through.
     const auto once = [&](usize key, bool stops, const auto& strike) {
         if (std::ranges::find(struck, key) != struck.end()) {
@@ -498,7 +493,7 @@ ComboImpact PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, con
         }
         struck.push_back(key);
         strike();
-        any = true;
+        thingStruck = true;
         hit = hit || stops;
     };
     const auto& walls = m_resources->world.walls();
@@ -565,9 +560,16 @@ ComboImpact PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, con
     // 1389-1395), lifted alike and with the same wait, which the lightning shield shares too.
     // The swarm is passed through; a great one or the boss stops, holds and turns the body
     // whatever the blow did (pmotion.c 1407-1411). The thrower's combo-hit row bursts only where
-    // the blow is answered (0x800827A4).
+    // the blow is answered (0x800827A4), at PlayerCollideItems' hit (0x800827F4 passes it,
+    // r1+0x198): the point the step met its pick under the flier's Auto Attack, else the point
+    // the one creature met puts the step's end out to, or where the step began.
     const bool pinball = ComboMove::flies(players[flier].combo);
-    const ItemContact met = comboPick(players[flier], from, to, targets.opponents);
+    const f32 reach = flierReach(players[flier]);
+    const Vec3 lift = actor.followPoint() - actor.position();
+    const Vec3 start = from - lift;
+    const Vec3 end = to - lift;
+    const ItemContact met = targets.opponents.collideItems(actor, start, end, reach);
+    std::optional<Vec3> pickBurst;
     if (met.enemy || met.critter) {
         const AttackTargetId pick =
             met.enemy ? AttackTargetId::of(TargetFamily::Enemy, *met.enemy)
@@ -576,15 +578,22 @@ ComboImpact PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, con
         const Vec3 where =
             met.enemy ? targets.opponents.enemies().positionOf(*met.enemy) : met.critter->base;
         const f32 bodyBlow = pinball ? blow : ComboMove::kChargerBodyBlow;
-        any = damageTarget(actor, pick.id(), bodyBlow, where, players, targets) || any;
+        if (damageTarget(actor, pick.id(), bodyBlow, where, players, targets)) {
+            pickBurst = met.hit(start, end, reach, autoAttack);
+        }
         hit = hit || met.critter.has_value();
     }
-    if (any && thrower < players.size()) {
-        // The thrower's combo-hit row bursts at the end of its partner's step (pmotion.c 1306);
-        // the original's creature pass bursts at the pick's contact (0x800827F4).
+    if (thrower < players.size()) {
         if (const ClassStats* stats =
                 m_resources->classes.stats(players[thrower].actor.save().character)) {
-            fireStrike(thrower, stats->moves.comboHit, players, actor.position());
+            // The level's things answered burst it at the end of the partner's step, as the
+            // first item pass does (pmotion.c 1145), before the pick's.
+            if (thingStruck) {
+                fireStrike(thrower, stats->moves.comboHit, players, actor.position());
+            }
+            if (pickBurst) {
+                fireStrike(thrower, stats->moves.comboHit, players, *pickBurst);
+            }
         }
     }
     return {.turns = hit, .holds = met.critter.has_value()};
