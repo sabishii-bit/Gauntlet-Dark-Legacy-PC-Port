@@ -2911,6 +2911,26 @@ TEST_CASE("a great one's blow strikes the swarm in its reach once each native fr
     }
 }
 
+TEST_CASE("a great one's blow strikes the swarm only inside the original's fast length",
+          "[game][combatant][swarm-blow]") {
+    // CritterNodeEnemyCollide meets each of the swarm through LineCylinderCollide (0x800359F0,
+    // critter.c 6935-6937), whose fqdist reads up to 2.5% long off the axes. Each body is a unit
+    // wide, so reached four across from the still hand at (7, 0, 0).
+    const std::array swarm{// 3.950 across truly, 4.044 by the fast length.
+                           EnemyBody{1, {7 + 3.145f, 0, 2.39f}, 1, 1.5f},
+                           // 3.95 along the x axis either way.
+                           EnemyBody{2, {7 + 3.95f, 0, 0}, 1, 1.5f},
+                           // 3.994 across truly, 3.996 by the fast length, clear of a band's edge.
+                           EnemyBody{3, {7 + 3.2f, 0, 2.39f}, 1, 1.5f}};
+    const auto struck = swarmStrikes(cadenceCritter(MoveDefinition::kStepLeft, 0, 4, 8), swarm, 30);
+    std::vector<s32> enemies;
+    for (const auto& [update, trample] : struck) {
+        enemies.push_back(trample.enemy);
+    }
+    std::ranges::sort(enemies);
+    CHECK(enemies == std::vector<s32>{2, 3});
+}
+
 TEST_CASE("a claw strikes the swarm once each native frame that shows its window, however fast "
           "its swing plays",
           "[game][combatant][swarm-blow]") {
