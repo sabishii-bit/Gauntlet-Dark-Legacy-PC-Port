@@ -2,8 +2,8 @@
 //! ignored everywhere else: the Legends dumps and the trees the extraction scripts wrote of them,
 //! the extracted GameCube disc and its image, and the folder the expansion tests keep the
 //! installation they make in, for the game's own tests to read. Each is the place a variable of
-//! the environment names; a dump or a tree, unnamed, is the one under the repository's `assets/`,
-//! which git ignores.
+//! the environment names, an empty one naming nothing; a dump or a tree, unnamed, is the one under
+//! the repository's `assets/`, which git ignores.
 
 use std::env;
 use std::path::PathBuf;
@@ -100,13 +100,11 @@ pub fn players_gamecube_tree() -> PathBuf {
 }
 
 /// The player's own GameCube disc image, which [`PLAYERS_GAMECUBE_IMAGE_VARIABLE`] names. Panics,
-/// naming the variable, when it is unset or names no file.
+/// naming the variable, when it is unset or empty, or names no file.
 pub fn players_gamecube_image() -> PathBuf {
-    let image = env::var_os(PLAYERS_GAMECUBE_IMAGE_VARIABLE)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            panic!("set {PLAYERS_GAMECUBE_IMAGE_VARIABLE} to the player's GameCube disc image")
-        });
+    let image = named(PLAYERS_GAMECUBE_IMAGE_VARIABLE).unwrap_or_else(|| {
+        panic!("set {PLAYERS_GAMECUBE_IMAGE_VARIABLE} to the player's GameCube disc image")
+    });
     assert!(
         image.is_file(),
         "no disc image at {}: set {PLAYERS_GAMECUBE_IMAGE_VARIABLE} to the player's GameCube disc \
@@ -116,15 +114,32 @@ pub fn players_gamecube_image() -> PathBuf {
     image
 }
 
-/// The folder [`PLAYERS_INSTALLATION_VARIABLE`] names, when it is set: where the ignored
-/// expansion tests keep the installation they make, whether or not it is there yet.
+/// The folder [`PLAYERS_INSTALLATION_VARIABLE`] names, when it is set and not empty: where the
+/// ignored expansion tests keep the installation they make of the player's dumps, whether or not
+/// it is there yet. Panics, naming the variable, when it names no absolute path, which a test would
+/// take in its own working folder: its crate's, among the repository's sources.
 pub fn players_installation() -> Option<PathBuf> {
-    env::var_os(PLAYERS_INSTALLATION_VARIABLE).map(PathBuf::from)
+    let installation = named(PLAYERS_INSTALLATION_VARIABLE)?;
+    assert!(
+        installation.is_absolute(),
+        "{PLAYERS_INSTALLATION_VARIABLE} names {}, no absolute path: set it to the absolute path \
+         of the folder the installation is kept in",
+        installation.display()
+    );
+    Some(installation)
+}
+
+/// The place the variable `variable` names, when it is set and not empty: an empty value names no
+/// place, as an unset one does.
+fn named(variable: &str) -> Option<PathBuf> {
+    env::var_os(variable)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 /// The place the variable `variable` names, else `in_assets` under the repository's root.
 fn named_or_in_assets(variable: &str, in_assets: &str) -> PathBuf {
-    env::var_os(variable).map_or_else(|| repository_root().join(in_assets), PathBuf::from)
+    named(variable).unwrap_or_else(|| repository_root().join(in_assets))
 }
 
 #[cfg(test)]
@@ -291,9 +306,26 @@ mod tests {
 
     #[test]
     fn without_its_variable_a_place_is_in_the_repositorys_assets() {
-        // With no variable set, in a child, each dump and tree lies where the repository's assets
-        // keep it, and no installation is named.
-        let report = reported(&run_child(PLACES_PART, &[]));
+        // With no variable set, in a child, or with every one set but empty, each dump and tree
+        // lies where the repository's assets keep it, and no installation is named.
+        let empty: Vec<(&str, &Path)> = VARIABLES
+            .iter()
+            .map(|&variable| (variable, Path::new("")))
+            .collect();
+        for set in [&[][..], &empty[..]] {
+            assert_in_assets(&reported(&run_child(PLACES_PART, set)));
+        }
+
+        // The root is this repository's: this crate lies below it where the repository keeps it.
+        assert_eq!(
+            fs::canonicalize(repository_root().join(CRATE_IN_REPOSITORY)).unwrap(),
+            fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap()
+        );
+    }
+
+    /// Checks that `report` gives each dump and tree where the repository's assets keep it, and
+    /// names no installation.
+    fn assert_in_assets(report: &BTreeMap<String, String>) {
         let in_assets = [
             (
                 PLAYERS_N64_ROM_VARIABLE,
@@ -318,28 +350,57 @@ mod tests {
             report[PLAYERS_INSTALLATION_VARIABLE],
             format!("{:?}", None::<PathBuf>)
         );
+    }
 
-        // The root is this repository's: this crate lies below it where the repository keeps it.
-        assert_eq!(
-            fs::canonicalize(repository_root().join(CRATE_IN_REPOSITORY)).unwrap(),
-            fs::canonicalize(env!("CARGO_MANIFEST_DIR")).unwrap()
-        );
+    #[test]
+    fn an_installation_is_named_by_an_absolute_path() {
+        // A child whose installation variable names a path that is not absolute fails, naming the
+        // variable, before it reports an installation: a test would otherwise keep one in its
+        // own working folder.
+        let mut relative = vec!["installation", "../installation"];
+        if cfg!(windows) {
+            // Rooted on no drive, or on a drive but no root: neither is absolute on Windows.
+            relative.extend([r"\installation", "C:installation"]);
+        }
+        for place in relative {
+            let output = run_child(
+                PLACES_PART,
+                &[(PLAYERS_INSTALLATION_VARIABLE, Path::new(place))],
+            );
+            let written = written(&output);
+            assert!(!output.status.success(), "{place}: {written}");
+            let refused =
+                format!("{PLAYERS_INSTALLATION_VARIABLE} names {place}, no absolute path");
+            assert!(written.contains(&refused), "{place}: {written}");
+            let installation = format!("{REPORTED}{PLAYERS_INSTALLATION_VARIABLE}=");
+            assert!(!written.contains(&installation), "{place}: {written}");
+        }
     }
 
     #[test]
     fn the_image_has_no_default() {
-        // A child without the image's variable fails, naming it, and so does one whose variable
-        // names a folder: the image is never looked for anywhere else.
+        // A child whose image variable is unset or empty fails, naming it, and so does one whose
+        // variable names a folder, each for what it lacks: the image is never looked for anywhere
+        // else.
         let dir = tempfile::tempdir().unwrap();
+        let named = format!("set {PLAYERS_GAMECUBE_IMAGE_VARIABLE} to");
+        let unset_named = format!("{named} the player's GameCube disc image");
+        let no_file = format!("no disc image at {}", dir.path().display());
         let unset: &[(&str, &Path)] = &[];
+        let empty: &[(&str, &Path)] = &[(PLAYERS_GAMECUBE_IMAGE_VARIABLE, Path::new(""))];
         let folder: &[(&str, &Path)] = &[(PLAYERS_GAMECUBE_IMAGE_VARIABLE, dir.path())];
-        for set in [unset, folder] {
+        for (set, unnamed) in [(unset, true), (empty, true), (folder, false)] {
             let output = run_child(IMAGE_PART, set);
             let written = written(&output);
             assert!(!output.status.success(), "{written}");
             assert!(!written.contains(REPORTED), "{written}");
-            let named = format!("set {PLAYERS_GAMECUBE_IMAGE_VARIABLE} to");
             assert!(written.contains(&named), "{written}");
+            if unnamed {
+                assert!(written.contains(&unset_named), "{written}");
+                assert!(!written.contains("no disc image at"), "{written}");
+            } else {
+                assert!(written.contains(&no_file), "{written}");
+            }
         }
     }
 }
