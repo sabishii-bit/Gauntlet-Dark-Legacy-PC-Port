@@ -589,10 +589,10 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             const Vec3 limited = level.limitMovement(i, before, actor.position());
             if (glm::distance(limited, actor.position()) > 1.0e-5f) {
                 const Vec3 heldBefore = level.limitMovement(i, before, uncreatured);
-                const Vec3 held =
+                const Vec3 heldStep =
                     glm::distance(heldBefore, uncreatured) > 1.0e-5f ? heldBefore : limited;
                 actor.place(before);
-                actor.slide(held - before, &collision);
+                actor.slide(heldStep - before, &collision);
                 players[i].attackStep = PlayerRuntime::AttackStep{attackFrom, actor.followPoint()};
                 blockAway = block();
                 actor.slide(level.resolveMovement(i, before, actor.position()) - actor.position(),
