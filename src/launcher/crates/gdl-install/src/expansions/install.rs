@@ -1,9 +1,10 @@
-//! Installing an expansion from the player's own dump into an installation the launcher made:
-//! the folder judged under the installation's lock once whatever jobs were left in it are
-//! recovered, the dump identified, read and held to the trust, the room measured, the tree and
-//! its receipt staged in the launcher's state folder under a journal, and, once the game is
-//! closed, each moved into the expansion's folder by a rename that never replaces anything, the
-//! receipt last.
+//! Installing an expansion from the player's own dump into an installation the launcher made, or
+//! repairing, refreshing or replacing the tree that stands of it from one: the folder judged
+//! under the installation's lock once whatever jobs were left in it are recovered, the dump
+//! identified, read and held to the trust, the room measured, the tree and its receipt staged in
+//! the launcher's state folder under a journal, and, once the game is closed, what stands of the
+//! expansion moved aside, then each new name moved into the expansion's folder by a rename that
+//! never replaces anything, the receipt last.
 
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
@@ -15,9 +16,7 @@ use gdl_files::{Hold, Job, PhaseId, Progress, RelPath, no_links};
 use gdl_release::{Platform, Version};
 
 use super::judge::{Judged, judge_base, judge_change};
-use super::plan::{
-    PlannedChange, PlayersDump, available_bytes, extract_failure, needed_bytes, verified_by,
-};
+use super::plan::{PlannedChange, PlayersDump, extract_failure, verified_by};
 use super::receipt::ExpansionSource;
 use super::settings::ExpansionSettings;
 use super::stage::{CheckedDump, NewTree, pass, stage};
@@ -101,6 +100,105 @@ pub(crate) fn install_with(
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
 ) -> Result<ExpansionInstalled, ExpansionFailure> {
+    put_in_place(
+        root,
+        expansion,
+        dump,
+        running,
+        job,
+        settings,
+        Asked::Install,
+    )
+}
+
+/// Repairs `expansion`'s tree in the installation at `root` from the player's dump at `dump`, for
+/// the launcher of version `running`, its progress and cancel taken from `job`, as [`install`]
+/// installs one, but over what stands of the expansion: its receipt with the tree beside it, the
+/// receipt alone, or a tree it has none for, which is replaced. The new tree is written under the
+/// name of the tree that stands, so that a tree that is off stays off, or as the tree that is on
+/// where none stands. Once the game is closed, the tree and the receipt that stand are moved aside
+/// into a retired folder of the launcher's state, the new tree and then its receipt are moved into
+/// the expansion's folder, and the retired folder, with what it holds, is removed in the cleanup
+/// before the staging.
+/// The new receipt records the dump and the layout this launcher writes, so that a tree of an
+/// earlier layout is refreshed to it, and carries the keys the old receipt holds beyond a
+/// receipt's own, when that one reads as this launcher's. Every other name in the expansion's
+/// folder stays as it stands.
+///
+/// The folder is judged as [`install`] judges it, but where nothing of the expansion stands the
+/// repair is [`ExpansionError::Absent`]. The change is refused before the dump is read past its
+/// identity when the dump, the one the old receipt remembers or the game's save folder lies inside
+/// what it moves aside. The new tree needs its room while the old one stands: too little is
+/// [`ExpansionError::SpaceForRepair`] where removing the old tree would make that room, and
+/// [`ExpansionError::Space`] otherwise, before anything is made. A failure, a cancel or a stop
+/// leaves the folder as [`install`] says, every name moved aside put back by a rollback.
+pub fn repair(
+    root: &Path,
+    expansion: Expansion,
+    dump: &Path,
+    running: &Version,
+    job: &Job<'_>,
+) -> Result<ExpansionInstalled, ExpansionFailure> {
+    repair_with(
+        root,
+        expansion,
+        dump,
+        running,
+        job,
+        &ExpansionSettings::shipped(),
+    )
+}
+
+/// Repairs the expansion as [`repair`] does, asking the world beyond the folder through
+/// `settings`.
+pub(crate) fn repair_with(
+    root: &Path,
+    expansion: Expansion,
+    dump: &Path,
+    running: &Version,
+    job: &Job<'_>,
+    settings: &ExpansionSettings<'_>,
+) -> Result<ExpansionInstalled, ExpansionFailure> {
+    put_in_place(root, expansion, dump, running, job, settings, Asked::Repair)
+}
+
+/// Which change a job that puts a tree in place was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// An install, where the launcher owns no name in the expansion's folder.
+    Install,
+    /// A repair of what stands of the expansion: a refresh or a replace among it.
+    Repair,
+}
+
+impl Asked {
+    /// Refuses the change asked when the expansion's folder calls for `change` instead: an
+    /// install of an expansion that stands, [`ExpansionError::Present`], or a repair of one that
+    /// does not, [`ExpansionError::Absent`].
+    fn refuse_other(self, change: PlannedChange) -> Result<(), ExpansionError> {
+        match (self, change) {
+            (Asked::Install, PlannedChange::Add)
+            | (Asked::Repair, PlannedChange::Repair | PlannedChange::Replace) => Ok(()),
+            (Asked::Install, PlannedChange::Repair | PlannedChange::Replace) => {
+                Err(ExpansionError::Present)
+            }
+            (Asked::Repair, PlannedChange::Add) => Err(ExpansionError::Absent),
+        }
+    }
+}
+
+/// Puts a new tree of `expansion` in place in the installation at `root` from the dump at `dump`,
+/// by the launcher of version `running`, as `asked` says: an install as [`install`] does, or a
+/// repair as [`repair`] does, asking the world beyond the folder through `settings`.
+fn put_in_place(
+    root: &Path,
+    expansion: Expansion,
+    dump: &Path,
+    running: &Version,
+    job: &Job<'_>,
+    settings: &ExpansionSettings<'_>,
+    asked: Asked,
+) -> Result<ExpansionInstalled, ExpansionFailure> {
     #[cfg(windows)]
     platform::fail_critical_errors();
     let _awake = keep_awake();
@@ -112,9 +210,7 @@ pub(crate) fn install_with(
     job.progress.phase(CHECK_INSTALLED);
     let (_lock, judged) =
         judged_under_lock(root, expansion, running, job, settings).map_err(unchanged)?;
-    if judged.change != PlannedChange::Add {
-        return Err(unchanged(ExpansionError::Present));
-    }
+    asked.refuse_other(judged.change).map_err(unchanged)?;
     job.progress.phase(match expansion {
         Expansion::N64 => READ_CARTRIDGE,
         Expansion::Dreamcast => READ_DISC,
@@ -123,12 +219,16 @@ pub(crate) fn install_with(
         read_dump(&judged, expansion, dump, job, settings).map_err(unchanged)?;
     let new = NewTree {
         expansion,
-        change: ExpansionChange::Install,
+        change: match judged.change {
+            PlannedChange::Add => ExpansionChange::Install,
+            PlannedChange::Repair | PlannedChange::Replace => ExpansionChange::Repair,
+        },
         tree: judged.tree,
         source,
         verified: verified_by(expansion, &settings.trust),
         retire: &judged.retire,
         made_folder: !judged.folder_stands,
+        replaces: judged.receipt.as_ref(),
         running,
     };
     let state = judged.root.join(STATE_DIR);
@@ -225,8 +325,9 @@ fn judged_under_lock(
 }
 
 /// Reads the dump at `dump` for `expansion`, judged as `judged` says, and holds it to the trust
-/// as an installation holds it, measuring the room its tree needs before any of its files is read
-/// against fingerprints. Gives the dump checked, and what the receipt records of it.
+/// as an installation holds it, measuring the room its tree needs beside what stands before any
+/// of its files is read against fingerprints. Gives the dump checked, and what the receipt
+/// records of it.
 fn read_dump(
     judged: &Judged,
     expansion: Expansion,
@@ -245,11 +346,9 @@ fn read_dump(
         }
         Expansion::Dreamcast => (None, read.tree_bytes(&mode, job)?),
     };
-    let needed = needed_bytes(tree_bytes);
-    let available = available_bytes(&judged.root, settings)?;
-    if needed > available {
-        return Err(ExpansionError::Space { needed, available });
-    }
+    judged
+        .room(expansion, tree_bytes, settings)?
+        .refuse_short()?;
     let (checked, source) = match rom {
         Some(rom) => (
             CheckedDump::Cartridge(rom),
@@ -417,19 +516,21 @@ mod tests {
     use gdl_media::{DumpRefusal, N64Rom, Sha256Digest, US_DISC, identify};
     use serde_json::{Value, json};
 
-    use super::install_with;
+    use super::{install_with, repair_with};
     use crate::catalog::{CopyPlace, GAME_ASSETS, LaunchRoots, legends_maps, levels_below};
     use crate::destination::{FolderChecks, no_legends_copies};
     use crate::expansions::journal::tests::running;
     use crate::expansions::plan::plan_with;
     use crate::expansions::settings::ExpansionSettings;
+    use crate::expansions::status::status_with;
     use crate::expansions::status::tests::{install as lay_out, installation, receipt_at};
-    use crate::expansions::tests::{test_trust, write_n64_dump};
+    use crate::expansions::tests::{N64_DUMP, test_trust, write_n64_dump};
     use crate::expansions::{
         EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError,
         ExpansionFailure, ExpansionInstalled, ExpansionNotice, ExpansionReceipt, ExpansionSource,
-        ExpansionState, MAX_EXPANSION_RECEIPT_LEN, PlannedChange, TreeName, VerifiedBy,
-        journal_name, status,
+        ExpansionState, MAX_EXPANSION_RECEIPT_LEN, N64_RETIRED_PREFIX, PlannedChange, PlayerFiles,
+        ReceiptRead, SpaceRule, StatusReason, TreeName, VerifiedBy, journal_name, status,
+        tree_size,
     };
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass};
     use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, STATE_DIR};
@@ -518,6 +619,39 @@ mod tests {
     ) -> Result<ExpansionInstalled, ExpansionFailure> {
         installed_with(root, expansion, dump, &standing_in(&NoFaults, &FOLDERS))
     }
+
+    /// Repairs `expansion` in the installation at `root` from the dump at `dump`, asking the world
+    /// through `settings`, with a job nothing cancels and nobody follows.
+    fn repaired_with(
+        root: &Path,
+        expansion: Expansion,
+        dump: &Path,
+        settings: &ExpansionSettings<'_>,
+    ) -> Result<ExpansionInstalled, ExpansionFailure> {
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        repair_with(root, expansion, dump, &running(), &job, settings)
+    }
+
+    /// Repairs as [`repaired_with`] does, with the world as the tests give it.
+    fn repaired(
+        root: &Path,
+        expansion: Expansion,
+        dump: &Path,
+    ) -> Result<ExpansionInstalled, ExpansionFailure> {
+        repaired_with(root, expansion, dump, &standing_in(&NoFaults, &FOLDERS))
+    }
+
+    /// A job that puts a tree in place, as the tests run it: an install or a repair.
+    type PutInPlace = fn(
+        &Path,
+        Expansion,
+        &Path,
+        &ExpansionSettings<'_>,
+    ) -> Result<ExpansionInstalled, ExpansionFailure>;
 
     /// The failure `result` gave, which must leave nothing changed and be of the rule `rule`.
     #[track_caller]
@@ -1425,23 +1559,32 @@ mod tests {
         }
     }
 
-    /// Installs `expansion` from `dumps` into a new installation, the expansion's folder standing
-    /// with a player's file in it when `stood`, the `at`-th pass of `point` failing; and holds
-    /// the install to have failed there leaving `changes`, its journal at `phase` as its rollback
-    /// first passed, if one ran, and the installation as it was.
+    /// What stands of an expansion in an installation before a job a failure test runs, and the
+    /// job.
+    struct Before<'a> {
+        /// What stands, as a case names it.
+        what: &'a str,
+        /// Lays out what stands of the expansion it is given in the installation at the root it
+        /// is given.
+        lay: &'a dyn Fn(&Path, Expansion),
+        /// The job.
+        job: PutInPlace,
+    }
+
+    /// Runs the job of `before_it` for `expansion` from `dumps` in a new installation where it laid
+    /// out what stands, the `at`-th pass of `point` failing; and holds the job to have failed
+    /// there leaving `changes`, its journal at `phase` as its rollback first passed, if one ran,
+    /// and the installation as it was, byte for byte.
     fn fails_at(
         dumps: &Dumps,
         expansion: Expansion,
-        stood: bool,
+        before_it: &Before<'_>,
         (point, at): (FaultPoint, u32),
         changes: Changes,
         phase: Option<&str>,
     ) {
         let (_dir, root) = installation();
-        if stood {
-            let folder = folder_in(&root, expansion.as_str());
-            fs::write(folder.join("notes.txt"), b"the player's").unwrap();
-        }
+        (before_it.lay)(&root, expansion);
         let before = bytes_as_they_are(&root);
         let seen = Mutex::new(None);
         let look = || {
@@ -1457,8 +1600,8 @@ mod tests {
             trust,
             ..standing_in(&faults, &FOLDERS)
         };
-        let case = format!("{expansion:?} at {point:?}:{at}, its folder standing: {stood}");
-        match installed_with(&root, expansion, dump, &settings) {
+        let case = format!("{expansion:?} at {point:?}:{at} over {}", before_it.what);
+        match (before_it.job)(&root, expansion, dump, &settings) {
             Err(failure) => {
                 assert_eq!(failure.error.rule(), "io", "{case}: {failure:?}");
                 assert_eq!(failure.changes, changes, "{case}");
@@ -1513,34 +1656,118 @@ mod tests {
             Changes::RolledBack,
             Some("rollingBack"),
         )];
+        let nothing = Before {
+            what: "nothing",
+            lay: &|_, _| {},
+            job: installed_with,
+        };
+        let a_folder = Before {
+            what: "the expansion's folder, with a player's file",
+            lay: &|root, expansion| {
+                let folder = folder_in(root, expansion.as_str());
+                fs::write(folder.join("notes.txt"), b"the player's").unwrap();
+            },
+            job: installed_with,
+        };
         for expansion in Expansion::ALL {
             for (pass, changes, phase) in staged.into_iter().chain(made) {
-                fails_at(&dumps, expansion, false, pass, changes, phase);
+                fails_at(&dumps, expansion, &nothing, pass, changes, phase);
             }
         }
         for (pass, changes, phase) in staged.into_iter().chain(into) {
-            fails_at(&dumps, Expansion::N64, true, pass, changes, phase);
+            fails_at(&dumps, Expansion::N64, &a_folder, pass, changes, phase);
         }
-        // The receipt's move refused before it was made: the commit point is not reached.
-        let (_dir, root) = installation();
-        let before = as_it_is(&root);
-        let receipt = receipt_at(&root, Expansion::N64);
-        let refuse_receipt = |from: &Path, to: &Path| {
-            if to == receipt {
-                Err(io::Error::other("refused"))
-            } else {
-                rename_noreplace(from, to)
+        // A repair moves each name it puts aside, and then the tree, before its receipt: the
+        // tree that is on and its receipt, the tree that is off and its receipt, the receipt
+        // alone, or a tree without one, which it replaces.
+        let moved = |moves: u32| {
+            (1..=moves).map(|at| {
+                (
+                    (FaultPoint::ExpansionPublish, at),
+                    Changes::RolledBack,
+                    Some("rollingBack"),
+                )
+            })
+        };
+        let on = Before {
+            what: "a receipted tree that is on",
+            lay: &|root, expansion| {
+                lay_out(root, expansion, TreeName::On);
+            },
+            job: repaired_with,
+        };
+        let off = Before {
+            what: "a receipted tree that is off",
+            lay: &|root, expansion| {
+                lay_out(root, expansion, TreeName::Off);
+            },
+            job: repaired_with,
+        };
+        let receipt_alone = Before {
+            what: "a receipt alone",
+            lay: &|root, expansion| {
+                lay_out(root, expansion, TreeName::On);
+                fs::remove_dir_all(tree_at(root, expansion)).unwrap();
+            },
+            job: repaired_with,
+        };
+        let foreign = Before {
+            what: "a tree without a receipt",
+            lay: &|root, expansion| {
+                lay_out(root, expansion, TreeName::On);
+                fs::remove_file(receipt_at(root, expansion)).unwrap();
+            },
+            job: repaired_with,
+        };
+        for expansion in Expansion::ALL {
+            for (pass, changes, phase) in staged.into_iter().chain(moved(3)) {
+                fails_at(&dumps, expansion, &on, pass, changes, phase);
             }
-        };
-        let settings = ExpansionSettings {
-            rename: &refuse_receipt,
-            ..standing_in(&NoFaults, &FOLDERS)
-        };
-        let failure = installed_with(&root, Expansion::N64, &dumps.rom, &settings).unwrap_err();
-        assert_eq!(failure.error.rule(), "io", "{failure:?}");
-        assert_eq!(failure.changes, Changes::RolledBack);
-        assert_eq!(as_it_is(&root), before);
-        assert_eq!(leftovers(&root), Vec::<String>::new());
+        }
+        for (before_it, moves) in [(&off, 3), (&receipt_alone, 2), (&foreign, 2)] {
+            for (pass, changes, phase) in staged.into_iter().chain(moved(moves)) {
+                fails_at(&dumps, Expansion::N64, before_it, pass, changes, phase);
+            }
+        }
+        // The receipt's move refused before it was made: the commit point is not reached, by an
+        // install, which leaves even every time of change as it was, nor by a repair, whose
+        // names put aside go back.
+        for (before_it, exact) in [(&nothing, true), (&on, false)] {
+            let (_dir, root) = installation();
+            (before_it.lay)(&root, Expansion::N64);
+            let exactly = as_it_is(&root);
+            let before = bytes_as_they_are(&root);
+            let receipt = receipt_at(&root, Expansion::N64);
+            // The first move to the receipt's place is the new receipt's; a rollback's that puts
+            // the old one back is let through.
+            let refused_once = std::cell::Cell::new(false);
+            let refuse_receipt = |from: &Path, to: &Path| {
+                if to == receipt && !refused_once.replace(true) {
+                    Err(io::Error::other("refused"))
+                } else {
+                    rename_noreplace(from, to)
+                }
+            };
+            let settings = ExpansionSettings {
+                rename: &refuse_receipt,
+                ..standing_in(&NoFaults, &FOLDERS)
+            };
+            let failure =
+                (before_it.job)(&root, Expansion::N64, &dumps.rom, &settings).unwrap_err();
+            assert!(refused_once.get(), "{}", before_it.what);
+            assert_eq!(
+                failure.error.rule(),
+                "io",
+                "{}: {failure:?}",
+                before_it.what
+            );
+            assert_eq!(failure.changes, Changes::RolledBack, "{}", before_it.what);
+            assert_eq!(bytes_as_they_are(&root), before, "{}", before_it.what);
+            if exact {
+                assert_eq!(as_it_is(&root), exactly);
+            }
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{}", before_it.what);
+        }
     }
 
     #[test]
@@ -1778,6 +2005,396 @@ mod tests {
         );
     }
 
+    /// The names in the folder `folder`, in byte order.
+    fn names_in(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn a_repair_replaces_the_tree_and_keeps_it_on() {
+        let (dir, root) = installation();
+        let dump = n64_dump(&root);
+        let (tree, manifest) = n64_script_tree(&dump, dir.path());
+        installed(&root, Expansion::N64, &dump).unwrap();
+        // The tree damaged and a file put in it, and a player's file beside it.
+        let top = tree_at(&root, Expansion::N64);
+        fs::write(top.join(N64_MANIFEST), b"changed").unwrap();
+        fs::write(top.join("stray.bin"), b"none of the tree's").unwrap();
+        let notes = root.join("n64").join("notes.txt");
+        fs::write(&notes, b"the player's").unwrap();
+        let damaged = status(&root, Expansion::N64, &running());
+        assert_eq!(damaged.state, ExpansionState::Damaged, "{damaged:?}");
+        // What the journal lists as the swap begins.
+        let seen = Mutex::new(None);
+        let look = || {
+            *seen.lock().unwrap() = journal_at(&root, Expansion::N64);
+            Ok(())
+        };
+        let swapping = OnPass::new(FaultPoint::ExpansionCommit, 1, &look);
+        let done = repaired_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &standing_in(&swapping, &FOLDERS),
+        )
+        .unwrap();
+        assert_eq!(done.change, PlannedChange::Repair);
+        assert_eq!(done.tree, TreeName::On);
+        assert_eq!(done.notices, []);
+        let journal = seen.lock().unwrap().take().unwrap();
+        assert_eq!(journal["change"], json!("repair"));
+        assert_eq!(journal["retire"], json!([EXTRACTED, EXPANSION_RECEIPT]));
+        assert_eq!(journal["publish"], json!([EXTRACTED, EXPANSION_RECEIPT]));
+        assert_eq!(journal["madeFolder"], json!(false));
+        let retired = journal["retired"].as_str().unwrap();
+        assert!(retired.starts_with(N64_RETIRED_PREFIX), "{retired}");
+        // The tree is the extractor's again, file by file, beside the receipt an install writes.
+        assert_eq!(tree_entries(&top), tree);
+        let receipt = n64_receipt(&dump, manifest);
+        assert_eq!(done.receipt, receipt);
+        assert_eq!(
+            fs::read(receipt_at(&root, Expansion::N64)).unwrap(),
+            receipt_bytes(&receipt)
+        );
+        assert_eq!(fs::read(&notes).unwrap(), b"the player's");
+        let status = status(&root, Expansion::N64, &running());
+        assert_eq!(status.state, ExpansionState::On, "{status:?}");
+        assert_eq!(
+            found_maps(&root, Expansion::N64),
+            (N64_MAPS.map(str::to_owned).to_vec(), Some(CopyPlace::Own))
+        );
+        // The old tree went with the retired folder, and so did everything else of the change.
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_repair_of_a_tree_that_is_off_keeps_it_off() {
+        let (dir, root) = installation();
+        let sheet = catalog_disc(&root);
+        let (tree, trust) = disc_script_tree(&sheet, dir.path());
+        let settings = ExpansionSettings {
+            trust,
+            ..standing_in(&NoFaults, &FOLDERS)
+        };
+        installed_with(&root, Expansion::Dreamcast, &sheet, &settings).unwrap();
+        // Switched off, and then damaged.
+        let folder = root.join(Expansion::Dreamcast.as_str());
+        let off = folder.join(EXTRACTED_OFF);
+        fs::rename(folder.join(EXTRACTED), &off).unwrap();
+        fs::write(off.join(DISC_MANIFEST), b"changed").unwrap();
+        let done = repaired_with(&root, Expansion::Dreamcast, &sheet, &settings).unwrap();
+        assert_eq!(done.change, PlannedChange::Repair);
+        assert_eq!(done.tree, TreeName::Off);
+        assert_eq!(tree_entries(&off), tree);
+        assert_eq!(names_in(&folder), [EXPANSION_RECEIPT, EXTRACTED_OFF]);
+        assert_eq!(
+            fs::read(receipt_at(&root, Expansion::Dreamcast)).unwrap(),
+            receipt_bytes(&done.receipt)
+        );
+        let status = status(&root, Expansion::Dreamcast, &running());
+        assert_eq!(status.state, ExpansionState::Off, "{status:?}");
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_repair_of_a_receipt_alone_publishes_a_tree_that_is_on() {
+        let (dir, root) = installation();
+        let dump = n64_dump(&root);
+        let (tree, manifest) = n64_script_tree(&dump, dir.path());
+        installed(&root, Expansion::N64, &dump).unwrap();
+        // The tree, switched off, is gone; its receipt stands alone.
+        let folder = root.join("n64");
+        fs::rename(folder.join(EXTRACTED), folder.join(EXTRACTED_OFF)).unwrap();
+        fs::remove_dir_all(folder.join(EXTRACTED_OFF)).unwrap();
+        let alone = status(&root, Expansion::N64, &running());
+        assert_eq!(
+            (alone.state, alone.reason),
+            (ExpansionState::Damaged, Some(StatusReason::TreeMissing))
+        );
+        let done = repaired(&root, Expansion::N64, &dump).unwrap();
+        assert_eq!(done.change, PlannedChange::Repair);
+        assert_eq!(done.tree, TreeName::On);
+        assert_eq!(tree_entries(&tree_at(&root, Expansion::N64)), tree);
+        assert_eq!(done.receipt, n64_receipt(&dump, manifest));
+        assert_eq!(names_in(&folder), [EXPANSION_RECEIPT, EXTRACTED]);
+        let status = status(&root, Expansion::N64, &running());
+        assert_eq!(status.state, ExpansionState::On, "{status:?}");
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_refresh_of_an_outdated_tree_writes_the_current_layout() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        installed(&root, Expansion::N64, &dump).unwrap();
+        // A launcher that writes a later layout finds the tree outdated, and refreshes it.
+        let later = EXPANSION_LAYOUT + 1;
+        let outdated = status_with(&root, Expansion::N64, &running(), later);
+        assert_eq!(outdated.state, ExpansionState::Outdated, "{outdated:?}");
+        let settings = ExpansionSettings {
+            layout: later,
+            ..standing_in(&NoFaults, &FOLDERS)
+        };
+        let done = repaired_with(&root, Expansion::N64, &dump, &settings).unwrap();
+        assert_eq!(done.change, PlannedChange::Repair);
+        assert_eq!(done.receipt.layout, later);
+        let path = receipt_at(&root, Expansion::N64);
+        match ExpansionReceipt::read(&path, Expansion::N64, &running(), later) {
+            Ok(ReceiptRead::Writable(read)) => assert_eq!(*read, done.receipt),
+            other => panic!("{other:?}"),
+        }
+        let refreshed = status_with(&root, Expansion::N64, &running(), later);
+        assert_eq!(refreshed.state, ExpansionState::On, "{refreshed:?}");
+        // To a launcher of the earlier layout the refreshed tree is a later launcher's.
+        let earlier = status(&root, Expansion::N64, &running());
+        assert_eq!(
+            (earlier.state, earlier.reason),
+            (ExpansionState::Newer, Some(StatusReason::LayoutNewer))
+        );
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_repair_keeps_the_old_receipts_unknown_keys() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        installed(&root, Expansion::N64, &dump).unwrap();
+        // A later launcher's keys, at the receipt's top and in its source.
+        let path = receipt_at(&root, Expansion::N64);
+        let mut value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        value["laterKey"] = json!({"kept": [1, 2]});
+        value["source"]["laterSourceKey"] = json!("kept too");
+        fs::write(&path, pretty_json(&value)).unwrap();
+        let done = repaired(&root, Expansion::N64, &dump).unwrap();
+        assert_eq!(done.receipt.other["laterKey"], json!({"kept": [1, 2]}));
+        match &done.receipt.source {
+            Some(ExpansionSource::Cartridge(source)) => {
+                assert_eq!(source.other["laterSourceKey"], json!("kept too"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fs::read(&path).unwrap(), receipt_bytes(&done.receipt));
+        let written: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(written["laterKey"], json!({"kept": [1, 2]}));
+        assert_eq!(written["source"]["laterSourceKey"], json!("kept too"));
+        // A receipt that cannot be read is put aside with its tree, and carries nothing.
+        fs::write(&path, pretty_json(&json!({"laterKey": 1}))).unwrap();
+        let done = repaired(&root, Expansion::N64, &dump).unwrap();
+        assert_eq!(done.change, PlannedChange::Repair);
+        assert!(done.receipt.other.is_empty(), "{:?}", done.receipt);
+        assert_eq!(fs::read(&path).unwrap(), receipt_bytes(&done.receipt));
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_replace_takes_a_foreign_tree_and_keeps_its_unknown_names() {
+        for tree in [TreeName::On, TreeName::Off] {
+            let (dir, root) = installation();
+            // The player keeps their dump and a file of theirs in the expansion's folder, beside
+            // a tree they copied in by hand, which the launcher wrote no receipt for.
+            let folder = folder_in(&root, "n64");
+            let dump = write_n64_dump(&folder);
+            fs::write(folder.join("notes.txt"), b"the player's").unwrap();
+            let top = folder.join(tree.as_str());
+            fs::create_dir(&top).unwrap();
+            fs::write(top.join("copied.bin"), b"by hand").unwrap();
+            let (expected, manifest) = n64_script_tree(&dump, dir.path());
+            let foreign = status(&root, Expansion::N64, &running());
+            assert_eq!(foreign.state, ExpansionState::Foreign, "{foreign:?}");
+            let done = repaired(&root, Expansion::N64, &dump).unwrap();
+            assert_eq!(done.change, PlannedChange::Replace, "{tree:?}");
+            assert_eq!(done.tree, tree);
+            assert_eq!(tree_entries(&top), expected, "{tree:?}");
+            assert_eq!(done.receipt, n64_receipt(&dump, manifest), "{tree:?}");
+            let mut names = vec![
+                EXPANSION_RECEIPT.to_owned(),
+                tree.as_str().to_owned(),
+                dump.file_name().unwrap().to_str().unwrap().to_owned(),
+                "notes.txt".to_owned(),
+            ];
+            names.sort();
+            assert_eq!(names_in(&folder), names, "{tree:?}");
+            assert_eq!(fs::read(&dump).unwrap(), expansion_rom().bytes, "{tree:?}");
+            assert_eq!(
+                fs::read(folder.join("notes.txt")).unwrap(),
+                b"the player's",
+                "{tree:?}"
+            );
+            let state = status(&root, Expansion::N64, &running()).state;
+            let expected_state = match tree {
+                TreeName::On => ExpansionState::On,
+                TreeName::Off => ExpansionState::Off,
+            };
+            assert_eq!(state, expected_state, "{tree:?}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{tree:?}");
+        }
+    }
+
+    #[test]
+    fn a_repair_where_nothing_stands_is_absent() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        // Nothing of the expansion's, then its folder with a player's file alone.
+        for laid in [false, true] {
+            if laid {
+                let folder = folder_in(&root, "n64");
+                fs::write(folder.join("notes.txt"), b"the player's").unwrap();
+            }
+            let before = as_it_is(&root);
+            let error = refused(repaired(&root, Expansion::N64, &dump), "absent");
+            assert!(matches!(error, ExpansionError::Absent), "{error:?}");
+            assert_eq!(as_it_is(&root), before, "{laid}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{laid}");
+        }
+    }
+
+    #[test]
+    fn a_repair_short_of_room_offers_removal_first() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        installed(&root, Expansion::N64, &dump).unwrap();
+        fs::write(
+            tree_at(&root, Expansion::N64).join("old.bin"),
+            vec![0; 1 << 20],
+        )
+        .unwrap();
+        let old = tree_size(&root, Expansion::N64, TreeName::On)
+            .unwrap()
+            .bytes;
+        // What the repair needs, as its plan measures it.
+        let room = |available: u64| {
+            move |_: &Path| -> io::Result<Volume> {
+                Ok(Volume {
+                    available,
+                    noexec: false,
+                })
+            }
+        };
+        let planned = |available: u64| {
+            let volume = room(available);
+            let folders = FolderChecks {
+                volume: &volume,
+                ..FOLDERS
+            };
+            let cancel = Cancel::default();
+            let settings = standing_in(&NoFaults, &folders);
+            plan_with(
+                &root,
+                Expansion::N64,
+                &dump,
+                &running(),
+                &quiet(&cancel),
+                &settings,
+            )
+            .unwrap()
+        };
+        let needed = planned(u64::MAX).needed_bytes;
+        assert!(needed > old, "{needed} {old}");
+        let before = as_it_is(&root);
+        // Short of room beside the old tree but not once it is removed, and short even then.
+        for (available, rule) in [
+            (needed - 1, SpaceRule::RemoveFirst),
+            (needed - old, SpaceRule::RemoveFirst),
+            (needed - old - 1, SpaceRule::Short),
+        ] {
+            let plan = planned(available);
+            assert_eq!(
+                (plan.space, plan.old_bytes),
+                (rule, Some(old)),
+                "{available}"
+            );
+            let volume = room(available);
+            let folders = FolderChecks {
+                volume: &volume,
+                ..FOLDERS
+            };
+            let result = repaired_with(
+                &root,
+                Expansion::N64,
+                &dump,
+                &standing_in(&NoFaults, &folders),
+            );
+            match (rule, result) {
+                (
+                    SpaceRule::RemoveFirst,
+                    Err(ExpansionFailure {
+                        error:
+                            ExpansionError::SpaceForRepair {
+                                needed: asked,
+                                available: had,
+                                freed,
+                            },
+                        changes: Changes::None,
+                    }),
+                ) => assert_eq!((asked, had, freed), (needed, available, old)),
+                (
+                    SpaceRule::Short,
+                    Err(ExpansionFailure {
+                        error:
+                            ExpansionError::Space {
+                                needed: asked,
+                                available: had,
+                            },
+                        changes: Changes::None,
+                    }),
+                ) => assert_eq!((asked, had), (needed, available)),
+                (_, other) => panic!("{available}: {other:?}"),
+            }
+            assert_eq!(as_it_is(&root), before, "{available}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{available}");
+        }
+        // Exactly the room it needs beside the old tree is room enough.
+        let volume = room(needed);
+        let folders = FolderChecks {
+            volume: &volume,
+            ..FOLDERS
+        };
+        let done = repaired_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &standing_in(&NoFaults, &folders),
+        )
+        .unwrap();
+        assert_eq!(done.change, PlannedChange::Repair);
+    }
+
+    #[test]
+    fn a_dump_inside_the_tree_refuses_the_repair() {
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        installed(&root, Expansion::N64, &dump).unwrap();
+        let inside = write_n64_dump(&tree_at(&root, Expansion::N64));
+        let before = as_it_is(&root);
+        match refused(repaired(&root, Expansion::N64, &inside), "dumpInside") {
+            ExpansionError::PlayerFilesInside { what, path } => {
+                assert_eq!((what, path), (PlayerFiles::Dump, inside.clone()));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(as_it_is(&root), before);
+        assert_eq!(fs::read(&inside).unwrap(), expansion_rom().bytes);
+        // The dump the receipt remembers, inside the tree, refuses it too.
+        let receipt = receipt_at(&root, Expansion::N64);
+        let mut value: Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+        value["source"]["path"] = json!(inside.to_str().unwrap());
+        fs::write(&receipt, pretty_json(&value)).unwrap();
+        let before = as_it_is(&root);
+        match refused(repaired(&root, Expansion::N64, &dump), "dumpInside") {
+            ExpansionError::PlayerFilesInside { what, path } => {
+                assert_eq!(what, PlayerFiles::Dump);
+                assert!(path.ends_with(N64_DUMP), "{}", path.display());
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(as_it_is(&root), before);
+    }
+
     /// What a change that changes nothing leaves in the folder `dir`: every entry's kind, length
     /// and bytes, but the installation's lock, which any job makes.
     fn contents(dir: &Path) -> BTreeMap<PathBuf, (fs::FileType, u64, Option<[u8; 32]>)> {
@@ -1797,6 +2414,10 @@ mod tests {
     /// A folder laid out for a refusal: the folder of the test's own, the installation's folder
     /// and the dump.
     type Laid = (tempfile::TempDir, PathBuf, PathBuf);
+
+    /// A refusal a change and its plan share: what it is, its rule, what lays its folder and dump
+    /// out, and the trust the dump is held to.
+    type Refusal<'a> = (&'a str, &'a str, &'a dyn Fn() -> Laid, Trust);
 
     /// An installation of the first launcher's version and the expansion's fixture ROM beside it.
     fn with_n64_dump() -> Laid {
@@ -1853,8 +2474,8 @@ mod tests {
 
     #[test]
     fn every_refusal_of_a_change_is_its_plans() {
-        // Whatever refuses an install before it moves anything refuses its plan by the same rule,
-        // and the folder and the dump beside it stay as they were.
+        // Whatever refuses an install or a repair before it moves anything refuses its plan by
+        // the same rule, and the folder and the dump beside it stay as they were.
         let later_journal = || {
             let (dir, root, dump) = with_n64_dump();
             let journals = root.join(STATE_DIR).join(JOURNAL_DIR);
@@ -1889,7 +2510,7 @@ mod tests {
             fs::create_dir(&elsewhere).unwrap();
             link_folder(&folder.join(EXTRACTED), &elsewhere).unwrap();
         };
-        let cases: [(&str, &str, &dyn Fn() -> Laid, Trust); 11] = [
+        let cases: [Refusal<'_>; 11] = [
             (
                 "an alpha folder",
                 "baseMissing",
@@ -1957,32 +2578,136 @@ mod tests {
                 Trust::shipped(),
             ),
         ];
-        for (what, rule, lay, trust) in cases {
+        // A repair's, over a receipted tree wherever an installation stands: the same refusals,
+        // and the dump inside the tree it puts aside.
+        let with_tree = |lay: &dyn Fn() -> Laid| -> Laid {
             let (dir, root, dump) = lay();
-            let settings = ExpansionSettings {
-                trust,
-                ..standing_in(&NoFaults, &FOLDERS)
-            };
-            let cancel = Cancel::default();
-            let planned = plan_with(
-                &root,
-                Expansion::N64,
-                &dump,
-                &running(),
-                &quiet(&cancel),
-                &settings,
-            );
-            match planned {
-                Err(error) => assert_eq!(error.rule(), rule, "{what}: the plan's {error:?}"),
-                Ok(plan) => panic!("{what}: {plan:?}"),
+            lay_out(&root, Expansion::N64, TreeName::On);
+            (dir, root, dump)
+        };
+        let dump_inside = || {
+            let (dir, root) = installation();
+            lay_out(&root, Expansion::N64, TreeName::On);
+            let dump = write_n64_dump(&tree_at(&root, Expansion::N64));
+            (dir, root, dump)
+        };
+        let repairs: [Refusal<'_>; 12] = [
+            (
+                "an alpha folder",
+                "baseMissing",
+                &|| no_installation("alpha", true),
+                test_trust(),
+            ),
+            (
+                "an empty folder",
+                "baseMissing",
+                &|| no_installation("empty", false),
+                test_trust(),
+            ),
+            (
+                "a later launcher's journal",
+                "newerLauncher",
+                &|| with_tree(&later_journal),
+                test_trust(),
+            ),
+            (
+                "a launcher older than the installation",
+                "olderLauncher",
+                &|| with_tree(&older_launcher),
+                test_trust(),
+            ),
+            (
+                "a receipt a later launcher wrote",
+                "newerReceipt",
+                &|| changed(&newer_receipt),
+                test_trust(),
+            ),
+            (
+                "both trees",
+                "conflict",
+                &|| changed(&both_trees),
+                test_trust(),
+            ),
+            (
+                "a file at a tree's name",
+                "foreign",
+                &|| changed(&file_at_tree),
+                test_trust(),
+            ),
+            (
+                "a link at a tree's name",
+                "links",
+                &|| changed(&link_at_tree),
+                test_trust(),
+            ),
+            (
+                "a GameCube image",
+                "wrongSlot",
+                &|| with_tree(&|| with_dump("game.iso", &synthetic_iso())),
+                test_trust(),
+            ),
+            (
+                "a container the launcher does not read",
+                "refused",
+                &|| with_tree(&|| with_dump("disc.cdi", &cdi_image())),
+                test_trust(),
+            ),
+            (
+                "a synthetic ROM under the shipped trust",
+                "hashMismatch",
+                &|| with_tree(&|| with_dump("named.z64", &named_rom())),
+                Trust::shipped(),
+            ),
+            (
+                "the dump inside the tree",
+                "dumpInside",
+                &dump_inside,
+                test_trust(),
+            ),
+        ];
+        let jobs: [(&str, PutInPlace, &[Refusal<'_>]); 2] = [
+            ("the install", installed_with, &cases),
+            ("the repair", repaired_with, &repairs),
+        ];
+        for (job_name, job, cases) in jobs {
+            for (what, rule, lay, trust) in cases {
+                let what = format!("{job_name} beside {what}");
+                agree(&what, rule, *lay, trust.clone(), job);
             }
-            let before = contents(dir.path());
-            refused(
-                installed_with(&root, Expansion::N64, &dump, &settings),
-                rule,
-            );
-            assert_eq!(contents(dir.path()), before, "{what}");
         }
+    }
+
+    /// Holds the plan of an install or a repair and the job `job` to refuse the folder and the
+    /// dump `lay` lays out, the dump held to `trust`, by the rule `rule`, the job changing nothing
+    /// in the folder or beside it; `what` names the case.
+    fn agree(what: &str, rule: &str, lay: &dyn Fn() -> Laid, trust: Trust, job: PutInPlace) {
+        let (dir, root, dump) = lay();
+        let settings = ExpansionSettings {
+            trust,
+            ..standing_in(&NoFaults, &FOLDERS)
+        };
+        let cancel = Cancel::default();
+        let planned = plan_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &running(),
+            &quiet(&cancel),
+            &settings,
+        );
+        match planned {
+            Err(error) => assert_eq!(error.rule(), rule, "{what}: the plan's {error:?}"),
+            Ok(plan) => panic!("{what}: {plan:?}"),
+        }
+        let before = contents(dir.path());
+        match job(&root, Expansion::N64, &dump, &settings) {
+            Err(failure) => {
+                assert_eq!(failure.error.rule(), rule, "{what}: {failure:?}");
+                assert_eq!(failure.changes, Changes::None, "{what}");
+            }
+            Ok(done) => panic!("{what}: {done:?}"),
+        }
+        assert_eq!(contents(dir.path()), before, "{what}");
     }
 
     #[cfg(unix)]
@@ -2150,24 +2875,32 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn an_install_works_under_a_180_unit_root() {
+    fn an_install_and_a_repair_work_under_a_180_unit_root() {
         use gdl_files::MAX_INSTALL_ROOT_UTF16;
 
         let (base, root, dump) = long_installation(MAX_INSTALL_ROOT_UTF16);
         let (tree, _) = n64_script_tree(&dump, base.path());
-        let deepest = Mutex::new(0);
         let state = root.join(STATE_DIR);
-        let measure = || {
+        // How many UTF-16 units the longest path takes in the state folder's folder named with
+        // `prefix`.
+        let deepest_in = |prefix: &str| {
+            let mut deepest = 0;
             for entry in fs::read_dir(&state).unwrap() {
                 let path = entry.unwrap().path();
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                if name.starts_with("stage-n64-") {
-                    *deepest.lock().unwrap() = deepest_utf16(&path);
+                if name.starts_with(prefix) {
+                    deepest = deepest.max(deepest_utf16(&path));
                 }
             }
+            deepest
+        };
+        // The staged tree, measured once it is extracted.
+        let staged = Mutex::new(0);
+        let measure_staged = || {
+            *staged.lock().unwrap() = deepest_in("stage-n64-");
             Ok(())
         };
-        let extracted = OnPass::new(FaultPoint::ExpansionStage, 1, &measure);
+        let extracted = OnPass::new(FaultPoint::ExpansionStage, 1, &measure_staged);
         let done = installed_with(
             &root,
             Expansion::N64,
@@ -2177,8 +2910,38 @@ mod tests {
         .unwrap();
         assert_eq!(done.notices, []);
         // The staged paths reach past what a path without a verbatim prefix reaches.
-        let deepest = *deepest.lock().unwrap();
+        let deepest = *staged.lock().unwrap();
         assert!(deepest > MAX_PATH_UNITS, "{deepest}");
+        assert_eq!(tree_entries(&tree_at(&root, Expansion::N64)), tree);
+        assert_eq!(
+            status(&root, Expansion::N64, &running()).state,
+            ExpansionState::On
+        );
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+        // Repaired, its staged tree and the old one put aside reach as far, the old one measured
+        // once it is aside.
+        let retired = Mutex::new(0);
+        let measure_retired = || {
+            *retired.lock().unwrap() = deepest_in(N64_RETIRED_PREFIX);
+            Ok(())
+        };
+        *staged.lock().unwrap() = 0;
+        let extracted = OnPass::new(FaultPoint::ExpansionStage, 1, &measure_staged);
+        let aside = OnPass::new(FaultPoint::ExpansionPublish, 1, &measure_retired);
+        let faults = Faults(&[&extracted, &aside]);
+        let done = repaired_with(
+            &root,
+            Expansion::N64,
+            &dump,
+            &standing_in(&faults, &FOLDERS),
+        )
+        .unwrap();
+        assert_eq!(done.change, PlannedChange::Repair);
+        assert_eq!(done.notices, []);
+        for (what, deepest) in [("staged", &staged), ("retired", &retired)] {
+            let deepest = *deepest.lock().unwrap();
+            assert!(deepest > MAX_PATH_UNITS, "{what}: {deepest}");
+        }
         assert_eq!(tree_entries(&tree_at(&root, Expansion::N64)), tree);
         assert_eq!(
             status(&root, Expansion::N64, &running()).state,
@@ -2221,6 +2984,14 @@ mod tests {
         };
         let settings = standing_in(&NoFaults, &FOLDERS);
         install_with(&root, Expansion::N64, &dump, &running(), &job, &settings).unwrap();
+        assert_eq!(
+            *awake.state.lock().unwrap(),
+            Some(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        );
+        assert_eq!(platform::execution_state(), before);
+        // A repair, once the install let the system go, asks it again for its own run.
+        *awake.state.lock().unwrap() = None;
+        repair_with(&root, Expansion::N64, &dump, &running(), &job, &settings).unwrap();
         assert_eq!(
             *awake.state.lock().unwrap(),
             Some(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
@@ -2288,6 +3059,78 @@ mod tests {
         install_with(&root, Expansion::N64, &dump, &running(), &job, &settings).unwrap();
         // Critical errors fail calls from before the install's first look on, and the rest of
         // the mode is as it was.
+        let failing = started | SEM_FAILCRITICALERRORS;
+        assert_eq!(*mode.at_phase.lock().unwrap(), Some(failing));
+        assert_eq!(error_mode(), failing);
+        // Removed before the exit, which runs no destructor.
+        dir.close().unwrap();
+        std::process::exit(ERROR_MODE_CHECKED);
+    }
+
+    /// The variable that makes a run of this test program repair an expansion from the system's
+    /// default error mode, in `a_repair_fails_critical_errors_without_a_dialog`. Unset, as in a
+    /// run of the tests, that part does nothing.
+    #[cfg(windows)]
+    const REPAIR_ERROR_MODE_CHILD: &str = "GDL_EXPANSION_REPAIR_ERROR_MODE_CHILD";
+
+    /// The test that a child run of this program, started in the default error mode, runs alone
+    /// to repair an expansion.
+    #[cfg(windows)]
+    const REPAIRING_TEST: &str =
+        "expansions::install::tests::repairing_from_the_default_error_mode";
+
+    /// The repair is made in a child started in the system's default error mode, as the install
+    /// is in `fails_critical_errors_without_a_dialog`.
+    #[cfg(windows)]
+    #[test]
+    fn a_repair_fails_critical_errors_without_a_dialog() {
+        crate::default_error_mode::run_in_default_error_mode(
+            REPAIRING_TEST,
+            REPAIR_ERROR_MODE_CHILD,
+        );
+    }
+
+    /// The child's part of `a_repair_fails_critical_errors_without_a_dialog`: the tree it repairs
+    /// is laid out by hand, so that no job has run in the child before the repair.
+    #[cfg(windows)]
+    #[test]
+    fn repairing_from_the_default_error_mode() {
+        use windows_sys::Win32::System::Diagnostics::Debug::SEM_FAILCRITICALERRORS;
+
+        use crate::default_error_mode::{ERROR_MODE_CHECKED, started_in_default_error_mode};
+        use crate::platform::error_mode;
+
+        /// A progress that reads the process's error mode as the repair's first phase begins.
+        #[derive(Default)]
+        struct Mode {
+            at_phase: Mutex<Option<u32>>,
+        }
+
+        impl Progress for Mode {
+            fn phase(&self, phase: PhaseId) {
+                if phase == CHECK_INSTALLED {
+                    *self.at_phase.lock().unwrap() = Some(error_mode());
+                }
+            }
+
+            fn advance(&self, _: u64, _: u64, _: Option<&RelPath>) {}
+        }
+
+        let Some(started) = started_in_default_error_mode(REPAIR_ERROR_MODE_CHILD) else {
+            return;
+        };
+        let (dir, root) = installation();
+        let dump = n64_dump(&root);
+        lay_out(&root, Expansion::N64, TreeName::On);
+        let mode = Mode::default();
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &mode,
+        };
+        let settings = standing_in(&NoFaults, &FOLDERS);
+        let done = repair_with(&root, Expansion::N64, &dump, &running(), &job, &settings).unwrap();
+        assert_eq!(done.change, PlannedChange::Repair);
         let failing = started | SEM_FAILCRITICALERRORS;
         assert_eq!(*mode.at_phase.lock().unwrap(), Some(failing));
         assert_eq!(error_mode(), failing);

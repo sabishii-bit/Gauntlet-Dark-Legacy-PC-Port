@@ -15,13 +15,10 @@ use gdl_release::Version;
 
 use super::ExpansionError;
 use super::judge::judge_change;
-use super::look::tree_size;
 use super::names::TreeName;
-use super::receipt::{MAX_EXPANSION_RECEIPT_LEN, VerifiedBy};
+use super::receipt::VerifiedBy;
 use super::settings::ExpansionSettings;
 use super::status::{ExpansionStatus, status_with};
-use crate::folder::STATE_DIR;
-use crate::install::SPACE_MARGIN;
 
 /// Which change an install or a repair makes, as the expansion's folder calls for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,52 +150,19 @@ pub(crate) fn plan_with(
     let mode = Strictness::Install(&settings.trust);
     let tree_bytes = read.tree_bytes(&mode, job)?;
     let verified = verified_by(expansion, &settings.trust);
-    let available_bytes = available_bytes(&judged.root, settings)?;
-    let old_bytes = match judged.retired_tree {
-        Some(tree) => Some(tree_size(&judged.root, expansion, tree)?.bytes),
-        None => None,
-    };
-    let needed_bytes = needed_bytes(tree_bytes);
-    let space = if needed_bytes <= available_bytes {
-        SpaceRule::Fits
-    } else if old_bytes.is_some_and(|old| available_bytes.saturating_add(old) >= needed_bytes) {
-        SpaceRule::RemoveFirst
-    } else {
-        SpaceRule::Short
-    };
+    let room = judged.room(expansion, tree_bytes, settings)?;
     Ok(ExpansionPlan {
         expansion,
         change: judged.change,
         tree: judged.tree,
         verified,
         tree_bytes,
-        needed_bytes,
-        available_bytes,
-        old_bytes,
-        space,
+        needed_bytes: room.needed,
+        available_bytes: room.available,
+        old_bytes: room.old,
+        space: room.rule,
         status: status_with(&judged.root, expansion, running, settings.layout),
     })
-}
-
-/// How many bytes a change that writes a tree of `tree_bytes` needs on the volume of the
-/// launcher's state: the tree's, the most its receipt may take, and the room kept free beyond.
-pub(super) fn needed_bytes(tree_bytes: u64) -> u64 {
-    tree_bytes
-        .saturating_add(MAX_EXPANSION_RECEIPT_LEN)
-        .saturating_add(SPACE_MARGIN)
-}
-
-/// How many bytes the volume of the launcher's state in the installation at `root` has for this
-/// process, measured through `settings`.
-pub(super) fn available_bytes(
-    root: &Path,
-    settings: &ExpansionSettings<'_>,
-) -> Result<u64, ExpansionError> {
-    let state = root.join(STATE_DIR);
-    let volume = (settings.folders.volume)(&state);
-    Ok(volume
-        .map_err(|source| ExpansionError::io(&state, source))?
-        .available)
 }
 
 /// How far an install from a dump of `expansion` held to `trust` holds the tree to what it should

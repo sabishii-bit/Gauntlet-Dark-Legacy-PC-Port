@@ -450,6 +450,23 @@ impl ExpansionReceipt {
         }
     }
 
+    /// Carries into this receipt the keys that `old`, the receipt it takes the place of, holds
+    /// beyond a receipt's own and this one does not hold: those at its top always, and those of
+    /// its source when both sources are of one kind of dump. So what a later launcher added to the
+    /// receipt of a tree survives a repair, a refresh or a replace of it by this one.
+    pub fn keep_unknown_keys_of(&mut self, old: &ExpansionReceipt) {
+        keep_keys(&mut self.other, &old.other);
+        match (&mut self.source, &old.source) {
+            (Some(ExpansionSource::Cartridge(new)), Some(ExpansionSource::Cartridge(old))) => {
+                keep_keys(&mut new.other, &old.other);
+            }
+            (Some(ExpansionSource::Disc(new)), Some(ExpansionSource::Disc(old))) => {
+                keep_keys(&mut new.other, &old.other);
+            }
+            _ => {}
+        }
+    }
+
     /// A receipt of `expansion`'s tree, written by the launcher of version `running` at `now`,
     /// which is also when the tree was last checked, and found whole.
     fn new(
@@ -628,6 +645,13 @@ fn remembered(path: &Path) -> Option<String> {
         .into_string()
         .ok()
         .filter(|text| !text.is_empty())
+}
+
+/// Puts into `into` each key of `from` that `into` does not hold, with its value.
+fn keep_keys(into: &mut Map<String, Value>, from: &Map<String, Value>) {
+    for (key, value) in from {
+        into.entry(key.clone()).or_insert_with(|| value.clone());
+    }
 }
 
 /// Refuses a remembered path that is given but empty.
@@ -1118,6 +1142,118 @@ mod tests {
         };
         assert_eq!(source.other["laterSourceKey"], json!(7));
         assert_eq!(serde_json::to_value(&receipt).unwrap(), value);
+    }
+
+    #[test]
+    fn the_unknown_keys_of_an_old_receipt_are_carried() {
+        let manifest = [(N64_MANIFEST, Sha256Digest([4; 32]))];
+        let cartridge = |name: &str| {
+            let source = n64_source_named(name.encode_utf16().collect());
+            ExpansionSource::cartridge(&source, Path::new(name)).unwrap()
+        };
+        let disc = |name: &str| {
+            let source = Source::Dreamcast {
+                sheet: PathBuf::from(name),
+                sheet_name: SourceName::from_units(name.encode_utf16().collect()),
+                kind: gdl_media::SheetKind::Cue,
+                tracks: vec![gdl_media::TrackFile {
+                    name: "track3.bin".to_owned(),
+                    mode: gdl_media::TrackMode::Mode1Raw,
+                    size: Some(1),
+                }],
+            };
+            ExpansionSource::disc(&source, &US_DISC).unwrap()
+        };
+        let receipt = |source: Option<ExpansionSource>, at: u64| ExpansionReceipt {
+            source,
+            ..ExpansionReceipt::installed(
+                Expansion::N64,
+                cartridge("rom.z64"),
+                VerifiedBy::Cartridge,
+                &manifest,
+                &running(),
+                UNIX_EPOCH + Duration::from_secs(at),
+                EXPANSION_LAYOUT,
+            )
+        };
+        let with_keys = |mut receipt: ExpansionReceipt| {
+            receipt
+                .other
+                .insert("laterKey".to_owned(), json!({"kept": [1, 2]}));
+            receipt
+                .other
+                .insert("shared".to_owned(), json!("the old one's"));
+            match &mut receipt.source {
+                Some(ExpansionSource::Cartridge(source)) => {
+                    source
+                        .other
+                        .insert("laterSourceKey".to_owned(), json!("kept too"));
+                }
+                Some(ExpansionSource::Disc(source)) => {
+                    source.other.insert("laterSourceKey".to_owned(), json!(7));
+                }
+                None => {}
+            }
+            receipt
+        };
+        let source_keys = |receipt: &ExpansionReceipt| match &receipt.source {
+            Some(ExpansionSource::Cartridge(source)) => source.other.clone(),
+            Some(ExpansionSource::Disc(source)) => source.other.clone(),
+            None => serde_json::Map::new(),
+        };
+        // Each case: the old receipt's source, the new one's, and whether the source's keys go.
+        let cases = [
+            (Some(cartridge("old.z64")), Some(cartridge("new.z64")), true),
+            (Some(disc("old.cue")), Some(disc("new.cue")), true),
+            (None, Some(cartridge("new.z64")), false),
+            (Some(cartridge("old.z64")), None, false),
+            (Some(disc("old.cue")), Some(cartridge("new.z64")), false),
+        ];
+        for (old_source, new_source, source_carried) in cases {
+            let case = format!("{old_source:?} into {new_source:?}");
+            let old = with_keys(receipt(old_source, WRITTEN_AT));
+            let mut new = receipt(new_source, WRITTEN_AT + 1);
+            // A key the new receipt holds of its own stays as it is.
+            new.other
+                .insert("shared".to_owned(), json!("the new one's"));
+            let before = new.clone();
+            new.keep_unknown_keys_of(&old);
+            // The top's keys always go, but one the new receipt holds already.
+            assert_eq!(new.other["laterKey"], json!({"kept": [1, 2]}), "{case}");
+            assert_eq!(new.other["shared"], json!("the new one's"), "{case}");
+            assert_eq!(new.other.len(), 2, "{case}");
+            let expected_source = if source_carried {
+                source_keys(&old)
+            } else {
+                serde_json::Map::new()
+            };
+            assert_eq!(source_keys(&new), expected_source, "{case}");
+            // Nothing else changes: the new receipt's own fields stay its own.
+            let mut own = new.clone();
+            own.other = before.other.clone();
+            match (&mut own.source, &before.source) {
+                (Some(ExpansionSource::Cartridge(own)), Some(ExpansionSource::Cartridge(was))) => {
+                    own.other = was.other.clone();
+                }
+                (Some(ExpansionSource::Disc(own)), Some(ExpansionSource::Disc(was))) => {
+                    own.other = was.other.clone();
+                }
+                _ => {}
+            }
+            assert_eq!(own, before, "{case}");
+        }
+        // Written, the carried keys are read back with the receipt.
+        let old = with_keys(receipt(Some(cartridge("old.z64")), WRITTEN_AT));
+        let mut new = receipt(Some(cartridge("new.z64")), WRITTEN_AT + 1);
+        new.keep_unknown_keys_of(&old);
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_receipt(
+            dir.path(),
+            Expansion::N64,
+            &serde_json::to_value(&new).unwrap(),
+        );
+        assert_eq!(writable(read(&path, Expansion::N64)), new);
+        assert!(rendered(&new).contains("\"laterSourceKey\": \"kept too\""));
     }
 
     #[test]

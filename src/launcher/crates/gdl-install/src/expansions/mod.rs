@@ -24,7 +24,7 @@ use gdl_files::{FilesError, MAX_INSTALL_ROOT_UTF16};
 use gdl_media::{Console, DumpRefusal, MediaError};
 
 pub use guard::PlayerFiles;
-pub use install::install;
+pub use install::{install, repair};
 pub use journal::{ExpansionChange, ExpansionPhase};
 pub use look::{TreeSize, tree_size};
 pub use names::{

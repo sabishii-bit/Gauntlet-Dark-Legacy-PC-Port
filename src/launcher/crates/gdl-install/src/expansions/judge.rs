@@ -1,9 +1,9 @@
 //! What a change to an expansion needs before it moves anything, judged the same way by the job,
 //! under the installation's lock, and by its plan, without it: an installation the launcher made
 //! and may change, a path the game reaches files below, the expansion's own journal readable,
-//! the launcher's names in the expansion's folder as the change can take them, and on Unix the
-//! expansion's folder on the device of the launcher's state, where a rename reaches. Nothing is
-//! changed.
+//! the launcher's names in the expansion's folder as the change can take them, on Unix the
+//! expansion's folder on the device of the launcher's state, where a rename reaches, and room for
+//! the new tree beside what stands. Nothing is changed.
 
 use std::path::{Path, PathBuf};
 
@@ -13,16 +13,17 @@ use gdl_release::Version;
 
 use super::guard::refuse_player_files;
 use super::journal::{JournalRead, read_journal};
-use super::look::{Entry, Look, look};
+use super::look::{Entry, Look, look, tree_size};
 use super::names::{EXPANSION_RECEIPT, TreeName};
-use super::plan::PlannedChange;
-use super::receipt::{ExpansionReceipt, ReceiptProblem, ReceiptRead};
+use super::plan::{PlannedChange, SpaceRule};
+use super::receipt::{ExpansionReceipt, MAX_EXPANSION_RECEIPT_LEN, ReceiptProblem, ReceiptRead};
 use super::settings::ExpansionSettings;
 use super::status::folder_state;
 use super::{ExpansionError, ExpansionRefusal};
 use crate::compat::Access;
-use crate::folder::InstallFolder;
+use crate::folder::{InstallFolder, STATE_DIR};
 use crate::inspect::{FolderState, Relation};
+use crate::install::SPACE_MARGIN;
 
 /// What judging an install or a repair of an expansion found it would do.
 pub(crate) struct Judged {
@@ -60,6 +61,79 @@ impl Judged {
             dump,
             self.receipt.as_ref(),
         )
+    }
+
+    /// The room the change judged needs for a new tree of `expansion` of `tree_bytes` bytes, as
+    /// its job and its plan both measure it through `settings`: what the volume of the launcher's
+    /// state has for this process, against the tree's bytes, the most its receipt may take and the
+    /// room kept free beyond, with the tree the change puts aside counted by [`tree_size`]. The
+    /// new tree is written while the old one stands, which goes only once the new one is in
+    /// place, so the change needs its room beside the old one; the old tree's bytes tell whether
+    /// removing it first would make that room.
+    pub(super) fn room(
+        &self,
+        expansion: Expansion,
+        tree_bytes: u64,
+        settings: &ExpansionSettings<'_>,
+    ) -> Result<Room, ExpansionError> {
+        let state = self.root.join(STATE_DIR);
+        let available = (settings.folders.volume)(&state)
+            .map_err(|source| ExpansionError::io(&state, source))?
+            .available;
+        let old = match self.retired_tree {
+            Some(tree) => Some(tree_size(&self.root, expansion, tree)?.bytes),
+            None => None,
+        };
+        let needed = tree_bytes
+            .saturating_add(MAX_EXPANSION_RECEIPT_LEN)
+            .saturating_add(SPACE_MARGIN);
+        let rule = if needed <= available {
+            SpaceRule::Fits
+        } else if old.is_some_and(|old| available.saturating_add(old) >= needed) {
+            SpaceRule::RemoveFirst
+        } else {
+            SpaceRule::Short
+        };
+        Ok(Room {
+            needed,
+            available,
+            old,
+            rule,
+        })
+    }
+}
+
+/// How the room on the volume of the launcher's state stands against a change that writes a tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Room {
+    /// How many bytes the change needs there: the tree's, the most its receipt may take, and the
+    /// room kept free beyond.
+    pub(super) needed: u64,
+    /// How many bytes the volume has for this process.
+    pub(super) available: u64,
+    /// How many bytes the tree the change puts aside holds; none where none stands.
+    pub(super) old: Option<u64>,
+    /// How the room stands against what the change needs.
+    pub(super) rule: SpaceRule,
+}
+
+impl Room {
+    /// Refuses a change that the room does not fit: as one that would fit once the old tree was
+    /// removed, [`ExpansionError::SpaceForRepair`], so that the player may remove the expansion
+    /// and add it again; otherwise as [`ExpansionError::Space`].
+    pub(super) fn refuse_short(&self) -> Result<(), ExpansionError> {
+        match (self.rule, self.old) {
+            (SpaceRule::Fits, _) => Ok(()),
+            (SpaceRule::RemoveFirst, Some(freed)) => Err(ExpansionError::SpaceForRepair {
+                needed: self.needed,
+                available: self.available,
+                freed,
+            }),
+            (SpaceRule::RemoveFirst | SpaceRule::Short, _) => Err(ExpansionError::Space {
+                needed: self.needed,
+                available: self.available,
+            }),
+        }
     }
 }
 
@@ -227,7 +301,7 @@ fn same_device(
 ) -> Result<(), ExpansionError> {
     let device =
         |path: &Path| (settings.device_of)(path).map_err(|source| ExpansionError::io(path, source));
-    let state = device(&root.join(crate::folder::STATE_DIR))?;
+    let state = device(&root.join(STATE_DIR))?;
     let folder = root.join(expansion.as_str());
     let mut places = vec![root.to_path_buf()];
     if looked.folder == Entry::Folder {

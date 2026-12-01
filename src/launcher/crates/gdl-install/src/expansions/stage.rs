@@ -50,6 +50,9 @@ pub(crate) struct NewTree<'a> {
     pub(crate) retire: &'a [&'static str],
     /// Whether the change makes the expansion's folder, which does not stand.
     pub(crate) made_folder: bool,
+    /// The receipt the new one takes the place of, when it reads as this launcher's: the keys it
+    /// holds beyond a receipt's own are carried into the new one.
+    pub(crate) replaces: Option<&'a ExpansionReceipt>,
     /// The version of the launcher that writes the receipt.
     pub(crate) running: &'a Version,
 }
@@ -74,8 +77,9 @@ pub(crate) struct Staged {
 ///
 /// 1. in the extraction's phases, a staging made with the expansion's prefix and the tree written
 ///    into it, at its top under its name; then [`FaultPoint::ExpansionStage`] passed;
-/// 2. the receipt written beside it, its manifests' digests as the extraction wrote them and its
-///    times the settings' clock's, and every folder of the staging synced; the stage passed;
+/// 2. the receipt written beside it, its manifests' digests as the extraction wrote them, its
+///    times the settings' clock's and the keys of the receipt it replaces that are beyond a
+///    receipt's own carried, and every folder of the staging synced; the stage passed;
 /// 3. the cancel looked at once more; then, for a change that puts names aside, a retired folder
 ///    made with the expansion's prefix; both kept, and the journal written as staged, listing the
 ///    names put aside, then the tree and the receipt last. The pass after it is the caller's,
@@ -101,7 +105,7 @@ pub(crate) fn stage(
         .map_err(|error| unchanged(ExpansionError::files(error)))?;
     let manifests = extract(checked, &staging, new.tree, job).map_err(unchanged)?;
     pass(settings, FaultPoint::ExpansionStage, staging.path()).map_err(unchanged)?;
-    let receipt = ExpansionReceipt::installed(
+    let mut receipt = ExpansionReceipt::installed(
         expansion,
         new.source,
         new.verified,
@@ -110,6 +114,9 @@ pub(crate) fn stage(
         (settings.clock)(),
         settings.layout,
     );
+    if let Some(old) = new.replaces {
+        receipt.keep_unknown_keys_of(old);
+    }
     receipt
         .stage(&staging)
         .and_then(|()| staging.sync_folders())
