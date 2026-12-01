@@ -1745,6 +1745,7 @@ TEST_CASE("a charge that meets the swarm and a great one together answers whiche
         CHECK_FALSE(met.enemy);
         REQUIRE(met.critter);
         CHECK(met.critter->node == 0);
+        CHECK_FALSE(met.boss); // a great one's, by its pool slot
         CHECK(met.endpointDistance == Catch::Approx(meeting.critterDistance).margin(1e-4));
         CHECK(opponents.resolveMovement(player, meeting.from, meeting.to, kCharge) == meeting.from);
         // Without Auto Attack the port's slide turns it aside along the golem's part, past the
@@ -1837,6 +1838,13 @@ TEST_CASE("Auto Attack stops a player's step at a boss's body, and its charge to
         CAPTURE(contact.charging);
         CHECK(walk(contact) == Vec3{0, 0, -4.75f});
     }
+    // The step's pick is the boss's body, named by its part's id rather than a great one's slot.
+    const ItemContact met =
+        opponents.collideItems(player, {0, 0, -4.75f}, {0, 0, -4.5f}, player.reach());
+    REQUIRE(met.critter);
+    CHECK(met.boss);
+    CHECK(met.critter->id == Bosses::kTargetId);
+    CHECK(met.critter->radius == 3.0f);
     // A stopped step keeps its rise; one passing clear of the whole width goes on.
     CHECK(opponents.resolveMovement(player, {0, 0, -4.75f}, {0, 0.5f, -4.5f}, kAuto) ==
           Vec3{0, 0.5f, -4.75f});

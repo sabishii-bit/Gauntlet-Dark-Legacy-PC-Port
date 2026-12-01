@@ -16,8 +16,9 @@ namespace gdl::test {
 /** What a test's level answers a combo's flier or charger with: a callable per question, any of
  * which may stay unset. */
 struct ComboScript {
-    /** A flier or charger against the level's items: true when it struck one. */
-    std::function<bool(usize, usize, f32)> impact;
+    /** A flier or charger against what its step (its collision centres) meets: true when what
+     * it met turns it. */
+    std::function<bool(usize, usize, f32, const Vec3&, const Vec3&)> impact;
     std::function<void(usize, s32, f32)> advanceTurbo;
     /** The shared view's limit on a step: where `after` may end, given `before`. */
     std::function<Vec3(usize, const Vec3&, const Vec3&)> limitMovement;
@@ -34,8 +35,9 @@ public:
     /** The script must outlive the level. */
     explicit ScriptedCombo(ComboScript&& script) = delete;
 
-    bool comboImpact(usize body, usize thrower, f32 blow) override {
-        return m_script.impact && m_script.impact(body, thrower, blow);
+    bool comboImpact(usize body, usize thrower, f32 blow, const Vec3& from,
+                     const Vec3& to) override {
+        return m_script.impact && m_script.impact(body, thrower, blow, from, to);
     }
     void advanceTurbo(usize index, s32 ticks, f32 seconds) override {
         if (m_script.advanceTurbo) {
@@ -84,9 +86,9 @@ struct MotionScript {
     std::function<Vec3(usize, const Vec3&, const Vec3&)> resolveMovement;
     /** Where a body fallen out of the world with nobody to stand beside goes. */
     std::function<std::optional<Vec3>()> startPoint;
-    /** A combo's flier or charger (its index, its thrower's, the blow it deals) against
-     * the level's items; true when it struck one, which turns it. */
-    std::function<bool(usize, usize, f32)> comboImpact;
+    /** A combo's flier or charger (its index, its thrower's, the blow it deals) against what
+     * its step (its collision centres) meets; true when what it met turns it. */
+    std::function<bool(usize, usize, f32, const Vec3&, const Vec3&)> comboImpact;
     /** Whether the developer console holds a player's body aloft (noclip). */
     std::function<bool(usize)> flying;
     /** Whether a member brings a boss's legend item into its fight, yet to throw it. */
@@ -176,8 +178,9 @@ public:
     game::PartyMotion::Restraint restraint(usize index) const override {
         return m_script.restraint ? m_script.restraint(index) : game::PartyMotion::Restraint{};
     }
-    bool comboImpact(usize body, usize thrower, f32 blow) override {
-        return m_script.comboImpact && m_script.comboImpact(body, thrower, blow);
+    bool comboImpact(usize body, usize thrower, f32 blow, const Vec3& from,
+                     const Vec3& to) override {
+        return m_script.comboImpact && m_script.comboImpact(body, thrower, blow, from, to);
     }
     void advanceTurbo(usize index, s32 ticks, f32 seconds) override {
         if (m_script.advanceTurbo) {

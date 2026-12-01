@@ -122,8 +122,9 @@ public:
         }
         return std::nullopt;
     }
-    bool comboImpact(usize flier, usize thrower, f32 blow) override {
-        return m_scene.m_attacks.comboImpact(flier, thrower, blow, m_scene.m_players,
+    bool comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
+                     const Vec3& to) override {
+        return m_scene.m_attacks.comboImpact(flier, thrower, blow, from, to, m_scene.m_players,
                                              m_scene.attackTargets());
     }
     bool flying(usize i) const override {

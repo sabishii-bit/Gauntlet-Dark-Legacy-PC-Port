@@ -568,10 +568,11 @@ ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& 
     // no boss part is solid, so a boss is met by its body. It takes the pick only when strictly
     // nearer the step's end, or when a wall kept the swarm's from it (pmotion.c 4171-4188).
     auto volumes = m_critters.targets(true);
+    const usize greatOnes = volumes.size();
     const auto boss = m_bosses.targets(true);
     volumes.insert(volumes.end(), boss.begin(), boss.end());
-    for (const MissileTarget& volume : volumes) {
-        const ContactCylinder cylinder = BodyCollision::critterContact(volume, range);
+    for (usize i = 0; i < volumes.size(); ++i) {
+        const ContactCylinder cylinder = BodyCollision::critterContact(volumes[i], range);
         Vec3 touch{0.0f};
         if (!movementTouchesBody(start, end, cylinder.centre, cylinder.radius, cylinder.halfHeight,
                                  &touch)) {
@@ -581,7 +582,8 @@ ItemContact LevelOpponents::collideItems(const PlayerActor& player, const Vec3& 
         const f32 distance = portable::hypot(touch.x - end.x, touch.z - end.z);
         if (!met.enemy || distance < met.endpointDistance) {
             met.enemy.reset();
-            met.critter = volume;
+            met.critter = volumes[i];
+            met.boss = i >= greatOnes;
             met.endpointDistance = distance;
         }
         break;

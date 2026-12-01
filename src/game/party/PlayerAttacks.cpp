@@ -432,8 +432,9 @@ void PlayerAttacks::comboStart(usize index, std::span<PlayerRuntime> players) {
                                   LegendShow::chargeTree(grabber.actor.save().color), at, burst);
 }
 
-bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow,
-                                std::span<PlayerRuntime> players, const Targets& targets) {
+bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
+                                const Vec3& to, std::span<PlayerRuntime> players,
+                                const Targets& targets) {
     if (!m_resources.has_value() || flier >= players.size()) {
         return false;
     }
@@ -505,65 +506,68 @@ bool PlayerAttacks::comboImpact(usize flier, usize thrower, f32 blow,
             });
         }
     }
-    // A body run into is thrown down (PlayerMotion_DamageTarget, 0x20) within the sweep's
-    // reach, four about a pinball and three about a charger (pmotion.c 1360), a pinball's
-    // blow or a charger's twenty, twice for a grown body. The swarm is passed through; a
-    // critter or the boss stops and turns the body (pmotion.c 1407), whatever the blow did.
-    // Either is met as the motion meets it, by its solid parts or its body, a dying one's too
-    // (CritterMoveNodeCol mode 2, pmotion.c 4172).
+    // PlayerCollideItems answers one creature a step, swept about the step's collision centres by
+    // four for a pinball and three for a charger (pmotion.c 1360-1367): the one of the swarm met
+    // nearest the step's end, unless the first great one or boss met, by its solid parts or its
+    // body, a dying one's too (CritterMoveNodeCol mode 2, pmotion.c 4172), lies strictly nearer
+    // or a wall keeps the swarm's from it. PlayerMotion_DamageTarget throws that one down (0x20)
+    // for a pinball's blow or a charger's twenty, twice for a grown body, with a priority of a
+    // second: one still waiting for the flier refuses it, and an attempt not refused holds it a
+    // second more (0x80086A24), a wait the shove and the lightning shield share. The swarm is
+    // passed through; a great one or the boss stops and turns the body whatever the blow did
+    // (pmotion.c 1407-1411). The thrower's combo-hit row bursts only where the blow is answered
+    // (0x800827A4): not on one refused, nor on a great one or boss asleep or dying (CritterDamage's
+    // state under two, critter.c 5034).
     const bool pinball = ComboMove::flies(players[flier].combo);
     const f32 reach = pinball ? ComboMove::kPinballReach : ComboMove::kChargerReach;
     const f32 bodyBlow =
         (pinball ? blow : ComboMove::kChargerBodyBlow) *
         (PowerupEffects::of(actor.save().progress().inventory).grown() ? 2.0f : 1.0f);
     const Vec3 facing = actor.facing();
-    for (const MissileTarget& target : targets.opponents.enemies().targets()) {
-        if (target.touches(actor.followPoint(), reach)) {
-            once(AttackTargetId::of(TargetFamily::Enemy, target.id).key(), false, [&] {
-                const Enemies& enemies = targets.opponents.enemies();
-                const bool stood = enemies.alive(target.id);
-                targets.opponents.strikeEnemy(target.id, bodyBlow, EnemyHit::kKnockDown, facing,
-                                              actor.player(), players, true, target.base);
-                countEnemyBlow(targets, players, actor.player(), BlowSource::Charge, enemies,
-                               target.id, stood);
-            });
+    const s32 player = actor.player();
+    const Vec3 lift = actor.followPoint() - actor.position();
+    const ItemContact met = targets.opponents.collideItems(actor, from - lift, to - lift, reach);
+    if (met.enemy) {
+        const s32 id = *met.enemy;
+        const s32 target = AttackTargetId::of(TargetFamily::Enemy, id).id();
+        if (!waitsFor(targets.opponents, target, player)) {
+            const Enemies& enemies = targets.opponents.enemies();
+            const bool stood = enemies.alive(id);
+            targets.opponents.strikeEnemy(id, bodyBlow, EnemyHit::kKnockDown, facing, player,
+                                          players, true, enemies.positionOf(id));
+            countEnemyBlow(targets, players, player, BlowSource::Charge, enemies, id, stood);
+            holdFor(targets.opponents, target, player, kHitWait);
+            any = true;
         }
-    }
-    for (const MissileTarget& target : targets.opponents.critters().targets(true)) {
-        if (target.touches(actor.followPoint(), reach)) {
-            once(AttackTargetId::of(TargetFamily::Critter, target.id).key(), true, [&] {
-                const Critters& critters = targets.opponents.critters();
-                const bool stood = critters.alive(target.id) && !critters.dying(target.id);
-                targets.opponents.strikeCritter(target.id, bodyBlow, EnemyHit::kKnockDown, facing,
-                                                actor.player(), target.base, true, players);
-                countCritterBlow(targets, players, actor.player(), BlowSource::Charge, critters,
-                                 target.id, stood);
-            });
-        }
-    }
-    // The sweep meets the boss as one of the critters (critter.c 5811), once a flight like them.
-    // Asleep or dying it stops the body all the same, but CritterDamage answers it -1 (state
-    // under two, critter.c 5034), so the thrower's combo-hit row does not burst (0x800827A4).
-    Bosses& bosses = targets.opponents.bosses();
-    for (const MissileTarget& target : bosses.targets(true)) {
-        const usize key = AttackTargetId::of(TargetFamily::Boss, target.id).key();
-        if (!target.touches(actor.followPoint(), reach) ||
-            std::ranges::find(struck, key) != struck.end()) {
-            continue;
-        }
-        struck.push_back(key);
+    } else if (met.critter) {
         hit = true;
-        const BossView before = bosses.view();
-        any = any || (before.awake && before.alive);
-        const EnemyHit knockDown{.damage = bodyBlow,
-                                 .flags = EnemyHit::kKnockDown,
-                                 .direction = facing,
-                                 .player = actor.player(),
-                                 .level = experienceLevel(actor.save().experience()),
-                                 .where = target.base,
-                                 .close = true};
-        bosses.hurt(knockDown, target.id);
-        countBossBlow(targets, players, actor.player(), BlowSource::Charge, before, bosses);
+        const s32 id = met.critter->id;
+        const s32 target =
+            AttackTargetId::of(met.boss ? TargetFamily::Boss : TargetFamily::Critter, id).id();
+        if (!waitsFor(targets.opponents, target, player)) {
+            if (met.boss) {
+                Bosses& bosses = targets.opponents.bosses();
+                const BossView before = bosses.view();
+                const EnemyHit knockDown{.damage = bodyBlow,
+                                         .flags = EnemyHit::kKnockDown,
+                                         .direction = facing,
+                                         .player = player,
+                                         .level = experienceLevel(actor.save().experience()),
+                                         .where = met.critter->base,
+                                         .close = true};
+                bosses.hurt(knockDown, id);
+                countBossBlow(targets, players, player, BlowSource::Charge, before, bosses);
+                any = any || (before.awake && before.alive);
+            } else {
+                const Critters& critters = targets.opponents.critters();
+                const bool stood = critters.alive(id) && !critters.dying(id);
+                targets.opponents.strikeCritter(id, bodyBlow, EnemyHit::kKnockDown, facing, player,
+                                                met.critter->base, true, players);
+                countCritterBlow(targets, players, player, BlowSource::Charge, critters, id, stood);
+                any = any || stood;
+            }
+            holdFor(targets.opponents, target, player, kHitWait);
+        }
     }
     if (any && thrower < players.size()) {
         // The thrower's combo-hit row bursts where its partner struck (pmotion.c 1306).

@@ -25,9 +25,11 @@ public:
     class Level {
     public:
         virtual ~Level() = default;
-        /** A flier or charger (its index, its thrower's, the blow it deals) against the
-         * level's items: true when it struck one, which turns it. */
-        virtual bool comboImpact(usize body, usize thrower, f32 blow) = 0;
+        /** A flier or charger (its index, its thrower's, the blow it deals) against what its
+         * step from `from` to `to`, its collision centres, meets: true when what it met turns
+         * it. */
+        virtual bool comboImpact(usize body, usize thrower, f32 blow, const Vec3& from,
+                                 const Vec3& to) = 0;
         /** Runs member `index`'s turbo move on through the step. */
         virtual void advanceTurbo(usize index, s32 ticks, f32 seconds) = 0;
         /** The shared view's limit on a step (camera_debug_supervisor): where `after` may

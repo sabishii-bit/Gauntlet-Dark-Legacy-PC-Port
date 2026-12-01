@@ -83,12 +83,15 @@ public:
      * tinted the partner's colour and lit in it, and the burst of the grabber's own colour,
      * about the grabber. */
     void comboStart(usize index, std::span<PlayerRuntime> players);
-    /** A flier or charger against the level's items (PlayerMotion_HitTarget, pmotion.c
-     * 1302): each barrel, wall, rock and generator its body touches takes `blow` once a
-     * flight, knocked down, and the thrower's combo-hit row bursts where it struck. True
-     * when it struck anything. */
-    bool comboImpact(usize flier, usize thrower, f32 blow, std::span<PlayerRuntime> players,
-                     const Targets& targets);
+    /** A flier or charger against what its step from `from` to `to`, its collision centres,
+     * meets: each barrel, wall, rock and generator its body touches takes `blow` once a flight,
+     * knocked down (PlayerMotion_HitTarget, pmotion.c 1302); of the swarm, the great ones and
+     * the boss only the step's pick is struck (PlayerCollideItems, pmotion.c 1365), unless it
+     * still waits for the flier, and each attempt holds it a second. The thrower's combo-hit row
+     * bursts where a blow is answered. True when what it met turns it: a thing it struck, or a
+     * great one or boss. */
+    bool comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from, const Vec3& to,
+                     std::span<PlayerRuntime> players, const Targets& targets);
     /** Missiles, potion waves and item attacks fly on; first the elemental weapons' glow is
      * set at each hand for the frame. */
     void updateProjectiles(f32 seconds, std::span<PlayerRuntime> players, const Targets& targets);
@@ -126,8 +129,9 @@ public:
     static constexpr f32 kArmourReach = 1.0f; ///< past the character's whole width (col_radius)
     static constexpr f32 kFireShieldDamage = 3.0f; ///< a 30 Hz frame, never waiting
     static constexpr f32 kLightningShieldDamage = 20.0f;
-    /** How long what the shock or the shove strikes waits before that member's shock or shove
-     * strikes it again: PlayerMotion_DamageTarget's priority for both (lbl_80347B40). */
+    /** How long what the shock, the shove or a combo's flier strikes waits before that member's
+     * shock, shove or flier strikes it again: PlayerMotion_DamageTarget's priority for all three
+     * (lbl_80347B40). */
     static constexpr f32 kHitWait = 1.0f;
     void cry(usize index, std::string_view which, std::span<PlayerRuntime> players);
     std::optional<Vec3> aim(const PlayerActor& actor, const Vec3& facing, const Targets& targets,

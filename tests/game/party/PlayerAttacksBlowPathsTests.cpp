@@ -186,7 +186,11 @@ void land(BlowScene& f, BlowPath path, const MissileTarget& target, f32 damage, 
         PlayerAttacksTestPeer::ring(f.attacks, EnemyHit::kMagic | flags, 10, damage);
         f.attacks.updateShields(1.0f / 60, f.players, f.targets);
         break;
-    case BlowPath::Combo: (void)f.attacks.comboImpact(0, 1, damage, f.players, f.targets); break;
+    case BlowPath::Combo: {
+        const Vec3 still = f.striker().followPoint();
+        (void)f.attacks.comboImpact(0, 1, damage, still, still, f.players, f.targets);
+        break;
+    }
     case BlowPath::Charge:
         f.attacks.ramBarrels(0, f.players, f.targets);
         PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
@@ -702,7 +706,7 @@ TEST_CASE("each party roster offers the families its blows land on, in its own o
 }
 
 TEST_CASE("a charge's and a combo's ledger keys what they run into by its target id, and the "
-          "creature a charge strikes waits on it instead",
+          "creature either strikes waits on it instead",
           "[game][player-attacks][blow-paths][target-rosters]") {
     BlowScene f;
     addGreatOne(f.root);
@@ -734,11 +738,11 @@ TEST_CASE("a charge's and a combo's ledger keys what they run into by its target
         f.players[0].rammed.clear();
         f.standBefore(touch.at, touch.radius);
         land(f, touch.path, {}, 25, 0, touch.at);
-        // What a charge's shove strikes of the swarm or the great ones waits a second for that
-        // player (PlayerMotion_DamageTarget's priority) instead of joining the ledger.
+        // What a charge's shove or a combo's flier strikes of the swarm or the great ones waits a
+        // second for that player (PlayerMotion_DamageTarget's priority) instead of joining the
+        // ledger.
         const TargetFamily family = touch.key.family();
-        if (touch.path == BlowPath::Charge &&
-            (family == TargetFamily::Enemy || family == TargetFamily::Critter)) {
+        if (family == TargetFamily::Enemy || family == TargetFamily::Critter) {
             CHECK(f.players[0].rammed.empty());
             CHECK((family == TargetFamily::Enemy
                        ? f.opponents.enemies().hitWaiting(0, static_cast<usize>(seat + 1))

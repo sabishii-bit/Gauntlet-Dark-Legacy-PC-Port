@@ -88,8 +88,9 @@ struct PlayerSimulation {
     bool pojoTurbo = false;     ///< this update requests breath from the meter, not an item charge
     std::vector<s32> helpHeard; ///< since the character was loaded, distinct from saved help
     TurboMove move;
-    /** What the current charge has rammed of the level's fixtures, or a combo's flight has
-     * struck, each struck once; a charge's blow on a creature waits on that creature instead. */
+    /** What of the level's fixtures the current charge has rammed, or a combo's flight has
+     * struck, each struck once; a charge's or a flight's blow on a creature waits on that
+     * creature instead. */
     std::vector<usize> rammed;
     f32 blockLeft = 0.0f; ///< seconds before another block effect
     bool blocked = false; ///< its guard has shown a block this level (hud_flags 0x2000)

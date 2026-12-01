@@ -171,7 +171,7 @@ test::MotionScript orderLog(std::vector<std::string>& log) {
                 return std::nullopt;
             },
             .comboImpact =
-                [note](usize i, usize, f32) {
+                [note](usize i, usize, f32, const Vec3&, const Vec3&) {
                     note("comboImpact", i);
                     return false;
                 },
@@ -2694,7 +2694,7 @@ TEST_CASE("the combo button with half the meter lifts a warrior's partner ahead,
             f.calls.push_back("combo" + std::to_string(i));
         }
     };
-    f.events.comboImpact = [&](usize flier, usize thrower, f32 blow) {
+    f.events.comboImpact = [&](usize flier, usize thrower, f32 blow, const Vec3&, const Vec3&) {
         impacts.push_back(std::to_string(flier) + "by" + std::to_string(thrower) + "for" +
                           std::to_string(static_cast<s32>(blow)));
         return false;
@@ -3136,7 +3136,7 @@ TEST_CASE("a movement level with nothing scripted answers as a level with nothin
     CHECK_FALSE(level.flying(0));
     CHECK_FALSE(level.bearsLegend(0));
     CHECK(level.restraint(0) == PartyMotion::Restraint{});
-    CHECK_FALSE(level.comboImpact(0, 1, ComboMove::kWarriorBlow));
+    CHECK_FALSE(level.comboImpact(0, 1, ComboMove::kWarriorBlow, from, to));
 }
 
 TEST_CASE("a scripted movement level asks its script as the script stands at each question",

@@ -3,6 +3,7 @@
 #include <numbers>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
@@ -55,12 +56,14 @@ struct Fixture {
     std::array<PlayerRuntime, 2> players;
     WorldCollision collision = arena();
     std::vector<std::string> calls;
+    std::vector<std::pair<Vec3, Vec3>> steps; ///< each impact's step, its collision centres
     bool struck = false;
     test::ComboScript events{
         .impact =
-            [this](usize flier, usize thrower, f32 blow) {
+            [this](usize flier, usize thrower, f32 blow, const Vec3& from, const Vec3& to) {
                 calls.push_back("impact" + std::to_string(flier) + "by" + std::to_string(thrower) +
                                 "for" + std::to_string(static_cast<s32>(blow)));
+                steps.emplace_back(from, to);
                 return struck;
             },
         .advanceTurbo = [this](usize i, s32, f32) { calls.push_back("turbo" + std::to_string(i)); },
@@ -80,7 +83,7 @@ TEST_CASE("a combo level with nothing scripted strikes nothing and holds no step
     test::ScriptedCombo scripted;
     PartyCombo::Level& level = scripted;
     level.advanceTurbo(1, kTicks, kStep);
-    CHECK_FALSE(level.comboImpact(1, 0, ComboMove::kWarriorBlow));
+    CHECK_FALSE(level.comboImpact(1, 0, ComboMove::kWarriorBlow, Vec3{0}, Vec3{0, 0, 2}));
     CHECK(level.limitMovement(1, Vec3{0}, Vec3{0, 0, 2}) == Vec3{0, 0, 2});
 }
 
@@ -214,9 +217,14 @@ TEST_CASE("a pinball flies thirty a second along its facing and reflects off a w
     f.players[1].combo.role = ComboRole::Thrown;
     f.players[1].actor.place(Vec3{0, 0, 10});
     f.players[1].actor.turnTo(0.0f); // along +z, at the wall
+    const Vec3 start = f.players[1].actor.followPoint();
     PartyCombo::fly(f.players, 1, kTicks, kStep, f.collision, f.level);
     REQUIRE(f.players[1].actor.position().z == Approx(10.0f + ComboMove::kFlightSpeed * kStep));
     REQUIRE(f.calls == std::vector<std::string>{"impact1by0for50"});
+    // What it meets is met along the step it took, between its collision centres.
+    REQUIRE(f.steps.size() == 1);
+    CHECK(f.steps[0].first == start);
+    CHECK(f.steps[0].second == f.players[1].actor.followPoint());
     // Ten frames on it meets the wall and comes back the way it went.
     for (s32 i = 0; i < 12; ++i) {
         PartyCombo::fly(f.players, 1, kTicks, kStep, f.collision, f.level);
@@ -330,10 +338,14 @@ TEST_CASE("a charger goes where the dwarf's stick sends it at half again the pac
     f.players[1].actor.place(Vec3{0, 0, 10});
     f.players[1].actor.turnTo(0.0f);
     const f32 pace = f.players[1].actor.speed();
+    const Vec3 start = f.players[1].actor.followPoint();
     PartyCombo::ride(f.players, 1, MoveInput{Vec2{0, 1}, 1}, 0.0f, kTicks, kStep, f.collision,
                      f.level);
     REQUIRE(f.players[1].actor.position().z == Approx(10.0f + pace * ComboMove::kRidePace * kStep));
     REQUIRE(f.calls == std::vector<std::string>{"impact1by0for10"});
+    REQUIRE(f.steps.size() == 1);
+    CHECK(f.steps[0].first == start);
+    CHECK(f.steps[0].second == f.players[1].actor.followPoint());
     // The stick across turns it only half way in a frame.
     PartyCombo::ride(f.players, 1, MoveInput{Vec2{1, 0}, 1}, 0.0f, kTicks, kStep, f.collision,
                      f.level);

@@ -190,7 +190,7 @@ void PartyCombo::advance(std::span<PlayerRuntime> players, usize grabber, s32 ti
         g.actor.place(grabberSaved);
     }
     if (orders.releasePartner) {
-        p.rammed.clear(); // what the flight strikes, once each
+        p.rammed.clear(); // the things the flight strikes, once each
     }
     if (orders.unlink) {
         if (g.figure != nullptr) {
@@ -212,6 +212,7 @@ void PartyCombo::fly(std::span<PlayerRuntime> players, usize flier, s32 ticks, f
     ComboMove::tick(state, ticks, seconds);
     PlayerActor& actor = runtime.actor;
     const Vec3 before = actor.position();
+    const Vec3 start = actor.followPoint();
     const Vec3 meant = before + actor.facing() * (ComboMove::kFlightSpeed * seconds);
     const Vec3 lift{0.0f, actor.followPoint().y - actor.position().y + PlayerActor::kWallSphereLift,
                     0.0f};
@@ -238,9 +239,10 @@ void PartyCombo::fly(std::span<PlayerRuntime> players, usize flier, s32 ticks, f
         actor.place(to);
     }
     // What it strikes turns it: an item or another member three eighths round, a wall by
-    // reflection; not its thrower until the grace is over (pmotion.c 1157).
+    // reflection; not its thrower until the grace is over (pmotion.c 1157). What it meets of
+    // the creatures is met along the step it took (pmotion.c 1365-1368).
     std::optional<f32> turned;
-    if (level.comboImpact(flier, thrower, ComboMove::kWarriorBlow)) {
+    if (level.comboImpact(flier, thrower, ComboMove::kWarriorBlow, start, actor.followPoint())) {
         turned = ComboMove::bounceYaw(actor.yaw());
     }
     if (other.has_value() && (*other != thrower || state.graceSeconds <= 0.0f)) {
@@ -275,6 +277,7 @@ void PartyCombo::ride(std::span<PlayerRuntime> players, usize charger, const Mov
     ComboMove::tick(state, ticks, seconds);
     PlayerActor& actor = runtime.actor;
     const Vec3 before = actor.position();
+    const Vec3 start = actor.followPoint();
     // The dwarf's stick steers it, half way round a frame (COMBODWF2's turn scale).
     MoveInput steer = stick;
     if (stick.any()) {
@@ -293,7 +296,8 @@ void PartyCombo::ride(std::span<PlayerRuntime> players, usize charger, const Mov
         actor.slide(limited - before, collision.loaded() ? &collision : nullptr);
     }
     const auto dwarf = static_cast<usize>(std::max(state.partner, 0));
-    if (level.comboImpact(charger, dwarf, ComboMove::kDwarfBlow) && ComboMove::takeTurn(state)) {
+    if (level.comboImpact(charger, dwarf, ComboMove::kDwarfBlow, start, actor.followPoint()) &&
+        ComboMove::takeTurn(state)) {
         actor.turnTo(ComboMove::bounceYaw(actor.yaw()));
     }
     if (collision.loaded()) {

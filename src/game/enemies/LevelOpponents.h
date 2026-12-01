@@ -53,6 +53,9 @@ struct CreatureContact {
 struct ItemContact {
     std::optional<s32> enemy;             ///< the pick, when one of the swarm
     std::optional<MissileTarget> critter; ///< the pick, when a great one's or boss's volume
+    /** Whether that volume is the boss's, its body or a head, named by its part rather than by a
+     * great one's pool slot. */
+    bool boss = false;
     s32 count = 0; ///< each of the swarm met, walled off or not; one for a great one or boss
     f32 endpointDistance = 0; ///< how far along the ground the pick's contact lies from the end
 };
