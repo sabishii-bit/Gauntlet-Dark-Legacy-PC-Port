@@ -339,7 +339,7 @@ mod tests {
         for name in ["a", "b", "c"] {
             fs::write(top.join("sub").join(name), b"x").unwrap();
         }
-        // Five entries in all, `sub` and its three, with 17 bytes of their paths: `sub` and
+        // Four entries in all, `sub` and its three, with 18 bytes of their paths: `sub` and
         // `sub/a` to `sub/c`.
         let within = |entries, name_bytes| {
             size_within(

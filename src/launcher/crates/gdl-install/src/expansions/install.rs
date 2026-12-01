@@ -2736,7 +2736,7 @@ mod tests {
             ),
             (
                 "a container the launcher does not read",
-                "refused",
+                "cdi",
                 &|| with_dump("disc.cdi", &cdi_image()),
                 test_trust(),
             ),
@@ -2823,7 +2823,7 @@ mod tests {
             ),
             (
                 "a container the launcher does not read",
-                "refused",
+                "cdi",
                 &|| with_tree(&|| with_dump("disc.cdi", &cdi_image())),
                 test_trust(),
             ),

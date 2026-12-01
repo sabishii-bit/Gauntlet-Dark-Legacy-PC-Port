@@ -624,7 +624,7 @@ mod tests {
             ),
             "{refused:?}"
         );
-        assert_rule(&refused, "refused");
+        assert_rule(&refused, "cdi");
         // Content the launcher does not know is refused as such, before anything is checked.
         let unknown = dir.path().join("unknown.bin");
         fs::write(&unknown, b"nothing of a dump").unwrap();

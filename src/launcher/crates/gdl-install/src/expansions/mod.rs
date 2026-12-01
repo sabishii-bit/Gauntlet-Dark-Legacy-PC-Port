@@ -314,7 +314,8 @@ impl ExpansionError {
     /// The failure's stable machine name, in camelCase, for reports and logs: the lock's, the
     /// game's, the recovery's, the reader's, the extraction's, the check's or the file
     /// operation's own rule where one of theirs failed, and the refusal's where the expansion's
-    /// interrupted change was left or the player's files lie inside.
+    /// interrupted change was left, the dump was refused, as the extraction names a refusal of
+    /// its own, or the player's files lie inside.
     pub fn rule(&self) -> &'static str {
         // Every variant is named, with no wildcard, so that a failure added later is given its
         // rule on purpose.
@@ -339,7 +340,7 @@ impl ExpansionError {
             ExpansionError::OtherVolume { .. } => "otherVolume",
             ExpansionError::Dump(error) => error.rule(),
             ExpansionError::WrongSlot { .. } => "wrongSlot",
-            ExpansionError::Refused { .. } => "refused",
+            ExpansionError::Refused { refusal } => refusal.as_str(),
             ExpansionError::Extract(error) => error.rule(),
             ExpansionError::Verify(error) => error.rule(),
             ExpansionError::Damaged { .. } => "damaged",
@@ -380,7 +381,7 @@ pub(crate) mod tests {
     use gdl_fixtures::{DiscSet, Edc, expansion_rom};
     use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, SourceName, US_DISC};
 
-    use super::{ExpansionError, ExpansionRefusal, PlayerFiles};
+    use super::{ExpansionError, ExpansionFailure, ExpansionRefusal, PlayerFiles};
     use crate::folder::LockError;
     use crate::probe::GameUseError;
     use crate::recover::RecoverError;
@@ -505,7 +506,7 @@ pub(crate) mod tests {
                 ExpansionError::Refused {
                     refusal: DumpRefusal::Cdi,
                 },
-                "refused",
+                "cdi",
             ),
             (
                 ExpansionError::Extract(ExtractError::Refused {
@@ -603,5 +604,6 @@ pub(crate) mod tests {
     #[test]
     fn an_expansion_error_is_small() {
         assert!(size_of::<ExpansionError>() <= MOST_ERROR_BYTES);
+        assert!(size_of::<ExpansionFailure>() <= MOST_ERROR_BYTES);
     }
 }

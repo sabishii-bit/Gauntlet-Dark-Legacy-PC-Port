@@ -374,10 +374,7 @@ impl JournalFile {
     /// Writes the journal whole, as the launcher's state files are written, to the bound its
     /// readers read journals to.
     fn write(&self) -> Result<(), ExpansionError> {
-        write_json_atomic(&self.path, &self.journal, MAX_JSON_LEN).map_err(|error| match error {
-            FilesError::Link { path } => ExpansionError::Links { path },
-            other => ExpansionError::Files(other),
-        })
+        write_json_atomic(&self.path, &self.journal, MAX_JSON_LEN).map_err(ExpansionError::files)
     }
 }
 
