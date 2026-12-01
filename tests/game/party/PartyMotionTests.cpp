@@ -2373,14 +2373,14 @@ TEST_CASE("a step stopped dead at a creature still shoves the member it ran into
           shovedBy(Vec3{0, 0, strideOf(f.players[0].actor)}, f.players[1].actor));
 }
 
-TEST_CASE("a creature's slide does not bend the shove",
+TEST_CASE("what the creatures make of a step does not bend the shove",
           "[game][party-motion][party-collision][motion-order]") {
     Fixture f;
-    // Close enough that the step as a creature turns it still meets the member.
+    // Close enough that the step as the creature pass turns it still meets the member.
     const f32 apart = f.players[0].actor.reach() + f.players[1].actor.reach();
     f.players[1].actor.place(Vec3{0, 0, apart + 0.02f});
     f.inputs[3].move = MoveInput{Vec2{0, 1}, 1};
-    // Round a creature: half the step, turned a twelfth of a turn.
+    // The scripted creature pass halves the step and turns it a twelfth of a turn.
     f.events.resolveMovement = [](usize i, const Vec3& from, const Vec3& to, bool) -> CreatureStep {
         if (i != 0) {
             return {to};

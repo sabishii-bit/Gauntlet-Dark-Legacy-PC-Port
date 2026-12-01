@@ -84,7 +84,8 @@ struct MotionScript {
      * step a member it runs into is shoved by. */
     std::function<Vec3(usize, const Vec3&, const Vec3&)> itemStep;
     /** Where a step ends once the creatures meet it, and the way out it leaves, before the
-     * camera limit and action events; told whether the body stands still on its floor. */
+     * camera limit and action events; told whether the walls or the floor held the step
+     * (wallResult), which stops it dead at a creature. */
     std::function<game::CreatureStep(usize, const Vec3&, const Vec3&, bool)> resolveMovement;
     /** Where a body fallen out of the world with nobody to stand beside goes. */
     std::function<std::optional<Vec3>()> startPoint;
