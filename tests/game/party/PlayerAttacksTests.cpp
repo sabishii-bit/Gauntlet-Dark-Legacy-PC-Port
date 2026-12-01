@@ -2547,6 +2547,118 @@ TEST_CASE("a pinball strikes the same body again after a second",
     f.opponents.close();
 }
 
+TEST_CASE("a pinball's or a ride's blow throws one of the swarm up as the charge's does",
+          "[game][player-attacks][combo][charge]") {
+    // PlayerMotion_DamageTarget lifts every blow it deals by a twentieth of it, at most two
+    // (pmotion.c 3611-3614), the flier's (1391-1395) as much as the shove's: a pinball's 50 by
+    // two, a ride's 20 by one. The swarm takes that push (damage_enemy, enemy.c 6081-6083, then
+    // its cap of forty, 5636-5642), so a body struck goes up, and less far back than flat.
+    const bool pinball = GENERATE(true, false);
+    CAPTURE(pinball);
+    const auto root = turboAssets();
+    Fixture f;
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 8, EnemyScales{.health = 100}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    const auto spawnAt = [&](const Vec3& position) {
+        const auto id =
+            enemies.spawn({.kind = kGruntKind, .position = position, .placed = true}, {});
+        REQUIRE(id);
+        return *id;
+    };
+    const s32 met = spawnAt({0, 0, 2.5f});
+    const s32 lifted = spawnAt({40, 0, 40});
+    const s32 flat = spawnAt({-40, 0, 40});
+    throwFlier(f, pinball);
+    const f32 blow = pinball ? ComboMove::kWarriorBlow : ComboMove::kDwarfBlow;
+    const f32 dealt = pinball ? ComboMove::kWarriorBlow : ComboMove::kChargerBodyBlow;
+    const auto& actor = f.players[0].actor;
+    const Vec3 facing = actor.facing();
+    const Vec3 knock{facing.x, pinball ? 2.0f : 1.0f, facing.z};
+    const std::array bodies{met, lifted, flat};
+    std::array<Vec3, 3> starts{};
+    for (usize i = 0; i < bodies.size(); ++i) {
+        starts[i] = enemies.positionOf(bodies[i]);
+    }
+    CHECK(flierStep(f, 1, blow, actor.position()) == ComboImpact{});
+    f.opponents.strikeEnemy(lifted, dealt, EnemyHit::kKnockDown, knock, actor.player(), f.players,
+                            true, starts[1]);
+    f.opponents.strikeEnemy(flat, dealt, EnemyHit::kKnockDown, facing, actor.player(), f.players,
+                            true, starts[2]);
+    enemies.update(2, 1.0f / 30, {});
+    std::array<Vec3, 3> moved{};
+    for (usize i = 0; i < bodies.size(); ++i) {
+        moved[i] = enemies.positionOf(bodies[i]) - starts[i];
+    }
+    CHECK(moved[0].x == Approx(moved[1].x).margin(1e-4f));
+    CHECK(moved[0].y == Approx(moved[1].y).margin(1e-4f));
+    CHECK(moved[0].z == Approx(moved[1].z).margin(1e-4f));
+    CHECK(moved[0].y > moved[2].y + 0.1f);
+    CHECK(moved[0].z < moved[2].z - 0.1f);
+    f.opponents.close();
+}
+
+TEST_CASE("the thrower's combo-hit row bursts where its flier's blow is answered, never where it "
+          "is refused",
+          "[game][player-attacks][combo][hit-wait]") {
+    // PlayerMotion bursts the thrower's combo-hit row only where PlayerMotion_DamageTarget answers
+    // (0x800827A4), which refuses a pick still waiting for the flier before it deals anything
+    // (0x80086A24): of the swarm or a great one alike, a second strike within the second bursts
+    // nothing, and one after it does.
+    const bool pinball = GENERATE(true, false);
+    const bool greatOne = GENERATE(true, false);
+    CAPTURE(pinball, greatOne);
+    // The flier stands in for its thrower, the fixture's one player.
+    const auto root = comboHitAssets();
+    Fixture f;
+    REQUIRE(f.classes.load(root / "pdata"));
+    f.players[0].figure =
+        PlayerFigure::load(f.device, root, f.players[0].actor.save(), Entrance::Skip);
+    REQUIRE(f.players[0].figure);
+    f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 8, EnemyScales{.health = 100}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    auto& critters = f.opponents.critters();
+    critters.open(f.device, plainGolemAssets(), nullptr, {}, 'G');
+    s32 id = 0;
+    if (greatOne) {
+        const auto golem = critters.spawnGolem({0, 0, 3}, 0);
+        REQUIRE(golem);
+        critters.freeze(*golem, std::numeric_limits<s32>::max());
+        id = *golem;
+    } else {
+        const auto grunt =
+            enemies.spawn({.kind = kGruntKind, .position = {0, 0, 2.5f}, .placed = true}, {});
+        REQUIRE(grunt);
+        id = *grunt;
+    }
+    const auto health = [&] { return greatOne ? critters.healthOf(id) : enemies.healthOf(id); };
+    throwFlier(f, pinball);
+    const f32 blow = pinball ? ComboMove::kWarriorBlow : ComboMove::kDwarfBlow;
+    const auto& actor = f.players[0].actor;
+    const f32 whole = health();
+    flierStep(f, 0, blow, actor.position());
+    const f32 once = health();
+    CHECK(once < whole);
+    CHECK(comboHitBursts(f.attacks) == 1);
+    flierStep(f, 0, blow, actor.position());
+    CHECK(health() == once);
+    CHECK(comboHitBursts(f.attacks) == 1);
+    if (greatOne) {
+        critters.update(6, 1.1f, {});
+    } else {
+        enemies.update(0, 1.1f, {});
+    }
+    flierStep(f, 0, blow, actor.position());
+    CHECK(health() < once);
+    CHECK(comboHitBursts(f.attacks) == 2);
+    f.attacks.clear();
+    f.opponents.close();
+    f.effects.clear();
+}
+
 TEST_CASE("a charge's blow within the second holds the pinball's",
           "[game][player-attacks][charge][combo][hit-wait]") {
     // The shove, the lightning shock and the flier all strike through PlayerMotion_DamageTarget
