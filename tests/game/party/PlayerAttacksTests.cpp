@@ -796,10 +796,10 @@ TEST_CASE("moving melee capture respects dying critters' remaining solid bodies"
     CHECK(f.meleeHits.empty());
 }
 
-/** A golem of its own making with no parts: one body a unit wide that stands, is knocked
- * down and dies; its root. */
-std::filesystem::path plainGolemAssets() {
-    const auto root = test::scratchDirectory("player-attacks-plain-golem");
+/** A golem of its own making in scratch folder `scratch`: a one-node body that stands, is
+ * knocked down and dies, its critter record `critter`; its root. */
+std::filesystem::path golemAssets(std::string_view scratch, std::string_view critter) {
+    const auto root = test::scratchDirectory(scratch);
     const auto archive = root / "MONSTERS/GOLEM/LEVELG";
     std::filesystem::create_directories(root / "critter");
     std::filesystem::create_directories(archive);
@@ -814,13 +814,19 @@ std::filesystem::path plainGolemAssets() {
     writeTextFile(archive / "animations.json", R"({"trees":[{"name":"BODY",
       "nodes":[{"name":"BODY","object":"BODY","parent":-1,"position":[0,0,0]}],
       "sequences":[{"name":"STEP","frames":3}]}]})");
-    writeTextFile(root / "critter/GOLEM.json", R"({
+    writeTextFile(root / "critter/GOLEM.json", critter);
+    return root;
+}
+
+/** A golem of its own making with no parts: one body a unit wide that stands, is knocked
+ * down and dies; its root. */
+std::filesystem::path plainGolemAssets() {
+    return golemAssets("player-attacks-plain-golem", R"({
       "descriptors":[{"prefix":"BODY","name":"GOLEM","type":3}],
       "types":[{"moveCount":3,"maxHealth":100,"radius":1}],
       "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":60},
                {"name":"KD","anim":"STEP","type":66,"priority":100},
                {"name":"DEATH","anim":"STEP","type":17,"priority":999}]})");
-    return root;
 }
 
 TEST_CASE("the frame's target is seeded by what the step met as the motion picked it",
@@ -2115,22 +2121,7 @@ TEST_CASE("a charger and a pinball throw down the bodies they run into and pass 
  * half wide about (4, 3, 0), and a solid torso, a unit wide about (0, 3, 3); its body is a unit
  * wide and two high either side of (0, 2, 0). Its root. */
 std::filesystem::path partedGolemAssets() {
-    const auto root = test::scratchDirectory("player-attacks-parted-golem");
-    const auto archive = root / "MONSTERS/GOLEM/LEVELG";
-    std::filesystem::create_directories(root / "critter");
-    std::filesystem::create_directories(archive);
-    writeTextFile(archive / "body.obj",
-                  "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nusemtl tex0\nf 1//1 2//1 3//1\n");
-    writeTextFile(archive / "objects.json", R"({"objects":[
-      {"index":0,"name":"BODY","file":"body.obj","meshTriangles":1}]})");
-    writeFile(archive / "skin.png", test::kTinyPng);
-    writeTextFile(archive / "textures.json", R"({"bitmaps":[
-      {"index":0,"name":"SKIN","file":"skin.png","width":2,"height":2}]})");
-    test::convertModelFixture(archive);
-    writeTextFile(archive / "animations.json", R"({"trees":[{"name":"BODY",
-      "nodes":[{"name":"BODY","object":"BODY","parent":-1,"position":[0,0,0]}],
-      "sequences":[{"name":"STEP","frames":3}]}]})");
-    writeTextFile(root / "critter/GOLEM.json", R"({
+    return golemAssets("player-attacks-parted-golem", R"({
       "descriptors":[{"prefix":"BODY","name":"GOLEM","type":3}],
       "types":[{"moveCount":3,"maxHealth":100,"radius":2,"wallRadius":1,
                 "originOffset":[0,2,0],"typeFlags":258,"colCount":2}],
@@ -2139,7 +2130,6 @@ std::filesystem::path partedGolemAssets() {
       "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":60},
                {"name":"KD","anim":"STEP","type":66,"priority":100},
                {"name":"DEATH","anim":"STEP","type":17,"priority":999}]})");
-    return root;
 }
 
 /** turboAssets with the warrior's combo-hit row a burst, a strike set going where it lands. */
