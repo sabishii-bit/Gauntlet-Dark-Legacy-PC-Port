@@ -79,6 +79,9 @@ constexpr f32 kSwarmChargePace = 0.75f;    ///< lbl_80347C00, 0x80082740: a char
 /** A step's end nearer its pick's middle than this has no way out, and is held where it began
  * (lbl_80347D68, compared in double at 0x80087D68). */
 constexpr f64 kNoWayOut = 0.001;
+/** An end the generators and the walls move no further than this along the ground is taken as
+ * the creatures met it: the boxes' subdivided sweep rounds a step it leaves alone. */
+constexpr f32 kSettleSlack = 1.0e-4f;
 
 bool cloudRealm(const std::string& level) {
     return !level.empty() && (level.front() == 'G' || level.front() == 'K');
@@ -611,25 +614,37 @@ CreatureStep LevelOpponents::resolveMovement(const PlayerActor& player, const Ve
     const ItemContact met = collideItems(player, from, to, player.reach());
     // A charge whose pick is one of the swarm runs on into it at three quarters of the step the
     // generators leave, before Auto Attack is asked (0x80082724-0x80082760).
+    const auto runThrough = [&from](const Vec3& end) {
+        const Vec3 d = end - from;
+        return CreatureStep{from + Vec3{kSwarmChargePace * d.x, d.y, kSwarmChargePace * d.z}};
+    };
     if (contact.charging && met.enemy) {
-        const Vec3 d = itemStep(player, from, to) - from;
-        return {from + Vec3{kSwarmChargePace * d.x, d.y, kSwarmChargePace * d.z}};
+        return runThrough(itemStep(player, from, to));
     }
     const auto generators = m_generators.obstacles();
     const auto* walls = m_resources ? &m_resources->world.collision() : nullptr;
     const Vec3 stopped{from.x, to.y, from.z};
-    if (!met.enemy && !met.critter) {
-        // Only the generators and the walls put a step that meets nothing out. Under Auto Attack
-        // the creatures are met again along the step those leave, so that a push out of a wall
-        // cannot carry it into one.
-        const Vec3 resolved = BodyCollision::resolveMovement(player, from, to, generators, walls);
-        if (contact.autoAttack) {
-            const ItemContact again = collideItems(player, from, resolved, player.reach());
-            if (again.enemy || again.critter) {
-                return {stopped};
-            }
+    // The generators and the walls put the step out after the creatures here, where the original
+    // meets the creatures along the step its item boxes and walls have left (pmotion.c 1124-1242
+    // before 1357-1368). So an end they move is met again, whatever the contact: a pick holds the
+    // step where it began but for its rise, as a wall met or Auto Attack does there, and a charge
+    // whose pick is one of the swarm runs on at three quarters of the moved step.
+    const auto settle = [&](const Vec3& end, const Vec3& away) -> CreatureStep {
+        const Vec3 resolved = BodyCollision::resolveMovement(player, from, end, generators, walls);
+        if (portable::hypot(resolved.x - end.x, resolved.z - end.z) <= kSettleSlack) {
+            return {resolved, away};
         }
-        return {resolved};
+        const ItemContact again = collideItems(player, from, resolved, player.reach());
+        if (contact.charging && again.enemy) {
+            return runThrough(resolved);
+        }
+        if (again.enemy || again.critter) {
+            return {stopped};
+        }
+        return {resolved, away};
+    };
+    if (!met.enemy && !met.critter) {
+        return settle(to, Vec3{0.0f});
     }
     // Auto Attack, or a step the walls or the floor held (wallResult, which PlayerCollideFloor's
     // answers but 1 set: a body still on a floor that has not moved among them), stops it dead
@@ -653,7 +668,7 @@ CreatureStep LevelOpponents::resolveMovement(const PlayerActor& player, const Ve
         }
     }
     const BodyCollision::Trim trim = BodyCollision::trimToward(from, to, hit);
-    return {BodyCollision::resolveMovement(player, from, trim.to, generators, walls), trim.away};
+    return settle(trim.to, trim.away);
 }
 
 bool LevelOpponents::saveLocal(LocalSnapshot& saved) const {

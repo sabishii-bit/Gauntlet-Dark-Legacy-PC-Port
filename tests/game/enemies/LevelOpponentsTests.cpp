@@ -1901,12 +1901,15 @@ TEST_CASE("under Auto Attack a creature is met by the stop alone, not slid round
     opponents.close();
 }
 
-TEST_CASE("under Auto Attack a step that a wall puts out into a creature's reach is refused",
-          "[level-opponents][collision][auto-attack-stop]") {
+TEST_CASE("a step that a wall puts out into a creature's reach is refused, with Auto Attack or "
+          "without",
+          "[level-opponents][collision][auto-attack-stop][auto-attack-off]") {
     // The port puts a step back out of the level's walls after the creatures are met, where the
     // original meets them along the step the walls leave (pmotion.c 1119-1368); so they are met
     // again along that step, and one it would end in reach of keeps the player where it stood
-    // but for the step's rise, as Auto Attack's stop does (0x80082820-0x8008283C).
+    // but for the step's rise, as the wall met and Auto Attack's stop both do there
+    // (0x80082820-0x8008283C). A charge runs on into one of the swarm at three quarters of the
+    // step instead (0x80082724-0x80082760).
     const auto root = writeContactGolem(6.25f); // the part over the band: the body alone counts
     writeMeleeEnemy(root, kGruntKind);
     const auto stage = test::sampleLevel("auto-attack-wall-push");
@@ -1933,31 +1936,132 @@ TEST_CASE("under Auto Attack a step that a wall puts out into a creature's reach
     players[0].actor.spawn(0, {}, nullptr, from, 0);
     LevelOpponents opponents;
     opponents.open({device, world, weapons, effects, audio, root, 1}, players);
-    constexpr CreatureContact kAuto{.autoAttack = true};
+    const CreatureContact contact = GENERATE(
+        CreatureContact{.autoAttack = true}, CreatureContact{}, CreatureContact{.walled = true},
+        CreatureContact{.charging = true}, CreatureContact{.autoAttack = true, .charging = true});
+    CAPTURE(contact.autoAttack, contact.charging, contact.walled);
     // A step into the wall at a slant is put back out of it to the character's whole width.
     const Vec3 into{3.5f, 0, 2};
-    const Vec3 out = opponents.resolveMovement(player, from, into, kAuto).to;
+    const Vec3 out = opponents.resolveMovement(player, from, into, contact).to;
     REQUIRE(out.x == Catch::Approx(4 - player.reach()));
     REQUIRE(out.z == Catch::Approx(into.z));
-    const auto met = [&](const Vec3& end) {
-        const ItemContact contact = opponents.collideItems(player, from, end, player.reach());
-        return contact.enemy.has_value() || contact.critter.has_value();
+    const auto met = [&](const Vec3& start, const Vec3& end) {
+        const ItemContact pick = opponents.collideItems(player, start, end, player.reach());
+        return pick.enemy.has_value() || pick.critter.has_value();
+    };
+    const auto spawnGrunt = [&](const Vec3& at) {
+        REQUIRE(opponents.enemies().loadKind(kGruntKind));
+        REQUIRE(opponents.enemies().spawn(
+            EnemySpawn{.kind = kGruntKind, .position = at, .placed = true, .asleep = true}, {}));
     };
     // Beside where the wall puts the step out stands a golem's body, two wide with the
     // character's width, or a grunt, three wide with it; the step itself passes clear of either.
     SECTION("a great one's body") {
         REQUIRE(opponents.critters().spawnGolem({1, 0, 2}, 0, 'G'));
+        REQUIRE_FALSE(met(from, into));
+        REQUIRE(met(from, out));
+        CHECK(opponents.resolveMovement(player, from, into, contact).to ==
+              Vec3{from.x, into.y, from.z});
     }
     SECTION("one of the swarm") {
-        REQUIRE(opponents.enemies().loadKind(kGruntKind));
-        REQUIRE(opponents.enemies().spawn(
-            EnemySpawn{
-                .kind = kGruntKind, .position = {-0.2f, 0, 2}, .placed = true, .asleep = true},
-            {}));
+        spawnGrunt({-0.2f, 0, 2});
+        REQUIRE_FALSE(met(from, into));
+        REQUIRE(met(from, out));
+        const CreatureStep step = opponents.resolveMovement(player, from, into, contact);
+        CHECK(step.away == Vec3{0});
+        if (contact.charging) {
+            CHECK(step.to.x == Catch::Approx(from.x + 0.75f * (out.x - from.x)));
+            CHECK(step.to.y == into.y);
+            CHECK(step.to.z == Catch::Approx(from.z + 0.75f * (out.z - from.z)));
+        } else {
+            CHECK(step.to == Vec3{from.x, into.y, from.z});
+        }
     }
-    REQUIRE_FALSE(met(into));
-    REQUIRE(met(out));
-    CHECK(opponents.resolveMovement(player, from, into, kAuto).to == Vec3{from.x, into.y, from.z});
+    // A grunt by the wall, a step ending 2.21 off its middle: without Auto Attack the step is
+    // trimmed back toward the point 2.5 off it, at (2.81, 3.64), which lies 0.31 into the wall's
+    // width; put out of the wall, it is met again and held where it began. With Auto Attack, or
+    // the wall met, it stops at once, and a charge runs on through the grunt at three quarters.
+    SECTION("one of the swarm met by a step trimmed into the wall") {
+        spawnGrunt({3.6f, 0, 6});
+        const Vec3 start{2.4f, 0, 2.6f};
+        const Vec3 end{2.9f, 0, 3.9f};
+        REQUIRE_FALSE(met(start, start));
+        REQUIRE(met(start, end));
+        const CreatureStep step = opponents.resolveMovement(player, start, end, contact);
+        CHECK(step.away == Vec3{0});
+        if (contact.charging) {
+            CHECK(step.to.x == Catch::Approx(start.x + 0.75f * (end.x - start.x)));
+            CHECK(step.to.z == Catch::Approx(start.z + 0.75f * (end.z - start.z)));
+        } else {
+            CHECK(step.to == start);
+        }
+    }
+    opponents.close();
+}
+
+TEST_CASE("a step that a generator puts out into one of the swarm's reach is refused, or run on "
+          "into it by a charge",
+          "[level-opponents][collision][generator-collision][auto-attack-off]") {
+    // The original holds a step off the level's item boxes before it meets the creatures
+    // (PlayerCollideEnemies' first pass, pmotion.c 1124-1135, then PlayerCollideItems, 1357-1368);
+    // the port's generators put the step out after them, so a step they move is met again. A
+    // step slanting into a generator's face clear of a grunt beside it is put out along the face
+    // to within the grunt's reach: it is held where it began, and a charge runs on through the
+    // grunt at three quarters of the step the box leaves (0x80082724-0x80082760).
+    const auto root = test::scratchDirectory("level-opponents-generator-push");
+    writeMeleeEnemy(root, kGruntKind);
+    writeTextFile(root / "MONSTERS/GRU/objects.json", R"({"objects":[
+      {"index":0,"name":"BODY","file":"body.obj","meshTriangles":1},
+      {"index":1,"name":"GEN_GRU1L1","file":"body.obj","meshTriangles":1}]})");
+    test::convertModelFixture(root / "MONSTERS/GRU");
+    writeTextFile(root / "world.json", R"({"objects":[{"name":"GROUND","position":[0,0,0]}],
+      "itemInfos":[{"type":3,"name":"GRU","radius":2,"height":5,
+        "xSize":3,"zSize":1,"hitPoints":10}],
+      "itemInstances":[{"info":0,"position":[0,0,0],"rotation":[0,0,0],
+        "params":[1,0,7,0,5,0,20,0,0,0,0,0]}]})");
+    test::FakeRenderDevice device;
+    LevelOpponents opponents;
+    WorldLayout layout;
+    REQUIRE(layout.load(root));
+    auto& enemies = opponents.enemies();
+    enemies.open(device, root, nullptr, 4, {}, 1);
+    REQUIRE(opponents.generators().bind(device, layout, enemies, nullptr, {}, 1));
+    REQUIRE(opponents.generators().count() == 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    REQUIRE(enemies.spawn(
+        EnemySpawn{.kind = kGruntKind, .position = {3, 0, -3.5f}, .placed = true, .asleep = true},
+        {}));
+    PlayerActor player;
+    player.spawn(0, {}, nullptr, {}, 0);
+    const CreatureContact contact = GENERATE(
+        CreatureContact{}, CreatureContact{.autoAttack = true}, CreatureContact{.walled = true},
+        CreatureContact{.charging = true}, CreatureContact{.autoAttack = true, .charging = true});
+    CAPTURE(contact.autoAttack, contact.charging, contact.walled);
+    // The box's face stands at z -1, so the body is held at -2.5; the step ends 3.2 off the
+    // grunt's middle, and the box leaves it 2.69 off.
+    const Vec3 from{-2, 0, -4};
+    const Vec3 to{0.5f, 0, -1.5f};
+    const Vec3 held = opponents.itemStep(player, from, to);
+    REQUIRE(held.x == Catch::Approx(0.5f));
+    REQUIRE(held.z == Catch::Approx(-2.5f));
+    REQUIRE_FALSE(opponents.collideItems(player, from, to, player.reach()).enemy);
+    REQUIRE(opponents.collideItems(player, from, held, player.reach()).enemy);
+    const CreatureStep step = opponents.resolveMovement(player, from, to, contact);
+    CHECK(step.away == Vec3{0});
+    if (contact.charging) {
+        CHECK(step.to.x == Catch::Approx(from.x + 0.75f * (held.x - from.x)));
+        CHECK(step.to.y == to.y);
+        CHECK(step.to.z == Catch::Approx(from.z + 0.75f * (held.z - from.z)));
+    } else {
+        CHECK(step.to == from);
+    }
+    // Clear of the grunt, the box holds the step as before.
+    const Vec3 west{-1, 0, -4};
+    const CreatureStep along =
+        opponents.resolveMovement(player, west, west + Vec3{0, 0, 2.5f}, contact);
+    CHECK(along.to.x == Catch::Approx(-1));
+    CHECK(along.to.z == Catch::Approx(-2.5f));
+    CHECK(along.away == Vec3{0});
     opponents.close();
 }
 
