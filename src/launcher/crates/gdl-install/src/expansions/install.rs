@@ -190,7 +190,7 @@ fn put_in_place(
     let (_lock, judged) =
         judged_under_lock(root, expansion, Judging::NewTree, running, job, settings)
             .map_err(unchanged)?;
-    asked.refuse_other(judged.change).map_err(unchanged)?;
+    asked.refuse_other(&judged, expansion).map_err(unchanged)?;
     job.progress.phase(match expansion {
         Expansion::N64 => READ_CARTRIDGE,
         Expansion::Dreamcast => READ_DISC,
@@ -1466,32 +1466,50 @@ pub(super) mod tests {
 
     #[test]
     fn an_existing_expansion_is_present() {
-        // A receipted tree, on or off; a tree without a receipt; a receipt without a tree.
+        // A receipted tree, on or off; a tree without a receipt; a receipt without a tree; each
+        // refused at the first of the launcher's names that stands.
         type Layout = dyn Fn(&Path);
-        let lay: [(&str, &Layout); 4] = [
-            ("on", &|root| {
-                lay_out(root, Expansion::N64, TreeName::On);
-            }),
-            ("off", &|root| {
-                lay_out(root, Expansion::N64, TreeName::Off);
-            }),
-            ("a foreign tree", &|root| {
-                lay_out(root, Expansion::N64, TreeName::On);
-                fs::remove_file(receipt_at(root, Expansion::N64)).unwrap();
-            }),
-            ("a receipt alone", &|root| {
-                lay_out(root, Expansion::N64, TreeName::On);
-                fs::remove_dir_all(tree_at(root, Expansion::N64)).unwrap();
-            }),
+        let lay: [(&str, &Layout, &str); 4] = [
+            (
+                "on",
+                &|root| {
+                    lay_out(root, Expansion::N64, TreeName::On);
+                },
+                EXTRACTED,
+            ),
+            (
+                "off",
+                &|root| {
+                    lay_out(root, Expansion::N64, TreeName::Off);
+                },
+                EXTRACTED_OFF,
+            ),
+            (
+                "a foreign tree",
+                &|root| {
+                    lay_out(root, Expansion::N64, TreeName::On);
+                    fs::remove_file(receipt_at(root, Expansion::N64)).unwrap();
+                },
+                EXTRACTED,
+            ),
+            (
+                "a receipt alone",
+                &|root| {
+                    lay_out(root, Expansion::N64, TreeName::On);
+                    fs::remove_dir_all(tree_at(root, Expansion::N64)).unwrap();
+                },
+                EXPANSION_RECEIPT,
+            ),
         ];
-        for (what, lay) in lay {
+        for (what, lay, standing) in lay {
             let (_dir, root) = installation();
             let dump = n64_dump(&root);
             lay(&root);
             let before = as_it_is(&root);
             let error = refused(installed(&root, Expansion::N64, &dump), "present");
+            let at = root.join("n64").join(standing);
             assert!(
-                matches!(error, ExpansionError::Present),
+                matches!(&error, ExpansionError::Present { path } if *path == at),
                 "{what}: {error:?}"
             );
             assert_eq!(as_it_is(&root), before, "{what}");
@@ -2765,7 +2783,11 @@ pub(super) mod tests {
             }
             let before = as_it_is(&root);
             let error = refused(repaired(&root, Expansion::N64, &dump), "absent");
-            assert!(matches!(error, ExpansionError::Absent), "{error:?}");
+            let folder = root.join("n64");
+            assert!(
+                matches!(&error, ExpansionError::Absent { path } if *path == folder),
+                "{error:?}"
+            );
             assert_eq!(as_it_is(&root), before, "{laid}");
             assert_eq!(leftovers(&root), Vec::<String>::new(), "{laid}");
         }

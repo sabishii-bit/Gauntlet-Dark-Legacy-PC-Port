@@ -200,17 +200,28 @@ pub(super) enum Asked {
 }
 
 impl Asked {
-    /// Refuses the change asked when the expansion's folder calls for `change` instead: an
-    /// install of an expansion that stands, [`ExpansionError::Present`], or a repair of one that
-    /// does not, [`ExpansionError::Absent`].
-    pub(super) fn refuse_other(self, change: PlannedChange) -> Result<(), ExpansionError> {
-        match (self, change) {
+    /// Refuses the change asked of `expansion` when its folder, as `judged` found it, calls for
+    /// another: an install of an expansion that stands, [`ExpansionError::Present`] at the first
+    /// name of the launcher's that stands, or a repair of one that does not,
+    /// [`ExpansionError::Absent`] at the expansion's folder.
+    pub(super) fn refuse_other(
+        self,
+        judged: &Judged,
+        expansion: Expansion,
+    ) -> Result<(), ExpansionError> {
+        let folder = judged.root.join(expansion.as_str());
+        match (self, judged.change) {
             (Asked::Install, PlannedChange::Add)
             | (Asked::Repair, PlannedChange::Repair | PlannedChange::Replace) => Ok(()),
             (Asked::Install, PlannedChange::Repair | PlannedChange::Replace) => {
-                Err(ExpansionError::Present)
+                Err(ExpansionError::Present {
+                    path: judged
+                        .retire
+                        .first()
+                        .map_or_else(|| folder.clone(), |name| folder.join(name)),
+                })
             }
-            (Asked::Repair, PlannedChange::Add) => Err(ExpansionError::Absent),
+            (Asked::Repair, PlannedChange::Add) => Err(ExpansionError::Absent { path: folder }),
         }
     }
 }
@@ -255,7 +266,7 @@ fn planned(
 ) -> Result<ExpansionPlan, ExpansionError> {
     let judged = judge_unlocked(root, expansion, Judging::NewTree, running, settings)?;
     if let Some(asked) = asked {
-        asked.refuse_other(judged.change)?;
+        asked.refuse_other(&judged, expansion)?;
     }
     let read = PlayersDump::identify(expansion, dump)?;
     judged.refuse_player_files(expansion, &read.files)?;
@@ -1422,12 +1433,16 @@ mod tests {
         // Nothing of the launcher's is absent, and a tree without its receipt foreign.
         fs::remove_file(receipt_at(&root, Expansion::N64)).unwrap();
         let absent = planned_change(&root, Expansion::N64, ChangeRequest::Remove);
-        assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
+        assert!(
+            matches!(&absent, Err(ExpansionError::Absent { path }) if *path == n64),
+            "{absent:?}"
+        );
         install(&root, Expansion::Dreamcast, TreeName::On);
         fs::remove_file(receipt_at(&root, Expansion::Dreamcast)).unwrap();
         let foreign = planned_change(&root, Expansion::Dreamcast, ChangeRequest::Remove);
+        let tree = root.join("dreamcast").join(EXTRACTED);
         assert!(
-            matches!(foreign, Err(ExpansionError::Foreign)),
+            matches!(&foreign, Err(ExpansionError::Foreign { path }) if *path == tree),
             "{foreign:?}"
         );
     }
@@ -1485,9 +1500,13 @@ mod tests {
         assert_eq!(plan.kept, ["notes.txt"]);
         assert_eq!(plan.size, None);
         assert_eq!(plan.status.state, ExpansionState::Off);
-        // The tree to keep gone is absent.
+        // The tree to keep gone is absent, by its name.
         let absent = planned_change(&root, Expansion::N64, ChangeRequest::Keep(TreeName::On));
-        assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
+        let on = n64.join(EXTRACTED);
+        assert!(
+            matches!(&absent, Err(ExpansionError::Absent { path }) if *path == on),
+            "{absent:?}"
+        );
     }
 
     #[test]
@@ -1629,10 +1648,14 @@ mod tests {
             matches!(conflict, Err(ExpansionError::Conflict)),
             "{conflict:?}"
         );
-        // A tree named that does not stand is absent.
+        // A tree named that does not stand is absent, by its name.
         fs::remove_dir_all(n64.join(EXTRACTED_OFF)).unwrap();
         let absent = planned_change(&root, Expansion::N64, request);
-        assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
+        let off = n64.join(EXTRACTED_OFF);
+        assert!(
+            matches!(&absent, Err(ExpansionError::Absent { path }) if *path == off),
+            "{absent:?}"
+        );
         // Beside a receipt it cannot rewrite, or none, the tree is read and nothing written.
         let receipt = receipt_at(&root, Expansion::N64);
         for (what, spoil) in [("unreadable", true), ("missing", false)] {
@@ -1677,7 +1700,10 @@ mod tests {
         );
         fs::remove_file(&receipt).unwrap();
         let absent = planned_change(&root, Expansion::N64, ChangeRequest::Forget);
-        assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
+        assert!(
+            matches!(&absent, Err(ExpansionError::Absent { path }) if *path == receipt),
+            "{absent:?}"
+        );
     }
 
     #[test]
@@ -1718,7 +1744,10 @@ mod tests {
         fs::remove_dir(dreamcast.join(EXTRACTED)).unwrap();
         fs::remove_dir_all(dreamcast.join(EXTRACTED_OFF)).unwrap();
         let absent = planned_change(&root, Expansion::Dreamcast, ChangeRequest::Adopt);
-        assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
+        assert!(
+            matches!(&absent, Err(ExpansionError::Absent { path }) if *path == dreamcast),
+            "{absent:?}"
+        );
         // Beside a receipt, whether it reads or not, the tree is the launcher's already.
         install(&root, Expansion::Dreamcast, TreeName::On);
         for spoil in [false, true] {
@@ -1727,7 +1756,7 @@ mod tests {
             }
             let present = planned_change(&root, Expansion::Dreamcast, ChangeRequest::Adopt);
             assert!(
-                matches!(present, Err(ExpansionError::Present)),
+                matches!(&present, Err(ExpansionError::Present { path }) if *path == receipt),
                 "{spoil}: {present:?}"
             );
         }

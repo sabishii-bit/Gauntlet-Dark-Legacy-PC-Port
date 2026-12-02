@@ -397,12 +397,25 @@ fn judge_names(
         });
     }
     if matches!(looked.folder, Entry::File | Entry::Other) {
-        return Err(ExpansionError::Foreign);
+        return Err(ExpansionError::Foreign { path: folder });
     }
-    if looked.wrong_kind().is_some() {
-        return Err(ExpansionError::Foreign);
+    if let Some(name) = looked.wrong_kind() {
+        return Err(ExpansionError::Foreign {
+            path: folder.join(name),
+        });
     }
     let trees = looked.trees();
+    // What a change refuses is named in the expansion's folder: the name it acts on, or the
+    // folder itself where it acts on whatever of the expansion's stands there.
+    let absent = |name: Option<&str>| ExpansionError::Absent {
+        path: name.map_or_else(|| folder.clone(), |name| folder.join(name)),
+    };
+    // The tree that stands without a receipt beside it.
+    let foreign = || ExpansionError::Foreign {
+        path: trees
+            .first()
+            .map_or_else(|| folder.clone(), |tree| folder.join(tree.as_str())),
+    };
     let checking = matches!(judging, Judging::Request(ChangeRequest::Check(_)));
     let (receipt_stands, receipt, unreadable) = match looked.receipt {
         Entry::File => {
@@ -448,7 +461,7 @@ fn judge_names(
         // the receipt that stays beside it.
         Judging::Request(ChangeRequest::Keep(kept)) => {
             if !trees.contains(&kept) {
-                return Err(ExpansionError::Absent);
+                return Err(absent(Some(kept.as_str())));
             }
             trees
                 .iter()
@@ -458,12 +471,12 @@ fn judge_names(
         }
         Judging::Request(ChangeRequest::Enable(enabled)) => {
             if trees.is_empty() {
-                return Err(ExpansionError::Absent);
+                return Err(absent(None));
             }
             // A tree the launcher wrote no receipt for is no tree of its to switch, and where its
             // receipt cannot be read the dump it remembers cannot be held outside the tree.
             if !receipt_stands {
-                return Err(ExpansionError::Foreign);
+                return Err(foreign());
             }
             if let Some(detail) = unreadable {
                 return Err(ExpansionError::ReceiptUnreadable { detail });
@@ -479,7 +492,7 @@ fn judge_names(
         Judging::Request(ChangeRequest::Check(_)) => Vec::new(),
         Judging::Request(ChangeRequest::Forget) => {
             if !receipt_stands {
-                return Err(ExpansionError::Absent);
+                return Err(absent(Some(EXPANSION_RECEIPT)));
             }
             if let Some(detail) = unreadable {
                 return Err(ExpansionError::ReceiptUnreadable { detail });
@@ -490,16 +503,20 @@ fn judge_names(
         // aside. Beside a receipt that cannot be read, the tree is the launcher's to repair.
         Judging::Request(ChangeRequest::Adopt) => {
             if receipt_stands {
-                return Err(ExpansionError::Present);
+                return Err(ExpansionError::Present {
+                    path: folder.join(EXPANSION_RECEIPT),
+                });
             }
             if trees.is_empty() {
-                return Err(ExpansionError::Absent);
+                return Err(absent(None));
             }
             Vec::new()
         }
     };
     let tree = match judging {
-        Judging::Request(ChangeRequest::Check(asked)) => checked_tree(asked, &trees)?,
+        Judging::Request(ChangeRequest::Check(asked)) => {
+            checked_tree(asked, &trees).ok_or_else(|| absent(asked.map(TreeName::as_str)))?
+        }
         Judging::Request(ChangeRequest::Keep(kept)) => kept,
         _ => trees.first().copied().unwrap_or(TreeName::On),
     };
@@ -508,11 +525,11 @@ fn judge_names(
     let receipt = receipt.filter(|_| !(checking && trees.len() > 1));
     if judging == Judging::Request(ChangeRequest::Remove) {
         if retire.is_empty() {
-            return Err(ExpansionError::Absent);
+            return Err(absent(None));
         }
         // A tree the launcher wrote no receipt for is no tree of its to remove.
         if !receipt_stands {
-            return Err(ExpansionError::Foreign);
+            return Err(foreign());
         }
     }
     let change = match (receipt_stands, trees.first()) {
@@ -533,13 +550,13 @@ fn judge_names(
 }
 
 /// The tree a check reads among `trees`, those that stand: the one `asked` names, which must stand;
-/// where it names none, the one that stands. [`ExpansionError::Absent`] where the tree is not
-/// there; both trees, where none is named, were refused before.
-fn checked_tree(asked: Option<TreeName>, trees: &[TreeName]) -> Result<TreeName, ExpansionError> {
+/// where it names none, the one that stands. None where the tree is not there; both trees, where
+/// none is named, were refused before.
+fn checked_tree(asked: Option<TreeName>, trees: &[TreeName]) -> Option<TreeName> {
     match (asked, trees) {
-        (Some(asked), _) if trees.contains(&asked) => Ok(asked),
-        (None, [tree]) => Ok(*tree),
-        _ => Err(ExpansionError::Absent),
+        (Some(asked), _) if trees.contains(&asked) => Some(asked),
+        (None, [tree]) => Some(*tree),
+        _ => None,
     }
 }
 

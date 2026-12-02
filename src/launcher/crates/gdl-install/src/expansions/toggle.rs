@@ -37,9 +37,9 @@ pub(super) fn switched_to(enabled: bool) -> TreeName {
 
 /// Switches `expansion` in the installation at `root` on, when `enabled`, or off, for the launcher
 /// of version `running`, its progress and cancel taken from `job`, and gives the tree that stands,
-/// whether it was renamed, and the expansion's status once it is switched. The system is kept out of idle sleep while it runs, and on Windows
-/// set to fail a call that meets a critical error rather than show a dialog. Each phase is told
-/// once, as it begins:
+/// whether it was renamed, and the expansion's status once it is switched. The system is kept out
+/// of idle sleep while it runs, and on Windows set to fail a call that meets a critical error
+/// rather than show a dialog. Each phase is told once, as it begins:
 ///
 /// 1. `checkInstalled`: the installation's lock taken, held for while another job has it; under
 ///    it, whatever jobs were left in the folder recovered first, held for while the game runs
@@ -398,7 +398,11 @@ mod tests {
             fs::remove_file(receipt_at(&root, Expansion::N64)).unwrap();
             let before = as_it_is(&root);
             let error = refused(switched(&root, Expansion::N64, enabled), "foreign");
-            assert!(matches!(error, ExpansionError::Foreign), "{error:?}");
+            let standing = root.join("n64").join(tree.as_str());
+            assert!(
+                matches!(&error, ExpansionError::Foreign { path } if *path == standing),
+                "{error:?}"
+            );
             assert_eq!(as_it_is(&root), before, "{tree:?}");
         }
     }
@@ -421,7 +425,11 @@ mod tests {
                 lay(&root);
                 let before = as_it_is(&root);
                 let error = refused(switched(&root, Expansion::N64, enabled), "absent");
-                assert!(matches!(error, ExpansionError::Absent), "{at}: {error:?}");
+                let folder = root.join("n64");
+                assert!(
+                    matches!(&error, ExpansionError::Absent { path } if *path == folder),
+                    "{at}: {error:?}"
+                );
                 assert_eq!(as_it_is(&root), before, "{at}, on {enabled}");
             }
         }

@@ -300,23 +300,41 @@ pub enum ExpansionError {
         /// Its length.
         units: usize,
     },
-    /// A link stands at the expansion's folder or at a name the launcher owns in it.
-    #[error("The expansion's folder holds a link or a junction: {}", .path.display())]
+    /// A link or a junction stands at a place the change looks at, moves or writes, or on the
+    /// way to one: the installation's folder, its state folder, the expansion's folder or a name
+    /// the launcher owns in it, the game's executable, or what the change stages or records.
+    #[error(
+        "A link or a junction stands on the way of what the change looks at, moves or writes: {}",
+        .path.display()
+    )]
     Links {
         /// The link.
         path: PathBuf,
     },
-    /// A name the launcher owns stands in the expansion's folder, where an install makes it, or a
-    /// receipt stands where an adoption writes one.
-    #[error("The expansion is installed in this folder already")]
-    Present,
-    /// Nothing of the expansion's stands for the change to act on.
-    #[error("The expansion is not installed in this folder")]
-    Absent,
+    /// Something stands already where the change writes: a name the launcher owns in the
+    /// expansion's folder, a tree or the receipt, where an install makes it, or a receipt where an
+    /// adoption writes one.
+    #[error("Something stands already where this change writes: {}", .path.display())]
+    Present {
+        /// What stands there.
+        path: PathBuf,
+    },
+    /// What the change acts on does not stand in the expansion's folder: nothing of the
+    /// expansion's for a removal, a repair, a switch, an adoption or a check that names no tree;
+    /// the tree named for a check or for keeping one tree; the receipt for a forget.
+    #[error("Nothing this change acts on stands at {}", .path.display())]
+    Absent {
+        /// The name in the expansion's folder that the change acts on, or the folder itself
+        /// where it acts on whatever of the expansion's stands there.
+        path: PathBuf,
+    },
     /// What stands at the expansion's folder, or at a name the launcher owns in it, is not what
     /// the launcher writes there, or is a tree it wrote no receipt for.
-    #[error("The launcher did not write this expansion's tree; adopt or replace it first")]
-    Foreign,
+    #[error("What stands at {} is not the launcher's", .path.display())]
+    Foreign {
+        /// The folder, or the name in it.
+        path: PathBuf,
+    },
     /// Both trees stand, on and off.
     #[error("Both {EXTRACTED} and {EXTRACTED_OFF} stand; keep one first")]
     Conflict,
@@ -462,9 +480,9 @@ impl ExpansionError {
             ExpansionError::NewerReceipt => "newerReceipt",
             ExpansionError::TooLong { .. } => "tooLong",
             ExpansionError::Links { .. } => "links",
-            ExpansionError::Present => "present",
-            ExpansionError::Absent => "absent",
-            ExpansionError::Foreign => "foreign",
+            ExpansionError::Present { .. } => "present",
+            ExpansionError::Absent { .. } => "absent",
+            ExpansionError::Foreign { .. } => "foreign",
             ExpansionError::Conflict => "conflict",
             ExpansionError::ReceiptUnreadable { .. } => "receiptUnreadable",
             ExpansionError::PlayerFilesInside { what, .. } => what.rule(),
@@ -633,9 +651,9 @@ pub(crate) mod tests {
             (ExpansionError::NewerReceipt, "newerReceipt"),
             (ExpansionError::TooLong { units: 200 }, "tooLong"),
             (ExpansionError::Links { path: path.clone() }, "links"),
-            (ExpansionError::Present, "present"),
-            (ExpansionError::Absent, "absent"),
-            (ExpansionError::Foreign, "foreign"),
+            (ExpansionError::Present { path: path.clone() }, "present"),
+            (ExpansionError::Absent { path: path.clone() }, "absent"),
+            (ExpansionError::Foreign { path: path.clone() }, "foreign"),
             (ExpansionError::Conflict, "conflict"),
             (
                 ExpansionError::ReceiptUnreadable { detail: detail() },

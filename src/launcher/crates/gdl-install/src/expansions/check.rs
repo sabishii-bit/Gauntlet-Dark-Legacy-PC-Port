@@ -235,7 +235,9 @@ pub(crate) fn forget_dump_with(
         judged_under_lock(root, expansion, judging, running, job, settings).map_err(unchanged)?;
     // Judging a forget refuses every receipt but one of this launcher's.
     let Some(old) = &judged.receipt else {
-        return Err(unchanged(ExpansionError::Absent));
+        return Err(unchanged(ExpansionError::Absent {
+            path: judged.root.join(expansion.as_str()).join(EXPANSION_RECEIPT),
+        }));
     };
     // A receipt that remembers no dump's path is as the player asked.
     let Some(receipt) = forgotten(old) else {

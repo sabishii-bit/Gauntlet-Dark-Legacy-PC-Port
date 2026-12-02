@@ -5310,10 +5310,14 @@ mod tests {
                  space: {space}\n"
             )
         );
-        // A repair where nothing stands, refused as the repair refuses it.
+        // A repair where nothing stands, refused as the repair refuses it, at the expansion's
+        // folder.
         assert_refused(
             &run_release(&new_tree("repair", false)),
-            "error: expansion.absent (absent): The expansion is not installed in this folder\n",
+            &format!(
+                "error: expansion.absent (absent): Nothing this change acts on stands at {}\n",
+                root.join("dreamcast").display()
+            ),
         );
         assert!(
             snapshot(dir.path()).unwrap() == before,
@@ -5353,8 +5357,11 @@ mod tests {
         let before = snapshot(dir.path()).unwrap();
         assert_refused(
             &run_release(&new_tree("add", false)),
-            "error: folder.collision (present): The expansion is installed in this folder \
-             already\n",
+            &format!(
+                "error: folder.collision (present): Something stands already where this change \
+                 writes: {}\n",
+                foreign.display()
+            ),
         );
         let ran = run_release(&new_tree("repair", false));
         assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
@@ -5400,10 +5407,16 @@ mod tests {
             let action = [OsStr::new(action), image.as_os_str()];
             expansion_args("n64", root, &action, yes)
         };
-        let absent = "error: expansion.absent (absent): The expansion is not installed in this \
-                      folder\n";
-        let present = "error: folder.collision (present): The expansion is installed in this \
-                       folder already\n";
+        let folder = root.join("n64");
+        let absent = format!(
+            "error: expansion.absent (absent): Nothing this change acts on stands at {}\n",
+            folder.display()
+        );
+        let present = format!(
+            "error: folder.collision (present): Something stands already where this change \
+             writes: {}\n",
+            folder.join("extracted").display()
+        );
         let wrong_slot = "error: source.wrongSlot (wrongSlot): The dump is for gamecube, not for \
                           this expansion\n";
         // Each refused by the same rule, planned or made, and the made change refused before it
@@ -5431,12 +5444,12 @@ mod tests {
 
         // Nothing of the expansion stands: a repair is refused as such whatever its dump, and an
         // install reads the image and refuses it.
-        refused_alike("repair", absent, false);
+        refused_alike("repair", &absent, false);
         refused_alike("add", wrong_slot, true);
         // The expansion stands: an install is refused as such whatever its dump, and a repair
         // reads the image and refuses it.
         n64_on(root);
-        refused_alike("add", present, false);
+        refused_alike("add", &present, false);
         refused_alike("repair", wrong_slot, true);
     }
 
@@ -5500,15 +5513,21 @@ mod tests {
             );
         }
         // What the change refuses, its plan refuses: an adoption beside a receipt, a check of a
-        // tree that does not stand, keeping a tree that does not.
-        let present = "error: folder.collision (present): The expansion is installed in this \
-                       folder already\n";
-        let absent = "error: expansion.absent (absent): The expansion is not installed in this \
-                      folder\n";
+        // tree that does not stand, keeping a tree that does not; each at the name it acts on.
+        let folder = root.join("n64");
+        let present = format!(
+            "error: folder.collision (present): Something stands already where this change \
+             writes: {}\n",
+            folder.join("expansion.json").display()
+        );
+        let absent = format!(
+            "error: expansion.absent (absent): Nothing this change acts on stands at {}\n",
+            folder.join("extracted.off").display()
+        );
         for (action, refusal) in [
-            (&["adopt"][..], present),
-            (&["check", "off"][..], absent),
-            (&["keep", "off"][..], absent),
+            (&["adopt"][..], &present),
+            (&["check", "off"][..], &absent),
+            (&["keep", "off"][..], &absent),
         ] {
             assert_refused(&run_release(&args(action, false)), refusal);
         }
@@ -5620,8 +5639,11 @@ mod tests {
         assert_eq!(ran.code, Some(EXIT_REFUSED), "{ran:?}");
         assert_eq!(
             ran.err,
-            "error: expansion.absent (absent): The expansion is not installed in this folder\n\
-             changes: none\n"
+            format!(
+                "error: expansion.absent (absent): Nothing this change acts on stands at {}\n\
+                 changes: none\n",
+                folder.join("extracted.off").display()
+            )
         );
         assert!(
             all_but_the_lock(root) == kept,

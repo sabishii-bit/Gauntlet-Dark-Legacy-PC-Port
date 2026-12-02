@@ -802,7 +802,11 @@ pub(super) mod tests {
             }
             let before = as_it_is(&root);
             let error = refused(removed(&root, Expansion::N64), "foreign");
-            assert!(matches!(error, ExpansionError::Foreign), "{error:?}");
+            let tree = root.join("n64").join(EXTRACTED);
+            assert!(
+                matches!(&error, ExpansionError::Foreign { path } if *path == tree),
+                "{error:?}"
+            );
             assert_eq!(as_it_is(&root), before, "both {both}");
         }
     }
@@ -818,7 +822,11 @@ pub(super) mod tests {
             }
             let before = as_it_is(&root);
             let error = refused(removed(&root, Expansion::N64), "absent");
-            assert!(matches!(error, ExpansionError::Absent), "{error:?}");
+            let folder = root.join("n64");
+            assert!(
+                matches!(&error, ExpansionError::Absent { path } if *path == folder),
+                "{error:?}"
+            );
             assert_eq!(as_it_is(&root), before, "with its folder {with_folder}");
         }
     }
@@ -1468,7 +1476,11 @@ pub(super) mod tests {
             }
             let before = as_it_is(&root);
             let error = refused(discarded(&root, Expansion::N64, kept), "absent");
-            assert!(matches!(error, ExpansionError::Absent), "{error:?}");
+            let missing = root.join("n64").join(kept.as_str());
+            assert!(
+                matches!(&error, ExpansionError::Absent { path } if *path == missing),
+                "{error:?}"
+            );
             assert_eq!(as_it_is(&root), before, "{standing:?} keeping {kept:?}");
         }
     }

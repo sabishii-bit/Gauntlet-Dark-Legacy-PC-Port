@@ -79,7 +79,9 @@ const FOLDER_ALPHA_INSTALL: &str = "folder.alphaInstall";
 
 /// Something is already where the launcher was to put what it made, and the launcher never
 /// replaces what it did not make. An expansion's install shows it too when a name the launcher
-/// owns in the expansion's folder already stands there, which a repair takes instead.
+/// owns in the expansion's folder already stands there, which a repair takes instead; and an
+/// expansion's adoption when a receipt already stands beside the tree, which is the launcher's
+/// own, or one a repair replaces where it cannot be read.
 const FOLDER_COLLISION: &str = "folder.collision";
 
 /// The folder chosen for an expansion's tree, or to install into, lies in an installation, or in a
@@ -304,8 +306,10 @@ const EXPANSION_PLAYER_FILES_INSIDE: &str = "expansion.playerFilesInside";
 /// the recovery of one left unfinished, made once the launcher's retries were spent.
 const EXPANSION_IN_USE: &str = "expansion.inUse";
 
-/// Nothing of an expansion stands in its folder for the change asked of it to act on, as when
-/// another launcher removed it meanwhile.
+/// What a change asked of an expansion acts on does not stand in the expansion's folder, as when
+/// another launcher removed it meanwhile: nothing of the expansion's for a removal, a repair, a
+/// switch, an adoption or a check that names no tree; the tree named for a check or for keeping
+/// one tree, while the other may stand; or the receipt for a forget.
 const EXPANSION_ABSENT: &str = "expansion.absent";
 
 /// Every code this module's functions give, each once: the codes the page's string table holds
@@ -855,13 +859,14 @@ pub fn expansion_state(state: ExpansionState) -> Option<&'static str> {
 /// gives it, `lock.busy` and `game.running` among them, which are holds: the change can wait for
 /// either. The recovery the change makes first reports what [`recover`] gives it, and the
 /// expansion's own interrupted change left as it stood what [`expansion_refusal`] gives its
-/// refusal. A folder that holds no installation the launcher
-/// made is `expansion.baseMissing`; a later launcher's state or receipt, or a tree of a later
-/// layout, `state.newerLauncher`; a launcher file older than the installation `launcher.older`;
-/// an installation's path the game does not reach files below `path.tooLong`; and a link the
-/// change's own look finds `folder.links`. A name the launcher owns already standing where an
-/// install makes it is `folder.collision`; nothing of the expansion for the change to act on
-/// `expansion.absent`; what the launcher does not write, or a tree it wrote no receipt for,
+/// refusal. A folder that holds no installation the launcher made is `expansion.baseMissing`; a
+/// later launcher's state or receipt, or a tree of a later layout, `state.newerLauncher`; a
+/// launcher file older than the installation `launcher.older`; an installation's path the game
+/// does not reach files below `path.tooLong`; and a link the change meets on the way of what it
+/// looks at, moves or writes `folder.links`. A name the launcher owns already standing where an
+/// install makes it, or a receipt where an adoption writes one, is `folder.collision`; nothing the
+/// change acts on, the tree it names or the receipt it rewrites among it, `expansion.absent`;
+/// what the launcher does not write, or a tree it wrote no receipt for,
 /// `expansion.foreign`; both trees `expansion.toggleConflict`; a receipt that cannot be read, and a
 /// tree that does not match its manifests, `expansion.damaged`; what the player keeps inside what
 /// the change would move, or settings that do not tell where the saves lie,
@@ -891,9 +896,9 @@ pub fn expansion(error: &ExpansionError) -> Report {
         ExpansionError::OlderLauncher { .. } => Report::Error(LAUNCHER_OLDER),
         ExpansionError::TooLong { .. } => Report::Error(PATH_TOO_LONG),
         ExpansionError::Links { .. } => Report::Error(FOLDER_LINKS),
-        ExpansionError::Present => Report::Error(FOLDER_COLLISION),
-        ExpansionError::Absent => Report::Error(EXPANSION_ABSENT),
-        ExpansionError::Foreign => Report::Error(EXPANSION_FOREIGN),
+        ExpansionError::Present { .. } => Report::Error(FOLDER_COLLISION),
+        ExpansionError::Absent { .. } => Report::Error(EXPANSION_ABSENT),
+        ExpansionError::Foreign { .. } => Report::Error(EXPANSION_FOREIGN),
         ExpansionError::Conflict => Report::Error(EXPANSION_TOGGLE_CONFLICT),
         ExpansionError::ReceiptUnreadable { .. } | ExpansionError::Damaged { .. } => {
             Report::Error(EXPANSION_DAMAGED)
@@ -2764,9 +2769,12 @@ mod tests {
                 "path.tooLong",
             ),
             (ExpansionError::Links { path: path() }, "folder.links"),
-            (ExpansionError::Present, "folder.collision"),
-            (ExpansionError::Absent, "expansion.absent"),
-            (ExpansionError::Foreign, "expansion.foreign"),
+            (ExpansionError::Present { path: path() }, "folder.collision"),
+            (ExpansionError::Absent { path: path() }, "expansion.absent"),
+            (
+                ExpansionError::Foreign { path: path() },
+                "expansion.foreign",
+            ),
             (ExpansionError::Conflict, "expansion.toggleConflict"),
             (
                 ExpansionError::ReceiptUnreadable { detail: detail() },
@@ -2899,8 +2907,8 @@ mod tests {
         verify_tree(root, expansion, None, &job).unwrap_err()
     }
 
-    /// The state of `expansion` in the folder `root`, for the launcher of [`VERSION`], with the code
-    /// of the problem it shows.
+    /// The state of `expansion` in the folder `root`, for the launcher of [`VERSION`], with the
+    /// code of the problem it shows.
     fn shown(root: &Path, expansion: Expansion) -> (ExpansionState, Option<&'static str>) {
         let running = Version::parse(VERSION).unwrap();
         let status = expansions::status(root, expansion, &running);

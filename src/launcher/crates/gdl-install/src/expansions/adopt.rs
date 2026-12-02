@@ -17,6 +17,7 @@ use super::check::{verify_failure, write_receipt};
 use super::install::{game_closed, judged_under_lock, unchanged};
 use super::journal::ExpansionChange;
 use super::judge::Judging;
+use super::names::EXPANSION_RECEIPT;
 use super::plan::ChangeRequest;
 use super::receipt::ExpansionReceipt;
 use super::settings::ExpansionSettings;
@@ -129,18 +130,21 @@ pub(crate) fn adopt_with(
         &Swap::new(&judged.root, expansion, settings),
     )
     .map_err(|failure| ExpansionFailure {
-        error: present_if_taken(failure.error),
+        error: present_if_taken(failure.error, &judged.root, expansion),
         changes: failure.changes,
     })?;
     Ok(ExpansionRecorded { receipt, notices })
 }
 
-/// What an adoption's failure is once it began to write its receipt: a name found where the
-/// receipt goes, which the move refuses since it never replaces what is there, is a receipt put
-/// there since the folder was judged, [`ExpansionError::Present`]; anything else is its own.
-fn present_if_taken(error: ExpansionError) -> ExpansionError {
+/// What an adoption's failure is once it began to write `expansion`'s receipt in the installation
+/// at `root`: a name found where the receipt goes, which the move refuses since it never replaces
+/// what is there, is a receipt put there since the folder was judged, [`ExpansionError::Present`];
+/// anything else is its own.
+fn present_if_taken(error: ExpansionError, root: &Path, expansion: Expansion) -> ExpansionError {
     match error {
-        ExpansionError::Inconsistent { .. } => ExpansionError::Present,
+        ExpansionError::Inconsistent { .. } => ExpansionError::Present {
+            path: root.join(expansion.as_str()).join(EXPANSION_RECEIPT),
+        },
         error => error,
     }
 }
@@ -390,7 +394,7 @@ mod tests {
         let meanwhile = OnPass::new(FaultPoint::ExpansionCommit, 1, &plant);
         let failure = adopted(&root, &meanwhile).unwrap_err();
         assert!(
-            matches!(failure.error, ExpansionError::Present),
+            matches!(&failure.error, ExpansionError::Present { path } if *path == receipt),
             "{failure:?}"
         );
         assert_eq!(failure.error.rule(), "present");
