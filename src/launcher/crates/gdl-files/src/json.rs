@@ -2,7 +2,8 @@
 //! make the launcher read without end or wait for a writer, and written whole, so that a reader,
 //! or the next start after a crash, finds either the old file or the new one and never part of
 //! either. A state file made new elsewhere, such as one staged before it is moved into place,
-//! takes the same bytes.
+//! takes the same bytes. A file another program keeps, which the launcher only reads, is read to
+//! a bound the same way, through the links that program's own reads follow.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -42,7 +43,32 @@ pub fn pending_path(path: &Path) -> PathBuf {
 /// must tell such an entry from a refusal to read it looks at what is at `path`.
 pub fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, FilesError> {
     no_links(path)?;
-    let file = open_regular(path).map_err(|source| FilesError::io(path, source))?;
+    read_regular(path, limit, Links::Refused)
+}
+
+/// Reads the whole file at `path` as a program that keeps a file there reads it, following a link
+/// at it or at a folder above it, such as the game's settings, which the launcher only reads: as
+/// [`read_bounded`] reads it but for the links, it is refused when what it reaches is not a
+/// regular file, as [`FilesError::Io`] as the system's own refusals are, and when it holds more
+/// than `limit` bytes, as [`FilesError::TooLarge`]; a file of exactly `limit` bytes is read. The
+/// read never waits for a writer and takes no more than one byte past `limit`.
+pub fn read_bounded_following(path: &Path, limit: u64) -> Result<Vec<u8>, FilesError> {
+    read_regular(path, limit, Links::Followed)
+}
+
+/// Whether an open of a file follows a link at its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Links {
+    /// A link that took the name since the links were looked for is not followed.
+    Refused,
+    /// A link at the name is followed, as the program that keeps the file follows it.
+    Followed,
+}
+
+/// Reads the whole regular file at `path`, opened as `links` says, refusing it as
+/// [`read_bounded`] and [`read_bounded_following`] say when it holds more than `limit` bytes.
+fn read_regular(path: &Path, limit: u64, links: Links) -> Result<Vec<u8>, FilesError> {
+    let file = open_regular(path, links).map_err(|source| FilesError::io(path, source))?;
     match read_to_bound(file, limit) {
         Ok(Some(bytes)) => Ok(bytes),
         Ok(None) => Err(FilesError::TooLarge {
@@ -54,17 +80,23 @@ pub fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, FilesError> {
 }
 
 /// Opens the file at `path` to read, and refuses it unless it is a regular file: a FIFO, a socket,
-/// a device or a folder holds no state of the launcher's. On Unix the open itself never waits, as
-/// a plain open of a FIFO waits for a writer, and never follows a link that took the name since
-/// [`no_links`] looked.
-fn open_regular(path: &Path) -> io::Result<File> {
+/// a device or a folder holds no state of the launcher's, nor a file it reads of another's. On
+/// Unix the open itself never waits, as a plain open of a FIFO waits for a writer, and, as `links`
+/// says, never follows a link that took the name since [`no_links`] looked.
+fn open_regular(path: &Path, links: Links) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        let follow = match links {
+            Links::Refused => libc::O_NOFOLLOW,
+            Links::Followed => 0,
+        };
+        options.custom_flags(libc::O_NONBLOCK | follow);
     }
+    #[cfg(not(unix))]
+    let _ = links;
     let file = options.open(path)?;
     if file.metadata()?.is_file() {
         Ok(file)
@@ -214,8 +246,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        MAX_JSON_LEN, PENDING_SUFFIX, pending_path, read_bounded, read_json_bounded, read_to_bound,
-        state_json, write_json_atomic,
+        MAX_JSON_LEN, PENDING_SUFFIX, pending_path, read_bounded, read_bounded_following,
+        read_json_bounded, read_to_bound, state_json, write_json_atomic,
     };
     use crate::FilesError;
     use crate::error::{assert_io, assert_link};
@@ -710,6 +742,69 @@ mod tests {
         // The file read through real folders is read.
         let value: Value = read_json_bounded(&receipt, RECEIPT_LIMIT).unwrap();
         assert_eq!(value, json!({"version": "1.0.0-beta"}));
+    }
+
+    #[test]
+    fn a_file_another_program_keeps_is_read_through_its_links_to_its_bound() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        fs::create_dir(&real).unwrap();
+        let settings = real.join("settings.json");
+        fs::write(&settings, b"{\"save\": {}}\n").unwrap();
+
+        // Through a link to the folder the file is in, a junction on Windows, and through one at
+        // the file itself where this account may make one, it is read.
+        let link = dir.path().join("link");
+        link_folder(&link, &real).unwrap();
+        let through = link.join("settings.json");
+        assert_eq!(
+            read_bounded_following(&through, RECEIPT_LIMIT).unwrap(),
+            b"{\"save\": {}}\n"
+        );
+        let linked = dir.path().join("settings.json");
+        if symlink_file_where_allowed(&linked, &settings) {
+            assert_eq!(
+                read_bounded_following(&linked, RECEIPT_LIMIT).unwrap(),
+                b"{\"save\": {}}\n"
+            );
+        } else {
+            eprintln!("skipped the file link: this account may not make one");
+        }
+
+        // A file of exactly the bound is read, and one byte more refused.
+        let bounded = real.join("bounded.json");
+        fs::write(&bounded, padded_document(RECEIPT_LIMIT)).unwrap();
+        let read = read_bounded_following(&bounded, RECEIPT_LIMIT).unwrap();
+        assert_eq!(u64::try_from(read.len()).unwrap(), RECEIPT_LIMIT);
+        fs::write(&bounded, padded_document(RECEIPT_LIMIT + 1)).unwrap();
+        match read_bounded_following(&bounded, RECEIPT_LIMIT) {
+            Err(FilesError::TooLarge { path, limit }) => {
+                assert_eq!((path, limit), (bounded, RECEIPT_LIMIT));
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // What is not a regular file is refused as the system's refusal, as the launcher's own
+        // reads refuse it, and nothing there as the system answers.
+        let folder = real.join("folder.json");
+        fs::create_dir(&folder).unwrap();
+        assert_io(read_bounded_following(&folder, RECEIPT_LIMIT), &folder);
+        let missing = real.join("missing.json");
+        let source = assert_io(read_bounded_following(&missing, RECEIPT_LIMIT), &missing);
+        assert_eq!(source.kind(), io::ErrorKind::NotFound, "{source}");
+
+        // On Linux a FIFO, which a plain open waits on until a writer comes, is refused at once.
+        #[cfg(target_os = "linux")]
+        {
+            let fifo = real.join("fifo.json");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&fifo)
+                .status()
+                .unwrap();
+            assert!(made.success(), "mkfifo: {made}");
+            let source = assert_io(read_bounded_following(&fifo, RECEIPT_LIMIT), &fifo);
+            assert_eq!(source.kind(), io::ErrorKind::InvalidInput, "{source}");
+        }
     }
 
     /// A source without end, which counts the bytes taken from it.

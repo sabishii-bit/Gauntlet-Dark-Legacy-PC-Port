@@ -4,12 +4,13 @@
 //! moves canonically, name by name, as the system reaches it, so that a short name, a junction or
 //! a substituted drive cannot pass for another folder. Nothing is changed.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::Read;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use gdl_extract::Expansion;
-use gdl_files::{MAX_JSON_LEN, absolute_lexical, is_absent, strip_verbatim};
+use gdl_files::{
+    MAX_JSON_LEN, absolute_lexical, is_absent, read_bounded_following, strip_verbatim,
+};
 use serde_json::Value;
 
 use super::ExpansionError;
@@ -132,23 +133,26 @@ fn forms(path: &Path) -> Vec<PathBuf> {
     forms
 }
 
-/// The files of the dump `receipt` remembers: a cartridge's ROM, or a disc's sheet and each track
-/// file the receipt records beside it.
+/// The files of the dump `receipt` remembers: its path, a cartridge's ROM or a disc's sheet, and
+/// for a disc each track file the receipt records beside the sheet.
 fn remembered(receipt: Option<&ExpansionReceipt>) -> Vec<PathBuf> {
-    match receipt.and_then(|receipt| receipt.source.as_ref()) {
-        Some(ExpansionSource::Cartridge(cartridge)) => {
-            cartridge.path.iter().map(PathBuf::from).collect()
-        }
+    let Some(receipt) = receipt else {
+        return Vec::new();
+    };
+    let Some(path) = receipt.remembered_path().map(PathBuf::from) else {
+        return Vec::new();
+    };
+    let tracks = match &receipt.source {
         Some(ExpansionSource::Disc(disc)) => {
-            let Some(sheet) = disc.path.as_deref().map(PathBuf::from) else {
-                return Vec::new();
-            };
-            let folder = sheet.parent().unwrap_or(Path::new("")).to_path_buf();
-            let tracks = disc.tracks.iter().map(|(name, _)| folder.join(name));
-            std::iter::once(sheet.clone()).chain(tracks).collect()
+            let folder = path.parent().unwrap_or(Path::new(""));
+            disc.tracks
+                .iter()
+                .map(|(name, _)| folder.join(name))
+                .collect()
         }
-        None => Vec::new(),
-    }
+        Some(ExpansionSource::Cartridge(_)) | None => Vec::new(),
+    };
+    std::iter::once(path).chain(tracks).collect()
 }
 
 /// The folder the game in the installation at `root` keeps the player's saves in, as
@@ -170,10 +174,9 @@ fn save_folder(root: &Path) -> Result<PathBuf, ExpansionError> {
     if !metadata.is_file() {
         return Ok(default);
     }
-    if metadata.len() > MAX_JSON_LEN {
-        return Err(unread());
-    }
-    let bytes = read_settings(&settings).ok_or_else(unread)?;
+    // Read as the game opens them, following a link; what took the name since, a read the system
+    // refuses and settings past the bound leave where the saves lie untold.
+    let bytes = read_bounded_following(&settings, MAX_JSON_LEN).map_err(|_| unread())?;
     // Read as the game reads its settings, which passes over a byte order mark at the start.
     let text = bytes.strip_prefix(UTF8_BYTE_ORDER_MARK).unwrap_or(&bytes);
     let named = serde_json::from_slice::<Value>(text)
@@ -219,26 +222,6 @@ fn drive_of(component: std::path::Component<'_>) -> Option<u8> {
         },
         _ => None,
     }
-}
-
-/// The bytes of the settings at `path`, following a link, when they are a regular file of at most
-/// [`MAX_JSON_LEN`] bytes the system lets be read; `None` otherwise. On Unix the open never waits,
-/// as a plain open of a FIFO put there meanwhile would.
-fn read_settings(path: &Path) -> Option<Vec<u8>> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file: File = options.open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(MAX_JSON_LEN + 1).read_to_end(&mut bytes).ok()?;
-    (u64::try_from(bytes.len()).ok()? <= MAX_JSON_LEN).then_some(bytes)
 }
 
 #[cfg(test)]
@@ -589,6 +572,26 @@ pub(super) mod tests {
             Some(&receipt),
         );
         assert!(repaired.is_ok(), "{repaired:?}");
+    }
+
+    #[test]
+    fn settings_reached_through_a_link_are_read_as_the_game_reads_them() {
+        // The game's config folder a link to a folder elsewhere, as the game follows it: its
+        // settings there name the save folder inside the tree.
+        let (dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let config = root.join(CONFIG_FOLDER);
+        let kept = dir.path().join("kept-config");
+        if config.exists() {
+            fs::rename(&config, &kept).unwrap();
+        } else {
+            fs::create_dir(&kept).unwrap();
+        }
+        fs::write(kept.join(SETTINGS_FILE), naming("n64/extracted/saves")).unwrap();
+        link_folder(&config, &kept).unwrap();
+        let saves = root.join("n64/extracted/saves");
+        let removed = refuse_player_files(&root, Expansion::N64, &REMOVED, &[], None);
+        assert_refused(removed, PlayerFiles::Saves, &saves);
     }
 
     #[test]
