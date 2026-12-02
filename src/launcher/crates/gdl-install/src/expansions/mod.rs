@@ -15,6 +15,8 @@ mod kill;
 mod look;
 mod names;
 mod plan;
+#[cfg(test)]
+mod players;
 mod receipt;
 mod recover;
 mod remove;
