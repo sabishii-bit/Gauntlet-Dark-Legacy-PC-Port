@@ -128,7 +128,28 @@ impl LaunchRoots {
 /// the folder being tried, both places there, and the search goes on above it. `None` when no
 /// folder holds a usable map.
 pub fn legends_maps(expansion: Expansion, roots: &LaunchRoots) -> Option<Catalog> {
-    search(expansion, roots, &mut |levels| maps_in(levels, expansion))
+    search(expansion, roots, None, &mut |levels| {
+        maps_in(levels, expansion)
+    })
+}
+
+/// The first catalog with a usable map that the game started from `roots` finds once an install
+/// has made `made`, the first folder on the roots' way that is not there yet, and every folder
+/// below it on that way, each named as the roots name it. Searched as [`legends_maps`] searches,
+/// but for those folders: once made they hold only the next of them or the game the install puts
+/// there, where no map lies, so none is looked in; and the folder above `made` then holds it, so
+/// a place that begins with its exact name is found in it, not in another case of that name.
+/// Where `made` and a name already there differ only in letter case, the game takes the one its
+/// listing gives first, which cannot be known before `made` is made: the one there is searched.
+/// With `made` `None` this is [`legends_maps`].
+pub(crate) fn legends_maps_once_made(
+    expansion: Expansion,
+    roots: &LaunchRoots,
+    made: Option<&Path>,
+) -> Option<Catalog> {
+    search(expansion, roots, made, &mut |levels| {
+        maps_in(levels, expansion)
+    })
 }
 
 /// The canonical folder of the first catalog with a usable map, searched as [`legends_maps`]
@@ -153,11 +174,13 @@ fn given(root: Option<&Path>) -> Option<&Path> {
     root.filter(|root| !root.as_os_str().is_empty())
 }
 
-/// The search [`legends_maps`] makes, each folder it finds read by `read`, whose error, as an
-/// error looking a name up, ends the search at the folder it was found from.
+/// The search [`legends_maps`] makes, or with `made` the one [`legends_maps_once_made`] makes,
+/// each folder it finds read by `read`, whose error, as an error looking a name up, ends the
+/// search at the folder it was found from.
 fn search(
     expansion: Expansion,
     roots: &LaunchRoots,
+    made: Option<&Path>,
     read: &mut dyn FnMut(&Path) -> io::Result<Vec<MapEntry>>,
 ) -> Option<Catalog> {
     let working = match given(roots.working_directory.as_deref()) {
@@ -179,7 +202,7 @@ fn search(
         };
         for folder in start.ancestors() {
             // An extraction that cannot be read must not hide another the game can use.
-            if let Ok(Some(catalog)) = search_at(folder, &places, &mut visited, read) {
+            if let Ok(Some(catalog)) = search_at(folder, &places, made, &mut visited, read) {
                 return Some(catalog);
             }
         }
@@ -188,16 +211,34 @@ fn search(
 }
 
 /// The first catalog with a usable map at `folder`, of the places tried there in turn, passing
-/// over a folder visited already and marking each it reads as visited. An error looking a name up
-/// or reading a catalog ends the folder, given back.
+/// over a folder visited already and marking each it reads as visited, and, with `made`, the
+/// folders an install makes as [`legends_maps_once_made`] passes them over. An error looking a
+/// name up or reading a catalog ends the folder, given back.
 fn search_at(
     folder: &Path,
     places: &[String],
+    made: Option<&Path>,
     visited: &mut HashSet<Vec<u8>>,
     read: &mut dyn FnMut(&Path) -> io::Result<Vec<MapEntry>>,
 ) -> io::Result<Option<Catalog>> {
+    // Missing now, a folder the install makes would be looked for again in another case, which
+    // the game, finding it there once made, never does; and once made it holds no map.
+    if made.is_some_and(|made| folder.starts_with(made)) {
+        return Ok(None);
+    }
+    let made_here = made
+        .filter(|made| made.parent() == Some(folder))
+        .and_then(Path::file_name)
+        .map(name_bytes);
     let locator = Locator::new(folder)?;
     for place in places {
+        let first = place.split('/').next().unwrap_or_default();
+        if made_here
+            .as_deref()
+            .is_some_and(|name| name == first.as_bytes())
+        {
+            continue;
+        }
         let Some(found) = locator.find(place)? else {
             continue;
         };
@@ -601,6 +642,7 @@ mod tests {
         let none = search(
             Expansion::N64,
             &roots(Some(&assets), Some(&other_case), Some(case)),
+            None,
             &mut |folder| {
                 read.push(folder.to_path_buf());
                 Ok(Vec::new())

@@ -7,10 +7,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gdl_extract::Expansion;
-use gdl_files::{absolute_lexical, strip_verbatim};
+use gdl_files::{absolute_lexical, is_absent, strip_verbatim};
 
 use super::locator::{Locator, name_bytes};
-use super::{ASSETS_FOLDER, LaunchRoots, legends_maps, levels_below, levels_of};
+use super::{
+    ASSETS_FOLDER, GAME_ASSETS, LaunchRoots, legends_maps, legends_maps_once_made, levels_below,
+    levels_of,
+};
 
 /// Where a copy of an expansion's maps lies, against an installation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,23 +84,46 @@ pub fn shadow_report(root: &Path, expansion: Expansion) -> Option<UsedCopy> {
 
 /// Each expansion's copy, in the order of [`Expansion::ALL`], that the game installed into
 /// `destination` would find before any expansion is installed there: with no link on the way,
-/// every copy found lies in that folder or above it. A folder not made yet is searched from as
-/// the game would search from it, its existing folders above it among them; a relative one is
-/// taken against the folder this process works in.
+/// every copy found lies in that folder or above it. The search starts where the game installed
+/// there starts it, at its game folder, the destination and the destination again, each named as
+/// the install names it, and takes the folders the install makes as it leaves them, as
+/// [`legends_maps_once_made`] takes them; a relative destination is taken against the folder this
+/// process works in.
 pub fn copies_for_destination(destination: &Path) -> Vec<LegendsCopy> {
-    let Ok(destination) = std::path::absolute(destination) else {
+    let Ok(destination) = absolute_lexical(destination) else {
         return Vec::new();
     };
-    let roots = LaunchRoots::of_installation(&destination);
+    let game = destination.join(GAME_ASSETS);
+    let made = first_missing(&game);
+    let roots = LaunchRoots {
+        asset_root: Some(game),
+        executable_directory: Some(destination.clone()),
+        working_directory: Some(destination),
+    };
     Expansion::ALL
         .into_iter()
         .filter_map(|expansion| {
-            legends_maps(expansion, &roots).map(|catalog| LegendsCopy {
+            legends_maps_once_made(expansion, &roots, made.as_deref()).map(|catalog| LegendsCopy {
                 expansion,
                 levels: catalog.levels,
             })
         })
         .collect()
+}
+
+/// The first folder on the way to `path`, from the top and `path` last, that is not there, which
+/// an install down to `path` makes. `None` when each is there, or when one cannot be looked at,
+/// which leaves the search to look at it as it is.
+fn first_missing(path: &Path) -> Option<PathBuf> {
+    let way: Vec<&Path> = path.ancestors().collect();
+    for folder in way.into_iter().rev() {
+        match fs::symlink_metadata(folder) {
+            Ok(_) => {}
+            Err(error) if is_absent(&error) => return Some(folder.to_path_buf()),
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
 /// Where `levels`, the canonical folder of a copy of `expansion`, lies against the installation
@@ -511,6 +537,68 @@ mod tests {
                 above[1].clone(),
             ]
         );
+    }
+
+    // A volume that tells letter case apart holds a folder beside its twin in another case;
+    // Windows' do not, so there a folder the install makes has no twin to be taken for.
+    #[cfg(unix)]
+    #[test]
+    fn copies_for_destination_finds_what_the_game_finds_once_installed() {
+        use crate::catalog::legends_maps;
+
+        // What the game installed into `destination` finds once the install has made it.
+        let once_installed = |destination: &Path| -> Vec<LegendsCopy> {
+            fs::create_dir_all(destination.join(GAME_ASSETS)).unwrap();
+            let roots = LaunchRoots::of_installation(destination);
+            Expansion::ALL
+                .into_iter()
+                .filter_map(|expansion| {
+                    legends_maps(expansion, &roots).map(|catalog| LegendsCopy {
+                        expansion,
+                        levels: catalog.levels,
+                    })
+                })
+                .collect()
+        };
+        // Each layout: a copy beside a folder the install makes, under a twin of its name, the
+        // destination, and the copy the game finds above it, if any.
+        let layouts = [
+            // A twin of a folder above the destination holds a copy; a folder above both holds
+            // the copy the game finds.
+            (
+                "x/games/assets/n64/extracted/levels",
+                "x/Games/Install",
+                Some("x/n64/extracted/levels"),
+            ),
+            // A twin of the destination holds a copy in its game folder.
+            (
+                "x/games/Install/Gauntlet/n64/extracted/levels",
+                "x/Games/Install",
+                None,
+            ),
+            // The folder the install makes is named as the game looks a place up, and a twin of
+            // it beside it holds a copy: once made, it is the one the game takes, holding none.
+            ("x/ASSETS/n64/extracted/levels", "x/assets/Install", None),
+        ];
+        for (twin, destination, found) in layouts {
+            let dir = tempfile::tempdir().unwrap();
+            let case = dir.path();
+            n64_map(&within(case, twin), "twin");
+            let expected: Vec<LegendsCopy> = found
+                .map(|levels| {
+                    let levels = within(case, levels);
+                    n64_map(&levels, "kept");
+                    LegendsCopy {
+                        expansion: Expansion::N64,
+                        levels: canonical(&levels),
+                    }
+                })
+                .into_iter()
+                .collect();
+            let destination = within(case, destination);
+            assert_eq!(copies_for_destination(&destination), expected, "{twin}");
+            assert_eq!(once_installed(&destination), expected, "{twin}");
+        }
     }
 
     #[test]
