@@ -1,10 +1,12 @@
-//! Removing an expansion from an installation the launcher made: the folder judged under the
+//! Removing an expansion from an installation the launcher made, or where both of its trees stand
+//! keeping the one the player chose and removing the other: the folder judged under the
 //! installation's lock once whatever jobs were left in it are recovered, and, once the game is
-//! closed, every name the launcher owns that stands in the expansion's folder moved into a retired
-//! folder of the launcher's state under a journal, one at a time, and removed with that folder.
+//! closed, every name the change takes out of the expansion's folder moved into a retired folder
+//! of the launcher's state under a journal, one at a time, and removed with that folder. A removal
+//! takes every name the launcher owns that stands there; a discard takes the tree not kept alone.
 //! The player's saves, the game's files, the other expansion and every other name in the
-//! expansion's folder stay as they stand; the expansion's folder goes only when nothing is left in
-//! it.
+//! expansion's folder stay as they stand; the expansion's folder goes only when a removal leaves
+//! nothing in it.
 
 use std::path::{Path, PathBuf};
 
@@ -16,7 +18,7 @@ use serde_json::Map;
 use super::install::{game_closed, judged_under_lock, unchanged};
 use super::journal::{ExpansionChange, ExpansionJournal, ExpansionPhase, JournalFile};
 use super::judge::{Judged, Judging};
-use super::names::retired_prefix;
+use super::names::{TreeName, retired_prefix};
 use super::plan::ChangeRequest;
 use super::recover::remove_emptied_folder;
 use super::settings::ExpansionSettings;
@@ -83,21 +85,104 @@ pub(crate) fn remove_with(
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
 ) -> Result<ExpansionRemoved, ExpansionFailure> {
+    take_out(
+        root,
+        expansion,
+        ChangeRequest::Remove,
+        running,
+        job,
+        settings,
+    )
+}
+
+/// Where both of `expansion`'s trees stand in the installation at `root`, keeps the tree `kept`
+/// and removes the other, for the launcher of version `running`, its progress and cancel taken
+/// from `job`, as [`remove`] removes an expansion, its phases and its failures told as that says,
+/// but for what it takes out of the expansion's folder:
+///
+/// - the folder is judged as [`plan_change`](fn@super::plan_change) judges keeping a tree: the
+///   tree `kept` must stand, [`ExpansionError::Absent`] otherwise, beside the other, which alone
+///   goes, whatever the receipt beside them, which stays; where it stands alone nothing is to be
+///   done, and the job ends at once, changing nothing and waiting for no game;
+/// - neither the dump the receipt remembers nor the game's save folder may lie inside the tree
+///   that goes, [`ExpansionError::PlayerFilesInside`] otherwise;
+/// - its journal records a discard of that tree, whose one move is the one from which the change
+///   stands; and the expansion's folder, where the tree kept stands, is never removed.
+pub fn keep(
+    root: &Path,
+    expansion: Expansion,
+    kept: TreeName,
+    running: &Version,
+    job: &Job<'_>,
+) -> Result<ExpansionRemoved, ExpansionFailure> {
+    keep_with(
+        root,
+        expansion,
+        kept,
+        running,
+        job,
+        &ExpansionSettings::shipped(),
+    )
+}
+
+/// Keeps the tree as [`keep`] does, asking the world beyond the folder through `settings`.
+pub(crate) fn keep_with(
+    root: &Path,
+    expansion: Expansion,
+    kept: TreeName,
+    running: &Version,
+    job: &Job<'_>,
+    settings: &ExpansionSettings<'_>,
+) -> Result<ExpansionRemoved, ExpansionFailure> {
+    take_out(
+        root,
+        expansion,
+        ChangeRequest::Keep(kept),
+        running,
+        job,
+        settings,
+    )
+}
+
+/// Takes out of `expansion`'s folder what `request` asks, a removal or a discard, as [`remove`]
+/// and [`keep`] say.
+fn take_out(
+    root: &Path,
+    expansion: Expansion,
+    request: ChangeRequest,
+    running: &Version,
+    job: &Job<'_>,
+    settings: &ExpansionSettings<'_>,
+) -> Result<ExpansionRemoved, ExpansionFailure> {
     #[cfg(windows)]
     platform::fail_critical_errors();
     let _awake = keep_awake();
     job.progress.phase(CHECK_INSTALLED);
-    let removal = Judging::Request(ChangeRequest::Remove);
+    let judging = Judging::Request(request);
     let (_lock, judged) =
-        judged_under_lock(root, expansion, removal, running, job, settings).map_err(unchanged)?;
+        judged_under_lock(root, expansion, judging, running, job, settings).map_err(unchanged)?;
+    let change = match request {
+        ChangeRequest::Remove => ExpansionChange::Remove,
+        ChangeRequest::Keep(_) => ExpansionChange::Discard,
+    };
+    // A removal always finds a name to take; a discard finds none where the tree kept stands
+    // alone, which is as the player asked.
+    if judged.retire.is_empty() {
+        return Ok(ExpansionRemoved {
+            expansion,
+            retired: Vec::new(),
+            kept: judged.kept,
+            notices: Vec::new(),
+        });
+    }
     job.progress.phase(REMOVE);
     game_closed(&judged.root, job, settings).map_err(unchanged)?;
     let swap = Swap::new(&judged.root, expansion, settings);
-    let (mut journal, places) = begin(&judged, expansion, &swap)?;
+    let (mut journal, places) = begin(&judged, expansion, change, &swap)?;
     if let Err(error) = retire_names(&swap, &places, journal.journal()) {
         return Err(put_back(&swap, error, journal));
     }
-    // The removal stands from here on: its last move was made.
+    // The change stands from here on: its last move was made.
     let mut notices = Vec::new();
     let committed = swap
         .pass(FaultPoint::ExpansionRetire)
@@ -120,7 +205,7 @@ pub(crate) fn remove_with(
     })
 }
 
-/// Where a removal moves the launcher's names from and to.
+/// Where a removal or a discard moves the launcher's names from and to.
 struct Places {
     /// The launcher's state folder.
     state: PathBuf,
@@ -139,15 +224,17 @@ impl Places {
     }
 }
 
-/// Readies the removal `judged` found of `expansion`, through the moves of `swap`: the
-/// installation's folder, the expansion's and the state folder held to have no link on their
-/// paths; a retired folder made in the state folder with the expansion's prefix, kept; and the
-/// journal written as swapping, listing every name the removal moves, then
-/// [`FaultPoint::ExpansionCommit`] passed. Nothing has moved yet: whatever stops it removes what it
-/// made, as [`abandoned`] does. Gives the journal and the places the removal moves names between.
+/// Readies the removal or discard, as `change` names it, that `judged` found of `expansion`,
+/// through the moves of `swap`: the installation's folder, the expansion's and the state folder
+/// held to have no link on their paths; a retired folder made in the state folder with the
+/// expansion's prefix, kept; and the journal written as swapping, listing every name the change
+/// moves, then [`FaultPoint::ExpansionCommit`] passed. Nothing has moved yet: whatever stops it
+/// removes what it made, as [`abandoned`] does. Gives the journal and the places the change moves
+/// names between.
 fn begin(
     judged: &Judged,
     expansion: Expansion,
+    change: ExpansionChange,
     swap: &Swap<'_>,
 ) -> Result<(JournalFile, Places), ExpansionFailure> {
     let state = judged.root.join(STATE_DIR);
@@ -158,7 +245,7 @@ fn begin(
     let prefix = retired_prefix(expansion);
     let mut retired = Staging::create_in(&state, prefix)
         .map_err(|error| unchanged(ExpansionError::files(error)))?;
-    // Kept: removed by its name, as the journal names it, whatever stops the removal.
+    // Kept: removed by its name, as the journal names it, whatever stops the change.
     retired.keep();
     let retired_name = retired.name().to_owned();
     drop(retired);
@@ -166,7 +253,7 @@ fn begin(
         schema: JOURNAL_SCHEMA,
         min_launcher: MIN_LAUNCHER.to_owned(),
         phase: ExpansionPhase::Swapping,
-        change: ExpansionChange::Remove,
+        change,
         platform: expansion.as_str().to_owned(),
         staging: None,
         retired: Some(retired_name.clone()),
@@ -190,11 +277,12 @@ fn begin(
     Ok((journal, places))
 }
 
-/// The removal's failure for `error`, before its first move: its journal removed with its pending
-/// file, or what a write of it that failed left, and then its retired folder `retired`, which
-/// holds nothing, in the state folder `state`: [`Changes::None`]. The journal goes first, so that
-/// no journal names a retired folder that is gone; one that stays leaves the removal it records
-/// for the next start to finish, and a retired folder that stays is swept: [`Changes::Kept`].
+/// The removal's or discard's failure for `error`, before its first move: its journal removed with
+/// its pending file, or what a write of it that failed left, and then its retired folder
+/// `retired`, which holds nothing, in the state folder `state`: [`Changes::None`]. The journal
+/// goes first, so that no journal names a retired folder that is gone; one that stays leaves the
+/// change it records for the next start to finish, and a retired folder that stays is swept:
+/// [`Changes::Kept`].
 fn abandoned(
     error: ExpansionError,
     state: &Path,
@@ -215,7 +303,7 @@ fn abandoned(
 
 /// Moves each name the journal `journal` lists out of the expansion's folder into the retired
 /// folder, in its order, through the moves of `swap` at `places`, passing
-/// [`FaultPoint::ExpansionRetire`] after each move but the last, whose pass comes once the removal
+/// [`FaultPoint::ExpansionRetire`] after each move but the last, whose pass comes once the change
 /// stands.
 fn retire_names(
     swap: &Swap<'_>,
@@ -232,11 +320,11 @@ fn retire_names(
     Ok(())
 }
 
-/// The removal's failure for `error`, once its journal recorded it swapping and before its last
-/// move: every name moved put back from the journal `journal`, the last first, through the moves
-/// of `swap`, then the retired folder and the journal removed, and the installation is as it was,
-/// [`Changes::RolledBack`]. A put-back that stops leaves what it has not put back, with its journal,
-/// for the next start: [`Changes::Kept`].
+/// The removal's or discard's failure for `error`, once its journal recorded it swapping and
+/// before its last move: every name moved put back from the journal `journal`, the last first,
+/// through the moves of `swap`, then the retired folder and the journal removed, and the
+/// installation is as it was, [`Changes::RolledBack`]. A put-back that stops leaves what it has
+/// not put back, with its journal, for the next start: [`Changes::Kept`].
 fn put_back(swap: &Swap<'_>, error: ExpansionError, mut journal: JournalFile) -> ExpansionFailure {
     let changes = match swap.roll_back(&mut journal) {
         Ok(taken) if taken.kept.is_empty() => Changes::RolledBack,
@@ -245,16 +333,19 @@ fn put_back(swap: &Swap<'_>, error: ExpansionError, mut journal: JournalFile) ->
     ExpansionFailure { error, changes }
 }
 
-/// Cleans up after a removal that stands, whose journal is `journal`, at `places`: its retired
-/// folder removed with what it holds, then the expansion's folder while it holds nothing, then the
-/// journal with its pending file, each followed by [`FaultPoint::ExpansionCleanup`] through
-/// `swap`. The first failure stops it, what is left kept with the journal for the next start.
+/// Cleans up after a removal or a discard that stands, whose journal is `journal`, at `places`:
+/// its retired folder removed with what it holds, then for a removal the expansion's folder while
+/// it holds nothing, then the journal with its pending file, each followed by
+/// [`FaultPoint::ExpansionCleanup`] through `swap`. The first failure stops it, what is left kept
+/// with the journal for the next start.
 fn clean_up(swap: &Swap<'_>, places: &Places, journal: &JournalFile) -> Result<(), ExpansionError> {
     remove_named(&places.state, places.prefix, &places.retired_name)
         .map_err(ExpansionError::files)?;
     swap.pass(FaultPoint::ExpansionCleanup)?;
-    remove_emptied_folder(&places.folder)?;
-    swap.pass(FaultPoint::ExpansionCleanup)?;
+    if journal.journal().change == ExpansionChange::Remove {
+        remove_emptied_folder(&places.folder)?;
+        swap.pass(FaultPoint::ExpansionCleanup)?;
+    }
     journal.remove().map_err(ExpansionError::files)?;
     swap.pass(FaultPoint::ExpansionCleanup)
 }
@@ -277,7 +368,7 @@ mod tests {
     use serde_json::{Value, json};
     use tempfile::TempDir;
 
-    use super::remove_with;
+    use super::{keep_with, remove_with};
     use crate::expansions::guard::SETTINGS_FILE;
     use crate::expansions::install::tests::{
         FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, bytes_as_they_are, contents, folder_in,
@@ -292,8 +383,8 @@ mod tests {
     };
     use crate::expansions::{
         ChangeRequest, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError,
-        ExpansionFailure, ExpansionNotice, ExpansionRemoved, ExpansionState, N64_RETIRED_PREFIX,
-        PlayerFiles, REMOVE, TreeName, status,
+        ExpansionFailure, ExpansionNotice, ExpansionRemoved, ExpansionState, PlayerFiles, REMOVE,
+        StatusReason, TreeName, retired_prefix, status,
     };
     use crate::faults::{FailAt, FaultPoint, Faults, NoFaults, OnPass};
     use crate::folder::STATE_DIR;
@@ -318,6 +409,72 @@ mod tests {
         removed_with(root, expansion, &standing_in(&NoFaults, &FOLDERS))
     }
 
+    /// Keeps `expansion`'s tree `kept` in the installation at `root` and removes the other,
+    /// asking the world through `settings`, with a job nothing cancels and nobody follows.
+    fn discarded_with(
+        root: &Path,
+        expansion: Expansion,
+        kept: TreeName,
+        settings: &ExpansionSettings<'_>,
+    ) -> Result<ExpansionRemoved, ExpansionFailure> {
+        let cancel = Cancel::default();
+        keep_with(root, expansion, kept, &running(), &quiet(&cancel), settings)
+    }
+
+    /// Keeps the tree as [`discarded_with`] does, with the world as the tests give it.
+    fn discarded(
+        root: &Path,
+        expansion: Expansion,
+        kept: TreeName,
+    ) -> Result<ExpansionRemoved, ExpansionFailure> {
+        discarded_with(root, expansion, kept, &standing_in(&NoFaults, &FOLDERS))
+    }
+
+    /// Makes the removal or the discard `request` asks of `expansion` in the installation at
+    /// `root`, with `job`, asking the world through `settings`.
+    fn made_with(
+        root: &Path,
+        expansion: Expansion,
+        request: ChangeRequest,
+        job: &Job<'_>,
+        settings: &ExpansionSettings<'_>,
+    ) -> Result<ExpansionRemoved, ExpansionFailure> {
+        match request {
+            ChangeRequest::Remove => remove_with(root, expansion, &running(), job, settings),
+            ChangeRequest::Keep(kept) => {
+                keep_with(root, expansion, kept, &running(), job, settings)
+            }
+        }
+    }
+
+    /// Lays out both of `expansion`'s trees beside its receipt in the installation at `root`.
+    fn conflict(root: &Path, expansion: Expansion) {
+        lay_out(root, expansion, TreeName::On);
+        lay_out(root, expansion, TreeName::Off);
+    }
+
+    /// Lays out the N64 expansion's tree that is on beside its receipt in the installation at
+    /// `root`: what a removal takes.
+    fn lay_on(root: &Path) {
+        lay_out(root, Expansion::N64, TreeName::On);
+    }
+
+    /// Lays out both of the N64 expansion's trees beside its receipt in the installation at
+    /// `root`: what a discard resolves.
+    fn lay_both(root: &Path) {
+        conflict(root, Expansion::N64);
+    }
+
+    /// Every entry of the expansion's folder at `folder`, each with its time of change, but the
+    /// folder's own and those of the tree `gone`: what a discard of that tree leaves as it was.
+    fn all_but(folder: &Path, gone: TreeName) -> BTreeMap<PathBuf, EntryState> {
+        snapshot(folder)
+            .unwrap()
+            .into_iter()
+            .filter(|(path, _)| !path.as_os_str().is_empty() && !path.starts_with(gone.as_str()))
+            .collect()
+    }
+
     /// The failure `result` gave, which must leave nothing changed and be of the rule `rule`.
     #[track_caller]
     fn refused(result: Result<ExpansionRemoved, ExpansionFailure>, rule: &str) -> ExpansionError {
@@ -331,18 +488,20 @@ mod tests {
         }
     }
 
-    /// A move that refuses to put the N64 receipt aside into a removal's retired folder, without
+    /// A move that refuses to put the N64 expansion's `name` aside into a retired folder, without
     /// making it, and makes every other move as the launcher makes it.
-    fn refusing_the_receipt(from: &Path, to: &Path) -> io::Result<()> {
-        let aside = to.file_name() == Some(OsStr::new(EXPANSION_RECEIPT))
-            && to
-                .parent()
-                .and_then(Path::file_name)
-                .is_some_and(|folder| folder.to_string_lossy().starts_with(N64_RETIRED_PREFIX));
-        if aside {
-            Err(io::Error::other("refused"))
-        } else {
-            rename_noreplace(from, to)
+    fn refusing_to_retire(name: &'static str) -> impl Fn(&Path, &Path) -> io::Result<()> {
+        move |from, to| {
+            let aside = to.file_name() == Some(OsStr::new(name))
+                && to.parent().and_then(Path::file_name).is_some_and(|folder| {
+                    let folder = folder.to_string_lossy();
+                    folder.starts_with(retired_prefix(Expansion::N64))
+                });
+            if aside {
+                Err(io::Error::other("refused"))
+            } else {
+                rename_noreplace(from, to)
+            }
         }
     }
 
@@ -362,6 +521,47 @@ mod tests {
         let mut receipt: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         receipt["source"]["path"] = json!(dump.to_str().unwrap());
         fs::write(&path, pretty_json(&receipt)).unwrap();
+    }
+
+    /// Makes the receipt in the expansion's folder `folder` one a later launcher wrote.
+    fn newer_receipt(folder: &Path) {
+        let path = folder.join(EXPANSION_RECEIPT);
+        let mut receipt: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        receipt["minLauncher"] = json!("9.0.0");
+        fs::write(&path, pretty_json(&receipt)).unwrap();
+    }
+
+    /// Puts, in place of the tree `tree` in the N64 expansion's folder `folder`, a link to a folder
+    /// beside the installation.
+    fn link_at(folder: &Path, tree: &str) {
+        fs::remove_dir_all(folder.join(tree)).unwrap();
+        let elsewhere = folder.parent().unwrap().parent().unwrap().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        link_folder(&folder.join(tree), &elsewhere).unwrap();
+    }
+
+    /// Makes the game's settings in the installation the N64 expansion's folder `folder` lies in
+    /// name a save folder inside its tree `tree`.
+    fn saves_inside(folder: &Path, tree: &str) {
+        write_settings(
+            folder.parent().unwrap(),
+            &naming(&format!("n64/{tree}/saves")),
+        );
+    }
+
+    /// Makes the game's settings in the installation the expansion's folder `folder` lies in
+    /// longer than they may be read.
+    fn settings_unread(folder: &Path) {
+        let past = usize::try_from(MAX_JSON_LEN).unwrap() + 1;
+        write_settings(folder.parent().unwrap(), &vec![b' '; past]);
+    }
+
+    /// Keeps a dump inside the tree `tree` of the expansion's folder `folder`, which its receipt
+    /// remembers.
+    fn dump_inside(folder: &Path, tree: &str) {
+        let inside = folder.join(tree).join("legends.z64");
+        fs::write(&inside, b"a dump").unwrap();
+        remembering(folder, &inside);
     }
 
     /// Every entry of the installation at `root` outside the launcher's state and `expansion`'s
@@ -407,7 +607,10 @@ mod tests {
         assert_eq!(journal.get("staging"), None);
         assert_eq!(journal.get("receipt"), None);
         let retired = journal["retired"].as_str().unwrap();
-        assert!(retired.starts_with(N64_RETIRED_PREFIX), "{retired}");
+        assert!(
+            retired.starts_with(retired_prefix(Expansion::N64)),
+            "{retired}"
+        );
         // The player's file stays, and so does the folder it is in.
         assert_eq!(names_in(&folder), ["notes.txt"]);
         assert_eq!(fs::read(&notes).unwrap(), b"the player's");
@@ -702,8 +905,9 @@ mod tests {
         let (_dir, root) = installation();
         lay_out(&root, Expansion::N64, TreeName::On);
         let before = bytes_as_they_are(&root);
+        let refusing = refusing_to_retire(EXPANSION_RECEIPT);
         let settings = ExpansionSettings {
-            rename: &refusing_the_receipt,
+            rename: &refusing,
             ..standing_in(&NoFaults, &FOLDERS)
         };
         let failure = removed_with(&root, Expansion::N64, &settings).unwrap_err();
@@ -724,8 +928,9 @@ mod tests {
         lay_out(&root, Expansion::N64, TreeName::On);
         let before = bytes_as_they_are(&root);
         let stop = FailAt::new(FaultPoint::ExpansionRollback, 1);
+        let refusing = refusing_to_retire(EXPANSION_RECEIPT);
         let settings = ExpansionSettings {
-            rename: &refusing_the_receipt,
+            rename: &refusing,
             ..standing_in(&stop, &FOLDERS)
         };
         let failure = removed_with(&root, Expansion::N64, &settings).unwrap_err();
@@ -768,10 +973,27 @@ mod tests {
 
     #[test]
     fn the_game_running_holds_the_removal() {
+        held_while_the_game_runs(ChangeRequest::Remove, lay_on, ExpansionState::Absent);
+    }
+
+    #[test]
+    fn the_game_running_holds_a_discard() {
+        held_while_the_game_runs(
+            ChangeRequest::Keep(TreeName::On),
+            lay_both,
+            ExpansionState::On,
+        );
+    }
+
+    /// Holds the change `request` asks of the N64 expansion, in an installation where `lay` laid
+    /// out what it needs, to hold while the game runs, which closes once the player is told the
+    /// change waits for it: the change holds before it writes its journal, with nothing moved,
+    /// and then stands, leaving the expansion `after`.
+    fn held_while_the_game_runs(request: ChangeRequest, lay: fn(&Path), after: ExpansionState) {
         let (_dir, root) = installation();
-        lay_out(&root, Expansion::N64, TreeName::On);
+        lay(&root);
         let folder_before = snapshot(&root.join("n64")).unwrap();
-        // The game runs until the player is told the removal waits for it, and closes it then.
+        // The game runs until the player is told the change waits for it, and closes it then.
         let running_game = AtomicBool::new(true);
         let seen = Mutex::new(None);
         let close = |_: Hold| {
@@ -796,7 +1018,7 @@ mod tests {
             cancel: &cancel,
             progress: &heard,
         };
-        let done = remove_with(&root, Expansion::N64, &running(), &job, &settings);
+        let done = made_with(&root, Expansion::N64, request, &job, &settings);
         assert!(done.is_ok(), "{done:?}");
         assert_eq!(
             heard.holds(),
@@ -808,11 +1030,279 @@ mod tests {
             Some((Vec::<String>::new(), folder_before))
         );
         assert_eq!(heard.phases(), [CHECK_INSTALLED.0, REMOVE.0, CLEANUP.0]);
-        assert_eq!(
-            status(&root, Expansion::N64, &running()).state,
-            ExpansionState::Absent
-        );
+        assert_eq!(status(&root, Expansion::N64, &running()).state, after);
         assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn keeping_one_tree_removes_the_other() {
+        for (expansion, kept, state) in [
+            (Expansion::N64, TreeName::On, ExpansionState::On),
+            (Expansion::Dreamcast, TreeName::Off, ExpansionState::Off),
+        ] {
+            let case = format!("{expansion:?} keeping {kept:?}");
+            let (_dir, root) = installation();
+            conflict(&root, expansion);
+            let folder = root.join(expansion.as_str());
+            fs::write(folder.join("notes.txt"), b"the player's").unwrap();
+            let gone = kept.other();
+            let before = (all_but(&folder, gone), outside(&root, expansion));
+            // What the journal lists as the one move is next.
+            let seen = Mutex::new(None);
+            let look = || {
+                *seen.lock().unwrap() = journal_at(&root, expansion);
+                Ok(())
+            };
+            let swapping = OnPass::new(FaultPoint::ExpansionCommit, 1, &look);
+            let settings = standing_in(&swapping, &FOLDERS);
+            let done = discarded_with(&root, expansion, kept, &settings).unwrap();
+            assert_eq!(done.expansion, expansion, "{case}");
+            assert_eq!(done.retired, [gone.as_str()], "{case}");
+            assert_eq!(done.kept, ["notes.txt"], "{case}");
+            assert_eq!(done.notices, [], "{case}");
+            let journal = seen.lock().unwrap().take().unwrap();
+            assert_eq!(journal["phase"], json!("swapping"), "{case}");
+            assert_eq!(journal["change"], json!("discard"), "{case}");
+            assert_eq!(journal["platform"], json!(expansion.as_str()), "{case}");
+            assert_eq!(journal["retire"], json!([gone.as_str()]), "{case}");
+            assert_eq!(journal["publish"], json!([]), "{case}");
+            assert_eq!(journal["madeFolder"], json!(false), "{case}");
+            assert_eq!(journal.get("staging"), None, "{case}");
+            assert_eq!(journal.get("receipt"), None, "{case}");
+            let retired = journal["retired"].as_str().unwrap();
+            assert!(retired.starts_with(retired_prefix(expansion)), "{retired}");
+            // The tree kept, its receipt and the player's file stand as they were, each to its
+            // time of change, and so does every other name of the installation's.
+            assert_eq!(
+                (all_but(&folder, gone), outside(&root, expansion)),
+                before,
+                "{case}"
+            );
+            assert!(!folder.join(gone.as_str()).exists(), "{case}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
+            assert_eq!(status(&root, expansion, &running()).state, state, "{case}");
+        }
+    }
+
+    #[test]
+    fn keeping_the_only_tree_changes_nothing() {
+        for kept in [TreeName::On, TreeName::Off] {
+            let (_dir, root) = installation();
+            lay_out(&root, Expansion::N64, kept);
+            fs::write(root.join("n64").join("notes.txt"), b"the player's").unwrap();
+            let before = as_it_is(&root);
+            // A game that runs holds nothing that has nothing to do: were it held, the game
+            // would close as it is told, and the hold would show.
+            let running_game = AtomicBool::new(true);
+            let close = |_: Hold| running_game.store(false, Ordering::SeqCst);
+            let heard = Heard::new(&close);
+            let game = |_: &Path| {
+                if running_game.load(Ordering::SeqCst) {
+                    Err(GameUseError::Running)
+                } else {
+                    Ok(())
+                }
+            };
+            let settings = ExpansionSettings {
+                game_closed: &game,
+                ..standing_in(&NoFaults, &FOLDERS)
+            };
+            let cancel = Cancel::default();
+            let job = Job {
+                cancel: &cancel,
+                progress: &heard,
+            };
+            let done = keep_with(&root, Expansion::N64, kept, &running(), &job, &settings).unwrap();
+            assert_eq!(done.retired, Vec::<String>::new(), "{kept:?}");
+            assert_eq!(done.kept, ["notes.txt"], "{kept:?}");
+            assert_eq!(done.notices, [], "{kept:?}");
+            assert_eq!(heard.holds(), [], "{kept:?}");
+            assert_eq!(heard.phases(), [CHECK_INSTALLED.0], "{kept:?}");
+            assert_eq!(as_it_is(&root), before, "{kept:?}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn keeping_a_missing_tree_is_absent() {
+        // The other tree alone, or nothing of the expansion's.
+        for (standing, kept) in [
+            (Some(TreeName::Off), TreeName::On),
+            (Some(TreeName::On), TreeName::Off),
+            (None, TreeName::On),
+        ] {
+            let (_dir, root) = installation();
+            if let Some(tree) = standing {
+                lay_out(&root, Expansion::N64, tree);
+            }
+            let before = as_it_is(&root);
+            let error = refused(discarded(&root, Expansion::N64, kept), "absent");
+            assert!(matches!(error, ExpansionError::Absent), "{error:?}");
+            assert_eq!(as_it_is(&root), before, "{standing:?} keeping {kept:?}");
+        }
+    }
+
+    #[test]
+    fn a_conflict_is_resolved_whatever_the_receipt() {
+        // No receipt beside the two trees, or one that cannot be read: the player chose the tree
+        // to keep, and what stands at the receipt's name stays as it stood.
+        for receipt in [None, Some(&b"not json"[..])] {
+            let (_dir, root) = installation();
+            conflict(&root, Expansion::N64);
+            let path = receipt_at(&root, Expansion::N64);
+            match receipt {
+                None => fs::remove_file(&path).unwrap(),
+                Some(bytes) => fs::write(&path, bytes).unwrap(),
+            }
+            let done = discarded(&root, Expansion::N64, TreeName::Off).unwrap();
+            assert_eq!(done.retired, [EXTRACTED], "{receipt:?}");
+            assert_eq!(fs::read(&path).ok().as_deref(), receipt);
+            assert!(root.join("n64").join(EXTRACTED_OFF).is_dir());
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{receipt:?}");
+            let after = status(&root, Expansion::N64, &running());
+            let expected = match receipt {
+                None => (ExpansionState::Foreign, None),
+                Some(_) => (
+                    ExpansionState::Damaged,
+                    Some(StatusReason::ReceiptUnreadable),
+                ),
+            };
+            assert_eq!((after.state, after.reason), expected);
+        }
+    }
+
+    #[test]
+    fn what_the_player_keeps_in_the_tree_kept_refuses_nothing() {
+        let (_dir, root) = installation();
+        conflict(&root, Expansion::N64);
+        let folder = root.join("n64");
+        saves_inside(&folder, EXTRACTED);
+        dump_inside(&folder, EXTRACTED);
+        let dump = folder.join(EXTRACTED).join("legends.z64");
+        // Kept, the tree that is on keeps the saves and the dump in it; the other goes.
+        let done = discarded(&root, Expansion::N64, TreeName::On).unwrap();
+        assert_eq!(done.retired, [EXTRACTED_OFF]);
+        assert_eq!(fs::read(&dump).unwrap(), b"a dump");
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_discard_failing_before_its_move_is_taken_back() {
+        // A failure once the journal is written and before the move changes nothing; a move that
+        // fails is taken back, the journal moved to rolling back first.
+        let refusing = refusing_to_retire(EXTRACTED_OFF);
+        let fail = FailAt::new(FaultPoint::ExpansionCommit, 1);
+        let cases: [(&str, ExpansionSettings<'_>, Changes); 2] = [
+            ("the journal", standing_in(&fail, &FOLDERS), Changes::None),
+            (
+                "the move",
+                ExpansionSettings {
+                    rename: &refusing,
+                    ..standing_in(&NoFaults, &FOLDERS)
+                },
+                Changes::RolledBack,
+            ),
+        ];
+        for (case, settings, changes) in cases {
+            let (_dir, root) = installation();
+            conflict(&root, Expansion::N64);
+            let exactly = as_it_is(&root);
+            let before = bytes_as_they_are(&root);
+            let failure =
+                discarded_with(&root, Expansion::N64, TreeName::On, &settings).unwrap_err();
+            assert_eq!(failure.error.rule(), "io", "{case}: {failure:?}");
+            assert_eq!(failure.changes, changes, "{case}");
+            assert_eq!(bytes_as_they_are(&root), before, "{case}");
+            if changes == Changes::None {
+                assert_eq!(as_it_is(&root), exactly, "{case}");
+            }
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
+            assert_eq!(
+                status(&root, Expansion::N64, &running()).state,
+                ExpansionState::Conflict,
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_discard_failing_past_its_move_is_finished_by_the_next_start() {
+        // Once the tree not kept is aside the discard stands: a failure after it is told, the
+        // journal kept at the phase the next start finishes it from. Its cleanup removes the
+        // retired folder and then the journal, and never the expansion's folder.
+        let cases = [
+            (
+                (FaultPoint::ExpansionRetire, 1),
+                Some("swapping"),
+                ExpansionRecovery::Finished,
+            ),
+            (
+                (FaultPoint::ExpansionCommit, 2),
+                Some("committed"),
+                ExpansionRecovery::CleanedUp,
+            ),
+            (
+                (FaultPoint::ExpansionCleanup, 1),
+                Some("committed"),
+                ExpansionRecovery::CleanedUp,
+            ),
+            (
+                (FaultPoint::ExpansionCleanup, 2),
+                None,
+                ExpansionRecovery::Nothing,
+            ),
+        ];
+        for ((point, at), phase, recovery) in cases {
+            let case = format!("{point:?}:{at}");
+            let (_dir, root) = installation();
+            conflict(&root, Expansion::N64);
+            let folder = root.join("n64");
+            let before = all_but(&folder, TreeName::Off);
+            let fail = FailAt::new(point, at);
+            let done = discarded_with(
+                &root,
+                Expansion::N64,
+                TreeName::On,
+                &standing_in(&fail, &FOLDERS),
+            )
+            .unwrap_or_else(|failure| panic!("{case}: {failure:?}"));
+            assert!(
+                matches!(
+                    done.notices.as_slice(),
+                    [ExpansionNotice::CleanupLeft { .. }]
+                ),
+                "{case}: {:?}",
+                done.notices
+            );
+            let journal = journal_at(&root, Expansion::N64);
+            assert_eq!(
+                journal.map(|journal| journal["phase"].clone()),
+                phase.map(|phase| json!(phase)),
+                "{case}"
+            );
+            assert!(!folder.join(EXTRACTED_OFF).exists(), "{case}");
+            assert_eq!(recovered_at(&root).n64, recovery, "{case}");
+            assert_eq!(all_but(&folder, TreeName::Off), before, "{case}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
+            assert_eq!(
+                status(&root, Expansion::N64, &running()).state,
+                ExpansionState::On,
+                "{case}"
+            );
+        }
+        // A third pass of the cleanup would be the expansion's folder's, which a discard leaves.
+        let (_dir, root) = installation();
+        conflict(&root, Expansion::N64);
+        let past = FailAt::new(FaultPoint::ExpansionCleanup, 3);
+        let done = discarded_with(
+            &root,
+            Expansion::N64,
+            TreeName::On,
+            &standing_in(&past, &FOLDERS),
+        )
+        .unwrap();
+        assert_eq!(done.notices, []);
+        assert!(root.join("n64").join(EXTRACTED).is_dir());
     }
 
     #[test]
@@ -864,26 +1354,30 @@ mod tests {
         (dir, root)
     }
 
-    /// Holds the plan of a removal of the N64 expansion and the removal itself to refuse the
-    /// folder `lay` lays out by the rule `rule`, neither changing anything in it or beside it;
-    /// `what` names the case.
-    fn agree(what: &str, rule: &str, lay: &dyn Fn() -> Laid) {
+    /// An installation with both of the N64 expansion's trees beside its receipt, with `change`
+    /// then made to what stands in the expansion's folder.
+    fn conflicted(change: &dyn Fn(&Path)) -> Laid {
+        let (dir, root) = installation();
+        conflict(&root, Expansion::N64);
+        change(&root.join("n64"));
+        (dir, root)
+    }
+
+    /// Holds the plan of the removal or the discard `request` asks of the N64 expansion, and the
+    /// change itself, to refuse the folder `lay` lays out by the rule `rule`, neither changing
+    /// anything in it or beside it; `what` names the case.
+    fn agree(what: &str, rule: &str, request: ChangeRequest, lay: &dyn Fn() -> Laid) {
         let (dir, root) = lay();
         let before = contents(dir.path());
         let settings = standing_in(&NoFaults, &FOLDERS);
-        let planned = plan_change_with(
-            &root,
-            Expansion::N64,
-            ChangeRequest::Remove,
-            &running(),
-            &settings,
-        );
+        let planned = plan_change_with(&root, Expansion::N64, request, &running(), &settings);
         match planned {
             Err(error) => assert_eq!(error.rule(), rule, "{what}: the plan's {error:?}"),
             Ok(plan) => panic!("{what}: {plan:?}"),
         }
         assert_eq!(contents(dir.path()), before, "{what}: the plan");
-        match removed_with(&root, Expansion::N64, &settings) {
+        let cancel = Cancel::default();
+        match made_with(&root, Expansion::N64, request, &quiet(&cancel), &settings) {
             Err(failure) => {
                 assert_eq!(failure.error.rule(), rule, "{what}: {failure:?}");
                 assert_eq!(failure.changes, Changes::None, "{what}");
@@ -891,6 +1385,94 @@ mod tests {
             Ok(done) => panic!("{what}: {done:?}"),
         }
         assert_eq!(contents(dir.path()), before, "{what}");
+    }
+
+    #[test]
+    fn every_refusal_of_a_discard_is_its_plans() {
+        let linked_root = || {
+            let (dir, root) = conflicted(&|_| {});
+            let linked = dir.path().join("linked");
+            link_folder(&linked, &root).unwrap();
+            (dir, linked)
+        };
+        let later_journal = || {
+            let (dir, root) = conflicted(&|_| {});
+            let later = json!({"schema": 1, "minLauncher": "9.0.0", "phase": "staged"});
+            write_journal(&root, Expansion::Dreamcast, &pretty_json(&later));
+            (dir, root)
+        };
+        let older_launcher = || {
+            let (dir, root) = installation_of("1.0.0-beta.1");
+            conflict(&root, Expansion::N64);
+            (dir, root)
+        };
+        let journal_unreadable = || {
+            let (dir, root) = conflicted(&|_| {});
+            write_journal(&root, Expansion::N64, UNREADABLE_JOURNAL);
+            (dir, root)
+        };
+        let nothing = |folder: &Path| fs::remove_dir_all(folder).unwrap();
+        let kept_gone = |folder: &Path| fs::remove_dir_all(folder.join(EXTRACTED)).unwrap();
+        let file_at_tree = |folder: &Path| {
+            fs::remove_dir_all(folder.join(EXTRACTED_OFF)).unwrap();
+            fs::write(folder.join(EXTRACTED_OFF), b"not a tree").unwrap();
+        };
+        let folder_at_receipt = |folder: &Path| {
+            fs::remove_file(folder.join(EXPANSION_RECEIPT)).unwrap();
+            fs::create_dir(folder.join(EXPANSION_RECEIPT)).unwrap();
+        };
+        let cases: [(&str, &str, &dyn Fn() -> Laid); 15] = [
+            ("an alpha folder", "baseMissing", &|| no_installation(true)),
+            ("an empty folder", "baseMissing", &|| no_installation(false)),
+            ("a link to the installation", "baseMissing", &linked_root),
+            (
+                "a later launcher's journal",
+                "newerLauncher",
+                &later_journal,
+            ),
+            (
+                "a launcher older than the installation",
+                "olderLauncher",
+                &older_launcher,
+            ),
+            (
+                "its journal unreadable",
+                "journalUnreadable",
+                &journal_unreadable,
+            ),
+            ("a receipt a later launcher wrote", "newerReceipt", &|| {
+                conflicted(&newer_receipt)
+            }),
+            ("nothing of the expansion", "absent", &|| {
+                conflicted(&nothing)
+            }),
+            ("the tree to keep gone", "absent", &|| {
+                conflicted(&kept_gone)
+            }),
+            ("a file at the other tree's name", "foreign", &|| {
+                conflicted(&file_at_tree)
+            }),
+            ("a folder at the receipt's name", "foreign", &|| {
+                conflicted(&folder_at_receipt)
+            }),
+            ("a link at the other tree's name", "links", &|| {
+                conflicted(&|folder: &Path| link_at(folder, EXTRACTED_OFF))
+            }),
+            ("the saves inside the other tree", "savesInside", &|| {
+                conflicted(&|folder: &Path| saves_inside(folder, EXTRACTED_OFF))
+            }),
+            ("settings past their bound", "settingsUnread", &|| {
+                conflicted(&settings_unread)
+            }),
+            (
+                "the remembered dump inside the other tree",
+                "dumpInside",
+                &|| conflicted(&|folder: &Path| dump_inside(folder, EXTRACTED_OFF)),
+            ),
+        ];
+        for (what, rule, lay) in cases {
+            agree(what, rule, ChangeRequest::Keep(TreeName::On), lay);
+        }
     }
 
     #[test]
@@ -922,34 +1504,10 @@ mod tests {
             write_journal(&root, Expansion::Dreamcast, UNREADABLE_JOURNAL);
             (dir, root)
         };
-        let newer_receipt = |folder: &Path| {
-            let path = folder.join(EXPANSION_RECEIPT);
-            let mut receipt: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-            receipt["minLauncher"] = json!("9.0.0");
-            fs::write(&path, pretty_json(&receipt)).unwrap();
-        };
         let nothing = |folder: &Path| fs::remove_dir_all(folder).unwrap();
         let foreign = |folder: &Path| fs::remove_file(folder.join(EXPANSION_RECEIPT)).unwrap();
         let file_at_tree = |folder: &Path| {
             fs::write(folder.join(EXTRACTED_OFF), b"not a tree").unwrap();
-        };
-        let link_at_tree = |folder: &Path| {
-            fs::remove_dir_all(folder.join(EXTRACTED)).unwrap();
-            let elsewhere = folder.parent().unwrap().parent().unwrap().join("elsewhere");
-            fs::create_dir(&elsewhere).unwrap();
-            link_folder(&folder.join(EXTRACTED), &elsewhere).unwrap();
-        };
-        let saves_inside = |folder: &Path| {
-            write_settings(folder.parent().unwrap(), &naming("n64/extracted/saves"));
-        };
-        let settings_unread = |folder: &Path| {
-            let past = usize::try_from(MAX_JSON_LEN).unwrap() + 1;
-            write_settings(folder.parent().unwrap(), &vec![b' '; past]);
-        };
-        let dump_inside = |folder: &Path| {
-            let inside = folder.join(EXTRACTED).join("legends.z64");
-            fs::write(&inside, b"a dump").unwrap();
-            remembering(folder, &inside);
         };
         let cases: [(&str, &str, &dyn Fn() -> Laid); 15] = [
             ("an alpha folder", "baseMissing", &|| no_installation(true)),
@@ -984,20 +1542,20 @@ mod tests {
                 changed(&file_at_tree)
             }),
             ("a link at a tree's name", "links", &|| {
-                changed(&link_at_tree)
+                changed(&|folder: &Path| link_at(folder, EXTRACTED))
             }),
             ("the saves inside the tree", "savesInside", &|| {
-                changed(&saves_inside)
+                changed(&|folder: &Path| saves_inside(folder, EXTRACTED))
             }),
             ("settings past their bound", "settingsUnread", &|| {
                 changed(&settings_unread)
             }),
             ("the remembered dump inside the tree", "dumpInside", &|| {
-                changed(&dump_inside)
+                changed(&|folder: &Path| dump_inside(folder, EXTRACTED))
             }),
         ];
         for (what, rule, lay) in cases {
-            agree(what, rule, lay);
+            agree(what, rule, ChangeRequest::Remove, lay);
         }
     }
 
@@ -1006,37 +1564,43 @@ mod tests {
     fn another_device_is_refused() {
         use std::os::unix::fs::MetadataExt;
 
-        let (_dir, root) = installation();
-        lay_out(&root, Expansion::N64, TreeName::On);
-        let tree = tree_at(&root, Expansion::N64);
-        let device_of = |path: &Path| -> io::Result<u64> {
-            let device = fs::metadata(path)?.dev();
-            Ok(if path == tree { device + 1 } else { device })
-        };
-        let settings = ExpansionSettings {
-            device_of: &device_of,
-            ..standing_in(&NoFaults, &FOLDERS)
-        };
-        let planned = plan_change_with(
-            &root,
-            Expansion::N64,
-            ChangeRequest::Remove,
-            &running(),
-            &settings,
-        );
-        assert!(
-            matches!(&planned, Err(ExpansionError::OtherVolume { path }) if *path == tree),
-            "{planned:?}"
-        );
-        let before = as_it_is(&root);
-        match refused(
-            removed_with(&root, Expansion::N64, &settings),
-            "otherVolume",
-        ) {
-            ExpansionError::OtherVolume { path } => assert_eq!(path, tree),
-            other => panic!("{other:?}"),
+        // The removal of the tree that is on, and the discard of the tree that is off, each found
+        // on another device than the launcher's state.
+        for request in [ChangeRequest::Remove, ChangeRequest::Keep(TreeName::On)] {
+            let (_dir, root) = installation();
+            let name = match request {
+                ChangeRequest::Remove => {
+                    lay_on(&root);
+                    EXTRACTED
+                }
+                ChangeRequest::Keep(kept) => {
+                    lay_both(&root);
+                    kept.other().as_str()
+                }
+            };
+            let tree = root.join("n64").join(name);
+            let device_of = |path: &Path| -> io::Result<u64> {
+                let device = fs::metadata(path)?.dev();
+                Ok(if path == tree { device + 1 } else { device })
+            };
+            let settings = ExpansionSettings {
+                device_of: &device_of,
+                ..standing_in(&NoFaults, &FOLDERS)
+            };
+            let planned = plan_change_with(&root, Expansion::N64, request, &running(), &settings);
+            assert!(
+                matches!(&planned, Err(ExpansionError::OtherVolume { path }) if *path == tree),
+                "{planned:?}"
+            );
+            let before = as_it_is(&root);
+            let cancel = Cancel::default();
+            let made = made_with(&root, Expansion::N64, request, &quiet(&cancel), &settings);
+            match refused(made, "otherVolume") {
+                ExpansionError::OtherVolume { path } => assert_eq!(path, tree),
+                other => panic!("{other:?}"),
+            }
+            assert_eq!(as_it_is(&root), before, "{request:?}");
         }
-        assert_eq!(as_it_is(&root), before);
     }
 
     #[cfg(target_os = "linux")]
@@ -1064,12 +1628,26 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_removal_keeps_the_system_awake() {
+        kept_awake(ChangeRequest::Remove, lay_on);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_discard_keeps_the_system_awake() {
+        kept_awake(ChangeRequest::Keep(TreeName::On), lay_both);
+    }
+
+    /// Holds the change `request` asks of the N64 expansion, in an installation where `lay` laid
+    /// out what it needs, to keep the system out of idle sleep while its moves are made, and to
+    /// ask no more of it once it ends.
+    #[cfg(windows)]
+    fn kept_awake(request: ChangeRequest, lay: fn(&Path)) {
         use gdl_files::{PhaseId, Progress, RelPath};
         use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
 
         use crate::platform;
 
-        /// A progress that reads the thread's requests as the removal's moves begin.
+        /// A progress that reads the thread's requests as the change's moves begin.
         #[derive(Default)]
         struct Awake {
             state: Mutex<Option<u32>>,
@@ -1086,7 +1664,7 @@ mod tests {
         }
 
         let (_dir, root) = installation();
-        lay_out(&root, Expansion::N64, TreeName::On);
+        lay(&root);
         let before = platform::execution_state();
         let awake = Awake::default();
         let cancel = Cancel::default();
@@ -1095,12 +1673,13 @@ mod tests {
             progress: &awake,
         };
         let settings = standing_in(&NoFaults, &FOLDERS);
-        remove_with(&root, Expansion::N64, &running(), &job, &settings).unwrap();
+        made_with(&root, Expansion::N64, request, &job, &settings).unwrap();
         assert_eq!(
             *awake.state.lock().unwrap(),
-            Some(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+            Some(ES_CONTINUOUS | ES_SYSTEM_REQUIRED),
+            "{request:?}"
         );
-        assert_eq!(platform::execution_state(), before);
+        assert_eq!(platform::execution_state(), before, "{request:?}");
     }
 
     /// The variable that makes a run of this test program remove an expansion from the system's
@@ -1113,6 +1692,18 @@ mod tests {
     #[cfg(windows)]
     const REMOVING_TEST: &str = "expansions::remove::tests::removing_from_the_default_error_mode";
 
+    /// The variable that makes a run of this test program keep one of an expansion's trees from
+    /// the system's default error mode, in `a_discard_fails_critical_errors_without_a_dialog`.
+    /// Unset, as in a run of the tests, that part does nothing.
+    #[cfg(windows)]
+    const DISCARD_ERROR_MODE_CHILD: &str = "GDL_EXPANSION_DISCARD_ERROR_MODE_CHILD";
+
+    /// The test that a child run of this program, started in the default error mode, runs alone
+    /// to keep one of an expansion's trees.
+    #[cfg(windows)]
+    const DISCARDING_TEST: &str =
+        "expansions::remove::tests::discarding_from_the_default_error_mode";
+
     /// The removal is made in a child started in the system's default error mode, which shows
     /// critical errors, as a launcher started from Explorer is.
     #[cfg(windows)]
@@ -1121,19 +1712,52 @@ mod tests {
         crate::default_error_mode::run_in_default_error_mode(REMOVING_TEST, ERROR_MODE_CHILD);
     }
 
-    /// The child's part of `fails_critical_errors_without_a_dialog`: the expansion it removes is
-    /// laid out by hand, so that no job has run in the child before the removal.
+    /// The discard is made in a child started in the system's default error mode, as the removal
+    /// is in `fails_critical_errors_without_a_dialog`.
+    #[cfg(windows)]
+    #[test]
+    fn a_discard_fails_critical_errors_without_a_dialog() {
+        crate::default_error_mode::run_in_default_error_mode(
+            DISCARDING_TEST,
+            DISCARD_ERROR_MODE_CHILD,
+        );
+    }
+
+    /// The child's part of `fails_critical_errors_without_a_dialog`.
     #[cfg(windows)]
     #[test]
     fn removing_from_the_default_error_mode() {
+        changed_from_the_default_error_mode(ERROR_MODE_CHILD, ChangeRequest::Remove, lay_on);
+    }
+
+    /// The child's part of `a_discard_fails_critical_errors_without_a_dialog`.
+    #[cfg(windows)]
+    #[test]
+    fn discarding_from_the_default_error_mode() {
+        changed_from_the_default_error_mode(
+            DISCARD_ERROR_MODE_CHILD,
+            ChangeRequest::Keep(TreeName::On),
+            lay_both,
+        );
+    }
+
+    /// In a child run with the variable `child` set, makes the change `request` asks of the N64
+    /// expansion, laid out by `lay` by hand so that no job has run in the child before the change,
+    /// holds the process's error mode to fail critical errors from before the change's first
+    /// look on, and ends the child with [`ERROR_MODE_CHECKED`]; without the variable it does
+    /// nothing.
+    ///
+    /// [`ERROR_MODE_CHECKED`]: crate::default_error_mode::ERROR_MODE_CHECKED
+    #[cfg(windows)]
+    fn changed_from_the_default_error_mode(child: &str, request: ChangeRequest, lay: fn(&Path)) {
         use gdl_files::{PhaseId, Progress, RelPath};
         use windows_sys::Win32::System::Diagnostics::Debug::SEM_FAILCRITICALERRORS;
 
         use crate::default_error_mode::{ERROR_MODE_CHECKED, started_in_default_error_mode};
         use crate::platform::error_mode;
 
-        /// A progress that reads the process's error mode as the removal's first phase begins,
-        /// before the removal looks at the folder.
+        /// A progress that reads the process's error mode as the change's first phase begins,
+        /// before the change looks at the folder.
         #[derive(Default)]
         struct Mode {
             at_phase: Mutex<Option<u32>>,
@@ -1149,11 +1773,11 @@ mod tests {
             fn advance(&self, _: u64, _: u64, _: Option<&RelPath>) {}
         }
 
-        let Some(started) = started_in_default_error_mode(ERROR_MODE_CHILD) else {
+        let Some(started) = started_in_default_error_mode(child) else {
             return;
         };
         let (dir, root) = installation();
-        lay_out(&root, Expansion::N64, TreeName::On);
+        lay(&root);
         let mode = Mode::default();
         let cancel = Cancel::default();
         let job = Job {
@@ -1161,8 +1785,8 @@ mod tests {
             progress: &mode,
         };
         let settings = standing_in(&NoFaults, &FOLDERS);
-        remove_with(&root, Expansion::N64, &running(), &job, &settings).unwrap();
-        // Critical errors fail calls from before the removal's first look on, and the rest of
+        made_with(&root, Expansion::N64, request, &job, &settings).unwrap();
+        // Critical errors fail calls from before the change's first look on, and the rest of
         // the mode is as it was.
         let failing = started | SEM_FAILCRITICALERRORS;
         assert_eq!(*mode.at_phase.lock().unwrap(), Some(failing));

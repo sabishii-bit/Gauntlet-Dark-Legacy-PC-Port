@@ -173,6 +173,9 @@ pub enum ChangeRequest {
     /// The expansion removed: every name the launcher owns in its folder, with the folder itself
     /// once nothing else is left in it.
     Remove,
+    /// Where both trees stand, the one named kept and the other removed; the receipt and every
+    /// other name in the expansion's folder stay.
+    Keep(TreeName),
 }
 
 /// What a change to an expansion other than an install or a repair would do, judged as its job
@@ -183,7 +186,8 @@ pub struct ChangePlan {
     pub expansion: Expansion,
     /// The change asked for.
     pub request: ChangeRequest,
-    /// Whether what stands is already as the change asks, so that it would change nothing.
+    /// Whether what stands is already as the change asks, so that it would change nothing: the
+    /// tree to keep standing alone.
     pub nothing_to_do: bool,
     /// The tree the change switches, keeps, checks or adopts; none for a removal.
     pub tree: Option<TreeName>,
@@ -193,7 +197,8 @@ pub struct ChangePlan {
     /// The other names in the expansion's folder, which the change would leave as they stand, in
     /// byte order.
     pub kept: Vec<String>,
-    /// How much the trees a removal puts aside hold together; none where no tree stands.
+    /// How much the trees a removal or a discard puts aside hold together; none where it puts
+    /// no tree aside.
     pub size: Option<TreeSize>,
     /// What stands now; [`ExpansionState::Installing`](super::ExpansionState::Installing) for an
     /// unfinished change, which the job recovers first.
@@ -210,8 +215,10 @@ pub struct ChangePlan {
 /// launcher wrote, and on Unix a folder on another device than the launcher's state. A removal is
 /// refused where none of the launcher's names stands, where a tree stands that it wrote no receipt
 /// for, and where the dump its receipt remembers or the game's save folder lies inside what it
-/// moves. The trees the change would put aside are then measured, a walk that refuses a tree
-/// refusing the plan.
+/// moves. Keeping one tree is refused where that tree does not stand, and where the dump the
+/// receipt remembers or the game's save folder lies inside the other tree, which it removes; with
+/// no other tree standing there is nothing to do. The trees the change would put aside are then
+/// measured, a walk that refuses a tree refusing the plan.
 pub fn plan_change(
     root: &Path,
     expansion: Expansion,
@@ -243,13 +250,15 @@ pub(crate) fn plan_change_with(
         running,
         settings,
     )?;
-    let (tree, size) = match request {
-        ChangeRequest::Remove => (None, retired_size(&judged, expansion)?),
+    let (tree, nothing_to_do) = match request {
+        ChangeRequest::Remove => (None, false),
+        ChangeRequest::Keep(kept) => (Some(kept), judged.retire.is_empty()),
     };
+    let size = retired_size(&judged, expansion)?;
     Ok(ChangePlan {
         expansion,
         request,
-        nothing_to_do: false,
+        nothing_to_do,
         tree,
         moved: judged.retire.iter().map(|&name| name.to_owned()).collect(),
         kept: judged.kept.clone(),
@@ -258,11 +267,15 @@ pub(crate) fn plan_change_with(
     })
 }
 
-/// How much the trees of `expansion` that `judged` found standing hold together, each counted as
-/// [`tree_size`] counts it; none where no tree stands.
+/// How much the trees of `expansion` that `judged` found the change puts aside hold together, each
+/// counted as [`tree_size`] counts it; none where it puts no tree aside.
 fn retired_size(judged: &Judged, expansion: Expansion) -> Result<Option<TreeSize>, ExpansionError> {
     let mut total: Option<TreeSize> = None;
-    for &tree in &judged.trees {
+    let retired = judged
+        .trees
+        .iter()
+        .filter(|tree| judged.retire.contains(&tree.as_str()));
+    for &tree in retired {
         let size = tree_size(&judged.root, expansion, tree)?;
         let sum = total.get_or_insert(TreeSize { files: 0, bytes: 0 });
         sum.files = sum.files.saturating_add(size.files);
@@ -1104,6 +1117,49 @@ mod tests {
             matches!(foreign, Err(ExpansionError::Foreign)),
             "{foreign:?}"
         );
+    }
+
+    #[test]
+    fn a_discard_plan_names_what_it_moves_keeps_and_frees() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        install(&root, Expansion::N64, TreeName::Off);
+        let n64 = root.join("n64");
+        fs::write(n64.join("notes.txt"), b"the player's").unwrap();
+        fs::write(n64.join(EXTRACTED).join("old.bin"), vec![0; 4096]).unwrap();
+        let on = tree_size(&root, Expansion::N64, TreeName::On).unwrap();
+        let off = tree_size(&root, Expansion::N64, TreeName::Off).unwrap();
+        assert_ne!(on, off);
+        // Keeping either tree puts the other aside alone, and measures it alone; the receipt
+        // stays beside the tree kept.
+        for (kept, moved, size) in [
+            (TreeName::Off, EXTRACTED, on),
+            (TreeName::On, EXTRACTED_OFF, off),
+        ] {
+            let request = ChangeRequest::Keep(kept);
+            let plan = planned_change(&root, Expansion::N64, request).unwrap();
+            assert_eq!(plan.expansion, Expansion::N64);
+            assert_eq!(plan.request, request);
+            assert!(!plan.nothing_to_do, "{kept:?}");
+            assert_eq!(plan.tree, Some(kept));
+            assert_eq!(plan.moved, [moved]);
+            assert_eq!(plan.kept, ["notes.txt"]);
+            assert_eq!(plan.size, Some(size));
+            assert_eq!(plan.status.state, ExpansionState::Conflict);
+        }
+        // With the tree kept standing alone there is nothing to do.
+        fs::remove_dir_all(n64.join(EXTRACTED)).unwrap();
+        let plan =
+            planned_change(&root, Expansion::N64, ChangeRequest::Keep(TreeName::Off)).unwrap();
+        assert!(plan.nothing_to_do);
+        assert_eq!(plan.tree, Some(TreeName::Off));
+        assert_eq!(plan.moved, Vec::<String>::new());
+        assert_eq!(plan.kept, ["notes.txt"]);
+        assert_eq!(plan.size, None);
+        assert_eq!(plan.status.state, ExpansionState::Off);
+        // The tree to keep gone is absent.
+        let absent = planned_change(&root, Expansion::N64, ChangeRequest::Keep(TreeName::On));
+        assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
     }
 
     #[test]

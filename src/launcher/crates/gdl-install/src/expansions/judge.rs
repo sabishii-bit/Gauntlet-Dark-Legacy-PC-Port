@@ -3,8 +3,8 @@
 //! and may change, for a new tree a path the game reaches files below, the expansion's own journal
 //! readable, the launcher's names in the expansion's folder as the change can take them, on Unix
 //! the expansion's folder on the device of the launcher's state, where a rename reaches, nothing
-//! the player keeps inside what a removal moves, and room for a new tree beside what stands.
-//! Nothing is changed.
+//! the player keeps inside what a removal or a discard moves, and room for a new tree beside what
+//! stands. Nothing is changed.
 
 use std::path::{Path, PathBuf};
 
@@ -46,10 +46,11 @@ pub(crate) struct Judged {
     /// The tree a new tree is published as: the one that stands, so that a tree that is off stays
     /// off, or the tree that is on where none stands.
     pub(crate) tree: TreeName,
-    /// The trees that stand, which the change puts aside, the one that is on first.
+    /// The trees that stand, the one that is on first.
     pub(crate) trees: Vec<TreeName>,
     /// The names the launcher owns that the change puts aside, in the order of its names: every
-    /// one that stands.
+    /// one that stands, or for a discard the tree not kept alone, which is none where the tree kept
+    /// stands alone.
     pub(crate) retire: Vec<&'static str>,
     /// The receipt that stands, when it reads as this launcher's.
     pub(crate) receipt: Option<ExpansionReceipt>,
@@ -173,12 +174,14 @@ impl Room {
 ///    are passed over. A receipt that cannot be read is put aside with its tree. A removal needs
 ///    a name of the launcher's to stand, [`ExpansionError::Absent`] otherwise, and a tree to
 ///    stand only beside its receipt, [`ExpansionError::Foreign`] otherwise; both trees beside it
-///    are removed together;
+///    are removed together. Keeping one tree needs that tree to stand,
+///    [`ExpansionError::Absent`] otherwise, and puts aside the other tree alone, whatever the
+///    receipt, which stays; where the tree kept stands alone it puts aside nothing;
 /// 5. on Unix, the installation's folder, the expansion's and its trees must lie on the device of
 ///    the launcher's state, [`ExpansionError::OtherVolume`] otherwise;
-/// 6. for a removal, the dump its receipt remembers and the game's save folder must lie outside
-///    what it moves, [`ExpansionError::PlayerFilesInside`] otherwise. A new tree's change holds
-///    the dump it reads to the same once it has identified it.
+/// 6. for a removal or a discard, the dump its receipt remembers and the game's save folder must
+///    lie outside what it moves, [`ExpansionError::PlayerFilesInside`] otherwise. A new tree's
+///    change holds the dump it reads to the same once it has identified it.
 ///
 /// A look the system refuses is that refusal. Nothing is changed, and no lock is taken.
 pub(crate) fn judge_change(
@@ -214,7 +217,9 @@ pub(crate) fn judge_change(
     same_device(&root, expansion, &looked, settings)?;
     match judging {
         Judging::NewTree => {}
-        Judging::Request(ChangeRequest::Remove) => judged.refuse_player_files(expansion, &[])?,
+        Judging::Request(ChangeRequest::Remove | ChangeRequest::Keep(_)) => {
+            judged.refuse_player_files(expansion, &[])?;
+        }
     }
     Ok(judged)
 }
@@ -299,21 +304,32 @@ fn judge_names(
         }
         _ => (false, None),
     };
-    let retire: Vec<&'static str> = trees
-        .iter()
-        .map(|tree| tree.as_str())
-        .chain(receipt_stands.then_some(EXPANSION_RECEIPT))
-        .collect();
-    match judging {
-        Judging::NewTree => {}
-        Judging::Request(ChangeRequest::Remove) => {
-            if retire.is_empty() {
+    let retire: Vec<&'static str> = match judging {
+        Judging::NewTree | Judging::Request(ChangeRequest::Remove) => trees
+            .iter()
+            .map(|tree| tree.as_str())
+            .chain(receipt_stands.then_some(EXPANSION_RECEIPT))
+            .collect(),
+        // The player chose the tree to keep, so the other goes whether or not the launcher wrote
+        // the receipt that stays beside it.
+        Judging::Request(ChangeRequest::Keep(kept)) => {
+            if !trees.contains(&kept) {
                 return Err(ExpansionError::Absent);
             }
-            // A tree the launcher wrote no receipt for is no tree of its to remove.
-            if !receipt_stands {
-                return Err(ExpansionError::Foreign);
-            }
+            trees
+                .iter()
+                .filter(|&&tree| tree != kept)
+                .map(|tree| tree.as_str())
+                .collect()
+        }
+    };
+    if judging == Judging::Request(ChangeRequest::Remove) {
+        if retire.is_empty() {
+            return Err(ExpansionError::Absent);
+        }
+        // A tree the launcher wrote no receipt for is no tree of its to remove.
+        if !receipt_stands {
+            return Err(ExpansionError::Foreign);
         }
     }
     let change = match (receipt_stands, trees.first()) {

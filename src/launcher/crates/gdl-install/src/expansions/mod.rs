@@ -47,7 +47,7 @@ pub use receipt::{
     ReceiptRead, VerifiedBy,
 };
 pub(crate) use recover::recover_expansion;
-pub use remove::remove;
+pub use remove::{keep, remove};
 pub use status::{ExpansionState, ExpansionStatus, StatusReason, status};
 
 use crate::catalog::UsedCopy;
@@ -56,8 +56,8 @@ use crate::install::Changes;
 use crate::probe::GameUseError;
 use crate::recover::RecoverError;
 
-/// The phase in which a removal of an expansion, once the game is closed, moves the launcher's
-/// names out of the expansion's folder.
+/// The phase in which a removal of an expansion, or the discard of the one of its two trees not
+/// kept, once the game is closed, moves the launcher's names out of the expansion's folder.
 pub const REMOVE: PhaseId = PhaseId("remove");
 
 /// The phase in which the recovery of whatever jobs were left in an installation finishes or
@@ -92,18 +92,18 @@ pub struct ExpansionInstalled {
     pub notices: Vec<ExpansionNotice>,
 }
 
-/// An expansion taken out of an installation: the launcher's names moved out of its folder and
-/// removed.
+/// An expansion taken out of an installation, or the one of its two trees not kept: the
+/// launcher's names moved out of its folder and removed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExpansionRemoved {
     /// The expansion.
     pub expansion: Expansion,
     /// The names the launcher owns that the change took out of the expansion's folder, in the
-    /// order of its names.
+    /// order of its names: none where the tree to keep stood alone.
     pub retired: Vec<String>,
     /// The other names the change found in the expansion's folder, the player's or another
-    /// program's, which it left as they stood, in byte order. The folder itself is removed only
-    /// where there are none.
+    /// program's, which it left as they stood, in byte order. A removal removes the folder itself
+    /// only where there are none; a discard never does, since the tree kept stands in it.
     pub kept: Vec<String>,
     /// What the player should be told of a change that stands, in the order it came.
     pub notices: Vec<ExpansionNotice>,
@@ -424,7 +424,7 @@ pub(crate) mod tests {
     use super::install::tests::{Dumps, FOLDERS, Heard, Told, standing_in};
     use super::install::{install_with, repair_with};
     use super::journal::tests::{journal_bytes, other_than, running, shaped, write_journal};
-    use super::remove::remove_with;
+    use super::remove::{keep_with, remove_with};
     use super::settings::ExpansionSettings;
     use super::status::tests::{install as lay_out, installation};
     use super::{
@@ -705,7 +705,7 @@ pub(crate) mod tests {
     ) -> Result<(), ExpansionFailure>;
 
     /// Every change to an expansion, each over what it needs standing.
-    fn every_change() -> [Change; 3] {
+    fn every_change() -> [Change; 4] {
         [
             Change {
                 name: "an install",
@@ -734,6 +734,17 @@ pub(crate) mod tests {
                     remove_with(root, expansion, &running(), job, settings).map(drop)
                 },
                 after: ExpansionState::Absent,
+            },
+            Change {
+                name: "a discard",
+                lay: |root, expansion| {
+                    lay_out(root, expansion, TreeName::On);
+                    lay_out(root, expansion, TreeName::Off);
+                },
+                make: |root, expansion, _, job, settings| {
+                    keep_with(root, expansion, TreeName::On, &running(), job, settings).map(drop)
+                },
+                after: ExpansionState::On,
             },
         ]
     }
