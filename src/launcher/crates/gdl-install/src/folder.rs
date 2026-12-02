@@ -120,16 +120,24 @@ impl InstallFolder {
         Ok(lock)
     }
 
-    /// Refuses what [`InstallFolder::lock`] refuses before it opens the lock file, and a link at
-    /// the lock file's name, which it refuses as it opens it, looked at without following a link,
-    /// opening, making or changing anything: what a plan, which takes no lock, finds of the folder
-    /// as its job would find it.
+    /// Refuses what [`InstallFolder::lock`] refuses before it opens the lock file, and what it
+    /// refuses as it opens it that the name alone tells: a link at the lock file's name, and a
+    /// folder there, which no system opens to write, as [`LockError::Io`]. Each is looked at
+    /// without following a link, opening, making or changing anything: what a plan, which takes no
+    /// lock, finds of the folder as its job would find it. A lock file the system will not let
+    /// this account open is left to the job, since only opening it tells.
     pub(crate) fn lockable(&self) -> Result<(), LockError> {
         let state = self.state_dir();
         check_state_folder(&state)?;
         let path = state.join(LOCK_FILE);
         if is_link(&path) {
             return Err(LockError::Links { path });
+        }
+        if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir()) {
+            return Err(LockError::Io {
+                path,
+                source: io::ErrorKind::IsADirectory.into(),
+            });
         }
         Ok(())
     }
@@ -890,6 +898,22 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(folder_names(&elsewhere).unwrap().is_empty());
+
+        // A folder at the lock file's name, which the lock cannot open to write.
+        let (_dir, folder) = installation();
+        let lock_file = folder.state_dir().join(LOCK_FILE);
+        fs::create_dir(&lock_file).unwrap();
+        match folder.lockable() {
+            Err(error @ LockError::Io { .. }) => {
+                assert_eq!(error.rule(), "io");
+                let LockError::Io { path, .. } = error else {
+                    unreachable!()
+                };
+                assert_eq!(path, lock_file);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(folder_names(&lock_file).unwrap().is_empty());
     }
 
     #[test]

@@ -1979,7 +1979,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn a_link_at_the_lock_file_refuses_a_removal_as_its_plan() {
+    fn a_link_or_a_folder_at_the_lock_file_refuses_a_removal_as_its_plan() {
         // The lock refuses the link as it opens its file, which a plan never opens: the plan looks
         // at the name instead.
         let link_at_lock = |folder: &Path| {
@@ -1996,6 +1996,20 @@ pub(super) mod tests {
             "links",
             ChangeRequest::Remove,
             &|| changed(&link_at_lock),
+        );
+        // A folder at its name, which the lock refuses as it opens it to write.
+        let folder_at_lock = |folder: &Path| {
+            let lock_file = folder.parent().unwrap().join(STATE_DIR).join(LOCK_FILE);
+            if lock_file.is_file() {
+                fs::remove_file(&lock_file).unwrap();
+            }
+            fs::create_dir(&lock_file).unwrap();
+        };
+        agree(
+            "a folder at the lock file",
+            "io",
+            ChangeRequest::Remove,
+            &|| changed(&folder_at_lock),
         );
     }
 
