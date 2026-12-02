@@ -5,8 +5,9 @@
 //! Before anything moves, each name the journal moves is looked for in its places: what stood
 //! under the name before the change, in the expansion's folder or in the retired folder it is put
 //! aside into, and what the change puts in place, in the staging or in the expansion's folder. A
-//! name found in both of its places or in neither, and a receipt in the expansion's folder that is
-//! neither the one the change put aside nor the journal's, leave everything as it stands. Then:
+//! name found in both of its places or in neither, but what a rollback took back and then removed
+//! with the staging, and a receipt in the expansion's folder that is neither the one the change
+//! put aside nor the journal's, leave everything as it stands. Then:
 //!
 //! - an install or a repair staged is taken back: nothing moved, so its stagings and its journal
 //!   go;
@@ -93,7 +94,8 @@ struct Placed {
     name: &'static str,
     /// Where what stood under it before the change stands, when the change puts it aside.
     old: Option<Old>,
-    /// Where what the change puts in place under it stands, when the change publishes it.
+    /// Where what the change puts in place under it stands, when the change publishes it and a
+    /// rollback has not removed it with the staging.
     new: Option<New>,
 }
 
@@ -381,10 +383,16 @@ impl Recovery<'_> {
     /// order of the launcher's names, each looked at without following a link. Under a name in
     /// the expansion's folder stands what stood there before the change until it is put aside,
     /// and what the change puts in place once it is. A name found in both of its places, or in
-    /// neither, is [`ExpansionError::Inconsistent`].
+    /// neither, is [`ExpansionError::Inconsistent`], but for a name the change puts in place once
+    /// its rollback removed the staging: the rollback moved every such name back into the staging
+    /// first, so one that stands nowhere then went with it.
     fn placed(&self, journal: &ExpansionJournal) -> Result<Vec<Placed>, ExpansionError> {
         let staging = journal.staging.as_ref().map(|name| self.state.join(name));
         let retired = journal.retired.as_ref().map(|name| self.state.join(name));
+        let staging_removed = match &staging {
+            Some(staging) if journal.phase == ExpansionPhase::RollingBack => !is_there(staging)?,
+            _ => false,
+        };
         let mut placed = Vec::new();
         for name in OWNED_NAMES {
             let retires = journal.retire.iter().any(|listed| listed == name);
@@ -414,6 +422,7 @@ impl Recovery<'_> {
                 (true, true, false) => Some(New::Staged),
                 (true, false, true) => Some(New::InFolder),
                 (true, true, true) => return Err(both(name, "staging")),
+                (true, false, false) if staging_removed => None,
                 (true, false, false) => return Err(neither(name, "staging")),
             };
             placed.push(Placed { name, old, new });
@@ -916,6 +925,44 @@ mod tests {
         assert_eq!(recovered(&root, N64), ExpansionRecovery::Finished);
         assert!(!folder.exists());
         assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_rollback_stopped_once_its_staging_went_is_finished_by_the_next() {
+        // A repair's rollback put the old tree back and removed the staging, with the new tree
+        // and receipt it had taken back into it, and stopped there, its retired folder still
+        // there or gone too: the next start finishes taking it back.
+        for retired_left in [true, false] {
+            let (_dir, root) = installation();
+            lay_out(&root, N64, TreeName::On);
+            let folder = folder_of(&root, N64);
+            let before = entries(&folder);
+            let journal = journal_at(ExpansionChange::Repair, N64, ExpansionPhase::RollingBack);
+            if retired_left {
+                fs::create_dir(retired_of(&root, &journal)).unwrap();
+            }
+            write(&root, N64, &journal);
+            assert_eq!(recovered(&root, N64), rolled_back(), "{retired_left}");
+            assert_eq!(entries(&folder), before, "{retired_left}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{retired_left}");
+        }
+        // An install's, once it removed the expansion's folder it made, too.
+        let (_dir, root) = installation();
+        let journal = journal_at(ExpansionChange::Install, N64, ExpansionPhase::RollingBack);
+        write(&root, N64, &journal);
+        assert_eq!(recovered(&root, N64), rolled_back());
+        assert!(!folder_of(&root, N64).exists());
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+        // A tree standing where the install put it, its staging gone, has nowhere to go back to.
+        let (_dir, root) = installation();
+        let tree = folder_of(&root, N64).join(EXTRACTED);
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join(NEW_FILE), b"new").unwrap();
+        write(&root, N64, &journal);
+        let folder = entries(&folder_of(&root, N64));
+        let recovery = recovered(&root, N64);
+        left_inconsistent(&recovery, &root, &journal);
+        assert_eq!(entries(&folder_of(&root, N64)), folder);
     }
 
     #[test]

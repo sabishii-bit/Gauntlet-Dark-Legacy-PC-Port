@@ -7,6 +7,8 @@ mod guard;
 mod install;
 mod journal;
 mod judge;
+#[cfg(test)]
+mod kill;
 mod look;
 mod names;
 mod plan;
