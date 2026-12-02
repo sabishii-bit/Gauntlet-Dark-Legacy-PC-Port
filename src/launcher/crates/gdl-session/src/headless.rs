@@ -6066,8 +6066,11 @@ mod tests {
         fs::create_dir(state.join(UPDATE_BACKUP)).unwrap();
         fs::write(state.join(UPDATE_BACKUP).join("VERSION"), PREVIOUS).unwrap();
         fs::write(state.join(&retired), b"an older launcher").unwrap();
+        // A staging a change to an expansion left, which is the launcher's too.
+        let expansion_staging = format!("{N64_STAGING_PREFIX}{STAGING_RANDOM}");
+        fs::create_dir(state.join(&expansion_staging)).unwrap();
         // Names the launcher's rules do not make there, which stay.
-        let others = ["notes.txt", "stage-n64-AbC123xy"];
+        let others = ["notes.txt", "stage-n64-AbC12"];
         fs::write(state.join(others[0]), b"").unwrap();
         fs::create_dir(state.join(others[1])).unwrap();
 
@@ -6078,7 +6081,8 @@ mod tests {
             ran.out,
             format!(
                 "phase: finishCleanup\ninstall: nothing\nupdate: nothing\nswept: {download}\n\
-                 swept: {retired}\nswept: {staging}\nswept: {UPDATE_BACKUP}\n"
+                 swept: {retired}\nswept: {staging}\nswept: {expansion_staging}\n\
+                 swept: {UPDATE_BACKUP}\n"
             )
         );
         // What the fixture laid out, the names that are not the launcher's, and the lock the

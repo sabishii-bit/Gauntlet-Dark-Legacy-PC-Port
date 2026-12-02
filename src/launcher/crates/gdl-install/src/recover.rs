@@ -8,7 +8,7 @@
 //! closed. The fresh install's part runs first, then the update's, then each expansion's, which
 //! answers for that expansion alone; and once no journal is left but those of expansions whose part
 //! was refused, what jobs left in the state folder that the launcher's own rules name, and only
-//! that, is swept away.
+//! that, is swept away, but what those expansions' changes left beside their journals.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -25,6 +25,7 @@ use gdl_release::{Platform, Version};
 use crate::awake::keep_awake;
 use crate::expansions::{
     ExpansionJournal, ExpansionRefusal, RECOVER_EXPANSION, journal_name, recover_expansion,
+    retired_prefix, staging_prefix,
 };
 use crate::folder::{
     FolderError, InstallFolder, InstallLock, JOURNAL_DIR, LockError, RECEIPT_FILE, names_in,
@@ -59,12 +60,13 @@ pub struct Recovered {
     /// that expansion alone.
     pub dreamcast: ExpansionRecovery,
     /// The names that jobs left in the state folder, which no journal named, removed: names
-    /// directly in it, and the update journal's pending file as `journal/update.json.pending`. In
-    /// byte order.
+    /// directly in it, and the pending files of the update's and the expansions' journals as
+    /// `journal/update.json.pending` and `journal/expansion-<expansion>.json.pending`. In byte
+    /// order.
     pub swept: Vec<String>,
     /// Such names that could not be removed yet, kept for the next start: a retired launcher copy
-    /// a launcher still running from it holds on Windows, or a backup holding a file another
-    /// program has open. In byte order.
+    /// a launcher still running from it holds on Windows, or a backup or the names an expansion's
+    /// change put aside holding a file another program has open. In byte order.
     pub left: Vec<String>,
 }
 
@@ -266,10 +268,12 @@ impl RecoverError {
 ///    places or in neither, and a move or a removal the system refuses stop that expansion's part
 ///    alone, its journal left as far as the part got: [`ExpansionRecovery::Refused`], which the
 ///    recovery reports and never refuses for;
-/// 6. once no journal is left but those of expansions whose part was refused, what an update
-///    leaves in the state folder by the launcher's own names is swept: its stagings and download
-///    folders, its backup, the retired launcher copies and the pending file of its journal; the
-///    fresh install's part removes the receipt's. Anything else stays.
+/// 6. once no journal is left but those of expansions whose part was refused, what jobs leave in
+///    the state folder by the launcher's own names is swept: an update's stagings and download
+///    folders, its backup, the retired launcher copies, each expansion's stagings and the folders
+///    its changes put names aside into, and the pending files of the update's and the expansions'
+///    journals, but what a change to an expansion whose part was refused left, which stays beside
+///    its journal; the fresh install's part removes the receipt's. Anything else stays.
 ///
 /// An install's or an update's part whose journal cannot be read is refused once every other part
 /// has run, and nothing is swept then; a part that fails as it runs stops the recovery there. A
@@ -434,20 +438,20 @@ pub(crate) fn recover_held(
     if let Some(refused) = refusal {
         return Err(refused);
     }
-    // A refused expansion's journal stays for that expansion alone, and keeps nothing else from
-    // being swept.
-    let passed_over: Vec<&str> = Expansion::ALL
+    // A refused expansion's journal, and what its change left, stay for that expansion alone, and
+    // keep nothing else from being swept.
+    let refused: Vec<Expansion> = Expansion::ALL
         .into_iter()
         .zip(&outcomes)
         .filter(|(_, outcome)| matches!(outcome, ExpansionRecovery::Refused { .. }))
-        .map(|(expansion, _)| journal_name(expansion))
+        .map(|(expansion, _)| expansion)
         .collect();
     let [n64, dreamcast] = outcomes;
-    let swept = if journals_remain(&state, &passed_over)? {
+    let swept = if journals_remain(&state, &refused)? {
         BTreeSet::new()
     } else {
         tell(FINISH_CLEANUP);
-        sweep(&state, platform, &mut left)?
+        sweep(&state, platform, &refused, &mut left)?
     };
     let recovered = Recovered {
         install,
@@ -609,13 +613,15 @@ fn hold_for_game(
 }
 
 /// Whether a journal of any kind is left in the state folder `state`, its pending files and the
-/// journals named in `passed_over` aside.
-fn journals_remain(state: &Path, passed_over: &[&str]) -> Result<bool, RecoverError> {
+/// journals of the expansions in `refused` aside.
+fn journals_remain(state: &Path, refused: &[Expansion]) -> Result<bool, RecoverError> {
     let journals = state.join(JOURNAL_DIR);
     match names_in(&journals) {
         Ok(names) => Ok(names.iter().any(|name| {
             !name.as_encoded_bytes().ends_with(PENDING_SUFFIX.as_bytes())
-                && !passed_over.iter().any(|passed| name == *passed)
+                && !refused
+                    .iter()
+                    .any(|&expansion| name == journal_name(expansion))
         })),
         Err(error) if is_absent(&error) => Ok(false),
         Err(source) => Err(RecoverError::Io {
@@ -625,44 +631,73 @@ fn journals_remain(state: &Path, passed_over: &[&str]) -> Result<bool, RecoverEr
     }
 }
 
-/// What an update leaves directly in the state folder that the sweep removes, by its kind. The
-/// receipt's pending file is a fresh install's leftover too, which that part removes first.
+/// What jobs leave directly in the state folder that the sweep removes, by its kind. The receipt's
+/// pending file is a fresh install's leftover too, which that part removes first.
 enum Leftover {
-    /// An update's staging, or its download folder, by the prefix it is made with.
+    /// An update's staging or download folder, or a change to an expansion's staging, by the
+    /// prefix it is made with.
     Staging(&'static str),
+    /// The folder a change to an expansion puts the names it replaces or removes aside into, by
+    /// the prefix it is made with.
+    Retired(&'static str),
     /// The update's backup.
     Backup,
     /// A launcher copy an update moved aside.
-    Retired,
+    RetiredLauncher,
+}
+
+impl Leftover {
+    /// Whether a change to one of `expansions` makes it: a staging, or a folder it puts names
+    /// aside into.
+    fn is_of(&self, expansions: &[Expansion]) -> bool {
+        let (Leftover::Staging(prefix) | Leftover::Retired(prefix)) = self else {
+            return false;
+        };
+        expansions.iter().any(|&expansion| {
+            *prefix == staging_prefix(expansion) || *prefix == retired_prefix(expansion)
+        })
+    }
 }
 
 /// What `name`, directly in the state folder, is to the sweep of a launcher built for `platform`:
-/// a name the launcher's rules make there for what an update leaves, exactly as they make it, or
-/// `None` for anything else, which stays.
+/// a name the launcher's rules make there for what an update or a change to an expansion leaves,
+/// exactly as they make it, or `None` for anything else, which stays.
 fn leftover(name: &str, platform: Option<Platform>) -> Option<Leftover> {
     if let Some(prefix) = [UPDATE_STAGING_PREFIX, DOWNLOAD_PREFIX]
         .into_iter()
+        .chain(Expansion::ALL.map(staging_prefix))
         .find(|prefix| is_staging_name(prefix, name))
     {
         return Some(Leftover::Staging(prefix));
+    }
+    if let Some(prefix) = Expansion::ALL
+        .map(retired_prefix)
+        .into_iter()
+        .find(|prefix| is_staging_name(prefix, name))
+    {
+        return Some(Leftover::Retired(prefix));
     }
     if name == UPDATE_BACKUP {
         return Some(Leftover::Backup);
     }
     platform
         .is_some_and(|platform| is_retired_launcher_name(name, platform))
-        .then_some(Leftover::Retired)
+        .then_some(Leftover::RetiredLauncher)
 }
 
-/// Sweeps the state folder `state`, which no journal names anything in, of what jobs left there,
-/// for a launcher built for `platform`, as [`leftover`] tells it, and of the update journal's
-/// pending file: each removed only when it is what the launcher makes there, a real folder or
-/// file and no link, a folder with what it holds. Gives the names removed, which `left` then no
-/// longer holds; those that could not be removed yet are added to `left`. A retired launcher copy
-/// is tried once, since on Windows a launcher still running from it holds it until it ends.
+/// Sweeps the state folder `state`, which no journal names anything in but those of the
+/// expansions in `refused`, of what jobs left there, for a launcher built for `platform`, as
+/// [`leftover`] tells it, and of the pending files of the update's and the expansions' journals:
+/// each removed only when it is what the launcher makes there, a real folder or file and no link,
+/// a folder with what it holds. What a change to an expansion in `refused` left stays beside its
+/// journal, which its next recovery reads: its stagings, the folders it put names aside into and
+/// its journal's pending file. Gives the names removed, which `left` then no longer holds; those
+/// that could not be removed yet are added to `left`. A retired launcher copy is tried once, since
+/// on Windows a launcher still running from it holds it until it ends.
 fn sweep(
     state: &Path,
     platform: Option<Platform>,
+    refused: &[Expansion],
     left: &mut BTreeSet<String>,
 ) -> Result<BTreeSet<String>, RecoverError> {
     let names = names_in(state).map_err(|source| RecoverError::Io {
@@ -671,7 +706,7 @@ fn sweep(
     })?;
     let mut swept = BTreeSet::new();
     for name in names.into_iter().filter_map(|name| name.into_string().ok()) {
-        let Some(kind) = leftover(&name, platform) else {
+        let Some(kind) = leftover(&name, platform).filter(|kind| !kind.is_of(refused)) else {
             continue;
         };
         let path = state.join(&name);
@@ -679,9 +714,11 @@ fn sweep(
             continue;
         };
         let removed = match kind {
-            Leftover::Staging(prefix) if entry.is_dir() => remove_named(state, prefix, &name),
+            Leftover::Staging(prefix) | Leftover::Retired(prefix) if entry.is_dir() => {
+                remove_named(state, prefix, &name)
+            }
             Leftover::Backup if entry.is_dir() => remove_folder(&path),
-            Leftover::Retired if entry.is_file() => {
+            Leftover::RetiredLauncher if entry.is_file() => {
                 fs::remove_file(&path).map_err(|source| FilesError::Io {
                     path: path.clone(),
                     source,
@@ -699,13 +736,21 @@ fn sweep(
             left.insert(name);
         }
     }
-    let journal_pending = pending_path(&state.join(JOURNAL_DIR).join(UPDATE_JOURNAL));
-    if fs::symlink_metadata(&journal_pending).is_ok_and(|entry| entry.is_file()) {
-        let name = format!("{JOURNAL_DIR}/{UPDATE_JOURNAL}{PENDING_SUFFIX}");
-        if remove_if_there(&journal_pending).is_ok() {
-            swept.insert(name);
-        } else {
-            left.insert(name);
+    let journals = [UPDATE_JOURNAL].into_iter().chain(
+        Expansion::ALL
+            .into_iter()
+            .filter(|expansion| !refused.contains(expansion))
+            .map(journal_name),
+    );
+    for journal in journals {
+        let pending = pending_path(&state.join(JOURNAL_DIR).join(journal));
+        if fs::symlink_metadata(&pending).is_ok_and(|entry| entry.is_file()) {
+            let name = format!("{JOURNAL_DIR}/{journal}{PENDING_SUFFIX}");
+            if remove_if_there(&pending).is_ok() {
+                swept.insert(name);
+            } else {
+                left.insert(name);
+            }
         }
     }
     Ok(swept)
@@ -734,7 +779,10 @@ mod tests {
     };
     use crate::destination::{FolderChecks, no_legends_copies};
     use crate::expansions::tests::staged_install_left;
-    use crate::expansions::{ExpansionRefusal, N64_JOURNAL, RECOVER_EXPANSION};
+    use crate::expansions::{
+        DREAMCAST_JOURNAL, EXTRACTED, ExpansionRefusal, N64_JOURNAL, RECOVER_EXPANSION,
+        journal_name, retired_prefix, staging_prefix,
+    };
     use crate::faults::NoFaults;
     use crate::folder::{
         InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, RECEIPT_FILE, STATE_DIR,
@@ -1135,7 +1183,7 @@ mod tests {
             "install.json.pending",
             other_retired.as_str(),
         ];
-        let kept_folders = ["stage-n64-AbC123xy", "stage-AbC123x", "update-backup2"];
+        let kept_folders = ["stage-AbC123x", "update-backup2"];
         for name in kept_files {
             fs::write(state.join(name), b"kept").unwrap();
         }
@@ -1143,6 +1191,9 @@ mod tests {
             fs::create_dir(state.join(name)).unwrap();
             fs::write(state.join(name).join("kept"), b"kept").unwrap();
         }
+        // An expansion's staging is the launcher's as well.
+        fs::create_dir(state.join("stage-n64-AbC123xy")).unwrap();
+        fs::write(state.join("stage-n64-AbC123xy").join("x"), b"x").unwrap();
         // A link at a staging's name is not a staging the launcher made.
         let elsewhere = fixture.root.parent().unwrap().join("elsewhere");
         fs::create_dir(&elsewhere).unwrap();
@@ -1153,6 +1204,7 @@ mod tests {
             "journal/update.json.pending".to_owned(),
             retired.clone(),
             "stage-AbC123xy".to_owned(),
+            "stage-n64-AbC123xy".to_owned(),
             "update-backup".to_owned(),
         ];
         expected.sort();
@@ -1189,7 +1241,7 @@ mod tests {
         let name = retired_name(VERSION, platform);
         fs::write(state.join(&name), b"a launcher that ran").unwrap();
         let mut left = BTreeSet::from([name.clone()]);
-        let swept = sweep(&state, Some(platform), &mut left).unwrap();
+        let swept = sweep(&state, Some(platform), &[], &mut left).unwrap();
         assert_eq!(swept, BTreeSet::from([name.clone()]));
         assert!(left.is_empty(), "{left:?}");
         assert!(!state.join(&name).exists());
@@ -1213,9 +1265,17 @@ mod tests {
             ("retired-launcher-1.0-AbC123xy", linux, false),
             ("retired-launcher-1.0.0-beta-AbC123x", linux, false),
             ("retired-launcher-1.0.0-beta-AbC123xy-", linux, false),
-            ("retired-n64-AbC123xy", linux, false),
-            ("stage-n64-AbC123xy", linux, false),
-            ("stage-dreamcast-AbC123xy", linux, false),
+            ("retired-n64-AbC123xy", linux, true),
+            ("retired-dreamcast-AbC123xy", windows, true),
+            ("retired-dreamcast-AbC123xy", None, true),
+            ("stage-n64-AbC123xy", linux, true),
+            ("stage-dreamcast-AbC123xy", windows, true),
+            ("stage-n64-AbC12", linux, false),
+            ("stage-dreamcast-AbC123xy.exe", windows, false),
+            ("retired-n64-x", linux, false),
+            ("retired-n64-AbC123xy-", linux, false),
+            ("retired-gamecube-AbC123xy", linux, false),
+            ("stage-gamecube-AbC123xy", linux, false),
             ("install-AbC123xy", linux, false),
             ("stage-AbC12_xy", linux, false),
             ("disc-files.json.pending", linux, false),
@@ -1539,6 +1599,137 @@ mod tests {
         }
         assert_eq!(told, [Told::Phase(FINISH_CLEANUP.0)]);
         assert_eq!(fs::read(&journal).unwrap(), unreadable);
+    }
+
+    #[test]
+    fn the_expansions_leftovers_are_swept_by_their_names() {
+        // What changes to the expansions left in the state folder with no journal beside it:
+        // their stagings, the folders they put names aside into, one of them a retired tree whose
+        // removal stopped part-way, and the pending files of their journals.
+        let (_dir, fixture) = installation();
+        let state = state_of(&fixture.root);
+        for name in [
+            "stage-n64-AbC123xy",
+            "stage-dreamcast-AbC123xy",
+            "retired-dreamcast-Qw3rTy12",
+        ] {
+            fs::create_dir_all(state.join(name).join(EXTRACTED)).unwrap();
+            fs::write(state.join(name).join(EXTRACTED).join("x"), b"x").unwrap();
+        }
+        let half = state
+            .join("retired-n64-AbC123xy")
+            .join(EXTRACTED)
+            .join("levels")
+            .join("mount1");
+        fs::create_dir_all(&half).unwrap();
+        fs::write(half.join("textures.bin"), b"t").unwrap();
+        for journal in [N64_JOURNAL, DREAMCAST_JOURNAL] {
+            write_journal(&fixture.root, &format!("{journal}.pending"), b"{");
+        }
+        // What only looks like them, or is no folder, stays; and so does a link at a staging's
+        // name, with what it leads to.
+        let kept_folders = ["stage-n64-AbC12", "retired-n64-x"];
+        for name in kept_folders {
+            fs::create_dir(state.join(name)).unwrap();
+            fs::write(state.join(name).join("kept"), b"kept").unwrap();
+        }
+        fs::write(state.join("retired-dreamcast-AbC123xy"), b"kept").unwrap();
+        let elsewhere = fixture.root.parent().unwrap().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("kept"), b"kept").unwrap();
+        link_folder(&state.join("stage-dreamcast-L1nk0000"), &elsewhere).unwrap();
+        let cancel = Cancel::default();
+        let (recovered, told) = recover_told(&fixture.root, VERSION, &closed, &cancel, &|_| {});
+        let mut expected = [
+            "journal/expansion-dreamcast.json.pending",
+            "journal/expansion-n64.json.pending",
+            "retired-dreamcast-Qw3rTy12",
+            "retired-n64-AbC123xy",
+            "stage-dreamcast-AbC123xy",
+            "stage-n64-AbC123xy",
+        ];
+        expected.sort_unstable();
+        assert_eq!(recovered.unwrap(), swept(&expected));
+        // Nothing waited for the game: no journal stood.
+        assert_eq!(told, [Told::Phase(FINISH_CLEANUP.0)]);
+        for name in &expected[2..] {
+            assert!(fs::symlink_metadata(state.join(name)).is_err(), "{name}");
+        }
+        let journals = state.join(JOURNAL_DIR);
+        assert_eq!(fs::read_dir(journals).unwrap().count(), 0);
+        for name in kept_folders {
+            assert_eq!(
+                fs::read(state.join(name).join("kept")).unwrap(),
+                b"kept",
+                "{name}"
+            );
+        }
+        assert_eq!(
+            fs::read(state.join("retired-dreamcast-AbC123xy")).unwrap(),
+            b"kept"
+        );
+        assert!(fs::symlink_metadata(state.join("stage-dreamcast-L1nk0000")).is_ok());
+        assert_eq!(fs::read(elsewhere.join("kept")).unwrap(), b"kept");
+    }
+
+    #[test]
+    fn a_refused_expansions_leftovers_are_kept() {
+        // Beside an expansion's journal that cannot be read, what that expansion's changes left
+        // stays as it was, for its part to report again at the next start; what the other
+        // expansion's left is swept.
+        let unreadable = br#"{"schema": 1, "minLauncher": "1.0.0-beta"}"#;
+        for refused in Expansion::ALL {
+            let other = Expansion::ALL
+                .into_iter()
+                .find(|&expansion| expansion != refused)
+                .unwrap();
+            let (_dir, fixture) = installation();
+            let state = state_of(&fixture.root);
+            let journals = state.join(JOURNAL_DIR);
+            write_journal(&fixture.root, journal_name(refused), unreadable);
+            let folders_of = |expansion: Expansion| {
+                [staging_prefix(expansion), retired_prefix(expansion)]
+                    .map(|prefix| format!("{prefix}AbC123xy"))
+            };
+            let pending_of = |expansion: Expansion| format!("{}.pending", journal_name(expansion));
+            for expansion in Expansion::ALL {
+                for name in folders_of(expansion) {
+                    fs::create_dir_all(state.join(&name).join(EXTRACTED)).unwrap();
+                    fs::write(state.join(&name).join(EXTRACTED).join("x"), b"x").unwrap();
+                }
+                write_journal(&fixture.root, &pending_of(expansion), b"{");
+            }
+            let kept = folders_of(refused).map(|name| snapshot(&state.join(name)).unwrap());
+
+            let recovered = recover_at(&fixture.root, VERSION).unwrap();
+            match recovered.of(refused) {
+                ExpansionRecovery::Refused { refusal, detail } => {
+                    assert_eq!(*refusal, ExpansionRefusal::JournalUnreadable);
+                    assert!(detail.contains(journal_name(refused)), "{detail}");
+                }
+                outcome => panic!("{refused:?}: {outcome:?}"),
+            }
+            assert_eq!(*recovered.of(other), ExpansionRecovery::Nothing);
+            let mut expected = folders_of(other).to_vec();
+            expected.push(format!("{JOURNAL_DIR}/{}", pending_of(other)));
+            expected.sort_unstable();
+            assert_eq!(recovered.swept, expected, "{refused:?}");
+            assert!(recovered.left.is_empty(), "{recovered:?}");
+            for name in folders_of(other) {
+                assert!(!state.join(&name).exists(), "{name}");
+            }
+            assert!(!journals.join(pending_of(other)).exists());
+            // The refused expansion's journal, its pending file and its folders are as they were.
+            assert_eq!(
+                folders_of(refused).map(|name| snapshot(&state.join(name)).unwrap()),
+                kept
+            );
+            assert_eq!(
+                fs::read(journals.join(journal_name(refused))).unwrap(),
+                unreadable
+            );
+            assert_eq!(fs::read(journals.join(pending_of(refused))).unwrap(), b"{");
+        }
     }
 
     #[cfg(windows)]
