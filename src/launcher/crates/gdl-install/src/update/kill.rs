@@ -11,15 +11,13 @@
 
 use std::env;
 use std::fs;
-use std::io::{self, Write};
 use std::path::PathBuf;
-use std::process;
 
 use gdl_files::{Cancel, Job, NoProgress};
 
 use super::tests::{INSTALLED, NEXT, answering, recover_by, release_of, standing_in, version};
 use super::{UpdateFailure, UpdateOutcome, UpdateRequest, UpdateSource, update_with};
-use crate::faults::{FailAt, FaultPoints, Faults, KillAt, pass_given};
+use crate::faults::{FailAt, FaultPoints, Faults, KillAt, finish, pass_given};
 use crate::given_folder;
 use crate::sections::Sections;
 
@@ -49,14 +47,6 @@ const RELEASE: &str = "GDL_UPDATE_RELEASE";
 /// The launcher file a child updates from, in the folder [`KILL_ROOT`] names.
 const SOURCE: &str = "next-launcher";
 
-/// The exit code of a child whose job ended before the pass it was to be killed at, having written
-/// what it ended in: none that a run that passed, a test that failed, a name that matched no test
-/// or a kill gives.
-const FINISHED_EXIT_CODE: i32 = 72;
-
-/// What starts the line a child writes what its job ended in on.
-const OUTCOME: &str = "outcome: ";
-
 /// What a child writes of an update that stands.
 const UPDATED: &str = "updated";
 
@@ -70,25 +60,15 @@ fn update_outcome(result: &Result<UpdateOutcome, UpdateFailure>) -> String {
     }
 }
 
-/// Writes `outcome` on a line of its own, past the test harness's capture of what a test prints
-/// and after the test's name the harness has begun a line with, and ends the child with
-/// [`FINISHED_EXIT_CODE`].
-fn finish(outcome: &str) -> ! {
-    let mut out = io::stdout().lock();
-    writeln!(out, "\n{OUTCOME}{outcome}")
-        .and_then(|()| out.flush())
-        .expect("a child's outcome is written");
-    process::exit(FINISHED_EXIT_CODE)
-}
-
 /// A child's part of the kill tests, which does nothing unless [`KILL_DESTINATION`] names an
 /// installation: updates it from the launcher file in the folder [`KILL_ROOT`] names, as the
 /// launcher of that file's release, or, when [`RELEASE`] is set, as the launcher of the installed
 /// release, from a release whose launcher file it is; or recovers it, when [`RECOVER`] is set, as
 /// the launcher of the next release. The job has the tests' stand-ins, fails at the pass [`FAIL`]
 /// names when it names one, and is killed at the pass [`KILL`] names when it names one. A job that
-/// ends before that pass writes what it ended in and ends the child with [`FINISHED_EXIT_CODE`],
-/// so that the child ends with the kill's own code only when the kill came.
+/// ends before that pass writes what it ended in and ends the child with
+/// [`FINISHED_EXIT_CODE`](crate::faults::FINISHED_EXIT_CODE), so that the child ends with the
+/// kill's own code only when the kill came.
 #[test]
 fn killed_update() {
     let Some(destination) = env::var_os(KILL_DESTINATION).map(PathBuf::from) else {
@@ -145,8 +125,6 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
-    use std::thread;
-    use std::time::{Duration, Instant};
 
     #[cfg(windows)]
     use gdl_files::MAX_INSTALL_ROOT_UTF16;
@@ -156,12 +134,11 @@ mod tests {
     use serde_json::Value;
     use tempfile::TempDir;
 
-    use super::{
-        FAIL, FINISHED_EXIT_CODE, KILL, KILL_DESTINATION, KILL_ROOT, OUTCOME, RECOVER, RELEASE,
-        SOURCE, UPDATED,
+    use super::{FAIL, KILL, KILL_DESTINATION, KILL_ROOT, RECOVER, RELEASE, SOURCE, UPDATED};
+    use crate::faults::{
+        FINISHED_EXIT_CODE, FaultPoint, KILLED_EXIT_CODE, NoFaults, OUTCOME, lock_let_go, pass_name,
     };
-    use crate::faults::{FaultPoint, KILLED_EXIT_CODE, NoFaults, pass_name};
-    use crate::folder::{InstallFolder, JOURNAL_DIR, LockError, STATE_DIR};
+    use crate::folder::{InstallFolder, JOURNAL_DIR, STATE_DIR};
     use crate::install::Changes;
     use crate::install::tests::assert_no_alpha_name;
     use crate::recover::{RecoverError, Recovered, UpdateRecovery};
@@ -186,14 +163,6 @@ mod tests {
 
     /// How many new files it puts in place: every one it replaces or adds.
     const PUBLISHED: u32 = 7;
-
-    /// How often the installation's lock is looked at again while a killed child's is not yet let
-    /// go.
-    const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
-
-    /// How long the lock a killed child held is waited for: Windows lets go of the locks of a
-    /// program that ended some time after it ended.
-    const LOCK_RELEASE_WAIT: Duration = Duration::from_secs(10);
 
     /// A pass of a fault point: the point and the pass, counted from 1.
     type Pass = (FaultPoint, u32);
@@ -386,20 +355,7 @@ mod tests {
         /// once a killed child's lock is let go, and gives what the recovery did; and asserts that
         /// the recovery left no alpha installer's name.
         fn recover(&self, context: &str) -> Recovered {
-            let folder = InstallFolder::at(self.root()).unwrap();
-            let begun = Instant::now();
-            loop {
-                match folder.lock() {
-                    Ok(lock) => {
-                        drop(lock);
-                        break;
-                    }
-                    Err(LockError::Busy) if begun.elapsed() < LOCK_RELEASE_WAIT => {
-                        thread::sleep(LOCK_RETRY_INTERVAL);
-                    }
-                    Err(error) => panic!("{context}: {error}"),
-                }
-            }
+            lock_let_go(&InstallFolder::at(self.root()).unwrap(), context);
             let recovered = recover_simply(self.root(), NEXT, &standing_in(&NoFaults, &answering))
                 .unwrap_or_else(|error| panic!("{context}: {error}"));
             self.holds_no_alpha_name(&format!("{context}, recovered"));

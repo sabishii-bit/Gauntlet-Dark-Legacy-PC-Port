@@ -3433,7 +3433,7 @@ pub(super) mod tests {
 
     /// How many UTF-16 units the longest path of an entry under `folder` takes.
     #[cfg(windows)]
-    fn deepest_utf16(folder: &Path) -> usize {
+    pub(in crate::expansions) fn deepest_utf16(folder: &Path) -> usize {
         use std::os::windows::ffi::OsStrExt;
 
         let mut deepest = 0;
@@ -3452,7 +3452,7 @@ pub(super) mod tests {
 
     /// The most UTF-16 units a path reaches on Windows without a verbatim prefix.
     #[cfg(windows)]
-    const MAX_PATH_UNITS: usize = 260;
+    pub(in crate::expansions) const MAX_PATH_UNITS: usize = 260;
 
     #[cfg(windows)]
     #[test]

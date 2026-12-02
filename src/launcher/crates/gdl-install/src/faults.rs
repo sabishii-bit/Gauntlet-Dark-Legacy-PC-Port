@@ -13,6 +13,11 @@ use std::io;
 use std::sync::OnceLock;
 #[cfg(feature = "test-hooks")]
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(test)]
+use std::time::{Duration, Instant};
+
+#[cfg(test)]
+use crate::folder::{InstallFolder, LockError};
 
 /// A point a job passes each time it has made a step that must survive its end: where a test
 /// fails, stops or kills the job to see what it leaves.
@@ -389,6 +394,61 @@ impl FaultPoints for KillAt {
             std::process::exit(KILLED_EXIT_CODE);
         }
         Ok(())
+    }
+}
+
+/// The exit code of a child of this test program whose job ended before the pass it was to be
+/// killed at, having written what it ended in: none that a run that passed, a test that failed, a
+/// name that matched no test or a kill gives.
+#[cfg(test)]
+pub(crate) const FINISHED_EXIT_CODE: i32 = 72;
+
+/// What starts the line a child of this test program writes what its job ended in on.
+#[cfg(test)]
+pub(crate) const OUTCOME: &str = "outcome: ";
+
+/// Writes `outcome` on a line of its own, past the test harness's capture of what a test prints
+/// and after the test's name the harness has begun a line with, and ends the child with
+/// [`FINISHED_EXIT_CODE`].
+#[cfg(test)]
+pub(crate) fn finish(outcome: &str) -> ! {
+    use std::io::Write;
+
+    let mut out = io::stdout().lock();
+    writeln!(out, "\n{OUTCOME}{outcome}")
+        .and_then(|()| out.flush())
+        .expect("a child's outcome is written");
+    std::process::exit(FINISHED_EXIT_CODE)
+}
+
+/// How often an installation's lock is looked at again while the one a killed child held is not
+/// yet let go.
+#[cfg(test)]
+pub(crate) const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How long the lock a killed child held is waited for: Windows lets go of the locks of a program
+/// that ended some time after it ended.
+#[cfg(test)]
+pub(crate) const LOCK_RELEASE_WAIT: Duration = Duration::from_secs(10);
+
+/// Waits until the lock of the installation `folder`, which a killed child of this test program
+/// may have held, is let go: taken and let go at once, tried again every [`LOCK_RETRY_INTERVAL`]
+/// while another holds it, for up to [`LOCK_RELEASE_WAIT`]. Past that, or when the lock cannot be
+/// taken for another reason, it panics with `context`.
+#[cfg(test)]
+pub(crate) fn lock_let_go(folder: &InstallFolder, context: &str) {
+    let begun = Instant::now();
+    loop {
+        match folder.lock() {
+            Ok(lock) => {
+                drop(lock);
+                return;
+            }
+            Err(LockError::Busy) if begun.elapsed() < LOCK_RELEASE_WAIT => {
+                std::thread::sleep(LOCK_RETRY_INTERVAL);
+            }
+            Err(error) => panic!("{context}: {error}"),
+        }
     }
 }
 

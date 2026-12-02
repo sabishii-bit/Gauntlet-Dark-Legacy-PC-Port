@@ -10,9 +10,7 @@
 //! alpha installer's names. The children run one at a time.
 
 use std::env;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process;
 
 use gdl_extract::Expansion;
 use gdl_files::{Cancel, Job, NoProgress};
@@ -21,7 +19,7 @@ use super::install::tests::{FOLDERS, standing_in};
 use super::install::{install_with, repair_with};
 use super::journal::tests::running;
 use super::tests::{N64_DUMP, full_disc};
-use crate::faults::{FaultPoints, KillAt, NoFaults, pass_given};
+use crate::faults::{FaultPoints, KillAt, NoFaults, finish, pass_given};
 use crate::given_folder;
 use crate::install::Unrecorded;
 use crate::recover::recover_with;
@@ -45,14 +43,6 @@ const KILL_CHANGE: &str = "GDL_EXPANSION_KILL_CHANGE";
 
 /// The folder beside the N64 dump, in the folder [`KILL_ROOT`] names, that holds the disc set.
 const DISC_FOLDER: &str = "disc";
-
-/// The exit code of a child whose change ended before the pass it was to be killed at, having
-/// written what it ended in: none that a run that passed, a test that failed, a name that matched
-/// no test or a kill gives.
-const FINISHED_EXIT_CODE: i32 = 72;
-
-/// What starts the line a child writes what its change ended in on.
-const OUTCOME: &str = "outcome: ";
 
 /// What a child writes of an install or a repair that stands with nothing to tell.
 const INSTALLED: &str = "installed";
@@ -153,22 +143,12 @@ fn make(change: ChildChange, root: &Path, inputs: &Path, faults: &dyn FaultPoint
     }
 }
 
-/// Writes `outcome` on a line of its own, past the test harness's capture of what a test prints
-/// and after the test's name the harness has begun a line with, and ends the child with
-/// [`FINISHED_EXIT_CODE`].
-fn finish(outcome: &str) -> ! {
-    let mut out = io::stdout().lock();
-    writeln!(out, "\n{OUTCOME}{outcome}")
-        .and_then(|()| out.flush())
-        .expect("a child's outcome is written");
-    process::exit(FINISHED_EXIT_CODE)
-}
-
 /// A child's part of the kill tests, which does nothing unless [`KILL_DESTINATION`] names an
 /// installation: makes the change [`KILL_CHANGE`] names to it from the dumps in the folder
 /// [`KILL_ROOT`] names, with the tests' stand-ins, killed at the pass [`KILL`] names when it names
 /// one. A change that ends before that pass writes what it ended in and ends the child with
-/// [`FINISHED_EXIT_CODE`], so that the child ends with the kill's own code only when the kill came.
+/// [`FINISHED_EXIT_CODE`](crate::faults::FINISHED_EXIT_CODE), so that the child ends with the
+/// kill's own code only when the kill came.
 #[test]
 fn killed_change() {
     let Some(destination) = env::var_os(KILL_DESTINATION).map(PathBuf::from) else {
@@ -194,8 +174,7 @@ mod tests {
     use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
-    use std::thread;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use gdl_extract::Expansion;
     #[cfg(windows)]
@@ -210,22 +189,24 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        ChildChange, DISC_FOLDER, FINISHED_EXIT_CODE, INSTALLED, KILL, KILL_CHANGE,
-        KILL_DESTINATION, KILL_ROOT, OUTCOME, dump_in, make,
+        ChildChange, DISC_FOLDER, INSTALLED, KILL, KILL_CHANGE, KILL_DESTINATION, KILL_ROOT,
+        dump_in, make,
     };
     use crate::compat::{Access, MIN_LAUNCHER};
     use crate::expansions::install::install_with;
     use crate::expansions::install::tests::{FOLDERS, standing_in};
+    #[cfg(windows)]
+    use crate::expansions::install::tests::{MAX_PATH_UNITS, deepest_utf16};
     use crate::expansions::journal::tests::running;
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::tests::{write_dreamcast_dump, write_n64_dump};
     #[cfg(windows)]
     use crate::expansions::{N64_RETIRED_PREFIX, N64_STAGING_PREFIX};
     use crate::expansions::{journal_name, staging_prefix};
-    use crate::faults::{FaultPoint, KILLED_EXIT_CODE, NoFaults, pass_name};
-    use crate::folder::{
-        InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, RECEIPT_FILE, STATE_DIR,
+    use crate::faults::{
+        FINISHED_EXIT_CODE, FaultPoint, KILLED_EXIT_CODE, NoFaults, OUTCOME, lock_let_go, pass_name,
     };
+    use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE, STATE_DIR};
     use crate::install::tests::assert_no_alpha_name;
     use crate::install::{RecoveryOutcome, SAVES_FOLDER, Unrecorded};
     use crate::recover::{
@@ -246,18 +227,6 @@ mod tests {
     /// How many steps take back a repair killed once its old tree was put aside: the tree put
     /// back, then the staging, the retired folder and the journal removed.
     const REPAIR_ROLLBACK_STEPS: u32 = 4;
-
-    /// How often the installation's lock is looked at again while a killed child's is not yet let
-    /// go.
-    const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
-
-    /// How long the lock a killed child held is waited for: Windows lets go of the locks of a
-    /// program that ended some time after it ended.
-    const LOCK_RELEASE_WAIT: Duration = Duration::from_secs(10);
-
-    /// The most UTF-16 units a path reaches on Windows without a verbatim prefix.
-    #[cfg(windows)]
-    const MAX_PATH_UNITS: usize = 260;
 
     /// A pass of a fault point: the point and the pass, counted from 1.
     type Pass = (FaultPoint, u32);
@@ -610,20 +579,7 @@ mod tests {
         /// once a killed child's lock is let go, and gives what the recovery did; and asserts that
         /// the recovery left no alpha installer's name.
         fn recover(&self, context: &str) -> Recovered {
-            let folder = InstallFolder::at(&self.root).unwrap();
-            let begun = Instant::now();
-            loop {
-                match folder.lock() {
-                    Ok(lock) => {
-                        drop(lock);
-                        break;
-                    }
-                    Err(LockError::Busy) if begun.elapsed() < LOCK_RELEASE_WAIT => {
-                        thread::sleep(LOCK_RETRY_INTERVAL);
-                    }
-                    Err(error) => panic!("{context}: {error}"),
-                }
-            }
+            lock_let_go(&InstallFolder::at(&self.root).unwrap(), context);
             let cancel = Cancel::default();
             let job = Job {
                 cancel: &cancel,
@@ -830,25 +786,6 @@ mod tests {
         }
         assert_eq!(at - 1, REPAIR_ROLLBACK_STEPS);
         assert!(past_the_staging);
-    }
-
-    /// How many UTF-16 units the longest path of an entry under `folder` takes.
-    #[cfg(windows)]
-    fn deepest_utf16(folder: &Path) -> usize {
-        use std::os::windows::ffi::OsStrExt;
-
-        let mut deepest = 0;
-        let mut folders = vec![folder.to_path_buf()];
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(&folder).unwrap() {
-                let path = entry.unwrap().path();
-                deepest = deepest.max(path.as_os_str().encode_wide().count());
-                if path.is_dir() {
-                    folders.push(path);
-                }
-            }
-        }
-        deepest
     }
 
     #[cfg(windows)]

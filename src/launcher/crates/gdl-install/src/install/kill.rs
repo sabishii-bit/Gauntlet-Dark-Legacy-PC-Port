@@ -9,7 +9,7 @@
 use std::env;
 use std::path::Path;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gdl_files::{Cancel, Job, NoProgress};
 use gdl_media::GameCubeImage;
@@ -21,7 +21,10 @@ use super::tests::{answering, standing_in};
 use super::{
     FolderRecord, RecoveryError, RecoveryOutcome, Unrecorded, install_game_with, plan_install,
 };
-use crate::faults::{FailAt, FaultPoints, Faults, KillAt, pass_given, pass_name};
+use crate::faults::{
+    FailAt, FaultPoints, Faults, KillAt, LOCK_RELEASE_WAIT, LOCK_RETRY_INTERVAL, pass_given,
+    pass_name,
+};
 use crate::folder::LockError;
 use crate::given_folder;
 use crate::sections::Sections;
@@ -55,16 +58,10 @@ const LAUNCHER: &str = "launcher.bin";
 /// The launcher's version, which the tests install and recover as.
 const VERSION: &str = "1.0.0-beta";
 
-/// How often a recovery is tried again while the lock a killed child held is not yet let go.
-const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(100);
-
-/// How long the lock a killed child held is waited for: Windows lets go of the locks of a program
-/// that ended some time after it ended.
-const LOCK_RELEASE_WAIT: Duration = Duration::from_secs(10);
-
 /// Recovers the install in `destination` as the next start does, asking the world beyond the
-/// folder through `settings` and telling `record`; tried again while the installation's lock is
-/// held, until a killed child's lock is let go or [`LOCK_RELEASE_WAIT`] has passed.
+/// folder through `settings` and telling `record`; tried again every [`LOCK_RETRY_INTERVAL`] while
+/// the installation's lock is held, until a killed child's lock is let go or
+/// [`LOCK_RELEASE_WAIT`] has passed.
 fn recovered(
     destination: &Path,
     record: &mut dyn FolderRecord,
