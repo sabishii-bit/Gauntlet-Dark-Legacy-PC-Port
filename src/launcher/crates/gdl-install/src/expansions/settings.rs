@@ -3,14 +3,22 @@
 //! a volume's room, the layout of the trees a change writes and, on Unix, the device a path lies
 //! on; and for the change itself the named points where a test may stop it, the closed-game
 //! probe, the clock its receipt is written by, how often a hold looks again, every move it makes,
-//! and what the recovery it runs first asks.
+//! and what the recovery it runs first asks. A build with the test hooks holds the dumps to the
+//! tests' own alone, so that a rehearsal of the built program installs an expansion from a dump
+//! the tests build, and from no dump a player owns.
 
 use std::io;
 use std::path::Path;
+#[cfg(feature = "test-hooks")]
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
+#[cfg(feature = "test-hooks")]
+use gdl_extract::Fingerprints;
 use gdl_extract::Trust;
 use gdl_files::{rename_noreplace, replace};
+#[cfg(feature = "test-hooks")]
+use gdl_media::{N64Rom, SourceName, US_DISC};
 
 use super::receipt::EXPANSION_LAYOUT;
 use crate::destination::FolderChecks;
@@ -21,6 +29,14 @@ use crate::update::UpdateSettings;
 
 /// Moves a name to another place, as the setting that holds it says.
 pub(crate) type MoveFn<'a> = dyn Fn(&Path, &Path) -> io::Result<()> + 'a;
+
+/// The fingerprints of the files of the tests' full disc set, which a build with the test hooks
+/// holds a disc's files to.
+#[cfg(feature = "test-hooks")]
+const TEST_DISC_FINGERPRINTS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../tests/scripts/data/legends/dreamcast-full-fingerprints.json"
+));
 
 /// What a change to an expansion, and its plan, ask of the world beyond the folder.
 pub(crate) struct ExpansionSettings<'a> {
@@ -54,15 +70,16 @@ pub(crate) struct ExpansionSettings<'a> {
 }
 
 impl ExpansionSettings<'static> {
-    /// What the launcher asks: the trust of the dumps a player's installation is held to, the
-    /// system's measure of a volume, the current layout and the system's devices; no faults but,
-    /// in a build with the test hooks, the pass the environment names; the game's own closed-game
-    /// probe, the system's clock, holds that look again every [`HOLD_POLL`], moves that never
-    /// replace what is there but for a receipt's, which replaces the one that stands, and for the
-    /// recovery what the launcher's own recovery asks.
+    /// What the launcher asks: the trust of the dumps a player's installation is held to, or in a
+    /// build with the test hooks the tests' own dumps' alone; the system's measure of a volume, the
+    /// current layout and the system's devices; no faults but, in a build with the test hooks, the
+    /// pass the environment names; the game's own closed-game probe, the system's clock, holds
+    /// that look again every [`HOLD_POLL`], moves that never replace what is there but for a
+    /// receipt's, which replaces the one that stands, and for the recovery what the launcher's own
+    /// recovery asks.
     pub(crate) fn shipped() -> ExpansionSettings<'static> {
         ExpansionSettings {
-            trust: Trust::shipped(),
+            trust: shipped_trust(),
             folders: &FolderChecks::SHIPPED,
             layout: EXPANSION_LAYOUT,
             #[cfg(unix)]
@@ -78,6 +95,42 @@ impl ExpansionSettings<'static> {
     }
 }
 
+/// The trust the launcher's own settings hold the player's dumps to: the one a player's
+/// installation is held to, and in a build with the test hooks [`test_dumps_trust`] instead.
+fn shipped_trust() -> Trust {
+    #[cfg(feature = "test-hooks")]
+    {
+        test_dumps_trust()
+    }
+    #[cfg(not(feature = "test-hooks"))]
+    {
+        Trust::shipped()
+    }
+}
+
+/// What a build with the test hooks holds the dumps to: the fixtures' expansion ROM by its own
+/// SHA-1, and the fixtures' full disc set by the identity of the disc the expansion is installed
+/// from and [`TEST_DISC_FINGERPRINTS`]; never a cartridge or a disc a player owns. Made once, as
+/// the ROM is built and the fingerprints read.
+#[cfg(feature = "test-hooks")]
+fn test_dumps_trust() -> Trust {
+    static TRUST: OnceLock<Trust> = OnceLock::new();
+    TRUST
+        .get_or_init(|| {
+            let rom = gdl_fixtures::expansion_rom().bytes;
+            let rom = N64Rom::from_bytes(SourceName::from_units(Vec::new()), rom)
+                .expect("the expansion ROM is a ROM");
+            let fingerprints = Fingerprints::parse(TEST_DISC_FINGERPRINTS)
+                .expect("the test disc's fingerprints are well formed");
+            Trust {
+                n64_canonical_sha1: rom.canonical_sha1(),
+                disc: US_DISC,
+                fingerprints: Some(fingerprints),
+            }
+        })
+        .clone()
+}
+
 /// The device the entry at `path` lies on, following a link.
 #[cfg(unix)]
 fn device_of(path: &Path) -> io::Result<u64> {
@@ -89,21 +142,63 @@ fn device_of(path: &Path) -> io::Result<u64> {
 mod tests {
     use std::time::{Duration, SystemTime};
 
+    use gdl_extract::Trust;
+    use gdl_fixtures::{expansion_rom, set_game_code};
+    use gdl_media::{DumpRefusal, N64Rom, SourceName, Verdict, n64_verdict};
+
     use super::ExpansionSettings;
     use crate::expansions::EXPANSION_LAYOUT;
-    #[cfg(not(feature = "test-hooks"))]
     use crate::expansions::tests::test_trust;
     use crate::hold::HOLD_POLL;
 
-    #[cfg(not(feature = "test-hooks"))]
+    /// How the N64 ROM `bytes` stands against the cartridge `trust` holds a dump to.
+    fn n64_held(bytes: Vec<u8>, trust: &Trust) -> Verdict {
+        let rom = N64Rom::from_bytes(SourceName::from_units(Vec::new()), bytes).unwrap();
+        n64_verdict(
+            &rom.header(),
+            rom.canonical_sha1(),
+            trust.n64_canonical_sha1,
+        )
+    }
+
     #[test]
     fn the_shipped_trust_is_the_builds() {
-        // A player's build holds the dumps to the cartridge and the disc a player owns, never to
-        // the tests' own.
-        let shipped = ExpansionSettings::shipped();
-        assert_eq!(shipped.trust, gdl_extract::Trust::shipped());
+        let shipped = ExpansionSettings::shipped().trust;
         let test = test_trust();
-        assert_ne!(shipped.trust.n64_canonical_sha1, test.n64_canonical_sha1);
+        let mut coded = expansion_rom().bytes;
+        set_game_code(&mut coded, *b"NGXE");
+        // The tests' ROM given the US cartridge's game code is never the cartridge itself.
+        assert_eq!(
+            n64_held(coded, &shipped),
+            Verdict::Refused(DumpRefusal::HashMismatch)
+        );
+        #[cfg(not(feature = "test-hooks"))]
+        {
+            // A player's build holds the dumps to the cartridge and the disc a player owns, never
+            // to the tests' own.
+            assert_eq!(shipped, Trust::shipped());
+            assert_ne!(shipped.n64_canonical_sha1, test.n64_canonical_sha1);
+            assert_ne!(shipped.fingerprints, test.fingerprints);
+            assert_eq!(
+                n64_held(expansion_rom().bytes, &shipped),
+                Verdict::Refused(DumpRefusal::OtherGame)
+            );
+        }
+        #[cfg(feature = "test-hooks")]
+        {
+            // A build with the test hooks holds them to the tests' own alone: the ROM and the disc
+            // set every install test installs, and never the cartridge or the disc a player owns.
+            assert_eq!(shipped, test);
+            let player = Trust::shipped();
+            assert_ne!(shipped.n64_canonical_sha1, player.n64_canonical_sha1);
+            assert_ne!(shipped.fingerprints, player.fingerprints);
+            assert_eq!(
+                n64_held(expansion_rom().bytes, &shipped),
+                Verdict::Supported
+            );
+            // Made once, it is the same trust at every ask.
+            assert_eq!(ExpansionSettings::shipped().trust, shipped);
+        }
     }
 
     #[test]

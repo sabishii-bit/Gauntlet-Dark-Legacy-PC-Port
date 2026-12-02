@@ -11,6 +11,7 @@ publish.workspace = true
 flate2.workspace = true
 gdl-extract.workspace = true
 gdl-files.workspace = true
+gdl-fixtures = { workspace = true, optional = true }
 gdl-media.workspace = true
 gdl-release.workspace = true
 serde.workspace = true
@@ -55,5 +56,6 @@ windows-sys = { workspace = true, features = [
 
 [features]
 # Kills at the fault point a variable of the environment names, with the release crate's test
-# hooks, for the headless program a rehearsal of an update builds; never in a release.
-test-hooks = ["gdl-release/test-hooks"]
+# hooks, and the trust of the test dumps alone, which the fixtures build, for the headless program
+# a rehearsal builds; never in a release.
+test-hooks = ["gdl-release/test-hooks", "dep:gdl-fixtures"]
