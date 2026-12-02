@@ -1282,6 +1282,32 @@ fn expansion_switches_and_removes_an_expansion_without_a_window() {
         assert!(!journal.exists(), "{action}");
     }
     assert_eq!(tree_entries(&n64), tree);
+    // Switched on where it is on already, nothing is renamed and no game is waited for.
+    let output = run_program(&args("on", true));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        text(&output.stdout),
+        "phase: checkInstalled\nunchanged: n64 extracted\n"
+    );
+    // Switched on again behind a copy in the game's own folder, which the game would use first:
+    // the state it is left in says so.
+    let copy = root
+        .join("Gauntlet")
+        .join("n64")
+        .join("extracted")
+        .join("levels");
+    map_at(&copy, "stray", MapKind::N64).unwrap();
+    for (action, state) in [("off", "off"), ("on", "shadowed")] {
+        let output = run_program(&args(action, true));
+        assert_eq!(output.status.code(), Some(0), "{action}: {output:?}");
+        assert_eq!(
+            text(&output.stdout),
+            format!("phase: checkInstalled\nphase: toggle\nswitched: n64 {state}\n"),
+            "{action}"
+        );
+    }
+    fs::remove_dir_all(root.join("Gauntlet").join("n64")).unwrap();
+    assert_eq!(tree_entries(&n64), tree);
 
     // Removed: every name the launcher owns taken out, and the expansion's folder with them,
     // since nothing else stood in it; the player's saves and the game's settings as they were.

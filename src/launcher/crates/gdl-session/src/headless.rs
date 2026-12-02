@@ -426,9 +426,10 @@ pub fn open_own_file() -> OwnFile {
 ///   the game runs from it, and writing the change's progress as `--recover` writes a recovery's;
 ///   then what it did: `installed: <expansion> <add|repair|replace> <tree>`, `removed:
 ///   <expansion>`, `kept: <expansion> <tree>`, `unchanged: <expansion> <tree>` for a tree kept
-///   that stood alone, `switched: <expansion> <on|off>`, `checked: <expansion> <tree>
-///   intact|damaged`, `adopted: <expansion> <verified>` or `forgotten: <expansion>`, with the
-///   lines that follow each, and a `notice: <code> (<rule>): <detail>` line for each notice,
+///   that stood alone or switched as it stood, `switched: <expansion> <state>`, the state the
+///   switch left the expansion in, `checked: <expansion> <tree> intact|damaged`, `adopted:
+///   <expansion> <verified>` or `forgotten: <expansion>`, with the lines that follow each, and a
+///   `notice: <code> (<rule>): <detail>` line for each notice,
 ///   among them a change whose journal was left for the next start. A refusal is the line
 ///   `error: <code> (<rule>): <detail>`, and [`EXIT_REFUSED`]; with `--yes` the line
 ///   `changes: none`, `changes: rolledBack` or `changes: kept` follows it, telling what the
@@ -5515,16 +5516,20 @@ mod tests {
             "a plan changed the folder"
         );
 
-        // Keeping the only tree changes nothing, and waits for no game.
-        let ran = run_release(&args(&["keep", "on"], true));
-        assert_eq!(
-            (ran.code, ran.out.as_str(), ran.err.as_str()),
-            (
-                Some(EXIT_OK),
-                "phase: checkInstalled\nunchanged: n64 extracted\n",
-                ""
-            )
-        );
+        // Keeping the only tree, or switching on the tree that is on, changes nothing, and waits
+        // for no game.
+        for action in [&["keep", "on"][..], &["on"][..]] {
+            let ran = run_release(&args(action, true));
+            assert_eq!(
+                (ran.code, ran.out.as_str(), ran.err.as_str()),
+                (
+                    Some(EXIT_OK),
+                    "phase: checkInstalled\nunchanged: n64 extracted\n",
+                    ""
+                ),
+                "{action:?}"
+            );
+        }
         // Forgetting the dump's path writes the receipt anew without it.
         let ran = run_release(&args(&["forget"], true));
         assert_eq!(

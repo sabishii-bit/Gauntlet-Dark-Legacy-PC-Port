@@ -248,15 +248,28 @@ pub(crate) fn removed_text(removed: &ExpansionRemoved, kept: Option<TreeName>) -
 }
 
 /// What `--expansion on --yes` or `--expansion off --yes` prints once `expansion` stands as it
-/// asked, as the switch `switched` tells it: `switched: <expansion> <on|off>`, and a
-/// `notice: <code> (<rule>): <detail>` line for each notice, among them the switch's journal left
-/// for the next start.
+/// asked, as the switch `switched` tells it. A switch that renamed the tree is
+/// `switched: <expansion> <state>`, the state it left the expansion in: `on` or `off`, or for
+/// instance `shadowed` where the game would use another copy of its maps first, or `damaged` where
+/// it finds none in the tree; but where the switch's journal was left for the next start, which
+/// the state then tells, the way it was switched, `on` or `off`. A switch that found the tree
+/// asked for standing changed nothing, and is `unchanged: <expansion> <tree>`. Then comes a
+/// `notice: <code> (<rule>): <detail>` line for each notice, among them the journal left.
 pub(crate) fn switched_text(expansion: Expansion, switched: &ExpansionSwitched) -> String {
-    let enabled = switched.tree == TreeName::On;
-    let mut lines = vec![(
-        "switched",
-        format!("{} {}", expansion.as_str(), switch_word(enabled)),
-    )];
+    let expansion = expansion.as_str();
+    let made = if !switched.renamed {
+        (
+            "unchanged",
+            format!("{expansion} {}", switched.tree.as_str()),
+        )
+    } else if job_left(&switched.status) {
+        let enabled = switched.tree == TreeName::On;
+        ("switched", format!("{expansion} {}", switch_word(enabled)))
+    } else {
+        let state = switched.status.state.as_str();
+        ("switched", format!("{expansion} {state}"))
+    };
+    let mut lines = vec![made];
     lines.extend(notice_lines(&switched.notices));
     text_report(lines)
 }
@@ -1402,8 +1415,32 @@ mod tests {
             notices: Vec::new(),
         };
         assert_eq!(switched_text(Expansion::N64, &off), "switched: n64 off\n");
+        // Switched on, the state it is left in is told: behind another copy the game would use
+        // first, or with no map the game would list.
+        let shadowed = ExpansionSwitched {
+            tree: TreeName::On,
+            status: status_of(Expansion::Dreamcast, ExpansionState::Shadowed),
+            ..off.clone()
+        };
+        assert_eq!(
+            switched_text(Expansion::Dreamcast, &shadowed),
+            "switched: dreamcast shadowed\n"
+        );
+        let unusable = ExpansionSwitched {
+            tree: TreeName::On,
+            status: ExpansionStatus {
+                reason: Some(StatusReason::NoUsableMap),
+                ..status_of(Expansion::N64, ExpansionState::Damaged)
+            },
+            ..off.clone()
+        };
+        assert_eq!(
+            switched_text(Expansion::N64, &unusable),
+            "switched: n64 damaged\n"
+        );
         // A switch whose journal could not be removed once the tree was renamed stands, its
-        // journal left for the next start, with what stopped its removal.
+        // journal left for the next start, with what stopped its removal; the state tells the
+        // switch waiting, so the way it went is told.
         let left = ExpansionSwitched {
             tree: TreeName::On,
             renamed: true,
@@ -1414,6 +1451,17 @@ mod tests {
             switched_text(Expansion::N64, &left),
             "switched: n64 on\n\
              notice: io.failed (cleanupLeft): journal/expansion-n64.json: in use\n"
+        );
+        // The tree asked for standing already: nothing was renamed.
+        let unchanged = ExpansionSwitched {
+            tree: TreeName::On,
+            renamed: false,
+            status: status_of(Expansion::N64, ExpansionState::On),
+            notices: Vec::new(),
+        };
+        assert_eq!(
+            switched_text(Expansion::N64, &unchanged),
+            "unchanged: n64 extracted\n"
         );
         let adopted = ExpansionRecorded {
             receipt: receipt(Expansion::N64, None, "manifests", &["manifest.json"]),
