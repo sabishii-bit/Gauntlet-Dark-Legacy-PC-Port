@@ -1,8 +1,9 @@
-//! What an install or a repair of an expansion from the player's dump would do, judged as the
-//! change judges it and read without the installation's lock, changing nothing: which change the
-//! expansion's folder calls for, the tree it publishes, how far the dump is held to what it should
-//! be, how many bytes the tree takes and whether the volume of the launcher's state has room for
-//! it beside what stands.
+//! What a change to an expansion would do, judged as the change judges it and read without the
+//! installation's lock, changing nothing. For an install or a repair from the player's dump: which
+//! change the expansion's folder calls for, the tree it publishes, how far the dump is held to
+//! what it should be, how many bytes the tree takes and whether the volume of the launcher's state
+//! has room for it beside what stands. For any other change: what it would move and what it would
+//! leave, and how much the trees it moves hold.
 
 use std::path::{Path, PathBuf};
 
@@ -14,7 +15,8 @@ use gdl_media::{MediaError, N64Rom, Source, Verdict, dump_path, identify};
 use gdl_release::Version;
 
 use super::ExpansionError;
-use super::judge::judge_change;
+use super::judge::{Judged, Judging, judge_change};
+use super::look::{TreeSize, tree_size};
 use super::names::TreeName;
 use super::receipt::VerifiedBy;
 use super::settings::ExpansionSettings;
@@ -144,7 +146,7 @@ pub(crate) fn plan_with(
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
 ) -> Result<ExpansionPlan, ExpansionError> {
-    let judged = judge_change(root, expansion, running, settings)?;
+    let judged = judge_change(root, expansion, Judging::NewTree, running, settings)?;
     let read = PlayersDump::identify(expansion, dump)?;
     judged.refuse_player_files(expansion, &read.files)?;
     let mode = Strictness::Install(&settings.trust);
@@ -163,6 +165,110 @@ pub(crate) fn plan_with(
         space: room.rule,
         status: status_with(&judged.root, expansion, running, settings.layout),
     })
+}
+
+/// A change to an expansion other than an install or a repair, as its plan asks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChangeRequest {
+    /// The expansion removed: every name the launcher owns in its folder, with the folder itself
+    /// once nothing else is left in it.
+    Remove,
+}
+
+/// What a change to an expansion other than an install or a repair would do, judged as its job
+/// judges it before it moves anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangePlan {
+    /// The expansion.
+    pub expansion: Expansion,
+    /// The change asked for.
+    pub request: ChangeRequest,
+    /// Whether what stands is already as the change asks, so that it would change nothing.
+    pub nothing_to_do: bool,
+    /// The tree the change switches, keeps, checks or adopts; none for a removal.
+    pub tree: Option<TreeName>,
+    /// The names the launcher owns that the change would move or put aside, in the order of its
+    /// names.
+    pub moved: Vec<String>,
+    /// The other names in the expansion's folder, which the change would leave as they stand, in
+    /// byte order.
+    pub kept: Vec<String>,
+    /// How much the trees a removal puts aside hold together; none where no tree stands.
+    pub size: Option<TreeSize>,
+    /// What stands now; [`ExpansionState::Installing`](super::ExpansionState::Installing) for an
+    /// unfinished change, which the job recovers first.
+    pub status: ExpansionStatus,
+}
+
+/// Plans the change `request` asks of `expansion` in the installation at `root`, by the launcher
+/// of version `running`, reading without the lock and changing nothing, and needing no dump.
+///
+/// The folder is judged as the change's job judges it before it moves anything, and what that
+/// refuses refuses the plan: a folder that holds no installation the launcher made, a later
+/// launcher's state, a launcher older than the installed release, the expansion's own journal that
+/// cannot be read, a link or what the launcher does not write at its names, a receipt a later
+/// launcher wrote, and on Unix a folder on another device than the launcher's state. A removal is
+/// refused where none of the launcher's names stands, where a tree stands that it wrote no receipt
+/// for, and where the dump its receipt remembers or the game's save folder lies inside what it
+/// moves. The trees the change would put aside are then measured, a walk that refuses a tree
+/// refusing the plan.
+pub fn plan_change(
+    root: &Path,
+    expansion: Expansion,
+    request: ChangeRequest,
+    running: &Version,
+) -> Result<ChangePlan, ExpansionError> {
+    plan_change_with(
+        root,
+        expansion,
+        request,
+        running,
+        &ExpansionSettings::shipped(),
+    )
+}
+
+/// Plans the change as [`plan_change`] does, asking the world beyond the folder through
+/// `settings`.
+pub(crate) fn plan_change_with(
+    root: &Path,
+    expansion: Expansion,
+    request: ChangeRequest,
+    running: &Version,
+    settings: &ExpansionSettings<'_>,
+) -> Result<ChangePlan, ExpansionError> {
+    let judged = judge_change(
+        root,
+        expansion,
+        Judging::Request(request),
+        running,
+        settings,
+    )?;
+    let (tree, size) = match request {
+        ChangeRequest::Remove => (None, retired_size(&judged, expansion)?),
+    };
+    Ok(ChangePlan {
+        expansion,
+        request,
+        nothing_to_do: false,
+        tree,
+        moved: judged.retire.iter().map(|&name| name.to_owned()).collect(),
+        kept: judged.kept.clone(),
+        size,
+        status: status_with(&judged.root, expansion, running, settings.layout),
+    })
+}
+
+/// How much the trees of `expansion` that `judged` found standing hold together, each counted as
+/// [`tree_size`] counts it; none where no tree stands.
+fn retired_size(judged: &Judged, expansion: Expansion) -> Result<Option<TreeSize>, ExpansionError> {
+    let mut total: Option<TreeSize> = None;
+    for &tree in &judged.trees {
+        let size = tree_size(&judged.root, expansion, tree)?;
+        let sum = total.get_or_insert(TreeSize { files: 0, bytes: 0 });
+        sum.files = sum.files.saturating_add(size.files);
+        sum.bytes = sum.bytes.saturating_add(size.bytes);
+    }
+    Ok(total)
 }
 
 /// How far an install from a dump of `expansion` held to `trust` holds the tree to what it should
@@ -290,7 +396,10 @@ mod tests {
     use gdl_media::{Console, DumpRefusal, N64Rom};
     use serde_json::json;
 
-    use super::{ExpansionPlan, PlannedChange, SpaceRule, plan_with};
+    use super::{
+        ChangePlan, ChangeRequest, ExpansionPlan, PlannedChange, SpaceRule, plan_change_with,
+        plan_with,
+    };
     use crate::destination::FolderChecks;
     use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
     use crate::expansions::settings::ExpansionSettings;
@@ -301,7 +410,7 @@ mod tests {
     use crate::expansions::{
         EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionChange,
         ExpansionError, ExpansionRefusal, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, PlayerFiles,
-        StatusReason, TreeName, VerifiedBy, tree_size,
+        StatusReason, TreeName, TreeSize, VerifiedBy, tree_size,
     };
     use crate::install::SPACE_MARGIN;
 
@@ -921,6 +1030,80 @@ mod tests {
                 other => panic!("{units}: {other:?}"),
             }
         }
+    }
+
+    /// Plans the change `request` asks of `expansion` in the installation at `root`, held to
+    /// change nothing in the folder above the installation.
+    fn planned_change(
+        root: &Path,
+        expansion: Expansion,
+        request: ChangeRequest,
+    ) -> Result<ChangePlan, ExpansionError> {
+        let watched = root.parent().unwrap();
+        let before = snapshot(watched).unwrap();
+        let plan = plan_change_with(
+            root,
+            expansion,
+            request,
+            &running(),
+            &ExpansionSettings::shipped(),
+        );
+        assert_eq!(snapshot(watched).unwrap(), before, "{plan:?}");
+        plan
+    }
+
+    #[test]
+    fn a_removal_plan_names_what_it_moves_keeps_and_frees() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let n64 = root.join("n64");
+        fs::write(n64.join("notes.txt"), b"the player's").unwrap();
+        fs::write(n64.join(EXTRACTED).join("old.bin"), vec![0; 4096]).unwrap();
+        let plan = planned_change(&root, Expansion::N64, ChangeRequest::Remove).unwrap();
+        assert_eq!(plan.expansion, Expansion::N64);
+        assert_eq!(plan.request, ChangeRequest::Remove);
+        assert!(!plan.nothing_to_do);
+        assert_eq!(plan.tree, None);
+        assert_eq!(plan.moved, [EXTRACTED, EXPANSION_RECEIPT]);
+        assert_eq!(plan.kept, ["notes.txt"]);
+        let on = tree_size(&root, Expansion::N64, TreeName::On).unwrap();
+        assert!(on.bytes > 4096, "{on:?}");
+        assert_eq!(plan.size, Some(on));
+        assert_eq!(plan.status.state, ExpansionState::On);
+        // Both trees beside the receipt are removed, and measured, together.
+        install(&root, Expansion::N64, TreeName::Off);
+        let off = tree_size(&root, Expansion::N64, TreeName::Off).unwrap();
+        let plan = planned_change(&root, Expansion::N64, ChangeRequest::Remove).unwrap();
+        assert_eq!(plan.moved, [EXTRACTED, EXTRACTED_OFF, EXPANSION_RECEIPT]);
+        assert_eq!(
+            plan.size,
+            Some(TreeSize {
+                files: on.files + off.files,
+                bytes: on.bytes + off.bytes,
+            })
+        );
+        assert_eq!(plan.status.state, ExpansionState::Conflict);
+        // A receipt alone puts no tree aside.
+        fs::remove_dir_all(n64.join(EXTRACTED)).unwrap();
+        fs::remove_dir_all(n64.join(EXTRACTED_OFF)).unwrap();
+        let plan = planned_change(&root, Expansion::N64, ChangeRequest::Remove).unwrap();
+        assert_eq!(plan.moved, [EXPANSION_RECEIPT]);
+        assert_eq!(plan.size, None);
+        assert_eq!(
+            (plan.status.state, plan.status.reason),
+            (ExpansionState::Damaged, Some(StatusReason::TreeMissing))
+        );
+        // Nothing of the launcher's is absent, and a tree without its receipt foreign.
+        fs::remove_file(receipt_at(&root, Expansion::N64)).unwrap();
+        let absent = planned_change(&root, Expansion::N64, ChangeRequest::Remove);
+        assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
+        install(&root, Expansion::Dreamcast, TreeName::On);
+        fs::remove_file(receipt_at(&root, Expansion::Dreamcast)).unwrap();
+        let foreign = planned_change(&root, Expansion::Dreamcast, ChangeRequest::Remove);
+        assert!(
+            matches!(foreign, Err(ExpansionError::Foreign)),
+            "{foreign:?}"
+        );
     }
 
     #[test]

@@ -493,7 +493,7 @@ fn held(_: &io::Error) -> bool {
 /// Removes the expansion's folder at `folder` once a removal took the launcher's names out of it,
 /// while it is a folder that holds nothing, counting one already gone as removed. One that holds
 /// anything, the player's names, stays, as does anything at its name that is no folder.
-fn remove_emptied_folder(folder: &Path) -> Result<(), ExpansionError> {
+pub(super) fn remove_emptied_folder(folder: &Path) -> Result<(), ExpansionError> {
     let io = |source| ExpansionError::io(folder, source);
     match fs::symlink_metadata(folder) {
         Ok(entry) if entry.is_dir() => {

@@ -1,9 +1,10 @@
 //! What a change to an expansion needs before it moves anything, judged the same way by the job,
 //! under the installation's lock, and by its plan, without it: an installation the launcher made
-//! and may change, a path the game reaches files below, the expansion's own journal readable,
-//! the launcher's names in the expansion's folder as the change can take them, on Unix the
-//! expansion's folder on the device of the launcher's state, where a rename reaches, and room for
-//! the new tree beside what stands. Nothing is changed.
+//! and may change, for a new tree a path the game reaches files below, the expansion's own journal
+//! readable, the launcher's names in the expansion's folder as the change can take them, on Unix
+//! the expansion's folder on the device of the launcher's state, where a rename reaches, nothing
+//! the player keeps inside what a removal moves, and room for a new tree beside what stands.
+//! Nothing is changed.
 
 use std::path::{Path, PathBuf};
 
@@ -15,7 +16,7 @@ use super::guard::refuse_player_files;
 use super::journal::{JournalRead, read_journal};
 use super::look::{Entry, Look, look, tree_size};
 use super::names::{EXPANSION_RECEIPT, TreeName};
-use super::plan::{PlannedChange, SpaceRule};
+use super::plan::{ChangeRequest, PlannedChange, SpaceRule};
 use super::receipt::{ExpansionReceipt, MAX_EXPANSION_RECEIPT_LEN, ReceiptProblem, ReceiptRead};
 use super::settings::ExpansionSettings;
 use super::status::folder_state;
@@ -25,25 +26,40 @@ use crate::folder::{InstallFolder, STATE_DIR};
 use crate::inspect::{FolderState, Relation};
 use crate::install::SPACE_MARGIN;
 
-/// What judging an install or a repair of an expansion found it would do.
+/// The change a folder is judged for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Judging {
+    /// An install or a repair: a new tree put in place of whatever stands of the expansion.
+    NewTree,
+    /// Another change, as its plan asks for it.
+    Request(ChangeRequest),
+}
+
+/// What judging a change to an expansion found it would do.
 pub(crate) struct Judged {
     /// The installation's folder, absolute and folded by name.
     pub(crate) root: PathBuf,
-    /// The change the expansion's folder calls for: an install where the launcher owns no name
-    /// there, a repair where its receipt stands, a replace where a tree stands without one.
+    /// The change a new tree makes, as the expansion's folder calls for it: an install where the
+    /// launcher owns no name there, a repair where its receipt stands, a replace where a tree
+    /// stands without one.
     pub(crate) change: PlannedChange,
-    /// The tree the change publishes: the one that stands, so that a tree that is off stays off,
-    /// or the tree that is on where none stands.
+    /// The tree a new tree is published as: the one that stands, so that a tree that is off stays
+    /// off, or the tree that is on where none stands.
     pub(crate) tree: TreeName,
-    /// The tree the change puts aside, when one stands.
-    pub(crate) retired_tree: Option<TreeName>,
-    /// The names the launcher owns that the change puts aside, in the order of its names.
+    /// The trees that stand, which the change puts aside, the one that is on first.
+    pub(crate) trees: Vec<TreeName>,
+    /// The names the launcher owns that the change puts aside, in the order of its names: every
+    /// one that stands.
     pub(crate) retire: Vec<&'static str>,
     /// The receipt that stands, when it reads as this launcher's.
     pub(crate) receipt: Option<ExpansionReceipt>,
     /// Whether the expansion's folder stands, in whatever letter case the volume takes for the
     /// launcher's name: a change that publishes makes it otherwise.
     pub(crate) folder_stands: bool,
+    /// The other names in the expansion's folder, the player's or another program's and those
+    /// that differ from the launcher's in letter case alone, which the change leaves as they
+    /// stand, in byte order.
+    pub(crate) kept: Vec<String>,
 }
 
 impl Judged {
@@ -80,8 +96,8 @@ impl Judged {
         let available = (settings.folders.volume)(&state)
             .map_err(|source| ExpansionError::io(&state, source))?
             .available;
-        let old = match self.retired_tree {
-            Some(tree) => Some(tree_size(&self.root, expansion, tree)?.bytes),
+        let old = match self.trees.first() {
+            Some(&tree) => Some(tree_size(&self.root, expansion, tree)?.bytes),
             None => None,
         };
         let needed = tree_bytes
@@ -137,39 +153,50 @@ impl Room {
     }
 }
 
-/// Judges an install or a repair of `expansion` in the installation at `root` by the launcher of
-/// version `running`, asking the world through `settings`, as the change judges it before it reads
-/// the dump, in this order:
+/// Judges the change `judging` names to `expansion` in the installation at `root` by the launcher
+/// of version `running`, asking the world through `settings`, as the change judges it before it
+/// moves anything, and a new tree before it reads the dump, in this order:
 ///
 /// 1. the folder must hold an installation the launcher made, read through its receipt and the
 ///    files it pins, as [`ExpansionError::Base`] says otherwise; one a later launcher's receipt or
 ///    journal stands in is [`ExpansionError::NewerLauncher`], and one of a later release than
 ///    `running` [`ExpansionError::OlderLauncher`];
-/// 2. its path must be one the game reaches files below, [`ExpansionError::TooLong`] otherwise;
+/// 2. for a new tree, its path must be one the game reaches files below,
+///    [`ExpansionError::TooLong`] otherwise;
 /// 3. the expansion's journal, when one stands, must read as recovery reads it, else the change is
 ///    [`ExpansionError::Left`]; one that reads is recovered by the job before it changes anything;
 /// 4. the launcher's names in the expansion's folder, each looked at without following a link: a
 ///    link at the folder or at any of them is [`ExpansionError::Links`]; a folder that is no
-///    folder, or a name of the wrong kind, [`ExpansionError::Foreign`]; both trees
+///    folder, or a name of the wrong kind, [`ExpansionError::Foreign`]; both trees, for a new tree,
 ///    [`ExpansionError::Conflict`]; and a receipt a later launcher wrote
 ///    [`ExpansionError::NewerReceipt`]. Names that differ from the launcher's in letter case alone
-///    are passed over. A receipt that cannot be read is put aside with its tree;
-/// 5. on Unix, the installation's folder, the expansion's and its tree must lie on the device of
-///    the launcher's state, [`ExpansionError::OtherVolume`] otherwise.
+///    are passed over. A receipt that cannot be read is put aside with its tree. A removal needs
+///    a name of the launcher's to stand, [`ExpansionError::Absent`] otherwise, and a tree to
+///    stand only beside its receipt, [`ExpansionError::Foreign`] otherwise; both trees beside it
+///    are removed together;
+/// 5. on Unix, the installation's folder, the expansion's and its trees must lie on the device of
+///    the launcher's state, [`ExpansionError::OtherVolume`] otherwise;
+/// 6. for a removal, the dump its receipt remembers and the game's save folder must lie outside
+///    what it moves, [`ExpansionError::PlayerFilesInside`] otherwise. A new tree's change holds
+///    the dump it reads to the same once it has identified it.
 ///
 /// A look the system refuses is that refusal. Nothing is changed, and no lock is taken.
 pub(crate) fn judge_change(
     root: &Path,
     expansion: Expansion,
+    judging: Judging,
     running: &Version,
     settings: &ExpansionSettings<'_>,
 ) -> Result<Judged, ExpansionError> {
     let root = absolute_lexical(root).map_err(|source| ExpansionError::io(root, source))?;
     judge_base(&root, running)?;
-    let fits = root_fits(&root).map_err(|source| ExpansionError::io(&root, source))?;
-    if !fits {
-        let units = root_utf16_len(&root).map_err(|source| ExpansionError::io(&root, source))?;
-        return Err(ExpansionError::TooLong { units });
+    if judging == Judging::NewTree {
+        let fits = root_fits(&root).map_err(|source| ExpansionError::io(&root, source))?;
+        if !fits {
+            let units =
+                root_utf16_len(&root).map_err(|source| ExpansionError::io(&root, source))?;
+            return Err(ExpansionError::TooLong { units });
+        }
     }
     match read_journal(&root, expansion, running) {
         JournalRead::Unreadable(detail) => {
@@ -182,9 +209,13 @@ pub(crate) fn judge_change(
         JournalRead::Absent | JournalRead::Held(_) => {}
     }
     let looked = look(&root, expansion)?;
-    let judged = judge_names(&root, expansion, &looked, running, settings.layout)?;
+    let judged = judge_names(&root, expansion, &looked, judging, running, settings.layout)?;
     #[cfg(unix)]
     same_device(&root, expansion, &looked, settings)?;
+    match judging {
+        Judging::NewTree => {}
+        Judging::Request(ChangeRequest::Remove) => judged.refuse_player_files(expansion, &[])?,
+    }
     Ok(judged)
 }
 
@@ -214,12 +245,13 @@ pub(super) fn judge_base(root: &Path, running: &Version) -> Result<(), Expansion
 }
 
 /// Judges what `looked` found at the launcher's names in `expansion`'s folder in the installation
-/// at `root`, its receipt read for the launcher of version `running`, which writes trees of the
-/// layout `layout`, as step 4 of [`judge_change`] says.
+/// at `root` for the change `judging` names, its receipt read for the launcher of version
+/// `running`, which writes trees of the layout `layout`, as step 4 of [`judge_change`] says.
 fn judge_names(
     root: &Path,
     expansion: Expansion,
     looked: &Look,
+    judging: Judging,
     running: &Version,
     layout: u64,
 ) -> Result<Judged, ExpansionError> {
@@ -246,7 +278,7 @@ fn judge_names(
         return Err(ExpansionError::Foreign);
     }
     let trees = looked.trees();
-    if trees.len() > 1 {
+    if judging == Judging::NewTree && trees.len() > 1 {
         return Err(ExpansionError::Conflict);
     }
     let (receipt_stands, receipt) = match looked.receipt {
@@ -267,26 +299,52 @@ fn judge_names(
         }
         _ => (false, None),
     };
-    let retired_tree = trees.first().copied();
-    let change = match (receipt_stands, retired_tree) {
+    let retire: Vec<&'static str> = trees
+        .iter()
+        .map(|tree| tree.as_str())
+        .chain(receipt_stands.then_some(EXPANSION_RECEIPT))
+        .collect();
+    match judging {
+        Judging::NewTree => {}
+        Judging::Request(ChangeRequest::Remove) => {
+            if retire.is_empty() {
+                return Err(ExpansionError::Absent);
+            }
+            // A tree the launcher wrote no receipt for is no tree of its to remove.
+            if !receipt_stands {
+                return Err(ExpansionError::Foreign);
+            }
+        }
+    }
+    let change = match (receipt_stands, trees.first()) {
         (false, None) => PlannedChange::Add,
         (false, Some(_)) => PlannedChange::Replace,
         (true, _) => PlannedChange::Repair,
     };
-    let retire = retired_tree
-        .map(TreeName::as_str)
-        .into_iter()
-        .chain(receipt_stands.then_some(EXPANSION_RECEIPT))
-        .collect();
     Ok(Judged {
         root: root.to_path_buf(),
         change,
-        tree: retired_tree.unwrap_or(TreeName::On),
-        retired_tree,
+        tree: trees.first().copied().unwrap_or(TreeName::On),
+        trees,
         retire,
         receipt,
         folder_stands: looked.folder == Entry::Folder,
+        kept: kept_beside(expansion, looked),
     })
+}
+
+/// The names in `expansion`'s folder, as `looked` found them, that are none of the launcher's: the
+/// player's or another program's, and those that differ from the launcher's in letter case alone,
+/// in byte order.
+fn kept_beside(expansion: Expansion, looked: &Look) -> Vec<String> {
+    let inside = format!("{}/", expansion.as_str());
+    let variants = looked
+        .variants
+        .iter()
+        .filter_map(|variant| variant.strip_prefix(&inside).map(str::to_owned));
+    let mut kept: Vec<String> = looked.unknown.iter().cloned().chain(variants).collect();
+    kept.sort();
+    kept
 }
 
 /// Refuses the installation at `root` when it, `expansion`'s folder or a tree that stands in it

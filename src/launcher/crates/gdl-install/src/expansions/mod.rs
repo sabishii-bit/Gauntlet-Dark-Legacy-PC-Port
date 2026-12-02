@@ -1,7 +1,8 @@
 //! The Legends expansions in an installation the launcher made, installed from the player's own
 //! dumps. Under each expansion's folder the launcher owns only the expansion's tree, on or off,
 //! and the tree's receipt beside it, and leaves every other name there as it stands. Every change
-//! is staged in the launcher's state folder under a journal and moved into place by rename.
+//! is made under a journal, what it puts in place staged in the launcher's state folder and moved
+//! into place by rename, and what it takes out moved by rename into that folder before it goes.
 
 mod guard;
 mod install;
@@ -14,6 +15,7 @@ mod names;
 mod plan;
 mod receipt;
 mod recover;
+mod remove;
 mod settings;
 mod stage;
 mod status;
@@ -36,13 +38,16 @@ pub use names::{
     EXTRACTED, EXTRACTED_OFF, N64_JOURNAL, N64_RETIRED_PREFIX, N64_STAGING_PREFIX, OWNED_NAMES,
     TreeName, journal_name, retired_prefix, staging_prefix,
 };
-pub use plan::{ExpansionPlan, PlannedChange, SpaceRule, plan};
+pub use plan::{
+    ChangePlan, ChangeRequest, ExpansionPlan, PlannedChange, SpaceRule, plan, plan_change,
+};
 pub use receipt::{
     CartridgeSource, DiscSource, EXPANSION_LAYOUT, EXPANSION_RECEIPT_SCHEMA, ExpansionReceipt,
     ExpansionSource, MAX_EXPANSION_RECEIPT_LEN, MAX_SOURCE_TRACKS, NewerPart, ReceiptProblem,
     ReceiptRead, VerifiedBy,
 };
 pub(crate) use recover::recover_expansion;
+pub use remove::remove;
 pub use status::{ExpansionState, ExpansionStatus, StatusReason, status};
 
 use crate::catalog::UsedCopy;
@@ -50,6 +55,10 @@ use crate::folder::LockError;
 use crate::install::Changes;
 use crate::probe::GameUseError;
 use crate::recover::RecoverError;
+
+/// The phase in which a removal of an expansion, once the game is closed, moves the launcher's
+/// names out of the expansion's folder.
+pub const REMOVE: PhaseId = PhaseId("remove");
 
 /// The phase in which the recovery of whatever jobs were left in an installation finishes or
 /// takes back a change to an expansion.
@@ -79,6 +88,23 @@ pub struct ExpansionInstalled {
     pub tree: TreeName,
     /// The receipt written beside it.
     pub receipt: ExpansionReceipt,
+    /// What the player should be told of a change that stands, in the order it came.
+    pub notices: Vec<ExpansionNotice>,
+}
+
+/// An expansion taken out of an installation: the launcher's names moved out of its folder and
+/// removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpansionRemoved {
+    /// The expansion.
+    pub expansion: Expansion,
+    /// The names the launcher owns that the change took out of the expansion's folder, in the
+    /// order of its names.
+    pub retired: Vec<String>,
+    /// The other names the change found in the expansion's folder, the player's or another
+    /// program's, which it left as they stood, in byte order. The folder itself is removed only
+    /// where there are none.
+    pub kept: Vec<String>,
     /// What the player should be told of a change that stands, in the order it came.
     pub notices: Vec<ExpansionNotice>,
 }
@@ -398,6 +424,7 @@ pub(crate) mod tests {
     use super::install::tests::{Dumps, FOLDERS, Heard, Told, standing_in};
     use super::install::{install_with, repair_with};
     use super::journal::tests::{journal_bytes, other_than, running, shaped, write_journal};
+    use super::remove::remove_with;
     use super::settings::ExpansionSettings;
     use super::status::tests::{install as lay_out, installation};
     use super::{
@@ -661,8 +688,11 @@ pub(crate) mod tests {
         /// root it is given.
         lay: fn(&Path, Expansion),
         /// Makes the change to the expansion it is given in the installation at the root it is
-        /// given, from the dump at the path it is given, with the job and the settings given.
+        /// given, from the dump at the path it is given where it reads one, with the job and the
+        /// settings given.
         make: ChangeOf,
+        /// The state the expansion is in once the change is made.
+        after: ExpansionState,
     }
 
     /// How a [`Change`] is made.
@@ -675,7 +705,7 @@ pub(crate) mod tests {
     ) -> Result<(), ExpansionFailure>;
 
     /// Every change to an expansion, each over what it needs standing.
-    fn every_change() -> [Change; 2] {
+    fn every_change() -> [Change; 3] {
         [
             Change {
                 name: "an install",
@@ -683,6 +713,7 @@ pub(crate) mod tests {
                 make: |root, expansion, dump, job, settings| {
                     install_with(root, expansion, dump, &running(), job, settings).map(drop)
                 },
+                after: ExpansionState::On,
             },
             Change {
                 name: "a repair",
@@ -692,6 +723,17 @@ pub(crate) mod tests {
                 make: |root, expansion, dump, job, settings| {
                     repair_with(root, expansion, dump, &running(), job, settings).map(drop)
                 },
+                after: ExpansionState::On,
+            },
+            Change {
+                name: "a removal",
+                lay: |root, expansion| {
+                    lay_out(root, expansion, TreeName::On);
+                },
+                make: |root, expansion, _, job, settings| {
+                    remove_with(root, expansion, &running(), job, settings).map(drop)
+                },
+                after: ExpansionState::Absent,
             },
         ]
     }
@@ -736,7 +778,7 @@ pub(crate) mod tests {
                 );
                 assert_eq!(
                     status(&root, expansion, &running()).state,
-                    ExpansionState::On,
+                    change.after,
                     "{case}"
                 );
             }
@@ -772,7 +814,7 @@ pub(crate) mod tests {
                 assert!(!root.join(other.as_str()).exists(), "{case}");
                 assert_eq!(
                     status(&root, expansion, &running()).state,
-                    ExpansionState::On,
+                    change.after,
                     "{case}"
                 );
             }

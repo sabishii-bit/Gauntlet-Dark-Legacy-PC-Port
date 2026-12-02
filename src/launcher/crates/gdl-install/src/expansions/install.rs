@@ -15,7 +15,7 @@ use gdl_extract::{
 use gdl_files::{Hold, Job, PhaseId, Progress, RelPath, no_links};
 use gdl_release::{Platform, Version};
 
-use super::judge::{Judged, judge_base, judge_change};
+use super::judge::{Judged, Judging, judge_base, judge_change};
 use super::plan::{PlannedChange, PlayersDump, extract_failure, verified_by};
 use super::receipt::ExpansionSource;
 use super::settings::ExpansionSettings;
@@ -211,7 +211,8 @@ fn put_in_place(
     };
     job.progress.phase(CHECK_INSTALLED);
     let (_lock, judged) =
-        judged_under_lock(root, expansion, running, job, settings).map_err(unchanged)?;
+        judged_under_lock(root, expansion, Judging::NewTree, running, job, settings)
+            .map_err(unchanged)?;
     asked.refuse_other(judged.change).map_err(unchanged)?;
     job.progress.phase(match expansion {
         Expansion::N64 => READ_CARTRIDGE,
@@ -283,17 +284,18 @@ fn put_in_place(
     })
 }
 
-/// The installation at `root` judged for a change to `expansion` by the launcher of version
-/// `running`, with the lock that holds it: the lock taken, held for while another job has it;
-/// whatever jobs were left in the folder recovered under it, held for while the game runs where a
-/// journal stands; then the folder judged as the change's plan judges it. A folder that cannot be
-/// taken as an installation, or whose state folder cannot hold the lock, is refused as the plan
-/// refuses it, and as that says where the plan finds nothing to refuse. An interrupted change to
-/// this expansion that its recovery left as it stood refuses the change as
+/// The installation at `root` judged for the change `judging` names to `expansion` by the launcher
+/// of version `running`, with the lock that holds it: the lock taken, held for while another job
+/// has it; whatever jobs were left in the folder recovered under it, held for while the game runs
+/// where a journal stands; then the folder judged as the change's plan judges it. A folder that
+/// cannot be taken as an installation, or whose state folder cannot hold the lock, is refused as
+/// the plan refuses it, and as that says where the plan finds nothing to refuse. An interrupted
+/// change to this expansion that its recovery left as it stood refuses the change as
 /// [`ExpansionError::Left`], while one to the other expansion left so refuses nothing here.
-fn judged_under_lock(
+pub(super) fn judged_under_lock(
     root: &Path,
     expansion: Expansion,
+    judging: Judging,
     running: &Version,
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
@@ -331,7 +333,7 @@ fn judged_under_lock(
         // left is judged as any other folder is.
         None => locked(job)?,
     };
-    let judged = judge_change(folder.root(), expansion, running, settings)?;
+    let judged = judge_change(folder.root(), expansion, judging, running, settings)?;
     Ok((lock, judged))
 }
 
@@ -386,7 +388,7 @@ fn read_dump(
 /// Waits until the game the installation at `root` runs is closed, holding while it runs, as
 /// the settings' probe finds it. A link at the executable or above it is refused first, since the
 /// probe follows one. A launcher built for no release's platform has no game of its own to find.
-fn game_closed(
+pub(super) fn game_closed(
     root: &Path,
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
@@ -444,7 +446,7 @@ fn recovery_refusal(error: RecoverError) -> ExpansionError {
 }
 
 /// The change's failure for `error`, before it changed anything.
-fn unchanged(error: ExpansionError) -> ExpansionFailure {
+pub(super) fn unchanged(error: ExpansionError) -> ExpansionFailure {
     ExpansionFailure {
         error,
         changes: Changes::None,
@@ -603,7 +605,7 @@ pub(super) mod tests {
 
     /// Installs `expansion` into the installation at `root` from the dump at `dump`, asking the
     /// world through `settings`, with a job nothing cancels and nobody follows.
-    fn installed_with(
+    pub(in crate::expansions) fn installed_with(
         root: &Path,
         expansion: Expansion,
         dump: &Path,
@@ -618,7 +620,7 @@ pub(super) mod tests {
     }
 
     /// Installs as [`installed_with`] does, with the world as the tests give it.
-    fn installed(
+    pub(in crate::expansions) fn installed(
         root: &Path,
         expansion: Expansion,
         dump: &Path,
@@ -653,11 +655,12 @@ pub(super) mod tests {
 
     /// An expansion's journal that holds a stamp this launcher may change and nothing else, which
     /// no change writes, so that it cannot be read as one.
-    const UNREADABLE_JOURNAL: &[u8] = br#"{"schema": 1, "minLauncher": "1.0.0-beta"}"#;
+    pub(in crate::expansions) const UNREADABLE_JOURNAL: &[u8] =
+        br#"{"schema": 1, "minLauncher": "1.0.0-beta"}"#;
 
     /// Recovers the installation at `root` as the next start does, with the world as the tests
     /// give it.
-    fn recovered_at(root: &Path) -> Recovered {
+    pub(in crate::expansions) fn recovered_at(root: &Path) -> Recovered {
         let cancel = Cancel::default();
         let settings = standing_in(&NoFaults, &FOLDERS);
         recover_with(
@@ -692,7 +695,7 @@ pub(super) mod tests {
     }
 
     /// Makes the folder `name` in `dir` and gives its path.
-    fn folder_in(dir: &Path, name: &str) -> PathBuf {
+    pub(in crate::expansions) fn folder_in(dir: &Path, name: &str) -> PathBuf {
         let folder = dir.join(name);
         fs::create_dir(&folder).unwrap();
         folder
@@ -700,7 +703,7 @@ pub(super) mod tests {
 
     /// Writes the expansion's fixture ROM in the tests' folder of dumps beside the installation
     /// at `root`, and gives its path.
-    fn n64_dump(root: &Path) -> PathBuf {
+    pub(in crate::expansions) fn n64_dump(root: &Path) -> PathBuf {
         let dumps = root.parent().unwrap().join(DUMPS);
         fs::create_dir_all(&dumps).unwrap();
         write_n64_dump(&dumps)
@@ -715,7 +718,7 @@ pub(super) mod tests {
     }
 
     /// A job nothing cancels and nobody follows.
-    fn quiet(cancel: &Cancel) -> Job<'_> {
+    pub(in crate::expansions) fn quiet(cancel: &Cancel) -> Job<'_> {
         Job {
             cancel,
             progress: &NoProgress,
@@ -768,14 +771,14 @@ pub(super) mod tests {
     }
 
     /// The tree of `expansion` that is on in the installation at `root`.
-    fn tree_at(root: &Path, expansion: Expansion) -> PathBuf {
+    pub(in crate::expansions) fn tree_at(root: &Path, expansion: Expansion) -> PathBuf {
         root.join(expansion.as_str()).join(EXTRACTED)
     }
 
     /// The names in the state folder of the installation at `root` that a change to an expansion
     /// makes and its cleanup removes: its stagings, its retired folders and its journals, with
     /// their pending files. In byte order.
-    fn leftovers(root: &Path) -> Vec<String> {
+    pub(in crate::expansions) fn leftovers(root: &Path) -> Vec<String> {
         let state = root.join(STATE_DIR);
         let mut names: Vec<String> = fs::read_dir(&state)
             .unwrap()
@@ -793,7 +796,7 @@ pub(super) mod tests {
     }
 
     /// What the journal of `expansion` in the installation at `root` holds, when one stands.
-    fn journal_at(root: &Path, expansion: Expansion) -> Option<Value> {
+    pub(in crate::expansions) fn journal_at(root: &Path, expansion: Expansion) -> Option<Value> {
         let path = root
             .join(STATE_DIR)
             .join(JOURNAL_DIR)
@@ -806,13 +809,13 @@ pub(super) mod tests {
     /// its state folder, each with its time of change, and each entry of its state folder with
     /// its bytes, but the lock and an empty journal folder.
     #[derive(Debug, PartialEq, Eq)]
-    struct AsItWas {
+    pub(in crate::expansions) struct AsItWas {
         outside: BTreeMap<PathBuf, EntryState>,
-        state: BTreeMap<String, Option<String>>,
+        pub(in crate::expansions) state: BTreeMap<String, Option<String>>,
     }
 
     /// What the installation at `root` holds, as [`AsItWas`] keeps it.
-    fn as_it_is(root: &Path) -> AsItWas {
+    pub(in crate::expansions) fn as_it_is(root: &Path) -> AsItWas {
         let outside = snapshot(root)
             .unwrap()
             .into_iter()
@@ -891,7 +894,7 @@ pub(super) mod tests {
         }
 
         /// The phases told, in order.
-        fn phases(&self) -> Vec<&'static str> {
+        pub(in crate::expansions) fn phases(&self) -> Vec<&'static str> {
             let told = self.told.lock().unwrap();
             told.iter()
                 .filter_map(|told| match told {
@@ -1665,12 +1668,14 @@ pub(super) mod tests {
     }
 
     /// Every entry of a folder by its kind, length and bytes.
-    type Bytes = BTreeMap<PathBuf, (fs::FileType, u64, Option<[u8; 32]>)>;
+    pub(in crate::expansions) type Bytes = BTreeMap<PathBuf, (fs::FileType, u64, Option<[u8; 32]>)>;
 
     /// What [`as_it_is`] keeps, but every entry outside the state folder by its kind, length and
     /// bytes alone: what a change that put names into a folder that stood and took them out again
     /// leaves as it was, the folder's time of change aside.
-    fn bytes_as_they_are(root: &Path) -> (Bytes, BTreeMap<String, Option<String>>) {
+    pub(in crate::expansions) fn bytes_as_they_are(
+        root: &Path,
+    ) -> (Bytes, BTreeMap<String, Option<String>>) {
         let AsItWas { outside, state } = as_it_is(root);
         let outside = outside
             .into_iter()
@@ -2502,7 +2507,7 @@ pub(super) mod tests {
     }
 
     /// The names in the folder `folder`, in byte order.
-    fn names_in(folder: &Path) -> Vec<String> {
+    pub(in crate::expansions) fn names_in(folder: &Path) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(folder)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -2893,7 +2898,9 @@ pub(super) mod tests {
 
     /// What a change that changes nothing leaves in the folder `dir`: every entry's kind, length
     /// and bytes, but the installation's lock, which any job makes.
-    fn contents(dir: &Path) -> BTreeMap<PathBuf, (fs::FileType, u64, Option<[u8; 32]>)> {
+    pub(in crate::expansions) fn contents(
+        dir: &Path,
+    ) -> BTreeMap<PathBuf, (fs::FileType, u64, Option<[u8; 32]>)> {
         snapshot(dir)
             .unwrap()
             .into_iter()
