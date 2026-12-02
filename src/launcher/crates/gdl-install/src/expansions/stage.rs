@@ -103,6 +103,7 @@ pub(crate) fn stage(
         Staging::create_in(state, staging_prefix(expansion)).map_err(|error| ExpansionFailure {
             error: ExpansionError::files(error),
             changes: Changes::None,
+            checked: None,
         })?;
     // Kept from the start, so that whatever stops the change removes it below, where a removal
     // the system refuses for a moment is tried again and one it keeps refusing is told.
@@ -151,7 +152,11 @@ pub(crate) fn stage(
                 .and_then(|()| retired.map_or(Ok(()), remove_staging))
                 .and_then(|()| JournalFile::remove_left(state, expansion));
             let changes = changes_left(removed, Changes::RolledBack);
-            return Err(ExpansionFailure { error, changes });
+            return Err(ExpansionFailure {
+                error,
+                changes,
+                checked: None,
+            });
         }
     };
     Ok(Staged {
@@ -204,6 +209,7 @@ fn dropped(error: ExpansionError, staging: Staging, retired: Option<Staging>) ->
     ExpansionFailure {
         error,
         changes: changes_left(removed, Changes::None),
+        checked: None,
     }
 }
 

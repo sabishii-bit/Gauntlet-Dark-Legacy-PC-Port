@@ -434,8 +434,10 @@ pub fn open_own_file() -> OwnFile {
 ///   among them a change whose journal was left for the next start. A refusal is the line
 ///   `error: <code> (<rule>): <detail>`, and [`EXIT_REFUSED`]; with `--yes` the line
 ///   `changes: none`, `changes: rolledBack` or `changes: kept` follows it, telling what the
-///   refused change left. A word that names no expansion or no action, and a value an action
-///   does not take or lacks, are usage errors.
+///   refused change left. A keep refused once it recorded the check of the tree it keeps beside
+///   the receipt writes that check's lines first, as `check` writes them, since the check stands;
+///   its `changes` line tells what taking the other tree out left. A word that names no expansion
+///   or no action, and a value an action does not take or lacks, are usage errors.
 ///
 /// A build with the test hooks, which a release never is, takes `--feed <url>` beside
 /// `--check-feed`, and beside `--update` without `--offline`: the mode then reads the loopback feed
@@ -2277,6 +2279,11 @@ impl ExpansionChanging<'_> {
         let made = match answered {
             Ok(made) => made,
             Err(failure) => {
+                // A check a keep recorded before the rest of it failed stands, and is told as a
+                // check is told before the refusal of the rest.
+                if let Some(checked) = &failure.checked {
+                    let _ = shown.and_then(|()| written(out, &checked_text(checked)));
+                }
                 return refuse_expansion(err, &failure.error, Some(failure.changes));
             }
         };
@@ -5685,6 +5692,67 @@ mod tests {
         assert_eq!(
             past_progress(&made(&["check"])),
             ["checked: n64 extracted.off intact", "pins: hold"]
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_keep_refused_once_its_check_is_recorded_tells_the_check() {
+        use gdl_extract::N64_MANIFEST;
+        use gdl_install::expansions::ExpansionError;
+
+        // Both trees beside the receipt, the one that goes held open by another program: the
+        // keep reads the tree it keeps and records the check, which stands, and is told, before
+        // the refusal of the move the program holds, which is taken back.
+        let Some(platform) = this_platform() else {
+            return;
+        };
+        let folders = Folders::new();
+        let (fixture, _) = installation(&folders.root, platform, VERSION);
+        let root = &fixture.root;
+        let folder = root.join(Expansion::N64.as_str());
+        fs::create_dir(&folder).unwrap();
+        let (name, image) = default_rom();
+        let rom = folders.dump(&name, &image);
+        for (output, tree) in [("first", "extracted"), ("second", "extracted.off")] {
+            let output = folders.output(output);
+            let ran = run_release(&extract_args("n64", &rom, &output, true));
+            assert_eq!((ran.code, ran.err.as_str()), (Some(EXIT_OK), ""), "{ran:?}");
+            fs::rename(&output, folder.join(tree)).unwrap();
+            if tree == "extracted" {
+                let adopt = [OsStr::new("adopt")];
+                let ran = run_release(&expansion_args("n64", root, &adopt, true));
+                assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
+            }
+        }
+        let off = folder.join("extracted.off");
+        let trees = (
+            snapshot(&folder.join("extracted")).unwrap(),
+            snapshot(&off).unwrap(),
+        );
+        let held = fs::File::open(off.join(N64_MANIFEST)).unwrap();
+        let keep = [OsStr::new("keep"), OsStr::new("on")];
+        let ran = run_release(&expansion_args("n64", root, &keep, true));
+        drop(held);
+        assert_eq!(ran.code, Some(EXIT_REFUSED), "{ran:?}");
+        assert_eq!(
+            past_progress(&ran.out),
+            ["checked: n64 extracted intact", "pins: hold"]
+        );
+        let refusal = format!(
+            "error: expansion.inUse (inUse): {}",
+            ExpansionError::InUse { path: off.clone() }
+        );
+        assert_eq!(ran.err, format!("{refusal}\nchanges: rolledBack\n"));
+        let receipt: Value =
+            serde_json::from_slice(&fs::read(folder.join("expansion.json")).unwrap()).unwrap();
+        assert_eq!(receipt["intact"], json!(true));
+        assert!(
+            (
+                snapshot(&folder.join("extracted")).unwrap(),
+                snapshot(&off).unwrap()
+            ) == trees,
+            "the refused keep changed a tree"
         );
     }
 

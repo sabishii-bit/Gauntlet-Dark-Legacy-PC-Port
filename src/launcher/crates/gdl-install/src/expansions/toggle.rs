@@ -167,6 +167,7 @@ fn abandoned(error: ExpansionError, state: &Path, expansion: Expansion) -> Expan
     ExpansionFailure {
         error,
         changes: changes_left(JournalFile::remove_left(state, expansion), Changes::None),
+        checked: None,
     }
 }
 
@@ -189,7 +190,11 @@ fn rename(
         Some(false) => changes_left(journal.remove(), Changes::RolledBack),
         None => Changes::Kept,
     };
-    Err(ExpansionFailure { error, changes })
+    Err(ExpansionFailure {
+        error,
+        changes,
+        checked: None,
+    })
 }
 
 /// Whether a rename of the tree at `from` to `into` that answered a failure was made all the same:

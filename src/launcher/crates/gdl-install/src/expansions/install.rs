@@ -390,6 +390,7 @@ pub(super) fn unchanged(error: ExpansionError) -> ExpansionFailure {
     ExpansionFailure {
         error,
         changes: Changes::None,
+        checked: None,
     }
 }
 
@@ -2888,6 +2889,7 @@ pub(super) mod tests {
                                 freed,
                             },
                         changes: Changes::None,
+                        ..
                     }),
                 ) => assert_eq!((asked, had, freed), (needed, available, old)),
                 (
@@ -2899,6 +2901,7 @@ pub(super) mod tests {
                                 available: had,
                             },
                         changes: Changes::None,
+                        ..
                     }),
                 ) => assert_eq!((asked, had), (needed, available)),
                 (_, other) => panic!("{available}: {other:?}"),

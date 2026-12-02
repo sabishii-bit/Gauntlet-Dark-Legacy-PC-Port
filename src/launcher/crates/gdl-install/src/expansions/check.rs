@@ -356,7 +356,11 @@ pub(super) fn write_receipt(
             let removed =
                 remove_staging(staging).and_then(|()| JournalFile::remove_left(&state, expansion));
             let changes = changes_left(removed, Changes::None);
-            return Err(ExpansionFailure { error, changes });
+            return Err(ExpansionFailure {
+                error,
+                changes,
+                checked: None,
+            });
         }
     };
     // Removed by its name, as the journal names it, from here on.
@@ -398,6 +402,7 @@ fn dropped(error: ExpansionError, staging: Staging) -> ExpansionFailure {
     ExpansionFailure {
         error,
         changes: changes_left(remove_staging(staging), Changes::None),
+        checked: None,
     }
 }
 
@@ -423,6 +428,7 @@ fn taken_back(
     ExpansionFailure {
         error,
         changes: changes_left(taken, Changes::RolledBack),
+        checked: None,
     }
 }
 
@@ -487,7 +493,7 @@ pub(super) mod tests {
     pub(in crate::expansions) const CHECKED_TEXT: &str = "2026-12-02T10:03:04Z";
 
     /// The tests' clock as a check reads it: always [`CHECKED_AT`].
-    fn checked_at() -> SystemTime {
+    pub(in crate::expansions) fn checked_at() -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(CHECKED_AT)
     }
 

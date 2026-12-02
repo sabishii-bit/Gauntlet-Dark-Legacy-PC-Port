@@ -98,8 +98,14 @@ const NO_CONSOLE: &str = "no console the launcher knows";
 pub struct ExpansionFailure {
     /// Why it did not happen.
     pub error: ExpansionError,
-    /// What it left in the folder.
+    /// What it left in the folder: for a keep that recorded the check of the tree it keeps, what
+    /// taking the other tree out left, the check aside.
     pub changes: Changes,
+    /// For a keep that read the tree it keeps beside a receipt of this launcher's and recorded
+    /// the read in that receipt before taking the other tree out failed, that check, which stands
+    /// in the receipt, with what the player should be told of writing it; none for every other
+    /// failure, which recorded nothing.
+    pub checked: Option<Box<ExpansionChecked>>,
 }
 
 /// An expansion's tree put in place from the player's dump, with its receipt beside it.
@@ -547,8 +553,10 @@ pub(crate) mod tests {
     };
     use gdl_fixtures::{DiscSet, Edc, EntryState, backdate, expansion_rom, snapshot, tree_entries};
     use gdl_media::{Console, DumpRefusal, MediaError};
+    use serde_json::Value;
 
     use super::adopt::adopt_with;
+    use super::check::tests::{CHECKED_TEXT, checked_at};
     use super::check::{check_with, forget_dump_with};
     use super::install::tests::{
         Dumps, FOLDERS, Heard, Told, bytes_as_they_are, installed_with, leftovers, quiet,
@@ -1225,7 +1233,9 @@ pub(crate) mod tests {
     #[test]
     fn a_folder_sync_refused_leaves_the_installation_as_it_was() {
         // Each sync a change makes refused in turn, as a failing disk refuses one: what the
-        // change made goes, before its journal named it or by its rollback.
+        // change made goes, before its journal named it or by its rollback. A discard first
+        // records the check of the tree it keeps, a day after the install that laid its receipt,
+        // and that check stands beside both trees and comes with the failure.
         let dumps = Dumps::new();
         for change in every_change() {
             for expansion in Expansion::ALL {
@@ -1258,7 +1268,9 @@ pub(crate) mod tests {
                     let (_dir, root) = installation();
                     let (dump, laid) = trusting(&dumps, expansion);
                     (change.lay)(&root, expansion, dump, &laid);
-                    let before = bytes_as_they_are(&root);
+                    let mut before = bytes_as_they_are(&root);
+                    let receipt = receipt_at(&root, expansion);
+                    let laid_receipt = fs::read(&receipt).ok();
                     let count = Cell::new(0);
                     let sync = |folder: &Path| {
                         count.set(count.get() + 1);
@@ -1271,6 +1283,7 @@ pub(crate) mod tests {
                         sync_folder(folder)
                     };
                     let settings = ExpansionSettings {
+                        clock: &checked_at,
                         recovery: UpdateSettings {
                             sync_folder: &sync,
                             ..standing_in(&NoFaults, &FOLDERS).recovery
@@ -1280,6 +1293,19 @@ pub(crate) mod tests {
                     let cancel = Cancel::default();
                     let made = (change.make)(&root, expansion, dump, &quiet(&cancel), &settings);
                     let failure = made.unwrap_err();
+                    let recorded = change.name == "a discard";
+                    assert_eq!(failure.checked.is_some(), recorded, "{case}: {failure:?}");
+                    if recorded {
+                        let json =
+                            |bytes: &[u8]| -> Value { serde_json::from_slice(bytes).unwrap() };
+                        let mut expected = json(laid_receipt.as_deref().unwrap());
+                        expected["checked"] = Value::from(CHECKED_TEXT);
+                        assert_eq!(json(&fs::read(&receipt).unwrap()), expected, "{case}");
+                        // The receipt aside, what stands is as it was.
+                        let name = Path::new(expansion.as_str()).join(EXPANSION_RECEIPT);
+                        let entry = bytes_as_they_are(&root).0.remove(&name).unwrap();
+                        before.0.insert(name, entry);
+                    }
                     assert!(
                         matches!(failure.error, ExpansionError::Files(FilesError::Io { .. })),
                         "{case}: {failure:?}"

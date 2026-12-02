@@ -130,7 +130,7 @@ pub(crate) fn adopt_with(
     )
     .map_err(|failure| ExpansionFailure {
         error: present_if_taken(failure.error),
-        changes: failure.changes,
+        ..failure
     })?;
     Ok(ExpansionRecorded { receipt, notices })
 }

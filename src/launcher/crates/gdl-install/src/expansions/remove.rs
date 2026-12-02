@@ -116,7 +116,8 @@ pub(crate) fn remove_with(
 ///   not holding the manifests it pins. The keep can be cancelled while it reads the tree and once
 ///   it has read it, as while it holds, a cancel changing nothing. A failure writing the receipt
 ///   is a check's, with what that leaves, and nothing is taken out; a failure from there on is the
-///   discard's, the check recorded standing;
+///   discard's, its [`Changes`] telling what taking the other tree out left, and the check
+///   recorded, which stands, goes with it as [`ExpansionFailure::checked`];
 /// - its journal records a discard of that tree, whose one move is the one from which the change
 ///   stands; and the expansion's folder, where the tree kept stands, is never removed.
 pub fn keep(
@@ -205,10 +206,22 @@ fn take_out(
         None => None,
     };
     let swap = Swap::new(&judged.root, expansion, settings);
-    let (mut journal, places) = begin(&judged, expansion, change, &swap, settings)?;
-    if let Err(error) = retire_names(&swap, &places, journal.journal()) {
-        return Err(put_back(&swap, error, journal));
-    }
+    let taken = begin(&judged, expansion, change, &swap, settings).and_then(|(journal, places)| {
+        match retire_names(&swap, &places, journal.journal()) {
+            Ok(()) => Ok((journal, places)),
+            Err(error) => Err(put_back(&swap, error, journal)),
+        }
+    });
+    let (mut journal, places) = match taken {
+        Ok(taken) => taken,
+        // A check recorded stands whatever stops the rest, and goes with the failure.
+        Err(failure) => {
+            return Err(ExpansionFailure {
+                checked: checked.map(Box::new),
+                ..failure
+            });
+        }
+    };
     // The change stands from here on: its last move was made.
     let mut notices = Vec::new();
     let committed = swap
@@ -285,6 +298,7 @@ fn begin(
         return Err(ExpansionFailure {
             error,
             changes: changes_left(removed, Changes::None),
+            checked: None,
         });
     }
     let written = ExpansionJournal {
@@ -328,6 +342,7 @@ fn abandoned(
     ExpansionFailure {
         error,
         changes: changes_left(removed, Changes::None),
+        checked: None,
     }
 }
 
@@ -360,7 +375,11 @@ fn put_back(swap: &Swap<'_>, error: ExpansionError, mut journal: JournalFile) ->
         Ok(taken) if taken.kept.is_empty() => Changes::RolledBack,
         Ok(_) | Err(_) => Changes::Kept,
     };
-    ExpansionFailure { error, changes }
+    ExpansionFailure {
+        error,
+        changes,
+        checked: None,
+    }
 }
 
 /// Cleans up after a removal or a discard that stands, whose journal is `journal`, at `places`:
@@ -1359,12 +1378,24 @@ pub(super) mod tests {
     fn a_failure_once_the_check_is_recorded_leaves_it_standing() {
         // A failure writing the receipt is a check's, the trees and the receipt as they were; one
         // once the receipt records the check of the tree kept leaves that check standing beside
-        // both trees, which stay as they were.
-        for (point, at, recorded) in [
-            (FaultPoint::ExpansionStage, 1, false),
-            (FaultPoint::ExpansionCommit, 2, true),
+        // both trees, which stay as they were, and gives it with the failure, whose changes tell
+        // what taking the other tree out left: nothing made before its journal, or its move into
+        // the retired folder refused and taken back.
+        let retiring = refusing_to_retire(EXTRACTED_OFF);
+        for (case, fault, changes) in [
+            (
+                "the check's journal",
+                Some((FaultPoint::ExpansionStage, 1)),
+                None,
+            ),
+            (
+                "the discard's journal",
+                Some((FaultPoint::ExpansionCommit, 2)),
+                Some(Changes::None),
+            ),
+            ("the discard's move", None, Some(Changes::RolledBack)),
         ] {
-            let case = format!("{point:?}:{at}");
+            let recorded = changes.is_some();
             let (_dir, root) = installation();
             let installed = lay_copied(&root);
             let folder = root.join("n64");
@@ -1372,11 +1403,18 @@ pub(super) mod tests {
                 tree_entries(&folder.join(EXTRACTED)),
                 tree_entries(&folder.join(EXTRACTED_OFF)),
             );
-            let fail = FailAt::new(point, at);
+            let fail = fault.map(|(point, at)| FailAt::new(point, at));
+            let settings = match &fail {
+                Some(fail) => a_day_on(fail),
+                None => ExpansionSettings {
+                    rename: &retiring,
+                    ..a_day_on(&NoFaults)
+                },
+            };
             let failure =
-                discarded_with(&root, Expansion::N64, TreeName::On, &a_day_on(&fail)).unwrap_err();
+                discarded_with(&root, Expansion::N64, TreeName::On, &settings).unwrap_err();
             assert_eq!(failure.error.rule(), "io", "{case}: {failure:?}");
-            assert_eq!(failure.changes, Changes::None, "{case}");
+            assert_eq!(failure.changes, changes.unwrap_or(Changes::None), "{case}");
             let receipt = if recorded {
                 ExpansionReceipt {
                     checked: CHECKED_TEXT.to_owned(),
@@ -1385,6 +1423,16 @@ pub(super) mod tests {
             } else {
                 installed
             };
+            match failure.checked.as_deref() {
+                Some(checked) => {
+                    assert!(recorded, "{case}: {checked:?}");
+                    assert_eq!(checked.tree, TreeName::On, "{case}");
+                    assert!(checked.report.is_intact(), "{case}");
+                    assert_eq!(checked.pins_hold, Some(true), "{case}");
+                    assert_eq!(checked.receipt.as_ref(), Some(&receipt), "{case}");
+                }
+                None => assert!(!recorded, "{case}"),
+            }
             assert_eq!(
                 fs::read(receipt_at(&root, Expansion::N64)).unwrap(),
                 receipt_bytes(&receipt),

@@ -254,7 +254,11 @@ impl<'a> Swap<'a> {
             Ok(taken) if taken.kept.is_empty() => Changes::RolledBack,
             Ok(_) | Err(_) => Changes::Kept,
         };
-        ExpansionFailure { error, changes }
+        ExpansionFailure {
+            error,
+            changes,
+            checked: None,
+        }
     }
 
     /// Takes back the install, repair, removal or discard whose journal is `journal`, from
