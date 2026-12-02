@@ -9,15 +9,15 @@
 
 use std::io;
 use std::path::Path;
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 use gdl_extract::Fingerprints;
 use gdl_extract::Trust;
 use gdl_files::{rename_noreplace, replace};
-#[cfg(feature = "test-hooks")]
+#[cfg(any(test, feature = "test-hooks"))]
 use gdl_media::{N64Rom, SourceName, US_DISC};
 
 use super::receipt::EXPANSION_LAYOUT;
@@ -30,9 +30,9 @@ use crate::update::UpdateSettings;
 /// Moves a name to another place, as the setting that holds it says.
 pub(crate) type MoveFn<'a> = dyn Fn(&Path, &Path) -> io::Result<()> + 'a;
 
-/// The fingerprints of the files of the tests' full disc set, which a build with the test hooks
-/// holds a disc's files to.
-#[cfg(feature = "test-hooks")]
+/// The fingerprints of the files of the tests' full disc set, which a build with the test hooks,
+/// and every test that means the tests' own dumps, holds a disc's files to.
+#[cfg(any(test, feature = "test-hooks"))]
 const TEST_DISC_FINGERPRINTS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../../tests/scripts/data/legends/dreamcast-full-fingerprints.json"
@@ -108,12 +108,12 @@ fn shipped_trust() -> Trust {
     }
 }
 
-/// What a build with the test hooks holds the dumps to: the fixtures' expansion ROM by its own
-/// SHA-1, and the fixtures' full disc set by the identity of the disc the expansion is installed
-/// from and [`TEST_DISC_FINGERPRINTS`]; never a cartridge or a disc a player owns. Made once, as
-/// the ROM is built and the fingerprints read.
-#[cfg(feature = "test-hooks")]
-fn test_dumps_trust() -> Trust {
+/// What a build with the test hooks holds the dumps to, and every test that means the tests' own
+/// dumps: the fixtures' expansion ROM by its own SHA-1, and the fixtures' full disc set by the
+/// identity of the disc the expansion is installed from and [`TEST_DISC_FINGERPRINTS`]; never a
+/// cartridge or a disc a player owns. Made once, as the ROM is built and the fingerprints read.
+#[cfg(any(test, feature = "test-hooks"))]
+pub(crate) fn test_dumps_trust() -> Trust {
     static TRUST: OnceLock<Trust> = OnceLock::new();
     TRUST
         .get_or_init(|| {

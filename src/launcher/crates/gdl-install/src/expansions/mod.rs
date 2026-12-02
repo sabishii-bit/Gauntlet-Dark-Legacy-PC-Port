@@ -492,12 +492,12 @@ pub(crate) mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    use gdl_extract::{Expansion, ExtractError, Fingerprints, Trust, VerifyError};
+    use gdl_extract::{Expansion, ExtractError, Trust, VerifyError};
     use gdl_files::{
         Cancel, FilesError, Hold, Job, MAX_INSTALL_ROOT_UTF16, NoProgress, state_json,
     };
     use gdl_fixtures::{DiscSet, Edc, EntryState, backdate, expansion_rom, snapshot, tree_entries};
-    use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, SourceName, US_DISC};
+    use gdl_media::{Console, DumpRefusal, MediaError};
 
     use super::adopt::adopt_with;
     use super::check::{check_with, forget_dump_with};
@@ -505,7 +505,7 @@ pub(crate) mod tests {
     use super::install::{install_with, repair_with};
     use super::journal::tests::{journal_bytes, other_than, running, shaped, write_journal};
     use super::remove::{keep_with, remove_with};
-    use super::settings::ExpansionSettings;
+    use super::settings::{ExpansionSettings, test_dumps_trust};
     use super::status::tests::{install as lay_out, installation, receipt_at};
     use super::toggle::set_enabled_with;
     use super::{
@@ -522,12 +522,6 @@ pub(crate) mod tests {
     /// The most bytes an error may take, so that returning one by value stays cheap.
     const MOST_ERROR_BYTES: usize = 128;
 
-    /// What the fingerprint writer wrote for the tree the full disc set extracts to.
-    const FULL_FINGERPRINTS: &str = include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../../../tests/scripts/data/legends/dreamcast-full-fingerprints.json"
-    ));
-
     /// The name the tests give the N64 dumps they write.
     pub(crate) const N64_DUMP: &str = "legends.z64";
 
@@ -535,13 +529,7 @@ pub(crate) mod tests {
     /// SHA-1, and the full disc set by the identity of the disc the expansion is installed from
     /// and the fingerprints of its files.
     pub(crate) fn test_trust() -> Trust {
-        let rom = N64Rom::from_bytes(SourceName::from_units(Vec::new()), expansion_rom().bytes)
-            .expect("the expansion ROM is a ROM");
-        Trust {
-            n64_canonical_sha1: rom.canonical_sha1(),
-            disc: US_DISC,
-            fingerprints: Some(Fingerprints::parse(FULL_FINGERPRINTS).expect("the fingerprints")),
-        }
+        test_dumps_trust()
     }
 
     /// The full disc set the tests hold to [`test_trust`], with a file for every track its sheet
