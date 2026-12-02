@@ -35,7 +35,7 @@ use super::{ExpansionError, ExpansionFailure};
 use crate::faults::{FaultPoint, FaultPoints};
 use crate::folder::STATE_DIR;
 use crate::install::{Changes, remove_staging};
-use crate::update::remove_named;
+use crate::update::{SyncFolderFn, remove_named};
 
 /// What Windows answers a rename or a removal of a folder that another program holds a file in,
 /// or that its permissions keep from being changed, once [`gdl_files::retry_locked`] has waited:
@@ -66,6 +66,8 @@ pub(crate) struct Swap<'a> {
     faults: &'a dyn FaultPoints,
     /// How each name is moved.
     rename: &'a MoveFn<'a>,
+    /// How the folder above one the swap made is put on disk with the names it holds.
+    sync_folder: &'a SyncFolderFn<'a>,
     /// The name the swap was to put in place that it found taken in the expansion's folder, by
     /// something put there during the change: its move was never made, so what stands there is
     /// another's, which the rollback leaves.
@@ -74,13 +76,19 @@ pub(crate) struct Swap<'a> {
 
 impl<'a> Swap<'a> {
     /// The moves of a change to `expansion` in the installation at `root`, which is absolute,
-    /// passing the fault points and moving each name as `settings` say.
+    /// passing the fault points, moving each name and syncing a folder as `settings` say.
     pub(crate) fn new(
         root: &'a Path,
         expansion: Expansion,
         settings: &'a ExpansionSettings<'a>,
     ) -> Swap<'a> {
-        Swap::moving(root, expansion, settings.faults, settings.rename)
+        Swap::moving(
+            root,
+            expansion,
+            settings.faults,
+            settings.rename,
+            settings.recovery.sync_folder,
+        )
     }
 
     /// The moves of a change to `expansion`'s receipt in the installation at `root`, which is
@@ -91,7 +99,13 @@ impl<'a> Swap<'a> {
         expansion: Expansion,
         settings: &'a ExpansionSettings<'a>,
     ) -> Swap<'a> {
-        Swap::moving(root, expansion, settings.faults, settings.replace)
+        Swap::moving(
+            root,
+            expansion,
+            settings.faults,
+            settings.replace,
+            settings.recovery.sync_folder,
+        )
     }
 
     /// The moves with which the next start's recovery finishes or takes back a change to
@@ -103,16 +117,18 @@ impl<'a> Swap<'a> {
         expansion: Expansion,
         faults: &'a dyn FaultPoints,
     ) -> Swap<'a> {
-        Swap::moving(root, expansion, faults, &rename_noreplace)
+        Swap::moving(root, expansion, faults, &rename_noreplace, &sync_folder)
     }
 
     /// The moves of a change to `expansion` in the installation at `root`, passing the fault
-    /// points at `faults` and moving each name with `rename`.
+    /// points at `faults`, moving each name with `rename` and syncing a folder with
+    /// `sync_folder`.
     fn moving(
         root: &'a Path,
         expansion: Expansion,
         faults: &'a dyn FaultPoints,
         rename: &'a MoveFn<'a>,
+        sync_folder: &'a SyncFolderFn<'a>,
     ) -> Swap<'a> {
         Swap {
             root,
@@ -121,6 +137,7 @@ impl<'a> Swap<'a> {
             expansion,
             faults,
             rename,
+            sync_folder,
             taken: RefCell::new(None),
         }
     }
@@ -147,7 +164,9 @@ impl<'a> Swap<'a> {
     /// Moves what `staged` holds into the expansion's folder up to the receipt, as its journal
     /// lists the moves, each followed by [`FaultPoint::ExpansionPublish`]: each name put aside
     /// into the retired folder, the expansion's folder made when the journal says the change
-    /// makes it, which a folder found there already satisfies, and then the tree.
+    /// makes it, which a folder found there already satisfies, and the installation's folder
+    /// synced so that the expansion's folder's own name is on disk before anything is moved into
+    /// it; and then the tree.
     pub(crate) fn publish(&self, staged: &Staged) -> Result<(), ExpansionError> {
         let journal = staged.journal.journal();
         if let Some(retired) = &staged.retired {
@@ -158,7 +177,7 @@ impl<'a> Swap<'a> {
         }
         if journal.made_folder {
             make_folder(&self.folder)?;
-            sync_folder(self.root).map_err(ExpansionError::files)?;
+            (self.sync_folder)(self.root).map_err(ExpansionError::files)?;
             self.pass(FaultPoint::ExpansionPublish)?;
         }
         for name in journal

@@ -53,10 +53,10 @@ use crate::update::{CHECK_INSTALLED, CLEANUP, remove_named};
 ///    remembers nor the game's save folder inside what the removal moves,
 ///    [`ExpansionError::PlayerFilesInside`] otherwise.
 /// 2. `remove`: the game found closed at the installation's top, held for while it runs; a
-///    retired folder made in the launcher's state and the journal written as swapping, listing
-///    every name the removal moves; each of them moved into the retired folder, the trees first
-///    and the receipt last, the last move being the one from which the removal stands; the
-///    journal moved to committed.
+///    retired folder made in the launcher's state, its own name synced there, and the journal
+///    written as swapping, listing every name the removal moves; each of them moved into the
+///    retired folder, the trees first and the receipt last, the last move being the one from
+///    which the removal stands; the journal moved to committed.
 /// 3. `cleanup`: the retired folder removed with what it holds, the expansion's folder removed
 ///    when nothing else is left in it, and the journal.
 ///
@@ -207,7 +207,7 @@ fn take_out(
         None => None,
     };
     let swap = Swap::new(&judged.root, expansion, settings);
-    let (mut journal, places) = begin(&judged, expansion, change, &swap)?;
+    let (mut journal, places) = begin(&judged, expansion, change, &swap, settings)?;
     if let Err(error) = retire_names(&swap, &places, journal.journal()) {
         return Err(put_back(&swap, error, journal));
     }
@@ -257,15 +257,18 @@ impl Places {
 /// Readies the removal or discard, as `change` names it, that `judged` found of `expansion`,
 /// through the moves of `swap`: the installation's folder, the expansion's and the state folder
 /// held to have no link on their paths; a retired folder made in the state folder with the
-/// expansion's prefix, kept; and the journal written as swapping, listing every name the change
-/// moves, then [`FaultPoint::ExpansionCommit`] passed. Nothing has moved yet: whatever stops it
-/// removes what it made, as [`abandoned`] does. Gives the journal and the places the change moves
-/// names between.
+/// expansion's prefix, kept, and the state folder synced as `settings` sync one, so that the
+/// retired folder's own name is on disk before the journal names it and anything is moved into
+/// it; and the journal written as swapping, listing every name the change moves, then
+/// [`FaultPoint::ExpansionCommit`] passed. Nothing has moved yet: whatever stops it removes what
+/// it made, as [`abandoned`] does. Gives the journal and the places the change moves names
+/// between.
 fn begin(
     judged: &Judged,
     expansion: Expansion,
     change: ExpansionChange,
     swap: &Swap<'_>,
+    settings: &ExpansionSettings<'_>,
 ) -> Result<(JournalFile, Places), ExpansionFailure> {
     let state = judged.root.join(STATE_DIR);
     let folder = judged.root.join(expansion.as_str());
@@ -279,6 +282,19 @@ fn begin(
     retired.keep();
     let retired_name = retired.name().to_owned();
     drop(retired);
+    // A rename puts on disk only the folders it changes: the retired folder's own name is put
+    // there before the journal names it, so that a crash once names are in it cannot lose them.
+    if let Err(error) = settings.sync_folder(&state) {
+        let removed = remove_named(&state, prefix, &retired_name);
+        return Err(ExpansionFailure {
+            error,
+            changes: if removed.is_ok() {
+                Changes::None
+            } else {
+                Changes::Kept
+            },
+        });
+    }
     let written = ExpansionJournal {
         schema: JOURNAL_SCHEMA,
         min_launcher: MIN_LAUNCHER.to_owned(),

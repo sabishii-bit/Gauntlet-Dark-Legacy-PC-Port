@@ -1,9 +1,9 @@
 //! What an install or a repair of an expansion makes before it moves anything: a staging in the
 //! launcher's state folder holding the new tree at its top under the name it will have in the
 //! expansion's folder, with the receipt beside it, every staged folder synced; for a change that
-//! puts names aside, the retired folder they go into; and the journal, written as staged, which
-//! names both folders and lists every move the swap will make, the receipt it publishes among
-//! them. Nothing in the expansion's folder is touched.
+//! puts names aside, the retired folder they go into, its own name synced; and the journal,
+//! written as staged, which names both folders and lists every move the swap will make, the
+//! receipt it publishes among them. Nothing in the expansion's folder is touched.
 
 use std::path::Path;
 
@@ -81,9 +81,11 @@ pub(crate) struct Staged {
 ///    times the settings' clock's and the keys of the receipt it replaces that are beyond a
 ///    receipt's own carried, and every folder of the staging synced; the stage passed;
 /// 3. the cancel looked at once more; then, for a change that puts names aside, a retired folder
-///    made with the expansion's prefix; both kept, and the journal written as staged, listing the
-///    names put aside, then the tree and the receipt last. The pass after it is the caller's,
-///    which takes the change back from its journal whatever stops it from then on.
+///    made with the expansion's prefix and the state folder synced as the settings sync one, so
+///    that the retired folder's own name is on disk before the journal names it and anything is
+///    moved into it; both kept, and the journal written as staged, listing the names put aside,
+///    then the tree and the receipt last. The pass after it is the caller's, which takes the
+///    change back from its journal whatever stops it from then on.
 ///
 /// Before the journal a failure or a cancel removes what was made, waiting out a scanner's hold on
 /// a file as a removal does: [`Changes::None`], or [`Changes::Kept`] when the system keeps some of
@@ -122,6 +124,13 @@ pub(crate) fn stage(
             Err(error) => return Err(dropped(ExpansionError::files(error), staging, None)),
         }
     };
+    // A rename puts on disk only the folders it changes: the retired folder's own name is put
+    // there before the journal names it, so that a crash once names are in it cannot lose them.
+    if retired.is_some()
+        && let Err(error) = settings.sync_folder(state)
+    {
+        return Err(dropped(error, staging, retired));
+    }
     let journal = ExpansionJournal {
         schema: JOURNAL_SCHEMA,
         min_launcher: MIN_LAUNCHER.to_owned(),

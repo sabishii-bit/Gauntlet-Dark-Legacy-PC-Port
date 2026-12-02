@@ -3,9 +3,9 @@
 //! a volume's room, the layout of the trees a change writes and, on Unix, the device a path lies
 //! on; and for the change itself the named points where a test may stop it, the closed-game
 //! probe, the clock its receipt is written by, how often a hold looks again, every move it makes,
-//! and what the recovery it runs first asks. A build with the test hooks holds the dumps to the
-//! tests' own alone, so that a rehearsal of the built program installs an expansion from a dump
-//! the tests build, and from no dump a player owns.
+//! every folder it syncs, and what the recovery it runs first asks. A build with the test hooks
+//! holds the dumps to the tests' own alone, so that a rehearsal of the built program installs an
+//! expansion from a dump the tests build, and from no dump a player owns.
 
 use std::io;
 use std::path::Path;
@@ -20,6 +20,7 @@ use gdl_files::{rename_noreplace, replace};
 #[cfg(any(test, feature = "test-hooks"))]
 use gdl_media::{N64Rom, SourceName, US_DISC};
 
+use super::ExpansionError;
 use super::receipt::EXPANSION_LAYOUT;
 use crate::destination::FolderChecks;
 use crate::faults::{FaultPoints, shipped_faults};
@@ -65,8 +66,18 @@ pub(crate) struct ExpansionSettings<'a> {
     /// How a receipt a check or a forget writes is moved over the one that stands, as
     /// [`replace`] moves it.
     pub(crate) replace: &'a MoveFn<'a>,
-    /// What the recovery the change runs first, of whatever jobs were left in the folder, asks.
+    /// What the recovery the change runs first, of whatever jobs were left in the folder, asks;
+    /// its sync of a folder is the change's own too, as [`sync_folder`](Self::sync_folder) says.
     pub(crate) recovery: UpdateSettings<'a>,
+}
+
+impl ExpansionSettings<'_> {
+    /// Puts the names the folder `folder` holds on disk, as the recovery's settings sync a folder:
+    /// how a change syncs the folder above one it made, before a journal names that one and before
+    /// anything is moved into it, since a rename puts on disk only the folders it changes.
+    pub(crate) fn sync_folder(&self, folder: &Path) -> Result<(), ExpansionError> {
+        (self.recovery.sync_folder)(folder).map_err(ExpansionError::files)
+    }
 }
 
 impl ExpansionSettings<'static> {

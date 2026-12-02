@@ -495,7 +495,9 @@ impl ExpansionError {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::collections::BTreeMap;
+    use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::ffi::OsString;
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
@@ -503,14 +505,18 @@ pub(crate) mod tests {
 
     use gdl_extract::{Expansion, ExtractError, Trust, VerifyError};
     use gdl_files::{
-        Cancel, FilesError, Hold, Job, MAX_INSTALL_ROOT_UTF16, NoProgress, state_json,
+        Cancel, FilesError, Hold, Job, MAX_INSTALL_ROOT_UTF16, NoProgress, rename_noreplace,
+        replace, state_json, sync_folder,
     };
     use gdl_fixtures::{DiscSet, Edc, EntryState, backdate, expansion_rom, snapshot, tree_entries};
     use gdl_media::{Console, DumpRefusal, MediaError};
 
     use super::adopt::adopt_with;
     use super::check::{check_with, forget_dump_with};
-    use super::install::tests::{Dumps, FOLDERS, Heard, Told, installed_with, standing_in};
+    use super::install::tests::{
+        Dumps, FOLDERS, Heard, Told, bytes_as_they_are, installed_with, leftovers, quiet,
+        standing_in,
+    };
     use super::install::{install_with, repair_with};
     use super::journal::tests::{journal_bytes, other_than, running, shaped, write_journal};
     use super::remove::tests::copy_tree;
@@ -526,8 +532,10 @@ pub(crate) mod tests {
     use crate::catalog::{CopyPlace, UsedCopy};
     use crate::faults::NoFaults;
     use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, STATE_DIR};
+    use crate::install::Changes;
     use crate::probe::GameUseError;
     use crate::recover::RecoverError;
+    use crate::update::UpdateSettings;
 
     /// The most bytes an error may take, so that returning one by value stays cheap.
     const MOST_ERROR_BYTES: usize = 128;
@@ -1034,5 +1042,214 @@ pub(crate) mod tests {
     #[test]
     fn the_n64_change_never_touches_dreamcast() {
         every_change_leaves_the_other_alone(Expansion::N64, Expansion::Dreamcast);
+    }
+
+    /// The changes that make a folder of the installation's and move names into it: an install the
+    /// expansion's folder, where none stood, and a repair, a removal and a discard the retired
+    /// folder they put names aside into.
+    const MAKE_A_FOLDER: [&str; 4] = ["an install", "a repair", "a removal", "a discard"];
+
+    /// What a change did to the folders of an installation, in its order, as a test that watches
+    /// its syncs hears it.
+    #[derive(Debug)]
+    enum Done {
+        /// The folder `folder` synced, holding `names`, while the expansion's journal stood or not.
+        Synced {
+            folder: PathBuf,
+            names: BTreeSet<OsString>,
+            journal: bool,
+        },
+        /// A name moved into the folder `into`.
+        Moved { into: PathBuf },
+    }
+
+    /// Every folder under `root`, `root` among them, none reached through a link.
+    fn folders_under(root: &Path) -> BTreeSet<PathBuf> {
+        let mut folders = BTreeSet::new();
+        let mut next = vec![root.to_path_buf()];
+        while let Some(folder) = next.pop() {
+            for entry in fs::read_dir(&folder).unwrap() {
+                let entry = entry.unwrap();
+                if entry.file_type().unwrap().is_dir() {
+                    next.push(entry.path());
+                }
+            }
+            folders.insert(folder);
+        }
+        folders
+    }
+
+    #[test]
+    fn a_folder_a_change_makes_is_on_disk_before_anything_moves_into_it() {
+        // A move puts on disk only the folders it changes, and a folder's own name is on disk
+        // only once the folder above it is synced: a power cut could otherwise lose the way to
+        // what was moved into it. A folder of the state's is synced before the journal names it,
+        // so that no journal names a folder whose name could be lost.
+        let dumps = Dumps::new();
+        let mut unsynced = Vec::new();
+        for change in every_change() {
+            for expansion in Expansion::ALL {
+                let case = format!("{} of {expansion:?}", change.name);
+                let (_dir, root) = installation();
+                let (dump, laid) = trusting(&dumps, expansion);
+                (change.lay)(&root, expansion, dump, &laid);
+                let stood = folders_under(&root);
+                let state = root.join(STATE_DIR);
+                let journal = state.join(JOURNAL_DIR).join(journal_name(expansion));
+                let done = RefCell::new(Vec::new());
+                let sync = |folder: &Path| {
+                    let names = fs::read_dir(folder)
+                        .map(|names| names.map(|name| name.unwrap().file_name()).collect())
+                        .unwrap_or_default();
+                    done.borrow_mut().push(Done::Synced {
+                        folder: folder.to_path_buf(),
+                        names,
+                        journal: journal.exists(),
+                    });
+                    sync_folder(folder)
+                };
+                let moved = |to: &Path| {
+                    let into = to.parent().unwrap().to_path_buf();
+                    done.borrow_mut().push(Done::Moved { into });
+                };
+                let renaming = |from: &Path, to: &Path| {
+                    moved(to);
+                    rename_noreplace(from, to)
+                };
+                let replacing = |from: &Path, to: &Path| {
+                    moved(to);
+                    replace(from, to)
+                };
+                let settings = ExpansionSettings {
+                    rename: &renaming,
+                    replace: &replacing,
+                    recovery: UpdateSettings {
+                        sync_folder: &sync,
+                        ..standing_in(&NoFaults, &FOLDERS).recovery
+                    },
+                    ..trusting(&dumps, expansion).1
+                };
+                let cancel = Cancel::default();
+                let made = (change.make)(&root, expansion, dump, &quiet(&cancel), &settings);
+                assert!(made.is_ok(), "{case}: {made:?}");
+                let done = done.into_inner();
+                let mut reached = BTreeSet::new();
+                for (at, step) in done.iter().enumerate() {
+                    let Done::Moved { into } = step else {
+                        continue;
+                    };
+                    // A folder that stood before the change, or one a move reached before.
+                    if stood.contains(into) || !reached.insert(into.clone()) {
+                        continue;
+                    }
+                    let holder = into.parent().unwrap();
+                    let name = into.file_name().unwrap();
+                    let synced = done[..at].iter().find_map(|step| match step {
+                        Done::Synced {
+                            folder,
+                            names,
+                            journal,
+                        } if folder == holder && names.contains(name) => Some(*journal),
+                        _ => None,
+                    });
+                    match synced {
+                        None => unsynced.push(format!(
+                            "{case}: {} is not synced into the folder above it as a name moves \
+                             into it",
+                            into.display()
+                        )),
+                        Some(true) if holder == state => unsynced.push(format!(
+                            "{case}: {} is synced into the state folder only once the journal \
+                             stands",
+                            into.display()
+                        )),
+                        Some(_) => {}
+                    }
+                }
+                assert_eq!(
+                    !reached.is_empty(),
+                    MAKE_A_FOLDER.contains(&change.name),
+                    "{case}: {reached:?}"
+                );
+            }
+        }
+        assert_eq!(unsynced, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_folder_sync_refused_leaves_the_installation_as_it_was() {
+        // Each sync a change makes refused in turn, as a failing disk refuses one: what the
+        // change made goes, before its journal named it or by its rollback.
+        let dumps = Dumps::new();
+        for change in every_change() {
+            for expansion in Expansion::ALL {
+                let case = format!("{} of {expansion:?}", change.name);
+                // How many folders the change syncs as it is made.
+                let syncs = {
+                    let (_dir, root) = installation();
+                    let (dump, laid) = trusting(&dumps, expansion);
+                    (change.lay)(&root, expansion, dump, &laid);
+                    let count = Cell::new(0);
+                    let sync = |folder: &Path| {
+                        count.set(count.get() + 1);
+                        sync_folder(folder)
+                    };
+                    let settings = ExpansionSettings {
+                        recovery: UpdateSettings {
+                            sync_folder: &sync,
+                            ..standing_in(&NoFaults, &FOLDERS).recovery
+                        },
+                        ..trusting(&dumps, expansion).1
+                    };
+                    let cancel = Cancel::default();
+                    let made = (change.make)(&root, expansion, dump, &quiet(&cancel), &settings);
+                    assert!(made.is_ok(), "{case}: {made:?}");
+                    count.get()
+                };
+                let made_a_folder = MAKE_A_FOLDER.contains(&change.name);
+                assert_eq!(syncs, usize::from(made_a_folder), "{case}");
+                for refused in 1..=syncs {
+                    let (_dir, root) = installation();
+                    let (dump, laid) = trusting(&dumps, expansion);
+                    (change.lay)(&root, expansion, dump, &laid);
+                    let before = bytes_as_they_are(&root);
+                    let count = Cell::new(0);
+                    let sync = |folder: &Path| {
+                        count.set(count.get() + 1);
+                        if count.get() == refused {
+                            return Err(FilesError::Io {
+                                path: folder.to_path_buf(),
+                                source: io::Error::other("the disk failed"),
+                            });
+                        }
+                        sync_folder(folder)
+                    };
+                    let settings = ExpansionSettings {
+                        recovery: UpdateSettings {
+                            sync_folder: &sync,
+                            ..standing_in(&NoFaults, &FOLDERS).recovery
+                        },
+                        ..trusting(&dumps, expansion).1
+                    };
+                    let cancel = Cancel::default();
+                    let made = (change.make)(&root, expansion, dump, &quiet(&cancel), &settings);
+                    let failure = made.unwrap_err();
+                    assert!(
+                        matches!(failure.error, ExpansionError::Files(FilesError::Io { .. })),
+                        "{case}: {failure:?}"
+                    );
+                    // An install syncs the expansion's folder it made once its journal records the
+                    // swap; the others sync their retired folder before their journal names it.
+                    let changes = if change.name == "an install" {
+                        Changes::RolledBack
+                    } else {
+                        Changes::None
+                    };
+                    assert_eq!(failure.changes, changes, "{case}");
+                    assert_eq!(bytes_as_they_are(&root), before, "{case}");
+                    assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
+                }
+            }
+        }
     }
 }

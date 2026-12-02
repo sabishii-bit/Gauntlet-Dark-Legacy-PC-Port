@@ -35,7 +35,7 @@ pub use source::UpdateSource;
 pub(crate) use self::journal::{UpdateJournal, is_retired_launcher_name, retired_name};
 use self::names::judge_names;
 pub(crate) use self::recover::recover_update;
-pub(crate) use self::settings::UpdateSettings;
+pub(crate) use self::settings::{SyncFolderFn, UpdateSettings};
 use self::source::LauncherFile;
 pub(crate) use self::swap::{remove_folder, remove_named};
 use crate::awake::keep_awake;
