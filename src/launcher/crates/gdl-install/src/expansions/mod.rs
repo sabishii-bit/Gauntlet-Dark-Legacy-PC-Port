@@ -11,6 +11,7 @@ mod look;
 mod names;
 mod plan;
 mod receipt;
+mod recover;
 mod settings;
 mod stage;
 mod status;
@@ -20,11 +21,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use gdl_extract::{Expansion, ExtractError, VerifyError};
-use gdl_files::{FilesError, MAX_INSTALL_ROOT_UTF16};
+use gdl_files::{FilesError, MAX_INSTALL_ROOT_UTF16, PhaseId};
 use gdl_media::{Console, DumpRefusal, MediaError};
 
 pub use guard::PlayerFiles;
 pub use install::{install, repair};
+pub(crate) use journal::ExpansionJournal;
 pub use journal::{ExpansionChange, ExpansionPhase};
 pub use look::{TreeSize, tree_size};
 pub use names::{
@@ -38,6 +40,7 @@ pub use receipt::{
     ExpansionSource, MAX_EXPANSION_RECEIPT_LEN, MAX_SOURCE_TRACKS, NewerPart, ReceiptProblem,
     ReceiptRead, VerifiedBy,
 };
+pub(crate) use recover::recover_expansion;
 pub use status::{ExpansionState, ExpansionStatus, StatusReason, status};
 
 use crate::catalog::UsedCopy;
@@ -45,6 +48,10 @@ use crate::folder::LockError;
 use crate::install::Changes;
 use crate::probe::GameUseError;
 use crate::recover::RecoverError;
+
+/// The phase in which the recovery of whatever jobs were left in an installation finishes or
+/// takes back a change to an expansion.
+pub const RECOVER_EXPANSION: PhaseId = PhaseId("recoverExpansion");
 
 /// How a refusal names the console of a dump whose content tells none.
 const NO_CONSOLE: &str = "no console the launcher knows";
@@ -380,18 +387,21 @@ pub(crate) mod tests {
     use std::sync::Mutex;
 
     use gdl_extract::{Expansion, ExtractError, Fingerprints, Trust, VerifyError};
-    use gdl_files::{Cancel, FilesError, Hold, Job, MAX_INSTALL_ROOT_UTF16, NoProgress};
+    use gdl_files::{
+        Cancel, FilesError, Hold, Job, MAX_INSTALL_ROOT_UTF16, NoProgress, state_json,
+    };
     use gdl_fixtures::{DiscSet, Edc, EntryState, backdate, expansion_rom, snapshot, tree_entries};
     use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, SourceName, US_DISC};
 
     use super::install::tests::{Dumps, FOLDERS, Heard, Told, standing_in};
     use super::install::{install_with, repair_with};
-    use super::journal::tests::running;
+    use super::journal::tests::{journal_bytes, other_than, running, shaped, write_journal};
     use super::settings::ExpansionSettings;
     use super::status::tests::{install as lay_out, installation};
     use super::{
-        ExpansionError, ExpansionFailure, ExpansionRefusal, ExpansionState, PlayerFiles, TreeName,
-        status,
+        EXPANSION_RECEIPT, EXTRACTED, ExpansionChange, ExpansionError, ExpansionFailure,
+        ExpansionRefusal, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, PlayerFiles, TreeName,
+        journal_name, status,
     };
     use crate::faults::NoFaults;
     use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, STATE_DIR};
@@ -440,6 +450,28 @@ pub(crate) mod tests {
     pub(crate) fn write_dreamcast_dump(folder: &Path) -> PathBuf {
         std::fs::create_dir_all(folder).unwrap();
         full_disc().write(folder).unwrap()
+    }
+
+    /// Lays out in the installation at `root` what an install of `expansion` that stopped once
+    /// its journal recorded it staged leaves: a staging holding a tree of the test's own and the
+    /// receipt it publishes, and the journal naming it. Gives the staging's path.
+    pub(crate) fn staged_install_left(root: &Path, expansion: Expansion) -> PathBuf {
+        let journal = shaped(ExpansionChange::Install, expansion);
+        let staging = root
+            .join(STATE_DIR)
+            .join(journal.staging.as_deref().unwrap());
+        fs::create_dir_all(staging.join(EXTRACTED)).unwrap();
+        fs::write(staging.join(EXTRACTED).join("staged.bin"), b"staged").unwrap();
+        let receipt = staging.join(EXPANSION_RECEIPT);
+        let bytes = state_json(
+            journal.receipt.as_ref().unwrap(),
+            MAX_EXPANSION_RECEIPT_LEN,
+            &receipt,
+        )
+        .unwrap();
+        fs::write(receipt, bytes).unwrap();
+        write_journal(root, expansion, &journal_bytes(&journal));
+        staging
     }
 
     #[test]
@@ -700,6 +732,42 @@ pub(crate) mod tests {
                     [Told::Held(Hold::LockBusy), Told::Resumed],
                     "{case}"
                 );
+                assert_eq!(
+                    status(&root, expansion, &running()).state,
+                    ExpansionState::On,
+                    "{case}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_change_recovers_first() {
+        // A change to one expansion takes back, before it does anything of its own, an install of
+        // the other that stopped once its journal recorded it staged.
+        let dumps = Dumps::new();
+        for change in every_change() {
+            for expansion in Expansion::ALL {
+                let case = format!("{} of {expansion:?}", change.name);
+                let (_dir, root) = installation();
+                (change.lay)(&root, expansion);
+                let other = other_than(expansion);
+                let staging = staged_install_left(&root, other);
+                let cancel = Cancel::default();
+                let job = Job {
+                    cancel: &cancel,
+                    progress: &NoProgress,
+                };
+                let (dump, settings) = trusting(&dumps, expansion);
+                let made = (change.make)(&root, expansion, dump, &job, &settings);
+                assert!(made.is_ok(), "{case}: {made:?}");
+                let journal = root
+                    .join(STATE_DIR)
+                    .join(JOURNAL_DIR)
+                    .join(journal_name(other));
+                assert!(!journal.exists(), "{case}");
+                assert!(!staging.exists(), "{case}");
+                assert!(!root.join(other.as_str()).exists(), "{case}");
                 assert_eq!(
                     status(&root, expansion, &running()).state,
                     ExpansionState::On,

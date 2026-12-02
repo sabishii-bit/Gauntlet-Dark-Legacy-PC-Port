@@ -326,6 +326,20 @@ impl JournalFile {
         Ok(file)
     }
 
+    /// The journal `journal`, read from `expansion`'s journal file in the state folder `state` as
+    /// a change left it, to be moved on as the next start's recovery finishes or takes the change
+    /// back. Nothing is written.
+    pub(crate) fn resume(
+        state: &Path,
+        expansion: Expansion,
+        journal: ExpansionJournal,
+    ) -> JournalFile {
+        JournalFile {
+            path: journal_path(state, expansion),
+            journal,
+        }
+    }
+
     /// Removes what a [`begin`](Self::begin) of `expansion`'s journal in the state folder `state`
     /// that failed may have left, as [`remove`](Self::remove) removes a journal: a write can fail
     /// once its pending file is made, or once it is renamed into place.
@@ -336,6 +350,11 @@ impl JournalFile {
     /// What the journal holds.
     pub(crate) fn journal(&self) -> &ExpansionJournal {
         &self.journal
+    }
+
+    /// Where the journal is written.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Moves the journal to swapping: the change's first move is next.

@@ -33,7 +33,7 @@ use crate::hold::{HeldGame, HeldLock, game_closed_holding, lock_holding};
 use crate::install::{Changes, PUBLISH, Unrecorded};
 #[cfg(windows)]
 use crate::platform;
-use crate::recover::{RecoverError, recover_held};
+use crate::recover::{ExpansionRecovery, RecoverError, recover_held};
 use crate::update::{CHECK_INSTALLED, CLEANUP};
 
 /// Installs `expansion` into the installation at `root` from the player's dump at `dump`, for the
@@ -43,7 +43,9 @@ use crate::update::{CHECK_INSTALLED, CLEANUP};
 ///
 /// 1. `checkInstalled`: the installation's lock taken, held for while another job has it; under
 ///    it, whatever jobs were left in the folder recovered first, held for while the game runs
-///    where a journal stands; then the folder judged as [`plan`](fn@super::plan) judges it: an
+///    where a journal stands, an interrupted change to this expansion that the recovery left as
+///    it stood refusing the install as [`ExpansionError::Left`], one to the other expansion
+///    refusing nothing; then the folder judged as [`plan`](fn@super::plan) judges it: an
 ///    installation the launcher made and may change, at a path the game reaches files below, the
 ///    expansion's own journal readable, the launcher's names in the expansion's folder as the
 ///    change can take them, and on Unix the expansion's folder on the device of the launcher's
@@ -235,7 +237,7 @@ fn put_in_place(
     let mut staged = stage(&state, &mut checked, new, job, settings)?;
     // The dump's files are let go before anything moves.
     drop(checked);
-    let swap = Swap::new(&judged.root, expansion, running, settings);
+    let swap = Swap::new(&judged.root, expansion, settings);
     // From the journal on, until the receipt stands, whatever stops the install takes back what
     // it made.
     let swapped = pass(settings, FaultPoint::ExpansionStage, &state)
@@ -286,7 +288,9 @@ fn put_in_place(
 /// whatever jobs were left in the folder recovered under it, held for while the game runs where a
 /// journal stands; then the folder judged as the change's plan judges it. A folder that cannot be
 /// taken as an installation, or whose state folder cannot hold the lock, is refused as the plan
-/// refuses it, and as that says where the plan finds nothing to refuse.
+/// refuses it, and as that says where the plan finds nothing to refuse. An interrupted change to
+/// this expansion that its recovery left as it stood refuses the change as
+/// [`ExpansionError::Left`], while one to the other expansion left so refuses nothing here.
 fn judged_under_lock(
     root: &Path,
     expansion: Expansion,
@@ -305,7 +309,7 @@ fn judged_under_lock(
         })
     };
     let lock = locked(job)?;
-    let (_recovered, lock) = recover_held(
+    let (recovered, lock) = recover_held(
         &folder,
         lock,
         running,
@@ -315,6 +319,12 @@ fn judged_under_lock(
         false,
     )
     .map_err(recovery_refusal)?;
+    if let ExpansionRecovery::Refused { refusal, detail } = recovered.of(expansion) {
+        return Err(ExpansionError::Left {
+            refusal: *refusal,
+            detail: detail.clone(),
+        });
+    }
     let lock = match lock {
         Some(lock) => lock,
         // A fresh install its recovery took back gave its state folder up with the lock: what is
@@ -489,6 +499,7 @@ pub(super) mod tests {
     use std::collections::BTreeMap;
     use std::fs;
     use std::io;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -513,7 +524,7 @@ pub(super) mod tests {
     use super::{install_with, repair_with};
     use crate::catalog::{CopyPlace, GAME_ASSETS, LaunchRoots, legends_maps, levels_below};
     use crate::destination::{FolderChecks, no_legends_copies};
-    use crate::expansions::journal::tests::running;
+    use crate::expansions::journal::tests::{running, write_journal};
     use crate::expansions::plan::plan_with;
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::status_with;
@@ -521,15 +532,16 @@ pub(super) mod tests {
     use crate::expansions::tests::{N64_DUMP, test_trust, write_n64_dump};
     use crate::expansions::{
         EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError,
-        ExpansionFailure, ExpansionInstalled, ExpansionNotice, ExpansionReceipt, ExpansionSource,
-        ExpansionState, MAX_EXPANSION_RECEIPT_LEN, N64_RETIRED_PREFIX, PlannedChange, PlayerFiles,
-        ReceiptRead, SpaceRule, StatusReason, TreeName, VerifiedBy, journal_name, status,
-        tree_size,
+        ExpansionFailure, ExpansionInstalled, ExpansionNotice, ExpansionReceipt, ExpansionRefusal,
+        ExpansionSource, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, N64_JOURNAL,
+        N64_RETIRED_PREFIX, PlannedChange, PlayerFiles, ReceiptRead, SpaceRule, StatusReason,
+        TreeName, VerifiedBy, journal_name, status, tree_size,
     };
-    use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass};
+    use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass, PanicAt};
     use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, STATE_DIR};
-    use crate::install::{Changes, PUBLISH};
+    use crate::install::{Changes, PUBLISH, Unrecorded};
     use crate::probe::GameUseError;
+    use crate::recover::{ExpansionRecovery, Recovered, recover_with};
     use crate::update::{CHECK_INSTALLED, CLEANUP, UpdateSettings};
 
     /// How often the tests' holds look again: far more often than a job's, so that they run fast.
@@ -637,6 +649,25 @@ pub(super) mod tests {
         dump: &Path,
     ) -> Result<ExpansionInstalled, ExpansionFailure> {
         repaired_with(root, expansion, dump, &standing_in(&NoFaults, &FOLDERS))
+    }
+
+    /// An expansion's journal that holds a stamp this launcher may change and nothing else, which
+    /// no change writes, so that it cannot be read as one.
+    const UNREADABLE_JOURNAL: &[u8] = br#"{"schema": 1, "minLauncher": "1.0.0-beta"}"#;
+
+    /// Recovers the installation at `root` as the next start does, with the world as the tests
+    /// give it.
+    fn recovered_at(root: &Path) -> Recovered {
+        let cancel = Cancel::default();
+        let settings = standing_in(&NoFaults, &FOLDERS);
+        recover_with(
+            root,
+            &running(),
+            &mut Unrecorded,
+            &quiet(&cancel),
+            &settings.recovery,
+        )
+        .unwrap()
     }
 
     /// A job that puts a tree in place, as the tests run it: an install or a repair.
@@ -1473,6 +1504,124 @@ pub(super) mod tests {
             status(&root, Expansion::N64, &running()).state,
             ExpansionState::On
         );
+    }
+
+    #[test]
+    fn an_install_beside_its_own_refused_journal_is_left() {
+        // The expansion's own journal cannot be read: its recovery leaves it as it stands, and so
+        // does the install, which makes nothing.
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        write_journal(&root, Expansion::N64, UNREADABLE_JOURNAL);
+        let before = as_it_is(&root);
+        let failure = installed(&root, Expansion::N64, &dump).unwrap_err();
+        match &failure.error {
+            ExpansionError::Left { refusal, detail } => {
+                assert_eq!(*refusal, ExpansionRefusal::JournalUnreadable);
+                assert!(detail.contains(N64_JOURNAL), "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(failure.error.rule(), "journalUnreadable");
+        assert_eq!(failure.changes, Changes::None);
+        assert_eq!(as_it_is(&root), before);
+    }
+
+    #[test]
+    fn an_install_beside_the_other_expansions_refused_journal_goes_on() {
+        // The Dreamcast expansion's journal cannot be read: that is the Dreamcast expansion's
+        // alone, and the N64 install stands beside it, which stays as it was.
+        let (_dir, root) = installation();
+        let dump = n64_dump(&root);
+        write_journal(&root, Expansion::Dreamcast, UNREADABLE_JOURNAL);
+        let done = installed(&root, Expansion::N64, &dump).unwrap();
+        assert_eq!(done.change, PlannedChange::Add);
+        assert_eq!(
+            status(&root, Expansion::N64, &running()).state,
+            ExpansionState::On
+        );
+        let journal = root
+            .join(STATE_DIR)
+            .join(JOURNAL_DIR)
+            .join(journal_name(Expansion::Dreamcast));
+        assert_eq!(fs::read(journal).unwrap(), UNREADABLE_JOURNAL);
+        assert_eq!(
+            leftovers(&root),
+            [format!(
+                "{JOURNAL_DIR}/{}",
+                journal_name(Expansion::Dreamcast)
+            )]
+        );
+    }
+
+    #[test]
+    fn a_panic_while_staging_or_swapping_keeps_what_recovery_needs() {
+        // A fault in the launcher unwinds the install at a pass from its journal on: the journal
+        // stands for the next start, beside the staging until the change commits, and the
+        // recovery then leaves the expansion as it was before the install or as the install
+        // leaves it, as the pass decides.
+        let dumps = Dumps::new();
+        let after = {
+            let (_dir, root) = installation();
+            installed_with(
+                &root,
+                Expansion::N64,
+                &dumps.rom,
+                &standing_in(&NoFaults, &FOLDERS),
+            )
+            .unwrap();
+            tree_entries(&root.join(Expansion::N64.as_str()))
+        };
+        let rolled_back = ExpansionRecovery::RolledBack { kept: Vec::new() };
+        let passes = [
+            ((FaultPoint::ExpansionStage, 3), &rolled_back),
+            ((FaultPoint::ExpansionCommit, 1), &rolled_back),
+            ((FaultPoint::ExpansionPublish, 1), &rolled_back),
+            (
+                (FaultPoint::ExpansionPublish, 2),
+                &ExpansionRecovery::Finished,
+            ),
+            (
+                (FaultPoint::ExpansionPublish, 3),
+                &ExpansionRecovery::Finished,
+            ),
+            (
+                (FaultPoint::ExpansionCommit, 2),
+                &ExpansionRecovery::CleanedUp,
+            ),
+            (
+                (FaultPoint::ExpansionCleanup, 1),
+                &ExpansionRecovery::CleanedUp,
+            ),
+        ];
+        for ((point, at), outcome) in passes {
+            let case = format!("{point:?}:{at}");
+            let (_dir, root) = installation();
+            let before = bytes_as_they_are(&root);
+            let panic = PanicAt::new(point, at);
+            let settings = standing_in(&panic, &FOLDERS);
+            let unwound = catch_unwind(AssertUnwindSafe(|| {
+                installed_with(&root, Expansion::N64, &dumps.rom, &settings)
+            }));
+            assert!(unwound.is_err(), "{case}: {unwound:?}");
+            let journal = journal_at(&root, Expansion::N64).unwrap();
+            if journal["phase"] != json!("committed") {
+                assert!(staging_named(&root, Expansion::N64).is_dir(), "{case}");
+            }
+            let recovered = recovered_at(&root);
+            assert_eq!(recovered.n64, *outcome, "{case}");
+            assert_eq!(recovered.dreamcast, ExpansionRecovery::Nothing, "{case}");
+            if *outcome == rolled_back {
+                assert_eq!(bytes_as_they_are(&root), before, "{case}");
+            } else {
+                assert_eq!(
+                    tree_entries(&root.join(Expansion::N64.as_str())),
+                    after,
+                    "{case}"
+                );
+            }
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
+        }
     }
 
     #[test]
@@ -2857,6 +3006,12 @@ pub(super) mod tests {
             fs::create_dir(&elsewhere).unwrap();
             link_folder(&folder.join(EXTRACTED), &elsewhere).unwrap();
         };
+        // The expansion's own journal, which cannot be read as one.
+        let journal_unreadable = || {
+            let (dir, root, dump) = with_n64_dump();
+            write_journal(&root, Expansion::N64, UNREADABLE_JOURNAL);
+            (dir, root, dump)
+        };
         // The installation reached through a link to its folder.
         let linked_root = |lay: &dyn Fn() -> Laid| -> Laid {
             let (dir, root, dump) = lay();
@@ -2864,7 +3019,7 @@ pub(super) mod tests {
             link_folder(&linked, &root).unwrap();
             (dir, linked, dump)
         };
-        let cases: [Refusal<'_>; 12] = [
+        let cases: [Refusal<'_>; 13] = [
             (
                 "an alpha folder",
                 "baseMissing",
@@ -2893,6 +3048,12 @@ pub(super) mod tests {
                 "a launcher older than the installation",
                 "olderLauncher",
                 &older_launcher,
+                test_trust(),
+            ),
+            (
+                "its journal unreadable",
+                "journalUnreadable",
+                &journal_unreadable,
                 test_trust(),
             ),
             (
@@ -2951,7 +3112,7 @@ pub(super) mod tests {
             let dump = write_n64_dump(&tree_at(&root, Expansion::N64));
             (dir, root, dump)
         };
-        let repairs: [Refusal<'_>; 13] = [
+        let repairs: [Refusal<'_>; 14] = [
             (
                 "an alpha folder",
                 "baseMissing",
@@ -2980,6 +3141,12 @@ pub(super) mod tests {
                 "a launcher older than the installation",
                 "olderLauncher",
                 &|| with_tree(&older_launcher),
+                test_trust(),
+            ),
+            (
+                "its journal unreadable",
+                "journalUnreadable",
+                &|| with_tree(&journal_unreadable),
                 test_trust(),
             ),
             (

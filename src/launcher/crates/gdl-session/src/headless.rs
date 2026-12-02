@@ -2705,9 +2705,9 @@ mod tests {
     };
     use gdl_install::{
         Blocker, Changes, ComponentAttributes, DEFAULT_CONFIG, DOWNLOAD_PREFIX, DestinationReport,
-        FileChanges, GUNE5D, InstallFolder, JOURNAL_DIR, KnownFolder, LOCK_FILE, Linger, Previous,
-        Probed, RECEIPT_FILE, RETIRED_LAUNCHER_PREFIX, RUNTIME_SECTION, Receipt, Recovered,
-        RecoveryOutcome, RetiredCopy, RetiredSweep, STATE_DIR, Sections, SectionsError,
+        ExpansionRecovery, FileChanges, GUNE5D, InstallFolder, JOURNAL_DIR, KnownFolder, LOCK_FILE,
+        Linger, Previous, Probed, RECEIPT_FILE, RETIRED_LAUNCHER_PREFIX, RUNTIME_SECTION, Receipt,
+        Recovered, RecoveryOutcome, RetiredCopy, RetiredSweep, STATE_DIR, Sections, SectionsError,
         SourceSummary, UPDATE_BACKUP, UPDATE_JOURNAL, UPDATE_STAGING_PREFIX, UpdateError,
         UpdateNotice, UpdatePlan, UpdateRecovery, Updated, Warning, installed_launcher_name,
     };
@@ -5723,6 +5723,8 @@ mod tests {
         Recovered {
             install: RecoveryOutcome::Nothing,
             update: UpdateRecovery::Nothing,
+            n64: ExpansionRecovery::Nothing,
+            dreamcast: ExpansionRecovery::Nothing,
             swept: Vec::new(),
             left: Vec::new(),
         }
@@ -7195,27 +7197,15 @@ mod tests {
         };
         // Installations of the release the program is, whose recovery the update makes first
         // refuses: so does the plan, although nothing newer is at hand to update from, and in the
-        // same words as the update, which changes nothing. What the plan tells the update would
-        // do first comes before, as for any plan: another job's journal is a job left unfinished.
+        // same words as the update, which changes nothing.
         let journals = [
-            (
-                "an update journal that cannot be read",
-                "journalUnreadable",
-                "",
-            ),
-            (
-                "another job's journal",
-                "otherJob",
-                "plan: recover
-",
-            ),
+            ("an update journal that cannot be read", "journalUnreadable"),
             (
                 "an update journal a later launcher stamped",
                 "newerLauncher",
-                "",
             ),
         ];
-        for (what, rule, first) in journals {
+        for (what, rule) in journals {
             let dir = tempfile::tempdir().unwrap();
             let (fixture, state) = installation(dir.path(), platform, VERSION);
             let journals = state.join(JOURNAL_DIR);
@@ -7223,12 +7213,6 @@ mod tests {
                 "journalUnreadable" => {
                     fs::create_dir(&journals).unwrap();
                     fs::write(journals.join(UPDATE_JOURNAL), b"not JSON").unwrap();
-                }
-                "otherJob" => {
-                    fs::create_dir(&journals).unwrap();
-                    let journal =
-                        json!({"schema": 1, "minLauncher": VERSION, "phase": "extracting"});
-                    fs::write(journals.join("expansion-n64.json"), pretty_json(&journal)).unwrap();
                 }
                 _ => {
                     let (journal, _, _) = update_left(&fixture, platform, "staged");
@@ -7243,7 +7227,7 @@ mod tests {
 
             let planned = run_release(&update_args(&fixture.root, false));
             assert_eq!(planned.code, Some(EXIT_REFUSED), "{what}: {planned:?}");
-            assert_eq!(planned.out, first, "{what}");
+            assert_eq!(planned.out, "", "{what}");
             let refusal = planned.err.as_str();
             assert!(
                 refusal.contains(&format!(" ({rule}): ")) && refusal.lines().count() == 1,

@@ -8,7 +8,8 @@
 //! the journal moved to rolling back once it records the swap, every move undone in the reverse
 //! order, each name's place telling whether its move was made, then what the change made in the
 //! state folder removed, the journal last. A change whose journal never recorded the swap moved
-//! nothing, and only what it made in the state folder goes.
+//! nothing, and only what it made in the state folder goes. The next start's recovery takes a
+//! change back the same way, through a swap of its own that never found a name taken.
 
 use std::cell::RefCell;
 use std::fs;
@@ -16,25 +17,28 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use gdl_extract::Expansion;
-use gdl_files::{FilesError, Job, Staging, is_absent, no_links, retry_locked, sync_folder};
-use gdl_release::Version;
+use gdl_files::{
+    FilesError, Job, Staging, is_absent, no_links, read_json_bounded, rename_noreplace,
+    retry_locked, sync_folder,
+};
+use serde_json::{Map, Value};
 
 use super::journal::{ExpansionJournal, ExpansionPhase, JournalFile};
 use super::names::{EXPANSION_RECEIPT, retired_prefix, staging_prefix};
-use super::receipt::{ExpansionReceipt, ReceiptRead};
-use super::settings::ExpansionSettings;
-use super::stage::{Staged, pass};
+use super::receipt::{ExpansionReceipt, MAX_EXPANSION_RECEIPT_LEN};
+use super::settings::{ExpansionSettings, MoveFn};
+use super::stage::Staged;
 use super::{ExpansionError, ExpansionFailure};
-use crate::faults::FaultPoint;
+use crate::faults::{FaultPoint, FaultPoints};
 use crate::folder::STATE_DIR;
 use crate::install::{Changes, remove_staging};
 use crate::update::remove_named;
 
-/// What Windows answers a rename of a folder that another program holds a file in, or that its
-/// permissions keep from being changed, once [`gdl_files::retry_locked`] has waited: access denied
-/// and a sharing violation.
+/// What Windows answers a rename or a removal of a folder that another program holds a file in,
+/// or that its permissions keep from being changed, once [`gdl_files::retry_locked`] has waited:
+/// access denied and a sharing violation.
 #[cfg(windows)]
-const IN_USE_ERRORS: [i32; 2] = [5, 32];
+pub(crate) const IN_USE_ERRORS: [i32; 2] = [5, 32];
 
 /// What taking a change to an expansion back left of it in the installation.
 #[derive(Debug)]
@@ -54,10 +58,10 @@ pub(crate) struct Swap<'a> {
     state: PathBuf,
     /// The expansion.
     expansion: Expansion,
-    /// The version of the launcher that runs, which reads the receipt back.
-    running: &'a Version,
-    /// What the change asks of the world beyond the folder.
-    settings: &'a ExpansionSettings<'a>,
+    /// Where the moves pass their fault points.
+    faults: &'a dyn FaultPoints,
+    /// How each name is moved.
+    rename: &'a MoveFn<'a>,
     /// The name the swap was to put in place that it found taken in the expansion's folder, by
     /// something put there during the change: its move was never made, so what stands there is
     /// another's, which the rollback leaves.
@@ -65,21 +69,43 @@ pub(crate) struct Swap<'a> {
 }
 
 impl<'a> Swap<'a> {
-    /// The moves of a change to `expansion` in the installation at `root`, which is absolute, by
-    /// the launcher of version `running`, asking the world through `settings`.
+    /// The moves of a change to `expansion` in the installation at `root`, which is absolute,
+    /// passing the fault points and moving each name as `settings` say.
     pub(crate) fn new(
         root: &'a Path,
         expansion: Expansion,
-        running: &'a Version,
         settings: &'a ExpansionSettings<'a>,
+    ) -> Swap<'a> {
+        Swap::moving(root, expansion, settings.faults, settings.rename)
+    }
+
+    /// The moves with which the next start's recovery finishes or takes back a change to
+    /// `expansion` in the installation at `root`, which is absolute: each name moved by a rename
+    /// that never replaces what is there, and the fault points passed at `faults`. Such a swap
+    /// never found a name taken, so a name in both places stops its rollback.
+    pub(crate) fn recovering(
+        root: &'a Path,
+        expansion: Expansion,
+        faults: &'a dyn FaultPoints,
+    ) -> Swap<'a> {
+        Swap::moving(root, expansion, faults, &rename_noreplace)
+    }
+
+    /// The moves of a change to `expansion` in the installation at `root`, passing the fault
+    /// points at `faults` and moving each name with `rename`.
+    fn moving(
+        root: &'a Path,
+        expansion: Expansion,
+        faults: &'a dyn FaultPoints,
+        rename: &'a MoveFn<'a>,
     ) -> Swap<'a> {
         Swap {
             root,
             folder: root.join(expansion.as_str()),
             state: root.join(STATE_DIR),
             expansion,
-            running,
-            settings,
+            faults,
+            rename,
             taken: RefCell::new(None),
         }
     }
@@ -136,15 +162,9 @@ impl<'a> Swap<'a> {
     /// longer holds the receipt and the one in the expansion's folder reads as the journal's,
     /// as a move made and then refused its sync leaves it. The pass after it is the caller's.
     pub(crate) fn commit(&self, staged: &Staged) -> Result<(), ExpansionError> {
-        let from = staged.staging.path().join(EXPANSION_RECEIPT);
-        let to = self.folder.join(EXPANSION_RECEIPT);
         match self.put_in_place(staged, EXPANSION_RECEIPT) {
             Ok(()) => Ok(()),
-            Err(_)
-                if self.receipt_landed(&from, &to, staged.journal.journal().receipt.as_ref()) =>
-            {
-                Ok(())
-            }
+            Err(_) if self.receipt_landed(staged.journal.journal()) => Ok(()),
             Err(error) => Err(error),
         }
     }
@@ -201,11 +221,11 @@ impl<'a> Swap<'a> {
         ExpansionFailure { error, changes }
     }
 
-    /// Takes back the change whose journal is `journal`, from wherever it stopped, under the
-    /// installation's lock: the journal is moved to rolling back when it records the swap, and a
-    /// write that fails stops the rollback there; then, every move made with the settings' move
-    /// once neither its source nor the folder of its target holds a link on its path, and every
-    /// step counting a name already where it belongs as done:
+    /// Takes back the install, repair, removal or discard whose journal is `journal`, from
+    /// wherever it stopped, under the installation's lock: the journal is moved to rolling back
+    /// when it records the swap, and a write that fails stops the rollback there; then, every move
+    /// made with the swap's move once neither its source nor the folder of its target holds a link
+    /// on its path, and every step counting a name already where it belongs as done:
     ///
     /// 1. each name the swap puts in place, last first, that stands in the expansion's folder,
     ///    back into the staging; a name the change also puts aside only while the retired folder
@@ -221,7 +241,8 @@ impl<'a> Swap<'a> {
     ///
     /// A journal still at staged never recorded the swap, so nothing moved: the first three steps
     /// have nothing to take back, and are not taken, whatever was put in the expansion's folder or
-    /// taken from it meanwhile.
+    /// taken from it meanwhile. A switch is no such change: it moves no name through a staging or a
+    /// retired folder, and its recovery settles it alone.
     ///
     /// [`FaultPoint::ExpansionRollback`] is passed after each move and after each of the last four
     /// steps that has something to remove. A name the swap put in place that stands both there and
@@ -378,23 +399,31 @@ impl<'a> Swap<'a> {
 
     /// Passes [`FaultPoint::ExpansionRollback`], a failure there reported as one at `at`, what the
     /// step before it took back.
-    fn rolled_back(&self, at: &Path) -> Result<(), ExpansionError> {
-        pass(self.settings, FaultPoint::ExpansionRollback, at)
+    pub(crate) fn rolled_back(&self, at: &Path) -> Result<(), ExpansionError> {
+        self.pass_at(FaultPoint::ExpansionRollback, at)
     }
 
     /// Passes `point`, a failure there reported as one in the expansion's folder.
     pub(crate) fn pass(&self, point: FaultPoint) -> Result<(), ExpansionError> {
-        pass(self.settings, point, &self.folder)
+        self.pass_at(point, &self.folder)
     }
 
-    /// Moves `from` to `to` with the settings' move, once neither `from` nor the folder `to` lies
-    /// in has a link on its path. A name already at `to` is [`ExpansionError::Inconsistent`], a
-    /// move across devices [`ExpansionError::OtherVolume`], and on Windows one that another
-    /// program's hold or the folder's permissions refuse [`ExpansionError::InUse`].
-    fn checked_move(&self, from: &Path, to: &Path) -> Result<(), ExpansionError> {
+    /// Passes `point`, a failure there reported as one at `at`, what the step before it made or
+    /// changed.
+    fn pass_at(&self, point: FaultPoint, at: &Path) -> Result<(), ExpansionError> {
+        self.faults
+            .pass(point)
+            .map_err(|source| ExpansionError::io(at, source))
+    }
+
+    /// Moves `from` to `to` with the swap's move, once neither `from` nor the folder `to` lies in
+    /// has a link on its path. A name already at `to` is [`ExpansionError::Inconsistent`], a move
+    /// across devices [`ExpansionError::OtherVolume`], and on Windows one that another program's
+    /// hold or the folder's permissions refuse [`ExpansionError::InUse`].
+    pub(crate) fn checked_move(&self, from: &Path, to: &Path) -> Result<(), ExpansionError> {
         no_links(from).map_err(ExpansionError::files)?;
         no_links(to.parent().unwrap_or(to)).map_err(ExpansionError::files)?;
-        (self.settings.rename)(from, to).map_err(|source| self.move_failure(from, to, source))
+        (self.rename)(from, to).map_err(|source| self.move_failure(from, to, source))
     }
 
     /// What a move of `from` to `to` that the system answered with `source` is.
@@ -419,18 +448,34 @@ impl<'a> Swap<'a> {
         }
     }
 
-    /// Whether the receipt moved from `from` to `to` stands although its move answered a failure:
-    /// nothing is at `from` any more, and `to` reads as a receipt this launcher may change equal
-    /// to `expected`, the journal's.
-    fn receipt_landed(&self, from: &Path, to: &Path, expected: Option<&ExpansionReceipt>) -> bool {
-        let gone = matches!(fs::symlink_metadata(from), Err(error) if is_absent(&error));
-        let read = ExpansionReceipt::read(to, self.expansion, self.running, self.settings.layout);
-        let equal = match read {
-            Ok(ReceiptRead::Writable(read)) => expected == Some(&*read),
-            _ => false,
-        };
-        gone && equal
+    /// Whether the receipt the change of `journal` publishes stands in the expansion's folder,
+    /// whatever its move answered: the staging the journal names no longer holds a receipt, and
+    /// the expansion's folder holds the journal's own, as [`holds_receipt`] tells. The change
+    /// stands from that point on.
+    pub(crate) fn receipt_landed(&self, journal: &ExpansionJournal) -> bool {
+        let gone = journal.staging.as_ref().is_none_or(|name| {
+            let staged = self.state.join(name).join(EXPANSION_RECEIPT);
+            matches!(fs::symlink_metadata(staged), Err(error) if is_absent(&error))
+        });
+        gone && holds_receipt(
+            &self.folder.join(EXPANSION_RECEIPT),
+            journal.receipt.as_ref(),
+        )
     }
+}
+
+/// Whether the file at `path` holds the receipt `expected`, read as the launcher reads its state
+/// files, whatever stamp or layout the receipt carries: a journal this launcher may change can
+/// publish a later launcher's receipt, and this asks only whether the file holds the journal's
+/// own.
+pub(crate) fn holds_receipt(path: &Path, expected: Option<&ExpansionReceipt>) -> bool {
+    let Some(expected) = expected else {
+        return false;
+    };
+    read_json_bounded::<Map<String, Value>>(path, MAX_EXPANSION_RECEIPT_LEN)
+        .ok()
+        .and_then(|object| serde_json::from_value::<ExpansionReceipt>(Value::Object(object)).ok())
+        .is_some_and(|read| read == *expected)
 }
 
 /// Makes the expansion's folder at `folder`; one found there already is taken as it is.
@@ -468,7 +513,7 @@ fn remove_emptied(state: &Path, prefix: &str, name: &str) -> Result<(), Expansio
 }
 
 /// Whether anything is at `path`, looked at without following a link.
-fn is_there(path: &Path) -> Result<bool, ExpansionError> {
+pub(crate) fn is_there(path: &Path) -> Result<bool, ExpansionError> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if is_absent(&error) => Ok(false),
@@ -476,8 +521,8 @@ fn is_there(path: &Path) -> Result<bool, ExpansionError> {
     }
 }
 
-/// The refusal to go on taking a change back, for what was found.
-fn inconsistent(detail: String) -> ExpansionError {
+/// The refusal to go on finishing or taking a change back, for what was found.
+pub(crate) fn inconsistent(detail: String) -> ExpansionError {
     ExpansionError::Inconsistent {
         detail: detail.into(),
     }

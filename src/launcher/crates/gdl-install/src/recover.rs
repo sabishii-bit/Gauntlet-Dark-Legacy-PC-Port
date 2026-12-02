@@ -1,18 +1,21 @@
 //! Recovering whatever jobs a crash, a power cut or a kill left in an installation's folder, as
-//! the launcher's next start does, and as an update does before it changes anything. Under the
-//! installation's lock, each job's journal is judged on its own: one a later launcher stamped
-//! leaves the whole installation to that launcher, a launcher older than the installation changes
-//! nothing, and another job's journal that cannot be read is refused by its own part alone. While
-//! the game runs from the installation, or from the copy an update moved aside, a journal is
-//! neither finished nor taken back: the recovery holds until the game is closed. The fresh
-//! install's part runs first, then the update's; and once no journal is left, what jobs left in
-//! the state folder that the launcher's own rules name, and only that, is swept away.
+//! the launcher's next start does, and as an update or an expansion's change does before it
+//! changes anything. Under the installation's lock, each job's journal is judged on its own: one a
+//! later launcher stamped leaves the whole installation to that launcher, a launcher older than
+//! the installation changes nothing, and another job's journal that cannot be read is refused by
+//! its own part alone. While the game runs from the installation, or from the copy an update moved
+//! aside, a journal is neither finished nor taken back: the recovery holds until the game is
+//! closed. The fresh install's part runs first, then the update's, then each expansion's, which
+//! answers for that expansion alone; and once no journal is left but those of expansions whose part
+//! was refused, what jobs left in the state folder that the launcher's own rules name, and only
+//! that, is swept away.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use gdl_extract::Expansion;
 use gdl_files::{
     FilesError, Job, PENDING_SUFFIX, is_absent, is_staging_name, no_links, pending_path,
     read_json_bounded,
@@ -20,6 +23,9 @@ use gdl_files::{
 use gdl_release::{Platform, Version};
 
 use crate::awake::keep_awake;
+use crate::expansions::{
+    ExpansionJournal, ExpansionRefusal, RECOVER_EXPANSION, journal_name, recover_expansion,
+};
 use crate::folder::{
     FolderError, InstallFolder, InstallLock, JOURNAL_DIR, LockError, RECEIPT_FILE, names_in,
 };
@@ -46,6 +52,12 @@ pub struct Recovered {
     /// What became of an update left unfinished there. A fresh install taken back gives the state
     /// folder up with the lock, and leaves anything else to the next start.
     pub update: UpdateRecovery,
+    /// What became of a change to the N64 expansion left unfinished there, which answers for that
+    /// expansion alone.
+    pub n64: ExpansionRecovery,
+    /// What became of a change to the Dreamcast expansion left unfinished there, which answers for
+    /// that expansion alone.
+    pub dreamcast: ExpansionRecovery,
     /// The names that jobs left in the state folder, which no journal named, removed: names
     /// directly in it, and the update journal's pending file as `journal/update.json.pending`. In
     /// byte order.
@@ -62,8 +74,18 @@ impl Recovered {
         Recovered {
             install: RecoveryOutcome::Nothing,
             update: UpdateRecovery::Nothing,
+            n64: ExpansionRecovery::Nothing,
+            dreamcast: ExpansionRecovery::Nothing,
             swept: Vec::new(),
             left: Vec::new(),
+        }
+    }
+
+    /// What became of a change to `expansion` left unfinished there.
+    pub fn of(&self, expansion: Expansion) -> &ExpansionRecovery {
+        match expansion {
+            Expansion::N64 => &self.n64,
+            Expansion::Dreamcast => &self.dreamcast,
         }
     }
 }
@@ -93,6 +115,40 @@ pub enum UpdateRecovery {
     /// next start to finish it.
     CleanupLeft {
         /// What stopped it.
+        detail: Box<str>,
+    },
+}
+
+/// What recovering a change to an expansion that was stopped before it ended did. Whatever it
+/// meets is the expansion's own: the base game, its updates and the other expansion go on beside
+/// it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExpansionRecovery {
+    /// No change to the expansion was left unfinished there.
+    Nothing,
+    /// The change was taken back: the expansion's folder is as it was before the change began, but
+    /// for what `kept` names.
+    RolledBack {
+        /// The expansion's folder, which the change made, when something was put in it since.
+        kept: Vec<String>,
+    },
+    /// The change was finished: it stands as it would have, and what it staged and put aside is
+    /// gone.
+    Finished,
+    /// The change stood already, and what it left of what it staged and put aside is gone.
+    CleanedUp,
+    /// The change stands, but cleaning up after it stopped part-way: its journal is kept for the
+    /// next start to finish it.
+    CleanupLeft {
+        /// What stopped it.
+        detail: Box<str>,
+    },
+    /// The change's journal was left as far as the recovery got, so the expansion's own changes
+    /// and plans refuse until it is dealt with.
+    Refused {
+        /// Why it was left.
+        refusal: ExpansionRefusal,
+        /// What stopped it, with the journal's path.
         detail: Box<str>,
     },
 }
@@ -140,13 +196,6 @@ pub enum RecoverError {
         /// What does not match.
         detail: Box<str>,
     },
-    /// Another kind of job's journal stands in the installation, which this launcher does not
-    /// recover.
-    #[error("Another job's journal stands in this installation: {journal}")]
-    OtherJob {
-        /// The journal's name.
-        journal: Box<str>,
-    },
     /// A file operation in the folder failed.
     #[error(transparent)]
     Files(FilesError),
@@ -164,7 +213,7 @@ pub enum RecoverError {
 impl RecoverError {
     /// The failure's stable machine name, in camelCase, for reports and logs: the lock's, the
     /// game's, the install recovery's or the file operation's rule, or `cancelled`,
-    /// `newerLauncher`, `olderLauncher`, `journalUnreadable`, `inconsistent`, `otherJob` or `io`.
+    /// `newerLauncher`, `olderLauncher`, `journalUnreadable`, `inconsistent` or `io`.
     pub fn rule(&self) -> &'static str {
         match self {
             RecoverError::Lock(error) => error.rule(),
@@ -175,7 +224,6 @@ impl RecoverError {
             RecoverError::Install(error) => error.rule(),
             RecoverError::UpdateJournalUnreadable { .. } => "journalUnreadable",
             RecoverError::UpdateInconsistent { .. } => "inconsistent",
-            RecoverError::OtherJob { .. } => "otherJob",
             RecoverError::Files(error) => error.rule(),
             RecoverError::Io { .. } => "io",
         }
@@ -184,24 +232,24 @@ impl RecoverError {
 
 /// Recovers whatever jobs were left in the folder at `root`, for the launcher of version
 /// `running`, telling `record` of the folder as a fresh install's recovery tells it, and `job`'s
-/// progress of each part as it is reached: [`RECOVER_INSTALL`], [`RECOVER_UPDATE`] and
-/// [`FINISH_CLEANUP`]. The recovery holds while another job has the lock, and while the game
-/// runs where a journal stands, and is cancelled only during such a hold, having changed nothing.
-/// The system is kept out of idle sleep while it runs, and on Windows set to fail a call that
-/// meets a critical error rather than show a dialog, before anything on the path is looked at.
+/// progress of each part as it is reached: [`RECOVER_INSTALL`], [`RECOVER_UPDATE`],
+/// [`RECOVER_EXPANSION`] and [`FINISH_CLEANUP`]. The recovery holds while another job has the
+/// lock, and while the game runs where a journal stands, and is cancelled only during such a hold,
+/// having changed nothing. The system is kept out of idle sleep while it runs, and on Windows set
+/// to fail a call that meets a critical error rather than show a dialog, before anything on the
+/// path is looked at.
 ///
 /// Nothing is done, and the lock is not taken, when the folder holds no state folder, or nothing
 /// in it to recover. Otherwise, under the installation's lock:
 ///
 /// 1. a link at a journal or at the receipt, or a journal the system will not let be read,
 ///    refuses the recovery; then a journal or a receipt a later launcher stamped, or a journal of
-///    a kind this launcher does not know, as [`RecoverError::NewerLauncher`]; a launcher older
-///    than the installed release, as [`RecoverError::OlderLauncher`]; and a journal of an
-///    expansion's job, which this launcher does not recover, as [`RecoverError::OtherJob`];
-/// 2. while an install's or an update's journal stands, the game is waited for until it is closed
-///    at the installation's top and, beside an update's journal, in the update's backup, as an
-///    update moves it there, a link at either place refusing the recovery first as
-///    [`LockError::Links`];
+///    a kind this launcher does not know, as [`RecoverError::NewerLauncher`]; and a launcher older
+///    than the installed release, as [`RecoverError::OlderLauncher`];
+/// 2. while a journal of any kind stands that reads as its job writes one, the game is waited for
+///    until it is closed at the installation's top and, beside an update's journal, in the
+///    update's backup, as an update moves it there, a link at either place refusing the recovery
+///    first as [`LockError::Links`];
 /// 3. the fresh install is recovered as [`recover_install`](crate::recover_install) recovers it,
 ///    an install journal that cannot be read refusing that part alone;
 /// 4. the update is recovered from its journal: one staged or rolling back is taken back as the
@@ -209,14 +257,24 @@ impl RecoverError {
 ///    move it lists is found made and the launcher copy and the release record at the top are
 ///    the new release's, and is taken back otherwise; one committed is cleaned up. A journal that
 ///    cannot be read refuses that part alone, and is left as it is;
-/// 5. once no journal is left, what an update leaves in the state folder by the launcher's own
-///    names is swept: its stagings and download folders, its backup, the retired launcher copies
-///    and the pending file of its journal; the fresh install's part removes the receipt's. Anything
-///    else stays.
+/// 5. each expansion's change, the N64 expansion's first, is recovered from its journal: an install
+///    or a repair staged, or swapping before every move but its receipt's was made, is taken back
+///    as the job takes a failure back; one whose receipt stands, or whose every move but the
+///    receipt's is made, is finished; a removal or a discard is finished, or taken back when it
+///    was rolling back; a switch and a change of the receipt are found made or not made; and one
+///    committed is cleaned up. A journal that cannot be read, names that stand in both their
+///    places or in neither, and a move or a removal the system refuses stop that expansion's part
+///    alone, its journal left as far as the part got: [`ExpansionRecovery::Refused`], which the
+///    recovery reports and never refuses for;
+/// 6. once no journal is left but those of expansions whose part was refused, what an update
+///    leaves in the state folder by the launcher's own names is swept: its stagings and download
+///    folders, its backup, the retired launcher copies and the pending file of its journal; the
+///    fresh install's part removes the receipt's. Anything else stays.
 ///
-/// A part whose journal cannot be read is refused once the other part has run, and nothing is
-/// swept then; a part that fails as it runs stops the recovery there. A fresh install taken back
-/// gives the state folder up with the lock, and leaves the rest to the next start.
+/// An install's or an update's part whose journal cannot be read is refused once every other part
+/// has run, and nothing is swept then; a part that fails as it runs stops the recovery there. A
+/// fresh install taken back gives the state folder up with the lock, and leaves the rest to the
+/// next start.
 pub fn recover(
     root: &Path,
     running: &Version,
@@ -292,6 +350,7 @@ pub(crate) fn recover_held(
         found,
         install,
         update,
+        expansions,
     }) = jobs_left(folder, running)?
     else {
         return Ok((Recovered::nothing(), Some(lock)));
@@ -299,7 +358,10 @@ pub(crate) fn recover_held(
     // Nothing is finished or taken back under a game that runs from what a journal names; what is
     // left without a journal is no tree anyone runs.
     let update_stands = matches!(update, Some(Ok(_)));
-    if matches!(install, Some(Ok(_))) || update_stands {
+    let expansion_stands = expansions
+        .iter()
+        .any(|journal| matches!(journal, Some(Ok(_))));
+    if matches!(install, Some(Ok(_))) || update_stands || expansion_stands {
         hold_for_game(folder, platform, update_stands, job, settings)?;
     }
     let mut refusal = None;
@@ -353,10 +415,35 @@ pub(crate) fn recover_held(
             recovered
         }
     };
+    // Each expansion's part answers for that expansion alone, whatever it meets.
+    let mut outcomes = [ExpansionRecovery::Nothing, ExpansionRecovery::Nothing];
+    let parts = Expansion::ALL.into_iter().zip(expansions);
+    for ((expansion, journal), outcome) in parts.zip(&mut outcomes) {
+        *outcome = match journal {
+            None => ExpansionRecovery::Nothing,
+            Some(Err(detail)) => ExpansionRecovery::Refused {
+                refusal: ExpansionRefusal::JournalUnreadable,
+                detail,
+            },
+            Some(Ok(journal)) => {
+                tell(RECOVER_EXPANSION);
+                recover_expansion(folder, expansion, journal, settings.faults)
+            }
+        };
+    }
     if let Some(refused) = refusal {
         return Err(refused);
     }
-    let swept = if journals_remain(&state)? {
+    // A refused expansion's journal stays for that expansion alone, and keeps nothing else from
+    // being swept.
+    let passed_over: Vec<&str> = Expansion::ALL
+        .into_iter()
+        .zip(&outcomes)
+        .filter(|(_, outcome)| matches!(outcome, ExpansionRecovery::Refused { .. }))
+        .map(|(expansion, _)| journal_name(expansion))
+        .collect();
+    let [n64, dreamcast] = outcomes;
+    let swept = if journals_remain(&state, &passed_over)? {
         BTreeSet::new()
     } else {
         tell(FINISH_CLEANUP);
@@ -365,6 +452,8 @@ pub(crate) fn recover_held(
     let recovered = Recovered {
         install,
         update,
+        n64,
+        dreamcast,
         swept: swept.into_iter().collect(),
         left: left.into_iter().collect(),
     };
@@ -382,14 +471,18 @@ pub(crate) struct JobsLeft {
     /// The update's journal, held to what an update writes: `None` when there is none; otherwise
     /// the journal, or why it cannot be read, with its path.
     pub(crate) update: Option<Result<UpdateJournal, Box<str>>>,
+    /// Each expansion's journal, in the order of [`Expansion::ALL`], held to what a change to that
+    /// expansion writes: `None` when there is none; otherwise the journal, or why it cannot be
+    /// read, with its path.
+    pub(crate) expansions: [Option<Result<ExpansionJournal, Box<str>>>; 2],
 }
 
 /// Reads the jobs left in the installation's folder `folder` for the launcher of version
 /// `running`, as [`recover`]'s first step reads them, without the lock and changing nothing;
 /// `None` without a state folder. What that step refuses is refused here: a link at a journal or
-/// at the receipt, a journal the system will not let be read, a later launcher's state, a launcher
-/// older than the installed release, and an expansion's journal. A journal that cannot be read
-/// otherwise is given as such, for its own part to refuse.
+/// at the receipt, a journal the system will not let be read, a later launcher's state, and a
+/// launcher older than the installed release. A journal that cannot be read otherwise is given as
+/// such, for its own part to refuse or, an expansion's, to report.
 pub(crate) fn jobs_left(
     folder: &InstallFolder,
     running: &Version,
@@ -401,22 +494,32 @@ pub(crate) fn jobs_left(
     let stamps = judge_stamps(folder, &found, running).map_err(judged)?;
     refuse_older(&state, running)?;
     let mut update = None;
+    let mut expansions = [None, None];
+    // Every journal but the install's that the stamps give is the update's or an expansion's: a
+    // name of no job of this launcher's is a later launcher's, which the stamps refuse.
     for (name, read) in stamps.others {
-        if name != UPDATE_JOURNAL {
-            return Err(RecoverError::OtherJob {
-                journal: name.into(),
-            });
+        let path = state.join(JOURNAL_DIR).join(name);
+        if name == UPDATE_JOURNAL {
+            update = Some(read.and_then(|object| {
+                UpdateJournal::from_object(&object)
+                    .map_err(|detail| format!("{}: {detail}", path.display()).into())
+            }));
+        } else if let Some(index) = Expansion::ALL
+            .iter()
+            .position(|&expansion| name == journal_name(expansion))
+        {
+            let expansion = Expansion::ALL[index];
+            expansions[index] = Some(read.and_then(|object| {
+                ExpansionJournal::from_object(&object, expansion)
+                    .map_err(|detail| format!("{}: {detail}", path.display()).into())
+            }));
         }
-        let path = state.join(JOURNAL_DIR).join(UPDATE_JOURNAL);
-        update = Some(read.and_then(|object| {
-            UpdateJournal::from_object(&object)
-                .map_err(|detail| format!("{}: {detail}", path.display()).into())
-        }));
     }
     Ok(Some(JobsLeft {
         found,
         install: stamps.install,
         update,
+        expansions,
     }))
 }
 
@@ -505,13 +608,15 @@ fn hold_for_game(
     })
 }
 
-/// Whether a journal of any kind is left in the state folder `state`, its pending files aside.
-fn journals_remain(state: &Path) -> Result<bool, RecoverError> {
+/// Whether a journal of any kind is left in the state folder `state`, its pending files and the
+/// journals named in `passed_over` aside.
+fn journals_remain(state: &Path, passed_over: &[&str]) -> Result<bool, RecoverError> {
     let journals = state.join(JOURNAL_DIR);
     match names_in(&journals) {
-        Ok(names) => Ok(names
-            .iter()
-            .any(|name| !name.as_encoded_bytes().ends_with(PENDING_SUFFIX.as_bytes()))),
+        Ok(names) => Ok(names.iter().any(|name| {
+            !name.as_encoded_bytes().ends_with(PENDING_SUFFIX.as_bytes())
+                && !passed_over.iter().any(|passed| name == *passed)
+        })),
         Err(error) if is_absent(&error) => Ok(false),
         Err(source) => Err(RecoverError::Io {
             path: journals,
@@ -617,14 +722,19 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
+    use gdl_extract::Expansion;
     use gdl_files::{Cancel, FilesError, Hold, Job, PhaseId, Progress, RelPath, sync_folder};
     use gdl_fixtures::{InstallFixture, RuntimeFiles, link_folder, pretty_json, snapshot};
     use gdl_release::{Platform, Version};
     use serde_json::json;
     use tempfile::TempDir;
 
-    use super::{RecoverError, Recovered, UpdateRecovery, leftover, recover_with, sweep};
+    use super::{
+        ExpansionRecovery, RecoverError, Recovered, UpdateRecovery, leftover, recover_with, sweep,
+    };
     use crate::destination::{FolderChecks, no_legends_copies};
+    use crate::expansions::tests::staged_install_left;
+    use crate::expansions::{ExpansionRefusal, N64_JOURNAL, RECOVER_EXPANSION};
     use crate::faults::NoFaults;
     use crate::folder::{
         InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, RECEIPT_FILE, STATE_DIR,
@@ -811,6 +921,8 @@ mod tests {
         Recovered {
             install: RecoveryOutcome::Nothing,
             update: UpdateRecovery::Nothing,
+            n64: ExpansionRecovery::Nothing,
+            dreamcast: ExpansionRecovery::Nothing,
             swept: Vec::new(),
             left: Vec::new(),
         }
@@ -912,13 +1024,6 @@ mod tests {
                 },
                 "inconsistent",
                 "The interrupted update cannot be finished or taken back: the reason".to_owned(),
-            ),
-            (
-                RecoverError::OtherJob {
-                    journal: "expansion-n64.json".into(),
-                },
-                "otherJob",
-                "Another job's journal stands in this installation: expansion-n64.json".to_owned(),
             ),
             (
                 RecoverError::Files(FilesError::Link { path: path.clone() }),
@@ -1356,5 +1461,212 @@ mod tests {
                 .all(|path| *path == executable)
         );
         assert!(!root.join(STATE_DIR).exists());
+    }
+
+    #[test]
+    fn each_expansion_journal_is_recovered_in_turn() {
+        // Both expansions' installs, stopped once their journals recorded them staged: each is
+        // taken back, the N64 expansion's first, and the leftovers are swept once no journal is
+        // left.
+        let (_dir, fixture) = installation();
+        let stagings =
+            Expansion::ALL.map(|expansion| staged_install_left(&fixture.root, expansion));
+        let cancel = Cancel::default();
+        let (recovered, told) = recover_told(&fixture.root, VERSION, &closed, &cancel, &|_| {});
+        let rolled_back = ExpansionRecovery::RolledBack { kept: Vec::new() };
+        assert_eq!(
+            recovered.unwrap(),
+            Recovered {
+                n64: rolled_back.clone(),
+                dreamcast: rolled_back,
+                ..nothing()
+            }
+        );
+        assert_eq!(
+            told,
+            [
+                Told::Phase(RECOVER_EXPANSION.0),
+                Told::Phase(RECOVER_EXPANSION.0),
+                Told::Phase(FINISH_CLEANUP.0)
+            ]
+        );
+        for staging in stagings {
+            assert!(!staging.exists(), "{}", staging.display());
+        }
+        let journals = state_of(&fixture.root).join(JOURNAL_DIR);
+        assert_eq!(fs::read_dir(journals).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn the_game_holds_a_recovery_of_an_expansion_journal() {
+        // An expansion's journal that reads: the game it may have changed the trees of runs, so
+        // the recovery holds before it takes the change back.
+        let (_dir, fixture) = installation();
+        let staging = staged_install_left(&fixture.root, Expansion::Dreamcast);
+        let game = RunningGame::default();
+        let game_closed = |path: &Path| game.closed(path);
+        let cancel = Cancel::default();
+        let close = |_: Hold| game.close();
+        let (recovered, told) = recover_told(&fixture.root, VERSION, &game_closed, &cancel, &close);
+        assert_eq!(
+            recovered.unwrap().dreamcast,
+            ExpansionRecovery::RolledBack { kept: Vec::new() }
+        );
+        assert_eq!(
+            told,
+            [
+                Told::Held(Hold::GameRunning),
+                Told::Resumed,
+                Told::Phase(RECOVER_EXPANSION.0),
+                Told::Phase(FINISH_CLEANUP.0),
+            ]
+        );
+        assert!(!staging.exists());
+
+        // One that cannot be read is neither finished nor taken back, so nothing waits for the
+        // game: the journal is that expansion's part's to report, and stays as it was.
+        let journal = state_of(&fixture.root).join(JOURNAL_DIR).join(N64_JOURNAL);
+        let unreadable = br#"{"schema": 1, "minLauncher": "1.0.0-beta"}"#;
+        fs::write(&journal, unreadable).unwrap();
+        let running = |_: &Path| Err(GameUseError::Running);
+        let (recovered, told) = recover_told(&fixture.root, VERSION, &running, &cancel, &|_| {});
+        match recovered.unwrap().n64 {
+            ExpansionRecovery::Refused { refusal, detail } => {
+                assert_eq!(refusal, ExpansionRefusal::JournalUnreadable);
+                assert!(detail.contains(N64_JOURNAL), "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(told, [Told::Phase(FINISH_CLEANUP.0)]);
+        assert_eq!(fs::read(&journal).unwrap(), unreadable);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_recovery_keeps_the_system_awake_beside_an_expansion_journal() {
+        use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
+
+        use crate::platform;
+
+        /// A progress that reads the thread's requests as an expansion's part begins.
+        #[derive(Default)]
+        struct Awake {
+            state: Mutex<Option<u32>>,
+        }
+
+        impl Progress for Awake {
+            fn phase(&self, phase: PhaseId) {
+                if phase == RECOVER_EXPANSION {
+                    *self.state.lock().unwrap() = Some(platform::execution_state());
+                }
+            }
+
+            fn advance(&self, _: u64, _: u64, _: Option<&RelPath>) {}
+        }
+
+        let (_dir, fixture) = installation();
+        staged_install_left(&fixture.root, Expansion::N64);
+        let before = platform::execution_state();
+        let awake = Awake::default();
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &awake,
+        };
+        let settings = standing_in(&closed);
+        let recovered = recover_with(
+            &fixture.root,
+            &version(VERSION),
+            &mut Unrecorded,
+            &job,
+            &settings,
+        );
+        assert_eq!(
+            recovered.unwrap().n64,
+            ExpansionRecovery::RolledBack { kept: Vec::new() }
+        );
+        assert_eq!(
+            *awake.state.lock().unwrap(),
+            Some(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        );
+        assert_eq!(platform::execution_state(), before);
+    }
+
+    /// The variable that makes a run of this test program recover an expansion's change from the
+    /// system's default error mode, in `fails_critical_errors_without_a_dialog`. Unset, as in a
+    /// run of the tests, that part does nothing.
+    #[cfg(windows)]
+    const ERROR_MODE_CHILD: &str = "GDL_EXPANSION_RECOVERY_ERROR_MODE_CHILD";
+
+    /// The test that a child run of this program, started in the default error mode, runs alone.
+    #[cfg(windows)]
+    const RECOVERING_TEST: &str =
+        "recover::tests::recovering_an_expansion_from_the_default_error_mode";
+
+    /// The recovery of an expansion's change is made in a child started in the system's default
+    /// error mode, which shows critical errors, as a launcher started from Explorer is.
+    #[cfg(windows)]
+    #[test]
+    fn fails_critical_errors_without_a_dialog() {
+        crate::default_error_mode::run_in_default_error_mode(RECOVERING_TEST, ERROR_MODE_CHILD);
+    }
+
+    /// The child's part of `fails_critical_errors_without_a_dialog`.
+    #[cfg(windows)]
+    #[test]
+    fn recovering_an_expansion_from_the_default_error_mode() {
+        use windows_sys::Win32::System::Diagnostics::Debug::SEM_FAILCRITICALERRORS;
+
+        use crate::default_error_mode::{ERROR_MODE_CHECKED, started_in_default_error_mode};
+        use crate::platform::error_mode;
+
+        /// A progress that reads the process's error mode as an expansion's part begins.
+        #[derive(Default)]
+        struct Mode {
+            at_phase: Mutex<Option<u32>>,
+        }
+
+        impl Progress for Mode {
+            fn phase(&self, phase: PhaseId) {
+                if phase == RECOVER_EXPANSION {
+                    *self.at_phase.lock().unwrap() = Some(error_mode());
+                }
+            }
+
+            fn advance(&self, _: u64, _: u64, _: Option<&RelPath>) {}
+        }
+
+        let Some(started) = started_in_default_error_mode(ERROR_MODE_CHILD) else {
+            return;
+        };
+        let (dir, fixture) = installation();
+        staged_install_left(&fixture.root, Expansion::Dreamcast);
+        let mode = Mode::default();
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &mode,
+        };
+        let settings = standing_in(&closed);
+        let recovered = recover_with(
+            &fixture.root,
+            &version(VERSION),
+            &mut Unrecorded,
+            &job,
+            &settings,
+        );
+        assert_eq!(
+            recovered.unwrap().dreamcast,
+            ExpansionRecovery::RolledBack { kept: Vec::new() }
+        );
+        // Critical errors fail calls from before the recovery's first look on, and the rest of
+        // the mode is as it was.
+        let failing = started | SEM_FAILCRITICALERRORS;
+        assert_eq!(*mode.at_phase.lock().unwrap(), Some(failing));
+        assert_eq!(error_mode(), failing);
+        // Removed before the exit, which runs no destructor.
+        drop(fixture);
+        dir.close().unwrap();
+        std::process::exit(ERROR_MODE_CHECKED);
     }
 }

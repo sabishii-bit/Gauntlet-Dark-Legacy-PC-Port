@@ -136,14 +136,13 @@ const STATE_NEWER_LAUNCHER: &str = "state.newerLauncher";
 const JOURNAL_UNREADABLE: &str = "journal.unreadable";
 
 /// A job left unfinished can be neither finished nor taken back, since what its journal records
-/// does not match what the folder holds, or since it is of a kind this launcher does not recover:
-/// the folder is left as it is, the journal with it. An update taken back because something was
-/// put in a place it was moving a file into reports it too. So does an expansion's change when a
-/// place it was moving a name into was taken meanwhile, or when taking it back finds the folder no
-/// longer as its journal records; and a change to an expansion whose interrupted change was left
-/// as it stood because its journal does not match the folder, or because its recovery met a link,
-/// or a refusal of a move or a removal that is not Windows' answer to another program's hold or
-/// to the folder's permissions.
+/// does not match what the folder holds: the folder is left as it is, the journal with it. An
+/// update taken back because something was put in a place it was moving a file into reports it
+/// too. So does an expansion's change when a place it was moving a name into was taken meanwhile,
+/// or when taking it back finds the folder no longer as its journal records; and a change to an
+/// expansion whose interrupted change was left as it stood because its journal does not match the
+/// folder, or because its recovery met a link, or a refusal of a move or a removal that is not
+/// Windows' answer to another program's hold or to the folder's permissions.
 const RECOVER_FAILED: &str = "recover.failed";
 
 /// The system runs the launcher and the game, which are x64 programs, only by emulating them, as
@@ -625,10 +624,10 @@ pub fn recovery(error: &RecoveryError) -> Report {
 /// launcher's state is `state.newerLauncher`, and a launcher older than the installation
 /// `launcher.older`. The fresh install's part reports what [`recovery`] gives it. An update's
 /// journal that cannot be read is `journal.unreadable`, and one that does not match what the
-/// folder holds `recover.failed`, as is a journal of another kind of job, which this launcher does
-/// not recover. A file operation's failure reports what [`files`] gives it, and the system's
-/// refusal to look at the folder, or to move what the update moved, is `io.failed` whatever it
-/// answered.
+/// folder holds `recover.failed`. An expansion's part never fails the recovery: what it left is
+/// that expansion's, and reports what [`expansion_refusal`] gives it. A file operation's failure
+/// reports what [`files`] gives it, and the system's refusal to look at the folder, or to move
+/// what the update moved, is `io.failed` whatever it answered.
 pub fn recover(error: &RecoverError) -> Report {
     match error {
         RecoverError::Cancelled => Report::Cancelled,
@@ -638,9 +637,7 @@ pub fn recover(error: &RecoverError) -> Report {
         RecoverError::OlderLauncher { .. } => Report::Error(LAUNCHER_OLDER),
         RecoverError::Install(error) => recovery(error),
         RecoverError::UpdateJournalUnreadable { .. } => Report::Error(JOURNAL_UNREADABLE),
-        RecoverError::UpdateInconsistent { .. } | RecoverError::OtherJob { .. } => {
-            Report::Error(RECOVER_FAILED)
-        }
+        RecoverError::UpdateInconsistent { .. } => Report::Error(RECOVER_FAILED),
         RecoverError::Files(error) => Report::Error(files(error)),
         RecoverError::Io { .. } => Report::Error(IO_FAILED),
     }
@@ -1247,14 +1244,14 @@ mod tests {
         ExpansionNotice, ExpansionRefusal, ExpansionState, PlayerFiles,
     };
     use gdl_install::{
-        Blocker, BuildInfo, Changes, DestinationError, FolderError, FolderState, GameStartError,
-        GameUseError, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX, IconError, InstallError,
-        InstallFailure, InstallFolder, InstallNotice, JOURNAL_DIR, JOURNAL_NAMES, JOURNAL_SCHEMA,
-        KnownFolder, LockError, MIN_LAUNCHER, PayloadError, RECEIPT_FILE, RUNTIME_SECTION,
-        ReceiptError, RecoverError, RecoveryError, STATE_DIR, Sections, SectionsError,
-        UPDATE_JOURNAL, UPDATE_STAGING_PREFIX, Unrecorded, Unsupported, UpdateError, UpdateFailure,
-        UpdateNotice, UpdateRequest, UpdateSource, Warning, install_game, judge_destination,
-        plan_install, recover_install,
+        Blocker, BuildInfo, Changes, DestinationError, ExpansionRecovery, FolderError, FolderState,
+        GameStartError, GameUseError, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX, IconError,
+        InstallError, InstallFailure, InstallFolder, InstallNotice, JOURNAL_DIR, JOURNAL_NAMES,
+        JOURNAL_SCHEMA, KnownFolder, LockError, MIN_LAUNCHER, PayloadError, RECEIPT_FILE,
+        RUNTIME_SECTION, ReceiptError, RecoverError, RecoveryError, STATE_DIR, Sections,
+        SectionsError, UPDATE_JOURNAL, UPDATE_STAGING_PREFIX, Unrecorded, Unsupported, UpdateError,
+        UpdateFailure, UpdateNotice, UpdateRequest, UpdateSource, Warning, install_game,
+        judge_destination, plan_install, recover_install,
     };
     use gdl_media::{
         Console, DiscRule, DumpRefusal, GameCubeImage, GameCubeRule, MediaError, RomRule, TplRule,
@@ -2482,9 +2479,8 @@ mod tests {
     /// One failure of every kind that recovering the jobs left in a folder meets, with what each
     /// reports: every refusal of the lock, of the look at whether the game runs and of a file
     /// operation, every failure of the fresh install's part, a later and an older launcher, an
-    /// update's journal that cannot be read and one that does not match the folder, another kind
-    /// of job's journal, the system's refusal to look once for each of its answers to a write, and
-    /// a cancel during a hold.
+    /// update's journal that cannot be read and one that does not match the folder, the system's
+    /// refusal to look once for each of its answers to a write, and a cancel during a hold.
     fn recover_failures() -> Vec<(RecoverError, Report)> {
         let mut failures: Vec<(RecoverError, Report)> = lock_refusals()
             .into_iter()
@@ -2524,12 +2520,6 @@ mod tests {
             ),
             (
                 RecoverError::UpdateInconsistent { detail: detail() },
-                Report::Error("recover.failed"),
-            ),
-            (
-                RecoverError::OtherJob {
-                    journal: JOURNAL_NAMES[2].into(),
-                },
                 Report::Error("recover.failed"),
             ),
         ]);
@@ -3743,15 +3733,13 @@ mod tests {
             assert_eq!(recover(&error), expected, "{}: {error}", error.rule());
         }
         // What recovering a folder fails with as it runs reports so, each before it changes
-        // anything: an update's journal that cannot be read, one a later launcher wrote, an
-        // expansion's journal, which this launcher does not recover, and an installation newer
-        // than the launcher that recovers it, with a staging an update left.
+        // anything: an update's journal that cannot be read, one a later launcher wrote, and an
+        // installation newer than the launcher that recovers it, with a staging an update left.
         let dir = tempfile::tempdir().unwrap();
         let stamp = json!({ "schema": JOURNAL_SCHEMA, "minLauncher": MIN_LAUNCHER });
         let mut later = stamp.clone();
         later["minLauncher"] = json!("9.0.0");
-        let expansion = JOURNAL_NAMES[2];
-        let journals: [(&str, Vec<u8>, &str, &str); 3] = [
+        let journals: [(&str, Vec<u8>, &str, &str); 2] = [
             (
                 UPDATE_JOURNAL,
                 b"{".to_vec(),
@@ -3764,7 +3752,6 @@ mod tests {
                 "newerLauncher",
                 "state.newerLauncher",
             ),
-            (expansion, pretty_json(&stamp), "otherJob", "recover.failed"),
         ];
         for (case, (name, bytes, rule, code)) in journals.into_iter().enumerate() {
             let root = dir.path().join(case.to_string());
@@ -3789,6 +3776,36 @@ mod tests {
         );
         assert_eq!(recover(&error), Report::Error("launcher.older"));
         assert!(staging.is_dir());
+    }
+
+    #[test]
+    fn an_expansion_journal_the_recovery_cannot_read_is_its_part() {
+        // An expansion's journal of a stamp alone fails no recovery: it is that expansion's part's
+        // to report, by the code of why it was left, and stays as it was.
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = pretty_json(&json!({ "schema": JOURNAL_SCHEMA, "minLauncher": MIN_LAUNCHER }));
+        let fixture = installation(dir.path(), VERSION);
+        let journals = fixture.root.join(STATE_DIR).join(JOURNAL_DIR);
+        std::fs::create_dir_all(&journals).unwrap();
+        let name = JOURNAL_NAMES[2];
+        std::fs::write(journals.join(name), &stamp).unwrap();
+        let running = Version::parse(VERSION).unwrap();
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        let recovered =
+            gdl_install::recover(&fixture.root, &running, &mut Unrecorded, &job).unwrap();
+        match &recovered.n64 {
+            ExpansionRecovery::Refused { refusal, detail } => {
+                assert_eq!(*refusal, ExpansionRefusal::JournalUnreadable, "{detail}");
+                assert_eq!(expansion_refusal(*refusal), "journal.unreadable");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(recovered.dreamcast, ExpansionRecovery::Nothing);
+        assert_eq!(std::fs::read(journals.join(name)).unwrap(), stamp);
     }
 
     #[test]

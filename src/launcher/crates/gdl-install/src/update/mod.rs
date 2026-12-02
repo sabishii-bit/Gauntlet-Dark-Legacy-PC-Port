@@ -149,8 +149,9 @@ pub enum PlanSource<'a> {
 /// What the recovery an update makes first would refuse refuses the plan, as it would the update:
 /// a link at a journal or at the receipt, a receipt or a journal that a later launcher stamped,
 /// [`UpdateError::NewerLauncher`], a launcher older than the installed release,
-/// [`UpdateError::OlderLauncher`], an expansion's journal, and a journal that cannot be read,
-/// [`UpdateError::Recover`]. A job left unfinished, as [`InstallFolder::inspect`] finds one, is
+/// [`UpdateError::OlderLauncher`], and an install's or an update's journal that cannot be read,
+/// [`UpdateError::Recover`]; an expansion's journal refuses neither, since its recovery answers
+/// for that expansion alone. A job left unfinished, as [`InstallFolder::inspect`] finds one, is
 /// planned as pending, and an earlier update whose cleanup is still to be finished, as it finds
 /// one too, as cleanup pending. The installation is read through its receipt as
 /// [`InstallFolder::installed`] reads it, and a refusal is [`UpdateError::Receipt`]; but while a
@@ -966,6 +967,7 @@ mod tests {
         UpdateSource, Updated, plan_update, update_with,
     };
     use crate::destination::{FolderChecks, alpha_name_in, no_legends_copies};
+    use crate::expansions::{ExpansionRefusal, N64_JOURNAL};
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass, PanicAt};
     use crate::folder::{
         InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, RECEIPT_FILE, STATE_DIR,
@@ -982,7 +984,9 @@ mod tests {
     use crate::probe::probe_game_version_with;
     use crate::probe::{GameStartError, GameUseError, VersionProbe};
     use crate::receipt::{MAX_RECEIPT_LEN, Receipt, ReceiptError, installed_launcher_name};
-    use crate::recover::{RecoverError, Recovered, UpdateRecovery, recover_with};
+    use crate::recover::{
+        ExpansionRecovery, RecoverError, Recovered, UpdateRecovery, recover_with,
+    };
     use crate::sections::{RUNTIME_SECTION, Sections, SectionsError};
     use crate::test_platform::{other_platform, this_platform};
 
@@ -1488,13 +1492,6 @@ mod tests {
                     .to_owned(),
             ),
             (
-                UpdateError::Recover(RecoverError::OtherJob {
-                    journal: "expansion-n64.json".into(),
-                }),
-                "otherJob",
-                "Another job's journal stands in this installation: expansion-n64.json".to_owned(),
-            ),
-            (
                 UpdateError::Recover(RecoverError::UpdateJournalUnreadable {
                     detail: "the reason".into(),
                 }),
@@ -1971,6 +1968,8 @@ mod tests {
         Recovered {
             install: RecoveryOutcome::Nothing,
             update: UpdateRecovery::Nothing,
+            n64: ExpansionRecovery::Nothing,
+            dreamcast: ExpansionRecovery::Nothing,
             swept: Vec::new(),
             left: Vec::new(),
         }
@@ -3509,8 +3508,8 @@ mod tests {
         fs::create_dir(&journals).unwrap();
         // Each journal is recovered first, and refuses the update when its recovery is refused:
         // an install's or an update's that holds no journal of its kind, committed or not, a later
-        // launcher's, one of a kind this launcher does not know, and an expansion's, which it does
-        // not recover. The plan refuses each as the update does, changing nothing either.
+        // launcher's, and one of a kind this launcher does not know. The plan refuses each as the
+        // update does, changing nothing either.
         let journals_of = [
             (
                 INSTALL_JOURNAL,
@@ -3536,11 +3535,6 @@ mod tests {
                 "later.json",
                 json!({"schema": 1, "minLauncher": INSTALLED}),
                 "newerLauncher",
-            ),
-            (
-                "expansion-n64.json",
-                json!({"schema": 1, "minLauncher": INSTALLED}),
-                "otherJob",
             ),
         ];
         for (name, journal, rule) in journals_of {
@@ -3581,6 +3575,44 @@ mod tests {
         assert_eq!(done.to, version(NEXT));
         assert_eq!(done.recovered.swept, ["journal/update.json.pending"]);
         assert!(!pending.exists());
+    }
+
+    #[test]
+    fn an_update_goes_on_beside_an_expansion_journal_it_cannot_read() {
+        // An expansion's journal that cannot be read is that expansion's alone: the plan and the
+        // update both go on beside it, and it stays as it was.
+        let (dir, fixture) = players_installation();
+        let mut source = bundled(dir.path(), &fixture.runtime.next(NEXT));
+        let journals = fixture.root.join(STATE_DIR).join(JOURNAL_DIR);
+        fs::create_dir(&journals).unwrap();
+        let path = journals.join(N64_JOURNAL);
+        let journal = pretty_json(&json!({"schema": 1, "minLauncher": INSTALLED}));
+        fs::write(&path, &journal).unwrap();
+        let plan = plan_update(
+            &fixture.root,
+            &version(NEXT),
+            PlanSource::Bundled(&mut source),
+        )
+        .unwrap();
+        assert_eq!(plan.to, version(NEXT));
+        assert_eq!(fs::read(&path).unwrap(), journal);
+        let done = updated(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&NoFaults, &answering),
+        ));
+        assert_eq!(done.to, version(NEXT));
+        assert_eq!(receipt_at(&fixture.root)["version"], json!(NEXT));
+        match &done.recovered.n64 {
+            ExpansionRecovery::Refused { refusal, detail } => {
+                assert_eq!(*refusal, ExpansionRefusal::JournalUnreadable);
+                assert!(detail.contains(N64_JOURNAL), "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(done.recovered.dreamcast, ExpansionRecovery::Nothing);
+        assert_eq!(fs::read(&path).unwrap(), journal);
     }
 
     #[test]

@@ -84,7 +84,7 @@ pub use receipt::{
     DiscIcon, GUNE5D, InstalledGame, InstalledLauncher, MAX_RECEIPT_LEN, RECEIPT_SCHEMA, Receipt,
     ReceiptError, installed_launcher_name,
 };
-pub use recover::{RecoverError, Recovered, UpdateRecovery, recover};
+pub use recover::{ExpansionRecovery, RecoverError, Recovered, UpdateRecovery, recover};
 pub use sections::{
     MAX_SECTION_LEN, MAX_SECTION_NAME, MAX_TABLE_LEN, RUNTIME_SECTION, Section, SectionView,
     Sections, SectionsError, WINDOW_SECTION,

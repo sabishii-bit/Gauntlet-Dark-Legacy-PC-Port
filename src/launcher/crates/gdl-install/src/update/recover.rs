@@ -205,6 +205,7 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
+    use gdl_extract::Expansion;
     use gdl_files::{Cancel, FilesError, Hold, Job, retry_locked};
     use gdl_fixtures::{
         InstallFixture, link_folder, pretty_json, snapshot, symlink_file_where_allowed,
@@ -225,13 +226,15 @@ mod tests {
         installed_release, plan_update,
     };
     use super::{JournalFile, UpdateJournal, UpdatePhase, recovery_error, roll_back};
+    use crate::expansions::tests::staged_install_left;
+    use crate::expansions::{ExpansionRefusal, N64_JOURNAL};
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass, PanicAt};
     use crate::folder::{InstallFolder, JOURNAL_DIR, LockError, RECEIPT_FILE, STATE_DIR};
     use crate::install::{Changes, RecoveryOutcome};
     use crate::payload::BUILD_INFO;
     use crate::probe::GameUseError;
     use crate::receipt::Receipt;
-    use crate::recover::{RecoverError, Recovered, UpdateRecovery};
+    use crate::recover::{ExpansionRecovery, RecoverError, Recovered, UpdateRecovery};
     use crate::sections::Sections;
     use crate::test_platform::this_platform;
 
@@ -1100,41 +1103,125 @@ mod tests {
     }
 
     #[test]
-    fn an_expansion_journal_is_left_and_refuses_an_update() {
+    fn an_unreadable_expansion_journal_is_left_and_the_update_goes_on() {
         let (dir, fixture) = players_installation();
         let mut source = bundled(dir.path(), &fixture.runtime.next(NEXT));
         let state = fixture.root.join(STATE_DIR);
         fs::create_dir(state.join(JOURNAL_DIR)).unwrap();
-        let journal = json!({"schema": 1, "minLauncher": INSTALLED, "phase": "extracting"});
-        fs::write(
-            state.join(JOURNAL_DIR).join("expansion-n64.json"),
-            pretty_json(&journal),
-        )
-        .unwrap();
-        // Beside it, a staging an update left, which the sweep would otherwise remove.
+        let journal =
+            pretty_json(&json!({"schema": 1, "minLauncher": INSTALLED, "phase": "extracting"}));
+        let path = state.join(JOURNAL_DIR).join(N64_JOURNAL);
+        fs::write(&path, &journal).unwrap();
+        // Beside it, a staging an update left, which the sweep removes all the same.
         fs::create_dir(state.join("stage-AbC123xy")).unwrap();
-        let before = as_it_is(&fixture.root);
         let recovered = recover_simply(&fixture.root, NEXT, &standing_in(&NoFaults, &answering));
-        match recovered {
-            Err(error @ RecoverError::OtherJob { .. }) => {
-                assert_eq!(error.rule(), "otherJob");
-                assert!(error.to_string().ends_with("expansion-n64.json"), "{error}");
+        let recovered = recovered.unwrap();
+        match &recovered.n64 {
+            ExpansionRecovery::Refused { refusal, detail } => {
+                assert_eq!(*refusal, ExpansionRefusal::JournalUnreadable);
+                assert!(detail.contains(N64_JOURNAL), "{detail}");
             }
             other => panic!("{other:?}"),
         }
-        assert_eq!(as_it_is(&fixture.root), before);
-        // The release an update would be chosen against is refused for the journal too.
-        let refused = installed_release(&fixture.root, &version(NEXT)).unwrap_err();
-        assert_eq!(refused.rule(), "otherJob", "{refused:?}");
-        let failure = failed(update_simply(
+        assert_eq!(
+            recovered,
+            Recovered {
+                n64: recovered.n64.clone(),
+                swept: vec!["stage-AbC123xy".to_owned()],
+                ..nothing_recovered()
+            }
+        );
+        assert_eq!(fs::read(&path).unwrap(), journal);
+        // The release an update is chosen against is the installed one, and the update stands
+        // beside the journal, which stays as it was.
+        assert_eq!(
+            installed_release(&fixture.root, &version(NEXT)).unwrap(),
+            version(INSTALLED)
+        );
+        let done = updated(update_simply(
             &fixture,
             &mut source,
             NEXT,
             &standing_in(&NoFaults, &answering),
         ));
-        assert_eq!(failure.rule(), "otherJob", "{failure:?}");
-        assert_eq!(failure.changes, Changes::None);
-        assert_eq!(as_it_is(&fixture.root), before);
+        assert_eq!(done.to, version(NEXT));
+        assert_eq!(receipt_at(&fixture.root)["version"], json!(NEXT));
+        assert_eq!(fs::read(&path).unwrap(), journal);
+    }
+
+    #[test]
+    fn an_expansion_journal_is_recovered_before_an_update() {
+        // An N64 install stopped once its journal recorded it staged: the recovery the update
+        // makes first takes it back, and the update then stands.
+        let (dir, fixture) = players_installation();
+        let mut source = bundled(dir.path(), &fixture.runtime.next(NEXT));
+        let staging = staged_install_left(&fixture.root, Expansion::N64);
+        let done = updated(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&NoFaults, &answering),
+        ));
+        assert_eq!(done.to, version(NEXT));
+        assert_eq!(
+            done.recovered,
+            Recovered {
+                n64: ExpansionRecovery::RolledBack { kept: Vec::new() },
+                ..nothing_recovered()
+            }
+        );
+        assert!(!staging.exists());
+        let journal = fixture
+            .root
+            .join(STATE_DIR)
+            .join(JOURNAL_DIR)
+            .join(N64_JOURNAL);
+        assert!(!journal.exists());
+        assert!(!fixture.root.join(Expansion::N64.as_str()).exists());
+        assert_eq!(receipt_at(&fixture.root)["version"], json!(NEXT));
+    }
+
+    #[test]
+    fn an_unreadable_expansion_journal_is_its_part_alone() {
+        // An N64 journal that cannot be read beside a Dreamcast install and an update, each
+        // stopped once its journal recorded it staged: the install and the update are taken back,
+        // the N64 journal is left as it was for its own part to report, and what an earlier
+        // update left is swept beside it.
+        let (_dir, fixture, before) = left_staged();
+        let state = fixture.root.join(STATE_DIR);
+        let n64 = state.join(JOURNAL_DIR).join(N64_JOURNAL);
+        let unreadable = pretty_json(&json!({"schema": 1, "minLauncher": INSTALLED}));
+        fs::write(&n64, &unreadable).unwrap();
+        let dreamcast = staged_install_left(&fixture.root, Expansion::Dreamcast);
+        let download = state.join("download-Qw3rTy12");
+        fs::create_dir(&download).unwrap();
+        let recovered = recover_simply(&fixture.root, NEXT, &standing_in(&NoFaults, &answering));
+        let recovered = recovered.unwrap();
+        assert_eq!(
+            recovered.update,
+            UpdateRecovery::RolledBack {
+                kept: Vec::new(),
+                launcher_restored: false
+            }
+        );
+        assert_eq!(
+            recovered.dreamcast,
+            ExpansionRecovery::RolledBack { kept: Vec::new() }
+        );
+        match &recovered.n64 {
+            ExpansionRecovery::Refused { refusal, detail } => {
+                assert_eq!(*refusal, ExpansionRefusal::JournalUnreadable);
+                assert!(detail.contains(N64_JOURNAL), "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(recovered.swept, ["download-Qw3rTy12"]);
+        assert_eq!(fs::read(&n64).unwrap(), unreadable);
+        assert!(!dreamcast.exists());
+        assert!(!download.exists());
+        // But for that journal, the installation is as it was before the update.
+        fs::remove_file(&n64).unwrap();
+        assert_eq!(contents_of(&fixture.root), before);
     }
 
     #[test]
