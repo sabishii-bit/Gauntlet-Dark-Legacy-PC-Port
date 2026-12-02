@@ -1,10 +1,11 @@
 //! What a change to an expansion needs before it moves anything, judged the same way by the job,
-//! under the installation's lock, and by its plan, without it: an installation the launcher made
-//! and may change, for a new tree a path the game reaches files below, the expansion's own journal
-//! readable, the launcher's names in the expansion's folder as the change can take them, on Unix
-//! the expansion's folder on the device of the launcher's state, where a rename reaches, nothing
-//! the player keeps inside what a removal, a discard or a switch moves, and room for a new tree
-//! beside what stands. Nothing is changed.
+//! under the installation's lock, and by its plan, without it: a folder whose state can hold the
+//! lock, nothing left in it by the jobs before that their recovery refuses, the expansion's own
+//! journal readable among them, an installation the launcher made and may change, for a new tree a
+//! path the game reaches files below, the launcher's names in the expansion's folder as the change
+//! can take them, on Unix the expansion's folder on the device of the launcher's state, where a
+//! rename reaches, nothing the player keeps inside what a removal, a discard or a switch moves, and
+//! room for a new tree beside what stands. Nothing is changed.
 
 use std::path::{Path, PathBuf};
 
@@ -13,7 +14,6 @@ use gdl_files::{absolute_lexical, root_fits, root_utf16_len};
 use gdl_release::Version;
 
 use super::guard::refuse_player_files;
-use super::journal::{JournalRead, read_journal};
 use super::look::{Entry, Look, look, tree_size};
 use super::names::{EXPANSION_RECEIPT, TreeName};
 use super::plan::{ChangeRequest, PlannedChange, SpaceRule};
@@ -23,9 +23,10 @@ use super::status::folder_state;
 use super::toggle::switched_to;
 use super::{ExpansionError, ExpansionRefusal};
 use crate::compat::Access;
-use crate::folder::{InstallFolder, STATE_DIR};
+use crate::folder::{FolderError, InstallFolder, LockError, STATE_DIR};
 use crate::inspect::{FolderState, Relation};
 use crate::install::SPACE_MARGIN;
+use crate::recover::{RecoverError, jobs_left};
 
 /// The change a folder is judged for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,8 +161,62 @@ impl Room {
 }
 
 /// Judges the change `judging` names to `expansion` in the installation at `root` by the launcher
+/// of version `running`, asking the world through `settings`, as its job judges it under the
+/// installation's lock once the jobs left in the folder are recovered, but without the lock and
+/// changing nothing, as the change's plan judges it:
+///
+/// 1. the folder must be taken as an installation's as the job takes it, a refusal there being
+///    what [`judge_base`] refuses of the folder, else the job's own;
+/// 2. its state folder must hold the lock as taking the lock finds it, a link there or none
+///    refused likewise;
+/// 3. the jobs left in it are read as the recovery the job runs first reads them, and what that
+///    refuses is refused alike: a link at a journal or at the receipt, a journal the system will
+///    not let be read, a later launcher's state, a launcher older than the installed release, and
+///    a fresh install's or an update's journal that cannot be read as
+///    [`ExpansionError::Recover`]. This expansion's journal that cannot be read refuses the
+///    change as [`ExpansionError::Left`], while the other expansion's refuses nothing here. A
+///    journal that reads is recovered by the job before it judges the change, which a plan cannot
+///    do, so the plan passes over it;
+/// 4. the change is then judged as [`judge_change`] judges it.
+pub(crate) fn judge_unlocked(
+    root: &Path,
+    expansion: Expansion,
+    judging: Judging,
+    running: &Version,
+    settings: &ExpansionSettings<'_>,
+) -> Result<Judged, ExpansionError> {
+    let folder = InstallFolder::at(root).map_err(|error| folder_refusal(root, running, error))?;
+    folder
+        .lockable()
+        .map_err(|error| lock_refusal(root, running, error))?;
+    if let Some(left) = jobs_left(&folder, running).map_err(recovery_refusal)? {
+        if let Some(Err(error)) = left.install {
+            return Err(ExpansionError::Recover(RecoverError::Install(error)));
+        }
+        if let Some(Err(detail)) = left.update {
+            return Err(ExpansionError::Recover(
+                RecoverError::UpdateJournalUnreadable { detail },
+            ));
+        }
+        let [n64, dreamcast] = left.expansions;
+        let own = match expansion {
+            Expansion::N64 => n64,
+            Expansion::Dreamcast => dreamcast,
+        };
+        if let Some(Err(detail)) = own {
+            return Err(ExpansionError::Left {
+                refusal: ExpansionRefusal::JournalUnreadable,
+                detail,
+            });
+        }
+    }
+    judge_change(folder.root(), expansion, judging, running, settings)
+}
+
+/// Judges the change `judging` names to `expansion` in the installation at `root` by the launcher
 /// of version `running`, asking the world through `settings`, as the change judges it before it
-/// moves anything, and a new tree before it reads the dump, in this order:
+/// moves anything once the jobs left in the folder are recovered, and a new tree before it reads
+/// the dump, in this order:
 ///
 /// 1. the folder must hold an installation the launcher made, read through its receipt and the
 ///    files it pins, as [`ExpansionError::Base`] says otherwise; one a later launcher's receipt or
@@ -169,9 +224,7 @@ impl Room {
 ///    `running` [`ExpansionError::OlderLauncher`];
 /// 2. for a new tree, its path must be one the game reaches files below,
 ///    [`ExpansionError::TooLong`] otherwise;
-/// 3. the expansion's journal, when one stands, must read as recovery reads it, else the change is
-///    [`ExpansionError::Left`]; one that reads is recovered by the job before it changes anything;
-/// 4. the launcher's names in the expansion's folder, each looked at without following a link: a
+/// 3. the launcher's names in the expansion's folder, each looked at without following a link: a
 ///    link at the folder or at any of them is [`ExpansionError::Links`]; a folder that is no
 ///    folder, or a name of the wrong kind, [`ExpansionError::Foreign`]; a receipt a later launcher
 ///    wrote [`ExpansionError::NewerReceipt`]; and then both trees, for a new tree,
@@ -196,9 +249,9 @@ impl Room {
 ///    [`ExpansionError::Conflict`] where both do, with no receipt beside it: one that reads, or
 ///    cannot be read, is [`ExpansionError::Present`], since the tree is the launcher's already or
 ///    is repaired instead; it reads that tree, and puts nothing aside;
-/// 5. on Unix, the installation's folder, the expansion's and its trees must lie on the device of
+/// 4. on Unix, the installation's folder, the expansion's and its trees must lie on the device of
 ///    the launcher's state, [`ExpansionError::OtherVolume`] otherwise;
-/// 6. for a removal, a discard or a switch, the dump its receipt remembers and the game's save
+/// 5. for a removal, a discard or a switch, the dump its receipt remembers and the game's save
 ///    folder must lie outside what it moves, [`ExpansionError::PlayerFilesInside`] otherwise. A
 ///    new tree's change holds the dump it reads to the same once it has identified it.
 ///
@@ -219,16 +272,6 @@ pub(crate) fn judge_change(
                 root_utf16_len(&root).map_err(|source| ExpansionError::io(&root, source))?;
             return Err(ExpansionError::TooLong { units });
         }
-    }
-    match read_journal(&root, expansion, running) {
-        JournalRead::Unreadable(detail) => {
-            return Err(ExpansionError::Left {
-                refusal: ExpansionRefusal::JournalUnreadable,
-                detail,
-            });
-        }
-        JournalRead::Later => return Err(ExpansionError::NewerLauncher),
-        JournalRead::Absent | JournalRead::Held(_) => {}
     }
     let looked = look(&root, expansion)?;
     let judged = judge_names(&root, expansion, &looked, judging, running, settings.layout)?;
@@ -275,9 +318,54 @@ pub(super) fn judge_base(root: &Path, running: &Version) -> Result<(), Expansion
     Ok(())
 }
 
+/// A change's refusal of the folder at `root` for the launcher of version `running`, which it
+/// could not take as an installation for `error`: refused as [`judge_base`] refuses the folder,
+/// whatever kept it from being taken, a link on its path, nothing there, something other than a
+/// folder or the system's refusal to look at it; and as `error` says where that finds nothing to
+/// refuse.
+pub(super) fn folder_refusal(root: &Path, running: &Version, error: FolderError) -> ExpansionError {
+    let refused = match error {
+        FolderError::Links { path } => ExpansionError::Links { path },
+        FolderError::Absent { path } => {
+            ExpansionError::io(&path, std::io::ErrorKind::NotFound.into())
+        }
+        FolderError::NotDirectory { path } => {
+            ExpansionError::io(&path, std::io::ErrorKind::NotADirectory.into())
+        }
+        FolderError::Io { path, source } => ExpansionError::Io { path, source },
+    };
+    judge_base(root, running).err().unwrap_or(refused)
+}
+
+/// A change's refusal of the folder at `root` for the launcher of version `running`, whose lock
+/// was refused for `error`, for another reason than another job's hold, or whose state folder a
+/// plan found could not hold it: refused as [`judge_base`] refuses the folder, so that the job and
+/// its plan refuse it alike, and as `error` says where that finds nothing to refuse.
+pub(super) fn lock_refusal(root: &Path, running: &Version, error: LockError) -> ExpansionError {
+    judge_base(root, running)
+        .err()
+        .unwrap_or(ExpansionError::Lock(error))
+}
+
+/// A change's failure for what refused the recovery it runs first. What a change refuses for
+/// itself too is the change's own: a lock refused, a game that could not be found closed, a
+/// cancel while held, and a later or an older launcher; anything else is the recovery's.
+pub(super) fn recovery_refusal(error: RecoverError) -> ExpansionError {
+    match error {
+        RecoverError::Lock(error) => ExpansionError::Lock(error),
+        RecoverError::Game(error) => ExpansionError::Game(error),
+        RecoverError::Cancelled => ExpansionError::Cancelled,
+        RecoverError::NewerLauncher => ExpansionError::NewerLauncher,
+        RecoverError::OlderLauncher { running, installed } => {
+            ExpansionError::OlderLauncher { running, installed }
+        }
+        other => ExpansionError::Recover(other),
+    }
+}
+
 /// Judges what `looked` found at the launcher's names in `expansion`'s folder in the installation
 /// at `root` for the change `judging` names, its receipt read for the launcher of version
-/// `running`, which writes trees of the layout `layout`, as step 4 of [`judge_change`] says.
+/// `running`, which writes trees of the layout `layout`, as step 3 of [`judge_change`] says.
 fn judge_names(
     root: &Path,
     expansion: Expansion,

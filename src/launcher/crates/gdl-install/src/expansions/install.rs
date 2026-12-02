@@ -15,7 +15,7 @@ use gdl_extract::{
 use gdl_files::{Hold, Job, PhaseId, Progress, RelPath, no_links};
 use gdl_release::{Platform, Version};
 
-use super::judge::{Judged, Judging, judge_base, judge_change};
+use super::judge::{Judged, Judging, folder_refusal, judge_change, lock_refusal, recovery_refusal};
 use super::plan::{Asked, PlannedChange, PlayersDump, extract_failure, verified_by};
 use super::receipt::ExpansionSource;
 use super::settings::ExpansionSettings;
@@ -28,12 +28,12 @@ use super::{
 use crate::awake::keep_awake;
 use crate::catalog::{CopyPlace, shadow_report};
 use crate::faults::FaultPoint;
-use crate::folder::{FolderError, InstallFolder, InstallLock, LockError, STATE_DIR};
+use crate::folder::{InstallFolder, InstallLock, LockError, STATE_DIR};
 use crate::hold::{HeldGame, HeldLock, game_closed_holding, lock_holding};
 use crate::install::{Changes, PUBLISH, Unrecorded};
 #[cfg(windows)]
 use crate::platform;
-use crate::recover::{ExpansionRecovery, RecoverError, recover_held};
+use crate::recover::{ExpansionRecovery, recover_held};
 use crate::update::{CHECK_INSTALLED, CLEANUP};
 
 /// Installs `expansion` into the installation at `root` from the player's dump at `dump`, for the
@@ -281,9 +281,7 @@ pub(super) fn judged_under_lock(
     let locked = |job: &Job<'_>| {
         lock_holding(&folder, job, settings.hold_poll).map_err(|held| match held {
             HeldLock::Lock(LockError::Busy) => ExpansionError::Lock(LockError::Busy),
-            HeldLock::Lock(error) => judge_base(root, running)
-                .err()
-                .unwrap_or(ExpansionError::Lock(error)),
+            HeldLock::Lock(error) => lock_refusal(root, running, error),
             HeldLock::Cancelled => ExpansionError::Cancelled,
         })
     };
@@ -387,41 +385,6 @@ pub(super) fn game_closed(
     })
 }
 
-/// The change's refusal of the folder at `root` for the launcher of version `running`, which it
-/// could not take as an installation for `error`: refused as the change's plan refuses it,
-/// whatever kept the folder from being taken, a link on its path, nothing there, something other
-/// than a folder or the system's refusal to look at it; and as `error` says where the plan's
-/// judging finds nothing to refuse.
-fn folder_refusal(root: &Path, running: &Version, error: FolderError) -> ExpansionError {
-    let refused = match error {
-        FolderError::Links { path } => ExpansionError::Links { path },
-        FolderError::Absent { path } => {
-            ExpansionError::io(&path, std::io::ErrorKind::NotFound.into())
-        }
-        FolderError::NotDirectory { path } => {
-            ExpansionError::io(&path, std::io::ErrorKind::NotADirectory.into())
-        }
-        FolderError::Io { path, source } => ExpansionError::Io { path, source },
-    };
-    judge_base(root, running).err().unwrap_or(refused)
-}
-
-/// The change's failure for what refused the recovery it runs first. What a change refuses for
-/// itself too is the change's own: a lock refused, a game that could not be found closed, a
-/// cancel while held, and a later or an older launcher; anything else is the recovery's.
-fn recovery_refusal(error: RecoverError) -> ExpansionError {
-    match error {
-        RecoverError::Lock(error) => ExpansionError::Lock(error),
-        RecoverError::Game(error) => ExpansionError::Game(error),
-        RecoverError::Cancelled => ExpansionError::Cancelled,
-        RecoverError::NewerLauncher => ExpansionError::NewerLauncher,
-        RecoverError::OlderLauncher { running, installed } => {
-            ExpansionError::OlderLauncher { running, installed }
-        }
-        other => ExpansionError::Recover(other),
-    }
-}
-
 /// The change's failure for `error`, before it changed anything.
 pub(super) fn unchanged(error: ExpansionError) -> ExpansionFailure {
     ExpansionFailure {
@@ -503,7 +466,7 @@ pub(super) mod tests {
     use super::{install_with, repair_with};
     use crate::catalog::{CopyPlace, GAME_ASSETS, LaunchRoots, legends_maps, levels_below};
     use crate::destination::{FolderChecks, no_legends_copies};
-    use crate::expansions::journal::tests::{running, write_journal};
+    use crate::expansions::journal::tests::{LEFT_BY_OTHER_JOBS, running, write_journal};
     use crate::expansions::plan::{Asked, plan_asked_with, plan_with};
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::status_with;
@@ -3231,6 +3194,27 @@ pub(super) mod tests {
                 let what = format!("{job_name} beside {what}");
                 agree(&what, rule, *lay, trust.clone(), (job, asked));
             }
+        }
+        // What another job left, or a link the recovery refuses, refuses both before the
+        // expansion's folder is looked at, whatever stands there.
+        for (what, rule, leave) in LEFT_BY_OTHER_JOBS {
+            let left = |lay: &dyn Fn() -> Laid| {
+                let (dir, root, dump) = lay();
+                leave(&root);
+                (dir, root, dump)
+            };
+            let what = format!("the install beside {what}");
+            let job = (installed_with as PutInPlace, Asked::Install);
+            agree(&what, rule, &|| left(&with_n64_dump), test_trust(), job);
+            let what = what.replacen("install", "repair", 1);
+            let job = (repaired_with as PutInPlace, Asked::Repair);
+            agree(
+                &what,
+                rule,
+                &|| left(&|| with_tree(&with_n64_dump)),
+                test_trust(),
+                job,
+            );
         }
     }
 

@@ -15,7 +15,7 @@ use gdl_media::{MediaError, N64Rom, Source, Verdict, dump_path, identify};
 use gdl_release::Version;
 
 use super::ExpansionError;
-use super::judge::{Judged, Judging, judge_change};
+use super::judge::{Judged, Judging, judge_unlocked};
 use super::look::{TREE_BOUNDS, TreeSize, WalkBounds, tree_size_within};
 use super::names::{EXPANSION_RECEIPT, TreeName};
 use super::receipt::VerifiedBy;
@@ -109,11 +109,13 @@ pub struct ExpansionPlan {
 /// `dump`, by the launcher of version `running`, reading without the lock and changing nothing.
 ///
 /// The folder is judged as the change judges it before it reads the dump, and what that refuses
-/// refuses the plan: a folder that holds no installation the launcher made, a later launcher's
+/// refuses the plan: a folder that holds no installation the launcher made or whose state folder
+/// cannot hold the lock, what the jobs before left that the recovery the change runs first refuses
+/// (a link at a journal or at the receipt, a journal the system will not let be read, a fresh
+/// install's, an update's or the expansion's own journal that cannot be read), a later launcher's
 /// state, a launcher older than the installed release, a path the game does not reach files
-/// below, the expansion's own journal that cannot be read, a link or what the launcher does not
-/// write at its names, both trees, a receipt a later launcher wrote, and on Unix a folder on
-/// another device than the launcher's state. The dump's path is then read by its names, as the
+/// below, a link or what the launcher does not write at its names, both trees, a receipt a later
+/// launcher wrote, and on Unix a folder on another device than the launcher's state. The dump's path is then read by its names, as the
 /// extraction scripts read one, and the dump identified by its content: a container the launcher
 /// does not read, or content it does not know, is refused, and so is a dump for another console.
 /// A repair or a replace is refused when the dump it reads, or the one its receipt remembers, or
@@ -249,7 +251,7 @@ fn planned(
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
 ) -> Result<ExpansionPlan, ExpansionError> {
-    let judged = judge_change(root, expansion, Judging::NewTree, running, settings)?;
+    let judged = judge_unlocked(root, expansion, Judging::NewTree, running, settings)?;
     if let Some(asked) = asked {
         asked.refuse_other(judged.change)?;
     }
@@ -335,10 +337,13 @@ pub struct ChangePlan {
 /// of version `running`, reading without the lock and changing nothing, and needing no dump.
 ///
 /// The folder is judged as the change's job judges it before it moves anything, and what that
-/// refuses refuses the plan: a folder that holds no installation the launcher made, a later
-/// launcher's state, a launcher older than the installed release, the expansion's own journal that
-/// cannot be read, a link or what the launcher does not write at its names, a receipt a later
-/// launcher wrote, and on Unix a folder on another device than the launcher's state. A removal is
+/// refuses refuses the plan: a folder that holds no installation the launcher made or whose state
+/// folder cannot hold the lock, what the jobs before left that the recovery the job runs first
+/// refuses (a link at a journal or at the receipt, a journal the system will not let be read, a
+/// fresh install's, an update's or the expansion's own journal that cannot be read), a later
+/// launcher's state, a launcher older than the installed release, a link or what the launcher does
+/// not write at its names, a receipt a later launcher wrote, and on Unix a folder on another device
+/// than the launcher's state. A removal is
 /// refused where none of the launcher's names stands, where a tree stands that it wrote no receipt
 /// for, and where the dump its receipt remembers or the game's save folder lies inside what it
 /// moves. Keeping one tree is refused where that tree does not stand, and where the dump the
@@ -379,7 +384,7 @@ pub(crate) fn plan_change_with(
     running: &Version,
     settings: &ExpansionSettings<'_>,
 ) -> Result<ChangePlan, ExpansionError> {
-    let judged = judge_change(
+    let judged = judge_unlocked(
         root,
         expansion,
         Judging::Request(request),

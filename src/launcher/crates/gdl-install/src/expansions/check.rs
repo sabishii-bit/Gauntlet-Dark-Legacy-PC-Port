@@ -434,7 +434,9 @@ pub(super) mod tests {
         installed_with, journal_at, leftovers, n64_dump, quiet, receipt_bytes, recovered_at,
         refused, standing_in, tree_at,
     };
-    use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
+    use crate::expansions::journal::tests::{
+        LEFT_BY_OTHER_JOBS, journal_bytes, running, shaped, write_journal,
+    };
     use crate::expansions::plan::plan_change_with;
     use crate::expansions::remove::tests::{Laid, link_at, newer_receipt, no_installation};
     use crate::expansions::settings::ExpansionSettings;
@@ -1346,7 +1348,7 @@ pub(super) mod tests {
     /// Runs `each` over the refusals a check and a forget share: a folder that is no installation
     /// of the launcher's, a later launcher's state, a launcher older than the installation, the
     /// expansion's own journal unreadable, nothing of the expansion's, what the launcher does not
-    /// write at its names, and links.
+    /// write at its names, links, and what other jobs left that the recovery refuses.
     fn shared_refusals(each: &dyn Fn(Refusal<'_>)) {
         let linked_root = || {
             let (dir, root) = changed(&|_| {});
@@ -1418,6 +1420,11 @@ pub(super) mod tests {
         ];
         for refusal in cases {
             each(refusal);
+        }
+        for (what, rule, leave) in LEFT_BY_OTHER_JOBS {
+            each((what, rule, &|| {
+                changed(&|folder: &Path| leave(folder.parent().unwrap()))
+            }));
         }
     }
 

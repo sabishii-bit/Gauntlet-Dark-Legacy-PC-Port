@@ -374,7 +374,7 @@ pub(super) mod tests {
         installed, journal_at, leftovers, n64_dump, names_in, quiet, recovered_at, refused,
         standing_in, tree_at,
     };
-    use crate::expansions::journal::tests::{running, write_journal};
+    use crate::expansions::journal::tests::{LEFT_BY_OTHER_JOBS, running, write_journal};
     use crate::expansions::plan::plan_change_with;
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::tests::{
@@ -386,7 +386,7 @@ pub(super) mod tests {
         StatusReason, TreeName, retired_prefix, status,
     };
     use crate::faults::{FailAt, FaultPoint, Faults, NoFaults, OnPass};
-    use crate::folder::STATE_DIR;
+    use crate::folder::{LOCK_FILE, STATE_DIR};
     use crate::install::{CONFIG_FOLDER, Changes, SAVES_FOLDER};
     use crate::probe::GameUseError;
     use crate::recover::ExpansionRecovery;
@@ -1455,6 +1455,11 @@ pub(super) mod tests {
         for (what, rule, lay) in cases {
             agree(what, rule, ChangeRequest::Keep(TreeName::On), lay);
         }
+        for (what, rule, leave) in LEFT_BY_OTHER_JOBS {
+            agree(what, rule, ChangeRequest::Keep(TreeName::On), &|| {
+                conflicted(&|folder: &Path| leave(folder.parent().unwrap()))
+            });
+        }
     }
 
     #[test]
@@ -1539,6 +1544,32 @@ pub(super) mod tests {
         for (what, rule, lay) in cases {
             agree(what, rule, ChangeRequest::Remove, lay);
         }
+        for (what, rule, leave) in LEFT_BY_OTHER_JOBS {
+            agree(what, rule, ChangeRequest::Remove, &|| {
+                changed(&|folder: &Path| leave(folder.parent().unwrap()))
+            });
+        }
+    }
+
+    #[test]
+    fn a_link_at_the_lock_file_refuses_a_removal_as_its_plan() {
+        // The lock refuses the link as it opens its file, which a plan never opens: the plan looks
+        // at the name instead.
+        let link_at_lock = |folder: &Path| {
+            let lock_file = folder.parent().unwrap().join(STATE_DIR).join(LOCK_FILE);
+            if lock_file.is_file() {
+                fs::remove_file(&lock_file).unwrap();
+            }
+            let elsewhere = folder.parent().unwrap().parent().unwrap().join("elsewhere");
+            fs::create_dir(&elsewhere).unwrap();
+            link_folder(&lock_file, &elsewhere).unwrap();
+        };
+        agree(
+            "a link at the lock file",
+            "links",
+            ChangeRequest::Remove,
+            &|| changed(&link_at_lock),
+        );
     }
 
     #[cfg(unix)]

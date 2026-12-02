@@ -492,7 +492,7 @@ pub(in crate::expansions) mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     use gdl_extract::Expansion;
-    use gdl_fixtures::pretty_json;
+    use gdl_fixtures::{link_folder, pretty_json};
     use gdl_media::{ByteOrder, Sha1Digest, Sha256Digest};
     use gdl_release::Version;
     use serde_json::{Map, Value, json};
@@ -508,7 +508,8 @@ pub(in crate::expansions) mod tests {
         ExpansionError, ExpansionReceipt, ExpansionSource, MAX_EXPANSION_RECEIPT_LEN, VerifiedBy,
         journal_name, retired_prefix, staging_prefix,
     };
-    use crate::folder::{JOURNAL_DIR, STATE_DIR};
+    use crate::folder::{JOURNAL_DIR, RECEIPT_FILE, STATE_DIR};
+    use crate::{INSTALL_JOURNAL, UPDATE_JOURNAL};
 
     /// When the tests' receipts are written: 2026-12-01T10:03:04Z.
     const WRITTEN_AT: u64 = 1_796_119_384;
@@ -674,6 +675,88 @@ pub(in crate::expansions) mod tests {
         let folder = root.join(STATE_DIR).join(JOURNAL_DIR);
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join(journal_name(expansion)), bytes).unwrap();
+    }
+
+    /// Something left in an installation that a change refuses: what it is, the rule, and what
+    /// lays it out in the installation at the path it is given.
+    pub(in crate::expansions) type LeftInFolder = (&'static str, &'static str, fn(&Path));
+
+    /// What another job, or a hand, leaves in an installation that refuses every change to the N64
+    /// expansion where the recovery it runs first refuses it, and so its plan by the same rule. A
+    /// link at the state folder is refused as taking the installation's lock refuses one, as no
+    /// installation the launcher made.
+    pub(in crate::expansions) const LEFT_BY_OTHER_JOBS: [LeftInFolder; 6] = [
+        (
+            "an update journal that cannot be read",
+            "journalUnreadable",
+            unreadable_update_journal,
+        ),
+        (
+            "an install journal that cannot be read",
+            "journalUnreadable",
+            unreadable_install_journal,
+        ),
+        ("a link at the other expansion's journal", "links", |root| {
+            link_in_state(
+                root,
+                &format!("{JOURNAL_DIR}/{}", journal_name(Expansion::Dreamcast)),
+            )
+        }),
+        ("a link at its own journal", "links", |root| {
+            link_in_state(
+                root,
+                &format!("{JOURNAL_DIR}/{}", journal_name(Expansion::N64)),
+            )
+        }),
+        ("a link at the installation's receipt", "links", |root| {
+            link_in_state(root, RECEIPT_FILE)
+        }),
+        (
+            "a link at the state folder",
+            "baseMissing",
+            link_at_state_folder,
+        ),
+    ];
+
+    /// Writes an update's journal in the installation at `root` that holds a stamp this launcher
+    /// may change and a phase, but nothing else an update writes, so that it cannot be read as one.
+    fn unreadable_update_journal(root: &Path) {
+        let journals = root.join(STATE_DIR).join(JOURNAL_DIR);
+        fs::create_dir_all(&journals).unwrap();
+        let journal = json!({"schema": 1, "minLauncher": MIN_LAUNCHER, "phase": "extracting"});
+        fs::write(journals.join(UPDATE_JOURNAL), pretty_json(&journal)).unwrap();
+    }
+
+    /// Writes a fresh install's journal in the installation at `root` that holds a stamp this
+    /// launcher may change and nothing else, so that it cannot be read as one.
+    fn unreadable_install_journal(root: &Path) {
+        let journals = root.join(STATE_DIR).join(JOURNAL_DIR);
+        fs::create_dir_all(&journals).unwrap();
+        let journal = json!({"schema": 1, "minLauncher": MIN_LAUNCHER});
+        fs::write(journals.join(INSTALL_JOURNAL), pretty_json(&journal)).unwrap();
+    }
+
+    /// Puts a link at `name`, a path in the state folder of the installation at `root` with `/`
+    /// between its names, in place of whatever stood there, leading to an empty folder beside the
+    /// installation.
+    fn link_in_state(root: &Path, name: &str) {
+        let path = root.join(STATE_DIR).join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if path.is_file() {
+            fs::remove_file(&path).unwrap();
+        }
+        let elsewhere = root.parent().unwrap().join("linked-from-state");
+        fs::create_dir(&elsewhere).unwrap();
+        link_folder(&path, &elsewhere).unwrap();
+    }
+
+    /// Moves the state folder of the installation at `root` beside the installation and puts a
+    /// link to it in its place.
+    fn link_at_state_folder(root: &Path) {
+        let state = root.join(STATE_DIR);
+        let elsewhere = root.parent().unwrap().join("state-elsewhere");
+        fs::rename(&state, &elsewhere).unwrap();
+        link_folder(&state, &elsewhere).unwrap();
     }
 
     /// `journal` read back as `expansion`'s, as recovery reads one whose stamp lets it change it.

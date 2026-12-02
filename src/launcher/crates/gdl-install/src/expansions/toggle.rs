@@ -242,7 +242,7 @@ mod tests {
         FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, contents, journal_at, leftovers, quiet,
         recovered_at, refused, standing_in, tree_at,
     };
-    use crate::expansions::journal::tests::{running, write_journal};
+    use crate::expansions::journal::tests::{LEFT_BY_OTHER_JOBS, running, write_journal};
     use crate::expansions::plan::plan_change_with;
     use crate::expansions::remove::tests::{
         Laid, dump_inside, link_at, newer_receipt, no_installation, outside, saves_inside,
@@ -977,6 +977,11 @@ mod tests {
         ];
         for (what, rule, lay) in cases {
             agree(what, rule, lay);
+        }
+        for (what, rule, leave) in LEFT_BY_OTHER_JOBS {
+            agree(what, rule, &|| {
+                changed(&|folder: &Path| leave(folder.parent().unwrap()))
+            });
         }
     }
 

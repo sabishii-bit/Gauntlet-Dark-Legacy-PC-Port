@@ -119,6 +119,20 @@ impl InstallFolder {
         check_links(&self.root).map_err(|error| LockError::of_links_check(error, &self.root))?;
         Ok(lock)
     }
+
+    /// Refuses what [`InstallFolder::lock`] refuses before it opens the lock file, and a link at
+    /// the lock file's name, which it refuses as it opens it, looked at without following a link,
+    /// opening, making or changing anything: what a plan, which takes no lock, finds of the folder
+    /// as its job would find it.
+    pub(crate) fn lockable(&self) -> Result<(), LockError> {
+        let state = self.state_dir();
+        check_state_folder(&state)?;
+        let path = state.join(LOCK_FILE);
+        if is_link(&path) {
+            return Err(LockError::Links { path });
+        }
+        Ok(())
+    }
 }
 
 /// Refuses `state` unless a real folder is there to hold the lock file: a link is refused as one,
@@ -836,6 +850,46 @@ mod tests {
         symlink_file(&lock_file, &nowhere).unwrap();
         assert_lock_links(folder.lock(), &lock_file);
         assert!(fs::symlink_metadata(&nowhere).is_err());
+    }
+
+    #[test]
+    fn a_plan_finds_what_the_lock_refuses_before_it_opens_its_file() {
+        // A state folder that can hold the lock passes, and the look makes no lock file.
+        let (_dir, folder) = installation();
+        folder.lockable().unwrap();
+        assert!(folder_names(&folder.state_dir()).unwrap().is_empty());
+
+        // No state folder, and a file in its place, which the lock refuses as none.
+        let (_dir, folder) = bare_installation();
+        let state = folder.state_dir();
+        for what in ["nothing", "a file"] {
+            match folder.lockable() {
+                Err(LockError::NoStateFolder { path }) => assert_eq!(path, state, "{what}"),
+                other => panic!("{what}: {other:?}"),
+            }
+            fs::write(&state, b"not a folder").unwrap();
+        }
+
+        // A link at the state folder, and one at the lock file's name.
+        let (dir, folder) = bare_installation();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let state = folder.state_dir();
+        link_folder(&state, &elsewhere).unwrap();
+        match folder.lockable() {
+            Err(LockError::Links { path }) => assert_eq!(path, state),
+            other => panic!("{other:?}"),
+        }
+        let (dir, folder) = installation();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let lock_file = folder.state_dir().join(LOCK_FILE);
+        link_folder(&lock_file, &elsewhere).unwrap();
+        match folder.lockable() {
+            Err(LockError::Links { path }) => assert_eq!(path, lock_file),
+            other => panic!("{other:?}"),
+        }
+        assert!(folder_names(&elsewhere).unwrap().is_empty());
     }
 
     #[test]
