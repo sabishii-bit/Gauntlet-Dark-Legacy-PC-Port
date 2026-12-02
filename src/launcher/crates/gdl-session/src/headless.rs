@@ -306,9 +306,10 @@ pub fn open_own_file() -> OwnFile {
 ///   release is built for has no platform to read the feed for, and gets the usage line.
 /// - `--update <dir>` plans the update of the installation in the folder, `<dir>` made absolute,
 ///   by a launcher of the build's version, changing nothing, not even what a recovery would: it
-///   writes `plan: recover` when a job was left unfinished there, which the update would finish or
-///   take back first, and `plan: finishCleanup` when an earlier update's cleanup is still to be
-///   finished, which the update would try first. It then chooses where the update comes from, as
+///   writes `plan: recover` when a job was left unfinished there, an expansion's change among
+///   them, which the update would finish or take back first, and `plan: finishCleanup` when an
+///   earlier update's cleanup is still to be finished, which the update would try first. It then
+///   chooses where the update comes from, as
 ///   [`choose_source`] chooses, between the runtime the program's own file carries and the
 ///   release feed's newest release above the installed one, read as `--check-feed` reads the feed,
 ///   and plans the update from there as [`plan_update`] does: `plan: <from> -> <to>
@@ -1388,7 +1389,7 @@ fn update_mode(
     // What the update would do first is told before its source is sought, which may take a while.
     let inspection = InstallFolder::inspect(&root, &running);
     let mut first = Vec::new();
-    if inspection.state == FolderState::Pending {
+    if inspection.state == FolderState::Pending || !inspection.expansion_jobs.is_empty() {
         first.push(("plan", "recover".to_owned()));
     }
     if inspection.cleanup_pending {
@@ -2703,6 +2704,7 @@ mod tests {
         DiscSet, Edc, InstallFixture, MapKind, RawEntry, RuntimeFiles, append_sections, backdate,
         folder_names, make_alpha_markers, map_at, pretty_json, sha256_hex, snapshot, tiny_elf,
     };
+    use gdl_install::expansions::{N64_JOURNAL, N64_STAGING_PREFIX};
     use gdl_install::{
         Blocker, Changes, ComponentAttributes, DEFAULT_CONFIG, DOWNLOAD_PREFIX, DestinationReport,
         ExpansionRecovery, FileChanges, GUNE5D, InstallFolder, JOURNAL_DIR, KnownFolder, LOCK_FILE,
@@ -6763,6 +6765,91 @@ mod tests {
             assert!(
                 snapshot(&fixture.root).unwrap() == before,
                 "{phase}: the folder changed"
+            );
+        }
+    }
+
+    /// When the receipt of the tests' N64 expansion says its tree was installed, and last checked.
+    const N64_INSTALLED: &str = "2026-12-01T10:03:04Z";
+
+    /// The journal, at `phase`, of an install of the N64 expansion that made the expansion's
+    /// folder, as the install writes one: its tree and the receipt it publishes staged, from a ROM
+    /// of the test's own.
+    fn n64_install_journal(phase: &str) -> Value {
+        json!({
+            "schema": 1,
+            "minLauncher": VERSION,
+            "phase": phase,
+            "change": "install",
+            "platform": "n64",
+            "staging": format!("{N64_STAGING_PREFIX}{STAGING_RANDOM}"),
+            "retire": [],
+            "publish": ["extracted", "expansion.json"],
+            "madeFolder": true,
+            "receipt": {
+                "schema": 1,
+                "minLauncher": VERSION,
+                "platform": "n64",
+                "layout": 1,
+                "source": {
+                    "name": "legends.z64",
+                    "size": 64,
+                    "byteOrder": "big-endian",
+                    "sha256": "1".repeat(64),
+                    "canonicalSha1": "2".repeat(40),
+                    "canonicalSha256": "3".repeat(64),
+                },
+                "verified": "cartridge",
+                "manifests": {"manifest.json": "4".repeat(64)},
+                "launcher": VERSION,
+                "installed": N64_INSTALLED,
+                "checked": N64_INSTALLED,
+                "intact": true,
+            },
+        })
+    }
+
+    #[test]
+    fn a_plan_beside_an_expansion_journal_says_what_comes_first() {
+        let Some(platform) = this_platform() else {
+            return;
+        };
+        // Beside an N64 install stopped once its journal recorded it staged, the update would take
+        // it back first. One committed, or one this launcher cannot read, is the expansion's own,
+        // and the plan is as it is without one: nothing newer at hand.
+        let unreadable = pretty_json(&json!({"schema": 1, "minLauncher": VERSION}));
+        for (what, journal, first) in [
+            ("none", None, ""),
+            (
+                "staged",
+                Some(pretty_json(&n64_install_journal("staged"))),
+                "plan: recover\n",
+            ),
+            (
+                "committed",
+                Some(pretty_json(&n64_install_journal("committed"))),
+                "",
+            ),
+            ("unreadable", Some(unreadable), ""),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let (fixture, state) = installation(dir.path(), platform, VERSION);
+            if let Some(journal) = journal {
+                fs::create_dir(state.join(JOURNAL_DIR)).unwrap();
+                fs::write(state.join(JOURNAL_DIR).join(N64_JOURNAL), journal).unwrap();
+            }
+            backdate(&fixture.root).unwrap();
+            let before = snapshot(&fixture.root).unwrap();
+            let ran = run_release(&update_args(&fixture.root, false));
+            assert_eq!(ran.code, Some(EXIT_OK), "{what}: {ran:?}");
+            assert_eq!(
+                (ran.out.as_str(), ran.err.as_str()),
+                (format!("{first}plan: upToDate 1.0.0-beta\n").as_str(), ""),
+                "{what}"
+            );
+            assert!(
+                snapshot(&fixture.root).unwrap() == before,
+                "{what}: the folder changed"
             );
         }
     }

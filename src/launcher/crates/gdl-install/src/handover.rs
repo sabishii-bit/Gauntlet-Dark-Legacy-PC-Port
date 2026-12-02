@@ -15,6 +15,7 @@ use std::process::{self, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use gdl_extract::Expansion;
 use gdl_files::{
     MAX_JSON_LEN, PENDING_SUFFIX, absolute_lexical, is_absent, read_json_bounded, strip_verbatim,
 };
@@ -22,6 +23,7 @@ use gdl_release::{Platform, Version, launcher_asset, linux_member};
 use serde_json::{Map, Value};
 
 use crate::compat::{JOURNAL_SCHEMA, stamp_of};
+use crate::expansions::{ExpansionJournal, journal_name};
 use crate::folder::{InstallFolder, JOURNAL_DIR, LockError, STATE_DIR, names_in};
 use crate::install::INSTALL_JOURNAL;
 #[cfg(any(windows, target_os = "linux"))]
@@ -469,11 +471,12 @@ pub struct RetiredSweep {
 /// directly in the state folder whose name is one an update gives a launcher copy it moves aside,
 /// for the platform this launcher is built for: anything else there, another job's retired file
 /// among it, stays and is not told. An update's journal names its two retired copies, the installed
-/// copy's and, were it taken back, the new one's; a journal that cannot be read, or of any kind but
-/// a fresh install's and an update's, may name any, so then every copy stays. An installation
-/// whose state a later launcher stamped, or whose receipt records a later release than `running`,
-/// is refused as its recovery refuses it, with nothing removed. An installation without a state
-/// folder has nothing to sweep.
+/// copy's and, were it taken back, the new one's; a fresh install's names none, nor does an
+/// expansion's that reads as one, since an expansion's change moves only that expansion's names;
+/// any other journal, or one that cannot be read, may name any, so then every copy stays. An
+/// installation whose state a later launcher stamped, or whose receipt records a later release
+/// than `running`, is refused as its recovery refuses it, with nothing removed. An installation
+/// without a state folder has nothing to sweep.
 pub fn sweep_retired(
     folder: &InstallFolder,
     running: &Version,
@@ -559,7 +562,8 @@ enum Claimed {
 
 impl Claimed {
     /// The retired launcher copies for `platform` that the journals in the state folder `state`
-    /// name. A fresh install's journal names none, and a journal's pending file is no journal.
+    /// name. A fresh install's journal names none, nor does an expansion's that reads as one, and
+    /// a journal's pending file is no journal.
     fn by_journals(state: &Path, platform: Platform) -> Claimed {
         let journals = state.join(JOURNAL_DIR);
         let names = match fs::symlink_metadata(&journals) {
@@ -577,6 +581,15 @@ impl Claimed {
             };
             if name.ends_with(PENDING_SUFFIX) || name == INSTALL_JOURNAL {
                 continue;
+            }
+            let expansion = Expansion::ALL
+                .into_iter()
+                .find(|&expansion| journal_name(expansion) == name);
+            if let Some(expansion) = expansion {
+                if reads_as_expansion_journal(&journals.join(name), expansion) {
+                    continue;
+                }
+                return Claimed::All;
             }
             if name != UPDATE_JOURNAL {
                 return Claimed::All;
@@ -609,6 +622,18 @@ fn update_claims(path: &Path, platform: Platform) -> Option<[String; 2]> {
     let journal = UpdateJournal::from_object(&object).ok()?;
     let new_copy = retired_name(&journal.to, &journal.staging, platform)?;
     Some([journal.retired, new_copy])
+}
+
+/// Whether the journal at `path` reads as one of this launcher's schema that holds to what a
+/// change to `expansion` writes, as that expansion's recovery holds it: such a change moves only
+/// the launcher's own names in the expansion's folder, through stagings and retired folders of
+/// that expansion's, so it names no retired launcher copy.
+fn reads_as_expansion_journal(path: &Path, expansion: Expansion) -> bool {
+    let Ok(object) = read_json_bounded::<Map<String, Value>>(path, MAX_JSON_LEN) else {
+        return false;
+    };
+    stamp_of(&object).is_ok_and(|stamp| stamp.schema <= JOURNAL_SCHEMA)
+        && ExpansionJournal::from_object(&object, expansion).is_ok()
 }
 
 /// Whether `own`, the running launcher's file, is the installation's launcher copy at `root`, for
@@ -1661,6 +1686,22 @@ mod tests {
         "retired-n64-AbC123xy".to_owned()
     }
 
+    /// The journal of a removal of the N64 expansion part-way through its moves, putting the
+    /// expansion's tree and receipt aside into [`retired_n64`].
+    fn n64_removal() -> Value {
+        json!({
+            "schema": 1,
+            "minLauncher": MIN_LAUNCHER,
+            "phase": "swapping",
+            "change": "remove",
+            "platform": "n64",
+            "retired": retired_n64(),
+            "retire": ["extracted", "expansion.json"],
+            "publish": [],
+            "madeFolder": false,
+        })
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_start_time_is_read_past_the_command_name() {
@@ -2079,12 +2120,14 @@ mod tests {
         assert!(state.join(&folder_named).is_dir());
         assert!(!state.join(&unnamed).exists());
 
-        // A journal that cannot be read as an update's, or a journal of a kind this launcher cannot
-        // tell the names of, may name any copy, and every one stays.
+        // A journal that cannot be read as an update's, or as a change to the expansion it is
+        // named for, may name any copy, and every one stays.
         put_aside(&fixture.root, &unnamed);
-        let unreadable: [(&str, &[u8]); 2] = [
+        let removal = pretty_json(&n64_removal());
+        let unreadable: [(&str, &[u8]); 3] = [
             (UPDATE_JOURNAL, b"{ not json"),
             ("expansion-n64.json", b"{}"),
+            ("expansion-dreamcast.json", removal.as_slice()),
         ];
         for (name, journal) in unreadable {
             fs::remove_dir_all(state.join(JOURNAL_DIR)).unwrap();
@@ -2095,9 +2138,11 @@ mod tests {
             assert_eq!(sweep, swept(&[], &all), "{name}");
         }
 
-        // A fresh install's journal names none, and a journal's pending file is no journal.
+        // A fresh install's journal names none, nor does a change to an expansion, which moves
+        // only that expansion's names; and a journal's pending file is no journal.
         fs::remove_dir_all(state.join(JOURNAL_DIR)).unwrap();
         write_journal(&fixture.root, "install.json", b"{}");
+        write_journal(&fixture.root, "expansion-n64.json", &removal);
         write_journal(&fixture.root, "update.json.pending", b"{ cut sho");
         let sweep = sweep_within(&folder, Duration::ZERO).unwrap();
         let mut all = [named.as_str(), new_copy.as_str(), unnamed.as_str()];

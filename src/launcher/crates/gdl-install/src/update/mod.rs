@@ -109,7 +109,7 @@ pub struct UpdatePlan {
     /// `changes` is.
     pub needed_bytes: Option<u64>,
     /// Whether a job of this launcher's was left unfinished in the folder, which the update would
-    /// finish or take back first.
+    /// finish or take back first: a fresh install's or an update's, or an expansion's change.
     pub recovery_pending: bool,
     /// Whether an earlier update stands with its cleanup still to be finished, as an inspection
     /// finds its journal committed: the update would try the cleanup first, and be refused while
@@ -151,13 +151,16 @@ pub enum PlanSource<'a> {
 /// [`UpdateError::NewerLauncher`], a launcher older than the installed release,
 /// [`UpdateError::OlderLauncher`], and an install's or an update's journal that cannot be read,
 /// [`UpdateError::Recover`]; an expansion's journal refuses neither, since its recovery answers
-/// for that expansion alone. A job left unfinished, as [`InstallFolder::inspect`] finds one, is
-/// planned as pending, and an earlier update whose cleanup is still to be finished, as it finds
-/// one too, as cleanup pending. The installation is read through its receipt as
+/// for that expansion alone. A job left unfinished, as [`InstallFolder::inspect`] finds one, an
+/// expansion's change it lists among
+/// [`Inspection::expansion_jobs`](crate::Inspection::expansion_jobs) included, is planned as
+/// pending, and an earlier update whose cleanup is still to be finished, as it finds one too, as
+/// cleanup pending; an expansion's change that stands committed is neither, as the update goes on
+/// whatever its cleanup does. The installation is read through its receipt as
 /// [`InstallFolder::installed`] reads it, and a refusal is [`UpdateError::Receipt`]; but while a
-/// job is left unfinished, which may have moved installed files aside, the receipt's version
-/// alone is read when the files do not agree with it, and what the update would move is told once
-/// the update has recovered the job.
+/// fresh install's or an update's job is left unfinished, which may have moved installed files
+/// aside, the receipt's version alone is read when the files do not agree with it, and what the
+/// update would move is told once the update has recovered the job.
 ///
 /// From the launcher file that runs, its runtime is read no further than its release record and
 /// held to the one this launcher installs, of its platform and version, and its names are judged
@@ -260,7 +263,8 @@ struct PlanBase {
     /// The installed release's record and the receipt, when the installed files agree with the
     /// receipt; `None` while a job left unfinished keeps them from agreeing.
     installed: Option<(BuildInfo, Receipt)>,
-    /// Whether a job was left unfinished there, which the update recovers first.
+    /// Whether a job was left unfinished there, an expansion's change among them, which the
+    /// update recovers first.
     recovery_pending: bool,
     /// Whether an earlier update's cleanup is still to be finished there.
     cleanup_pending: bool,
@@ -281,7 +285,9 @@ fn plan_base(root: &Path, running: &Version) -> Result<(InstallFolder, PlanBase)
         }
     }
     let inspection = InstallFolder::inspect(folder.root(), running);
-    let recovery_pending = inspection.state == FolderState::Pending;
+    // Only the base's own jobs move installed files aside; an expansion's change, which its
+    // recovery finishes or takes back first all the same, never touches them.
+    let base_pending = inspection.state == FolderState::Pending;
     let (from, installed) = match folder.installed(running) {
         Ok(installed) => {
             let (Access::Writable, Some(receipt)) = (installed.access, installed.receipt) else {
@@ -290,10 +296,7 @@ fn plan_base(root: &Path, running: &Version) -> Result<(InstallFolder, PlanBase)
             let from = installed.build_info.version();
             (from, Some((installed.build_info, receipt)))
         }
-        Err(error) => match recovery_pending
-            .then(|| recorded_version(&folder))
-            .flatten()
-        {
+        Err(error) => match base_pending.then(|| recorded_version(&folder)).flatten() {
             Some(from) => (from, None),
             None => return Err(UpdateError::Receipt(error)),
         },
@@ -301,7 +304,7 @@ fn plan_base(root: &Path, running: &Version) -> Result<(InstallFolder, PlanBase)
     let base = PlanBase {
         from,
         installed,
-        recovery_pending,
+        recovery_pending: base_pending || !inspection.expansion_jobs.is_empty(),
         cleanup_pending: inspection.cleanup_pending,
     };
     Ok((folder, base))
@@ -936,6 +939,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::time::Duration;
 
+    use gdl_extract::Expansion;
     #[cfg(windows)]
     use gdl_files::MAX_INSTALL_ROOT_UTF16;
     use gdl_files::{
@@ -967,6 +971,7 @@ mod tests {
         UpdateSource, Updated, plan_update, update_with,
     };
     use crate::destination::{FolderChecks, alpha_name_in, no_legends_copies};
+    use crate::expansions::tests::staged_install_left;
     use crate::expansions::{ExpansionRefusal, N64_JOURNAL};
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass, PanicAt};
     use crate::folder::{
@@ -3613,6 +3618,105 @@ mod tests {
         }
         assert_eq!(done.recovered.dreamcast, ExpansionRecovery::Nothing);
         assert_eq!(fs::read(&path).unwrap(), journal);
+    }
+
+    #[test]
+    fn a_plan_beside_an_expansion_job_recovers_it_first() {
+        // An N64 install stopped once its journal recorded it staged decides no state of the
+        // folder, but the update would take it back first, and the plan says so. The installed
+        // files, which no expansion's change touches, still tell what the update would move.
+        let (dir, fixture) = players_installation();
+        let mut source = bundled(dir.path(), &fixture.runtime.next(NEXT));
+        staged_install_left(&fixture.root, Expansion::N64);
+        let inspection = InstallFolder::inspect(&fixture.root, &version(NEXT));
+        assert_eq!(inspection.state, FolderState::Installed, "{inspection:?}");
+        assert_eq!(inspection.expansion_jobs, [Expansion::N64]);
+        assert!(!inspection.cleanup_pending, "{inspection:?}");
+        let before = snapshot(&fixture.root).unwrap();
+        let plan = plan_update(
+            &fixture.root,
+            &version(NEXT),
+            PlanSource::Bundled(&mut source),
+        )
+        .unwrap();
+        assert!(plan.recovery_pending, "{plan:?}");
+        assert!(!plan.cleanup_pending, "{plan:?}");
+        assert_eq!(
+            (&plan.from, &plan.to),
+            (&version(INSTALLED), &version(NEXT))
+        );
+        assert!(plan.changes.is_some(), "{plan:?}");
+        assert_eq!(snapshot(&fixture.root).unwrap(), before);
+    }
+
+    #[test]
+    fn an_update_beside_a_committed_expansion_journal_goes_on() {
+        // An N64 removal that stands, its cleanup still to finish: its journal committed, and the
+        // tree and receipt it put aside still in its retired folder. That is the expansion's own
+        // cleanup, not the update's, and no job the update recovers before it begins.
+        let (dir, fixture) = players_installation();
+        let mut source = bundled(dir.path(), &fixture.runtime.next(NEXT));
+        let state = fixture.root.join(STATE_DIR);
+        let retired = state.join("retired-n64-AbC123xy");
+        fs::create_dir_all(retired.join("extracted")).unwrap();
+        fs::write(retired.join("extracted").join("manifest.json"), b"{}").unwrap();
+        fs::write(retired.join("expansion.json"), b"{}").unwrap();
+        let journals = state.join(JOURNAL_DIR);
+        fs::create_dir(&journals).unwrap();
+        let path = journals.join(N64_JOURNAL);
+        let removal = json!({
+            "schema": 1,
+            "minLauncher": INSTALLED,
+            "phase": "committed",
+            "change": "remove",
+            "platform": "n64",
+            "retired": "retired-n64-AbC123xy",
+            "retire": ["extracted", "expansion.json"],
+            "publish": [],
+            "madeFolder": false,
+        });
+        fs::write(&path, pretty_json(&removal)).unwrap();
+        let inspection = InstallFolder::inspect(&fixture.root, &version(NEXT));
+        assert_eq!(inspection.state, FolderState::Installed, "{inspection:?}");
+        assert!(!inspection.cleanup_pending, "{inspection:?}");
+        assert!(inspection.expansion_jobs.is_empty(), "{inspection:?}");
+        assert_eq!(inspection.journals, [N64_JOURNAL]);
+        let plan = plan_update(
+            &fixture.root,
+            &version(NEXT),
+            PlanSource::Bundled(&mut source),
+        )
+        .unwrap();
+        assert!(!plan.recovery_pending, "{plan:?}");
+        assert!(!plan.cleanup_pending, "{plan:?}");
+
+        // The recovery the update makes first cleans up after the removal, and a stand-in stops
+        // that cleanup at its first step: the removal's journal stays committed for the next
+        // start, and the update stands all the same.
+        let fail = FailAt::new(FaultPoint::ExpansionCleanup, 1);
+        let done = updated(update_simply(
+            &fixture,
+            &mut source,
+            NEXT,
+            &standing_in(&fail, &answering),
+        ));
+        assert_eq!(done.to, version(NEXT));
+        assert_eq!(receipt_at(&fixture.root)["version"], json!(NEXT));
+        assert!(
+            matches!(done.recovered.n64, ExpansionRecovery::CleanupLeft { .. }),
+            "{:?}",
+            done.recovered
+        );
+        assert_eq!(done.recovered.update, UpdateRecovery::Nothing);
+        assert_eq!(done.recovered.dreamcast, ExpansionRecovery::Nothing);
+        let left: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(left["phase"], json!("committed"));
+
+        // The next start finishes it.
+        let recovered = recover_simply(&fixture.root, NEXT, &standing_in(&NoFaults, &answering));
+        assert_eq!(recovered.unwrap().n64, ExpansionRecovery::CleanedUp);
+        assert!(!path.exists());
+        assert!(!retired.exists());
     }
 
     #[test]

@@ -2,7 +2,9 @@
 //! yet, a folder it cannot use, an alpha installation, an empty or foreign folder, a job left
 //! unfinished, or an installation of its own and how its release stands against the launcher that
 //! looks. A folder is only looked at: nothing in it is made, changed or locked, no file of the
-//! alpha installer's is opened, and whatever goes wrong is reported as the folder's state.
+//! alpha installer's is opened, and whatever goes wrong is reported as the folder's state. An
+//! expansion's change left unfinished is that expansion's alone: it is listed, and decides no
+//! state of the folder.
 
 use std::cmp::Ordering;
 use std::ffi::{OsStr, OsString};
@@ -11,6 +13,7 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+use gdl_extract::Expansion;
 use gdl_files::{
     FilesError, MAX_JSON_LEN, PENDING_SUFFIX, absolute_lexical, is_absent, read_json_bounded,
     strip_verbatim,
@@ -22,6 +25,7 @@ use serde_json::{Map, Value};
 use crate::compat::{
     Access, JOURNAL_NAMES, JOURNAL_SCHEMA, abandoned_install, access, launcher_state_name, stamp_of,
 };
+use crate::expansions::{ExpansionJournal, ExpansionPhase, journal_name};
 use crate::folder::{
     FolderError, InstallFolder, JOURNAL_DIR, RECEIPT_FILE, markers_among, names_in,
 };
@@ -58,6 +62,10 @@ pub struct Inspection {
     /// update before it changes anything, tries again. Such a journal is listed among `journals`
     /// but decides no state, so that the installation is told as its receipt decides.
     pub cleanup_pending: bool,
+    /// The expansions whose journal stands uncommitted and holding to what an expansion change
+    /// writes: work their own recovery finishes or takes back, which decides no state of the
+    /// folder. In the order of [`Expansion::ALL`].
+    pub expansion_jobs: Vec<Expansion>,
     /// The names directly under `.gdl-launcher/` that this launcher's rules do not make, sorted: a
     /// later launcher's or the player's, which this launcher leaves alone.
     pub unknown_names: Vec<String>,
@@ -76,7 +84,7 @@ pub enum FolderState {
     Links,
     /// The system refused to let the folder, or the launcher's state in it, be looked at or read.
     Unreadable,
-    /// A journal of one of this launcher's kinds cannot be read as one. It is left for the
+    /// A fresh install's or an update's journal cannot be read as one. It is left for the
     /// launcher that wrote it.
     JournalUnreadable,
     /// The folder holds an alpha installation, known by its names.
@@ -165,14 +173,17 @@ impl InstallFolder {
     /// - nothing is at the path, whatever lies above it, which leaves a folder yet to be made to
     ///   the job that would make it: [`FolderState::Absent`];
     /// - the folder is refused as [`InstallFolder::at`] refuses it, or cannot be listed;
-    /// - the journals in `.gdl-launcher/journal/`, pending files passed over: one of this
-    ///   launcher's kinds that cannot be read gives [`FolderState::JournalUnreadable`], or the
-    ///   state of a link or of the system's refusal when that is why; else one that a later
-    ///   launcher wrote, or of a kind this launcher does not know, gives
-    ///   [`FolderState::NewerLauncher`]; else any gives [`FolderState::Pending`], but for an
-    ///   update's journal committed, which decides nothing and is told as
-    ///   [`Inspection::cleanup_pending`] once it holds to what an update writes, and cannot be read
-    ///   when it does not;
+    /// - the journals in `.gdl-launcher/journal/`, pending files passed over: a link at one, or
+    ///   one the system will not let be read, gives the state of that refusal; a fresh install's
+    ///   or an update's that cannot be read otherwise gives [`FolderState::JournalUnreadable`];
+    ///   else one that a later launcher wrote, or of a kind this launcher does not know, gives
+    ///   [`FolderState::NewerLauncher`]; else a fresh install's or an update's gives
+    ///   [`FolderState::Pending`], but for an update's journal committed, which decides nothing
+    ///   and is told as [`Inspection::cleanup_pending`] once it holds to what an update writes,
+    ///   and cannot be read when it does not. An expansion's journal decides nothing else: it is
+    ///   that expansion's alone, listed in [`Inspection::expansion_jobs`] when it stands
+    ///   uncommitted and holds to what an expansion change writes, and otherwise left to the
+    ///   expansion's own status to tell of;
     /// - a state folder a fresh install left before its first journal, with no receipt, holding
     ///   nothing but what an install makes before one, gives [`FolderState::Pending`];
     /// - a receipt, read through [`InstallFolder::installed`];
@@ -221,6 +232,7 @@ impl InstallFolder {
             alpha_markers: markers,
             journals: state.journals,
             cleanup_pending: state.cleanup_pending,
+            expansion_jobs: state.expansion_jobs,
             unknown_names: state.unknown_names,
             installation,
         }
@@ -238,6 +250,7 @@ impl Inspection {
             alpha_markers: Vec::new(),
             journals: Vec::new(),
             cleanup_pending: false,
+            expansion_jobs: Vec::new(),
             unknown_names: Vec::new(),
             installation: None,
         }
@@ -380,6 +393,9 @@ struct StateFolder {
     journals: Vec<String>,
     /// Whether an update's journal among them stands committed, its cleanup left to finish.
     cleanup_pending: bool,
+    /// The expansions whose change among them stands uncommitted, in the order of
+    /// [`Expansion::ALL`].
+    expansion_jobs: Vec<Expansion>,
     /// The state the journals decide.
     verdict: Option<Verdict>,
 }
@@ -415,12 +431,15 @@ impl StateFolder {
         let mut refusal = None;
         let mut later = false;
         let mut unfinished = false;
+        let mut expansion_jobs = Vec::new();
         let journals = journal_names.iter().flatten();
         for name in journals.filter(|name| !is_pending(name)) {
             match Journal::judge(&dir, name, running) {
                 Journal::Gone => continue,
                 Journal::Unfinished => unfinished = true,
                 Journal::CleanupPending => found.cleanup_pending = true,
+                Journal::ExpansionJob(expansion) => expansion_jobs.push(expansion),
+                Journal::Expansion => {}
                 Journal::Later => later = true,
                 Journal::Refused(verdict) => {
                     refusal.get_or_insert(verdict);
@@ -428,6 +447,10 @@ impl StateFolder {
             }
             found.journals.push(shown_name(name));
         }
+        found.expansion_jobs = Expansion::ALL
+            .into_iter()
+            .filter(|expansion| expansion_jobs.contains(expansion))
+            .collect();
         // What an install leaves before its first journal is a job to finish too: no journal says
         // so, but its recovery gives the state folder up.
         let abandoned = abandoned_install(&names, journal_names.as_deref());
@@ -448,11 +471,17 @@ impl StateFolder {
 /// What a journal is to this launcher.
 #[derive(Debug)]
 enum Journal {
-    /// One it reads and may change: of one of its kinds, with a stamp that lets it.
+    /// A fresh install's or an update's that it reads and may change, with a stamp that lets it.
     Unfinished,
     /// An update's that it may change, committed and holding to what an update writes: the update
     /// stands, and only cleaning up after it is left.
     CleanupPending,
+    /// The expansion's that it may change, uncommitted and holding to what a change to that
+    /// expansion writes: work the expansion's own recovery finishes or takes back.
+    ExpansionJob(Expansion),
+    /// An expansion's that decides nothing of the folder: committed, or one this launcher cannot
+    /// read, which that expansion's own status tells of.
+    Expansion,
     /// A later launcher's: of a later schema, asking for a later launcher, or of a kind this
     /// launcher does not know, which it does not read.
     Later,
@@ -464,26 +493,54 @@ enum Journal {
 
 impl Journal {
     /// Judges the journal `name` in the journal folder `dir` for the launcher of version
-    /// `running`.
+    /// `running`. An expansion's journal that cannot be read decides nothing, but for a link at
+    /// it and the system's refusal to read it, which are the folder's as any journal's are.
     fn judge(dir: &Path, name: &OsStr, running: &Version) -> Journal {
         let Some(name) = name.to_str().filter(|name| JOURNAL_NAMES.contains(name)) else {
             return Journal::Later;
         };
         let path = dir.join(name);
+        let expansion = Expansion::ALL
+            .into_iter()
+            .find(|&expansion| journal_name(expansion) == name);
+        let unreadable = |verdict: Verdict| match expansion {
+            Some(_) if verdict.state == FolderState::JournalUnreadable => Journal::Expansion,
+            _ => Journal::Refused(verdict),
+        };
         let object = match read_json_bounded::<Map<String, Value>>(&path, MAX_JSON_LEN) {
             Ok(object) => object,
-            Err(error) => return Journal::unread(error, &path),
+            Err(error) => {
+                return match Journal::unread(error, &path) {
+                    Journal::Refused(verdict) => unreadable(verdict),
+                    other => other,
+                };
+            }
         };
         match stamp_of(&object) {
-            Ok(stamp) => match access(&stamp, JOURNAL_SCHEMA, running) {
-                Access::Writable if name == UPDATE_JOURNAL => Journal::of_update(&object, &path),
-                Access::Writable => Journal::Unfinished,
-                Access::ReadOnly => Journal::Later,
+            Ok(stamp) => match (access(&stamp, JOURNAL_SCHEMA, running), expansion) {
+                (Access::ReadOnly, _) => Journal::Later,
+                (Access::Writable, Some(expansion)) => Journal::of_expansion(&object, expansion),
+                (Access::Writable, None) if name == UPDATE_JOURNAL => {
+                    Journal::of_update(&object, &path)
+                }
+                (Access::Writable, None) => Journal::Unfinished,
             },
-            Err(error) => Journal::Refused(Verdict::by(
+            Err(error) => unreadable(Verdict::by(
                 FolderState::JournalUnreadable,
                 format_args!("{}: {error}", path.display()),
             )),
+        }
+    }
+
+    /// What `expansion`'s journal `object`, read with a stamp that lets this launcher change it,
+    /// is: one that holds to what a change to the expansion writes, as its recovery holds it, and
+    /// stands at any phase but committed is work for that recovery; any other decides nothing.
+    fn of_expansion(object: &Map<String, Value>, expansion: Expansion) -> Journal {
+        match ExpansionJournal::from_object(object, expansion) {
+            Ok(journal) if journal.phase != ExpansionPhase::Committed => {
+                Journal::ExpansionJob(expansion)
+            }
+            _ => Journal::Expansion,
         }
     }
 
@@ -615,6 +672,7 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
 
+    use gdl_extract::Expansion;
     use gdl_files::{ALPHA_NAMES, FilesError, MAX_JSON_LEN, retry_locked};
     use gdl_fixtures::{
         InstallFixture, RuntimeFiles, backdate, folder_names, hold_closed, holds_bind, link_folder,
@@ -627,8 +685,11 @@ mod tests {
     use super::{
         FolderState, INSPECTION_SCHEMA, Inspection, InstallationSummary, Journal, Relation,
     };
-    use crate::compat::{Access, JOURNAL_NAMES, MIN_LAUNCHER};
+    use crate::compat::{Access, MIN_LAUNCHER};
+    use crate::expansions::tests::staged_install_left;
+    use crate::expansions::{journal_name, retired_prefix};
     use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE, STATE_DIR};
+    use crate::install::INSTALL_JOURNAL;
     use crate::payload::BUILD_INFO;
     use crate::receipt::{GUNE5D, installed_launcher_name};
     use crate::test_platform::{other_platform, this_platform};
@@ -1010,9 +1071,9 @@ mod tests {
 
     #[test]
     fn journals_are_judged_by_their_stamps() {
-        // Each of the launcher's own journals, stamped as it stamps them, is a job to finish or to
-        // roll back.
-        for name in JOURNAL_NAMES {
+        // A fresh install's and an update's journal, stamped as the launcher stamps them, are each
+        // a job to finish or to roll back. An expansion's is judged apart.
+        for name in [INSTALL_JOURNAL, UPDATE_JOURNAL] {
             let (_dir, root) = bare_folder();
             write_journal(&root, name, &own_journal());
             let inspection = inspect(&root);
@@ -1404,6 +1465,197 @@ mod tests {
                 path.display()
             ))
         );
+    }
+
+    /// The journal, at `phase`, of a removal of `expansion` as the removal writes one: the tree and
+    /// the receipt put aside into a retired folder of that expansion's.
+    fn removal_of(expansion: Expansion, phase: &str) -> Value {
+        json!({
+            "schema": 1,
+            "minLauncher": MIN_LAUNCHER,
+            "phase": phase,
+            "change": "remove",
+            "platform": expansion.as_str(),
+            "retired": format!("{}AbC123xy", retired_prefix(expansion)),
+            "retire": ["extracted", "expansion.json"],
+            "publish": [],
+            "madeFolder": false,
+        })
+    }
+
+    /// The expansion that is not `expansion`.
+    fn other_than(expansion: Expansion) -> Expansion {
+        Expansion::ALL
+            .into_iter()
+            .find(|&other| other != expansion)
+            .unwrap()
+    }
+
+    /// Checks that `inspection` tells of the installation of the first launcher's release as its
+    /// receipt does, whatever the journal `name` beside it, which it lists, and that it lists the
+    /// expansion changes `jobs` as work for their recovery, for the case `what` names.
+    #[track_caller]
+    fn assert_installed_beside(
+        inspection: &Inspection,
+        name: &str,
+        jobs: &[Expansion],
+        what: &str,
+    ) {
+        assert_state(inspection, FolderState::Installed, what);
+        assert_eq!(inspection.detail, None, "{what}");
+        assert_eq!(inspection.journals, [name], "{what}");
+        assert_eq!(inspection.expansion_jobs, jobs, "{what}");
+        assert!(!inspection.cleanup_pending, "{what}");
+        assert_eq!(
+            inspection.installation,
+            Some(summary(MIN_LAUNCHER, MIN_LAUNCHER, Relation::Same)),
+            "{what}"
+        );
+    }
+
+    #[test]
+    fn an_expansion_journal_decides_no_state_of_the_folder() {
+        let bound = usize::try_from(MAX_JSON_LEN).unwrap();
+        for expansion in Expansion::ALL {
+            let name = journal_name(expansion);
+            let ours = |phase: &str| pretty_json(&removal_of(expansion, phase));
+            let theirs = pretty_json(&removal_of(other_than(expansion), "swapping"));
+            let stamp = json!({"schema": 1, "minLauncher": MIN_LAUNCHER});
+            // An uncommitted change that holds to what a change to the expansion writes is work for
+            // its recovery; a committed one, and one this launcher cannot read, are the
+            // expansion's alone, which its status tells of. None decides the folder's state.
+            let cases: [(&str, Vec<u8>, bool); 11] = [
+                ("a removal under way", ours("swapping"), true),
+                ("a removal rolling back", ours("rollingBack"), true),
+                ("a removal committed", ours("committed"), false),
+                ("a phase no removal reaches", ours("staged"), false),
+                ("the other expansion's", theirs, false),
+                ("a stamp alone", pretty_json(&stamp), false),
+                ("no change named", own_journal(), false),
+                (
+                    "a stamp that cannot be read",
+                    journal(json!("1"), json!(MIN_LAUNCHER)),
+                    false,
+                ),
+                ("no stamp", pretty_json(&json!({"phase": "staged"})), false),
+                ("not JSON", b"not JSON\n".to_vec(), false),
+                ("past the bound", vec![b' '; bound + 1], false),
+            ];
+            let this_one = [expansion];
+            for (what, bytes, job) in cases {
+                let what = format!("{name}: {what}");
+                let (_dir, fixture) = installation();
+                write_journal(&fixture.root, name, &bytes);
+                let jobs: &[Expansion] = if job { &this_one } else { &[] };
+                assert_installed_beside(&inspect(&fixture.root), name, jobs, &what);
+            }
+            // An install stopped once its journal recorded it staged, beside what it staged.
+            let (_dir, fixture) = installation();
+            staged_install_left(&fixture.root, expansion);
+            let staged = format!("{name}: an install staged");
+            assert_installed_beside(&inspect(&fixture.root), name, &[expansion], &staged);
+            // A folder in the journal's place is no journal this launcher can read.
+            let (_dir, fixture) = installation();
+            fs::create_dir_all(journal_dir(&fixture.root).join(name)).unwrap();
+            let folder = format!("{name}: a folder");
+            assert_installed_beside(&inspect(&fixture.root), name, &[], &folder);
+        }
+
+        // Both expansions' changes under way are listed in their own order, whatever the order
+        // their journals are listed in.
+        let (_dir, fixture) = installation();
+        for expansion in Expansion::ALL {
+            staged_install_left(&fixture.root, expansion);
+        }
+        let inspection = inspect(&fixture.root);
+        assert_state(&inspection, FolderState::Installed, "both");
+        assert_eq!(inspection.expansion_jobs, Expansion::ALL);
+        let mut names = Expansion::ALL.map(journal_name);
+        names.sort_unstable();
+        assert_eq!(inspection.journals, names);
+
+        // Beside a fresh install's job, which decides, they are listed all the same.
+        write_journal(&fixture.root, INSTALL_JOURNAL, &own_journal());
+        let inspection = inspect(&fixture.root);
+        assert_state(&inspection, FolderState::Pending, "beside an install's job");
+        assert_eq!(inspection.expansion_jobs, Expansion::ALL);
+    }
+
+    #[test]
+    fn a_later_launchers_expansion_journal_still_closes_the_folder() {
+        for expansion in Expansion::ALL {
+            let name = journal_name(expansion);
+            let mut stamped = removal_of(expansion, "swapping");
+            stamped["minLauncher"] = json!("9.0.0");
+            let mut later_schema = removal_of(expansion, "swapping");
+            later_schema["schema"] = json!(2);
+            for (what, journal) in [
+                ("stamped", stamped),
+                ("of a later schema", later_schema),
+                (
+                    "a later stamp alone",
+                    json!({"schema": 2, "minLauncher": MIN_LAUNCHER}),
+                ),
+            ] {
+                let what = format!("{name}: {what}");
+                let (_dir, fixture) = installation();
+                write_journal(&fixture.root, name, &pretty_json(&journal));
+                let inspection = inspect(&fixture.root);
+                assert_state(&inspection, FolderState::NewerLauncher, &what);
+                assert_eq!(inspection.detail, None, "{what}");
+                assert_eq!(inspection.journals, [name], "{what}");
+                assert!(inspection.expansion_jobs.is_empty(), "{what}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_link_at_an_expansion_journal_is_still_the_folders() {
+        // A journal a link to a folder: on Windows a junction. Nothing behind it is read.
+        for expansion in Expansion::ALL {
+            let name = journal_name(expansion);
+            let (dir, fixture) = installation();
+            fs::create_dir_all(journal_dir(&fixture.root)).unwrap();
+            let elsewhere = dir.path().join("elsewhere");
+            fs::create_dir(&elsewhere).unwrap();
+            let linked = journal_dir(&fixture.root).join(name);
+            link_folder(&linked, &elsewhere).unwrap();
+            let inspection = inspect(&fixture.root);
+            assert_state(&inspection, FolderState::Links, name);
+            assert_eq!(inspection.detail, Some(link_refusal(&linked)), "{name}");
+            assert_eq!(inspection.journals, [name]);
+            assert!(inspection.expansion_jobs.is_empty(), "{name}");
+            assert!(folder_names(&elsewhere).unwrap().is_empty());
+        }
+
+        // A journal the system will not let be read is the system's refusal, as any journal's.
+        #[cfg(unix)]
+        {
+            use gdl_fixtures::DeniedAccess;
+
+            for expansion in Expansion::ALL {
+                let name = journal_name(expansion);
+                let (_dir, fixture) = installation();
+                let removal = pretty_json(&removal_of(expansion, "swapping"));
+                write_journal(&fixture.root, name, &removal);
+                let path = journal_dir(&fixture.root).join(name);
+                let held = DeniedAccess::deny(&[&path]).unwrap();
+                if fs::read(&path).is_ok() {
+                    drop(held);
+                    eprintln!("skipped the journal that cannot be read: this user reads any");
+                    return;
+                }
+                let inspection = inspect(&fixture.root);
+                drop(held);
+                assert_state(&inspection, FolderState::Unreadable, name);
+                let detail = inspection.detail.unwrap_or_default();
+                let shown = format!("{}: ", path.display());
+                assert!(detail.starts_with(&shown), "{name}: {detail}");
+                assert!(inspection.expansion_jobs.is_empty(), "{name}");
+                let given_back = format!("{name}: given back");
+                assert_installed_beside(&inspect(&fixture.root), name, &[expansion], &given_back);
+            }
+        }
     }
 
     #[test]
