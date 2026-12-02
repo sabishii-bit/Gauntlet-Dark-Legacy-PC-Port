@@ -36,11 +36,9 @@ pub use n64::{
 pub use pyjson::{INDENT, JsonValue, render};
 pub use strictness::{Strictness, Trust};
 pub use verify::{
-    Damage, DamageKind, MAX_TREE_ENTRIES, MAX_TREE_NAME_BYTES, VerifyError, VerifyLevel,
-    VerifyReport, verify_tree,
+    Damage, DamageKind, MAX_TREE_ENTRIES, MAX_TREE_NAME_BYTES, TreeBounds, VerifyError,
+    VerifyLevel, VerifyReport, verify_tree, walk_tree,
 };
-
-use verify::TreeBounds;
 
 /// An expansion the launcher installs from the player's own dump, named as its folder in an
 /// installation is.
@@ -126,10 +124,7 @@ impl ExtractSettings {
         romdisk_limits: ROMDISK_LIMITS,
         overlays: US_OVERLAYS,
         block_len: BLOCK_LEN,
-        tree_bounds: TreeBounds {
-            entries: MAX_TREE_ENTRIES,
-            name_bytes: MAX_TREE_NAME_BYTES,
-        },
+        tree_bounds: TreeBounds::SHIPPED,
     };
 }
 
@@ -210,6 +205,7 @@ mod tests {
             entries: MAX_TREE_ENTRIES,
             name_bytes: MAX_TREE_NAME_BYTES,
         };
+        assert_eq!(TreeBounds::SHIPPED, bounds);
         assert_eq!(shipped.tree_bounds, bounds);
         assert_eq!((MAX_TREE_ENTRIES, MAX_TREE_NAME_BYTES), (200_000, 16 << 20));
         // The phases' names, as a job's progress shows them.

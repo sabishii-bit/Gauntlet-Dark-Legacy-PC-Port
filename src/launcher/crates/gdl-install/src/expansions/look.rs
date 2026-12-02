@@ -6,10 +6,10 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use gdl_extract::{Expansion, MAX_TREE_ENTRIES, MAX_TREE_NAME_BYTES, VerifyError};
-use gdl_files::{FilesError, is_absent, no_links};
+use gdl_extract::{Expansion, TreeBounds, VerifyError, walk_tree};
+use gdl_files::{Cancel, is_absent, no_links};
 
 use super::ExpansionError;
 use super::names::{EXPANSION_RECEIPT, OWNED_NAMES, TreeName};
@@ -214,39 +214,24 @@ pub struct TreeSize {
     pub bytes: u64,
 }
 
-/// How far a walk of a tree may go before it refuses the tree as too large.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct WalkBounds {
-    /// The most entries it lists, folders included.
-    pub(super) entries: usize,
-    /// The most bytes of path text it keeps, each entry's path under the tree's top with `/`
-    /// between its names, taken together.
-    pub(super) name_bytes: usize,
-}
-
-/// The bounds of a check's walk of a tree, which a walk that counts a tree is held to as well.
-pub(super) const TREE_BOUNDS: WalkBounds = WalkBounds {
-    entries: MAX_TREE_ENTRIES,
-    name_bytes: MAX_TREE_NAME_BYTES,
-};
-
-/// The separator between the names of an entry's path in a tree, as the bounds count it.
+/// The separator between the names of an entry's path in a report of the variants.
 const SEPARATOR: char = '/';
 
 /// How many files and bytes `expansion`'s tree `tree` in the installation at `root` holds: each
-/// regular file's length, listed by one walk that never follows a link, as a check's walk lists a
-/// tree. A link of any kind, and anything else that is no regular file or folder, counts as an
-/// entry of no bytes. A walk that would list more than [`MAX_TREE_ENTRIES`] entries, or keep more
-/// than [`MAX_TREE_NAME_BYTES`] bytes of their paths, stops at the folder it is listing and
-/// refuses the tree as [`VerifyError::TooLarge`]. A link at the tree or above it is
-/// [`ExpansionError::Links`], and a listing the system refuses, nothing being there among it, is
-/// that refusal. Nothing is opened or changed.
+/// regular file's length, listed by the walk a check of the tree lists it by,
+/// [`gdl_extract::walk_tree`], which never follows a link. A link of any kind, and anything else
+/// that is no regular file or folder, counts as an entry of no bytes. A walk that would list more
+/// than [`gdl_extract::MAX_TREE_ENTRIES`] entries, or keep more than
+/// [`gdl_extract::MAX_TREE_NAME_BYTES`] bytes of their paths, stops at the folder it is listing
+/// and refuses the tree as [`VerifyError::TooLarge`]. A
+/// link at the tree or above it is [`ExpansionError::Links`], and a listing the system refuses,
+/// nothing being there among it, is that refusal. Nothing is opened or changed.
 pub fn tree_size(
     root: &Path,
     expansion: Expansion,
     tree: TreeName,
 ) -> Result<TreeSize, ExpansionError> {
-    tree_size_within(root, expansion, tree, TREE_BOUNDS)
+    tree_size_within(root, expansion, tree, TreeBounds::SHIPPED)
 }
 
 /// How many files and bytes `expansion`'s tree `tree` in the installation at `root` holds, as
@@ -255,7 +240,7 @@ pub(super) fn tree_size_within(
     root: &Path,
     expansion: Expansion,
     tree: TreeName,
-    bounds: WalkBounds,
+    bounds: TreeBounds,
 ) -> Result<TreeSize, ExpansionError> {
     let top = root.join(expansion.as_str()).join(tree.as_str());
     size_within(&top, bounds)
@@ -263,40 +248,31 @@ pub(super) fn tree_size_within(
 
 /// How many files and bytes the tree at `top` holds, as [`tree_size`] counts them, the walk held
 /// to `bounds`.
-fn size_within(top: &Path, bounds: WalkBounds) -> Result<TreeSize, ExpansionError> {
-    no_links(top).map_err(|error| match error {
-        FilesError::Link { path } => ExpansionError::Links { path },
-        FilesError::Io { path, source } => ExpansionError::Io { path, source },
-        error => ExpansionError::Files(error),
-    })?;
+fn size_within(top: &Path, bounds: TreeBounds) -> Result<TreeSize, ExpansionError> {
+    no_links(top).map_err(ExpansionError::files)?;
     let mut size = TreeSize { files: 0, bytes: 0 };
-    let mut listed: usize = 0;
-    let mut name_bytes: usize = 0;
-    let mut folders: Vec<(PathBuf, String)> = vec![(top.to_path_buf(), String::new())];
-    while let Some((folder, above)) = folders.pop() {
-        let failed = |source| ExpansionError::io(&folder, source);
-        for entry in fs::read_dir(&folder).map_err(failed)? {
-            let entry = entry.map_err(failed)?;
-            let path = format!("{above}{}", entry.file_name().to_string_lossy());
-            listed = listed.saturating_add(1);
-            name_bytes = name_bytes.saturating_add(path.len());
-            if listed > bounds.entries || name_bytes > bounds.name_bytes {
-                return Err(ExpansionError::Verify(VerifyError::TooLarge {
-                    path: folder,
-                }));
-            }
-            let looked = |source| ExpansionError::io(&entry.path(), source);
-            // The entry's own type and length, never a link's target's.
-            let file_type = entry.file_type().map_err(looked)?;
-            if file_type.is_dir() {
-                folders.push((entry.path(), format!("{path}{SEPARATOR}")));
-            } else if file_type.is_file() {
-                let len = entry.metadata().map_err(looked)?.len();
-                size.files = size.files.saturating_add(1);
-                size.bytes = size.bytes.saturating_add(len);
-            }
+    // Nothing waits on a count, which no one cancels.
+    let never = Cancel::default();
+    walk_tree(top, bounds, &never, |_, entry, file_type| {
+        if file_type.is_file() {
+            // The entry's own length, never a link's target's.
+            let len = entry
+                .metadata()
+                .map_err(|source| VerifyError::Io {
+                    path: entry.path(),
+                    source,
+                })?
+                .len();
+            size.files = size.files.saturating_add(1);
+            size.bytes = size.bytes.saturating_add(len);
         }
-    }
+        Ok(())
+    })
+    .map_err(|error| match error {
+        // What the system refused is that refusal, as every other look of a change's is.
+        VerifyError::Io { path, source } => ExpansionError::Io { path, source },
+        error => ExpansionError::Verify(error),
+    })?;
     Ok(size)
 }
 
@@ -304,10 +280,10 @@ fn size_within(top: &Path, bounds: WalkBounds) -> Result<TreeSize, ExpansionErro
 mod tests {
     use std::fs;
 
-    use gdl_extract::{Expansion, VerifyError};
+    use gdl_extract::{Expansion, TreeBounds, VerifyError};
     use gdl_fixtures::{link_folder, symlink_folder_where_allowed};
 
-    use super::{Entry, Look, TreeSize, WalkBounds, look, size_within, tree_size};
+    use super::{Entry, Look, TreeSize, look, size_within, tree_size};
     use crate::expansions::{
         EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError, TreeName,
     };
@@ -389,7 +365,7 @@ mod tests {
         let within = |entries, name_bytes| {
             size_within(
                 &top,
-                WalkBounds {
+                TreeBounds {
                     entries,
                     name_bytes,
                 },

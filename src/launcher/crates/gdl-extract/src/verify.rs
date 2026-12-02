@@ -43,11 +43,66 @@ pub const MAX_TREE_NAME_BYTES: usize = 16 << 20;
 
 /// How far a tree's walk may go before it refuses the tree as too large.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TreeBounds {
+pub struct TreeBounds {
     /// The most entries it lists, folders included.
-    pub(crate) entries: usize,
+    pub entries: usize,
     /// The most bytes of path text it keeps, as [`MAX_TREE_NAME_BYTES`] counts them.
-    pub(crate) name_bytes: usize,
+    pub name_bytes: usize,
+}
+
+impl TreeBounds {
+    /// How far every walk of a tree the launcher makes may go: [`MAX_TREE_ENTRIES`] entries and
+    /// [`MAX_TREE_NAME_BYTES`] bytes of their paths.
+    pub const SHIPPED: TreeBounds = TreeBounds {
+        entries: MAX_TREE_ENTRIES,
+        name_bytes: MAX_TREE_NAME_BYTES,
+    };
+}
+
+/// Walks the tree at `root`, listing every entry under it by its exact name, looking at `cancel`
+/// before each folder is listed, and never through a link: a link is listed, and what it leads to
+/// is not. `visit` is handed each entry as it is listed: its path in the tree, its components
+/// joined by `/`, each its exact name read with what is not Unicode in it replaced; the entry; and
+/// the entry's own type, never a link's target's. An entry past either of `bounds`, counted with
+/// every entry listed before it, stops the walk at the folder it is listing as
+/// [`VerifyError::TooLarge`] before it is handed on. Every entry read counts, those whose paths
+/// read alike once what is not Unicode in them is replaced too. A folder the system will not list,
+/// or an entry whose type it will not tell, is [`VerifyError::Io`], and what `visit` refuses stops
+/// the walk with its refusal. Nothing is opened or changed.
+pub fn walk_tree(
+    root: &Path,
+    bounds: TreeBounds,
+    cancel: &Cancel,
+    mut visit: impl FnMut(String, &fs::DirEntry, fs::FileType) -> Result<(), VerifyError>,
+) -> Result<(), VerifyError> {
+    let mut listed: usize = 0;
+    let mut name_bytes: usize = 0;
+    let mut folders = vec![(root.to_path_buf(), String::new())];
+    while let Some((folder, above)) = folders.pop() {
+        cancel.check()?;
+        let failed = |source: io::Error| VerifyError::Io {
+            path: folder.clone(),
+            source,
+        };
+        for entry in fs::read_dir(&folder).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let path = format!("{above}{}", entry.file_name().to_string_lossy());
+            listed = listed.saturating_add(1);
+            name_bytes = name_bytes.saturating_add(path.len());
+            if listed > bounds.entries || name_bytes > bounds.name_bytes {
+                return Err(VerifyError::TooLarge { path: folder });
+            }
+            let file_type = entry.file_type().map_err(|source| VerifyError::Io {
+                path: entry.path(),
+                source,
+            })?;
+            if file_type.is_dir() {
+                folders.push((entry.path(), format!("{path}{SEPARATOR}")));
+            }
+            visit(path, &entry, file_type)?;
+        }
+    }
+    Ok(())
 }
 
 /// What a manifest is refused as when the tree holds nothing of its name.
@@ -385,45 +440,21 @@ struct Listing {
 }
 
 impl Listing {
-    /// Lists every entry under `root` by its exact name, looking at `cancel` before each folder is
-    /// listed, and never through a link: a link is listed, and what it leads to is not. An entry
-    /// past either of `bounds`, counted with every entry listed before it, stops the walk at the
-    /// folder it is listing before another entry is read. Every entry read counts, those whose
-    /// paths read alike once what is not Unicode in them is replaced too.
+    /// Lists every entry under `root` as [`walk_tree`] walks it, within `bounds` and looking at
+    /// `cancel` before each folder is listed.
     fn walk(root: &Path, bounds: TreeBounds, cancel: &Cancel) -> Result<Listing, VerifyError> {
         let mut entries = BTreeMap::new();
-        let mut listed: usize = 0;
-        let mut name_bytes: usize = 0;
-        let mut folders = vec![(root.to_path_buf(), String::new())];
-        while let Some((folder, above)) = folders.pop() {
-            cancel.check()?;
-            let failed = |source: io::Error| VerifyError::Io {
-                path: folder.clone(),
-                source,
+        walk_tree(root, bounds, cancel, |path, _, file_type| {
+            let kind = if file_type.is_dir() {
+                EntryKind::Folder
+            } else if file_type.is_file() {
+                EntryKind::File
+            } else {
+                EntryKind::Other
             };
-            for entry in fs::read_dir(&folder).map_err(failed)? {
-                let entry = entry.map_err(failed)?;
-                let path = format!("{above}{}", entry.file_name().to_string_lossy());
-                listed = listed.saturating_add(1);
-                name_bytes = name_bytes.saturating_add(path.len());
-                if listed > bounds.entries || name_bytes > bounds.name_bytes {
-                    return Err(VerifyError::TooLarge { path: folder });
-                }
-                let file_type = entry.file_type().map_err(|source| VerifyError::Io {
-                    path: entry.path(),
-                    source,
-                })?;
-                let kind = if file_type.is_dir() {
-                    folders.push((entry.path(), format!("{path}{SEPARATOR}")));
-                    EntryKind::Folder
-                } else if file_type.is_file() {
-                    EntryKind::File
-                } else {
-                    EntryKind::Other
-                };
-                entries.insert(path, kind);
-            }
-        }
+            entries.insert(path, kind);
+            Ok(())
+        })?;
         let mut folded = BTreeMap::new();
         for path in entries.keys() {
             folded
@@ -1192,7 +1223,7 @@ mod tests {
 
     use super::{
         Damage, DamageKind, MAX_TREE_ENTRIES, NO_MANIFEST, NOT_WRITTEN_SO, TreeBounds, VerifyError,
-        VerifyLevel, VerifyReport, read_failure, verify_tree, verify_tree_with,
+        VerifyLevel, VerifyReport, read_failure, verify_tree, verify_tree_with, walk_tree,
     };
     use crate::vectors::{
         CancelAt, DISC_SWEEP, FULL_FINGERPRINTS, Folders, Listed, OVERLAYS_DUMP, Recorded, Told,
@@ -2605,6 +2636,86 @@ mod tests {
             report.checked,
             report.bytes,
             report.extra.len()
+        );
+    }
+
+    #[test]
+    fn a_walk_hands_on_each_entry_once_by_its_path_and_its_own_type() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("tree");
+        fs::create_dir_all(root.join("levels").join("mount1")).unwrap();
+        fs::write(root.join("levels").join("mount1").join("world.bin"), b"x").unwrap();
+        fs::write(root.join("manifest.json"), b"{}").unwrap();
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::write(elsewhere.join("outside.bin"), b"y").unwrap();
+        link_folder(&root.join("linked"), &elsewhere).unwrap();
+        let cancel = Cancel::default();
+        let mut handed = BTreeMap::new();
+        walk_tree(
+            &root,
+            TreeBounds::SHIPPED,
+            &cancel,
+            |path, entry, file_type| {
+                assert_eq!(
+                    Path::new(&path).file_name(),
+                    Some(entry.file_name().as_os_str())
+                );
+                let kind = if file_type.is_dir() {
+                    "folder"
+                } else if file_type.is_file() {
+                    "file"
+                } else {
+                    "other"
+                };
+                assert!(handed.insert(path, kind).is_none());
+                Ok(())
+            },
+        )
+        .unwrap();
+        // The link is handed on as what it is, and what it leads to never.
+        let expected = BTreeMap::from([
+            ("levels".to_owned(), "folder"),
+            ("levels/mount1".to_owned(), "folder"),
+            ("levels/mount1/world.bin".to_owned(), "file"),
+            ("linked".to_owned(), "other"),
+            ("manifest.json".to_owned(), "file"),
+        ]);
+        assert_eq!(handed, expected);
+        // An entry past the bounds stops the walk before it is handed on.
+        let mut count = 0;
+        let bounds = TreeBounds {
+            entries: 2,
+            ..TreeBounds::SHIPPED
+        };
+        let past = walk_tree(&root, bounds, &cancel, |_, _, _| {
+            count += 1;
+            Ok(())
+        });
+        assert!(
+            matches!(past, Err(VerifyError::TooLarge { .. })),
+            "{past:?}"
+        );
+        assert_eq!(count, 2);
+        // What the visitor refuses stops the walk with its refusal.
+        let refused = walk_tree(&root, TreeBounds::SHIPPED, &cancel, |path, _, _| {
+            Err(VerifyError::Manifest {
+                path: PathBuf::from(path),
+                detail: "refused".into(),
+            })
+        });
+        assert!(
+            matches!(&refused, Err(VerifyError::Manifest { detail, .. }) if &**detail == "refused"),
+            "{refused:?}"
+        );
+        // A cancelled job lists nothing.
+        cancel.cancel();
+        let cancelled = walk_tree(&root, TreeBounds::SHIPPED, &cancel, |_, _, _| {
+            panic!("a cancelled walk listed an entry")
+        });
+        assert!(
+            matches!(cancelled, Err(VerifyError::Cancelled)),
+            "{cancelled:?}"
         );
     }
 }

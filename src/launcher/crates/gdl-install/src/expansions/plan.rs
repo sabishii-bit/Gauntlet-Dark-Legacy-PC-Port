@@ -8,7 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use gdl_extract::{
-    CheckedRom, Expansion, ExtractError, Strictness, Trust, check_n64, measure_dreamcast,
+    CheckedRom, Expansion, ExtractError, Strictness, TreeBounds, Trust, check_n64,
+    measure_dreamcast,
 };
 use gdl_files::Job;
 use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, Source, Verdict, dump_path, identify};
@@ -16,7 +17,7 @@ use gdl_release::Version;
 
 use super::ExpansionError;
 use super::judge::{Judged, Judging, judge_unlocked};
-use super::look::{TREE_BOUNDS, TreeSize, WalkBounds, tree_size_within};
+use super::look::{TreeSize, tree_size_within};
 use super::names::{EXPANSION_RECEIPT, TreeName};
 use super::receipt::{MAX_SOURCE_TRACKS, VerifiedBy};
 use super::settings::ExpansionSettings;
@@ -421,7 +422,7 @@ pub(crate) fn plan_change_with(
         ChangeRequest::Check(_) | ChangeRequest::Adopt => (Some(judged.tree), false),
         ChangeRequest::Forget => (None, !remembers),
     };
-    let size = measured(&judged, expansion, request, TREE_BOUNDS)?;
+    let size = measured(&judged, expansion, request, TreeBounds::SHIPPED)?;
     // A check writes a receipt where one of this launcher's stands, a forget where it remembers
     // a dump's path, an adoption where none stands, and keeping one tree where it reads the tree
     // kept, as it is judged.
@@ -463,7 +464,7 @@ fn measured(
     judged: &Judged,
     expansion: Expansion,
     request: ChangeRequest,
-    bounds: WalkBounds,
+    bounds: TreeBounds,
 ) -> Result<Option<TreeSize>, ExpansionError> {
     match request {
         ChangeRequest::Remove => Ok(retired_size(judged, expansion, bounds).ok().flatten()),
@@ -485,7 +486,7 @@ fn measured(
 fn retired_size(
     judged: &Judged,
     expansion: Expansion,
-    bounds: WalkBounds,
+    bounds: TreeBounds,
 ) -> Result<Option<TreeSize>, ExpansionError> {
     let mut total: Option<TreeSize> = None;
     let retired = judged
@@ -667,8 +668,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use gdl_extract::{
-        Expansion, ExtractError, Strictness, Trust, VerifyError, check_dreamcast, check_n64,
-        measure_dreamcast,
+        Expansion, ExtractError, Strictness, TreeBounds, Trust, VerifyError, check_dreamcast,
+        check_n64, measure_dreamcast,
     };
     use gdl_files::{Cancel, Job, NoProgress, Volume};
     use gdl_fixtures::{
@@ -685,7 +686,6 @@ mod tests {
     use crate::destination::FolderChecks;
     use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
     use crate::expansions::judge::{Judging, judge_change};
-    use crate::expansions::look::{TREE_BOUNDS, WalkBounds};
     use crate::expansions::remove::tests::newer_receipt;
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::tests::{install, installation, installation_of, receipt_at};
@@ -1526,16 +1526,16 @@ mod tests {
             .unwrap()
         };
         // A walk that may list one entry refuses either tree, which a full walk measures.
-        let narrow = WalkBounds {
+        let narrow = TreeBounds {
             entries: 1,
-            ..TREE_BOUNDS
+            ..TreeBounds::SHIPPED
         };
         let on = tree_size(&root, Expansion::N64, TreeName::On).unwrap();
         // A removal and a discard move their trees aside unread, as their jobs do: the walk's
         // refusal leaves the size untold, and the plan stands.
         for request in [ChangeRequest::Remove, ChangeRequest::Keep(TreeName::Off)] {
             let judged = judged(request);
-            let told = measured(&judged, Expansion::N64, request, TREE_BOUNDS);
+            let told = measured(&judged, Expansion::N64, request, TreeBounds::SHIPPED);
             assert!(told.unwrap().is_some(), "{request:?}");
             if request == ChangeRequest::Remove {
                 let untold = measured(&judged, Expansion::N64, request, narrow);
@@ -1555,7 +1555,12 @@ mod tests {
             }
         }
         let request = ChangeRequest::Check(Some(TreeName::On));
-        let told = measured(&judged(request), Expansion::N64, request, TREE_BOUNDS);
+        let told = measured(
+            &judged(request),
+            Expansion::N64,
+            request,
+            TreeBounds::SHIPPED,
+        );
         assert_eq!(told.unwrap(), Some(on));
         // Beside no receipt the discard reads nothing, and the walk's refusal leaves its size
         // untold.
