@@ -19,8 +19,7 @@ use crate::hold::HOLD_POLL;
 use crate::probe::{GameUseError, require_game_closed};
 use crate::update::UpdateSettings;
 
-/// Moves a name to another place without ever replacing what is there, as [`rename_noreplace`]
-/// does.
+/// Moves a name to another place, as the setting that holds it says.
 pub(crate) type MoveFn<'a> = dyn Fn(&Path, &Path) -> io::Result<()> + 'a;
 
 /// What a change to an expansion, and its plan, ask of the world beyond the folder.
@@ -44,7 +43,8 @@ pub(crate) struct ExpansionSettings<'a> {
     pub(crate) clock: &'a dyn Fn() -> SystemTime,
     /// How often a hold looks again whether what holds the change has ended.
     pub(crate) hold_poll: Duration,
-    /// How each name the change moves is moved.
+    /// How each name the change moves is moved, never over what is there, as
+    /// [`rename_noreplace`] moves it.
     pub(crate) rename: &'a MoveFn<'a>,
     /// How a receipt a check or a forget writes is moved over the one that stands, as
     /// [`replace`] moves it.

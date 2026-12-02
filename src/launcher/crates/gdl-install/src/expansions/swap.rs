@@ -1,15 +1,18 @@
-//! How an install or a repair of an expansion moves what it staged into the expansion's folder,
-//! one name at a time and never over what is there: the names it puts aside into its retired
-//! folder, the expansion's folder made when none stood, the tree, and last the receipt, the point
-//! from which the change stands; and how it cleans up after it. Every move is on disk before the
-//! next is made, and each is passed as a fault point once made.
+//! How a change to an expansion moves the launcher's names in the installation, one at a time,
+//! each on disk before the next is made and passed as a fault point once made. An install or a
+//! repair moves what it staged into the expansion's folder, never over what is there: the names it
+//! puts aside into its retired folder, the expansion's folder made when none stood, the tree, and
+//! last the receipt, the point from which the change stands; and it cleans up after it. A removal
+//! or a discard puts names aside into its retired folder, a switch renames its tree, and a check,
+//! a forget or an adoption moves a receipt into place, over the one that stands or where none does.
 //!
-//! Until the receipt stands, a change is taken back from its journal, from wherever it stopped:
-//! the journal moved to rolling back once it records the swap, every move undone in the reverse
-//! order, each name's place telling whether its move was made, then what the change made in the
-//! state folder removed, the journal last. A change whose journal never recorded the swap moved
-//! nothing, and only what it made in the state folder goes. The next start's recovery takes a
-//! change back the same way, through a swap of its own that never found a name taken.
+//! Until it stands, an install, a repair, a removal or a discard is taken back from its journal,
+//! from wherever it stopped: the journal moved to rolling back once it records the swap, every
+//! move undone in the reverse order, each name's place telling whether its move was made, then
+//! what the change made in the state folder removed, the journal last. A change whose journal
+//! never recorded the swap moved nothing, and only what it made in the state folder goes. The next
+//! start's recovery takes a change back the same way, through a swap of its own that never found a
+//! name taken. A switch and a change of the receipt alone are settled apart.
 
 use std::cell::RefCell;
 use std::fs;
@@ -48,7 +51,8 @@ pub(crate) struct TakenBack {
     pub(crate) kept: Vec<String>,
 }
 
-/// An install's or a repair's moves in an installation, under its lock.
+/// A change's moves of the launcher's names in an installation, under its lock, with the fault
+/// points it passes.
 pub(crate) struct Swap<'a> {
     /// The installation's folder, absolute.
     root: &'a Path,
