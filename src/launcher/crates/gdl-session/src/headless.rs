@@ -45,15 +45,15 @@ use gdl_install::expansions::{
     ExpansionNotice, ExpansionReceipt, ExpansionRemoved, ExpansionStatus, PlannedChange, TreeName,
 };
 use gdl_install::{
-    AFTER_UPDATE_OPTION, Access, Changes, ComponentAttributes, DestinationReport, FolderError,
-    FolderState, INSPECTION_SCHEMA, Inspection, InstallFolder, InstallationSummary, Linger,
-    LockError, PREVIOUS_WAIT_LIMIT, Payload, PayloadError, PlanSource, Previous, Probed,
-    RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RUNTIME_SECTION, RecoverError, Recovered,
-    RecoveryOutcome, Relation, RetiredCopy, RetiredSweep, SPACE_MARGIN, Sections, SectionsError,
-    SourceSummary, Unrecorded, UpdateError, UpdateFailure, UpdateNotice, UpdateOutcome, UpdatePlan,
-    UpdateRecovery, UpdateRequest, UpdateSource, Updated, hand_over, hand_over_needed,
-    installed_launcher_name, installed_release, is_installed_copy, judge_destination, plan_update,
-    recover, sweep_retired, update, wait_for_previous,
+    AFTER_UPDATE_OPTION, Access, Changes, ComponentAttributes, DestinationReport,
+    ExpansionRecovery, FolderError, FolderState, INSPECTION_SCHEMA, Inspection, InstallFolder,
+    InstallationSummary, Linger, LockError, PREVIOUS_WAIT_LIMIT, Payload, PayloadError, PlanSource,
+    Previous, Probed, RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RUNTIME_SECTION,
+    RecoverError, Recovered, RecoveryOutcome, Relation, RetiredCopy, RetiredSweep, SPACE_MARGIN,
+    Sections, SectionsError, SourceSummary, Unrecorded, UpdateError, UpdateFailure, UpdateNotice,
+    UpdateOutcome, UpdatePlan, UpdateRecovery, UpdateRequest, UpdateSource, Updated, hand_over,
+    hand_over_needed, installed_launcher_name, installed_release, is_installed_copy,
+    judge_destination, plan_update, recover, sweep_retired, update, wait_for_previous,
 };
 #[cfg(feature = "test-hooks")]
 use gdl_install::{
@@ -368,11 +368,14 @@ pub fn open_own_file() -> OwnFile {
 ///   `phase: <id>` line as each part begins, `progress: <id> <n>%` each time a part's share done
 ///   passes a tenth, and `hold: <code>` and `resumed` as a wait begins and ends. Then it writes
 ///   `install: <outcome>` and `update: <outcome>`, what became of a fresh install's journal and of
-///   an update's, and a `swept: <name>` line for each leftover removed and a `left: <name>` line
-///   for each one kept, in byte order. When the program's own file was the installation's
-///   launcher copy as the program started, and the recovery took an update back and put the
-///   installed copy back in its place, the program now runs from a retired name: it starts that
-///   copy to wait for this program to exit and finish the hand-over, and writes
+///   an update's; `n64: <outcome>` and `dreamcast: <outcome>`, what became of each expansion's
+///   change, each told apart: a part the recovery left as far as it got is
+///   `refused <code> (<rule>): <detail>`, which holds back that expansion's own changes alone and
+///   is no refusal of the recovery; and a `swept: <name>` line for each leftover removed and a
+///   `left: <name>` line for each one kept, in byte order. When the program's own file was the
+///   installation's launcher copy as the program started, and the recovery took an update back
+///   and put the installed copy back in its place, the program now runs from a retired name: it
+///   starts that copy to wait for this program to exit and finish the hand-over, and writes
 ///   `handedOver: <pid>`. A refusal is the line `error: <code> (<rule>): <detail>`, and
 ///   [`EXIT_REFUSED`].
 /// - `--after-update <pid>` finishes a hand-over as the launcher copy an update put in place,
@@ -1338,14 +1341,21 @@ fn hands_over(was_installed_copy: bool, recovered: &Recovered) -> bool {
 }
 
 /// Writes to `out` what a recovery did, `recovered`: what became of a fresh install's journal and
-/// of an update's, as `install: <outcome>` and `update: <outcome>`, then a `swept: <name>` line
-/// for each leftover removed and a `left: <name>` line for each one kept, in byte order, each name
-/// written as a text report writes a value.
+/// of an update's, as `install: <outcome>` and `update: <outcome>`; what became of each
+/// expansion's change, N64's then Dreamcast's, each told apart as `<expansion>: <outcome>`; then a
+/// `swept: <name>` line for each leftover removed and a `left: <name>` line for each one kept, in
+/// byte order, each name and detail written as a text report writes a value.
 fn print_recovered(recovered: &Recovered, out: &mut dyn Write) -> io::Result<()> {
     let mut lines = vec![
         ("install", install_outcome(&recovered.install).to_owned()),
         ("update", update_outcome(&recovered.update).to_owned()),
     ];
+    lines.extend(Expansion::ALL.map(|expansion| {
+        (
+            expansion.as_str(),
+            expansion_outcome(recovered.of(expansion)),
+        )
+    }));
     lines.extend(recovered.swept.iter().map(|name| ("swept", name.clone())));
     lines.extend(recovered.left.iter().map(|name| ("left", name.clone())));
     written(out, &text_report(lines))
@@ -1370,6 +1380,23 @@ fn update_outcome(outcome: &UpdateRecovery) -> &'static str {
         UpdateRecovery::Finished => "finished",
         UpdateRecovery::CleanedUp => "cleanedUp",
         UpdateRecovery::CleanupLeft { .. } => "cleanupLeft",
+    }
+}
+
+/// How a report names what became of a change to an expansion, in camelCase; a part the recovery
+/// left as far as it got, for that expansion alone, as `refused <code> (<rule>): <detail>`, the
+/// code as [`codes::expansion_refusal`] gives it and the detail with the journal's path.
+fn expansion_outcome(outcome: &ExpansionRecovery) -> String {
+    match outcome {
+        ExpansionRecovery::Nothing => "nothing".to_owned(),
+        ExpansionRecovery::RolledBack { .. } => "rolledBack".to_owned(),
+        ExpansionRecovery::Finished => "finished".to_owned(),
+        ExpansionRecovery::CleanedUp => "cleanedUp".to_owned(),
+        ExpansionRecovery::CleanupLeft { .. } => "cleanupLeft".to_owned(),
+        ExpansionRecovery::Refused { refusal, detail } => {
+            let code = Report::Error(codes::expansion_refusal(*refusal));
+            format!("refused {}", refusal_text(code, refusal.rule(), detail))
+        }
     }
 }
 
@@ -3075,7 +3102,10 @@ mod tests {
         RawEntry, RuntimeFiles, append_sections, backdate, folder_names, make_alpha_markers,
         map_at, pretty_json, sha256_hex, snapshot, snapshot_outside, tiny_elf, tree_entries,
     };
-    use gdl_install::expansions::{MAX_EXPANSION_RECEIPT_LEN, N64_JOURNAL, N64_STAGING_PREFIX};
+    use gdl_install::expansions::{
+        DREAMCAST_JOURNAL, DREAMCAST_STAGING_PREFIX, ExpansionRefusal, MAX_EXPANSION_RECEIPT_LEN,
+        N64_JOURNAL, N64_STAGING_PREFIX,
+    };
     use gdl_install::{
         Blocker, Changes, ComponentAttributes, DEFAULT_CONFIG, DOWNLOAD_PREFIX, DestinationReport,
         ExpansionRecovery, FileChanges, GUNE5D, InstallFolder, JOURNAL_DIR, KnownFolder, LOCK_FILE,
@@ -6711,7 +6741,10 @@ mod tests {
                 };
                 assert_eq!(
                     printed(&recovered),
-                    format!("install: {install_word}\nupdate: {update_word}\n")
+                    format!(
+                        "install: {install_word}\nupdate: {update_word}\nn64: nothing\n\
+                         dreamcast: nothing\n"
+                    )
                 );
             }
         }
@@ -6733,12 +6766,83 @@ mod tests {
         };
         assert_eq!(
             printed(&leftovers),
-            "install: nothing\nupdate: nothing\nswept: download-AbC123xy\n\
-             swept: journal/update.json.pending\nswept: stage-AbC123xy\n\
+            "install: nothing\nupdate: nothing\nn64: nothing\ndreamcast: nothing\n\
+             swept: download-AbC123xy\nswept: journal/update.json.pending\nswept: stage-AbC123xy\n\
              left: retired-launcher-0.9.0-AbC123xy.exe\nleft: update-backup\n\
              left: x\\nupdate: finished\n"
         );
         assert!(print_recovered(&nothing_recovered(), &mut Closed).is_err());
+    }
+
+    #[test]
+    fn a_recovery_prints_both_expansions() {
+        let refused = |refusal, detail: &str| ExpansionRecovery::Refused {
+            refusal,
+            detail: detail.into(),
+        };
+        let outcomes = [
+            (ExpansionRecovery::Nothing, "nothing"),
+            (
+                ExpansionRecovery::RolledBack {
+                    kept: vec!["n64".to_owned()],
+                },
+                "rolledBack",
+            ),
+            (ExpansionRecovery::Finished, "finished"),
+            (ExpansionRecovery::CleanedUp, "cleanedUp"),
+            (
+                ExpansionRecovery::CleanupLeft {
+                    detail: "held".into(),
+                },
+                "cleanupLeft",
+            ),
+            (
+                refused(ExpansionRefusal::JournalUnreadable, "journal: no phase"),
+                "refused journal.unreadable (journalUnreadable): journal: no phase",
+            ),
+            (
+                refused(ExpansionRefusal::Inconsistent, "extracted stands twice"),
+                "refused recover.failed (inconsistent): extracted stands twice",
+            ),
+            (
+                refused(ExpansionRefusal::InUse, "extracted is held"),
+                "refused expansion.inUse (inUse): extracted is held",
+            ),
+            (
+                refused(ExpansionRefusal::Failed, "a link at extracted"),
+                "refused recover.failed (failed): a link at extracted",
+            ),
+        ];
+        // Each expansion's part on a line of its own, N64's first, whatever the other's did: a
+        // part refused is that expansion's alone.
+        for (n64, n64_word) in &outcomes {
+            for (dreamcast, dreamcast_word) in &outcomes {
+                let recovered = Recovered {
+                    n64: n64.clone(),
+                    dreamcast: dreamcast.clone(),
+                    ..nothing_recovered()
+                };
+                assert_eq!(
+                    printed(&recovered),
+                    format!(
+                        "install: nothing\nupdate: nothing\nn64: {n64_word}\n\
+                         dreamcast: {dreamcast_word}\n"
+                    )
+                );
+            }
+        }
+
+        // A detail that would begin a line of its own is escaped, so that it never reads as the
+        // other expansion's part.
+        let escaped = Recovered {
+            n64: refused(ExpansionRefusal::Failed, "x\ndreamcast: finished"),
+            ..nothing_recovered()
+        };
+        assert_eq!(
+            printed(&escaped),
+            "install: nothing\nupdate: nothing\n\
+             n64: refused recover.failed (failed): x\\ndreamcast: finished\ndreamcast: nothing\n"
+        );
     }
 
     #[test]
@@ -6887,7 +6991,10 @@ mod tests {
         assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
         assert_eq!(
             (ran.out.as_str(), ran.err.as_str()),
-            ("install: nothing\nupdate: nothing\n", "")
+            (
+                "install: nothing\nupdate: nothing\nn64: nothing\ndreamcast: nothing\n",
+                ""
+            )
         );
         assert!(!absent.exists());
 
@@ -6903,7 +7010,10 @@ mod tests {
         assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
         assert_eq!(
             (ran.out.as_str(), ran.err.as_str()),
-            ("install: nothing\nupdate: nothing\n", "")
+            (
+                "install: nothing\nupdate: nothing\nn64: nothing\ndreamcast: nothing\n",
+                ""
+            )
         );
         assert!(
             snapshot(&fixture.root).unwrap() == before,
@@ -6942,9 +7052,9 @@ mod tests {
         assert_eq!(
             ran.out,
             format!(
-                "phase: finishCleanup\ninstall: nothing\nupdate: nothing\nswept: {download}\n\
-                 swept: {retired}\nswept: {staging}\nswept: {expansion_staging}\n\
-                 swept: {UPDATE_BACKUP}\n"
+                "phase: finishCleanup\ninstall: nothing\nupdate: nothing\nn64: nothing\n\
+                 dreamcast: nothing\nswept: {download}\nswept: {retired}\nswept: {staging}\n\
+                 swept: {expansion_staging}\nswept: {UPDATE_BACKUP}\n"
             )
         );
         // What the fixture laid out, the names that are not the launcher's, and the lock the
@@ -7004,7 +7114,8 @@ mod tests {
         assert_eq!(ran.err, "");
         assert_eq!(
             ran.out,
-            "phase: recoverUpdate\nphase: finishCleanup\ninstall: nothing\nupdate: cleanedUp\n"
+            "phase: recoverUpdate\nphase: finishCleanup\ninstall: nothing\nupdate: cleanedUp\n\
+             n64: nothing\ndreamcast: nothing\n"
         );
         for gone in [staging.as_str(), UPDATE_BACKUP, retired.as_str()] {
             assert!(!state.join(gone).exists(), "{gone}");
@@ -7072,7 +7183,7 @@ mod tests {
             String::from_utf8(out.written).unwrap(),
             format!(
                 "hold: lock.busy\nresumed\nphase: finishCleanup\ninstall: nothing\n\
-                 update: nothing\nswept: {staging}\n"
+                 update: nothing\nn64: nothing\ndreamcast: nothing\nswept: {staging}\n"
             )
         );
     }
@@ -7718,6 +7829,79 @@ mod tests {
                 "{what}: the folder changed"
             );
         }
+    }
+
+    #[test]
+    fn a_recovery_prints_a_refused_part() {
+        let Some(platform) = this_platform() else {
+            return;
+        };
+        // An N64 journal that holds to no change of N64's, its platform another's, alone: that
+        // expansion's part is refused, its journal kept as it was, and the recovery goes on to its
+        // end as any does.
+        let dir = tempfile::tempdir().unwrap();
+        let (fixture, state) = installation(&dir.path().join("alone"), platform, VERSION);
+        let journal = state.join(JOURNAL_DIR).join(N64_JOURNAL);
+        let mut foreign = n64_install_journal("staged");
+        foreign["platform"] = json!("dreamcast");
+        let unreadable = pretty_json(&foreign);
+        fs::create_dir(state.join(JOURNAL_DIR)).unwrap();
+        fs::write(&journal, &unreadable).unwrap();
+        let ran = recovered(&fixture.root);
+        assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
+        assert_eq!(ran.err, "");
+        assert_eq!(
+            ran.out,
+            format!(
+                "phase: finishCleanup\ninstall: nothing\nupdate: nothing\n\
+                 n64: refused journal.unreadable (journalUnreadable): {}: its platform \
+                 \"dreamcast\" is not n64\ndreamcast: nothing\n",
+                journal.display()
+            )
+        );
+        assert_eq!(fs::read(&journal).unwrap(), unreadable);
+
+        // The Dreamcast part refused beside an N64 install stopped once staged: the N64 install is
+        // taken back, the update's leftover swept, and what the Dreamcast change left kept with
+        // its journal.
+        let (fixture, state) = installation(&dir.path().join("beside"), platform, VERSION);
+        let journals = state.join(JOURNAL_DIR);
+        fs::create_dir(&journals).unwrap();
+        let staged = n64_install_journal("staged");
+        fs::write(journals.join(N64_JOURNAL), pretty_json(&staged)).unwrap();
+        let n64_staging = state.join(format!("{N64_STAGING_PREFIX}{STAGING_RANDOM}"));
+        fs::create_dir_all(n64_staging.join("extracted")).unwrap();
+        // An N64 journal at the Dreamcast journal's name holds to no change of Dreamcast's.
+        let unreadable = pretty_json(&staged);
+        let journal = journals.join(DREAMCAST_JOURNAL);
+        fs::write(&journal, &unreadable).unwrap();
+        let dreamcast_staging = state.join(format!("{DREAMCAST_STAGING_PREFIX}{STAGING_RANDOM}"));
+        fs::create_dir(&dreamcast_staging).unwrap();
+        let update_staging = format!("{UPDATE_STAGING_PREFIX}{STAGING_RANDOM}");
+        fs::create_dir(state.join(&update_staging)).unwrap();
+        let ran = recovered(&fixture.root);
+        assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
+        assert_eq!(ran.err, "");
+        assert_eq!(
+            ran.out,
+            format!(
+                "phase: recoverExpansion\nphase: finishCleanup\ninstall: nothing\n\
+                 update: nothing\nn64: rolledBack\n\
+                 dreamcast: refused journal.unreadable (journalUnreadable): {}: its platform \
+                 \"n64\" is not dreamcast\nswept: {update_staging}\n",
+                journal.display()
+            )
+        );
+        assert!(!n64_staging.exists(), "the N64 staging is left");
+        assert!(
+            !journals.join(N64_JOURNAL).exists(),
+            "the N64 journal is left"
+        );
+        assert_eq!(fs::read(&journal).unwrap(), unreadable);
+        assert!(
+            dreamcast_staging.is_dir(),
+            "the Dreamcast staging was swept"
+        );
     }
 
     #[test]

@@ -957,8 +957,8 @@ fn recover_sweeps_what_jobs_left_without_a_window() {
     assert_eq!(
         text(&output.stdout),
         format!(
-            "phase: finishCleanup\ninstall: nothing\nupdate: nothing\nswept: {download}\n\
-             swept: {staging}\n"
+            "phase: finishCleanup\ninstall: nothing\nupdate: nothing\nn64: nothing\n\
+             dreamcast: nothing\nswept: {download}\nswept: {staging}\n"
         )
     );
     assert!(!state.join(&staging).exists());
@@ -968,7 +968,10 @@ fn recover_sweeps_what_jobs_left_without_a_window() {
     // Recovered once more, the folder holds nothing to recover.
     let output = run_program(&[OsStr::new("--recover"), fixture.root.as_os_str()]);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
-    assert_eq!(text(&output.stdout), "install: nothing\nupdate: nothing\n");
+    assert_eq!(
+        text(&output.stdout),
+        "install: nothing\nupdate: nothing\nn64: nothing\ndreamcast: nothing\n"
+    );
     assert_eq!(text(&output.stderr), "");
 }
 

@@ -292,7 +292,12 @@ fn a_recovery_that_takes_its_own_copy_back_hands_over() {
     // a running program's file, so the recovery removed it and the copy put back found none.
     let new_retired = format!("{RETIRED_LAUNCHER_PREFIX}{VERSION}-{STAGING_RANDOM}{EXE_SUFFIX}");
     let left = format!("left: {new_retired}");
-    let mut expected = vec!["install: nothing", "update: rolledBack"];
+    let mut expected = vec![
+        "install: nothing",
+        "update: rolledBack",
+        "n64: nothing",
+        "dreamcast: nothing",
+    ];
     if platform == Platform::WindowsX64 {
         expected.push(&left);
     }

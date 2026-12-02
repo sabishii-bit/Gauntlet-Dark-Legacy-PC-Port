@@ -871,6 +871,7 @@ class UpdateRehearsalTests(unittest.TestCase):
         run = self.run_program(program, "--recover", root)
         self.assertEqual((run.code, run.stderr), (0, ""), f"{context}: {described(run)}")
         self.assertEqual(reported(run), ["install: nothing", f"update: {outcome}",
+                                         "n64: nothing", "dreamcast: nothing",
                                          *(f"swept: {name}" for name in swept)],
                          f"{context}: {described(run)}")
         self.assertIsNone(run.handed_over, f"{context}: {described(run)}")
@@ -1028,7 +1029,8 @@ class UpdateRehearsalTests(unittest.TestCase):
             run = self.run_program(root / INSTALLED_COPY, "--recover", root, fault=fault)
             if run.code == 0:
                 self.assertEqual((run.stderr, reported(run), run.handed_over),
-                                 ("", ["install: nothing", "update: rolledBack"], None),
+                                 ("", ["install: nothing", "update: rolledBack",
+                                       "n64: nothing", "dreamcast: nothing"], None),
                                  f"{context}: {described(run)}")
                 self.assertEqual(held(root), self.held_as(CANDIDATE), f"{context}: not as before")
                 remove_tree(root)

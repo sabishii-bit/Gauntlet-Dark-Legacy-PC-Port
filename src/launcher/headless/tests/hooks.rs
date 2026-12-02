@@ -481,7 +481,12 @@ fn a_named_fault_kills_an_update_there_and_a_recovery_takes_it_back() {
         .collect();
     assert_eq!(
         lines,
-        ["install: nothing", "update: rolledBack"],
+        [
+            "install: nothing",
+            "update: rolledBack",
+            "n64: nothing",
+            "dreamcast: nothing"
+        ],
         "{recovered:?}"
     );
     assert!(outside_state(root) == before, "the tree is not as it was");
@@ -936,7 +941,12 @@ fn assert_killed_and_recovered(
         .collect();
     assert_eq!(
         lines,
-        [format!("install: {outcome}").as_str(), "update: nothing"],
+        [
+            format!("install: {outcome}").as_str(),
+            "update: nothing",
+            "n64: nothing",
+            "dreamcast: nothing"
+        ],
         "{fault}: {recovered:?}"
     );
     match left {
