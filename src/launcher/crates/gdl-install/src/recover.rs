@@ -1528,11 +1528,41 @@ mod tests {
         // Both expansions' installs, stopped once their journals recorded them staged: each is
         // taken back, the N64 expansion's first, and the leftovers are swept once no journal is
         // left.
+
+        /// A progress that keeps each phase it is told of, with whether each expansion's staging,
+        /// in the order of [`Expansion::ALL`], stood as the phase began.
+        struct Turns {
+            stagings: [PathBuf; 2],
+            told: Mutex<Vec<(&'static str, [bool; 2])>>,
+        }
+
+        impl Progress for Turns {
+            fn phase(&self, phase: PhaseId) {
+                let standing = self.stagings.each_ref().map(|staging| staging.exists());
+                self.told.lock().unwrap().push((phase.0, standing));
+            }
+
+            fn advance(&self, _: u64, _: u64, _: Option<&RelPath>) {}
+        }
+
         let (_dir, fixture) = installation();
-        let stagings =
-            Expansion::ALL.map(|expansion| staged_install_left(&fixture.root, expansion));
+        let turns = Turns {
+            stagings: Expansion::ALL.map(|expansion| staged_install_left(&fixture.root, expansion)),
+            told: Mutex::default(),
+        };
         let cancel = Cancel::default();
-        let (recovered, told) = recover_told(&fixture.root, VERSION, &closed, &cancel, &|_| {});
+        let job = Job {
+            cancel: &cancel,
+            progress: &turns,
+        };
+        let settings = standing_in(&closed);
+        let recovered = recover_with(
+            &fixture.root,
+            &version(VERSION),
+            &mut Unrecorded,
+            &job,
+            &settings,
+        );
         let rolled_back = ExpansionRecovery::RolledBack { kept: Vec::new() };
         assert_eq!(
             recovered.unwrap(),
@@ -1543,16 +1573,13 @@ mod tests {
             }
         );
         assert_eq!(
-            told,
+            turns.told.into_inner().unwrap(),
             [
-                Told::Phase(RECOVER_EXPANSION.0),
-                Told::Phase(RECOVER_EXPANSION.0),
-                Told::Phase(FINISH_CLEANUP.0)
+                (RECOVER_EXPANSION.0, [true, true]),
+                (RECOVER_EXPANSION.0, [false, true]),
+                (FINISH_CLEANUP.0, [false, false]),
             ]
         );
-        for staging in stagings {
-            assert!(!staging.exists(), "{}", staging.display());
-        }
         let journals = state_of(&fixture.root).join(JOURNAL_DIR);
         assert_eq!(fs::read_dir(journals).unwrap().count(), 0);
     }

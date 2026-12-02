@@ -51,9 +51,11 @@ use crate::update::remove_named;
 
 /// Recovers the change to `expansion` that `journal`, read from the installation `folder`'s
 /// journal folder and held to what a change to the expansion writes, records, passing the fault
-/// points at `faults`, as the module says. What stops it is its outcome: once the change stands,
-/// [`ExpansionRecovery::CleanupLeft`]; before, [`ExpansionRecovery::Refused`], with the journal
-/// left as far as the recovery got.
+/// points at `faults`, as the module says. What stops it is its outcome: a cleanup that stops once
+/// the journal records the change committed, [`ExpansionRecovery::CleanupLeft`]; anything that
+/// stops it before, the move to committed and its pass among it, [`ExpansionRecovery::Refused`],
+/// with the journal left as far as the recovery got, whether the change stands yet or not, for the
+/// next start to finish or take back.
 pub(crate) fn recover_expansion(
     folder: &InstallFolder,
     expansion: Expansion,
@@ -556,7 +558,7 @@ mod tests {
         MAX_EXPANSION_RECEIPT_LEN, StatusReason, TreeName, journal_name, status,
     };
     use crate::faults::{FailAt, FaultPoint, FaultPoints, NoFaults};
-    use crate::folder::{JOURNAL_DIR, STATE_DIR};
+    use crate::folder::{JOURNAL_DIR, LOCK_FILE, STATE_DIR};
     use crate::install::{Changes, Unrecorded};
     use crate::recover::{ExpansionRecovery, Recovered, recover_with};
     use crate::update::UpdateSettings;
@@ -682,6 +684,14 @@ mod tests {
         } else {
             BTreeMap::new()
         }
+    }
+
+    /// Every entry of the installation at `root` but the lock, which a change makes where it is
+    /// not there.
+    fn whole(root: &Path) -> BTreeMap<String, Option<String>> {
+        let mut entries = tree_entries(root);
+        entries.remove(&format!("{STATE_DIR}/{LOCK_FILE}"));
+        entries
     }
 
     /// The names in the launcher's state folder of the installation at `root` that a change to an
@@ -1209,6 +1219,37 @@ mod tests {
     }
 
     #[test]
+    fn a_recovery_stopped_at_its_commit_is_refused_and_cleaned_up_by_the_next() {
+        // An install whose tree and receipt stand, its journal still swapping: a recovery stopped
+        // once it moved the journal to committed refuses the expansion for that start, the change
+        // standing, and the next start cleans up after it.
+        let (_dir, root) = installation();
+        let journal = journal_at(ExpansionChange::Install, N64, ExpansionPhase::Swapping);
+        stage(&root, &journal);
+        let staging = staging_of(&root, &journal);
+        let folder = folder_of(&root, N64);
+        fs::create_dir(&folder).unwrap();
+        moved(&staging, &folder, EXTRACTED);
+        moved(&staging, &folder, EXPANSION_RECEIPT);
+        write(&root, N64, &journal);
+        let installed = entries(&folder);
+        let stop = FailAt::new(FaultPoint::ExpansionCommit, 1);
+        match recovered_with(&root, &stop).n64 {
+            ExpansionRecovery::Refused { refusal, detail } => {
+                assert_eq!(refusal, ExpansionRefusal::Failed, "{detail}");
+            }
+            other => panic!("{other:?}"),
+        }
+        let written: serde_json::Value =
+            serde_json::from_slice(&fs::read(journal_path(&root, N64)).unwrap()).unwrap();
+        assert_eq!(written["phase"], "committed");
+        assert_eq!(entries(&folder), installed);
+        assert_eq!(recovered(&root, N64), ExpansionRecovery::CleanedUp);
+        assert_eq!(entries(&folder), installed);
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
     fn a_committed_change_is_cleaned_up_after() {
         // An install whose staging is left, then a cleanup that stops once, then the next start.
         let (_dir, root) = installation();
@@ -1430,6 +1471,9 @@ mod tests {
             trust,
             ..standing_in(&NoFaults, &FOLDERS)
         };
+        let before = whole(&root);
+        let staging = entries(&staging_of(&root, &journal));
+        let folder = entries(&folder_of(&root, N64));
         let failure = install_with(&root, N64, rom, &running(), &job, &settings).unwrap_err();
         match &failure.error {
             ExpansionError::Left { refusal, .. } => {
@@ -1439,11 +1483,9 @@ mod tests {
         }
         assert_eq!(failure.error.rule(), "inconsistent");
         assert_eq!(failure.changes, Changes::None);
-        assert_eq!(
-            fs::read(journal_path(&root, N64)).unwrap(),
-            journal_bytes(&journal)
-        );
-        // One to the Dreamcast expansion stands beside it.
+        assert_eq!(whole(&root), before);
+        // One to the Dreamcast expansion stands beside it, and leaves the N64 change's places as
+        // they were.
         let (sheet, trust) = dumps.of(Expansion::Dreamcast);
         let settings = ExpansionSettings {
             trust,
@@ -1467,5 +1509,7 @@ mod tests {
             fs::read(journal_path(&root, N64)).unwrap(),
             journal_bytes(&journal)
         );
+        assert_eq!(entries(&staging_of(&root, &journal)), staging);
+        assert_eq!(entries(&folder_of(&root, N64)), folder);
     }
 }
