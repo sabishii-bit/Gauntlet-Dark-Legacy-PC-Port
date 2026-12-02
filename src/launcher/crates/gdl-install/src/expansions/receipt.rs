@@ -273,7 +273,7 @@ impl ExpansionSource {
     /// What a receipt records of the N64 ROM `source`, as identifying the dump read it, read by
     /// the path `path`, which the receipt remembers taken absolute against the working folder:
     /// `None` when `source` is no N64 ROM's.
-    pub fn cartridge(source: &Source, path: &Path) -> Option<ExpansionSource> {
+    pub(crate) fn cartridge(source: &Source, path: &Path) -> Option<ExpansionSource> {
         let Source::N64 {
             name,
             size,
@@ -302,7 +302,7 @@ impl ExpansionSource {
     /// identity its boot area was held to: `None` when `source` is no Dreamcast
     /// disc's, or when the system showed no file for one of the tracks its sheet lists, as a
     /// disc an installation's check passed never has.
-    pub fn disc(source: &Source, disc: &DiscIdentity) -> Option<ExpansionSource> {
+    pub(crate) fn disc(source: &Source, disc: &DiscIdentity) -> Option<ExpansionSource> {
         let Source::Dreamcast {
             sheet,
             sheet_name,
@@ -401,7 +401,7 @@ impl ExpansionReceipt {
     /// `manifests` as the extraction wrote it, by the launcher of version `running` at `now`, in
     /// the layout `layout`. The tree's writing read every file it wrote, so that is its check,
     /// and it was whole.
-    pub fn installed(
+    pub(crate) fn installed(
         expansion: Expansion,
         source: ExpansionSource,
         verified: VerifiedBy,
@@ -428,7 +428,7 @@ impl ExpansionReceipt {
     /// no source, held to what it should be as far as the check went, with the manifests' digests
     /// as the check read them, by the launcher of version `running` at `now`, in the layout
     /// `layout`.
-    pub fn adopted(
+    pub(crate) fn adopted(
         report: &VerifyReport,
         running: &Version,
         now: SystemTime,
@@ -456,7 +456,7 @@ impl ExpansionReceipt {
     /// beyond a receipt's own and this one does not hold: those at its top always, and those of
     /// its source when both sources are of one kind of dump. So what a later launcher added to the
     /// receipt of a tree survives a repair, a refresh or a replace of it by this one.
-    pub fn keep_unknown_keys_of(&mut self, old: &ExpansionReceipt) {
+    pub(crate) fn keep_unknown_keys_of(&mut self, old: &ExpansionReceipt) {
         keep_keys(&mut self.other, &old.other);
         match (&mut self.source, &old.source) {
             (Some(ExpansionSource::Cartridge(new)), Some(ExpansionSource::Cartridge(old))) => {
@@ -514,7 +514,7 @@ impl ExpansionReceipt {
     /// [`FilesError::TooLarge`] before anything is made, and a name already taken in the staging,
     /// a link included, as an [`std::io::ErrorKind::AlreadyExists`] error. A write that fails once
     /// the file is made leaves it to go with the staging.
-    pub fn stage(&self, staging: &Staging) -> Result<(), FilesError> {
+    pub(crate) fn stage(&self, staging: &Staging) -> Result<(), FilesError> {
         let name = receipt_path();
         let path = name.path_under(staging.path());
         let json = state_json(self, MAX_EXPANSION_RECEIPT_LEN, &path)?;

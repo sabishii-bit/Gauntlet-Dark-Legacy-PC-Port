@@ -31,7 +31,7 @@ use crate::install::remove_if_there;
 /// How far a change to an expansion has come, as its journal records it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ExpansionPhase {
+pub(crate) enum ExpansionPhase {
     /// Everything the change puts in place is staged; nothing has moved.
     Staged,
     /// The names it moves are moving: out of the expansion's folder, then into it.
@@ -44,7 +44,8 @@ pub enum ExpansionPhase {
 
 impl ExpansionPhase {
     /// Every phase.
-    pub const ALL: [ExpansionPhase; 4] = [
+    #[cfg(test)]
+    pub(crate) const ALL: [ExpansionPhase; 4] = [
         ExpansionPhase::Staged,
         ExpansionPhase::Swapping,
         ExpansionPhase::RollingBack,
@@ -52,7 +53,7 @@ impl ExpansionPhase {
     ];
 
     /// The phase's word, as a journal records it.
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             ExpansionPhase::Staged => "staged",
             ExpansionPhase::Swapping => "swapping",
@@ -65,7 +66,7 @@ impl ExpansionPhase {
 /// Which change to an expansion a journal records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum ExpansionChange {
+pub(crate) enum ExpansionChange {
     /// A tree and its receipt put in place where the launcher owned no name.
     Install,
     /// A tree and its receipt put in place of what stood: a repair, a refresh of a tree of an
@@ -87,7 +88,8 @@ pub enum ExpansionChange {
 
 impl ExpansionChange {
     /// Every change.
-    pub const ALL: [ExpansionChange; 8] = [
+    #[cfg(test)]
+    pub(crate) const ALL: [ExpansionChange; 8] = [
         ExpansionChange::Install,
         ExpansionChange::Repair,
         ExpansionChange::Remove,
@@ -99,7 +101,7 @@ impl ExpansionChange {
     ];
 
     /// The change's word, as a journal records it.
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             ExpansionChange::Install => "install",
             ExpansionChange::Repair => "repair",

@@ -37,8 +37,7 @@ pub use adopt::adopt;
 pub use check::{check, forget_dump};
 pub use guard::PlayerFiles;
 pub use install::{install, repair};
-pub(crate) use journal::ExpansionJournal;
-pub use journal::{ExpansionChange, ExpansionPhase};
+pub(crate) use journal::{ExpansionChange, ExpansionJournal, ExpansionPhase};
 pub use look::{TreeSize, tree_size};
 pub use names::{
     DREAMCAST_JOURNAL, DREAMCAST_RETIRED_PREFIX, DREAMCAST_STAGING_PREFIX, EXPANSION_RECEIPT,
