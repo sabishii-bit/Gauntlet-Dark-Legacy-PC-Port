@@ -15,7 +15,6 @@ use gdl_files::Job;
 use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, Source, Verdict, dump_path, identify};
 use gdl_release::Version;
 
-use super::ExpansionError;
 use super::judge::{Judged, Judging, judge_unlocked};
 use super::look::{TreeSize, tree_size_within};
 use super::names::{EXPANSION_RECEIPT, TreeName};
@@ -23,6 +22,7 @@ use super::receipt::{MAX_SOURCE_TRACKS, VerifiedBy};
 use super::settings::ExpansionSettings;
 use super::status::{ExpansionStatus, status_with};
 use super::toggle::switched_to;
+use super::{ExpansionError, NO_CONSOLE};
 
 /// Which change an install or a repair makes, as the expansion's folder calls for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -525,16 +525,36 @@ pub struct IdentifiedDump {
 }
 
 /// Why a dump is not one an expansion's tree is read from, as [`identify_dump`] found it.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum IdentifyError {
     /// The dump could not be read or identified, or breaks a rule of its format, or the job was
     /// asked to stop as it was read.
+    #[error(transparent)]
     Read(MediaError),
     /// The dump comes in a container the launcher does not read, or is nothing it knows.
+    #[error("The dump is refused: {}", .0.as_str())]
     Refused(DumpRefusal),
-    /// The dump is for another console than the expansion is extracted from: the one its content
-    /// tells, if any.
-    WrongSlot(Option<Console>),
+    /// The dump is for another console than the expansion is extracted from.
+    #[error(
+        "The dump is for {}, not for this expansion",
+        .found.map_or(NO_CONSOLE, Console::as_str)
+    )]
+    WrongSlot {
+        /// The console the dump's content tells, if any.
+        found: Option<Console>,
+    },
+}
+
+impl IdentifyError {
+    /// The refusal's stable machine name, in camelCase, for reports and logs: the reader's own
+    /// rule, the refusal's name, or `wrongSlot`, as a change refusing the dump names it.
+    pub fn rule(&self) -> &'static str {
+        match self {
+            IdentifyError::Read(error) => error.rule(),
+            IdentifyError::Refused(refusal) => refusal.as_str(),
+            IdentifyError::WrongSlot { .. } => "wrongSlot",
+        }
+    }
 }
 
 /// Identifies the dump at `dump` for `expansion`, as every change from the player's dump and the
@@ -560,13 +580,27 @@ pub fn identify_dump(expansion: Expansion, dump: &Path) -> Result<IdentifiedDump
                 std::iter::once(sheet.clone()).chain(tracks).collect(),
             )
         }
-        _ => return Err(IdentifyError::WrongSlot(identity.console)),
+        _ => {
+            return Err(IdentifyError::WrongSlot {
+                found: identity.console,
+            });
+        }
     };
     Ok(IdentifiedDump {
         read_at,
         files,
         source: identity.source,
     })
+}
+
+/// A change's refusal of a dump that [`identify_dump`] did not identify for its expansion,
+/// `error`: by the same rule, and a stop the job asked for as the change's own.
+fn identify_refusal(error: IdentifyError) -> ExpansionError {
+    match error {
+        IdentifyError::Read(error) => read_failure(error),
+        IdentifyError::Refused(refusal) => ExpansionError::Refused { refusal },
+        IdentifyError::WrongSlot { found } => ExpansionError::WrongSlot { found },
+    }
 }
 
 /// The player's dump for an expansion, as identifying it found it.
@@ -596,11 +630,7 @@ impl PlayersDump {
             read_at,
             files,
             source,
-        } = identify_dump(expansion, dump).map_err(|error| match error {
-            IdentifyError::Read(error) => read_failure(error),
-            IdentifyError::Refused(refusal) => ExpansionError::Refused { refusal },
-            IdentifyError::WrongSlot(found) => ExpansionError::WrongSlot { found },
-        })?;
+        } = identify_dump(expansion, dump).map_err(identify_refusal)?;
         if let Source::Dreamcast { tracks, .. } = &source
             && tracks.len() > MAX_SOURCE_TRACKS
         {
@@ -676,12 +706,12 @@ mod tests {
         DiscSet, RAW_SECTOR, ROM_GAME_CODE_AT, expansion_rom, link_folder, make_alpha_markers,
         pretty_json, set_game_code, snapshot, synthetic_iso,
     };
-    use gdl_media::{Console, DumpRefusal, N64Rom, Source};
+    use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, Source};
     use serde_json::json;
 
     use super::{
         ChangePlan, ChangeRequest, ExpansionPlan, IdentifyError, PlannedChange, SpaceRule,
-        identify_dump, measured, plan_change_with, plan_with,
+        identify_dump, identify_refusal, measured, plan_change_with, plan_with,
     };
     use crate::destination::FolderChecks;
     use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
@@ -1029,7 +1059,7 @@ mod tests {
             (Expansion::Dreamcast, &image, Console::GameCube),
         ] {
             match identify_dump(expansion, dump) {
-                Err(IdentifyError::WrongSlot(found)) => assert_eq!(found, Some(console)),
+                Err(IdentifyError::WrongSlot { found }) => assert_eq!(found, Some(console)),
                 other => panic!("{expansion:?}: {other:?}"),
             }
         }
@@ -1048,6 +1078,39 @@ mod tests {
                 "{missing:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_dump_not_identified_is_refused_by_the_rule_a_change_gives() {
+        let io = || MediaError::Io {
+            path: PathBuf::from("legends.z64"),
+            source: io::Error::from(io::ErrorKind::PermissionDenied),
+        };
+        for (error, rule) in [
+            (IdentifyError::Read(io()), "io"),
+            (IdentifyError::Read(MediaError::Cancelled), "cancelled"),
+            (IdentifyError::Refused(DumpRefusal::Cdi), "cdi"),
+            (
+                IdentifyError::WrongSlot {
+                    found: Some(Console::GameCube),
+                },
+                "wrongSlot",
+            ),
+            (IdentifyError::WrongSlot { found: None }, "wrongSlot"),
+        ] {
+            assert_eq!(error.rule(), rule, "{error:?}");
+            let text = error.to_string();
+            let refusal = identify_refusal(error);
+            assert_eq!(refusal.rule(), rule, "{refusal:?}");
+            // The change words a refusal of the dump as identifying it does; a stop is its own.
+            if rule != "cancelled" {
+                assert_eq!(refusal.to_string(), text, "{refusal:?}");
+            }
+        }
+        assert_eq!(
+            IdentifyError::WrongSlot { found: None }.to_string(),
+            "The dump is for no console the launcher knows, not for this expansion"
+        );
     }
 
     #[test]

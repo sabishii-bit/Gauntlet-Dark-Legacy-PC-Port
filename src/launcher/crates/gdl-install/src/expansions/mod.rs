@@ -571,7 +571,7 @@ pub(crate) mod tests {
     use super::toggle::set_enabled_with;
     use super::{
         EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionChange, ExpansionError,
-        ExpansionFailure, ExpansionNotice, ExpansionRefusal, ExpansionState,
+        ExpansionFailure, ExpansionNotice, ExpansionRefusal, ExpansionState, IdentifyError,
         MAX_EXPANSION_RECEIPT_LEN, PlayerFiles, TreeName, journal_name, status,
     };
     use crate::catalog::{CopyPlace, UsedCopy};
@@ -834,6 +834,7 @@ pub(crate) mod tests {
     fn an_expansion_error_is_small() {
         assert!(size_of::<ExpansionError>() <= MOST_ERROR_BYTES);
         assert!(size_of::<ExpansionFailure>() <= MOST_ERROR_BYTES);
+        assert!(size_of::<IdentifyError>() <= MOST_ERROR_BYTES);
     }
 
     /// A change to an expansion as the tests that hold every change to one rule run it.

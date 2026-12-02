@@ -292,7 +292,7 @@ pub fn extract_to_new_folder(
     let dump = identify_dump(wanted, request.dump).map_err(|error| match error {
         IdentifyError::Read(error) => read_failure(error),
         IdentifyError::Refused(refusal) => ExtractionError::Refused { refusal },
-        IdentifyError::WrongSlot(found) => ExtractionError::WrongSlot { found, wanted },
+        IdentifyError::WrongSlot { found } => ExtractionError::WrongSlot { found, wanted },
     })?;
     let mode = match request.strictness {
         StrictnessChoice::Script => Strictness::Script,
