@@ -12,12 +12,11 @@
 use std::path::{Path, PathBuf};
 
 use gdl_extract::Expansion;
-use gdl_files::{Job, Staging, no_links};
+use gdl_files::{Job, Staging};
 use gdl_release::Version;
-use serde_json::Map;
 
 use super::check::{read_tree, record_check};
-use super::install::{game_closed, judged_under_lock, unchanged};
+use super::install::{changes_left, game_closed, judged_under_lock, unchanged};
 use super::journal::{ExpansionChange, ExpansionJournal, ExpansionPhase, JournalFile};
 use super::judge::{Judged, Judging};
 use super::names::{TreeName, retired_prefix};
@@ -27,7 +26,6 @@ use super::settings::ExpansionSettings;
 use super::swap::Swap;
 use super::{ExpansionError, ExpansionFailure, ExpansionNotice, ExpansionRemoved, REMOVE, VERIFY};
 use crate::awake::keep_awake;
-use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
 use crate::faults::FaultPoint;
 use crate::folder::STATE_DIR;
 use crate::install::Changes;
@@ -272,9 +270,7 @@ fn begin(
 ) -> Result<(JournalFile, Places), ExpansionFailure> {
     let state = judged.root.join(STATE_DIR);
     let folder = judged.root.join(expansion.as_str());
-    for place in [judged.root.as_path(), &folder, &state] {
-        no_links(place).map_err(|error| unchanged(ExpansionError::files(error)))?;
-    }
+    swap.hold_places().map_err(unchanged)?;
     let prefix = retired_prefix(expansion);
     let mut retired = Staging::create_in(&state, prefix)
         .map_err(|error| unchanged(ExpansionError::files(error)))?;
@@ -288,26 +284,18 @@ fn begin(
         let removed = remove_named(&state, prefix, &retired_name);
         return Err(ExpansionFailure {
             error,
-            changes: if removed.is_ok() {
-                Changes::None
-            } else {
-                Changes::Kept
-            },
+            changes: changes_left(removed, Changes::None),
         });
     }
     let written = ExpansionJournal {
-        schema: JOURNAL_SCHEMA,
-        min_launcher: MIN_LAUNCHER.to_owned(),
-        phase: ExpansionPhase::Swapping,
-        change,
-        platform: expansion.as_str().to_owned(),
-        staging: None,
         retired: Some(retired_name.clone()),
-        retire: judged.retire.iter().map(|&name| name.to_owned()).collect(),
-        publish: Vec::new(),
-        made_folder: false,
-        receipt: None,
-        other: Map::new(),
+        ..ExpansionJournal::new(
+            change,
+            expansion,
+            ExpansionPhase::Swapping,
+            judged.retire.iter().map(|&name| name.to_owned()).collect(),
+            Vec::new(),
+        )
     };
     let journal = JournalFile::begin(&state, expansion, written)
         .map_err(|error| abandoned(error, &state, expansion, &retired_name))?;
@@ -339,11 +327,7 @@ fn abandoned(
         .and_then(|()| remove_named(state, retired_prefix(expansion), retired));
     ExpansionFailure {
         error,
-        changes: if removed.is_ok() {
-            Changes::None
-        } else {
-            Changes::Kept
-        },
+        changes: changes_left(removed, Changes::None),
     }
 }
 

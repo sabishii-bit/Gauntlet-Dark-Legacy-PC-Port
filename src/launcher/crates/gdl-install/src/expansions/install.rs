@@ -393,6 +393,17 @@ pub(super) fn unchanged(error: ExpansionError) -> ExpansionFailure {
     }
 }
 
+/// What a change that stopped left in the folder once it was to remove what it made, as `removed`
+/// answered: `clean` where all of it went, and [`Changes::Kept`] where the system kept any of it,
+/// which the next start's recovery or sweep then removes.
+pub(super) fn changes_left<E>(removed: Result<(), E>, clean: Changes) -> Changes {
+    if removed.is_ok() {
+        clean
+    } else {
+        Changes::Kept
+    }
+}
+
 /// A job's progress, told each phase once however many of the steps that run in it begin it: an
 /// install tells the phase of reading the dump as it begins identifying it, and the checks and
 /// the measure it reads the dump with each begin that phase again.

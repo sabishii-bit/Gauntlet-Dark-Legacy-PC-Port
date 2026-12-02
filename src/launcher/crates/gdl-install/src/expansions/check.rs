@@ -10,11 +10,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use gdl_extract::{Expansion, VerifyError, VerifyReport, verify_tree};
-use gdl_files::{Job, Staging, no_links};
+use gdl_files::{Job, Staging};
 use gdl_release::Version;
-use serde_json::Map;
 
-use super::install::{judged_under_lock, unchanged};
+use super::install::{changes_left, judged_under_lock, unchanged};
 use super::journal::{ExpansionChange, ExpansionJournal, ExpansionPhase, JournalFile};
 use super::judge::{Judged, Judging};
 use super::names::{EXPANSION_RECEIPT, TreeName, staging_prefix};
@@ -28,7 +27,6 @@ use super::{
     VERIFY,
 };
 use crate::awake::keep_awake;
-use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
 use crate::faults::FaultPoint;
 use crate::folder::STATE_DIR;
 use crate::install::{Changes, remove_staging};
@@ -334,28 +332,21 @@ pub(super) fn write_receipt(
         .and_then(|()| staging.sync_folders())
         .map_err(ExpansionError::files)
         .and_then(|()| pass(settings, FaultPoint::ExpansionStage, staging.path()))
-        .and_then(|()| {
-            [judged.root.as_path(), &folder, &state]
-                .into_iter()
-                .try_for_each(|place| no_links(place).map_err(ExpansionError::files))
-        });
+        .and_then(|()| swap.hold_places());
     if let Err(error) = staged {
         return Err(dropped(error, staging));
     }
     let name = staging.name().to_owned();
     let written = ExpansionJournal {
-        schema: JOURNAL_SCHEMA,
-        min_launcher: MIN_LAUNCHER.to_owned(),
-        phase: ExpansionPhase::Swapping,
-        change,
-        platform: expansion.as_str().to_owned(),
         staging: Some(name.clone()),
-        retired: None,
-        retire: Vec::new(),
-        publish: vec![EXPANSION_RECEIPT.to_owned()],
-        made_folder: false,
         receipt: Some(receipt.clone()),
-        other: Map::new(),
+        ..ExpansionJournal::new(
+            change,
+            expansion,
+            ExpansionPhase::Swapping,
+            Vec::new(),
+            vec![EXPANSION_RECEIPT.to_owned()],
+        )
     };
     let journal = match JournalFile::begin(&state, expansion, written) {
         Ok(journal) => journal,
@@ -364,11 +355,7 @@ pub(super) fn write_receipt(
             // removes them.
             let removed =
                 remove_staging(staging).and_then(|()| JournalFile::remove_left(&state, expansion));
-            let changes = if removed.is_ok() {
-                Changes::None
-            } else {
-                Changes::Kept
-            };
+            let changes = changes_left(removed, Changes::None);
             return Err(ExpansionFailure { error, changes });
         }
     };
@@ -410,10 +397,7 @@ pub(super) fn cleanup_notices(cleaned: Result<(), ExpansionError>) -> Vec<Expans
 fn dropped(error: ExpansionError, staging: Staging) -> ExpansionFailure {
     ExpansionFailure {
         error,
-        changes: match remove_staging(staging) {
-            Ok(()) => Changes::None,
-            Err(_) => Changes::Kept,
-        },
+        changes: changes_left(remove_staging(staging), Changes::None),
     }
 }
 
@@ -438,10 +422,7 @@ fn taken_back(
         .and_then(|()| swap.rolled_back(state));
     ExpansionFailure {
         error,
-        changes: match taken {
-            Ok(()) => Changes::RolledBack,
-            Err(_) => Changes::Kept,
-        },
+        changes: changes_left(taken, Changes::RolledBack),
     }
 }
 

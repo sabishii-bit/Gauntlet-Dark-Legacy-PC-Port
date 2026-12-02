@@ -143,22 +143,24 @@ impl<'a> Swap<'a> {
     }
 
     /// Readies the swap of what `staged` holds: the job's cancel looked at for the last time, the
-    /// installation's folder, the expansion's when it stands and the state folder held to have no
-    /// link on their paths, and the journal moved to swapping, then
-    /// [`FaultPoint::ExpansionCommit`] passed. Nothing has moved yet.
+    /// places held to have no link on their paths as [`hold_places`](Self::hold_places) holds
+    /// them, and the journal moved to swapping, then [`FaultPoint::ExpansionCommit`] passed.
+    /// Nothing has moved yet.
     pub(crate) fn begin(&self, staged: &mut Staged, job: &Job<'_>) -> Result<(), ExpansionError> {
         job.cancel.check().map_err(|_| ExpansionError::Cancelled)?;
-        let stands = fs::symlink_metadata(&self.folder).is_ok();
-        let places = [
-            Some(self.root),
-            stands.then_some(self.folder.as_path()),
-            Some(&*self.state),
-        ];
-        for place in places.into_iter().flatten() {
-            no_links(place).map_err(ExpansionError::files)?;
-        }
+        self.hold_places()?;
         staged.journal.swapping()?;
         self.pass(FaultPoint::ExpansionCommit)
+    }
+
+    /// Holds the installation's folder, the expansion's and the state folder to have no link on
+    /// their paths, as every change does before its journal names a move: an expansion's folder
+    /// that does not stand yet, which an install makes, passes as no link.
+    pub(crate) fn hold_places(&self) -> Result<(), ExpansionError> {
+        for place in [self.root, &self.folder, &self.state] {
+            no_links(place).map_err(ExpansionError::files)?;
+        }
+        Ok(())
     }
 
     /// Moves what `staged` holds into the expansion's folder up to the receipt, as its journal

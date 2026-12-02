@@ -7,12 +7,11 @@
 use std::path::Path;
 
 use gdl_extract::Expansion;
-use gdl_files::{Job, no_links};
+use gdl_files::Job;
 use gdl_release::Version;
-use serde_json::Map;
 
 use super::check::cleanup_notices;
-use super::install::{game_closed, judged_under_lock, unchanged};
+use super::install::{changes_left, game_closed, judged_under_lock, unchanged};
 use super::journal::{ExpansionChange, ExpansionJournal, ExpansionPhase, JournalFile};
 use super::judge::{Judged, Judging};
 use super::names::TreeName;
@@ -22,7 +21,6 @@ use super::status::status_with;
 use super::swap::{Swap, is_there};
 use super::{ExpansionError, ExpansionFailure, ExpansionSwitched, TOGGLE};
 use crate::awake::keep_awake;
-use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
 use crate::faults::FaultPoint;
 use crate::folder::STATE_DIR;
 use crate::install::Changes;
@@ -145,24 +143,14 @@ fn begin(
     swap: &Swap<'_>,
 ) -> Result<JournalFile, ExpansionFailure> {
     let state = judged.root.join(STATE_DIR);
-    let folder = judged.root.join(expansion.as_str());
-    for place in [judged.root.as_path(), &folder, &state] {
-        no_links(place).map_err(|error| unchanged(ExpansionError::files(error)))?;
-    }
-    let written = ExpansionJournal {
-        schema: JOURNAL_SCHEMA,
-        min_launcher: MIN_LAUNCHER.to_owned(),
-        phase: ExpansionPhase::Swapping,
-        change: ExpansionChange::Toggle,
-        platform: expansion.as_str().to_owned(),
-        staging: None,
-        retired: None,
-        retire: vec![to.other().as_str().to_owned()],
-        publish: vec![to.as_str().to_owned()],
-        made_folder: false,
-        receipt: None,
-        other: Map::new(),
-    };
+    swap.hold_places().map_err(unchanged)?;
+    let written = ExpansionJournal::new(
+        ExpansionChange::Toggle,
+        expansion,
+        ExpansionPhase::Swapping,
+        vec![to.other().as_str().to_owned()],
+        vec![to.as_str().to_owned()],
+    );
     let journal = JournalFile::begin(&state, expansion, written)
         .map_err(|error| abandoned(error, &state, expansion))?;
     if let Err(error) = swap.pass(FaultPoint::ExpansionCommit) {
@@ -178,10 +166,7 @@ fn begin(
 fn abandoned(error: ExpansionError, state: &Path, expansion: Expansion) -> ExpansionFailure {
     ExpansionFailure {
         error,
-        changes: match JournalFile::remove_left(state, expansion) {
-            Ok(()) => Changes::None,
-            Err(_) => Changes::Kept,
-        },
+        changes: changes_left(JournalFile::remove_left(state, expansion), Changes::None),
     }
 }
 
@@ -201,10 +186,7 @@ fn rename(
     };
     let changes = match landed(&from, &into) {
         Some(true) => return Ok(()),
-        Some(false) => match journal.remove() {
-            Ok(()) => Changes::RolledBack,
-            Err(_) => Changes::Kept,
-        },
+        Some(false) => changes_left(journal.remove(), Changes::RolledBack),
         None => Changes::Kept,
     };
     Err(ExpansionFailure { error, changes })

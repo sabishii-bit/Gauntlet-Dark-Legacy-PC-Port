@@ -24,7 +24,7 @@ use super::names::{
     EXPANSION_RECEIPT, OWNED_NAMES, TreeName, journal_name, retired_prefix, staging_prefix,
 };
 use super::receipt::ExpansionReceipt;
-use crate::compat::{Access, JOURNAL_SCHEMA, access, stamp_of};
+use crate::compat::{Access, JOURNAL_SCHEMA, MIN_LAUNCHER, access, stamp_of};
 use crate::folder::{JOURNAL_DIR, STATE_DIR};
 use crate::install::remove_if_there;
 
@@ -181,6 +181,33 @@ pub(crate) struct ExpansionJournal {
 }
 
 impl ExpansionJournal {
+    /// A new journal of `change` to `expansion` at `phase`, stamped as every state file of this
+    /// schema is, whatever launcher writes it, that moves `retire` out of the expansion's folder
+    /// and `publish` into it, through no staging or retired folder, making no folder and
+    /// publishing no receipt: what a change that needs any of those adds to it.
+    pub(crate) fn new(
+        change: ExpansionChange,
+        expansion: Expansion,
+        phase: ExpansionPhase,
+        retire: Vec<String>,
+        publish: Vec<String>,
+    ) -> ExpansionJournal {
+        ExpansionJournal {
+            schema: JOURNAL_SCHEMA,
+            min_launcher: MIN_LAUNCHER.to_owned(),
+            phase,
+            change,
+            platform: expansion.as_str().to_owned(),
+            staging: None,
+            retired: None,
+            retire,
+            publish,
+            made_folder: false,
+            receipt: None,
+            other: Map::new(),
+        }
+    }
+
     /// The journal `object`, read from `expansion`'s journal file with a stamp that lets this
     /// launcher change it, held to what a change to `expansion` writes: its platform the
     /// expansion's; its staging and retired folders named as that expansion's changes name them;

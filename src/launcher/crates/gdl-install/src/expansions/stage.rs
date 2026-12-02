@@ -14,15 +14,14 @@ use gdl_extract::{
 use gdl_files::{Job, PAYLOAD_NAMES, RelPath, Staging};
 use gdl_media::Sha256Digest;
 use gdl_release::Version;
-use serde_json::Map;
 
+use super::install::changes_left;
 use super::journal::{ExpansionChange, ExpansionJournal, ExpansionPhase, JournalFile};
 use super::names::{EXPANSION_RECEIPT, TreeName, retired_prefix, staging_prefix};
 use super::plan::extract_failure;
 use super::receipt::{ExpansionReceipt, ExpansionSource, VerifiedBy};
 use super::settings::ExpansionSettings;
 use super::{ExpansionError, ExpansionFailure};
-use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
 use crate::faults::FaultPoint;
 use crate::install::{Changes, remove_staging};
 
@@ -132,18 +131,17 @@ pub(crate) fn stage(
         return Err(dropped(error, staging, retired));
     }
     let journal = ExpansionJournal {
-        schema: JOURNAL_SCHEMA,
-        min_launcher: MIN_LAUNCHER.to_owned(),
-        phase: ExpansionPhase::Staged,
-        change: new.change,
-        platform: expansion.as_str().to_owned(),
         staging: Some(staging.name().to_owned()),
         retired: retired.as_ref().map(|retired| retired.name().to_owned()),
-        retire: new.retire.iter().map(|&name| name.to_owned()).collect(),
-        publish: vec![new.tree.as_str().to_owned(), EXPANSION_RECEIPT.to_owned()],
         made_folder: new.made_folder,
         receipt: Some(receipt.clone()),
-        other: Map::new(),
+        ..ExpansionJournal::new(
+            new.change,
+            expansion,
+            ExpansionPhase::Staged,
+            new.retire.iter().map(|&name| name.to_owned()).collect(),
+            vec![new.tree.as_str().to_owned(), EXPANSION_RECEIPT.to_owned()],
+        )
     };
     let journal = match JournalFile::begin(state, expansion, journal) {
         Ok(journal) => journal,
@@ -152,11 +150,7 @@ pub(crate) fn stage(
             let removed = remove_staging(staging)
                 .and_then(|()| retired.map_or(Ok(()), remove_staging))
                 .and_then(|()| JournalFile::remove_left(state, expansion));
-            let changes = if removed.is_ok() {
-                Changes::RolledBack
-            } else {
-                Changes::Kept
-            };
+            let changes = changes_left(removed, Changes::RolledBack);
             return Err(ExpansionFailure { error, changes });
         }
     };
@@ -209,11 +203,7 @@ fn dropped(error: ExpansionError, staging: Staging, retired: Option<Staging>) ->
     let removed = remove_staging(staging).and_then(|()| retired.map_or(Ok(()), remove_staging));
     ExpansionFailure {
         error,
-        changes: if removed.is_ok() {
-            Changes::None
-        } else {
-            Changes::Kept
-        },
+        changes: changes_left(removed, Changes::None),
     }
 }
 
