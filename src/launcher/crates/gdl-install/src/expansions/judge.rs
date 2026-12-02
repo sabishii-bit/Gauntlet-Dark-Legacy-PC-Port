@@ -3,8 +3,8 @@
 //! and may change, for a new tree a path the game reaches files below, the expansion's own journal
 //! readable, the launcher's names in the expansion's folder as the change can take them, on Unix
 //! the expansion's folder on the device of the launcher's state, where a rename reaches, nothing
-//! the player keeps inside what a removal or a discard moves, and room for a new tree beside what
-//! stands. Nothing is changed.
+//! the player keeps inside what a removal, a discard or a switch moves, and room for a new tree
+//! beside what stands. Nothing is changed.
 
 use std::path::{Path, PathBuf};
 
@@ -20,6 +20,7 @@ use super::plan::{ChangeRequest, PlannedChange, SpaceRule};
 use super::receipt::{ExpansionReceipt, MAX_EXPANSION_RECEIPT_LEN, ReceiptProblem, ReceiptRead};
 use super::settings::ExpansionSettings;
 use super::status::folder_state;
+use super::toggle::switched_to;
 use super::{ExpansionError, ExpansionRefusal};
 use crate::compat::Access;
 use crate::folder::{InstallFolder, STATE_DIR};
@@ -50,7 +51,8 @@ pub(crate) struct Judged {
     pub(crate) trees: Vec<TreeName>,
     /// The names the launcher owns that the change puts aside, in the order of its names: every
     /// one that stands, or for a discard the tree not kept alone, which is none where the tree kept
-    /// stands alone.
+    /// stands alone. For a switch, the tree it renames to the other tree's name, which is none
+    /// where the tree asked for stands already.
     pub(crate) retire: Vec<&'static str>,
     /// The receipt that stands, when it reads as this launcher's.
     pub(crate) receipt: Option<ExpansionReceipt>,
@@ -176,12 +178,17 @@ impl Room {
 ///    stand only beside its receipt, [`ExpansionError::Foreign`] otherwise; both trees beside it
 ///    are removed together. Keeping one tree needs that tree to stand,
 ///    [`ExpansionError::Absent`] otherwise, and puts aside the other tree alone, whatever the
-///    receipt, which stays; where the tree kept stands alone it puts aside nothing;
+///    receipt, which stays; where the tree kept stands alone it puts aside nothing. A switch
+///    needs one tree to stand, [`ExpansionError::Absent`] otherwise, and not both,
+///    [`ExpansionError::Conflict`], beside its receipt, [`ExpansionError::Foreign`] without one,
+///    and that receipt must read, [`ExpansionError::ReceiptUnreadable`] otherwise, so that the
+///    dump it remembers can be held outside the tree; it renames that tree, or nothing where the
+///    tree asked for stands already;
 /// 5. on Unix, the installation's folder, the expansion's and its trees must lie on the device of
 ///    the launcher's state, [`ExpansionError::OtherVolume`] otherwise;
-/// 6. for a removal or a discard, the dump its receipt remembers and the game's save folder must
-///    lie outside what it moves, [`ExpansionError::PlayerFilesInside`] otherwise. A new tree's
-///    change holds the dump it reads to the same once it has identified it.
+/// 6. for a removal, a discard or a switch, the dump its receipt remembers and the game's save
+///    folder must lie outside what it moves, [`ExpansionError::PlayerFilesInside`] otherwise. A
+///    new tree's change holds the dump it reads to the same once it has identified it.
 ///
 /// A look the system refuses is that refusal. Nothing is changed, and no lock is taken.
 pub(crate) fn judge_change(
@@ -217,7 +224,9 @@ pub(crate) fn judge_change(
     same_device(&root, expansion, &looked, settings)?;
     match judging {
         Judging::NewTree => {}
-        Judging::Request(ChangeRequest::Remove | ChangeRequest::Keep(_)) => {
+        Judging::Request(
+            ChangeRequest::Remove | ChangeRequest::Keep(_) | ChangeRequest::Enable(_),
+        ) => {
             judged.refuse_player_files(expansion, &[])?;
         }
     }
@@ -283,26 +292,31 @@ fn judge_names(
         return Err(ExpansionError::Foreign);
     }
     let trees = looked.trees();
-    if judging == Judging::NewTree && trees.len() > 1 {
+    // A new tree cannot stand beside both, and a switch cannot rename one onto the other.
+    let one_tree = matches!(
+        judging,
+        Judging::NewTree | Judging::Request(ChangeRequest::Enable(_))
+    );
+    if one_tree && trees.len() > 1 {
         return Err(ExpansionError::Conflict);
     }
-    let (receipt_stands, receipt) = match looked.receipt {
+    let (receipt_stands, receipt, unreadable) = match looked.receipt {
         Entry::File => {
             let path = folder.join(EXPANSION_RECEIPT);
             match ExpansionReceipt::read(&path, expansion, running, layout) {
-                Ok(ReceiptRead::Writable(receipt)) => (true, Some(*receipt)),
+                Ok(ReceiptRead::Writable(receipt)) => (true, Some(*receipt), None),
                 Ok(ReceiptRead::Newer(_)) => return Err(ExpansionError::NewerReceipt),
                 Err(ReceiptProblem::Links { path }) => {
                     return Err(ExpansionError::Links { path });
                 }
                 // Gone since it was looked at: none stands.
-                Err(ReceiptProblem::Missing) => (false, None),
+                Err(ReceiptProblem::Missing) => (false, None, None),
                 // A receipt that cannot be read is put aside, as a repair puts aside what it
                 // replaces.
-                Err(ReceiptProblem::Unreadable { .. }) => (true, None),
+                Err(ReceiptProblem::Unreadable { detail }) => (true, None, Some(detail)),
             }
         }
-        _ => (false, None),
+        _ => (false, None, None),
     };
     let retire: Vec<&'static str> = match judging {
         Judging::NewTree | Judging::Request(ChangeRequest::Remove) => trees
@@ -319,6 +333,25 @@ fn judge_names(
             trees
                 .iter()
                 .filter(|&&tree| tree != kept)
+                .map(|tree| tree.as_str())
+                .collect()
+        }
+        Judging::Request(ChangeRequest::Enable(enabled)) => {
+            if trees.is_empty() {
+                return Err(ExpansionError::Absent);
+            }
+            // A tree the launcher wrote no receipt for is no tree of its to switch, and where its
+            // receipt cannot be read the dump it remembers cannot be held outside the tree.
+            if !receipt_stands {
+                return Err(ExpansionError::Foreign);
+            }
+            if let Some(detail) = unreadable {
+                return Err(ExpansionError::ReceiptUnreadable { detail });
+            }
+            let asked = switched_to(enabled);
+            trees
+                .iter()
+                .filter(|&&tree| tree != asked)
                 .map(|tree| tree.as_str())
                 .collect()
         }

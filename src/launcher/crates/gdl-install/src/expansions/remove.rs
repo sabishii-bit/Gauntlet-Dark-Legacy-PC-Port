@@ -89,6 +89,7 @@ pub(crate) fn remove_with(
         root,
         expansion,
         ChangeRequest::Remove,
+        ExpansionChange::Remove,
         running,
         job,
         settings,
@@ -138,6 +139,7 @@ pub(crate) fn keep_with(
         root,
         expansion,
         ChangeRequest::Keep(kept),
+        ExpansionChange::Discard,
         running,
         job,
         settings,
@@ -145,11 +147,12 @@ pub(crate) fn keep_with(
 }
 
 /// Takes out of `expansion`'s folder what `request` asks, a removal or a discard, as [`remove`]
-/// and [`keep`] say.
+/// and [`keep`] say, its journal recording it as `change`.
 fn take_out(
     root: &Path,
     expansion: Expansion,
     request: ChangeRequest,
+    change: ExpansionChange,
     running: &Version,
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
@@ -161,10 +164,6 @@ fn take_out(
     let judging = Judging::Request(request);
     let (_lock, judged) =
         judged_under_lock(root, expansion, judging, running, job, settings).map_err(unchanged)?;
-    let change = match request {
-        ChangeRequest::Remove => ExpansionChange::Remove,
-        ChangeRequest::Keep(_) => ExpansionChange::Discard,
-    };
     // A removal always finds a name to take; a discard finds none where the tree kept stands
     // alone, which is as the player asked.
     if judged.retire.is_empty() {
@@ -351,7 +350,7 @@ fn clean_up(swap: &Swap<'_>, places: &Places, journal: &JournalFile) -> Result<(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::BTreeMap;
     use std::ffi::OsStr;
     use std::fs;
@@ -444,6 +443,7 @@ mod tests {
             ChangeRequest::Keep(kept) => {
                 keep_with(root, expansion, kept, &running(), job, settings)
             }
+            other => panic!("{other:?} takes nothing out of the expansion's folder"),
         }
     }
 
@@ -506,12 +506,12 @@ mod tests {
     }
 
     /// Writes `settings` as the game's settings in the installation at `root`.
-    fn write_settings(root: &Path, settings: &[u8]) {
+    pub(in crate::expansions) fn write_settings(root: &Path, settings: &[u8]) {
         fs::write(root.join(CONFIG_FOLDER).join(SETTINGS_FILE), settings).unwrap();
     }
 
     /// The settings that name `directory` as the save folder.
-    fn naming(directory: &str) -> Vec<u8> {
+    pub(in crate::expansions) fn naming(directory: &str) -> Vec<u8> {
         pretty_json(&json!({"save": {"directory": directory}}))
     }
 
@@ -524,7 +524,7 @@ mod tests {
     }
 
     /// Makes the receipt in the expansion's folder `folder` one a later launcher wrote.
-    fn newer_receipt(folder: &Path) {
+    pub(in crate::expansions) fn newer_receipt(folder: &Path) {
         let path = folder.join(EXPANSION_RECEIPT);
         let mut receipt: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         receipt["minLauncher"] = json!("9.0.0");
@@ -533,7 +533,7 @@ mod tests {
 
     /// Puts, in place of the tree `tree` in the N64 expansion's folder `folder`, a link to a folder
     /// beside the installation.
-    fn link_at(folder: &Path, tree: &str) {
+    pub(in crate::expansions) fn link_at(folder: &Path, tree: &str) {
         fs::remove_dir_all(folder.join(tree)).unwrap();
         let elsewhere = folder.parent().unwrap().parent().unwrap().join("elsewhere");
         fs::create_dir(&elsewhere).unwrap();
@@ -542,7 +542,7 @@ mod tests {
 
     /// Makes the game's settings in the installation the N64 expansion's folder `folder` lies in
     /// name a save folder inside its tree `tree`.
-    fn saves_inside(folder: &Path, tree: &str) {
+    pub(in crate::expansions) fn saves_inside(folder: &Path, tree: &str) {
         write_settings(
             folder.parent().unwrap(),
             &naming(&format!("n64/{tree}/saves")),
@@ -551,14 +551,14 @@ mod tests {
 
     /// Makes the game's settings in the installation the expansion's folder `folder` lies in
     /// longer than they may be read.
-    fn settings_unread(folder: &Path) {
+    pub(in crate::expansions) fn settings_unread(folder: &Path) {
         let past = usize::try_from(MAX_JSON_LEN).unwrap() + 1;
         write_settings(folder.parent().unwrap(), &vec![b' '; past]);
     }
 
     /// Keeps a dump inside the tree `tree` of the expansion's folder `folder`, which its receipt
     /// remembers.
-    fn dump_inside(folder: &Path, tree: &str) {
+    pub(in crate::expansions) fn dump_inside(folder: &Path, tree: &str) {
         let inside = folder.join(tree).join("legends.z64");
         fs::write(&inside, b"a dump").unwrap();
         remembering(folder, &inside);
@@ -566,7 +566,10 @@ mod tests {
 
     /// Every entry of the installation at `root` outside the launcher's state and `expansion`'s
     /// folder, each with its time of change.
-    fn outside(root: &Path, expansion: Expansion) -> BTreeMap<PathBuf, EntryState> {
+    pub(in crate::expansions) fn outside(
+        root: &Path,
+        expansion: Expansion,
+    ) -> BTreeMap<PathBuf, EntryState> {
         snapshot(root)
             .unwrap()
             .into_iter()
@@ -1332,7 +1335,7 @@ mod tests {
 
     /// A folder laid out for a refusal: the folder of the test's own, and the installation's
     /// folder in it.
-    type Laid = (TempDir, PathBuf);
+    pub(in crate::expansions) type Laid = (TempDir, PathBuf);
 
     /// An installation with the N64 expansion's tree that is on and its receipt, with `change`
     /// then made to what stands in the expansion's folder.
@@ -1345,7 +1348,7 @@ mod tests {
 
     /// A folder holding no installation of the launcher's, an alpha installation's names when
     /// `alpha`.
-    fn no_installation(alpha: bool) -> Laid {
+    pub(in crate::expansions) fn no_installation(alpha: bool) -> Laid {
         let dir = tempfile::tempdir().unwrap();
         let root = folder_in(dir.path(), "install");
         if alpha {
@@ -1577,6 +1580,7 @@ mod tests {
                     lay_both(&root);
                     kept.other().as_str()
                 }
+                other => panic!("{other:?} takes nothing out of the expansion's folder"),
             };
             let tree = root.join("n64").join(name);
             let device_of = |path: &Path| -> io::Result<u64> {

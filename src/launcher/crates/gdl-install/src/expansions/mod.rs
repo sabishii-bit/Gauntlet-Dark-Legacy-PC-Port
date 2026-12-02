@@ -20,6 +20,7 @@ mod settings;
 mod stage;
 mod status;
 mod swap;
+mod toggle;
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -49,6 +50,7 @@ pub use receipt::{
 pub(crate) use recover::recover_expansion;
 pub use remove::{keep, remove};
 pub use status::{ExpansionState, ExpansionStatus, StatusReason, status};
+pub use toggle::set_enabled;
 
 use crate::catalog::UsedCopy;
 use crate::folder::LockError;
@@ -59,6 +61,10 @@ use crate::recover::RecoverError;
 /// The phase in which a removal of an expansion, or the discard of the one of its two trees not
 /// kept, once the game is closed, moves the launcher's names out of the expansion's folder.
 pub const REMOVE: PhaseId = PhaseId("remove");
+
+/// The phase in which a switch of an expansion off or on, once the game is closed, renames its
+/// tree within the expansion's folder.
+pub const TOGGLE: PhaseId = PhaseId("toggle");
 
 /// The phase in which the recovery of whatever jobs were left in an installation finishes or
 /// takes back a change to an expansion.
@@ -427,6 +433,7 @@ pub(crate) mod tests {
     use super::remove::{keep_with, remove_with};
     use super::settings::ExpansionSettings;
     use super::status::tests::{install as lay_out, installation};
+    use super::toggle::set_enabled_with;
     use super::{
         EXPANSION_RECEIPT, EXTRACTED, ExpansionChange, ExpansionError, ExpansionFailure,
         ExpansionRefusal, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, PlayerFiles, TreeName,
@@ -705,7 +712,7 @@ pub(crate) mod tests {
     ) -> Result<(), ExpansionFailure>;
 
     /// Every change to an expansion, each over what it needs standing.
-    fn every_change() -> [Change; 4] {
+    fn every_change() -> [Change; 5] {
         [
             Change {
                 name: "an install",
@@ -745,6 +752,16 @@ pub(crate) mod tests {
                     keep_with(root, expansion, TreeName::On, &running(), job, settings).map(drop)
                 },
                 after: ExpansionState::On,
+            },
+            Change {
+                name: "a switch",
+                lay: |root, expansion| {
+                    lay_out(root, expansion, TreeName::On);
+                },
+                make: |root, expansion, _, job, settings| {
+                    set_enabled_with(root, expansion, false, &running(), job, settings).map(drop)
+                },
+                after: ExpansionState::Off,
             },
         ]
     }

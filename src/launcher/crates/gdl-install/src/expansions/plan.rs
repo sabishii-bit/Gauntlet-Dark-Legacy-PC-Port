@@ -21,6 +21,7 @@ use super::names::TreeName;
 use super::receipt::VerifiedBy;
 use super::settings::ExpansionSettings;
 use super::status::{ExpansionStatus, status_with};
+use super::toggle::switched_to;
 
 /// Which change an install or a repair makes, as the expansion's folder calls for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,6 +177,10 @@ pub enum ChangeRequest {
     /// Where both trees stand, the one named kept and the other removed; the receipt and every
     /// other name in the expansion's folder stay.
     Keep(TreeName),
+    /// The expansion switched on, when `true`, or off: its tree renamed to the name the game
+    /// looks under, or to the one it passes by; the receipt, every file of the tree and every
+    /// other name in the expansion's folder stay.
+    Enable(bool),
 }
 
 /// What a change to an expansion other than an install or a repair would do, judged as its job
@@ -187,9 +192,10 @@ pub struct ChangePlan {
     /// The change asked for.
     pub request: ChangeRequest,
     /// Whether what stands is already as the change asks, so that it would change nothing: the
-    /// tree to keep standing alone.
+    /// tree to keep standing alone, or the tree a switch asks for standing already.
     pub nothing_to_do: bool,
-    /// The tree the change switches, keeps, checks or adopts; none for a removal.
+    /// The tree the change keeps, checks or adopts, or the one a switch leaves standing; none for
+    /// a removal.
     pub tree: Option<TreeName>,
     /// The names the launcher owns that the change would move or put aside, in the order of its
     /// names.
@@ -198,7 +204,7 @@ pub struct ChangePlan {
     /// byte order.
     pub kept: Vec<String>,
     /// How much the trees a removal or a discard puts aside hold together; none where it puts
-    /// no tree aside.
+    /// no tree aside, and for a switch, which reads none of the tree it renames.
     pub size: Option<TreeSize>,
     /// What stands now; [`ExpansionState::Installing`](super::ExpansionState::Installing) for an
     /// unfinished change, which the job recovers first.
@@ -217,8 +223,11 @@ pub struct ChangePlan {
 /// for, and where the dump its receipt remembers or the game's save folder lies inside what it
 /// moves. Keeping one tree is refused where that tree does not stand, and where the dump the
 /// receipt remembers or the game's save folder lies inside the other tree, which it removes; with
-/// no other tree standing there is nothing to do. The trees the change would put aside are then
-/// measured, a walk that refuses a tree refusing the plan.
+/// no other tree standing there is nothing to do. A switch is refused where no tree stands, where
+/// both do, where its receipt is missing or cannot be read, and where the dump the receipt
+/// remembers or the game's save folder lies inside the tree it renames; with the tree asked for
+/// standing already there is nothing to do. The trees a removal or a discard would put aside are
+/// then measured, a walk that refuses a tree refusing the plan.
 pub fn plan_change(
     root: &Path,
     expansion: Expansion,
@@ -253,8 +262,13 @@ pub(crate) fn plan_change_with(
     let (tree, nothing_to_do) = match request {
         ChangeRequest::Remove => (None, false),
         ChangeRequest::Keep(kept) => (Some(kept), judged.retire.is_empty()),
+        ChangeRequest::Enable(enabled) => (Some(switched_to(enabled)), judged.retire.is_empty()),
     };
-    let size = retired_size(&judged, expansion)?;
+    let size = match request {
+        ChangeRequest::Remove | ChangeRequest::Keep(_) => retired_size(&judged, expansion)?,
+        // A switch renames its tree where it stands, reading none of it.
+        ChangeRequest::Enable(_) => None,
+    };
     Ok(ChangePlan {
         expansion,
         request,
