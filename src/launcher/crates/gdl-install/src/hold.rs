@@ -429,8 +429,7 @@ mod tests {
     fn keep_in_use(executable: &Path, how_long: Duration) -> thread::JoinHandle<()> {
         use std::os::windows::fs::OpenOptionsExt;
 
-        /// FILE_SHARE_READ: what a handle that lets others only read beside it shares.
-        const SHARE_READ: u32 = 0x1;
+        use crate::test_platform::SHARE_READ;
 
         fs::write(executable, b"not a real executable").unwrap();
         let held = fs::OpenOptions::new()

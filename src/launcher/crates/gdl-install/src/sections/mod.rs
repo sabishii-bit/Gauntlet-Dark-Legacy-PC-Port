@@ -2076,8 +2076,8 @@ mod tests {
 
         use gdl_files::retry_locked;
 
-        /// The share mode of a handle that lets others read the file, and nothing more.
-        const FILE_SHARE_READ: u32 = 0x1;
+        use crate::test_platform::SHARE_READ;
+
         /// What Windows refuses a rename with while another handle does not share deletion.
         const ERROR_SHARING_VIOLATION: i32 = 32;
 
@@ -2089,7 +2089,7 @@ mod tests {
         let held = retry_locked(|| {
             OpenOptions::new()
                 .read(true)
-                .share_mode(FILE_SHARE_READ)
+                .share_mode(SHARE_READ)
                 .open(&path)
         })
         .unwrap();

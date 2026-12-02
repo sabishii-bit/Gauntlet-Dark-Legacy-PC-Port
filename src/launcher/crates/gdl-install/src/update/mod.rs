@@ -993,6 +993,8 @@ mod tests {
         ExpansionRecovery, RecoverError, Recovered, UpdateRecovery, recover_with,
     };
     use crate::sections::{RUNTIME_SECTION, Sections, SectionsError};
+    #[cfg(windows)]
+    use crate::test_platform::SHARE_READ;
     use crate::test_platform::{other_platform, this_platform};
 
     /// The version the tests' installations are of.
@@ -1798,11 +1800,6 @@ mod tests {
     /// programs looks at.
     #[cfg(windows)]
     const DOS_STUB_MESSAGE: &[u8] = b"cannot be run in DOS mode";
-
-    /// FILE_SHARE_READ: what a handle that lets others only read beside it shares, as a scanner's
-    /// look at a downloaded file, or a program still reading an installed file it opened, may.
-    #[cfg(windows)]
-    const SHARE_READ: u32 = 0x1;
 
     /// The program running these tests, a real linker's output with no signature: a program whose
     /// resources the system edits, and that it maps as it maps a library a game loads.

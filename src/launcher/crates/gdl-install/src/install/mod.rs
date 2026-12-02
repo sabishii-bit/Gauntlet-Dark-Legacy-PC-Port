@@ -652,7 +652,7 @@ pub(crate) mod tests {
         deny_writes, folder_names, fst, icon_disc_receipt, icon_iso, iso_of,
         players_gamecube_image, players_gamecube_tree, repository_root, sha256_hex, snapshot,
         snapshot_outside, symlink_file, symlink_file_where_allowed, synthetic_ciso, synthetic_iso,
-        tiny_elf, tiny_pe, tpl, tree_entries,
+        tiny_elf, tiny_pe, tree_entries,
     };
     #[cfg(windows)]
     use gdl_fixtures::{deny_writes_below, fake_sign, long_root};
@@ -687,6 +687,7 @@ pub(crate) mod tests {
     use crate::icon::IconError;
     #[cfg(windows)]
     use crate::icon::tests::assert_carries_the_golden_icon;
+    use crate::icon::tests::built;
     #[cfg(windows)]
     use crate::icon::{DISC_ICON, personalise};
     use crate::inspect::FolderState;
@@ -709,6 +710,9 @@ pub(crate) mod tests {
 
     /// The bytes the icon disc's files hold: `WAR.WAD`'s 32, `TOWER.WAD`'s 5 and its icon's 192.
     const ICON_DISC_BYTES: u64 = 32 + 5 + 192;
+
+    /// The icon tests' name, in the icon vectors, of the icon disc's TPL.
+    const ICON_DISC_TPL: &str = "rgb5a3";
 
     /// The machine Windows on ARM64 names itself by, which runs x64 programs only by emulating
     /// them.
@@ -1709,7 +1713,7 @@ pub(crate) mod tests {
     fn disc_with_an_empty_file() -> Vec<u8> {
         const WAR_AT: usize = 0x2000;
         const TOWER_AT: usize = 0x2800;
-        let icon = tpl(5, 8, 8);
+        let icon = built(ICON_DISC_TPL);
         let war = [b'A'; 16];
         let table = fst(&[
             FstEntry::folder("Gauntlet", 0, 7),
@@ -3015,10 +3019,6 @@ pub(crate) mod tests {
         assert_eq!(platform::execution_state(), before);
     }
 
-    /// The icon tests' name, in the icon vectors, of the icon disc's TPL.
-    #[cfg(windows)]
-    const ICON_DISC_TPL: &str = "rgb5a3";
-
     /// The icon disc and a launcher file whose runtime's executable is a copy of the program
     /// running these tests, a real linker's output with no signature, which the runtime holds as
     /// it is rather than deflated, so that its megabytes build fast; and the program's bytes.
@@ -3084,7 +3084,7 @@ pub(crate) mod tests {
             installed.receipt.installed_digests,
             BTreeMap::from([(name.to_owned(), sha256_hex(&personalised))])
         );
-        let icon = tpl(5, 8, 8);
+        let icon = built(ICON_DISC_TPL);
         let recorded = installed
             .receipt
             .disc_icon

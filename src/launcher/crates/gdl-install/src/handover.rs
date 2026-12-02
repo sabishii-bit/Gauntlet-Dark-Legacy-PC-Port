@@ -2067,8 +2067,8 @@ mod tests {
         {
             use std::os::windows::fs::OpenOptionsExt;
 
-            /// FILE_SHARE_READ: what a handle that lets others only read beside it shares.
-            const SHARE_READ: u32 = 0x1;
+            use crate::test_platform::SHARE_READ;
+
             options.share_mode(SHARE_READ);
         }
         options.open(path).unwrap()
