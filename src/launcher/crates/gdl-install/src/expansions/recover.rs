@@ -5,9 +5,11 @@
 //! Before anything moves, each name the journal moves is looked for in its places: what stood
 //! under the name before the change, in the expansion's folder or in the retired folder it is put
 //! aside into, and what the change puts in place, in the staging or in the expansion's folder. A
-//! name found in both of its places or in neither, but what a rollback took back and then removed
-//! with the staging, and a receipt in the expansion's folder that is neither the one the change
-//! put aside nor the journal's, leave everything as it stands. Then:
+//! name found in both of its places, or in neither, leaves everything as it stands, but one that a
+//! rollback took back into the staging and then removed with it, whether that removal finished or
+//! stopped part-way. So do a name the change put in place that still stands in the expansion's
+//! folder once that removal began, which is not the change's, and a receipt in the expansion's
+//! folder that is neither the one the change put aside nor the journal's. Then:
 //!
 //! - an install or a repair staged is taken back: nothing moved, so its stagings and its journal
 //!   go;
@@ -85,6 +87,9 @@ enum New {
     Staged,
     /// In the expansion's folder.
     InFolder,
+    /// Nowhere, once the change rolls back: its rollback took it back into the staging and then
+    /// removed it with the staging, or with the part of the staging it removed before it stopped.
+    Removed,
 }
 
 /// Where a name a change moves stands, as its recovery finds it before it moves anything.
@@ -94,8 +99,7 @@ struct Placed {
     name: &'static str,
     /// Where what stood under it before the change stands, when the change puts it aside.
     old: Option<Old>,
-    /// Where what the change puts in place under it stands, when the change publishes it and a
-    /// rollback has not removed it with the staging.
+    /// Where what the change puts in place under it stands, when the change publishes it.
     new: Option<New>,
 }
 
@@ -359,7 +363,9 @@ impl Recovery<'_> {
 
     /// Refuses to take back the change of `journal`, its names placed as `placed` says, when a name
     /// it put in place stands in the expansion's folder and the staging it is to go back into is
-    /// gone, before anything is moved.
+    /// gone, or is being removed, before anything is moved. A rollback takes every such name back
+    /// into the staging before it removes the staging, so one that stands there once that removal
+    /// began is not the change's to take.
     fn ready_to_take_back(
         &self,
         journal: &ExpansionJournal,
@@ -369,11 +375,13 @@ impl Recovery<'_> {
             return Ok(());
         };
         let staging = journal.staging.as_ref().map(|name| self.state.join(name));
-        if staging.is_some_and(|staging| is_folder(&staging)) {
+        let removing = placed.iter().any(|place| place.new == Some(New::Removed));
+        if !removing && staging.is_some_and(|staging| is_folder(&staging)) {
             Ok(())
         } else {
             Err(inconsistent(format!(
-                "{} stands in the expansion's folder, and the staging it came from is gone",
+                "{} stands in the expansion's folder, and the staging it came from is gone or \
+                 being removed",
                 place.name
             )))
         }
@@ -384,15 +392,13 @@ impl Recovery<'_> {
     /// the expansion's folder stands what stood there before the change until it is put aside,
     /// and what the change puts in place once it is. A name found in both of its places, or in
     /// neither, is [`ExpansionError::Inconsistent`], but for a name the change puts in place once
-    /// its rollback removed the staging: the rollback moved every such name back into the staging
-    /// first, so one that stands nowhere then went with it.
+    /// it rolls back, [`New::Removed`]: the rollback moves every such name back into the staging
+    /// before it removes the staging, so one that stands nowhere went with it, whether that
+    /// removal finished or stopped part-way, as one that a held file or a crash stops leaves it.
     fn placed(&self, journal: &ExpansionJournal) -> Result<Vec<Placed>, ExpansionError> {
         let staging = journal.staging.as_ref().map(|name| self.state.join(name));
         let retired = journal.retired.as_ref().map(|name| self.state.join(name));
-        let staging_removed = match &staging {
-            Some(staging) if journal.phase == ExpansionPhase::RollingBack => !is_there(staging)?,
-            _ => false,
-        };
+        let rolling_back = journal.phase == ExpansionPhase::RollingBack;
         let mut placed = Vec::new();
         for name in OWNED_NAMES {
             let retires = journal.retire.iter().any(|listed| listed == name);
@@ -422,7 +428,7 @@ impl Recovery<'_> {
                 (true, true, false) => Some(New::Staged),
                 (true, false, true) => Some(New::InFolder),
                 (true, true, true) => return Err(both(name, "staging")),
-                (true, false, false) if staging_removed => None,
+                (true, false, false) if rolling_back => Some(New::Removed),
                 (true, false, false) => return Err(neither(name, "staging")),
             };
             placed.push(Placed { name, old, new });
@@ -962,6 +968,79 @@ mod tests {
         let folder = entries(&folder_of(&root, N64));
         let recovery = recovered(&root, N64);
         left_inconsistent(&recovery, &root, &journal);
+        assert_eq!(entries(&folder_of(&root, N64)), folder);
+    }
+
+    /// What a rollback that stopped part-way through removing its staging left in it.
+    #[derive(Clone, Copy, Debug)]
+    enum PartLeft {
+        /// The tree, the receipt gone before it.
+        Tree,
+        /// The receipt, the tree gone before it.
+        Receipt,
+        /// Nothing but the staging folder itself.
+        Nothing,
+    }
+
+    /// Removes from the staging `journal` names in the installation at `root`, as [`stage`] filled
+    /// it, all but what `left` says, as a removal of it that stopped part-way leaves it.
+    fn partly_removed(root: &Path, journal: &ExpansionJournal, left: PartLeft) {
+        let staging = staging_of(root, journal);
+        if !matches!(left, PartLeft::Tree) {
+            fs::remove_dir_all(staging.join(EXTRACTED)).unwrap();
+        }
+        if !matches!(left, PartLeft::Receipt) {
+            fs::remove_file(staging.join(EXPANSION_RECEIPT)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_rollback_stopped_while_removing_its_staging_is_finished_by_the_next() {
+        // A rollback took the new tree and receipt back into the staging and stopped part-way
+        // through removing it, as a file held past the wait or a crash leaves it: whatever of the
+        // staging it left, the next start finishes taking the change back.
+        for left in [PartLeft::Tree, PartLeft::Receipt, PartLeft::Nothing] {
+            // A repair's, the old tree and its receipt back in the expansion's folder.
+            let (_dir, root) = installation();
+            lay_out(&root, N64, TreeName::On);
+            let folder = folder_of(&root, N64);
+            let before = entries(&folder);
+            let journal = journal_at(ExpansionChange::Repair, N64, ExpansionPhase::RollingBack);
+            stage(&root, &journal);
+            partly_removed(&root, &journal, left);
+            fs::create_dir(retired_of(&root, &journal)).unwrap();
+            write(&root, N64, &journal);
+            assert_eq!(recovered(&root, N64), rolled_back(), "a repair, {left:?}");
+            assert_eq!(entries(&folder), before, "a repair, {left:?}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "a repair, {left:?}");
+            // An install's, once it removed the expansion's folder it made.
+            let (_dir, root) = installation();
+            let journal = journal_at(ExpansionChange::Install, N64, ExpansionPhase::RollingBack);
+            stage(&root, &journal);
+            partly_removed(&root, &journal, left);
+            write(&root, N64, &journal);
+            assert_eq!(recovered(&root, N64), rolled_back(), "an install, {left:?}");
+            assert!(!folder_of(&root, N64).exists(), "an install, {left:?}");
+            assert_eq!(
+                leftovers(&root),
+                Vec::<String>::new(),
+                "an install, {left:?}"
+            );
+        }
+        // A tree standing where the install puts it once that removal began is not the change's,
+        // which the rollback took back before: it is left as it is, with the journal.
+        let (_dir, root) = installation();
+        let journal = journal_at(ExpansionChange::Install, N64, ExpansionPhase::RollingBack);
+        stage(&root, &journal);
+        partly_removed(&root, &journal, PartLeft::Nothing);
+        let tree = folder_of(&root, N64).join(EXTRACTED);
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join("other.bin"), b"another's").unwrap();
+        write(&root, N64, &journal);
+        let staging = entries(&staging_of(&root, &journal));
+        let folder = entries(&folder_of(&root, N64));
+        left_inconsistent(&recovered(&root, N64), &root, &journal);
+        assert_eq!(entries(&staging_of(&root, &journal)), staging);
         assert_eq!(entries(&folder_of(&root, N64)), folder);
     }
 
