@@ -101,6 +101,26 @@ pub(crate) fn check_with(
     let (_lock, judged) =
         judged_under_lock(root, expansion, judging, running, job, settings).map_err(unchanged)?;
     job.progress.phase(VERIFY);
+    let report = read_tree(&judged, expansion, job, settings).map_err(unchanged)?;
+    if judged.receipt.is_some() {
+        // Looked at once more, so that a cancel made once the tree was read writes nothing.
+        job.cancel
+            .check()
+            .map_err(|_| unchanged(ExpansionError::Cancelled))?;
+    }
+    record_check(&judged, expansion, report, settings)
+}
+
+/// Reads `expansion`'s tree that `judged` names, `judged.tree`, against its manifests, and a
+/// Dreamcast tree against the fingerprints of the trust in `settings` too, as [`verify_tree`] reads
+/// one, its progress and cancel taken from `job`: a tree it cannot read is
+/// [`ExpansionError::Verify`], and a cancel [`ExpansionError::Cancelled`]. Nothing is written.
+pub(super) fn read_tree(
+    judged: &Judged,
+    expansion: Expansion,
+    job: &Job<'_>,
+    settings: &ExpansionSettings<'_>,
+) -> Result<VerifyReport, ExpansionError> {
     let top = judged
         .root
         .join(expansion.as_str())
@@ -110,8 +130,21 @@ pub(crate) fn check_with(
         Expansion::N64 => None,
         Expansion::Dreamcast => settings.trust.fingerprints.as_ref(),
     };
-    let report = verify_tree(&top, expansion, fingerprints, job)
-        .map_err(|error| unchanged(verify_failure(error)))?;
+    verify_tree(&top, expansion, fingerprints, job).map_err(verify_failure)
+}
+
+/// Records what reading `expansion`'s tree `judged.tree` found, `report`, in the receipt of this
+/// launcher's that `judged` found beside it, asking the world through `settings`: the receipt
+/// written anew, as [`write_receipt`] writes one for a check, recording when the read was made and
+/// whether it found the tree whole with each manifest of the digest the receipt pins it to,
+/// everything else in it as it was. Where `judged` found no such receipt, nothing is written, and
+/// the check pins nothing.
+pub(super) fn record_check(
+    judged: &Judged,
+    expansion: Expansion,
+    report: VerifyReport,
+    settings: &ExpansionSettings<'_>,
+) -> Result<ExpansionChecked, ExpansionFailure> {
     let Some(old) = &judged.receipt else {
         return Ok(ExpansionChecked {
             tree: judged.tree,
@@ -127,12 +160,8 @@ pub(crate) fn check_with(
         intact: report.is_intact() && pins_hold,
         ..old.clone()
     };
-    // Looked at once more, so that a cancel made once the tree was read writes nothing.
-    job.cancel
-        .check()
-        .map_err(|_| unchanged(ExpansionError::Cancelled))?;
     let notices = write_receipt(
-        &judged,
+        judged,
         expansion,
         ExpansionChange::Check,
         &receipt,
@@ -472,7 +501,7 @@ pub(super) mod tests {
     const CHECKED_AT: u64 = 1_796_119_384 + 86_400;
 
     /// [`CHECKED_AT`] as a receipt records it.
-    const CHECKED_TEXT: &str = "2026-12-02T10:03:04Z";
+    pub(in crate::expansions) const CHECKED_TEXT: &str = "2026-12-02T10:03:04Z";
 
     /// The tests' clock as a check reads it: always [`CHECKED_AT`].
     fn checked_at() -> SystemTime {
@@ -481,7 +510,7 @@ pub(super) mod tests {
 
     /// The world beyond the folder as the tests give it, `faults` passed and the clock
     /// [`checked_at`]'s.
-    fn a_day_on(faults: &dyn FaultPoints) -> ExpansionSettings<'_> {
+    pub(in crate::expansions) fn a_day_on(faults: &dyn FaultPoints) -> ExpansionSettings<'_> {
         ExpansionSettings {
             clock: &checked_at,
             ..standing_in(faults, &FOLDERS)

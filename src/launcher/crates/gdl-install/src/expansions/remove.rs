@@ -3,7 +3,8 @@
 //! installation's lock once whatever jobs were left in it are recovered, and, once the game is
 //! closed, every name the change takes out of the expansion's folder moved into a retired folder
 //! of the launcher's state under a journal, one at a time, and removed with that folder. A removal
-//! takes every name the launcher owns that stands there; a discard takes the tree not kept alone.
+//! takes every name the launcher owns that stands there; a discard takes the tree not kept alone,
+//! and beside a receipt of the launcher's first reads the tree kept and records the read in it.
 //! The player's saves, the game's files, the other expansion and every other name in the
 //! expansion's folder stay as they stand; the expansion's folder goes only when a removal leaves
 //! nothing in it.
@@ -15,6 +16,7 @@ use gdl_files::{Job, Staging, no_links};
 use gdl_release::Version;
 use serde_json::Map;
 
+use super::check::{read_tree, record_check};
 use super::install::{game_closed, judged_under_lock, unchanged};
 use super::journal::{ExpansionChange, ExpansionJournal, ExpansionPhase, JournalFile};
 use super::judge::{Judged, Judging};
@@ -23,7 +25,7 @@ use super::plan::ChangeRequest;
 use super::recover::remove_emptied_folder;
 use super::settings::ExpansionSettings;
 use super::swap::Swap;
-use super::{ExpansionError, ExpansionFailure, ExpansionNotice, ExpansionRemoved, REMOVE};
+use super::{ExpansionError, ExpansionFailure, ExpansionNotice, ExpansionRemoved, REMOVE, VERIFY};
 use crate::awake::keep_awake;
 use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
 use crate::faults::FaultPoint;
@@ -107,6 +109,16 @@ pub(crate) fn remove_with(
 ///   done, and the job ends at once, changing nothing and waiting for no game;
 /// - neither the dump the receipt remembers nor the game's save folder may lie inside the tree
 ///   that goes, [`ExpansionError::PlayerFilesInside`] otherwise;
+/// - beside a receipt of this launcher's, which cannot tell which of the two trees it was written
+///   for, the tree kept is read first, in a `verify` phase between `checkInstalled` and `remove`,
+///   as [`check`](fn@super::check) reads a tree, a tree it cannot read refused as
+///   [`ExpansionError::Verify`]; and once the game is found closed, before anything is taken out,
+///   that read is recorded in the receipt as a check records one, under a journal of its own,
+///   so that the receipt is left to describe the tree kept as it was read: whole, or damaged, or
+///   not holding the manifests it pins. The keep can be cancelled while it reads the tree and once
+///   it has read it, as while it holds, a cancel changing nothing. A failure writing the receipt
+///   is a check's, with what that leaves, and nothing is taken out; a failure from there on is the
+///   discard's, the check recorded standing;
 /// - its journal records a discard of that tree, whose one move is the one from which the change
 ///   stands; and the expansion's folder, where the tree kept stands, is never removed.
 pub fn keep(
@@ -171,11 +183,29 @@ fn take_out(
             expansion,
             retired: Vec::new(),
             kept: judged.kept,
+            checked: None,
             notices: Vec::new(),
         });
     }
+    // The receipt stays beside the tree kept, which it may not have been written for: that tree
+    // is read first, so that the receipt is left to describe a tree the launcher has read.
+    let read = if matches!(request, ChangeRequest::Keep(_)) && judged.keep_reads() {
+        job.progress.phase(VERIFY);
+        let report = read_tree(&judged, expansion, job, settings).map_err(unchanged)?;
+        // Looked at once more, so that a cancel made once the tree was read changes nothing.
+        job.cancel
+            .check()
+            .map_err(|_| unchanged(ExpansionError::Cancelled))?;
+        Some(report)
+    } else {
+        None
+    };
     job.progress.phase(REMOVE);
     game_closed(&judged.root, job, settings).map_err(unchanged)?;
+    let checked = match read {
+        Some(report) => Some(record_check(&judged, expansion, report, settings)?),
+        None => None,
+    };
     let swap = Swap::new(&judged.root, expansion, settings);
     let (mut journal, places) = begin(&judged, expansion, change, &swap)?;
     if let Err(error) = retire_names(&swap, &places, journal.journal()) {
@@ -200,6 +230,7 @@ fn take_out(
         expansion,
         retired: judged.retire.iter().map(|&name| name.to_owned()).collect(),
         kept: judged.kept,
+        checked,
         notices,
     })
 }
@@ -359,8 +390,10 @@ pub(super) mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use gdl_extract::Expansion;
-    use gdl_files::{Cancel, Hold, Job, MAX_JSON_LEN, rename_noreplace};
+    use gdl_extract::{Expansion, N64_MANIFEST};
+    use gdl_files::{
+        Cancel, Hold, Job, MAX_JSON_LEN, PhaseId, Progress, RelPath, rename_noreplace,
+    };
     use gdl_fixtures::{
         EntryState, backdate, link_folder, make_alpha_markers, pretty_json, snapshot, tree_entries,
     };
@@ -368,11 +401,12 @@ pub(super) mod tests {
     use tempfile::TempDir;
 
     use super::{keep_with, remove_with};
+    use crate::expansions::check::tests::{CHECKED_TEXT, a_day_on};
     use crate::expansions::guard::tests::{naming, write_settings};
     use crate::expansions::install::tests::{
-        FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, bytes_as_they_are, contents, folder_in,
-        installed, journal_at, leftovers, n64_dump, names_in, quiet, recovered_at, refused,
-        standing_in, tree_at,
+        Dumps, FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, bytes_as_they_are, contents,
+        folder_in, installed, installed_with, journal_at, leftovers, n64_dump, names_in, quiet,
+        receipt_bytes, recovered_at, refused, standing_in, tree_at,
     };
     use crate::expansions::journal::tests::{LEFT_BY_OTHER_JOBS, running, write_journal};
     use crate::expansions::plan::plan_change_with;
@@ -382,8 +416,8 @@ pub(super) mod tests {
     };
     use crate::expansions::{
         ChangeRequest, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError,
-        ExpansionFailure, ExpansionNotice, ExpansionRemoved, ExpansionState, PlayerFiles, REMOVE,
-        StatusReason, TreeName, retired_prefix, status,
+        ExpansionFailure, ExpansionNotice, ExpansionReceipt, ExpansionRemoved, ExpansionState,
+        PlayerFiles, REMOVE, StatusReason, TreeName, VERIFY, retired_prefix, status,
     };
     use crate::faults::{FailAt, FaultPoint, Faults, NoFaults, OnPass};
     use crate::folder::{LOCK_FILE, STATE_DIR};
@@ -459,10 +493,46 @@ pub(super) mod tests {
         lay_out(root, Expansion::N64, TreeName::On);
     }
 
-    /// Lays out both of the N64 expansion's trees beside its receipt in the installation at
-    /// `root`: what a discard resolves.
+    /// Lays out both of the N64 expansion's trees by hand in the installation at `root`, with no
+    /// receipt beside them: what a discard resolves without reading the tree it keeps, which it
+    /// leaves without a receipt of the launcher's.
     fn lay_both(root: &Path) {
         conflict(root, Expansion::N64);
+        fs::remove_file(receipt_at(root, Expansion::N64)).unwrap();
+    }
+
+    /// Installs the N64 expansion into the installation at `root` from the expansion's fixture
+    /// ROM, and copies its tree whole to the name of the tree that is off, as a player copies one
+    /// by hand: both trees, beside a receipt of the launcher's that cannot tell which of them it
+    /// was written for. Gives that receipt.
+    fn lay_copied(root: &Path) -> ExpansionReceipt {
+        let receipt = installed(root, Expansion::N64, &n64_dump(root))
+            .unwrap()
+            .receipt;
+        let folder = root.join(Expansion::N64.as_str());
+        copy_tree(&folder.join(EXTRACTED), &folder.join(EXTRACTED_OFF));
+        receipt
+    }
+
+    /// Changes a byte of a file the manifest of the N64 tree at `tree` lists, keeping its size, so
+    /// that a read of the tree finds its digest wrong; gives the file's path in the tree.
+    fn damage_a_listed_file(tree: &Path) -> String {
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(tree.join(N64_MANIFEST)).unwrap()).unwrap();
+        let listed = manifest["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["size"].as_u64() > Some(0))
+            .unwrap()["path"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let file = tree.join(&listed);
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[0] ^= 0xFF;
+        fs::write(&file, &bytes).unwrap();
+        listed
     }
 
     /// Every entry of the expansion's folder at `folder`, each with its time of change, but the
@@ -975,17 +1045,22 @@ pub(super) mod tests {
 
     #[test]
     fn the_game_running_holds_a_discard() {
+        // Beside the launcher's receipt, which the discard rewrites once the tree kept is read:
+        // the hold comes before that write too.
         held_while_the_game_runs(
             ChangeRequest::Keep(TreeName::On),
-            lay_both,
+            |root| {
+                lay_copied(root);
+            },
             ExpansionState::On,
         );
     }
 
     /// Holds the change `request` asks of the N64 expansion, in an installation where `lay` laid
     /// out what it needs, to hold while the game runs, which closes once the player is told the
-    /// change waits for it: the change holds before it writes its journal, with nothing moved,
-    /// and then stands, leaving the expansion `after`.
+    /// change waits for it: the change holds before it writes a journal, with nothing moved or
+    /// written, and then stands, leaving the expansion `after`. A discard reads the tree it keeps
+    /// before it holds.
     fn held_while_the_game_runs(request: ChangeRequest, lay: fn(&Path), after: ExpansionState) {
         let (_dir, root) = installation();
         lay(&root);
@@ -1021,42 +1096,82 @@ pub(super) mod tests {
             heard.holds(),
             [Told::Held(Hold::GameRunning), Told::Resumed]
         );
-        // It held before it wrote its journal, with nothing moved.
+        // It held before it wrote a journal, with nothing moved or written.
         assert_eq!(
             *seen.lock().unwrap(),
             Some((Vec::<String>::new(), folder_before))
         );
-        assert_eq!(heard.phases(), [CHECK_INSTALLED.0, REMOVE.0, CLEANUP.0]);
+        let phases = match request {
+            ChangeRequest::Keep(_) => vec![CHECK_INSTALLED.0, VERIFY.0, REMOVE.0, CLEANUP.0],
+            _ => vec![CHECK_INSTALLED.0, REMOVE.0, CLEANUP.0],
+        };
+        assert_eq!(heard.phases(), phases);
         assert_eq!(status(&root, Expansion::N64, &running()).state, after);
         assert_eq!(leftovers(&root), Vec::<String>::new());
     }
 
     #[test]
     fn keeping_one_tree_removes_the_other() {
+        let dumps = Dumps::new();
         for (expansion, kept, state) in [
             (Expansion::N64, TreeName::On, ExpansionState::On),
             (Expansion::Dreamcast, TreeName::Off, ExpansionState::Off),
         ] {
             let case = format!("{expansion:?} keeping {kept:?}");
             let (_dir, root) = installation();
-            conflict(&root, expansion);
+            // The launcher's tree, and a whole copy of it beside it under the other name.
+            let (dump, trust) = dumps.of(expansion);
+            let laid = ExpansionSettings {
+                trust: trust.clone(),
+                ..standing_in(&NoFaults, &FOLDERS)
+            };
+            let installed = installed_with(&root, expansion, dump, &laid)
+                .unwrap()
+                .receipt;
             let folder = root.join(expansion.as_str());
+            copy_tree(&folder.join(EXTRACTED), &folder.join(EXTRACTED_OFF));
             fs::write(folder.join("notes.txt"), b"the player's").unwrap();
             let gone = kept.other();
-            let before = (all_but(&folder, gone), outside(&root, expansion));
-            // What the journal lists as the one move is next.
+            let receipt = PathBuf::from(EXPANSION_RECEIPT);
+            let as_kept = |folder: &Path| {
+                let mut kept = all_but(folder, gone);
+                kept.remove(&receipt);
+                kept
+            };
+            let before = (as_kept(&folder), outside(&root, expansion));
+            // What the journal lists as the one move is next: the discard's, once the check of
+            // the tree kept is recorded under a journal of its own.
             let seen = Mutex::new(None);
             let look = || {
                 *seen.lock().unwrap() = journal_at(&root, expansion);
                 Ok(())
             };
-            let swapping = OnPass::new(FaultPoint::ExpansionCommit, 1, &look);
-            let settings = standing_in(&swapping, &FOLDERS);
+            let swapping = OnPass::new(FaultPoint::ExpansionCommit, 2, &look);
+            let settings = ExpansionSettings {
+                trust,
+                ..a_day_on(&swapping)
+            };
             let done = discarded_with(&root, expansion, kept, &settings).unwrap();
             assert_eq!(done.expansion, expansion, "{case}");
             assert_eq!(done.retired, [gone.as_str()], "{case}");
             assert_eq!(done.kept, ["notes.txt"], "{case}");
             assert_eq!(done.notices, [], "{case}");
+            // The tree kept was read, and its check recorded in the receipt, which stays.
+            let checked = done.checked.expect("the tree kept read");
+            let expected = ExpansionReceipt {
+                checked: CHECKED_TEXT.to_owned(),
+                ..installed
+            };
+            assert_eq!(checked.tree, kept, "{case}");
+            assert!(checked.report.is_intact(), "{case}: {:?}", checked.report);
+            assert_eq!(checked.pins_hold, Some(true), "{case}");
+            assert_eq!(checked.receipt.as_ref(), Some(&expected), "{case}");
+            assert_eq!(checked.notices, [], "{case}");
+            assert_eq!(
+                fs::read(folder.join(EXPANSION_RECEIPT)).unwrap(),
+                receipt_bytes(&expected),
+                "{case}"
+            );
             let journal = seen.lock().unwrap().take().unwrap();
             assert_eq!(journal["phase"], json!("swapping"), "{case}");
             assert_eq!(journal["change"], json!("discard"), "{case}");
@@ -1068,16 +1183,219 @@ pub(super) mod tests {
             assert_eq!(journal.get("receipt"), None, "{case}");
             let retired = journal["retired"].as_str().unwrap();
             assert!(retired.starts_with(retired_prefix(expansion)), "{retired}");
-            // The tree kept, its receipt and the player's file stand as they were, each to its
-            // time of change, and so does every other name of the installation's.
+            // The tree kept and the player's file stand as they were, each to its time of
+            // change, and so does every other name of the installation's.
             assert_eq!(
-                (all_but(&folder, gone), outside(&root, expansion)),
+                (as_kept(&folder), outside(&root, expansion)),
                 before,
                 "{case}"
             );
             assert!(!folder.join(gone.as_str()).exists(), "{case}");
             assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
             assert_eq!(status(&root, expansion, &running()).state, state, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_tree_kept_beside_the_receipt_is_read_before_the_receipt_is_left_to_it() {
+        // The launcher's tree beside a copy made by hand, the copy kept under either name: the
+        // receipt, which cannot tell which of the two it was written for, records the read of
+        // the copy, so that a whole copy reads as the launcher's tree did, and a damaged one as
+        // damaged, never as on or off unread.
+        for (kept, whole) in [
+            (TreeName::On, false),
+            (TreeName::Off, false),
+            (TreeName::On, true),
+            (TreeName::Off, true),
+        ] {
+            let case = format!("keeping a copy as {kept:?}, whole: {whole}");
+            let (_dir, root) = installation();
+            let installed = installed(&root, Expansion::N64, &n64_dump(&root))
+                .unwrap()
+                .receipt;
+            let folder = root.join("n64");
+            let launchers = folder.join(kept.other().as_str());
+            if kept == TreeName::On {
+                fs::rename(folder.join(EXTRACTED), &launchers).unwrap();
+            }
+            let copy = folder.join(kept.as_str());
+            copy_tree(&launchers, &copy);
+            let damaged = (!whole).then(|| damage_a_listed_file(&copy));
+            let tree = tree_entries(&copy);
+            let done = discarded_with(&root, Expansion::N64, kept, &a_day_on(&NoFaults)).unwrap();
+            let state = match (whole, kept) {
+                (false, _) => (ExpansionState::Damaged, Some(StatusReason::LastCheckFailed)),
+                (true, TreeName::On) => (ExpansionState::On, None),
+                (true, TreeName::Off) => (ExpansionState::Off, None),
+            };
+            let after = status(&root, Expansion::N64, &running());
+            assert_eq!((after.state, after.reason), state, "{case}");
+            let expected = ExpansionReceipt {
+                checked: CHECKED_TEXT.to_owned(),
+                intact: whole,
+                ..installed
+            };
+            assert_eq!(
+                fs::read(receipt_at(&root, Expansion::N64)).unwrap(),
+                receipt_bytes(&expected),
+                "{case}"
+            );
+            let checked = done.checked.expect("the tree kept read");
+            assert_eq!(checked.tree, kept, "{case}");
+            assert_eq!(checked.pins_hold, Some(true), "{case}");
+            assert_eq!(checked.receipt, Some(expected), "{case}");
+            let found: Vec<&str> = checked
+                .report
+                .damage
+                .iter()
+                .map(|damage| damage.path.as_str())
+                .collect();
+            assert_eq!(found, damaged.as_slice(), "{case}");
+            assert_eq!(done.retired, [kept.other().as_str()], "{case}");
+            // The copy is read, never written, and the launcher's tree is gone.
+            assert_eq!(tree_entries(&copy), tree, "{case}");
+            assert!(!launchers.exists(), "{case}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_tree_kept_that_cannot_be_read_refuses_the_keep() {
+        // Beside the launcher's receipt, a tree holding no manifest is no tree the receipt can be
+        // left to: keeping it is refused as a check of it is, and nothing changes; keeping the
+        // launcher's tree beside it reads that tree instead, and takes the other out.
+        let (_dir, root) = installation();
+        lay_copied(&root);
+        let other = root.join("n64").join(EXTRACTED_OFF);
+        fs::remove_dir_all(&other).unwrap();
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("other.bin"), b"another's").unwrap();
+        let before = as_it_is(&root);
+        let refusal = discarded_with(&root, Expansion::N64, TreeName::Off, &a_day_on(&NoFaults));
+        let error = refused(refusal, "manifest");
+        assert!(matches!(error, ExpansionError::Verify(_)), "{error:?}");
+        assert_eq!(as_it_is(&root), before);
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+        let done = discarded_with(&root, Expansion::N64, TreeName::On, &a_day_on(&NoFaults));
+        let done = done.unwrap();
+        assert_eq!(done.retired, [EXTRACTED_OFF]);
+        assert!(done.checked.unwrap().report.is_intact());
+        assert_eq!(
+            status(&root, Expansion::N64, &running()).state,
+            ExpansionState::On
+        );
+    }
+
+    #[test]
+    fn a_keep_cancelled_while_it_reads_or_holds_changes_nothing() {
+        /// A progress that cancels the job as the phase it names begins.
+        struct CancelAt<'a> {
+            cancel: &'a Cancel,
+            phase: PhaseId,
+        }
+
+        impl Progress for CancelAt<'_> {
+            fn phase(&self, phase: PhaseId) {
+                if phase == self.phase {
+                    self.cancel.cancel();
+                }
+            }
+
+            fn advance(&self, _: u64, _: u64, _: Option<&RelPath>) {}
+        }
+
+        // Cancelled as the tree kept is read, or once it was read and the keep holds for the
+        // game: the receipt is written only once the game is found closed.
+        let game = |_: &Path| -> Result<(), GameUseError> { Err(GameUseError::Running) };
+        for (phase, game_closed) in [(VERIFY, false), (REMOVE, true)] {
+            let (_dir, root) = installation();
+            lay_copied(&root);
+            let before = as_it_is(&root);
+            let cancel = Cancel::default();
+            let progress = CancelAt {
+                cancel: &cancel,
+                phase,
+            };
+            let job = Job {
+                cancel: &cancel,
+                progress: &progress,
+            };
+            let closed = a_day_on(&NoFaults);
+            let settings = if game_closed {
+                ExpansionSettings {
+                    game_closed: &game,
+                    ..closed
+                }
+            } else {
+                closed
+            };
+            let made = keep_with(
+                &root,
+                Expansion::N64,
+                TreeName::On,
+                &running(),
+                &job,
+                &settings,
+            );
+            let error = refused(made, "cancelled");
+            assert!(
+                matches!(error, ExpansionError::Cancelled),
+                "{phase:?}: {error:?}"
+            );
+            assert_eq!(as_it_is(&root), before, "{phase:?}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{phase:?}");
+        }
+    }
+
+    #[test]
+    fn a_failure_once_the_check_is_recorded_leaves_it_standing() {
+        // A failure writing the receipt is a check's, the trees and the receipt as they were; one
+        // once the receipt records the check of the tree kept leaves that check standing beside
+        // both trees, which stay as they were.
+        for (point, at, recorded) in [
+            (FaultPoint::ExpansionStage, 1, false),
+            (FaultPoint::ExpansionCommit, 2, true),
+        ] {
+            let case = format!("{point:?}:{at}");
+            let (_dir, root) = installation();
+            let installed = lay_copied(&root);
+            let folder = root.join("n64");
+            let trees = (
+                tree_entries(&folder.join(EXTRACTED)),
+                tree_entries(&folder.join(EXTRACTED_OFF)),
+            );
+            let fail = FailAt::new(point, at);
+            let failure =
+                discarded_with(&root, Expansion::N64, TreeName::On, &a_day_on(&fail)).unwrap_err();
+            assert_eq!(failure.error.rule(), "io", "{case}: {failure:?}");
+            assert_eq!(failure.changes, Changes::None, "{case}");
+            let receipt = if recorded {
+                ExpansionReceipt {
+                    checked: CHECKED_TEXT.to_owned(),
+                    ..installed
+                }
+            } else {
+                installed
+            };
+            assert_eq!(
+                fs::read(receipt_at(&root, Expansion::N64)).unwrap(),
+                receipt_bytes(&receipt),
+                "{case}"
+            );
+            assert_eq!(
+                (
+                    tree_entries(&folder.join(EXTRACTED)),
+                    tree_entries(&folder.join(EXTRACTED_OFF)),
+                ),
+                trees,
+                "{case}"
+            );
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
+            assert_eq!(
+                status(&root, Expansion::N64, &running()).state,
+                ExpansionState::Conflict,
+                "{case}"
+            );
         }
     }
 
@@ -1171,21 +1489,26 @@ pub(super) mod tests {
     #[test]
     fn what_the_player_keeps_in_the_tree_kept_refuses_nothing() {
         let (_dir, root) = installation();
-        conflict(&root, Expansion::N64);
+        lay_copied(&root);
         let folder = root.join("n64");
         saves_inside(&folder, EXTRACTED);
         dump_inside(&folder, EXTRACTED);
         let dump = folder.join(EXTRACTED).join("legends.z64");
-        // Kept, the tree that is on keeps the saves and the dump in it; the other goes.
+        // Kept, the tree that is on keeps the saves and the dump in it, which its read finds no
+        // manifest lists, and is no damage; the other goes.
         let done = discarded(&root, Expansion::N64, TreeName::On).unwrap();
         assert_eq!(done.retired, [EXTRACTED_OFF]);
+        let checked = done.checked.unwrap();
+        assert!(checked.report.is_intact(), "{:?}", checked.report);
+        assert_eq!(checked.report.extra, ["legends.z64"]);
         assert_eq!(fs::read(&dump).unwrap(), b"a dump");
         assert_eq!(leftovers(&root), Vec::<String>::new());
     }
 
     #[test]
     fn a_discard_failing_before_its_move_is_taken_back() {
-        // A failure once the journal is written and before the move changes nothing; a move that
+        // Beside no receipt of the launcher's, so that nothing is read or recorded first: a
+        // failure once the journal is written and before the move changes nothing; a move that
         // fails is taken back, the journal moved to rolling back first.
         let refusing = refusing_to_retire(EXTRACTED_OFF);
         let fail = FailAt::new(FaultPoint::ExpansionCommit, 1);
@@ -1202,7 +1525,7 @@ pub(super) mod tests {
         ];
         for (case, settings, changes) in cases {
             let (_dir, root) = installation();
-            conflict(&root, Expansion::N64);
+            lay_both(&root);
             let exactly = as_it_is(&root);
             let before = bytes_as_they_are(&root);
             let failure =
@@ -1224,9 +1547,11 @@ pub(super) mod tests {
 
     #[test]
     fn a_discard_failing_past_its_move_is_finished_by_the_next_start() {
-        // Once the tree not kept is aside the discard stands: a failure after it is told, the
+        // Beside no receipt of the launcher's, so that nothing is read or recorded first: once
+        // the tree not kept is aside the discard stands, and a failure after it is told, the
         // journal kept at the phase the next start finishes it from. Its cleanup removes the
-        // retired folder and then the journal, and never the expansion's folder.
+        // retired folder and then the journal, and never the expansion's folder. The tree kept
+        // stands without a receipt.
         let cases = [
             (
                 (FaultPoint::ExpansionRetire, 1),
@@ -1252,7 +1577,7 @@ pub(super) mod tests {
         for ((point, at), phase, recovery) in cases {
             let case = format!("{point:?}:{at}");
             let (_dir, root) = installation();
-            conflict(&root, Expansion::N64);
+            lay_both(&root);
             let folder = root.join("n64");
             let before = all_but(&folder, TreeName::Off);
             let fail = FailAt::new(point, at);
@@ -1283,13 +1608,13 @@ pub(super) mod tests {
             assert_eq!(leftovers(&root), Vec::<String>::new(), "{case}");
             assert_eq!(
                 status(&root, Expansion::N64, &running()).state,
-                ExpansionState::On,
+                ExpansionState::Foreign,
                 "{case}"
             );
         }
         // A third pass of the cleanup would be the expansion's folder's, which a discard leaves.
         let (_dir, root) = installation();
-        conflict(&root, Expansion::N64);
+        lay_both(&root);
         let past = FailAt::new(FaultPoint::ExpansionCleanup, 3);
         let done = discarded_with(
             &root,
@@ -1639,10 +1964,11 @@ pub(super) mod tests {
 
         use gdl_fixtures::DeniedAccess;
 
-        // The removal of the tree that is on, and the discard of it beside the tree that is off.
+        // The removal of the tree that is on, and the discard of it beside the tree that is off,
+        // with no receipt beside them, which leaves the tree kept unread and without one.
         for (request, after) in [
             (ChangeRequest::Remove, ExpansionState::Absent),
-            (ChangeRequest::Keep(TreeName::Off), ExpansionState::Off),
+            (ChangeRequest::Keep(TreeName::Off), ExpansionState::Foreign),
         ] {
             let (_dir, root) = installation();
             match request {
@@ -1730,7 +2056,6 @@ pub(super) mod tests {
     /// ask no more of it once it ends.
     #[cfg(windows)]
     fn kept_awake(request: ChangeRequest, lay: fn(&Path)) {
-        use gdl_files::{PhaseId, Progress, RelPath};
         use windows_sys::Win32::System::Power::{ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
 
         use crate::platform;
@@ -1838,7 +2163,6 @@ pub(super) mod tests {
     /// [`ERROR_MODE_CHECKED`]: crate::default_error_mode::ERROR_MODE_CHECKED
     #[cfg(windows)]
     fn changed_from_the_default_error_mode(child: &str, request: ChangeRequest, lay: fn(&Path)) {
-        use gdl_files::{PhaseId, Progress, RelPath};
         use windows_sys::Win32::System::Diagnostics::Debug::SEM_FAILCRITICALERRORS;
 
         use crate::default_error_mode::{ERROR_MODE_CHECKED, started_in_default_error_mode};

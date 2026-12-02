@@ -204,7 +204,12 @@ fn make(change: ChildChange, root: &Path, inputs: &Path, faults: &dyn FaultPoint
             &job,
             &settings,
         )
-        .map(|done| told(&done.notices)),
+        .map(|done| {
+            // What the check of the tree kept told came first, then what the discard told.
+            let mut notices = done.checked.map(|check| check.notices).unwrap_or_default();
+            notices.extend(done.notices);
+            told(&notices)
+        }),
         ChildChange::ToggleN64 => {
             set_enabled_with(root, Expansion::N64, false, &launcher, &job, &settings).map(
                 |switched| {
@@ -296,11 +301,13 @@ mod tests {
     #[cfg(windows)]
     use crate::expansions::install::tests::{MAX_PATH_UNITS, deepest_utf16};
     use crate::expansions::journal::tests::running;
+    use crate::expansions::remove::tests::copy_tree;
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::tests::{install as lay_out, receipt_at};
     use crate::expansions::tests::{write_dreamcast_dump, write_n64_dump};
     use crate::expansions::{
-        EXPANSION_RECEIPT, ExpansionPhase, TreeName, journal_name, retired_prefix, staging_prefix,
+        EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionPhase, TreeName, journal_name,
+        retired_prefix, staging_prefix,
     };
     use crate::faults::{
         FINISHED_EXIT_CODE, FaultPoint, KILLED_EXIT_CODE, NoFaults, OUTCOME, lock_let_go, pass_name,
@@ -369,6 +376,10 @@ mod tests {
     /// journal are removed.
     const RECEIPT_CLEANUP_PASSES: u32 = 2;
 
+    /// How many times a discard passes the cleanup: as its retired folder and as its journal are
+    /// removed.
+    const DISCARD_CLEANUP_PASSES: u32 = 2;
+
     /// The dumps the changes are made from, written once for a test in a folder of its own, so that
     /// the receipt of every change the test makes names the same dump: the expansion's fixture ROM,
     /// and in [`DISC_FOLDER`] beside it the full disc set.
@@ -404,6 +415,10 @@ mod tests {
         /// A change of the receipt alone: its receipt staged, its journal written, its receipt
         /// moved into place, then its staging and its journal removed.
         Receipt,
+        /// A discard beside the launcher's receipt: the check of the tree kept recorded in the
+        /// receipt as a change of the receipt alone records one, then the tree not kept put aside
+        /// as a discard puts it aside.
+        CheckedDiscard,
     }
 
     /// An install of an expansion whose folder does not stand: the folder made, then the tree and
@@ -431,7 +446,7 @@ mod tests {
     /// retired folder and the journal removed.
     const DISCARD: Shape = Shape::Retire {
         names: 1,
-        cleanup: 2,
+        cleanup: DISCARD_CLEANUP_PASSES,
     };
 
     /// What a kill leaves of a change, and what the next start's recovery makes of it.
@@ -440,8 +455,20 @@ mod tests {
         phase: Option<ExpansionPhase>,
         /// What the recovery does to the change.
         outcome: ExpansionRecovery,
-        /// Whether the expansion is left as the change leaves it, rather than as it was before.
-        changed: bool,
+        /// How far the expansion is left changed.
+        stands: Stands,
+    }
+
+    /// How far a change a kill stopped stands once the next start's recovery settles it.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Stands {
+        /// The expansion as it was before the change.
+        Before,
+        /// For a discard beside the launcher's receipt, the check of the tree kept recorded in the
+        /// receipt, and nothing yet taken out.
+        Checked,
+        /// The expansion as the change leaves it.
+        After,
     }
 
     impl Shape {
@@ -461,6 +488,13 @@ mod tests {
                 ],
                 Shape::Retire { .. } => &[ExpansionCommit, ExpansionRetire, ExpansionCleanup],
                 Shape::Switch => &[ExpansionCommit, ExpansionPublish, ExpansionCleanup],
+                Shape::CheckedDiscard => &[
+                    ExpansionStage,
+                    ExpansionCommit,
+                    ExpansionPublish,
+                    ExpansionRetire,
+                    ExpansionCleanup,
+                ],
             }
         }
 
@@ -479,6 +513,20 @@ mod tests {
                 ) => cleanup,
                 (Shape::Retire { names, .. }, FaultPoint::ExpansionRetire) => names,
                 (Shape::Receipt, FaultPoint::ExpansionCleanup) => RECEIPT_CLEANUP_PASSES,
+                // The receipt's journal written; then the discard's, and moved to committed.
+                (Shape::CheckedDiscard, FaultPoint::ExpansionCommit) => 1 + COMMIT_PASSES,
+                // The receipt's staging and journal removed; then the discard's retired folder
+                // and journal.
+                (Shape::CheckedDiscard, FaultPoint::ExpansionCleanup) => {
+                    RECEIPT_CLEANUP_PASSES + DISCARD_CLEANUP_PASSES
+                }
+                // The receipt staged and moved; the one tree put aside.
+                (
+                    Shape::CheckedDiscard,
+                    FaultPoint::ExpansionStage
+                    | FaultPoint::ExpansionPublish
+                    | FaultPoint::ExpansionRetire,
+                ) => 1,
                 // A change of one move passes its other points once.
                 (
                     Shape::Switch,
@@ -503,55 +551,73 @@ mod tests {
         /// a change it takes back; a removal or a discard swapping, whatever it has moved, and any
         /// other change swapping once its tree is in place or its one move made, the staging of a
         /// change of the receipt gone or not, a change it finishes; once the journal records the
-        /// change committed, a cleanup it completes; and once the journal is gone, nothing.
+        /// change committed, a cleanup it completes; and once the journal is gone, nothing. A
+        /// discard beside the launcher's receipt is a change of the receipt and then a discard,
+        /// each left as it is alone: the check recorded once the receipt's move is made.
         fn left(self, point: FaultPoint, at: u32) -> Left {
             use ExpansionPhase::{Committed, Staged, Swapping};
             use ExpansionRecovery::{CleanedUp, Finished, Nothing};
+            use Stands::{After, Before, Checked};
 
             let last = at == self.passes(point);
-            let (phase, outcome, changed) = match (self, point) {
-                (_, FaultPoint::ExpansionCleanup) if last => (None, Nothing, true),
+            let (phase, outcome, stands) = match (self, point) {
+                (_, FaultPoint::ExpansionCleanup) if last => (None, Nothing, After),
+                (Shape::CheckedDiscard, _) => match (point, at) {
+                    (FaultPoint::ExpansionStage, _) => (None, Nothing, Before),
+                    (FaultPoint::ExpansionCommit, 1) => (Some(Swapping), rolled_back(), Before),
+                    (FaultPoint::ExpansionPublish, _) | (FaultPoint::ExpansionCleanup, 1) => {
+                        (Some(Swapping), Finished, Checked)
+                    }
+                    (FaultPoint::ExpansionCleanup, 2) => (None, Nothing, Checked),
+                    (FaultPoint::ExpansionCommit, 2) | (FaultPoint::ExpansionRetire, _) => {
+                        (Some(Swapping), Finished, After)
+                    }
+                    (FaultPoint::ExpansionCommit | FaultPoint::ExpansionCleanup, _) => {
+                        (Some(Committed), CleanedUp, After)
+                    }
+                    (other, _) => panic!("a checked discard passes no {other:?}"),
+                },
                 (Shape::Swap { .. }, FaultPoint::ExpansionStage) if at < STAGE_PASSES => {
-                    (None, Nothing, false)
+                    (None, Nothing, Before)
                 }
-                (Shape::Receipt, FaultPoint::ExpansionStage) => (None, Nothing, false),
+                (Shape::Receipt, FaultPoint::ExpansionStage) => (None, Nothing, Before),
                 (Shape::Swap { .. }, FaultPoint::ExpansionStage) => {
-                    (Some(Staged), rolled_back(), false)
+                    (Some(Staged), rolled_back(), Before)
                 }
                 (Shape::Swap { .. } | Shape::Retire { .. }, FaultPoint::ExpansionCommit)
                     if at == COMMIT_PASSES =>
                 {
-                    (Some(Committed), CleanedUp, true)
+                    (Some(Committed), CleanedUp, After)
                 }
                 (Shape::Swap { .. } | Shape::Retire { .. }, FaultPoint::ExpansionCleanup) => {
-                    (Some(Committed), CleanedUp, true)
+                    (Some(Committed), CleanedUp, After)
                 }
                 (
                     Shape::Retire { .. },
                     FaultPoint::ExpansionCommit | FaultPoint::ExpansionRetire,
-                ) => (Some(Swapping), Finished, true),
+                ) => (Some(Swapping), Finished, After),
                 (Shape::Swap { before_tree, .. }, FaultPoint::ExpansionPublish)
                     if at <= before_tree =>
                 {
-                    (Some(Swapping), rolled_back(), false)
+                    (Some(Swapping), rolled_back(), Before)
                 }
                 (
                     Shape::Swap { .. } | Shape::Switch | Shape::Receipt,
                     FaultPoint::ExpansionCommit,
-                ) => (Some(Swapping), rolled_back(), false),
+                ) => (Some(Swapping), rolled_back(), Before),
                 (
                     Shape::Swap { .. } | Shape::Switch | Shape::Receipt,
                     FaultPoint::ExpansionPublish,
                 )
                 | (Shape::Receipt, FaultPoint::ExpansionCleanup) => {
-                    (Some(Swapping), Finished, true)
+                    (Some(Swapping), Finished, After)
                 }
                 (shape, other) => panic!("a change of shape {shape:?} passes no {other:?}"),
             };
             Left {
                 phase,
                 outcome,
-                changed,
+                stands,
             }
         }
     }
@@ -673,6 +739,16 @@ mod tests {
                 Some((path, entry.clone()))
             })
             .collect()
+    }
+
+    /// `before`, what an installation held before a discard beside the launcher's receipt, with
+    /// `expansion`'s receipt as `after`, what it holds once the discard stands, holds it: what the
+    /// installation holds once the check of the tree kept is recorded, and nothing taken out.
+    fn checked_in(before: &Contents, after: &Contents, expansion: Expansion) -> Contents {
+        let receipt = format!("{}/{EXPANSION_RECEIPT}", expansion.as_str());
+        let mut checked = before.clone();
+        checked.insert(receipt.clone(), after[&receipt].clone());
+        checked
     }
 
     /// The path of `expansion`'s tree `tree` in an installation, as [`contents`] names it.
@@ -944,7 +1020,7 @@ mod tests {
                 let left = shape.left(point, at);
                 assert_eq!(killed.journal_phase(), left.phase, "{context}");
                 // A kill before the journal leaves the staging alone, which the next start sweeps.
-                let swept = if left.phase.is_none() && !left.changed {
+                let swept = if left.phase.is_none() && left.stands == Stands::Before {
                     let stagings = killed.stagings();
                     assert_eq!(stagings.len(), 1, "{context}: {stagings:?}");
                     stagings
@@ -953,7 +1029,12 @@ mod tests {
                 };
                 let recovered = killed.recover(&context);
                 assert_eq!(recovered, only(expansion, left.outcome, swept), "{context}");
-                killed.holds(if left.changed { &after } else { &before }, &context);
+                let expected = match left.stands {
+                    Stands::Before => before.clone(),
+                    Stands::Checked => checked_in(&before, &after, expansion),
+                    Stands::After => after.clone(),
+                };
+                killed.holds(&expected, &context);
             }
             assert_eq!(at - 1, shape.passes(point), "{point:?}");
         }
@@ -1145,13 +1226,14 @@ mod tests {
 
     #[test]
     fn a_discard_killed_at_each_pass_is_finished() {
-        // Both of the N64 expansion's trees beside its receipt: whatever pass keeping the one that
-        // is on is killed at, the next start finishes removing the other, and the tree kept and
-        // the receipt stay as they were.
+        // Both of the N64 expansion's trees beside no receipt, so that keeping one reads nothing:
+        // whatever pass keeping the one that is on is killed at, the next start finishes removing
+        // the other, and the tree kept stays as it was.
         let inputs = Inputs::new();
         let lay = |root: &Path| {
             lay_out(root, Expansion::N64, TreeName::On);
             lay_out(root, Expansion::N64, TreeName::Off);
+            fs::remove_file(receipt_at(root, Expansion::N64)).unwrap();
         };
         let (before, after) = every_pass_is_recovered(
             &inputs,
@@ -1162,6 +1244,35 @@ mod tests {
         );
         let off = tree_path(Expansion::N64, TreeName::Off);
         assert_eq!(after, moved(&before, &off, None));
+    }
+
+    #[test]
+    fn a_discard_beside_its_receipt_killed_at_each_pass_is_settled() {
+        // The N64 expansion installed a day before and a whole copy of its tree beside it, as a
+        // player copies one by hand: whatever pass keeping the tree that is on is killed at, the
+        // next start leaves the receipt as it was, or recording the read of the tree kept with
+        // both trees standing, or the copy gone too.
+        let inputs = Inputs::new();
+        let lay = |root: &Path| {
+            installed_a_day_before(root, &inputs);
+            let folder = root.join(Expansion::N64.as_str());
+            copy_tree(&folder.join(EXTRACTED), &folder.join(EXTRACTED_OFF));
+        };
+        let (before, after) = every_pass_is_recovered(
+            &inputs,
+            Expansion::N64,
+            ChildChange::KeepOnN64,
+            &lay,
+            Shape::CheckedDiscard,
+        );
+        // The copy goes, and the receipt is written anew, recording the read of the tree kept.
+        let off = tree_path(Expansion::N64, TreeName::Off);
+        let receipt = format!("{}/{EXPANSION_RECEIPT}", Expansion::N64.as_str());
+        assert_ne!(after[&receipt], before[&receipt]);
+        assert_eq!(
+            moved(&after, &receipt, None),
+            moved(&moved(&before, &off, None), &receipt, None)
+        );
     }
 
     #[test]

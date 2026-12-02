@@ -425,7 +425,8 @@ pub fn open_own_file() -> OwnFile {
 ///   [`expansions::forget_dump`] make them, waiting while another job holds the folder's lock or
 ///   the game runs from it, and writing the change's progress as `--recover` writes a recovery's;
 ///   then what it did: `installed: <expansion> <add|repair|replace> <tree>`, `removed:
-///   <expansion>`, `kept: <expansion> <tree>`, `unchanged: <expansion> <tree>` for a tree kept
+///   <expansion>`, `kept: <expansion> <tree>`, with the lines of the check of the tree kept where
+///   the keep read it beside the receipt, `unchanged: <expansion> <tree>` for a tree kept
 ///   that stood alone or switched as it stood, `switched: <expansion> <state>`, the state the
 ///   switch left the expansion in, `checked: <expansion> <tree> intact|damaged`, `adopted:
 ///   <expansion> <verified>` or `forgotten: <expansion>`, with the lines that follow each, and a
@@ -5627,13 +5628,35 @@ mod tests {
             "the refusal changed the folder"
         );
 
-        // Both trees: keeping the one that is off takes out the one that is on, and leaves the
-        // tree kept as it was.
+        // Both trees: keeping the one that is off reads it first, since the receipt beside both
+        // cannot tell which of them it was written for, records the check in the receipt, takes
+        // out the one that is on, and leaves the tree kept as it was.
         tree_in("second", "extracted.off");
         let off = snapshot(&folder.join("extracted.off")).unwrap();
+        let ran = run_release(&expansion_args(
+            "n64",
+            root,
+            &[OsStr::new("keep"), OsStr::new("off")],
+            false,
+        ));
+        assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
+        let planned: Vec<&str> = ran.out.lines().take(3).collect();
+        assert_eq!(
+            planned,
+            [
+                "plan: keep n64 extracted.off",
+                "check: extracted.off",
+                "retire: extracted"
+            ]
+        );
         assert_eq!(
             past_progress(&made(&["keep", "off"])),
-            ["kept: n64 extracted.off", "retired: extracted"]
+            [
+                "kept: n64 extracted.off",
+                "checked: n64 extracted.off intact",
+                "pins: hold",
+                "retired: extracted"
+            ]
         );
         assert!(!folder.join("extracted").exists());
         assert!(snapshot(&folder.join("extracted.off")).unwrap() == off);

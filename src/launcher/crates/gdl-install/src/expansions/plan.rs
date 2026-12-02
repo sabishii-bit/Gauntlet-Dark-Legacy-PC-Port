@@ -282,7 +282,9 @@ pub enum ChangeRequest {
     /// once nothing else is left in it.
     Remove,
     /// Where both trees stand, the one named kept and the other removed; the receipt and every
-    /// other name in the expansion's folder stay.
+    /// other name in the expansion's folder stay, a receipt of this launcher's recording the
+    /// check of the tree kept, which is read first since the receipt cannot tell which of the two
+    /// trees it was written for.
     Keep(TreeName),
     /// The expansion switched on, when `true`, or off: its tree renamed to the name the game
     /// looks under, or to the one it passes by; the receipt, every file of the tree and every
@@ -320,7 +322,8 @@ pub struct ChangePlan {
     pub tree: Option<TreeName>,
     /// The names the launcher owns that the change would move, put aside or put anew in place, in
     /// the order of its names: for a check, a forget or an adoption the receipt, when it would
-    /// write one.
+    /// write one, and for keeping one tree the receipt too, after the tree it puts aside, when it
+    /// would record the check of the tree kept.
     pub moved: Vec<String>,
     /// The other names in the expansion's folder, which the change would leave as they stand, in
     /// byte order.
@@ -349,19 +352,20 @@ pub struct ChangePlan {
 /// for, and where the dump its receipt remembers or the game's save folder lies inside what it
 /// moves. Keeping one tree is refused where that tree does not stand, and where the dump the
 /// receipt remembers or the game's save folder lies inside the other tree, which it removes; with
-/// no other tree standing there is nothing to do. A switch is refused where no tree stands, where
-/// both do, where its receipt is missing or cannot be read, and where the dump the receipt
-/// remembers or the game's save folder lies inside the tree it renames; with the tree asked for
-/// standing already there is nothing to do. A check is refused where the tree it names does not
-/// stand, or where it names none, where no tree stands or both do; beside a receipt a later
-/// launcher wrote, or one that cannot be read, it would record nothing, nor beside both trees. A
-/// forget is refused where no receipt stands and where it cannot be read; with no dump's path
-/// remembered there is nothing to do. An adoption is refused where a receipt stands, whether it
-/// reads or not, where no tree stands and where both do. The trees a removal or a discard would
+/// no other tree standing there is nothing to do; beside a receipt of this launcher's it would
+/// read the tree kept and record the check in that receipt. A switch is refused where no tree
+/// stands, where both do, where its receipt is missing or cannot be read, and where the dump the
+/// receipt remembers or the game's save folder lies inside the tree it renames; with the tree
+/// asked for standing already there is nothing to do. A check is refused where the tree it names
+/// does not stand, or where it names none, where no tree stands or both do; beside a receipt a
+/// later launcher wrote, or one that cannot be read, it would record nothing, nor beside both
+/// trees. A forget is refused where no receipt stands and where it cannot be read; with no dump's
+/// path remembered there is nothing to do. An adoption is refused where a receipt stands, whether
+/// it reads or not, where no tree stands and where both do. The trees a removal or a discard would
 /// put aside, or the tree a check or an adoption would read, are then measured: a walk that
-/// refuses the tree a check or an adoption reads refuses the plan, as it refuses the job, while
-/// one that refuses a tree a removal or a discard puts aside, which its job moves without reading,
-/// leaves the size untold.
+/// refuses the tree a check or an adoption reads, or the tree kept that a discard reads, refuses
+/// the plan, as it refuses the job, while one that refuses a tree a removal or a discard puts
+/// aside, which its job moves without reading, leaves the size untold.
 pub fn plan_change(
     root: &Path,
     expansion: Expansion,
@@ -406,12 +410,14 @@ pub(crate) fn plan_change_with(
     };
     let size = measured(&judged, expansion, request, TREE_BOUNDS)?;
     // A check writes a receipt where one of this launcher's stands, a forget where it remembers
-    // a dump's path, and an adoption where none stands, as it is judged.
+    // a dump's path, an adoption where none stands, and keeping one tree where it reads the tree
+    // kept, as it is judged.
     let writes_receipt = match request {
         ChangeRequest::Check(_) => judged.receipt.is_some(),
         ChangeRequest::Forget => remembers,
         ChangeRequest::Adopt => true,
-        ChangeRequest::Remove | ChangeRequest::Keep(_) | ChangeRequest::Enable(_) => false,
+        ChangeRequest::Keep(_) => judged.keep_reads(),
+        ChangeRequest::Remove | ChangeRequest::Enable(_) => false,
     };
     let moved = judged
         .retire
@@ -439,7 +445,7 @@ pub(crate) fn plan_change_with(
 /// or a forget, which rewrites the receipt alone. A removal and a discard move their trees aside
 /// without reading them, so a walk that refuses one leaves their size untold, never refusing a
 /// change the job would make; a check and an adoption read their tree as the walk does, and its
-/// refusal is theirs.
+/// refusal is theirs, as a walk's of the tree kept is a discard's that reads that tree.
 fn measured(
     judged: &Judged,
     expansion: Expansion,
@@ -447,7 +453,11 @@ fn measured(
     bounds: WalkBounds,
 ) -> Result<Option<TreeSize>, ExpansionError> {
     match request {
-        ChangeRequest::Remove | ChangeRequest::Keep(_) => {
+        ChangeRequest::Remove => Ok(retired_size(judged, expansion, bounds).ok().flatten()),
+        ChangeRequest::Keep(_) => {
+            if judged.keep_reads() {
+                tree_size_within(&judged.root, expansion, judged.tree, bounds)?;
+            }
             Ok(retired_size(judged, expansion, bounds).ok().flatten())
         }
         ChangeRequest::Check(_) | ChangeRequest::Adopt => {
@@ -1422,7 +1432,7 @@ mod tests {
         let off = tree_size(&root, Expansion::N64, TreeName::Off).unwrap();
         assert_ne!(on, off);
         // Keeping either tree puts the other aside alone, and measures it alone; the receipt
-        // stays beside the tree kept.
+        // stays beside the tree kept, which is read first, the receipt recording the read.
         for (kept, moved, size) in [
             (TreeName::Off, EXTRACTED, on),
             (TreeName::On, EXTRACTED_OFF, off),
@@ -1433,11 +1443,26 @@ mod tests {
             assert_eq!(plan.request, request);
             assert!(!plan.nothing_to_do, "{kept:?}");
             assert_eq!(plan.tree, Some(kept));
-            assert_eq!(plan.moved, [moved]);
+            assert_eq!(plan.moved, [moved, EXPANSION_RECEIPT]);
             assert_eq!(plan.kept, ["notes.txt"]);
             assert_eq!(plan.size, Some(size));
             assert_eq!(plan.status.state, ExpansionState::Conflict);
         }
+        // Beside a receipt that cannot be read, or none, nothing is read or recorded.
+        let receipt = receipt_at(&root, Expansion::N64);
+        let written = fs::read(&receipt).unwrap();
+        for spoil in [true, false] {
+            if spoil {
+                fs::write(&receipt, b"not json").unwrap();
+            } else {
+                fs::remove_file(&receipt).unwrap();
+            }
+            let request = ChangeRequest::Keep(TreeName::On);
+            let plan = planned_change(&root, Expansion::N64, request).unwrap();
+            assert_eq!(plan.moved, [EXTRACTED_OFF], "{spoil}");
+            assert_eq!(plan.size, Some(off), "{spoil}");
+        }
+        fs::write(&receipt, written).unwrap();
         // With the tree kept standing alone there is nothing to do.
         fs::remove_dir_all(n64.join(EXTRACTED)).unwrap();
         let plan =
@@ -1479,20 +1504,34 @@ mod tests {
         // refusal leaves the size untold, and the plan stands.
         for request in [ChangeRequest::Remove, ChangeRequest::Keep(TreeName::Off)] {
             let judged = judged(request);
-            let untold = measured(&judged, Expansion::N64, request, narrow);
-            assert_eq!(untold.unwrap(), None, "{request:?}");
             let told = measured(&judged, Expansion::N64, request, TREE_BOUNDS);
             assert!(told.unwrap().is_some(), "{request:?}");
+            if request == ChangeRequest::Remove {
+                let untold = measured(&judged, Expansion::N64, request, narrow);
+                assert_eq!(untold.unwrap(), None, "{request:?}");
+            }
         }
-        // A check reads its tree as the walk does, so the walk's refusal is the check's.
+        // A check reads its tree as the walk does, and so does a discard beside the launcher's
+        // receipt the tree it keeps, so the walk's refusal is theirs.
+        for request in [
+            ChangeRequest::Check(Some(TreeName::On)),
+            ChangeRequest::Keep(TreeName::On),
+        ] {
+            let judged = judged(request);
+            match measured(&judged, Expansion::N64, request, narrow) {
+                Err(ExpansionError::Verify(VerifyError::TooLarge { .. })) => {}
+                other => panic!("{request:?}: {other:?}"),
+            }
+        }
         let request = ChangeRequest::Check(Some(TreeName::On));
-        let judged = judged(request);
-        let told = measured(&judged, Expansion::N64, request, TREE_BOUNDS);
+        let told = measured(&judged(request), Expansion::N64, request, TREE_BOUNDS);
         assert_eq!(told.unwrap(), Some(on));
-        match measured(&judged, Expansion::N64, request, narrow) {
-            Err(ExpansionError::Verify(VerifyError::TooLarge { .. })) => {}
-            other => panic!("{other:?}"),
-        }
+        // Beside no receipt the discard reads nothing, and the walk's refusal leaves its size
+        // untold.
+        fs::remove_file(receipt_at(&root, Expansion::N64)).unwrap();
+        let request = ChangeRequest::Keep(TreeName::Off);
+        let untold = measured(&judged(request), Expansion::N64, request, narrow);
+        assert_eq!(untold.unwrap(), None);
     }
 
     #[test]

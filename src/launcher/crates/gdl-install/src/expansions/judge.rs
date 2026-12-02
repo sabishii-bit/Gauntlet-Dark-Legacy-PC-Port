@@ -47,7 +47,7 @@ pub(crate) struct Judged {
     pub(crate) change: PlannedChange,
     /// The tree a new tree is published as: the one that stands, so that a tree that is off stays
     /// off, or the tree that is on where none stands. For a check or an adoption, the tree it
-    /// reads.
+    /// reads; for keeping one tree, the tree kept.
     pub(crate) tree: TreeName,
     /// The trees that stand, the one that is on first.
     pub(crate) trees: Vec<TreeName>,
@@ -71,6 +71,15 @@ pub(crate) struct Judged {
 }
 
 impl Judged {
+    /// Whether keeping one tree, judged as this, reads the tree kept before the other goes and
+    /// records the read in the receipt: where a receipt of this launcher's stands beside both
+    /// trees, which cannot tell which of them it was written for, so that it is left to describe
+    /// only a tree the launcher has read. Where the tree kept stands alone, or beside no receipt
+    /// of this launcher's, nothing is read.
+    pub(crate) fn keep_reads(&self) -> bool {
+        self.receipt.is_some() && !self.retire.is_empty()
+    }
+
     /// Refuses the change when it would take what the player keeps with what it puts aside: the
     /// files of `dump`, the dump it reads, among them.
     pub(crate) fn refuse_player_files(
@@ -235,7 +244,8 @@ pub(crate) fn judge_unlocked(
 ///    stand only beside its receipt, [`ExpansionError::Foreign`] otherwise; both trees beside it
 ///    are removed together. Keeping one tree needs that tree to stand,
 ///    [`ExpansionError::Absent`] otherwise, and puts aside the other tree alone, whatever the
-///    receipt, which stays; where the tree kept stands alone it puts aside nothing. A switch
+///    receipt, which stays, beside the tree kept once that is read where it is this launcher's;
+///    where the tree kept stands alone it puts aside nothing. A switch
 ///    needs one tree to stand, [`ExpansionError::Absent`] otherwise, and not both,
 ///    [`ExpansionError::Conflict`], beside its receipt, [`ExpansionError::Foreign`] without one,
 ///    and that receipt must read, [`ExpansionError::ReceiptUnreadable`] otherwise, so that the
@@ -496,6 +506,7 @@ fn judge_names(
     };
     let tree = match judging {
         Judging::Request(ChangeRequest::Check(asked)) => checked_tree(asked, &trees)?,
+        Judging::Request(ChangeRequest::Keep(kept)) => kept,
         _ => trees.first().copied().unwrap_or(TreeName::On),
     };
     // Beside both trees the receipt cannot tell which of them it was written for, so a check,

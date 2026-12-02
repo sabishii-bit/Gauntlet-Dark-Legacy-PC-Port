@@ -66,7 +66,8 @@ use crate::probe::GameUseError;
 use crate::recover::RecoverError;
 
 /// The phase in which a removal of an expansion, or the discard of the one of its two trees not
-/// kept, once the game is closed, moves the launcher's names out of the expansion's folder.
+/// kept, once the game is closed, moves the launcher's names out of the expansion's folder; a
+/// discard that read the tree it keeps first records that read in the receipt.
 pub const REMOVE: PhaseId = PhaseId("remove");
 
 /// The phase in which a switch of an expansion off or on, once the game is closed, renames its
@@ -74,7 +75,8 @@ pub const REMOVE: PhaseId = PhaseId("remove");
 pub const TOGGLE: PhaseId = PhaseId("toggle");
 
 /// The phase in which a check reads an expansion's tree against its manifests, and records what
-/// it found in the receipt beside it.
+/// it found in the receipt beside it; and in which an adoption, or a discard beside the launcher's
+/// receipt, reads the tree it adopts or keeps.
 pub const VERIFY: PhaseId = PhaseId("verify");
 
 /// The phase in which a forget writes an expansion's receipt anew without the dump's path.
@@ -129,7 +131,13 @@ pub struct ExpansionRemoved {
     /// program's, which it left as they stood, in byte order. A removal removes the folder itself
     /// only where there are none; a discard never does, since the tree kept stands in it.
     pub kept: Vec<String>,
-    /// What the player should be told of a change that stands, in the order it came.
+    /// For a discard beside a receipt of this launcher's, which cannot tell which of the two trees
+    /// it was written for, the check of the tree kept: read before the other went, and recorded in
+    /// that receipt, with what the player should be told of writing it; none for a removal, and
+    /// for a discard beside no such receipt, which reads nothing.
+    pub checked: Option<ExpansionChecked>,
+    /// What the player should be told of a change that stands, in the order it came: for a
+    /// discard, of what it took out once the check of the tree kept was recorded.
     pub notices: Vec<ExpansionNotice>,
 }
 
@@ -505,14 +513,15 @@ pub(crate) mod tests {
     use super::install::tests::{Dumps, FOLDERS, Heard, Told, installed_with, standing_in};
     use super::install::{install_with, repair_with};
     use super::journal::tests::{journal_bytes, other_than, running, shaped, write_journal};
+    use super::remove::tests::copy_tree;
     use super::remove::{keep_with, remove_with};
     use super::settings::{ExpansionSettings, test_dumps_trust};
     use super::status::tests::{install as lay_out, installation, receipt_at};
     use super::toggle::set_enabled_with;
     use super::{
-        EXPANSION_RECEIPT, EXTRACTED, ExpansionChange, ExpansionError, ExpansionFailure,
-        ExpansionNotice, ExpansionRefusal, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, PlayerFiles,
-        TreeName, journal_name, status,
+        EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionChange, ExpansionError,
+        ExpansionFailure, ExpansionNotice, ExpansionRefusal, ExpansionState,
+        MAX_EXPANSION_RECEIPT_LEN, PlayerFiles, TreeName, journal_name, status,
     };
     use crate::catalog::{CopyPlace, UsedCopy};
     use crate::faults::NoFaults;
@@ -826,9 +835,12 @@ pub(crate) mod tests {
             },
             Change {
                 name: "a discard",
-                lay: |root, expansion, _, _| {
-                    lay_out(root, expansion, TreeName::On);
-                    lay_out(root, expansion, TreeName::Off);
+                // A tree an install wrote from the dump and a whole copy of it beside it, the
+                // receipt beside both; the discard reads the tree it keeps.
+                lay: |root, expansion, dump, settings| {
+                    installed_with(root, expansion, dump, settings).unwrap();
+                    let folder = root.join(expansion.as_str());
+                    copy_tree(&folder.join(EXTRACTED), &folder.join(EXTRACTED_OFF));
                 },
                 make: |root, expansion, _, job, settings| {
                     keep_with(root, expansion, TreeName::On, &running(), job, settings).map(drop)

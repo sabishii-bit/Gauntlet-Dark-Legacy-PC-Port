@@ -6,9 +6,9 @@
 use gdl_extract::{DamageKind, Expansion};
 use gdl_install::catalog::UsedCopy;
 use gdl_install::expansions::{
-    ChangePlan, ChangeRequest, ExpansionChecked, ExpansionInstalled, ExpansionNotice,
-    ExpansionPlan, ExpansionReceipt, ExpansionRecorded, ExpansionRemoved, ExpansionSource,
-    ExpansionState, ExpansionStatus, ExpansionSwitched, StatusReason, TreeName,
+    ChangePlan, ChangeRequest, EXPANSION_RECEIPT, ExpansionChecked, ExpansionInstalled,
+    ExpansionNotice, ExpansionPlan, ExpansionReceipt, ExpansionRecorded, ExpansionRemoved,
+    ExpansionSource, ExpansionState, ExpansionStatus, ExpansionSwitched, StatusReason, TreeName,
 };
 use serde::Serialize;
 
@@ -133,13 +133,14 @@ pub(crate) fn plan_text(plan: &ExpansionPlan) -> String {
 /// What `--expansion` prints of the plan of any change but an install or a repair, `plan`, without
 /// `--yes`, each a `name: value` line. A change that would change nothing is `plan: nothing
 /// (<state>)`, the state the expansion stands in, or for a forget `plan: nothing (no dump path)`.
-/// Otherwise `plan: <change> <expansion>`, then for a removal or a discard a `retire: <name>` line
-/// for each name it would take out and a `keep: <name>` line for each other name it would leave,
-/// and for those, a check and an adoption `files: <n>` and `bytes: <n>` of the trees it takes out
-/// or reads, unless they could not be measured. A discard names the tree it keeps, a check and an
-/// adoption the tree they read, a switch the way it goes and a forget the path it forgets. Last
-/// comes `recoveryPending: yes` when a change of the expansion's own was left unfinished, which
-/// the change recovers first.
+/// Otherwise `plan: <change> <expansion>`, then for a discard that would read the tree it keeps
+/// and record the check in the receipt beside it `check: <tree>`, then for a removal or a discard
+/// a `retire: <name>` line for each name it would take out and a `keep: <name>` line for each
+/// other name it would leave, and for those, a check and an adoption `files: <n>` and `bytes: <n>`
+/// of the trees it takes out or reads, unless they could not be measured. A discard names the tree
+/// it keeps, a check and an adoption the tree they read, a switch the way it goes and a forget the
+/// path it forgets. Last comes `recoveryPending: yes` when a change of the expansion's own was left
+/// unfinished, which the change recovers first.
 pub(crate) fn change_plan_text(plan: &ChangePlan) -> String {
     let expansion = plan.expansion.as_str();
     let mut lines = Vec::new();
@@ -170,8 +171,16 @@ pub(crate) fn change_plan_text(plan: &ChangePlan) -> String {
             }
         };
         lines.push(("plan", named));
+        // A discard takes out the tree not kept alone: the receipt it would put anew in place
+        // records the check of the tree it keeps.
+        let discard = matches!(plan.request, ChangeRequest::Keep(_));
+        let rewritten = |name: &String| discard && name == EXPANSION_RECEIPT;
+        if plan.moved.iter().any(rewritten) {
+            lines.push((CHECK, tree.to_owned()));
+        }
         if matches!(plan.request, ChangeRequest::Remove | ChangeRequest::Keep(_)) {
-            lines.extend(plan.moved.iter().map(|name| ("retire", name.clone())));
+            let retired = plan.moved.iter().filter(|&name| !rewritten(name));
+            lines.extend(retired.map(|name| ("retire", name.clone())));
             lines.extend(plan.kept.iter().map(|name| ("keep", name.clone())));
         }
         if let Some(size) = plan.size {
@@ -212,10 +221,12 @@ pub(crate) fn installed_text(installed: &ExpansionInstalled) -> String {
 
 /// What `--expansion remove --yes`, or `--expansion keep <tree> --yes` keeping the tree `kept`,
 /// prints of what it took out, `removed`, each a `name: value` line: `removed: <expansion>`, or
-/// `kept: <expansion> <tree>`; a `retired: <name>` line for each name it took out of the
-/// expansion's folder, a `kept: <name>` line for each other name it left there, and a
-/// `notice: <code> (<rule>): <detail>` line for each notice. A discard that found the tree to keep
-/// standing alone changed nothing, and is `unchanged: <expansion> <tree>` alone.
+/// `kept: <expansion> <tree>` followed, where the discard read the tree it kept and recorded the
+/// check in the receipt, by the check's lines as [`checked_text`] writes them but its notices; a
+/// `retired: <name>` line for each name it took out of the expansion's folder, a `kept: <name>`
+/// line for each other name it left there, and a `notice: <code> (<rule>): <detail>` line for each
+/// notice, the check's first. A discard that found the tree to keep standing alone changed
+/// nothing, and is `unchanged: <expansion> <tree>` alone.
 pub(crate) fn removed_text(removed: &ExpansionRemoved, kept: Option<TreeName>) -> String {
     let expansion = removed.expansion.as_str();
     let mut lines = match kept {
@@ -229,8 +240,14 @@ pub(crate) fn removed_text(removed: &ExpansionRemoved, kept: Option<TreeName>) -
         Some(tree) => vec![("kept", format!("{expansion} {}", tree.as_str()))],
         None => vec![("removed", expansion.to_owned())],
     };
+    if let Some(checked) = &removed.checked {
+        lines.extend(check_lines(checked));
+    }
     lines.extend(removed.retired.iter().map(|name| ("retired", name.clone())));
     lines.extend(removed.kept.iter().map(|name| ("kept", name.clone())));
+    if let Some(checked) = &removed.checked {
+        lines.extend(notice_lines(&checked.notices));
+    }
     lines.extend(notice_lines(&removed.notices));
     text_report(lines)
 }
@@ -283,6 +300,13 @@ pub(crate) fn adopted_text(expansion: Expansion, adopted: &ExpansionRecorded) ->
 /// expects; and a `notice: <code> (<rule>): <detail>` line for each notice, among them the check's
 /// journal left for the next start.
 pub(crate) fn checked_text(checked: &ExpansionChecked) -> String {
+    let mut lines = check_lines(checked);
+    lines.extend(notice_lines(&checked.notices));
+    text_report(lines)
+}
+
+/// The lines [`checked_text`] writes of the check `checked` before its notices.
+fn check_lines(checked: &ExpansionChecked) -> Vec<(&'static str, String)> {
     let report = &checked.report;
     let found = if report.is_intact() { INTACT } else { DAMAGED };
     let pins = match checked.pins_hold {
@@ -306,8 +330,7 @@ pub(crate) fn checked_text(checked: &ExpansionChecked) -> String {
         ("damage", format!("{} {kind}", damage.path))
     }));
     lines.extend(report.extra.iter().map(|path| ("extra", path.clone())));
-    lines.extend(notice_lines(&checked.notices));
-    text_report(lines)
+    lines
 }
 
 /// What `--expansion forget --yes` prints once `expansion`'s receipt remembers no dump's path:
@@ -1091,7 +1114,8 @@ mod tests {
                 "plan: remove dreamcast\nretire: extracted\nretire: extracted.off\n\
                  retire: expansion.json\nrecoveryPending: yes\n",
             ),
-            // The tree that is on kept, and the other put aside.
+            // The tree that is on kept, and the other put aside, beside no receipt of the
+            // launcher's.
             (
                 ChangePlan {
                     tree: Some(TreeName::On),
@@ -1101,6 +1125,20 @@ mod tests {
                     ..plan(n64, ChangeRequest::Keep(TreeName::On))
                 },
                 "plan: keep n64 extracted\nretire: extracted.off\nfiles: 3\nbytes: 30\n",
+            ),
+            // The tree that is off kept beside the launcher's receipt, which records its check
+            // before the other goes.
+            (
+                ChangePlan {
+                    tree: Some(TreeName::Off),
+                    moved: names(&["extracted", "expansion.json"]),
+                    kept: names(&["notes.txt"]),
+                    size: size(3, 30),
+                    status: status_of(dreamcast, ExpansionState::Conflict),
+                    ..plan(dreamcast, ChangeRequest::Keep(TreeName::Off))
+                },
+                "plan: keep dreamcast extracted.off\ncheck: extracted.off\nretire: extracted\n\
+                 keep: notes.txt\nfiles: 3\nbytes: 30\n",
             ),
             // The tree to keep standing alone: nothing to do.
             (
@@ -1280,6 +1318,7 @@ mod tests {
             expansion: Expansion::N64,
             retired: names(&["extracted", "expansion.json"]),
             kept: names(&["notes.txt", "rom.z64"]),
+            checked: None,
             notices: vec![cleanup_left("retired-n64-AbC123xy: in use")],
         };
         assert_eq!(
@@ -1287,22 +1326,59 @@ mod tests {
             "removed: n64\nretired: extracted\nretired: expansion.json\nkept: notes.txt\n\
              kept: rom.z64\nnotice: io.failed (cleanupLeft): retired-n64-AbC123xy: in use\n"
         );
-        // The tree that is off kept, and the one that was on taken out.
+        // The tree that is off kept beside no receipt of the launcher's, and the one that was on
+        // taken out.
         let discard = ExpansionRemoved {
             expansion: Expansion::Dreamcast,
             retired: names(&["extracted"]),
             kept: Vec::new(),
+            checked: None,
             notices: Vec::new(),
         };
         assert_eq!(
             removed_text(&discard, Some(TreeName::Off)),
             "kept: dreamcast extracted.off\nretired: extracted\n"
         );
+        // Beside the launcher's receipt, the tree kept read first and found damaged, the check's
+        // journal and then the discard's retired folder left for the next start.
+        let report = VerifyReport {
+            expansion: Expansion::N64,
+            level: VerifyLevel::Manifests,
+            manifests: Vec::new(),
+            checked: 4,
+            bytes: 40,
+            damage: vec![Damage {
+                path: "levels/a.bin".to_owned(),
+                kind: DamageKind::Digest,
+            }],
+            extra: Vec::new(),
+        };
+        let read = ExpansionRemoved {
+            expansion: Expansion::N64,
+            retired: names(&["extracted"]),
+            kept: names(&["notes.txt"]),
+            checked: Some(ExpansionChecked {
+                tree: TreeName::Off,
+                report,
+                pins_hold: Some(true),
+                receipt: Some(cartridge_receipt()),
+                notices: vec![cleanup_left("journal/expansion-n64.json: in use")],
+            }),
+            notices: vec![cleanup_left("retired-n64-AbC123xy: in use")],
+        };
+        assert_eq!(
+            removed_text(&read, Some(TreeName::Off)),
+            "kept: n64 extracted.off\nchecked: n64 extracted.off damaged\npins: hold\n\
+             damage: levels/a.bin digest\nretired: extracted\nkept: notes.txt\n\
+             notice: io.failed (cleanupLeft): journal/expansion-n64.json: in use\n\
+             notice: io.failed (cleanupLeft): retired-n64-AbC123xy: in use\n"
+        );
         // The tree to keep standing alone: nothing was taken out, nor was anything to be.
         let unchanged = ExpansionRemoved {
             expansion: Expansion::N64,
             retired: Vec::new(),
             kept: names(&["notes.txt"]),
+            checked: None,
             notices: Vec::new(),
         };
         assert_eq!(
