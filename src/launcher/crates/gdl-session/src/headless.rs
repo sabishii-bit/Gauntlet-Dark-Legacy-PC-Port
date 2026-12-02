@@ -42,7 +42,7 @@ use gdl_files::{
 use gdl_files::{FilesError, read_bounded};
 use gdl_install::expansions::{
     self, ChangeRequest, ExpansionChecked, ExpansionError, ExpansionFailure, ExpansionInstalled,
-    ExpansionNotice, ExpansionReceipt, ExpansionRemoved, ExpansionStatus, TreeName,
+    ExpansionRecorded, ExpansionRemoved, ExpansionSwitched, TreeName,
 };
 use gdl_install::{
     AFTER_UPDATE_OPTION, Access, Changes, ComponentAttributes, DestinationReport,
@@ -69,8 +69,8 @@ use serde::Serialize;
 use crate::codes::{self, Report};
 use crate::expansion_report::{
     ADD, ADOPT, CHECK, FORGET, KEEP, OFF, ON, REMOVE, REPAIR, adopted_text, change_plan_text,
-    checked_text, forgotten_text, installed_text, journal_left, plan_text, removed_text,
-    status_json, status_text, switched_text, tree_named,
+    checked_text, forgotten_text, installed_text, plan_text, removed_text, status_json,
+    status_text, switched_text, tree_named,
 };
 use crate::extraction::{
     Counts, ExtractRequest, ExtractSummary, StrictnessChoice, extract_to_new_folder, output_name,
@@ -2212,19 +2212,14 @@ enum ExpansionMade {
         /// The tree a discard kept; none for a removal.
         kept: Option<TreeName>,
     },
-    /// The expansion switched on, when `enabled`, or off.
-    Switched {
-        /// Which way it was switched.
-        enabled: bool,
-        /// The expansion's status once it was.
-        after: ExpansionStatus,
-    },
+    /// The expansion switched on or off, or found standing as asked.
+    Switched(ExpansionSwitched),
     /// A tree adopted, with the receipt written beside it.
-    Adopted(ExpansionReceipt),
+    Adopted(ExpansionRecorded),
     /// A tree checked, and what the check recorded.
     Checked(ExpansionChecked),
     /// The dump's path the receipt remembered forgotten.
-    Forgotten,
+    Forgotten(ExpansionRecorded),
 }
 
 impl ExpansionChanging<'_> {
@@ -2316,10 +2311,9 @@ impl ExpansionChanging<'_> {
                 removed: expansions::keep(root, expansion, tree, running, job)?,
                 kept: Some(tree),
             },
-            ChangeRequest::Enable(enabled) => ExpansionMade::Switched {
-                enabled,
-                after: expansions::set_enabled(root, expansion, enabled, running, job)?,
-            },
+            ChangeRequest::Enable(enabled) => ExpansionMade::Switched(expansions::set_enabled(
+                root, expansion, enabled, running, job,
+            )?),
             ChangeRequest::Check(tree) => {
                 ExpansionMade::Checked(expansions::check(root, expansion, tree, running, job)?)
             }
@@ -2327,32 +2321,23 @@ impl ExpansionChanging<'_> {
                 ExpansionMade::Adopted(expansions::adopt(root, expansion, running, job)?)
             }
             ChangeRequest::Forget => {
-                expansions::forget_dump(root, expansion, running, job)?;
-                ExpansionMade::Forgotten
+                ExpansionMade::Forgotten(expansions::forget_dump(root, expansion, running, job)?)
             }
         })
     }
 
-    /// What `--expansion` prints of a change that stands, `made`. A check and a forget give no
-    /// status of their own, so the expansion's is read once they stand, to tell a journal of
-    /// theirs left for the next start.
+    /// What `--expansion` prints of a change that stands, `made`, with what its job told of it.
     fn made_text(&self, made: &ExpansionMade) -> String {
         match made {
             ExpansionMade::Installed(installed) => installed_text(installed),
             ExpansionMade::Removed { removed, kept } => removed_text(removed, *kept),
-            ExpansionMade::Switched { enabled, after } => {
-                switched_text(self.expansion, *enabled, after)
+            ExpansionMade::Switched(switched) => switched_text(self.expansion, switched),
+            ExpansionMade::Adopted(adopted) => adopted_text(self.expansion, adopted),
+            ExpansionMade::Checked(checked) => checked_text(checked),
+            ExpansionMade::Forgotten(forgotten) => {
+                forgotten_text(self.expansion, &forgotten.notices)
             }
-            ExpansionMade::Adopted(receipt) => adopted_text(self.expansion, receipt),
-            ExpansionMade::Checked(checked) => checked_text(checked, self.left().as_slice()),
-            ExpansionMade::Forgotten => forgotten_text(self.expansion, self.left().as_slice()),
         }
-    }
-
-    /// The notice of a change's journal left for the next start, as the expansion's status tells
-    /// it now, as [`journal_left`] reads one; none where none stands.
-    fn left(&self) -> Option<ExpansionNotice> {
-        journal_left(&expansions::status(self.root, self.expansion, self.running))
     }
 }
 

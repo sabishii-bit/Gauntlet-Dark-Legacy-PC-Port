@@ -460,8 +460,10 @@ fn switch(root: &Path, expansion: Expansion, enabled: bool, settings: &Expansion
     } else {
         (ExpansionState::Off, TreeName::Off)
     };
-    assert_eq!(switched.state, state, "{expansion:?}");
-    assert_eq!(switched.trees, [tree], "{expansion:?}");
+    assert!(switched.renamed, "{expansion:?}");
+    assert_eq!(switched.notices, [], "{expansion:?}");
+    assert_eq!(switched.status.state, state, "{expansion:?}");
+    assert_eq!(switched.status.trees, [tree], "{expansion:?}");
 }
 
 #[test]

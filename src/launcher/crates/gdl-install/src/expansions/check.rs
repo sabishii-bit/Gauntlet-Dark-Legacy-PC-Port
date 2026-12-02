@@ -23,7 +23,10 @@ use super::receipt::{ExpansionReceipt, ExpansionSource};
 use super::settings::ExpansionSettings;
 use super::stage::pass;
 use super::swap::Swap;
-use super::{ExpansionChecked, ExpansionError, ExpansionFailure, FORGET, VERIFY};
+use super::{
+    ExpansionChecked, ExpansionError, ExpansionFailure, ExpansionNotice, ExpansionRecorded, FORGET,
+    VERIFY,
+};
 use crate::awake::keep_awake;
 use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
 use crate::faults::FaultPoint;
@@ -114,6 +117,7 @@ pub(crate) fn check_with(
             report,
             pins_hold: None,
             receipt: None,
+            notices: Vec::new(),
         });
     };
     let pins_hold = holds_its_pins(old, &report);
@@ -126,7 +130,7 @@ pub(crate) fn check_with(
     job.cancel
         .check()
         .map_err(|_| unchanged(ExpansionError::Cancelled))?;
-    write_receipt(
+    let notices = write_receipt(
         &judged,
         expansion,
         ExpansionChange::Check,
@@ -139,6 +143,7 @@ pub(crate) fn check_with(
         report,
         pins_hold: Some(pins_hold),
         receipt: Some(receipt),
+        notices,
     })
 }
 
@@ -170,14 +175,15 @@ pub(crate) fn check_with(
 /// does leaves the journal for the next start, which settles the change by the receipt in the
 /// expansion's folder: [`Changes::Kept`]. A move that answers a failure stands all the same when
 /// the staging no longer holds the receipt and the expansion's folder holds the new one. Past the
-/// move nothing fails the change: what stops the staging's or the journal's removal leaves the
-/// journal for the next start, which finds the change made.
+/// move nothing fails the change: what stops the staging's or the journal's removal is a notice,
+/// [`ExpansionNotice::CleanupLeft`], with the journal left for the next start, which finds the
+/// change made.
 pub fn forget_dump(
     root: &Path,
     expansion: Expansion,
     running: &Version,
     job: &Job<'_>,
-) -> Result<ExpansionReceipt, ExpansionFailure> {
+) -> Result<ExpansionRecorded, ExpansionFailure> {
     forget_dump_with(root, expansion, running, job, &ExpansionSettings::shipped())
 }
 
@@ -189,7 +195,7 @@ pub(crate) fn forget_dump_with(
     running: &Version,
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
-) -> Result<ExpansionReceipt, ExpansionFailure> {
+) -> Result<ExpansionRecorded, ExpansionFailure> {
     #[cfg(windows)]
     platform::fail_critical_errors();
     let _awake = keep_awake();
@@ -203,10 +209,13 @@ pub(crate) fn forget_dump_with(
     };
     // A receipt that remembers no dump's path is as the player asked.
     let Some(receipt) = forgotten(old) else {
-        return Ok(old.clone());
+        return Ok(ExpansionRecorded {
+            receipt: old.clone(),
+            notices: Vec::new(),
+        });
     };
     job.progress.phase(FORGET);
-    write_receipt(
+    let notices = write_receipt(
         &judged,
         expansion,
         ExpansionChange::Forget,
@@ -214,7 +223,7 @@ pub(crate) fn forget_dump_with(
         settings,
         &Swap::replacing(&judged.root, expansion, settings),
     )?;
-    Ok(receipt)
+    Ok(ExpansionRecorded { receipt, notices })
 }
 
 /// The path of the dump `receipt` remembers, if it remembers one.
@@ -279,6 +288,8 @@ pub(super) fn verify_failure(error: VerifyError) -> ExpansionError {
 ///
 /// What a failure leaves is as [`forget_dump`] says. A move that finds a name already where the
 /// receipt goes is the swap's [`ExpansionError::Inconsistent`], taken back as any failed move is.
+/// Gives what the player should be told of the change that stands: what stopped its cleanup, as
+/// [`ExpansionNotice::CleanupLeft`], or nothing.
 pub(super) fn write_receipt(
     judged: &Judged,
     expansion: Expansion,
@@ -286,7 +297,7 @@ pub(super) fn write_receipt(
     receipt: &ExpansionReceipt,
     settings: &ExpansionSettings<'_>,
     swap: &Swap<'_>,
-) -> Result<(), ExpansionFailure> {
+) -> Result<Vec<ExpansionNotice>, ExpansionFailure> {
     let state = judged.root.join(STATE_DIR);
     let folder = judged.root.join(expansion.as_str());
     let prefix = staging_prefix(expansion);
@@ -351,13 +362,24 @@ pub(super) fn write_receipt(
     }
     // The change stands from here on, its one move made: what stops what follows leaves the
     // journal for the next start, which finds the receipt in place.
-    let _ = swap
+    let cleaned = swap
         .pass(FaultPoint::ExpansionPublish)
         .and_then(|()| remove_named(&state, prefix, &name).map_err(ExpansionError::files))
         .and_then(|()| swap.pass(FaultPoint::ExpansionCleanup))
         .and_then(|()| journal.remove().map_err(ExpansionError::files))
         .and_then(|()| swap.pass(FaultPoint::ExpansionCleanup));
-    Ok(())
+    Ok(cleanup_notices(cleaned))
+}
+
+/// What the player should be told of a change that stands once its cleanup `cleaned` ran: what
+/// stopped it, as [`ExpansionNotice::CleanupLeft`], or nothing.
+pub(super) fn cleanup_notices(cleaned: Result<(), ExpansionError>) -> Vec<ExpansionNotice> {
+    match cleaned {
+        Ok(()) => Vec::new(),
+        Err(error) => vec![ExpansionNotice::CleanupLeft {
+            detail: error.to_string().into(),
+        }],
+    }
 }
 
 /// The change's failure for `error`, before its journal was written: `staging` removed,
@@ -430,8 +452,9 @@ pub(super) mod tests {
     };
     use crate::expansions::{
         ChangeRequest, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionChange,
-        ExpansionChecked, ExpansionError, ExpansionFailure, ExpansionReceipt, ExpansionState,
-        FORGET, N64_JOURNAL, StatusReason, TreeName, VERIFY, staging_prefix, status,
+        ExpansionChecked, ExpansionError, ExpansionFailure, ExpansionNotice, ExpansionReceipt,
+        ExpansionRecorded, ExpansionState, FORGET, N64_JOURNAL, StatusReason, TreeName, VERIFY,
+        staging_prefix, status,
     };
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass};
     use crate::folder::{InstallFolder, JOURNAL_DIR, STATE_DIR};
@@ -496,7 +519,7 @@ pub(super) mod tests {
         root: &Path,
         expansion: Expansion,
         settings: &ExpansionSettings<'_>,
-    ) -> Result<ExpansionReceipt, ExpansionFailure> {
+    ) -> Result<ExpansionRecorded, ExpansionFailure> {
         let cancel = Cancel::default();
         forget_dump_with(root, expansion, &running(), &quiet(&cancel), settings)
     }
@@ -551,16 +574,22 @@ pub(super) mod tests {
         }
 
         /// Makes the change in the installation at `root` with `job`, asking the world through
-        /// `settings`, and gives the receipt it wrote.
+        /// `settings`, and gives the receipt it wrote with what it tells.
         fn make_with(
             self,
             root: &Path,
             job: &Job<'_>,
             settings: &ExpansionSettings<'_>,
-        ) -> Result<ExpansionReceipt, ExpansionFailure> {
+        ) -> Result<ExpansionRecorded, ExpansionFailure> {
             match self {
-                Writes::Check => check_with(root, N64, None, &running(), job, settings)
-                    .map(|checked| checked.receipt.expect("a receipt written")),
+                Writes::Check => {
+                    check_with(root, N64, None, &running(), job, settings).map(|checked| {
+                        ExpansionRecorded {
+                            receipt: checked.receipt.expect("a receipt written"),
+                            notices: checked.notices,
+                        }
+                    })
+                }
                 Writes::Forget => forget_dump_with(root, N64, &running(), job, settings),
             }
         }
@@ -571,7 +600,7 @@ pub(super) mod tests {
             self,
             root: &Path,
             settings: &ExpansionSettings<'_>,
-        ) -> Result<ExpansionReceipt, ExpansionFailure> {
+        ) -> Result<ExpansionRecorded, ExpansionFailure> {
             let cancel = Cancel::default();
             self.make_with(root, &quiet(&cancel), settings)
         }
@@ -634,6 +663,7 @@ pub(super) mod tests {
             assert_eq!(done.report.level, level, "{expansion:?}");
             assert_eq!(done.pins_hold, Some(true), "{expansion:?}");
             assert_eq!(done.receipt.as_ref(), Some(&expected), "{expansion:?}");
+            assert_eq!(done.notices, [], "{expansion:?}");
             assert_eq!(receipt_file(&root, expansion), receipt_bytes(&expected));
             let journal = seen.lock().unwrap().take().unwrap();
             assert_eq!(journal["phase"], json!("swapping"), "{expansion:?}");
@@ -838,6 +868,8 @@ pub(super) mod tests {
             progress: &heard,
         };
         let written = writes.make_with(&root, &job, &settings).unwrap();
+        assert_eq!(written.notices, [], "{writes:?}");
+        let written = written.receipt;
         assert_eq!(written, writes.written(&old), "{writes:?}");
         assert_eq!(receipt_file(&root, N64), receipt_bytes(&written));
         assert_eq!(heard.holds(), [], "{writes:?}");
@@ -871,7 +903,7 @@ pub(super) mod tests {
                 progress: &heard,
             };
             let written = writes.make_with(&root, &job, &a_day_on(&NoFaults));
-            assert_eq!(written.unwrap(), writes.written(&old), "{writes:?}");
+            assert_eq!(written.unwrap().receipt, writes.written(&old), "{writes:?}");
             assert_eq!(
                 heard.holds(),
                 [Told::Held(Hold::LockBusy), Told::Resumed],
@@ -1110,6 +1142,8 @@ pub(super) mod tests {
                 ..a_day_on(&NoFaults)
             };
             let written = writes.make(&root, &settings).unwrap();
+            assert_eq!(written.notices, [], "{writes:?}");
+            let written = written.receipt;
             assert_eq!(written, writes.written(&old), "{writes:?}");
             assert_eq!(receipt_file(&root, N64), receipt_bytes(&written));
             assert_eq!(leftovers(&root), Vec::<String>::new(), "{writes:?}");
@@ -1118,8 +1152,8 @@ pub(super) mod tests {
 
     #[test]
     fn a_failure_past_the_move_is_finished_by_the_next_start() {
-        // Once the receipt is moved the change stands: what stops the cleanup leaves the journal
-        // for the next start, which finds the change made.
+        // Once the receipt is moved the change stands: what stops the cleanup is told, and
+        // leaves the journal for the next start, which finds the change made.
         let cases = [
             (
                 (FaultPoint::ExpansionPublish, 1),
@@ -1146,6 +1180,15 @@ pub(super) mod tests {
                 let written = writes
                     .make(&root, &a_day_on(&fail))
                     .unwrap_or_else(|failure| panic!("{case}: {failure:?}"));
+                assert!(
+                    matches!(
+                        written.notices.as_slice(),
+                        [ExpansionNotice::CleanupLeft { .. }]
+                    ),
+                    "{case}: {:?}",
+                    written.notices
+                );
+                let written = written.receipt;
                 assert_eq!(written, writes.written(&old), "{case}");
                 assert_eq!(receipt_file(&root, N64), receipt_bytes(&written), "{case}");
                 assert_eq!(journal_at(&root, N64).is_some(), left, "{case}");
@@ -1194,7 +1237,8 @@ pub(super) mod tests {
                 progress: &heard,
             };
             let done = forget_dump_with(&root, expansion, &running(), &job, &watched).unwrap();
-            assert_eq!(serde_json::to_value(&done).unwrap(), expected);
+            assert_eq!(done.notices, [], "{expansion:?}");
+            assert_eq!(serde_json::to_value(&done.receipt).unwrap(), expected);
             let written: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             assert_eq!(written, expected, "{expansion:?}");
             let journal = seen.lock().unwrap().take().unwrap();
@@ -1251,6 +1295,8 @@ pub(super) mod tests {
         };
         let done = forgot_with(&root, N64, &settings).unwrap();
         assert!(rolled_back.load(Ordering::SeqCst));
+        assert_eq!(done.notices, []);
+        let done = done.receipt;
         assert_eq!(done, forgotten(&old).unwrap());
         assert_eq!(receipt_file(&root, N64), receipt_bytes(&done));
         assert!(!staging.exists());
@@ -1676,7 +1722,7 @@ pub(super) mod tests {
             progress: &mode,
         };
         let written = writes.make_with(&root, &job, &a_day_on(&NoFaults)).unwrap();
-        assert!(written.intact, "{written:?}");
+        assert!(written.receipt.intact, "{written:?}");
         // Critical errors fail calls from before the change's first look on, and the rest of the
         // mode is as it was.
         let failing = started | SEM_FAILCRITICALERRORS;

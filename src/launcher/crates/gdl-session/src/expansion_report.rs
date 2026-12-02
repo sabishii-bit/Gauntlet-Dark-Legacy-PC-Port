@@ -7,8 +7,8 @@ use gdl_extract::{DamageKind, Expansion};
 use gdl_install::catalog::UsedCopy;
 use gdl_install::expansions::{
     ChangePlan, ChangeRequest, ExpansionChecked, ExpansionInstalled, ExpansionNotice,
-    ExpansionPlan, ExpansionReceipt, ExpansionRemoved, ExpansionSource, ExpansionState,
-    ExpansionStatus, StatusReason, TreeName,
+    ExpansionPlan, ExpansionReceipt, ExpansionRecorded, ExpansionRemoved, ExpansionSource,
+    ExpansionState, ExpansionStatus, ExpansionSwitched, StatusReason, TreeName,
 };
 use serde::Serialize;
 
@@ -111,17 +111,6 @@ fn switch_word(enabled: bool) -> &'static str {
 /// standing uncommitted, which the next change, or the next start, recovers first.
 fn job_left(status: &ExpansionStatus) -> bool {
     status.state == ExpansionState::Installing && status.reason == Some(StatusReason::JobLeft)
-}
-
-/// The notice of a change that stands, as the expansion's status `after` it shows it: where the
-/// change's journal still stands uncommitted, its removal having stopped once the change was made,
-/// it is told as a cleanup left for the next start, with the journal's change and phase as its
-/// detail; none otherwise. Every change first recovers whatever journal of its expansion stood
-/// before it, so one standing after it is its own.
-pub(crate) fn journal_left(after: &ExpansionStatus) -> Option<ExpansionNotice> {
-    job_left(after).then(|| ExpansionNotice::CleanupLeft {
-        detail: after.detail.as_deref().unwrap_or(NOWHERE).into(),
-    })
 }
 
 /// What `--expansion add` or `--expansion repair` prints of `plan` without `--yes`, each a
@@ -258,30 +247,31 @@ pub(crate) fn removed_text(removed: &ExpansionRemoved, kept: Option<TreeName>) -
     text_report(lines)
 }
 
-/// What `--expansion on --yes` or `--expansion off --yes` prints once the expansion stands as it
-/// asked, switched on when `enabled`, its status then being `after`: `switched: <expansion>
-/// <on|off>`, and a `notice: <code> (<rule>): <detail>` line for the switch's journal when it was
-/// left for the next start, as [`journal_left`] tells it.
-pub(crate) fn switched_text(
-    expansion: Expansion,
-    enabled: bool,
-    after: &ExpansionStatus,
-) -> String {
+/// What `--expansion on --yes` or `--expansion off --yes` prints once `expansion` stands as it
+/// asked, as the switch `switched` tells it: `switched: <expansion> <on|off>`, and a
+/// `notice: <code> (<rule>): <detail>` line for each notice, among them the switch's journal left
+/// for the next start.
+pub(crate) fn switched_text(expansion: Expansion, switched: &ExpansionSwitched) -> String {
+    let enabled = switched.tree == TreeName::On;
     let mut lines = vec![(
         "switched",
         format!("{} {}", expansion.as_str(), switch_word(enabled)),
     )];
-    lines.extend(notice_lines(&journal_left(after)));
+    lines.extend(notice_lines(&switched.notices));
     text_report(lines)
 }
 
-/// What `--expansion adopt --yes` prints of the receipt it wrote, `receipt`, for `expansion`:
-/// `adopted: <expansion> <verified>`, how far the check held the tree.
-pub(crate) fn adopted_text(expansion: Expansion, receipt: &ExpansionReceipt) -> String {
-    text_report(vec![(
+/// What `--expansion adopt --yes` prints of the receipt it wrote for `expansion`, as `adopted`
+/// tells it: `adopted: <expansion> <verified>`, how far the check held the tree, and a
+/// `notice: <code> (<rule>): <detail>` line for each notice, among them the adoption's journal
+/// left for the next start.
+pub(crate) fn adopted_text(expansion: Expansion, adopted: &ExpansionRecorded) -> String {
+    let mut lines = vec![(
         "adopted",
-        format!("{} {}", expansion.as_str(), receipt.verified),
-    )])
+        format!("{} {}", expansion.as_str(), adopted.receipt.verified),
+    )];
+    lines.extend(notice_lines(&adopted.notices));
+    text_report(lines)
 }
 
 /// What `--expansion check --yes` prints of the check `checked`, each a `name: value` line:
@@ -289,8 +279,9 @@ pub(crate) fn adopted_text(expansion: Expansion, receipt: &ExpansionReceipt) -> 
 /// whether each manifest read has the digest the receipt pins it to, `none` where no receipt of
 /// this launcher's stands; a `damage: <path> <kind>` line for each thing wrong, in the order the
 /// check found them; an `extra: <path>` line for each entry nothing expects; and a
-/// `notice: <code> (<rule>): <detail>` line for each of `notices`.
-pub(crate) fn checked_text(checked: &ExpansionChecked, notices: &[ExpansionNotice]) -> String {
+/// `notice: <code> (<rule>): <detail>` line for each notice, among them the check's journal left
+/// for the next start.
+pub(crate) fn checked_text(checked: &ExpansionChecked) -> String {
     let report = &checked.report;
     let found = if report.is_intact() { INTACT } else { DAMAGED };
     let pins = match checked.pins_hold {
@@ -314,7 +305,7 @@ pub(crate) fn checked_text(checked: &ExpansionChecked, notices: &[ExpansionNotic
         ("damage", format!("{} {kind}", damage.path))
     }));
     lines.extend(report.extra.iter().map(|path| ("extra", path.clone())));
-    lines.extend(notice_lines(notices));
+    lines.extend(notice_lines(&checked.notices));
     text_report(lines)
 }
 
@@ -538,15 +529,15 @@ mod tests {
     use gdl_install::catalog::{CopyPlace, UsedCopy};
     use gdl_install::expansions::{
         CartridgeSource, ChangePlan, ChangeRequest, DiscSource, ExpansionChecked,
-        ExpansionInstalled, ExpansionNotice, ExpansionPlan, ExpansionReceipt, ExpansionRemoved,
-        ExpansionSource, ExpansionState, ExpansionStatus, PlannedChange, SpaceRule, StatusReason,
-        TreeName, TreeSize, VerifiedBy,
+        ExpansionInstalled, ExpansionNotice, ExpansionPlan, ExpansionReceipt, ExpansionRecorded,
+        ExpansionRemoved, ExpansionSource, ExpansionState, ExpansionStatus, ExpansionSwitched,
+        PlannedChange, SpaceRule, StatusReason, TreeName, TreeSize, VerifiedBy,
     };
     use serde_json::{Map, Value};
 
     use super::{
-        adopted_text, change_plan_text, checked_text, forgotten_text, installed_text, journal_left,
-        plan_text, removed_text, request_word, status_json, status_text, switched_text, tree_named,
+        adopted_text, change_plan_text, checked_text, forgotten_text, installed_text, plan_text,
+        removed_text, request_word, status_json, status_text, switched_text, tree_named,
     };
 
     /// The launcher that wrote the tests' receipts.
@@ -1353,9 +1344,10 @@ mod tests {
             report,
             pins_hold: Some(false),
             receipt: Some(disc_receipt()),
+            notices: Vec::new(),
         };
         assert_eq!(
-            checked_text(&damaged, &[]),
+            checked_text(&damaged),
             format!(
                 "checked: dreamcast extracted damaged\npins: differ\ndamage: disc/A.BIN missing\n\
                  damage: disc/B notAFile\ndamage: disc/C.BIN size 10 12\n\
@@ -1378,51 +1370,68 @@ mod tests {
             },
             pins_hold: Some(true),
             receipt: Some(cartridge_receipt()),
+            notices: vec![cleanup_left("journal/expansion-n64.json: in use")],
         };
         assert_eq!(
-            checked_text(&intact, &[cleanup_left("check swapping")]),
+            checked_text(&intact),
             "checked: n64 extracted.off intact\npins: hold\n\
-             notice: io.failed (cleanupLeft): check swapping\n"
+             notice: io.failed (cleanupLeft): journal/expansion-n64.json: in use\n"
         );
         // A tree the launcher wrote no receipt for, which pins nothing.
         let foreign = ExpansionChecked {
             pins_hold: None,
             receipt: None,
+            notices: Vec::new(),
             ..intact.clone()
         };
         assert_eq!(
-            checked_text(&foreign, &[]),
+            checked_text(&foreign),
             "checked: n64 extracted.off intact\npins: none\n"
         );
     }
 
     #[test]
     fn a_switch_an_adoption_and_a_forget_print_their_lines() {
-        let off = ExpansionStatus {
-            trees: vec![TreeName::Off],
-            ..status_of(Expansion::N64, ExpansionState::Off)
+        let off = ExpansionSwitched {
+            tree: TreeName::Off,
+            renamed: true,
+            status: ExpansionStatus {
+                trees: vec![TreeName::Off],
+                ..status_of(Expansion::N64, ExpansionState::Off)
+            },
+            notices: Vec::new(),
+        };
+        assert_eq!(switched_text(Expansion::N64, &off), "switched: n64 off\n");
+        // A switch whose journal could not be removed once the tree was renamed stands, its
+        // journal left for the next start, with what stopped its removal.
+        let left = ExpansionSwitched {
+            tree: TreeName::On,
+            renamed: true,
+            status: job_left(Expansion::N64, "toggle swapping"),
+            notices: vec![cleanup_left("journal/expansion-n64.json: in use")],
         };
         assert_eq!(
-            switched_text(Expansion::N64, false, &off),
-            "switched: n64 off\n"
+            switched_text(Expansion::N64, &left),
+            "switched: n64 on\n\
+             notice: io.failed (cleanupLeft): journal/expansion-n64.json: in use\n"
         );
-        // On behind another copy the game would use first, which a switch does not tell.
-        let shadowed = status_of(Expansion::Dreamcast, ExpansionState::Shadowed);
-        assert_eq!(
-            switched_text(Expansion::Dreamcast, true, &shadowed),
-            "switched: dreamcast on\n"
-        );
-        // A switch whose journal could not be removed once the tree was renamed stands, its
-        // journal left for the next start.
-        let left = job_left(Expansion::N64, "toggle swapping");
-        assert_eq!(
-            switched_text(Expansion::N64, true, &left),
-            "switched: n64 on\nnotice: io.failed (cleanupLeft): toggle swapping\n"
-        );
-        let adopted = receipt(Expansion::N64, None, "manifests", &["manifest.json"]);
+        let adopted = ExpansionRecorded {
+            receipt: receipt(Expansion::N64, None, "manifests", &["manifest.json"]),
+            notices: Vec::new(),
+        };
         assert_eq!(
             adopted_text(Expansion::N64, &adopted),
             "adopted: n64 manifests\n"
+        );
+        // An adoption that stands, its journal left for the next start.
+        let adopted_left = ExpansionRecorded {
+            notices: vec![cleanup_left("stage-n64-AbC123xy: in use")],
+            ..adopted.clone()
+        };
+        assert_eq!(
+            adopted_text(Expansion::N64, &adopted_left),
+            "adopted: n64 manifests\n\
+             notice: io.failed (cleanupLeft): stage-n64-AbC123xy: in use\n"
         );
         assert_eq!(
             forgotten_text(Expansion::Dreamcast, &[]),
@@ -1432,18 +1441,5 @@ mod tests {
             forgotten_text(Expansion::N64, &[cleanup_left("forget swapping")]),
             "forgotten: n64\nnotice: io.failed (cleanupLeft): forget swapping\n"
         );
-        // Only a change of the expansion's own left uncommitted is a journal left.
-        assert_eq!(journal_left(&left), Some(cleanup_left("toggle swapping")));
-        let unreadable = ExpansionStatus {
-            reason: Some(StatusReason::JournalUnreadable),
-            ..left.clone()
-        };
-        let cleanup_pending = ExpansionStatus {
-            cleanup_pending: true,
-            ..off.clone()
-        };
-        for status in [off, unreadable, cleanup_pending] {
-            assert_eq!(journal_left(&status), None, "{status:?}");
-        }
     }
 }

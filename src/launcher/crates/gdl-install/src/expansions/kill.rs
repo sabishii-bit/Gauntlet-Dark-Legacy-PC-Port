@@ -206,8 +206,12 @@ fn make(change: ChildChange, root: &Path, inputs: &Path, faults: &dyn FaultPoint
         )
         .map(|done| told(&done.notices)),
         ChildChange::ToggleN64 => {
-            set_enabled_with(root, Expansion::N64, false, &launcher, &job, &settings)
-                .map(|status| (status.state != ExpansionState::Off).then(|| format!("{status:?}")))
+            set_enabled_with(root, Expansion::N64, false, &launcher, &job, &settings).map(
+                |switched| {
+                    let off = switched.status.state == ExpansionState::Off;
+                    (!off).then(|| format!("{switched:?}"))
+                },
+            )
         }
         ChildChange::AdoptN64 => {
             adopt_with(root, Expansion::N64, &launcher, &job, &settings).map(|_| None)

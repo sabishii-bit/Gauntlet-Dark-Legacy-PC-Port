@@ -11,15 +11,16 @@ use gdl_files::{Job, no_links};
 use gdl_release::Version;
 use serde_json::Map;
 
+use super::check::cleanup_notices;
 use super::install::{game_closed, judged_under_lock, unchanged};
 use super::journal::{ExpansionChange, ExpansionJournal, ExpansionPhase, JournalFile};
 use super::judge::{Judged, Judging};
 use super::names::TreeName;
 use super::plan::ChangeRequest;
 use super::settings::ExpansionSettings;
-use super::status::{ExpansionStatus, status_with};
+use super::status::status_with;
 use super::swap::{Swap, is_there};
-use super::{ExpansionError, ExpansionFailure, TOGGLE};
+use super::{ExpansionError, ExpansionFailure, ExpansionSwitched, TOGGLE};
 use crate::awake::keep_awake;
 use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
 use crate::faults::FaultPoint;
@@ -35,8 +36,8 @@ pub(super) fn switched_to(enabled: bool) -> TreeName {
 }
 
 /// Switches `expansion` in the installation at `root` on, when `enabled`, or off, for the launcher
-/// of version `running`, its progress and cancel taken from `job`, and gives the expansion's
-/// status once it is switched. The system is kept out of idle sleep while it runs, and on Windows
+/// of version `running`, its progress and cancel taken from `job`, and gives the tree that stands,
+/// whether it was renamed, and the expansion's status once it is switched. The system is kept out of idle sleep while it runs, and on Windows
 /// set to fail a call that meets a critical error rather than show a dialog. Each phase is told
 /// once, as it begins:
 ///
@@ -68,15 +69,17 @@ pub(super) fn switched_to(enabled: bool) -> TreeName {
 /// whatever the move answered, and the switch stands. A journal that cannot be removed, or a tree
 /// found under neither name, leaves the journal for the next start, which settles the switch by
 /// the same look: [`Changes::Kept`]. Past the move nothing fails the switch: what stops the
-/// journal's removal leaves it for the next start, which finds the switch made, and the status
-/// given shows it waiting.
+/// journal's removal is a notice, [`ExpansionNotice::CleanupLeft`], with the journal left for the
+/// next start, which finds the switch made, and the status given shows it waiting.
+///
+/// [`ExpansionNotice::CleanupLeft`]: super::ExpansionNotice::CleanupLeft
 pub fn set_enabled(
     root: &Path,
     expansion: Expansion,
     enabled: bool,
     running: &Version,
     job: &Job<'_>,
-) -> Result<ExpansionStatus, ExpansionFailure> {
+) -> Result<ExpansionSwitched, ExpansionFailure> {
     set_enabled_with(
         root,
         expansion,
@@ -96,7 +99,7 @@ pub(crate) fn set_enabled_with(
     running: &Version,
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
-) -> Result<ExpansionStatus, ExpansionFailure> {
+) -> Result<ExpansionSwitched, ExpansionFailure> {
     #[cfg(windows)]
     platform::fail_critical_errors();
     let _awake = keep_awake();
@@ -104,24 +107,30 @@ pub(crate) fn set_enabled_with(
     let judging = Judging::Request(ChangeRequest::Enable(enabled));
     let (_lock, judged) =
         judged_under_lock(root, expansion, judging, running, job, settings).map_err(unchanged)?;
-    let switched = || status_with(&judged.root, expansion, running, settings.layout);
+    let to = switched_to(enabled);
+    // Read while the lock is held, so that the status is the switch's own.
+    let switched = |renamed, notices| ExpansionSwitched {
+        tree: to,
+        renamed,
+        status: status_with(&judged.root, expansion, running, settings.layout),
+        notices,
+    };
     // The tree asked for stands already, as the player asked.
     if judged.retire.is_empty() {
-        return Ok(switched());
+        return Ok(switched(false, Vec::new()));
     }
     job.progress.phase(TOGGLE);
     game_closed(&judged.root, job, settings).map_err(unchanged)?;
-    let to = switched_to(enabled);
     let swap = Swap::new(&judged.root, expansion, settings);
     let journal = begin(&judged, expansion, to, &swap)?;
     rename(&swap, &judged.root.join(expansion.as_str()), to, &journal)?;
     // The switch stands from here on, its one move made: what stops what follows leaves the
     // journal for the next start, which finds the move made, and the status shows it waiting.
-    let _ = swap
+    let cleaned = swap
         .pass(FaultPoint::ExpansionPublish)
         .and_then(|()| journal.remove().map_err(ExpansionError::files))
         .and_then(|()| swap.pass(FaultPoint::ExpansionCleanup));
-    Ok(switched())
+    Ok(switched(true, cleanup_notices(cleaned)))
 }
 
 /// Readies the switch of `expansion` that `judged` found to the tree `to`, through the moves of
@@ -245,8 +254,8 @@ mod tests {
     };
     use crate::expansions::{
         ChangeRequest, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError,
-        ExpansionFailure, ExpansionState, ExpansionStatus, PlayerFiles, StatusReason, TOGGLE,
-        TreeName, status,
+        ExpansionFailure, ExpansionNotice, ExpansionState, ExpansionSwitched, PlayerFiles,
+        StatusReason, TOGGLE, TreeName, status,
     };
     use crate::faults::{FailAt, FaultPoint, NoFaults, OnPass};
     use crate::install::{Changes, SAVES_FOLDER};
@@ -261,7 +270,7 @@ mod tests {
         expansion: Expansion,
         enabled: bool,
         settings: &ExpansionSettings<'_>,
-    ) -> Result<ExpansionStatus, ExpansionFailure> {
+    ) -> Result<ExpansionSwitched, ExpansionFailure> {
         let cancel = Cancel::default();
         set_enabled_with(
             root,
@@ -278,7 +287,7 @@ mod tests {
         root: &Path,
         expansion: Expansion,
         enabled: bool,
-    ) -> Result<ExpansionStatus, ExpansionFailure> {
+    ) -> Result<ExpansionSwitched, ExpansionFailure> {
         switched_with(root, expansion, enabled, &standing_in(&NoFaults, &FOLDERS))
     }
 
@@ -326,8 +335,11 @@ mod tests {
             }
             // Off, the tree stands whole under the name the game passes by, its receipt and the
             // player's file beside it, and the game uses no copy of the launcher's.
-            assert_eq!(off.state, ExpansionState::Off, "{expansion:?}");
-            assert_eq!(off.trees, [TreeName::Off], "{expansion:?}");
+            assert_eq!(off.tree, TreeName::Off, "{expansion:?}");
+            assert!(off.renamed, "{expansion:?}");
+            assert_eq!(off.notices, [], "{expansion:?}");
+            assert_eq!(off.status.state, ExpansionState::Off, "{expansion:?}");
+            assert_eq!(off.status.trees, [TreeName::Off], "{expansion:?}");
             assert!(!folder.join(EXTRACTED).exists(), "{expansion:?}");
             assert_eq!(tree_entries(&folder.join(EXTRACTED_OFF)), tree);
             assert_eq!(fs::read(folder.join("notes.txt")).unwrap(), b"the player's");
@@ -335,8 +347,11 @@ mod tests {
             assert_eq!(leftovers(&root), Vec::<String>::new(), "{expansion:?}");
             // On again, everything is as it was, byte for byte.
             let on = switched(&root, expansion, true).unwrap();
-            assert_eq!(on.state, ExpansionState::On, "{expansion:?}");
-            assert_eq!(on.trees, [TreeName::On], "{expansion:?}");
+            assert_eq!(on.tree, TreeName::On, "{expansion:?}");
+            assert!(on.renamed, "{expansion:?}");
+            assert_eq!(on.notices, [], "{expansion:?}");
+            assert_eq!(on.status.state, ExpansionState::On, "{expansion:?}");
+            assert_eq!(on.status.trees, [TreeName::On], "{expansion:?}");
             assert_eq!(
                 (tree_entries(&folder), outside(&root, expansion)),
                 before,
@@ -468,8 +483,11 @@ mod tests {
                 TreeName::On => ExpansionState::On,
                 TreeName::Off => ExpansionState::Off,
             };
-            assert_eq!(done.state, state, "{tree:?}");
-            assert_eq!(done.trees, [tree], "{tree:?}");
+            assert_eq!(done.tree, tree, "{tree:?}");
+            assert!(!done.renamed, "{tree:?}");
+            assert_eq!(done.notices, [], "{tree:?}");
+            assert_eq!(done.status.state, state, "{tree:?}");
+            assert_eq!(done.status.trees, [tree], "{tree:?}");
             assert_eq!(heard.holds(), [], "{tree:?}");
             assert_eq!(heard.phases(), [CHECK_INSTALLED.0], "{tree:?}");
             assert_eq!(as_it_is(&root), before, "{tree:?}");
@@ -517,7 +535,7 @@ mod tests {
         lay_on(&root);
         write_settings(&root, &naming(SAVES_FOLDER));
         let off = switched(&root, Expansion::N64, false).unwrap();
-        assert_eq!(off.state, ExpansionState::Off);
+        assert_eq!(off.status.state, ExpansionState::Off);
     }
 
     #[test]
@@ -581,7 +599,7 @@ mod tests {
             Some((Vec::<String>::new(), folder_before))
         );
         assert_eq!(heard.phases(), [CHECK_INSTALLED.0, TOGGLE.0]);
-        assert_eq!(done.state, ExpansionState::Off);
+        assert_eq!(done.status.state, ExpansionState::Off);
         assert_eq!(leftovers(&root), Vec::<String>::new());
     }
 
@@ -702,15 +720,17 @@ mod tests {
             ..standing_in(&NoFaults, &FOLDERS)
         };
         let off = switched_with(&root, Expansion::N64, false, &settings).unwrap();
-        assert_eq!(off.state, ExpansionState::Off);
+        assert!(off.renamed);
+        assert_eq!(off.notices, []);
+        assert_eq!(off.status.state, ExpansionState::Off);
         assert!(root.join("n64").join(EXTRACTED_OFF).is_dir());
         assert_eq!(leftovers(&root), Vec::<String>::new());
     }
 
     #[test]
     fn a_failure_past_the_move_is_finished_by_the_next_start() {
-        // Once the tree is renamed the switch stands: what stops the journal's removal leaves it
-        // for the next start, and the status shows it waiting.
+        // Once the tree is renamed the switch stands: what stops the journal's removal is told,
+        // and leaves it for the next start, and the status shows it waiting.
         let cases = [
             (
                 (FaultPoint::ExpansionPublish, 1),
@@ -739,8 +759,17 @@ mod tests {
             let waiting = (ExpansionState::Installing, Some(StatusReason::JobLeft));
             let off = (ExpansionState::Off, None);
             let expected = if phase.is_some() { waiting } else { off };
-            assert_eq!((done.state, done.reason), expected, "{case}");
-            assert_eq!(done.trees, [TreeName::Off], "{case}");
+            assert!(done.renamed, "{case}");
+            assert!(
+                matches!(
+                    done.notices.as_slice(),
+                    [ExpansionNotice::CleanupLeft { .. }]
+                ),
+                "{case}: {:?}",
+                done.notices
+            );
+            assert_eq!((done.status.state, done.status.reason), expected, "{case}");
+            assert_eq!(done.status.trees, [TreeName::Off], "{case}");
             assert_eq!(recovered_at(&root).n64, recovery, "{case}");
             assert_eq!(
                 status(&root, Expansion::N64, &running()).state,
@@ -1000,10 +1029,10 @@ mod tests {
         fs::write(inner.join("keep.bin"), b"another program's").unwrap();
         let before = (snapshot(&variant).unwrap(), snapshot(&inner).unwrap());
         let off = switched(&root, Expansion::N64, false).unwrap();
-        assert_eq!(off.state, ExpansionState::Off);
-        assert_eq!(off.variants, ["N64", "n64/Extracted"]);
+        assert_eq!(off.status.state, ExpansionState::Off);
+        assert_eq!(off.status.variants, ["N64", "n64/Extracted"]);
         let on = switched(&root, Expansion::N64, true).unwrap();
-        assert_eq!(on.state, ExpansionState::On);
+        assert_eq!(on.status.state, ExpansionState::On);
         assert_eq!(
             (snapshot(&variant).unwrap(), snapshot(&inner).unwrap()),
             before

@@ -21,7 +21,7 @@ use super::plan::ChangeRequest;
 use super::receipt::ExpansionReceipt;
 use super::settings::ExpansionSettings;
 use super::swap::Swap;
-use super::{ADOPT, ExpansionError, ExpansionFailure, VERIFY};
+use super::{ADOPT, ExpansionError, ExpansionFailure, ExpansionRecorded, VERIFY};
 use crate::awake::keep_awake;
 #[cfg(windows)]
 use crate::platform;
@@ -65,8 +65,10 @@ use crate::update::CHECK_INSTALLED;
 /// adoption is taken back, that receipt left as it stands. A move that answers a failure stands all
 /// the same when the staging no longer holds the receipt and the expansion's folder holds the new
 /// one. Past the move nothing fails the adoption: what stops the staging's or the journal's removal
-/// leaves the journal for the next start, which finds the adoption made.
+/// is a notice, [`ExpansionNotice::CleanupLeft`], with the journal left for the next start, which
+/// finds the adoption made.
 ///
+/// [`ExpansionNotice::CleanupLeft`]: super::ExpansionNotice::CleanupLeft
 /// [`Changes::None`]: crate::install::Changes::None
 /// [`Changes::Kept`]: crate::install::Changes::Kept
 /// [`Changes::RolledBack`]: crate::install::Changes::RolledBack
@@ -75,7 +77,7 @@ pub fn adopt(
     expansion: Expansion,
     running: &Version,
     job: &Job<'_>,
-) -> Result<ExpansionReceipt, ExpansionFailure> {
+) -> Result<ExpansionRecorded, ExpansionFailure> {
     adopt_with(root, expansion, running, job, &ExpansionSettings::shipped())
 }
 
@@ -86,7 +88,7 @@ pub(crate) fn adopt_with(
     running: &Version,
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
-) -> Result<ExpansionReceipt, ExpansionFailure> {
+) -> Result<ExpansionRecorded, ExpansionFailure> {
     #[cfg(windows)]
     platform::fail_critical_errors();
     let _awake = keep_awake();
@@ -118,7 +120,7 @@ pub(crate) fn adopt_with(
         .check()
         .map_err(|_| unchanged(ExpansionError::Cancelled))?;
     let receipt = ExpansionReceipt::adopted(&report, running, (settings.clock)(), settings.layout);
-    write_receipt(
+    let notices = write_receipt(
         &judged,
         expansion,
         ExpansionChange::Adopt,
@@ -130,7 +132,7 @@ pub(crate) fn adopt_with(
         error: present_if_taken(failure.error),
         changes: failure.changes,
     })?;
-    Ok(receipt)
+    Ok(ExpansionRecorded { receipt, notices })
 }
 
 /// What an adoption's failure is once it began to write its receipt: a name found where the
@@ -172,8 +174,8 @@ mod tests {
     };
     use crate::expansions::{
         ADOPT, ChangeRequest, EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF,
-        ExpansionError, ExpansionFailure, ExpansionReceipt, ExpansionState, TreeName, VERIFY,
-        VerifiedBy, staging_prefix,
+        ExpansionError, ExpansionFailure, ExpansionNotice, ExpansionReceipt, ExpansionRecorded,
+        ExpansionState, TreeName, VERIFY, VerifiedBy, staging_prefix,
     };
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass};
     use crate::folder::STATE_DIR;
@@ -194,7 +196,7 @@ mod tests {
         root: &Path,
         expansion: Expansion,
         settings: &ExpansionSettings<'_>,
-    ) -> Result<ExpansionReceipt, ExpansionFailure> {
+    ) -> Result<ExpansionRecorded, ExpansionFailure> {
         let cancel = Cancel::default();
         adopt_with(root, expansion, &running(), &quiet(&cancel), settings)
     }
@@ -203,7 +205,7 @@ mod tests {
     fn adopted(
         root: &Path,
         faults: &dyn FaultPoints,
-    ) -> Result<ExpansionReceipt, ExpansionFailure> {
+    ) -> Result<ExpansionRecorded, ExpansionFailure> {
         adopted_with(root, N64, &standing_in(faults, &FOLDERS))
     }
 
@@ -267,6 +269,8 @@ mod tests {
                 progress: &heard,
             };
             let done = adopt_with(&root, expansion, &running(), &job, &settings).unwrap();
+            assert_eq!(done.notices, [], "{expansion:?}");
+            let done = done.receipt;
             // The receipt records the tree as a check of it reads it, at the settings' time.
             let fingerprints = match expansion {
                 Expansion::N64 => None,
@@ -316,7 +320,8 @@ mod tests {
         fs::rename(folder.join(EXTRACTED), folder.join(EXTRACTED_OFF)).unwrap();
         let tree = tree_entries(&folder.join(EXTRACTED_OFF));
         let done = adopted(&root, &NoFaults).unwrap();
-        holds_as_adopted(&done, VerifiedBy::Manifests);
+        holds_as_adopted(&done.receipt, VerifiedBy::Manifests);
+        assert_eq!(done.notices, []);
         assert_eq!(tree_entries(&folder.join(EXTRACTED_OFF)), tree);
         assert!(!folder.join(EXTRACTED).exists());
         assert_state(&root, N64, (ExpansionState::Off, None));
@@ -625,10 +630,11 @@ mod tests {
             ..standing_in(&NoFaults, &FOLDERS)
         };
         let done = adopted_with(&root, N64, &settings).unwrap();
-        holds_as_adopted(&done, VerifiedBy::Manifests);
+        holds_as_adopted(&done.receipt, VerifiedBy::Manifests);
+        assert_eq!(done.notices, []);
         assert_eq!(
             fs::read(receipt_at(&root, N64)).unwrap(),
-            receipt_bytes(&done)
+            receipt_bytes(&done.receipt)
         );
         assert_eq!(leftovers(&root), Vec::<String>::new());
         assert_state(&root, N64, (ExpansionState::On, None));
@@ -636,8 +642,8 @@ mod tests {
 
     #[test]
     fn a_failure_past_the_move_is_finished_by_the_next_start() {
-        // Once the receipt is moved the adoption stands: what stops the cleanup leaves the
-        // journal for the next start, which finds the receipt in place.
+        // Once the receipt is moved the adoption stands: what stops the cleanup is told, and
+        // leaves the journal for the next start, which finds the receipt in place.
         let cases = [
             (
                 (FaultPoint::ExpansionPublish, 1),
@@ -662,8 +668,16 @@ mod tests {
             let fail = FailAt::new(point, at);
             let done =
                 adopted(&root, &fail).unwrap_or_else(|failure| panic!("{case}: {failure:?}"));
-            holds_as_adopted(&done, VerifiedBy::Manifests);
-            let bytes = receipt_bytes(&done);
+            holds_as_adopted(&done.receipt, VerifiedBy::Manifests);
+            assert!(
+                matches!(
+                    done.notices.as_slice(),
+                    [ExpansionNotice::CleanupLeft { .. }]
+                ),
+                "{case}: {:?}",
+                done.notices
+            );
+            let bytes = receipt_bytes(&done.receipt);
             assert_eq!(fs::read(receipt_at(&root, N64)).unwrap(), bytes, "{case}");
             assert_eq!(journal_at(&root, N64).is_some(), left, "{case}");
             assert_eq!(recovered_at(&root).n64, recovery, "{case}");
@@ -949,7 +963,7 @@ mod tests {
         };
         let settings = standing_in(&NoFaults, &FOLDERS);
         let adopted = adopt_with(&root, N64, &running(), &job, &settings).unwrap();
-        assert!(adopted.intact, "{adopted:?}");
+        assert!(adopted.receipt.intact, "{adopted:?}");
         // Critical errors fail calls from before the adoption's first look on, and the rest of
         // the mode is as it was.
         let failing = started | SEM_FAILCRITICALERRORS;

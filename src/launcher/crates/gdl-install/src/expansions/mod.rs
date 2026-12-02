@@ -148,6 +148,32 @@ pub struct ExpansionChecked {
     /// tree the launcher wrote no receipt for, or a receipt a later launcher wrote or one that
     /// cannot be read, which the check leaves as it stands.
     pub receipt: Option<ExpansionReceipt>,
+    /// What the player should be told of a check that wrote its receipt, in the order it came.
+    pub notices: Vec<ExpansionNotice>,
+}
+
+/// An expansion switched on or off, or found standing as the switch asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpansionSwitched {
+    /// The tree that stands, on or off as asked.
+    pub tree: TreeName,
+    /// Whether the switch renamed the tree: not where the tree asked for stood already, which
+    /// changed nothing.
+    pub renamed: bool,
+    /// The expansion's status once switched, read before the switch let the installation go.
+    pub status: ExpansionStatus,
+    /// What the player should be told of a switch that renamed the tree, in the order it came.
+    pub notices: Vec<ExpansionNotice>,
+}
+
+/// A receipt an adoption or a forget wrote beside an expansion's tree, or for a forget that found
+/// no dump's path to forget, the receipt as it stood.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpansionRecorded {
+    /// The receipt that stands.
+    pub receipt: ExpansionReceipt,
+    /// What the player should be told of a change that wrote the receipt, in the order it came.
+    pub notices: Vec<ExpansionNotice>,
 }
 
 /// What went wrong in a change to an expansion that stands, or what the player should know of it,
