@@ -490,7 +490,9 @@ pub(super) mod tests {
 
     /// A move that refuses to put the N64 expansion's `name` aside into a retired folder, without
     /// making it, and makes every other move as the launcher makes it.
-    fn refusing_to_retire(name: &'static str) -> impl Fn(&Path, &Path) -> io::Result<()> {
+    pub(in crate::expansions) fn refusing_to_retire(
+        name: &'static str,
+    ) -> impl Fn(&Path, &Path) -> io::Result<()> {
         move |from, to| {
             let aside = to.file_name() == Some(OsStr::new(name))
                 && to.parent().and_then(Path::file_name).is_some_and(|folder| {

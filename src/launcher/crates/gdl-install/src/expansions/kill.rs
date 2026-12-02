@@ -1,13 +1,13 @@
-//! Kills at every step of an expansion's install and repair, and of the recovery that takes one
-//! back. The change, or the recovery, runs in a child of this test program, which ends itself at
-//! the pass of a fault point the test names, as a crash or a kill stops a job: nothing is unwound,
-//! and what the job held, its lock among it, is let go only as the system lets go of what a
-//! program that ended held. The test then recovers the installation as the next start does, and
-//! holds it to what that recovery must leave: the expansion as it was before the change, or as the
-//! change leaves it, and every other name, the game, the player's saves and the other expansion
-//! among them, as it was, each entry to its time of change, with the game still installed and
-//! playable. After every child and every recovery, no entry in the test's folder has one of the
-//! alpha installer's names. The children run one at a time.
+//! Kills at every step of each change to an expansion, and of the recovery that settles one. The
+//! change, or the recovery, runs in a child of this test program, which ends itself at the pass of
+//! a fault point the test names, as a crash or a kill stops a job: nothing is unwound, and what the
+//! job held, its lock among it, is let go only as the system lets go of what a program that ended
+//! held. The test then recovers the installation as the next start does, and holds it to what that
+//! recovery must leave: the expansion as it was before the change, or as the change leaves it, and
+//! every other name, the game, the player's saves and the other expansion among them, as it was,
+//! each entry to its time of change, with the game still installed and playable. After every child
+//! and every recovery, no entry in the test's folder has one of the alpha installer's names. The
+//! children run one at a time.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -15,10 +15,17 @@ use std::path::{Path, PathBuf};
 use gdl_extract::Expansion;
 use gdl_files::{Cancel, Job, NoProgress};
 
+use super::adopt::adopt_with;
+use super::check::{check_with, forget_dump_with};
 use super::install::tests::{FOLDERS, standing_in};
 use super::install::{install_with, repair_with};
 use super::journal::tests::running;
+use super::remove::tests::refusing_to_retire;
+use super::remove::{keep_with, remove_with};
+use super::settings::ExpansionSettings;
 use super::tests::{N64_DUMP, full_disc};
+use super::toggle::set_enabled_with;
+use super::{EXPANSION_RECEIPT, ExpansionNotice, ExpansionState, TreeName};
 use crate::faults::{FaultPoints, KillAt, NoFaults, finish, pass_given};
 use crate::given_folder;
 use crate::install::Unrecorded;
@@ -44,8 +51,8 @@ const KILL_CHANGE: &str = "GDL_EXPANSION_KILL_CHANGE";
 /// The folder beside the N64 dump, in the folder [`KILL_ROOT`] names, that holds the disc set.
 const DISC_FOLDER: &str = "disc";
 
-/// What a child writes of an install or a repair that stands with nothing to tell.
-const INSTALLED: &str = "installed";
+/// What a child writes of a change that stands with nothing to tell.
+const MADE: &str = "made";
 
 /// What a child of this test program does to the installation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,16 +63,39 @@ enum ChildChange {
     RepairN64,
     /// Installs the Dreamcast expansion from the full disc set.
     InstallDreamcast,
+    /// Removes the N64 expansion.
+    RemoveN64,
+    /// Removes the N64 expansion with a move that refuses to put its receipt, the second name the
+    /// removal moves, into the retired folder, and makes every other move as the launcher makes
+    /// it, so that the removal puts back the tree it moved first.
+    RemoveN64FailingSecondMove,
+    /// Keeps the N64 expansion's tree that is on and removes the one that is off.
+    KeepOnN64,
+    /// Switches the N64 expansion off.
+    ToggleN64,
+    /// Adopts the N64 expansion's tree that stands without a receipt.
+    AdoptN64,
+    /// Checks the N64 expansion's one tree into its receipt.
+    CheckN64,
+    /// Forgets the path of the dump the N64 expansion's receipt remembers.
+    ForgetN64,
     /// Recovers the installation, as the next start does.
     Recover,
 }
 
 impl ChildChange {
     /// Every change a child makes.
-    const ALL: [ChildChange; 4] = [
+    const ALL: [ChildChange; 11] = [
         ChildChange::InstallN64,
         ChildChange::RepairN64,
         ChildChange::InstallDreamcast,
+        ChildChange::RemoveN64,
+        ChildChange::RemoveN64FailingSecondMove,
+        ChildChange::KeepOnN64,
+        ChildChange::ToggleN64,
+        ChildChange::AdoptN64,
+        ChildChange::CheckN64,
+        ChildChange::ForgetN64,
         ChildChange::Recover,
     ];
 
@@ -75,6 +105,13 @@ impl ChildChange {
             ChildChange::InstallN64 => "installN64",
             ChildChange::RepairN64 => "repairN64",
             ChildChange::InstallDreamcast => "installDreamcast",
+            ChildChange::RemoveN64 => "removeN64",
+            ChildChange::RemoveN64FailingSecondMove => "removeN64FailingSecondMove",
+            ChildChange::KeepOnN64 => "keepOnN64",
+            ChildChange::ToggleN64 => "toggleN64",
+            ChildChange::AdoptN64 => "adoptN64",
+            ChildChange::CheckN64 => "checkN64",
+            ChildChange::ForgetN64 => "forgetN64",
             ChildChange::Recover => "recover",
         }
     }
@@ -96,49 +133,105 @@ fn dump_in(inputs: &Path, expansion: Expansion) -> PathBuf {
     }
 }
 
+/// What a change that stands told of itself in `notices`, as a child writes it: none when it told
+/// nothing.
+fn told(notices: &[ExpansionNotice]) -> Option<String> {
+    (!notices.is_empty()).then(|| format!("{notices:?}"))
+}
+
 /// Makes `change` to the installation at `root` from the dumps in the folder `inputs`, with the
-/// tests' stand-ins and the fault points at `faults`, and gives what it ended in: [`INSTALLED`]
-/// for an install or a repair that stands with nothing to tell, otherwise what it stood with or
-/// its failure's rule and what it left; for a recovery, what it did, as it is.
+/// tests' stand-ins and the fault points at `faults`, and gives what it ended in: [`MADE`] for a
+/// change that stands with nothing to tell, a switch that left the expansion off and a check that
+/// found the tree whole with its receipt's pins holding; otherwise what it stood with, or its
+/// failure's rule and what it left; for a recovery, what it did, as it is.
 fn make(change: ChildChange, root: &Path, inputs: &Path, faults: &dyn FaultPoints) -> String {
     let cancel = Cancel::default();
     let job = Job {
         cancel: &cancel,
         progress: &NoProgress,
     };
-    let settings = standing_in(faults, &FOLDERS);
-    let put = match change {
-        ChildChange::InstallN64 => {
-            let dump = dump_in(inputs, Expansion::N64);
-            install_with(root, Expansion::N64, &dump, &running(), &job, &settings)
-        }
-        ChildChange::RepairN64 => {
-            let dump = dump_in(inputs, Expansion::N64);
-            repair_with(root, Expansion::N64, &dump, &running(), &job, &settings)
-        }
+    let refusing = refusing_to_retire(EXPANSION_RECEIPT);
+    let standing = standing_in(faults, &FOLDERS);
+    let settings = match change {
+        ChildChange::RemoveN64FailingSecondMove => ExpansionSettings {
+            rename: &refusing,
+            ..standing
+        },
+        _ => standing,
+    };
+    let launcher = running();
+    let n64_dump = || dump_in(inputs, Expansion::N64);
+    let stood = match change {
+        ChildChange::InstallN64 => install_with(
+            root,
+            Expansion::N64,
+            &n64_dump(),
+            &launcher,
+            &job,
+            &settings,
+        )
+        .map(|done| told(&done.notices)),
+        ChildChange::RepairN64 => repair_with(
+            root,
+            Expansion::N64,
+            &n64_dump(),
+            &launcher,
+            &job,
+            &settings,
+        )
+        .map(|done| told(&done.notices)),
         ChildChange::InstallDreamcast => {
             let dump = dump_in(inputs, Expansion::Dreamcast);
             install_with(
                 root,
                 Expansion::Dreamcast,
                 &dump,
-                &running(),
+                &launcher,
                 &job,
                 &settings,
             )
+            .map(|done| told(&done.notices))
+        }
+        ChildChange::RemoveN64 | ChildChange::RemoveN64FailingSecondMove => {
+            remove_with(root, Expansion::N64, &launcher, &job, &settings)
+                .map(|done| told(&done.notices))
+        }
+        ChildChange::KeepOnN64 => keep_with(
+            root,
+            Expansion::N64,
+            TreeName::On,
+            &launcher,
+            &job,
+            &settings,
+        )
+        .map(|done| told(&done.notices)),
+        ChildChange::ToggleN64 => {
+            set_enabled_with(root, Expansion::N64, false, &launcher, &job, &settings)
+                .map(|status| (status.state != ExpansionState::Off).then(|| format!("{status:?}")))
+        }
+        ChildChange::AdoptN64 => {
+            adopt_with(root, Expansion::N64, &launcher, &job, &settings).map(|_| None)
+        }
+        ChildChange::CheckN64 => check_with(root, Expansion::N64, None, &launcher, &job, &settings)
+            .map(|checked| {
+                let whole = checked.report.is_intact() && checked.pins_hold == Some(true);
+                (!whole).then(|| format!("{checked:?}"))
+            }),
+        ChildChange::ForgetN64 => {
+            forget_dump_with(root, Expansion::N64, &launcher, &job, &settings).map(|_| None)
         }
         ChildChange::Recover => {
             let recovery = UpdateSettings {
                 faults,
                 ..settings.recovery
             };
-            let recovered = recover_with(root, &running(), &mut Unrecorded, &job, &recovery);
+            let recovered = recover_with(root, &launcher, &mut Unrecorded, &job, &recovery);
             return format!("{recovered:?}");
         }
     };
-    match put {
-        Ok(done) if done.notices.is_empty() => INSTALLED.to_owned(),
-        Ok(done) => format!("{INSTALLED} with {:?}", done.notices),
+    match stood {
+        Ok(None) => MADE.to_owned(),
+        Ok(Some(what)) => format!("{MADE} with {what}"),
         Err(failure) => format!("{}: {:?}", failure.error.rule(), failure.changes),
     }
 }
@@ -172,6 +265,7 @@ fn killed_change() {
 
 mod tests {
     use std::collections::BTreeMap;
+    use std::fs;
     use std::path::{Path, PathBuf};
     use std::process::{Command, Stdio};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -189,8 +283,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        ChildChange, DISC_FOLDER, INSTALLED, KILL, KILL_CHANGE, KILL_DESTINATION, KILL_ROOT,
-        dump_in, make,
+        ChildChange, DISC_FOLDER, KILL, KILL_CHANGE, KILL_DESTINATION, KILL_ROOT, MADE, dump_in,
+        make,
     };
     use crate::compat::{Access, MIN_LAUNCHER};
     use crate::expansions::install::install_with;
@@ -199,16 +293,17 @@ mod tests {
     use crate::expansions::install::tests::{MAX_PATH_UNITS, deepest_utf16};
     use crate::expansions::journal::tests::running;
     use crate::expansions::settings::ExpansionSettings;
+    use crate::expansions::status::tests::{install as lay_out, receipt_at};
     use crate::expansions::tests::{write_dreamcast_dump, write_n64_dump};
-    #[cfg(windows)]
-    use crate::expansions::{N64_RETIRED_PREFIX, N64_STAGING_PREFIX};
-    use crate::expansions::{journal_name, staging_prefix};
+    use crate::expansions::{
+        EXPANSION_RECEIPT, ExpansionPhase, TreeName, journal_name, retired_prefix, staging_prefix,
+    };
     use crate::faults::{
         FINISHED_EXIT_CODE, FaultPoint, KILLED_EXIT_CODE, NoFaults, OUTCOME, lock_let_go, pass_name,
     };
     use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE, STATE_DIR};
     use crate::install::tests::assert_no_alpha_name;
-    use crate::install::{RecoveryOutcome, SAVES_FOLDER, Unrecorded};
+    use crate::install::{Changes, RecoveryOutcome, SAVES_FOLDER, Unrecorded};
     use crate::recover::{
         ExpansionRecovery, RecoverError, Recovered, UpdateRecovery, recover_with,
     };
@@ -220,13 +315,34 @@ mod tests {
     /// The folder of a test's own that the installation is laid out in.
     const INSTALLATION: &str = "install";
 
-    /// When the installed tree a repair replaces was written: 2026-11-30T10:03:04Z, a day before
-    /// the tests' clock writes the receipts of the changes they make.
+    /// The save of the player's that stands in the installation's save folder while the tests
+    /// change an expansion beside it.
+    const SAVE: &str = "hero.json";
+
+    /// When the installed tree a repair replaces, or a check or a forget writes the receipt of
+    /// anew, was written: 2026-11-30T10:03:04Z, a day before the tests' clock writes the receipts
+    /// of the changes they make.
     const A_DAY_BEFORE: u64 = 1_796_032_984;
 
     /// How many steps take back a repair killed once its old tree was put aside: the tree put
     /// back, then the staging, the retired folder and the journal removed.
     const REPAIR_ROLLBACK_STEPS: u32 = 4;
+
+    /// How many steps take back a removal whose move of its receipt failed once its tree was put
+    /// aside: the tree put back, then the retired folder and the journal removed.
+    const REMOVAL_PUT_BACK_STEPS: u32 = 3;
+
+    /// How many steps settle a change of the receipt that a kill left swapping, whether it was
+    /// made or not: its staging removed, then its journal.
+    const RECEIPT_SETTLING_STEPS: u32 = 2;
+
+    /// The changes that write the N64 expansion's receipt alone: an adoption, a check and a
+    /// forget.
+    const RECEIPT_CHANGES: [ChildChange; 3] = [
+        ChildChange::AdoptN64,
+        ChildChange::CheckN64,
+        ChildChange::ForgetN64,
+    ];
 
     /// A pass of a fault point: the point and the pass, counted from 1.
     type Pass = (FaultPoint, u32);
@@ -237,20 +353,17 @@ mod tests {
     /// Every entry of an installation, as [`contents`] gives them.
     type Contents = BTreeMap<String, Option<String>>;
 
-    /// The points an install or a repair passes, in the order it first passes them.
-    const POINTS: [FaultPoint; 4] = [
-        FaultPoint::ExpansionStage,
-        FaultPoint::ExpansionCommit,
-        FaultPoint::ExpansionPublish,
-        FaultPoint::ExpansionCleanup,
-    ];
-
     /// How many times an install or a repair passes the stage, once the tree is extracted, once
     /// its receipt is staged and once its journal is written.
     const STAGE_PASSES: u32 = 3;
 
-    /// How many times it passes the commit: as its journal moves to swapping and to committed.
+    /// How many times an install, a repair, a removal or a discard passes the commit: as its
+    /// journal is written as swapping and as it moves to committed.
     const COMMIT_PASSES: u32 = 2;
+
+    /// How many times a change of the receipt passes the cleanup: as its staging and as its
+    /// journal are removed.
+    const RECEIPT_CLEANUP_PASSES: u32 = 2;
 
     /// The dumps the changes are made from, written once for a test in a folder of its own, so that
     /// the receipt of every change the test makes names the same dump: the expansion's fixture ROM,
@@ -271,36 +384,56 @@ mod tests {
         }
     }
 
-    /// How an install or a repair passes the points that decide what a kill leaves: how many of
-    /// its publish passes come before its tree is in place, and how many its cleanup takes.
+    /// How a change passes the points that decide what a kill leaves.
     #[derive(Clone, Copy, Debug)]
-    struct Shape {
-        /// The passes of its swap before the tree's move: each name put aside, the expansion's
-        /// folder made.
-        before_tree: u32,
-        /// The passes of its cleanup: the retired folder removed, when there is one, then the
-        /// staging and the journal.
-        cleanup: u32,
+    enum Shape {
+        /// An install or a repair: how many of its publish passes come before its tree is in
+        /// place, each name put aside and the expansion's folder made, and how many its cleanup
+        /// takes, the retired folder removed when there is one, then the staging and the journal.
+        Swap { before_tree: u32, cleanup: u32 },
+        /// A removal or a discard: how many names it puts aside, and how many passes its cleanup
+        /// takes, the retired folder removed, then for a removal the expansion's folder while it
+        /// holds nothing, and the journal.
+        Retire { names: u32, cleanup: u32 },
+        /// A switch: its journal written, its tree renamed and its journal removed.
+        Switch,
+        /// A change of the receipt alone: its receipt staged, its journal written, its receipt
+        /// moved into place, then its staging and its journal removed.
+        Receipt,
     }
 
     /// An install of an expansion whose folder does not stand: the folder made, then the tree and
     /// the receipt put in place; the staging and the journal removed.
-    const INSTALL: Shape = Shape {
+    const INSTALL: Shape = Shape::Swap {
         before_tree: 1,
         cleanup: 2,
     };
 
     /// A repair of a receipted tree that is on: the tree and the receipt put aside, then the new
     /// ones put in place; the retired folder, the staging and the journal removed.
-    const REPAIR: Shape = Shape {
+    const REPAIR: Shape = Shape::Swap {
         before_tree: 2,
         cleanup: 3,
+    };
+
+    /// A removal of a receipted tree that is on, alone in the expansion's folder: the tree and the
+    /// receipt put aside; the retired folder, the expansion's folder and the journal removed.
+    const REMOVAL: Shape = Shape::Retire {
+        names: 2,
+        cleanup: 3,
+    };
+
+    /// A discard of the tree that is off beside the one that is on: that tree put aside; the
+    /// retired folder and the journal removed.
+    const DISCARD: Shape = Shape::Retire {
+        names: 1,
+        cleanup: 2,
     };
 
     /// What a kill leaves of a change, and what the next start's recovery makes of it.
     struct Left {
         /// The phase the change's journal was left at; `None` when no journal stands.
-        phase: Option<&'static str>,
+        phase: Option<ExpansionPhase>,
         /// What the recovery does to the change.
         outcome: ExpansionRecovery,
         /// Whether the expansion is left as the change leaves it, rather than as it was before.
@@ -308,45 +441,108 @@ mod tests {
     }
 
     impl Shape {
+        /// The points a change of this shape passes, in the order it first passes them.
+        fn points(self) -> &'static [FaultPoint] {
+            use FaultPoint::{
+                ExpansionCleanup, ExpansionCommit, ExpansionPublish, ExpansionRetire,
+                ExpansionStage,
+            };
+
+            match self {
+                Shape::Swap { .. } | Shape::Receipt => &[
+                    ExpansionStage,
+                    ExpansionCommit,
+                    ExpansionPublish,
+                    ExpansionCleanup,
+                ],
+                Shape::Retire { .. } => &[ExpansionCommit, ExpansionRetire, ExpansionCleanup],
+                Shape::Switch => &[ExpansionCommit, ExpansionPublish, ExpansionCleanup],
+            }
+        }
+
         /// How many times a change of this shape that nothing stops passes `point`.
         fn passes(self, point: FaultPoint) -> u32 {
-            match point {
-                FaultPoint::ExpansionStage => STAGE_PASSES,
-                FaultPoint::ExpansionCommit => COMMIT_PASSES,
+            match (self, point) {
+                (Shape::Swap { .. }, FaultPoint::ExpansionStage) => STAGE_PASSES,
+                (Shape::Swap { .. } | Shape::Retire { .. }, FaultPoint::ExpansionCommit) => {
+                    COMMIT_PASSES
+                }
                 // The tree's move, then the receipt's.
-                FaultPoint::ExpansionPublish => self.before_tree + 2,
-                FaultPoint::ExpansionCleanup => self.cleanup,
-                // The rest are another job's, or a rollback's.
+                (Shape::Swap { before_tree, .. }, FaultPoint::ExpansionPublish) => before_tree + 2,
+                (
+                    Shape::Swap { cleanup, .. } | Shape::Retire { cleanup, .. },
+                    FaultPoint::ExpansionCleanup,
+                ) => cleanup,
+                (Shape::Retire { names, .. }, FaultPoint::ExpansionRetire) => names,
+                (Shape::Receipt, FaultPoint::ExpansionCleanup) => RECEIPT_CLEANUP_PASSES,
+                // A change of one move passes its other points once.
+                (
+                    Shape::Switch,
+                    FaultPoint::ExpansionCommit
+                    | FaultPoint::ExpansionPublish
+                    | FaultPoint::ExpansionCleanup,
+                )
+                | (
+                    Shape::Receipt,
+                    FaultPoint::ExpansionStage
+                    | FaultPoint::ExpansionCommit
+                    | FaultPoint::ExpansionPublish,
+                ) => 1,
+                // The rest are another change's, or a rollback's.
                 _ => 0,
             }
         }
 
-        /// What a kill at the `at`-th pass of `point` leaves: before the journal, a staging the
-        /// next start sweeps; until the tree is in place, a change it takes back; once the tree is
-        /// in place, a change it finishes, the receipt moved where it was not; once the journal
-        /// records the change committed, a cleanup it finishes; and once the journal is gone,
-        /// nothing.
+        /// What a kill at the `at`-th pass of `point` leaves, and what the next start makes of it:
+        /// before the journal, a staging it sweeps; an install or a repair staged, or swapping
+        /// until its tree is in place, and a change of one move swapping until that move is made,
+        /// a change it takes back; a removal or a discard swapping, whatever it has moved, and any
+        /// other change swapping once its tree is in place or its one move made, the staging of a
+        /// change of the receipt gone or not, a change it finishes; once the journal records the
+        /// change committed, a cleanup it completes; and once the journal is gone, nothing.
         fn left(self, point: FaultPoint, at: u32) -> Left {
-            let (phase, outcome, changed) = match point {
-                FaultPoint::ExpansionStage if at < STAGE_PASSES => {
-                    (None, ExpansionRecovery::Nothing, false)
+            use ExpansionPhase::{Committed, Staged, Swapping};
+            use ExpansionRecovery::{CleanedUp, Finished, Nothing};
+
+            let last = at == self.passes(point);
+            let (phase, outcome, changed) = match (self, point) {
+                (_, FaultPoint::ExpansionCleanup) if last => (None, Nothing, true),
+                (Shape::Swap { .. }, FaultPoint::ExpansionStage) if at < STAGE_PASSES => {
+                    (None, Nothing, false)
                 }
-                FaultPoint::ExpansionStage => (Some("staged"), rolled_back(), false),
-                FaultPoint::ExpansionCommit if at == 1 => (Some("swapping"), rolled_back(), false),
-                FaultPoint::ExpansionCommit => {
-                    (Some("committed"), ExpansionRecovery::CleanedUp, true)
+                (Shape::Receipt, FaultPoint::ExpansionStage) => (None, Nothing, false),
+                (Shape::Swap { .. }, FaultPoint::ExpansionStage) => {
+                    (Some(Staged), rolled_back(), false)
                 }
-                FaultPoint::ExpansionPublish if at <= self.before_tree => {
-                    (Some("swapping"), rolled_back(), false)
+                (Shape::Swap { .. } | Shape::Retire { .. }, FaultPoint::ExpansionCommit)
+                    if at == COMMIT_PASSES =>
+                {
+                    (Some(Committed), CleanedUp, true)
                 }
-                FaultPoint::ExpansionPublish => {
-                    (Some("swapping"), ExpansionRecovery::Finished, true)
+                (Shape::Swap { .. } | Shape::Retire { .. }, FaultPoint::ExpansionCleanup) => {
+                    (Some(Committed), CleanedUp, true)
                 }
-                FaultPoint::ExpansionCleanup if at < self.cleanup => {
-                    (Some("committed"), ExpansionRecovery::CleanedUp, true)
+                (
+                    Shape::Retire { .. },
+                    FaultPoint::ExpansionCommit | FaultPoint::ExpansionRetire,
+                ) => (Some(Swapping), Finished, true),
+                (Shape::Swap { before_tree, .. }, FaultPoint::ExpansionPublish)
+                    if at <= before_tree =>
+                {
+                    (Some(Swapping), rolled_back(), false)
                 }
-                FaultPoint::ExpansionCleanup => (None, ExpansionRecovery::Nothing, true),
-                other => panic!("an install or a repair that nothing stops passes no {other:?}"),
+                (
+                    Shape::Swap { .. } | Shape::Switch | Shape::Receipt,
+                    FaultPoint::ExpansionCommit,
+                ) => (Some(Swapping), rolled_back(), false),
+                (
+                    Shape::Swap { .. } | Shape::Switch | Shape::Receipt,
+                    FaultPoint::ExpansionPublish,
+                )
+                | (Shape::Receipt, FaultPoint::ExpansionCleanup) => {
+                    (Some(Swapping), Finished, true)
+                }
+                (shape, other) => panic!("a change of shape {shape:?} passes no {other:?}"),
             };
             Left {
                 phase,
@@ -354,6 +550,17 @@ mod tests {
                 changed,
             }
         }
+    }
+
+    /// How the next start's recovery settles what a kill left of a change: the point it passes
+    /// after each of its steps, how many steps it takes, the phase the change's journal stands at
+    /// between them, what it gives, and whether the change stands once it is settled.
+    struct Settling {
+        point: FaultPoint,
+        steps: u32,
+        phase: ExpansionPhase,
+        outcome: ExpansionRecovery,
+        changed: bool,
     }
 
     /// What a recovery that took a change back gives.
@@ -385,7 +592,8 @@ mod tests {
     }
 
     /// Installs the N64 expansion into the installation at `root` from the ROM in `inputs`, in this
-    /// process, its receipt written [`A_DAY_BEFORE`]: a tree a repair replaces.
+    /// process, its receipt written [`A_DAY_BEFORE`]: a tree a repair replaces, or whose receipt a
+    /// check or a forget writes anew.
     fn installed_a_day_before(root: &Path, inputs: &Inputs) {
         let cancel = Cancel::default();
         let job = Job {
@@ -405,7 +613,23 @@ mod tests {
     /// stopping it, and asserts that it stands with nothing to tell.
     #[track_caller]
     fn made(root: &Path, inputs: &Inputs, change: ChildChange) {
-        assert_eq!(make(change, root, inputs.path(), &NoFaults), INSTALLED);
+        assert_eq!(make(change, root, inputs.path(), &NoFaults), MADE);
+    }
+
+    /// Writes a save of the player's in the save folder of the installation at `root`.
+    fn save_of_the_players(root: &Path) {
+        fs::write(root.join(SAVES_FOLDER).join(SAVE), b"the player's").unwrap();
+    }
+
+    /// Lays out in the installation at `root`, from `inputs`, what stands before `change`, one of
+    /// [`RECEIPT_CHANGES`]: the N64 expansion installed a day before, its receipt remembering the
+    /// ROM, for a check or a forget; and for an adoption its tree alone, as a player who copied it
+    /// in by hand leaves it, without the receipt.
+    fn lay_for_receipt(change: ChildChange, root: &Path, inputs: &Inputs) {
+        installed_a_day_before(root, inputs);
+        if change == ChildChange::AdoptN64 {
+            fs::remove_file(receipt_at(root, Expansion::N64)).unwrap();
+        }
     }
 
     /// Every entry of the installation at `root`, by its path with `/` between its names: a folder
@@ -420,6 +644,36 @@ mod tests {
             entries.remove(&journals);
         }
         entries
+    }
+
+    /// `contents` with the entry at the path `from`, and every entry below it, put at the path
+    /// `to` instead, each path with `/` between its names; or left out where `to` is none.
+    fn moved(contents: &Contents, from: &str, to: Option<&str>) -> Contents {
+        let below = format!("{from}/");
+        contents
+            .iter()
+            .filter_map(|(path, entry)| {
+                let rest = if path == from {
+                    ""
+                } else if let Some(rest) = path.strip_prefix(&below) {
+                    rest
+                } else {
+                    return Some((path.clone(), entry.clone()));
+                };
+                let to = to?;
+                let path = if rest.is_empty() {
+                    to.to_owned()
+                } else {
+                    format!("{to}/{rest}")
+                };
+                Some((path, entry.clone()))
+            })
+            .collect()
+    }
+
+    /// The path of `expansion`'s tree `tree` in an installation, as [`contents`] names it.
+    fn tree_path(expansion: Expansion, tree: TreeName) -> String {
+        format!("{}/{}", expansion.as_str(), tree.as_str())
     }
 
     /// An installation that a child changes or recovers, laid out afresh in a folder of the test's
@@ -482,24 +736,33 @@ mod tests {
         }
 
         /// The phase the expansion's journal records; `None` when there is none.
-        fn journal_phase(&self) -> Option<String> {
+        fn journal_phase(&self) -> Option<ExpansionPhase> {
             let path = self
                 .state()
                 .join(JOURNAL_DIR)
                 .join(journal_name(self.expansion));
-            let bytes = std::fs::read(path).ok()?;
+            let bytes = fs::read(path).ok()?;
             let journal: Value = serde_json::from_slice(&bytes).unwrap();
-            Some(journal["phase"].as_str().unwrap().to_owned())
+            Some(serde_json::from_value(journal["phase"].clone()).unwrap())
         }
 
-        /// The expansion's stagings in the state folder.
-        fn stagings(&self) -> Vec<String> {
-            let prefix = staging_prefix(self.expansion);
+        /// The names in the state folder that begin with `prefix`.
+        fn prefixed(&self, prefix: &str) -> Vec<String> {
             folder_names(&self.state())
                 .unwrap()
                 .into_iter()
                 .filter(|name| name.starts_with(prefix))
                 .collect()
+        }
+
+        /// The expansion's stagings in the state folder.
+        fn stagings(&self) -> Vec<String> {
+            self.prefixed(staging_prefix(self.expansion))
+        }
+
+        /// The expansion's retired folders in the state folder.
+        fn retired_folders(&self) -> Vec<String> {
+            self.prefixed(retired_prefix(self.expansion))
         }
 
         /// The names in the state folder that a change to an expansion makes and its cleanup
@@ -647,14 +910,15 @@ mod tests {
     /// before it, at each pass of each point it passes in turn, until one runs past them all and
     /// the change stands; and after each kill recovers the installation as the next start does,
     /// holding what the kill left and what the recovery made of it to what `shape` says. Each
-    /// point is passed as many times as `shape` says.
+    /// point is passed as many times as `shape` says. Gives what the installation held before the
+    /// change and what it holds once the change stands.
     fn every_pass_is_recovered(
         inputs: &Inputs,
         expansion: Expansion,
         change: ChildChange,
         lay: Lay<'_>,
         shape: Shape,
-    ) {
+    ) -> (Contents, Contents) {
         let before = Killed::new(expansion, lay).contents();
         let after = {
             let done = Killed::new(expansion, lay);
@@ -662,19 +926,19 @@ mod tests {
             done.contents()
         };
         assert_ne!(before, after);
-        for point in POINTS {
+        for &point in shape.points() {
             let mut at = 0;
             loop {
                 at += 1;
                 let context = format!("{} killed at {}", change.as_str(), pass_name(point, at));
                 let killed = Killed::new(expansion, lay);
                 if let Some(outcome) = killed.run(inputs, &context, change, Some((point, at))) {
-                    assert_eq!(outcome, INSTALLED, "{context}");
+                    assert_eq!(outcome, MADE, "{context}");
                     killed.holds(&after, &context);
                     break;
                 }
                 let left = shape.left(point, at);
-                assert_eq!(killed.journal_phase().as_deref(), left.phase, "{context}");
+                assert_eq!(killed.journal_phase(), left.phase, "{context}");
                 // A kill before the journal leaves the staging alone, which the next start sweeps.
                 let swept = if left.phase.is_none() && !left.changed {
                     let stagings = killed.stagings();
@@ -689,6 +953,77 @@ mod tests {
             }
             assert_eq!(at - 1, shape.passes(point), "{point:?}");
         }
+        (before, after)
+    }
+
+    /// Kills `change` to `expansion`, made in a fresh installation where `lay` laid out what stands
+    /// before it, at `first`, which leaves its journal swapping; then kills the recovery that
+    /// settles what it left, as `settling` says, at each of its steps in turn, until one runs
+    /// through. After each kill of the recovery, recovers the installation again in this process as
+    /// the next start does, and holds it to what stood before the change, or to what the change
+    /// leaves, as `settling` says. Some kill of the recovery must leave the change's journal
+    /// standing with its staging gone.
+    fn every_recovery_pass_is_settled(
+        inputs: &Inputs,
+        expansion: Expansion,
+        change: ChildChange,
+        lay: Lay<'_>,
+        first: Pass,
+        settling: &Settling,
+    ) {
+        let expected = {
+            let laid = Killed::new(expansion, lay);
+            if settling.changed {
+                made(&laid.root, inputs, change);
+            }
+            laid.contents()
+        };
+        let mut past_the_staging = false;
+        let mut at = 0;
+        loop {
+            at += 1;
+            let kill = (settling.point, at);
+            let context = format!(
+                "{} killed at {}, then a recovery's {}",
+                change.as_str(),
+                pass_name(first.0, first.1),
+                pass_name(kill.0, kill.1)
+            );
+            let killed = Killed::new(expansion, lay);
+            killed.kill(inputs, &context, change, first);
+            assert_eq!(
+                killed.journal_phase(),
+                Some(ExpansionPhase::Swapping),
+                "{context}"
+            );
+            let outcome = killed.run(inputs, &context, ChildChange::Recover, Some(kill));
+            if let Some(outcome) = outcome {
+                let whole = Ok::<Recovered, RecoverError>(only(
+                    expansion,
+                    settling.outcome.clone(),
+                    Vec::new(),
+                ));
+                assert_eq!(outcome, format!("{whole:?}"), "{context}");
+                killed.holds(&expected, &context);
+                break;
+            }
+            let next = match killed.journal_phase() {
+                Some(phase) => {
+                    assert_eq!(phase, settling.phase, "{context}");
+                    past_the_staging |= killed.stagings().is_empty();
+                    settling.outcome.clone()
+                }
+                None => ExpansionRecovery::Nothing,
+            };
+            assert_eq!(
+                killed.recover(&context),
+                only(expansion, next, Vec::new()),
+                "{context}"
+            );
+            killed.holds(&expected, &context);
+        }
+        assert_eq!(at - 1, settling.steps, "{}", change.as_str());
+        assert!(past_the_staging, "{}", change.as_str());
     }
 
     #[test]
@@ -724,7 +1059,7 @@ mod tests {
         let inputs = Inputs::new();
         let lay = |root: &Path| {
             made(root, &inputs, ChildChange::InstallN64);
-            std::fs::write(root.join(SAVES_FOLDER).join("hero.json"), b"the player's").unwrap();
+            save_of_the_players(root);
         };
         every_pass_is_recovered(
             &inputs,
@@ -736,43 +1071,59 @@ mod tests {
     }
 
     #[test]
-    fn a_recovery_killed_while_rolling_back_is_finished_by_the_next() {
-        // A repair killed once it put its old tree aside, then the recovery that takes it back
-        // killed at each of its steps in turn, the steps past the staging's removal among them:
-        // the next start finishes taking it back, or finds nothing left to do.
+    fn a_removal_killed_at_each_pass_is_finished() {
+        // The N64 expansion installed and a save of the player's: whatever pass its removal is
+        // killed at, the next start finishes it, taking the expansion's folder with it, and the
+        // save stays as it was.
         let inputs = Inputs::new();
-        let lay = |root: &Path| installed_a_day_before(root, &inputs);
+        let lay = |root: &Path| {
+            made(root, &inputs, ChildChange::InstallN64);
+            save_of_the_players(root);
+        };
+        let (before, after) = every_pass_is_recovered(
+            &inputs,
+            Expansion::N64,
+            ChildChange::RemoveN64,
+            &lay,
+            REMOVAL,
+        );
+        assert_eq!(after, moved(&before, Expansion::N64.as_str(), None));
+    }
+
+    #[test]
+    fn a_removal_killed_while_putting_its_names_back_is_taken_back() {
+        // A removal whose move of its receipt fails puts back the tree it moved first, then
+        // removes its retired folder and its journal. Killed at each of those steps in turn, the
+        // next start finishes taking it back, its retired folder gone or not, or finds nothing
+        // left to do; and a removal nothing kills reports the failure, the expansion as it was.
+        let inputs = Inputs::new();
+        let lay = |root: &Path| made(root, &inputs, ChildChange::InstallN64);
+        let change = ChildChange::RemoveN64FailingSecondMove;
         let before = Killed::new(Expansion::N64, &lay).contents();
-        let first = (FaultPoint::ExpansionPublish, 1);
-        let mut past_the_staging = false;
+        let mut past_the_retired_folder = false;
         let mut at = 0;
         loop {
             at += 1;
             let kill = (FaultPoint::ExpansionRollback, at);
             let context = format!(
-                "{}, then a recovery's {}",
-                pass_name(first.0, first.1),
+                "{} killed at {}",
+                change.as_str(),
                 pass_name(kill.0, kill.1)
             );
             let killed = Killed::new(Expansion::N64, &lay);
-            killed.kill(&inputs, &context, ChildChange::RepairN64, first);
-            assert_eq!(
-                killed.journal_phase().as_deref(),
-                Some("swapping"),
-                "{context}"
-            );
-            let outcome = killed.run(&inputs, &context, ChildChange::Recover, Some(kill));
-            if let Some(outcome) = outcome {
-                let whole =
-                    Ok::<Recovered, RecoverError>(only(Expansion::N64, rolled_back(), Vec::new()));
-                assert_eq!(outcome, format!("{whole:?}"), "{context}");
+            if let Some(outcome) = killed.run(&inputs, &context, change, Some(kill)) {
+                assert_eq!(
+                    outcome,
+                    format!("io: {:?}", Changes::RolledBack),
+                    "{context}"
+                );
                 killed.holds(&before, &context);
                 break;
             }
             let expected = match killed.journal_phase() {
                 Some(phase) => {
-                    assert_eq!(phase, "rollingBack", "{context}");
-                    past_the_staging |= killed.stagings().is_empty();
+                    assert_eq!(phase, ExpansionPhase::RollingBack, "{context}");
+                    past_the_retired_folder |= killed.retired_folders().is_empty();
                     rolled_back()
                 }
                 None => ExpansionRecovery::Nothing,
@@ -784,8 +1135,133 @@ mod tests {
             );
             killed.holds(&before, &context);
         }
-        assert_eq!(at - 1, REPAIR_ROLLBACK_STEPS);
-        assert!(past_the_staging);
+        assert_eq!(at - 1, REMOVAL_PUT_BACK_STEPS);
+        assert!(past_the_retired_folder);
+    }
+
+    #[test]
+    fn a_discard_killed_at_each_pass_is_finished() {
+        // Both of the N64 expansion's trees beside its receipt: whatever pass keeping the one that
+        // is on is killed at, the next start finishes removing the other, and the tree kept and
+        // the receipt stay as they were.
+        let inputs = Inputs::new();
+        let lay = |root: &Path| {
+            lay_out(root, Expansion::N64, TreeName::On);
+            lay_out(root, Expansion::N64, TreeName::Off);
+        };
+        let (before, after) = every_pass_is_recovered(
+            &inputs,
+            Expansion::N64,
+            ChildChange::KeepOnN64,
+            &lay,
+            DISCARD,
+        );
+        let off = tree_path(Expansion::N64, TreeName::Off);
+        assert_eq!(after, moved(&before, &off, None));
+    }
+
+    #[test]
+    fn a_switch_killed_at_each_pass_is_before_or_after() {
+        // The N64 expansion installed and on: whatever pass switching it off is killed at, the
+        // next start leaves it on or off, its tree byte for byte under one name or the other.
+        let inputs = Inputs::new();
+        let lay = |root: &Path| made(root, &inputs, ChildChange::InstallN64);
+        let (before, after) = every_pass_is_recovered(
+            &inputs,
+            Expansion::N64,
+            ChildChange::ToggleN64,
+            &lay,
+            Shape::Switch,
+        );
+        let on = tree_path(Expansion::N64, TreeName::On);
+        let off = tree_path(Expansion::N64, TreeName::Off);
+        assert_eq!(after, moved(&before, &on, Some(&off)));
+    }
+
+    #[test]
+    fn an_adoption_check_or_forget_killed_at_each_pass_is_before_or_after() {
+        // Whatever pass a change of the N64 expansion's receipt is killed at, the next start
+        // leaves the receipt that stood before it, or none for an adoption, or the one it writes.
+        let inputs = Inputs::new();
+        for change in RECEIPT_CHANGES {
+            let lay = |root: &Path| lay_for_receipt(change, root, &inputs);
+            let (before, after) =
+                every_pass_is_recovered(&inputs, Expansion::N64, change, &lay, Shape::Receipt);
+            // Nothing but the receipt changes.
+            let receipt = format!("{}/{EXPANSION_RECEIPT}", Expansion::N64.as_str());
+            assert_eq!(
+                moved(&after, &receipt, None),
+                moved(&before, &receipt, None),
+                "{}",
+                change.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn a_recovery_killed_while_rolling_back_is_finished_by_the_next() {
+        // A repair killed once it put its old tree aside, then the recovery that takes it back
+        // killed at each of its steps in turn, the steps past the staging's removal among them:
+        // the next start finishes taking it back, or finds nothing left to do.
+        let inputs = Inputs::new();
+        let lay = |root: &Path| installed_a_day_before(root, &inputs);
+        let taken_back = Settling {
+            point: FaultPoint::ExpansionRollback,
+            steps: REPAIR_ROLLBACK_STEPS,
+            phase: ExpansionPhase::RollingBack,
+            outcome: rolled_back(),
+            changed: false,
+        };
+        every_recovery_pass_is_settled(
+            &inputs,
+            Expansion::N64,
+            ChildChange::RepairN64,
+            &lay,
+            (FaultPoint::ExpansionPublish, 1),
+            &taken_back,
+        );
+    }
+
+    #[test]
+    fn an_adoption_check_or_forget_whose_recovery_is_killed_is_settled_by_the_next() {
+        // A change of the N64 expansion's receipt killed once its journal was written, its
+        // receipt still staged, is taken back; one killed once its receipt was moved is
+        // finished: either way its staging goes, then its journal. The recovery killed between
+        // the two leaves the journal beside no staging, which the next start settles by the
+        // receipt that stands in the expansion's folder.
+        let inputs = Inputs::new();
+        for change in RECEIPT_CHANGES {
+            let lay = |root: &Path| lay_for_receipt(change, root, &inputs);
+            let taken_back = Settling {
+                point: FaultPoint::ExpansionRollback,
+                steps: RECEIPT_SETTLING_STEPS,
+                phase: ExpansionPhase::Swapping,
+                outcome: rolled_back(),
+                changed: false,
+            };
+            every_recovery_pass_is_settled(
+                &inputs,
+                Expansion::N64,
+                change,
+                &lay,
+                (FaultPoint::ExpansionCommit, 1),
+                &taken_back,
+            );
+            let finished = Settling {
+                point: FaultPoint::ExpansionCleanup,
+                outcome: ExpansionRecovery::Finished,
+                changed: true,
+                ..taken_back
+            };
+            every_recovery_pass_is_settled(
+                &inputs,
+                Expansion::N64,
+                change,
+                &lay,
+                (FaultPoint::ExpansionPublish, 1),
+                &finished,
+            );
+        }
     }
 
     #[cfg(windows)]
@@ -808,7 +1284,7 @@ mod tests {
             ChildChange::InstallN64,
             (FaultPoint::ExpansionPublish, 2),
         );
-        assert_eq!(killed.journal_phase().as_deref(), Some("swapping"));
+        assert_eq!(killed.journal_phase(), Some(ExpansionPhase::Swapping));
         assert_eq!(
             killed.recover(context),
             only(Expansion::N64, ExpansionRecovery::Finished, Vec::new())
@@ -828,15 +1304,10 @@ mod tests {
             ChildChange::RepairN64,
             (FaultPoint::ExpansionPublish, 1),
         );
-        for prefix in [N64_STAGING_PREFIX, N64_RETIRED_PREFIX] {
-            let folders: Vec<String> = folder_names(&killed.state())
-                .unwrap()
-                .into_iter()
-                .filter(|name| name.starts_with(prefix))
-                .collect();
-            assert_eq!(folders.len(), 1, "{prefix}: {folders:?}");
+        for folders in [killed.stagings(), killed.retired_folders()] {
+            assert_eq!(folders.len(), 1, "{folders:?}");
             let deepest = deepest_utf16(&killed.state().join(&folders[0]));
-            assert!(deepest > MAX_PATH_UNITS, "{prefix}: {deepest}");
+            assert!(deepest > MAX_PATH_UNITS, "{folders:?}: {deepest}");
         }
         killed.kill(
             &inputs,
@@ -844,11 +1315,45 @@ mod tests {
             ChildChange::Recover,
             (FaultPoint::ExpansionRollback, 1),
         );
-        assert_eq!(killed.journal_phase().as_deref(), Some("rollingBack"));
+        assert_eq!(killed.journal_phase(), Some(ExpansionPhase::RollingBack));
         assert_eq!(
             killed.recover(context),
             only(Expansion::N64, rolled_back(), Vec::new())
         );
         killed.holds(&before, context);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_long_root_removal_survives_a_kill() {
+        let inputs = Inputs::new();
+        let lay = |root: &Path| made(root, &inputs, ChildChange::InstallN64);
+        let removed = {
+            let done = Killed::new(Expansion::N64, &lay);
+            made(&done.root, &inputs, ChildChange::RemoveN64);
+            done.contents()
+        };
+
+        // A removal killed once it put the tree aside, its receipt still in place: the tree put
+        // aside reaches past what a path without a verbatim prefix reaches, and the next start
+        // finishes the removal.
+        let context = "a removal killed at expansion.retire:1 under the longest root";
+        let killed = Killed::longest(Expansion::N64, &lay);
+        killed.kill(
+            &inputs,
+            context,
+            ChildChange::RemoveN64,
+            (FaultPoint::ExpansionRetire, 1),
+        );
+        assert_eq!(killed.journal_phase(), Some(ExpansionPhase::Swapping));
+        let retired = killed.retired_folders();
+        assert_eq!(retired.len(), 1, "{retired:?}");
+        let deepest = deepest_utf16(&killed.state().join(&retired[0]));
+        assert!(deepest > MAX_PATH_UNITS, "{retired:?}: {deepest}");
+        assert_eq!(
+            killed.recover(context),
+            only(Expansion::N64, ExpansionRecovery::Finished, Vec::new())
+        );
+        killed.holds(&removed, context);
     }
 }
