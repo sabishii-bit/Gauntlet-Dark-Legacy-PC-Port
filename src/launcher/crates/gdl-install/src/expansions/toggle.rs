@@ -228,15 +228,16 @@ mod tests {
 
     use super::set_enabled_with;
     use crate::catalog::{CopyPlace, shadow_report};
+    use crate::expansions::guard::tests::{naming, write_settings};
     use crate::expansions::install::tests::{
         FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, contents, journal_at, leftovers, quiet,
-        recovered_at, standing_in, tree_at,
+        recovered_at, refused, standing_in, tree_at,
     };
     use crate::expansions::journal::tests::{running, write_journal};
     use crate::expansions::plan::plan_change_with;
     use crate::expansions::remove::tests::{
-        Laid, dump_inside, link_at, naming, newer_receipt, no_installation, outside, saves_inside,
-        settings_unread, write_settings,
+        Laid, dump_inside, link_at, newer_receipt, no_installation, outside, saves_inside,
+        settings_unread,
     };
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::tests::{
@@ -279,19 +280,6 @@ mod tests {
         enabled: bool,
     ) -> Result<ExpansionStatus, ExpansionFailure> {
         switched_with(root, expansion, enabled, &standing_in(&NoFaults, &FOLDERS))
-    }
-
-    /// The failure `result` gave, which must leave nothing changed and be of the rule `rule`.
-    #[track_caller]
-    fn refused(result: Result<ExpansionStatus, ExpansionFailure>, rule: &str) -> ExpansionError {
-        match result {
-            Err(failure) => {
-                assert_eq!(failure.error.rule(), rule, "{failure:?}");
-                assert_eq!(failure.changes, Changes::None, "{failure:?}");
-                failure.error
-            }
-            Ok(switched) => panic!("{switched:?}"),
-        }
     }
 
     /// Lays out the N64 expansion's tree that is on beside its receipt in the installation at

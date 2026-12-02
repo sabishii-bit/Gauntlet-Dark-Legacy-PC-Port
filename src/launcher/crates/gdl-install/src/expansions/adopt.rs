@@ -145,7 +145,6 @@ fn present_if_taken(error: ExpansionError) -> ExpansionError {
 
 #[cfg(test)]
 mod tests {
-    use std::fmt::Debug;
     use std::fs;
     use std::io;
     use std::path::Path;
@@ -153,14 +152,16 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
     use gdl_extract::{DamageKind, Expansion, N64_MANIFEST, verify_tree};
-    use gdl_files::{Cancel, Hold, Job, PhaseId, Progress, RelPath, rename_noreplace, state_json};
+    use gdl_files::{Cancel, Hold, Job, PhaseId, Progress, RelPath, rename_noreplace};
     use gdl_fixtures::{link_folder, pretty_json, snapshot, tree_entries};
     use serde_json::{Value, json};
 
     use super::adopt_with;
+    use crate::expansions::check::tests::{assert_state, n64_journal};
     use crate::expansions::install::tests::{
         Dumps, FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, contents, installed,
-        installed_with, journal_at, leftovers, n64_dump, quiet, recovered_at, standing_in, tree_at,
+        installed_with, journal_at, leftovers, n64_dump, quiet, receipt_bytes, recovered_at,
+        refused, standing_in, tree_at,
     };
     use crate::expansions::journal::tests::{running, write_journal};
     use crate::expansions::plan::plan_change_with;
@@ -171,12 +172,11 @@ mod tests {
     };
     use crate::expansions::{
         ADOPT, ChangeRequest, EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF,
-        ExpansionError, ExpansionFailure, ExpansionReceipt, ExpansionState,
-        MAX_EXPANSION_RECEIPT_LEN, N64_JOURNAL, StatusReason, TreeName, VERIFY, VerifiedBy,
-        staging_prefix, status,
+        ExpansionError, ExpansionFailure, ExpansionReceipt, ExpansionState, TreeName, VERIFY,
+        VerifiedBy, staging_prefix,
     };
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass};
-    use crate::folder::{JOURNAL_DIR, STATE_DIR};
+    use crate::folder::STATE_DIR;
     use crate::install::Changes;
     use crate::probe::GameUseError;
     use crate::recover::ExpansionRecovery;
@@ -213,46 +213,6 @@ mod tests {
     fn lay_foreign(root: &Path) {
         installed(root, N64, &n64_dump(root)).unwrap();
         fs::remove_file(receipt_at(root, N64)).unwrap();
-    }
-
-    /// The bytes of `receipt` as its file holds it.
-    fn receipt_bytes(receipt: &ExpansionReceipt) -> Vec<u8> {
-        state_json(
-            receipt,
-            MAX_EXPANSION_RECEIPT_LEN,
-            Path::new(EXPANSION_RECEIPT),
-        )
-        .unwrap()
-    }
-
-    /// The failure `result` gave, which must leave nothing changed and be of the rule `rule`.
-    #[track_caller]
-    fn refused<T: Debug>(result: Result<T, ExpansionFailure>, rule: &str) -> ExpansionError {
-        match result {
-            Err(failure) => {
-                assert_eq!(failure.error.rule(), rule, "{failure:?}");
-                assert_eq!(failure.changes, Changes::None, "{failure:?}");
-                failure.error
-            }
-            Ok(done) => panic!("{done:?}"),
-        }
-    }
-
-    /// Holds the status of `expansion` in the installation at `root` to be of the state and the
-    /// reason `state` gives.
-    #[track_caller]
-    fn assert_state(
-        root: &Path,
-        expansion: Expansion,
-        state: (ExpansionState, Option<StatusReason>),
-    ) {
-        let status = status(root, expansion, &running());
-        assert_eq!((status.state, status.reason), state, "{status:?}");
-    }
-
-    /// The N64 expansion's journal, as [`leftovers`] lists it.
-    fn n64_journal() -> String {
-        format!("{JOURNAL_DIR}/{N64_JOURNAL}")
     }
 
     /// Holds the receipt `adopted` to be one of a tree adopted as it was found: no dump named,

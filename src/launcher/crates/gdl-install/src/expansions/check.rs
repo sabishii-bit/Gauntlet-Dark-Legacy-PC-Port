@@ -411,14 +411,15 @@ pub(super) mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use gdl_extract::{DamageKind, Expansion, N64_MANIFEST, VerifyLevel};
-    use gdl_files::{Cancel, Hold, Job, PhaseId, Progress, RelPath, replace, state_json};
+    use gdl_files::{Cancel, Hold, Job, PhaseId, Progress, RelPath, replace};
     use gdl_fixtures::{link_folder, pretty_json, tree_entries};
     use serde_json::{Value, json};
 
     use super::{check_with, forget_dump_with, forgotten};
     use crate::expansions::install::tests::{
         Dumps, FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, contents, installed,
-        installed_with, journal_at, leftovers, n64_dump, quiet, recovered_at, standing_in, tree_at,
+        installed_with, journal_at, leftovers, n64_dump, quiet, receipt_bytes, recovered_at,
+        refused, standing_in, tree_at,
     };
     use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
     use crate::expansions::plan::plan_change_with;
@@ -430,8 +431,7 @@ pub(super) mod tests {
     use crate::expansions::{
         ChangeRequest, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionChange,
         ExpansionChecked, ExpansionError, ExpansionFailure, ExpansionReceipt, ExpansionState,
-        FORGET, MAX_EXPANSION_RECEIPT_LEN, N64_JOURNAL, StatusReason, TreeName, VERIFY,
-        staging_prefix, status,
+        FORGET, N64_JOURNAL, StatusReason, TreeName, VERIFY, staging_prefix, status,
     };
     use crate::faults::{FailAt, FaultPoint, FaultPoints, Faults, NoFaults, OnPass};
     use crate::folder::{InstallFolder, JOURNAL_DIR, STATE_DIR};
@@ -507,38 +507,15 @@ pub(super) mod tests {
         installed(root, N64, &n64_dump(root)).unwrap().receipt
     }
 
-    /// The bytes of `receipt` as its file holds it.
-    fn receipt_bytes(receipt: &ExpansionReceipt) -> Vec<u8> {
-        state_json(
-            receipt,
-            MAX_EXPANSION_RECEIPT_LEN,
-            Path::new(EXPANSION_RECEIPT),
-        )
-        .unwrap()
-    }
-
     /// The bytes of `expansion`'s receipt in the installation at `root`.
     fn receipt_file(root: &Path, expansion: Expansion) -> Vec<u8> {
         fs::read(receipt_at(root, expansion)).unwrap()
     }
 
-    /// The failure `result` gave, which must leave nothing changed and be of the rule `rule`.
-    #[track_caller]
-    fn refused<T: Debug>(result: Result<T, ExpansionFailure>, rule: &str) -> ExpansionError {
-        match result {
-            Err(failure) => {
-                assert_eq!(failure.error.rule(), rule, "{failure:?}");
-                assert_eq!(failure.changes, Changes::None, "{failure:?}");
-                failure.error
-            }
-            Ok(done) => panic!("{done:?}"),
-        }
-    }
-
     /// Holds the status of `expansion` in the installation at `root` to be of the state and the
     /// reason `state` gives.
     #[track_caller]
-    fn assert_state(
+    pub(in crate::expansions) fn assert_state(
         root: &Path,
         expansion: Expansion,
         state: (ExpansionState, Option<StatusReason>),
@@ -548,7 +525,7 @@ pub(super) mod tests {
     }
 
     /// The N64 expansion's journal, as [`leftovers`] lists it.
-    fn n64_journal() -> String {
+    pub(in crate::expansions) fn n64_journal() -> String {
         format!("{JOURNAL_DIR}/{N64_JOURNAL}")
     }
 

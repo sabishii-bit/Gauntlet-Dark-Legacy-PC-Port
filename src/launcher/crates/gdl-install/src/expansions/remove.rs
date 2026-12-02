@@ -368,11 +368,11 @@ pub(super) mod tests {
     use tempfile::TempDir;
 
     use super::{keep_with, remove_with};
-    use crate::expansions::guard::SETTINGS_FILE;
+    use crate::expansions::guard::tests::{naming, write_settings};
     use crate::expansions::install::tests::{
         FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, bytes_as_they_are, contents, folder_in,
-        installed, journal_at, leftovers, n64_dump, names_in, quiet, recovered_at, standing_in,
-        tree_at,
+        installed, journal_at, leftovers, n64_dump, names_in, quiet, recovered_at, refused,
+        standing_in, tree_at,
     };
     use crate::expansions::journal::tests::{running, write_journal};
     use crate::expansions::plan::plan_change_with;
@@ -475,19 +475,6 @@ pub(super) mod tests {
             .collect()
     }
 
-    /// The failure `result` gave, which must leave nothing changed and be of the rule `rule`.
-    #[track_caller]
-    fn refused(result: Result<ExpansionRemoved, ExpansionFailure>, rule: &str) -> ExpansionError {
-        match result {
-            Err(failure) => {
-                assert_eq!(failure.error.rule(), rule, "{failure:?}");
-                assert_eq!(failure.changes, Changes::None, "{failure:?}");
-                failure.error
-            }
-            Ok(removed) => panic!("{removed:?}"),
-        }
-    }
-
     /// A move that refuses to put the N64 expansion's `name` aside into a retired folder, without
     /// making it, and makes every other move as the launcher makes it.
     pub(in crate::expansions) fn refusing_to_retire(
@@ -505,16 +492,6 @@ pub(super) mod tests {
                 rename_noreplace(from, to)
             }
         }
-    }
-
-    /// Writes `settings` as the game's settings in the installation at `root`.
-    pub(in crate::expansions) fn write_settings(root: &Path, settings: &[u8]) {
-        fs::write(root.join(CONFIG_FOLDER).join(SETTINGS_FILE), settings).unwrap();
-    }
-
-    /// The settings that name `directory` as the save folder.
-    pub(in crate::expansions) fn naming(directory: &str) -> Vec<u8> {
-        pretty_json(&json!({"save": {"directory": directory}}))
     }
 
     /// Makes the receipt in the expansion's folder `folder` remember the dump at `dump`.

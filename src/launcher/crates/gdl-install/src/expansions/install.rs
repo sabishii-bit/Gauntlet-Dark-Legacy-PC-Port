@@ -683,14 +683,17 @@ pub(super) mod tests {
 
     /// The failure `result` gave, which must leave nothing changed and be of the rule `rule`.
     #[track_caller]
-    fn refused(result: Result<ExpansionInstalled, ExpansionFailure>, rule: &str) -> ExpansionError {
+    pub(in crate::expansions) fn refused<T: std::fmt::Debug>(
+        result: Result<T, ExpansionFailure>,
+        rule: &str,
+    ) -> ExpansionError {
         match result {
             Err(failure) => {
                 assert_eq!(failure.error.rule(), rule, "{failure:?}");
                 assert_eq!(failure.changes, Changes::None, "{failure:?}");
                 failure.error
             }
-            Ok(installed) => panic!("{installed:?}"),
+            Ok(done) => panic!("{done:?}"),
         }
     }
 
@@ -849,7 +852,7 @@ pub(super) mod tests {
     }
 
     /// The bytes of `receipt` as its file holds it.
-    fn receipt_bytes(receipt: &ExpansionReceipt) -> Vec<u8> {
+    pub(in crate::expansions) fn receipt_bytes(receipt: &ExpansionReceipt) -> Vec<u8> {
         state_json(
             receipt,
             MAX_EXPANSION_RECEIPT_LEN,

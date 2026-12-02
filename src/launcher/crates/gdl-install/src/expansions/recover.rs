@@ -556,12 +556,12 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use gdl_extract::Expansion;
-    use gdl_files::{Cancel, FilesError, Job, NoProgress, state_json};
+    use gdl_files::{Cancel, FilesError, Job, NoProgress};
     use gdl_fixtures::{link_folder, tree_entries};
 
     use super::refused;
     use crate::expansions::install::install_with;
-    use crate::expansions::install::tests::{Dumps, FOLDERS, standing_in};
+    use crate::expansions::install::tests::{Dumps, FOLDERS, receipt_bytes, standing_in};
     use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
     use crate::expansions::journal::{ExpansionJournal, JournalFile};
     use crate::expansions::settings::ExpansionSettings;
@@ -569,8 +569,8 @@ mod tests {
     use crate::expansions::tests::staged_install_left;
     use crate::expansions::{
         EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionChange, ExpansionError,
-        ExpansionPhase, ExpansionReceipt, ExpansionRefusal, ExpansionState,
-        MAX_EXPANSION_RECEIPT_LEN, StatusReason, TreeName, journal_name, status,
+        ExpansionPhase, ExpansionReceipt, ExpansionRefusal, ExpansionState, StatusReason, TreeName,
+        journal_name, status,
     };
     use crate::faults::{FailAt, FaultPoint, FaultPoints, NoFaults};
     use crate::folder::{JOURNAL_DIR, LOCK_FILE, STATE_DIR};
@@ -657,16 +657,6 @@ mod tests {
     /// The folder of `expansion` in the installation at `root`.
     fn folder_of(root: &Path, expansion: Expansion) -> PathBuf {
         root.join(expansion.as_str())
-    }
-
-    /// The bytes of `receipt` as its file holds it.
-    fn receipt_bytes(receipt: &ExpansionReceipt) -> Vec<u8> {
-        state_json(
-            receipt,
-            MAX_EXPANSION_RECEIPT_LEN,
-            Path::new(EXPANSION_RECEIPT),
-        )
-        .unwrap()
     }
 
     /// Stages in the staging `journal` names in the installation at `root` what its change puts in

@@ -242,7 +242,7 @@ fn read_settings(path: &Path) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
@@ -268,7 +268,7 @@ mod tests {
     const SWITCHED: [&str; 1] = [EXTRACTED];
 
     /// Writes `settings` as the game's settings in the installation at `root`.
-    fn write_settings(root: &Path, settings: &[u8]) -> PathBuf {
+    pub(in crate::expansions) fn write_settings(root: &Path, settings: &[u8]) -> PathBuf {
         let config = root.join(CONFIG_FOLDER);
         fs::create_dir_all(&config).unwrap();
         let path = config.join(SETTINGS_FILE);
@@ -277,7 +277,7 @@ mod tests {
     }
 
     /// The settings that name `directory` as the save folder.
-    fn naming(directory: &str) -> Vec<u8> {
+    pub(in crate::expansions) fn naming(directory: &str) -> Vec<u8> {
         pretty_json(&json!({"save": {"directory": directory, "slots": 8}}))
     }
 
