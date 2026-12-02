@@ -141,12 +141,13 @@ pub struct ExpansionChecked {
     /// What the check found of the tree.
     pub report: VerifyReport,
     /// Whether each manifest the check read has the digest the receipt pins it to; none where no
-    /// receipt of this launcher's stands beside the tree.
+    /// receipt of this launcher's stands beside the tree alone.
     pub pins_hold: Option<bool>,
     /// The receipt the check wrote, recording when it was made and whether the tree was whole
-    /// and held to its pins; none where no receipt of this launcher's stands beside the tree: a
-    /// tree the launcher wrote no receipt for, or a receipt a later launcher wrote or one that
-    /// cannot be read, which the check leaves as it stands.
+    /// and held to its pins; none where no receipt of this launcher's stands beside the tree
+    /// alone: a tree the launcher wrote no receipt for, a receipt a later launcher wrote or one
+    /// that cannot be read, which the check leaves as it stands, and a receipt beside both trees,
+    /// which cannot tell which of them it was written for.
     pub receipt: Option<ExpansionReceipt>,
     /// What the player should be told of a check that wrote its receipt, in the order it came.
     pub notices: Vec<ExpansionNotice>,

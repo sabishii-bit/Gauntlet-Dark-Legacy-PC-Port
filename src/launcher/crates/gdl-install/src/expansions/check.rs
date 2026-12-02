@@ -59,7 +59,8 @@ use crate::utc::utc_text;
 ///    is written anew recording when the check was made and whether it found the tree whole with
 ///    each manifest of the digest the receipt pins it to, everything else in it as it was; beside a
 ///    tree the launcher wrote no receipt for, a receipt a later launcher wrote or one that cannot
-///    be read, nothing is written.
+///    be read, nothing is written, nor where both trees stand, since the receipt cannot tell which
+///    of them it was written for.
 ///
 /// The game is never waited for: it never reads the receipt. The check can be cancelled while it
 /// holds for the lock, while it reads the tree and once it has read it, until it begins to write
@@ -438,7 +439,9 @@ pub(super) mod tests {
         LEFT_BY_OTHER_JOBS, journal_bytes, running, shaped, write_journal,
     };
     use crate::expansions::plan::plan_change_with;
-    use crate::expansions::remove::tests::{Laid, link_at, newer_receipt, no_installation};
+    use crate::expansions::remove::tests::{
+        Laid, copy_tree, link_at, newer_receipt, no_installation,
+    };
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::tests::{
         install as lay_out, installation, installation_of, receipt_at,
@@ -795,30 +798,43 @@ pub(super) mod tests {
     #[test]
     fn a_conflict_needs_the_tree_named() {
         let (_dir, root) = installation();
-        let installed = lay_n64(&root);
+        lay_n64(&root);
+        let folder = root.join("n64");
         // Another tree beside it, holding no manifest of its own.
-        let other = root.join("n64").join(EXTRACTED_OFF);
+        let other = folder.join(EXTRACTED_OFF);
         fs::create_dir(&other).unwrap();
         fs::write(other.join("other.bin"), b"another's").unwrap();
         let before = as_it_is(&root);
         let error = refused(checked(&root, N64, None), "conflict");
         assert!(matches!(error, ExpansionError::Conflict), "{error:?}");
         assert_eq!(as_it_is(&root), before);
-        // Named, the tree that is on is read, and its check recorded.
-        let done = checked(&root, N64, Some(TreeName::On)).unwrap();
-        assert_eq!(done.tree, TreeName::On);
-        assert!(done.report.is_intact(), "{:?}", done.report.damage);
-        let expected = ExpansionReceipt {
-            checked: CHECKED_TEXT.to_owned(),
-            ..installed
-        };
-        assert_eq!(done.receipt.as_ref(), Some(&expected));
         // The other cannot be read as a tree, and nothing is written for it.
-        let before = as_it_is(&root);
         let error = refused(checked(&root, N64, Some(TreeName::Off)), "manifest");
         assert!(matches!(error, ExpansionError::Verify(_)), "{error:?}");
         assert_eq!(as_it_is(&root), before);
+        // A whole copy of the tree beside it instead, holding the manifest the receipt pins: either
+        // tree named is read and found whole, but the receipt, which cannot tell which of the two
+        // it was written for, records neither check and stands byte for byte as it was.
+        fs::remove_dir_all(&other).unwrap();
+        copy_tree(&folder.join(EXTRACTED), &other);
+        let receipt = receipt_file(&root, N64);
+        let before = as_it_is(&root);
+        for tree in [TreeName::On, TreeName::Off] {
+            let done = checked(&root, N64, Some(tree)).unwrap();
+            assert_eq!(done.tree, tree);
+            assert!(
+                done.report.is_intact(),
+                "{tree:?}: {:?}",
+                done.report.damage
+            );
+            assert_eq!(done.pins_hold, None, "{tree:?}");
+            assert_eq!(done.receipt, None, "{tree:?}");
+            assert_eq!(done.notices, [], "{tree:?}");
+            assert_eq!(receipt_file(&root, N64), receipt, "{tree:?}");
+            assert_eq!(as_it_is(&root), before, "{tree:?}");
+        }
         assert_eq!(leftovers(&root), Vec::<String>::new());
+        assert_state(&root, N64, (ExpansionState::Conflict, None));
     }
 
     #[test]

@@ -58,7 +58,8 @@ pub(crate) struct Judged {
     /// put a receipt in place, over the one that stands or where none does, and nothing aside.
     pub(crate) retire: Vec<&'static str>,
     /// The receipt that stands, when it reads as this launcher's: for a check, none beside a
-    /// receipt a later launcher wrote or one that cannot be read, which it leaves as they stand.
+    /// receipt a later launcher wrote or one that cannot be read, which it leaves as they stand,
+    /// and none beside both trees, since the receipt cannot tell which of them it was written for.
     pub(crate) receipt: Option<ExpansionReceipt>,
     /// Whether the expansion's folder stands, in whatever letter case the volume takes for the
     /// launcher's name: a change that publishes makes it otherwise.
@@ -242,7 +243,8 @@ pub(crate) fn judge_unlocked(
 ///    tree asked for stands already. A check reads the tree it names, which must stand,
 ///    [`ExpansionError::Absent`] otherwise, or where it names none the one tree that stands,
 ///    [`ExpansionError::Absent`] where none does and [`ExpansionError::Conflict`] where both do;
-///    beside a receipt a later launcher wrote, or one that cannot be read, it records nothing. A
+///    beside a receipt a later launcher wrote, or one that cannot be read, it records nothing, nor
+///    beside both trees, since the receipt cannot tell which of them it was written for. A
 ///    forget needs a receipt, [`ExpansionError::Absent`] otherwise, that reads,
 ///    [`ExpansionError::ReceiptUnreadable`] otherwise, and as this launcher's. An adoption needs
 ///    one tree to stand, [`ExpansionError::Absent`] where none does and
@@ -496,6 +498,9 @@ fn judge_names(
         Judging::Request(ChangeRequest::Check(asked)) => checked_tree(asked, &trees)?,
         _ => trees.first().copied().unwrap_or(TreeName::On),
     };
+    // Beside both trees the receipt cannot tell which of them it was written for, so a check,
+    // which reads the one it names alone, records nothing in it.
+    let receipt = receipt.filter(|_| !(checking && trees.len() > 1));
     if judging == Judging::Request(ChangeRequest::Remove) {
         if retire.is_empty() {
             return Err(ExpansionError::Absent);

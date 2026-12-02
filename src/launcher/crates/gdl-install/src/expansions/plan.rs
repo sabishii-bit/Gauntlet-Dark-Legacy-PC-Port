@@ -290,7 +290,8 @@ pub enum ChangeRequest {
     Enable(bool),
     /// The tree named, or where none is named the one tree that stands, checked against its
     /// manifests, and a Dreamcast tree against the trust's fingerprints too, and the check
-    /// recorded in the receipt beside it: when it was made, and whether it found the tree whole.
+    /// recorded in the receipt beside it where the tree stands alone: when it was made, and whether
+    /// it found the tree whole.
     Check(Option<TreeName>),
     /// The path of the dump the receipt remembers forgotten; the rest of the receipt, the tree and
     /// every other name in the expansion's folder stay.
@@ -353,13 +354,14 @@ pub struct ChangePlan {
 /// remembers or the game's save folder lies inside the tree it renames; with the tree asked for
 /// standing already there is nothing to do. A check is refused where the tree it names does not
 /// stand, or where it names none, where no tree stands or both do; beside a receipt a later
-/// launcher wrote, or one that cannot be read, it would record nothing. A forget is refused where
-/// no receipt stands and where it cannot be read; with no dump's path remembered there is nothing
-/// to do. An adoption is refused where a receipt stands, whether it reads or not, where no tree
-/// stands and where both do. The trees a removal or a discard would put aside, or the tree a check
-/// or an adoption would read, are then measured: a walk that refuses the tree a check or an
-/// adoption reads refuses the plan, as it refuses the job, while one that refuses a tree a removal
-/// or a discard puts aside, which its job moves without reading, leaves the size untold.
+/// launcher wrote, or one that cannot be read, it would record nothing, nor beside both trees. A
+/// forget is refused where no receipt stands and where it cannot be read; with no dump's path
+/// remembered there is nothing to do. An adoption is refused where a receipt stands, whether it
+/// reads or not, where no tree stands and where both do. The trees a removal or a discard would
+/// put aside, or the tree a check or an adoption would read, are then measured: a walk that
+/// refuses the tree a check or an adoption reads refuses the plan, as it refuses the job, while
+/// one that refuses a tree a removal or a discard puts aside, which its job moves without reading,
+/// leaves the size untold.
 pub fn plan_change(
     root: &Path,
     expansion: Expansion,
@@ -1561,12 +1563,14 @@ mod tests {
         assert_eq!(plan.kept, ["notes.txt"]);
         assert_eq!(plan.size, Some(on));
         assert_eq!(plan.status.state, ExpansionState::On);
-        // Beside both trees, the one named is read; with none named it is a conflict.
+        // Beside both trees, the one named is read and nothing written, since the receipt cannot
+        // tell which of them it was written for; with none named it is a conflict.
         install(&root, Expansion::N64, TreeName::Off);
         let off = tree_size(&root, Expansion::N64, TreeName::Off).unwrap();
         let request = ChangeRequest::Check(Some(TreeName::Off));
         let plan = planned_change(&root, Expansion::N64, request).unwrap();
         assert_eq!(plan.tree, Some(TreeName::Off));
+        assert_eq!(plan.moved, Vec::<String>::new());
         assert_eq!(plan.size, Some(off));
         assert_eq!(plan.status.state, ExpansionState::Conflict);
         let conflict = planned_change(&root, Expansion::N64, ChangeRequest::Check(None));

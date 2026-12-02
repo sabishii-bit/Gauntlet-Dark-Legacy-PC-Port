@@ -494,6 +494,21 @@ pub(super) mod tests {
         }
     }
 
+    /// Copies the folder at `from`, with every folder and file below it, to `to`, which must not
+    /// stand: a tree copied by hand, as a player copies one beside another.
+    pub(in crate::expansions) fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+
     /// Makes the receipt in the expansion's folder `folder` remember the dump at `dump`.
     fn remembering(folder: &Path, dump: &Path) {
         let path = folder.join(EXPANSION_RECEIPT);

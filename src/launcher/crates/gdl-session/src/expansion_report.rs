@@ -278,10 +278,10 @@ pub(crate) fn adopted_text(expansion: Expansion, adopted: &ExpansionRecorded) ->
 /// What `--expansion check --yes` prints of the check `checked`, each a `name: value` line:
 /// `checked: <expansion> <tree> intact|damaged`; `pins: hold`, `pins: differ` or `pins: none`,
 /// whether each manifest read has the digest the receipt pins it to, `none` where no receipt of
-/// this launcher's stands; a `damage: <path> <kind>` line for each thing wrong, in the order the
-/// check found them; an `extra: <path>` line for each entry nothing expects; and a
-/// `notice: <code> (<rule>): <detail>` line for each notice, among them the check's journal left
-/// for the next start.
+/// this launcher's stands beside the tree alone; a `damage: <path> <kind>` line for each thing
+/// wrong, in the order the check found them; an `extra: <path>` line for each entry nothing
+/// expects; and a `notice: <code> (<rule>): <detail>` line for each notice, among them the check's
+/// journal left for the next start.
 pub(crate) fn checked_text(checked: &ExpansionChecked) -> String {
     let report = &checked.report;
     let found = if report.is_intact() { INTACT } else { DAMAGED };
