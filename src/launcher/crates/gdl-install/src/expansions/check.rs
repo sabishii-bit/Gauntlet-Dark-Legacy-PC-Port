@@ -254,9 +254,9 @@ fn holds_its_pins(receipt: &ExpansionReceipt, report: &VerifyReport) -> bool {
             .all(|(name, pinned)| read.get(name.as_str()) == Some(pinned))
 }
 
-/// What a check's failure to read the tree is: its own, but for a stop the job asked for, which is
-/// the change's.
-fn verify_failure(error: VerifyError) -> ExpansionError {
+/// What a failure to read the tree a check or an adoption reads is: its own, but for a stop the
+/// job asked for, which is the change's.
+pub(super) fn verify_failure(error: VerifyError) -> ExpansionError {
     match error {
         VerifyError::Cancelled => ExpansionError::Cancelled,
         error => ExpansionError::Verify(error),

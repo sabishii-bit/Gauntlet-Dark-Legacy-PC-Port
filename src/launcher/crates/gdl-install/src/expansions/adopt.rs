@@ -10,10 +10,10 @@
 use std::path::Path;
 
 use gdl_extract::{Expansion, verify_tree};
-use gdl_files::{Cancel, Job};
+use gdl_files::Job;
 use gdl_release::Version;
 
-use super::check::write_receipt;
+use super::check::{verify_failure, write_receipt};
 use super::install::{game_closed, judged_under_lock, unchanged};
 use super::journal::ExpansionChange;
 use super::judge::Judging;
@@ -48,24 +48,24 @@ use crate::update::CHECK_INSTALLED;
 ///    tree read against its manifests, and a Dreamcast tree against the trust's fingerprints too,
 ///    as [`verify_tree`] reads one: a tree it cannot read is refused as
 ///    [`ExpansionError::Verify`], and one it finds damaged as [`ExpansionError::Damaged`].
-/// 3. `adopt`: the receipt written beside the tree, naming no dump, recording how far the check
-///    held the tree and the digest of each manifest as it read them, and moved where none stands
-///    by a move that never replaces what is there.
+/// 3. `adopt`: the job's cancel looked at once more; then the receipt written beside the tree,
+///    naming no dump, recording how far the check held the tree and the digest of each manifest
+///    as it read them, and moved where none stands by a move that never replaces what is there.
 ///
-/// The adoption can be cancelled only while it holds, for the lock or for the game, before it
-/// changes anything: [`ExpansionError::Cancelled`], with [`Changes::None`]; once the game is found
-/// closed it reads the tree to the end. The receipt is made new in a staging of the launcher's
-/// state, which a failure before the journal is written removes: [`Changes::None`], or
-/// [`Changes::Kept`] where the system keeps it, which the next start sweeps. A failure from the
+/// The adoption can be cancelled while it holds, for the lock or for the game, while it reads the
+/// tree and once it has read it, until it begins to write the receipt, a cancel changing nothing:
+/// [`ExpansionError::Cancelled`], with [`Changes::None`]. The receipt is made new in a staging of
+/// the launcher's state, which a failure before the journal is written removes: [`Changes::None`],
+/// or [`Changes::Kept`] where the system keeps it, which the next start sweeps. A failure from the
 /// journal on, before the receipt is moved into place, takes the change back, the staging removed
-/// and then the journal, and the installation is as it was: [`Changes::RolledBack`]; one that
-/// stops while it does leaves the journal for the next start, which finds no receipt beside the
-/// tree and so the adoption never made: [`Changes::Kept`]. A receipt found where the adoption's
-/// goes, put there since the folder was judged, refuses the move as [`ExpansionError::Present`],
-/// and the adoption is taken back, that receipt left as it stands. A move that answers a failure
-/// stands all the same when the staging no longer holds the receipt and the expansion's folder
-/// holds the new one. Past the move nothing fails the adoption: what stops the staging's or the
-/// journal's removal leaves the journal for the next start, which finds the adoption made.
+/// and then the journal, and the installation is as it was: [`Changes::RolledBack`]; one that stops
+/// while it does leaves the journal for the next start, which finds no receipt beside the tree and
+/// so the adoption never made: [`Changes::Kept`]. A receipt found where the adoption's goes, put
+/// there since the folder was judged, refuses the move as [`ExpansionError::Present`], and the
+/// adoption is taken back, that receipt left as it stands. A move that answers a failure stands all
+/// the same when the staging no longer holds the receipt and the expansion's folder holds the new
+/// one. Past the move nothing fails the adoption: what stops the staging's or the journal's removal
+/// leaves the journal for the next start, which finds the adoption made.
 ///
 /// [`Changes::None`]: crate::install::Changes::None
 /// [`Changes::Kept`]: crate::install::Changes::Kept
@@ -105,21 +105,18 @@ pub(crate) fn adopt_with(
         Expansion::N64 => None,
         Expansion::Dreamcast => settings.trust.fingerprints.as_ref(),
     };
-    // Confirmed and no longer held, the adoption reads the tree to the end whatever the job's
-    // cancel asks, as a removal or a switch makes its moves.
-    let never = Cancel::default();
-    let reading = Job {
-        cancel: &never,
-        progress: job.progress,
-    };
-    let report = verify_tree(&top, expansion, fingerprints, &reading)
-        .map_err(|error| unchanged(ExpansionError::Verify(error)))?;
+    // Reading the tree moves nothing, so a cancel while it is read, or once it was, writes nothing.
+    let report = verify_tree(&top, expansion, fingerprints, job)
+        .map_err(|error| unchanged(verify_failure(error)))?;
     if !report.is_intact() {
         return Err(unchanged(ExpansionError::Damaged {
             damage: report.damage.len(),
         }));
     }
     job.progress.phase(ADOPT);
+    job.cancel
+        .check()
+        .map_err(|_| unchanged(ExpansionError::Cancelled))?;
     let receipt = ExpansionReceipt::adopted(&report, running, (settings.clock)(), settings.layout);
     write_receipt(
         &judged,
@@ -512,16 +509,18 @@ mod tests {
     }
 
     #[test]
-    fn a_cancel_once_no_longer_held_is_not_heard() {
-        /// A progress that cancels the job as the adoption begins to read the tree, which it then
-        /// reads to the end once the game is found closed.
-        struct CancelAtVerify<'a> {
+    fn a_cancel_while_the_tree_is_read_or_once_it_is_writes_nothing() {
+        /// A progress that cancels the job as the phase `at` begins: the adoption's read of the
+        /// tree, which looks at the cancel before it lists the tree's first folder, or the
+        /// adoption's write, once the tree was read whole.
+        struct CancelAt<'a> {
             cancel: &'a Cancel,
+            at: PhaseId,
         }
 
-        impl Progress for CancelAtVerify<'_> {
+        impl Progress for CancelAt<'_> {
             fn phase(&self, phase: PhaseId) {
-                if phase == VERIFY {
+                if phase == self.at {
                     self.cancel.cancel();
                 }
             }
@@ -529,23 +528,32 @@ mod tests {
             fn advance(&self, _: u64, _: u64, _: Option<&RelPath>) {}
         }
 
-        let (_dir, root) = installation();
-        lay_foreign(&root);
-        let cancel = Cancel::default();
-        let progress = CancelAtVerify { cancel: &cancel };
-        let job = Job {
-            cancel: &cancel,
-            progress: &progress,
-        };
-        let settings = standing_in(&NoFaults, &FOLDERS);
-        let done = adopt_with(&root, N64, &running(), &job, &settings).unwrap();
-        assert!(cancel.check().is_err());
-        assert_eq!(
-            fs::read(receipt_at(&root, N64)).unwrap(),
-            receipt_bytes(&done)
-        );
-        assert_state(&root, N64, (ExpansionState::On, None));
-        assert_eq!(leftovers(&root), Vec::<String>::new());
+        for at in [VERIFY, ADOPT] {
+            let (_dir, root) = installation();
+            lay_foreign(&root);
+            let before = as_it_is(&root);
+            let cancel = Cancel::default();
+            let progress = CancelAt {
+                cancel: &cancel,
+                at,
+            };
+            let job = Job {
+                cancel: &cancel,
+                progress: &progress,
+            };
+            let settings = standing_in(&NoFaults, &FOLDERS);
+            let error = refused(
+                adopt_with(&root, N64, &running(), &job, &settings),
+                "cancelled",
+            );
+            assert!(
+                matches!(error, ExpansionError::Cancelled),
+                "{at:?}: {error:?}"
+            );
+            assert_eq!(as_it_is(&root), before, "{at:?}");
+            assert_eq!(leftovers(&root), Vec::<String>::new(), "{at:?}");
+            assert_state(&root, N64, (ExpansionState::Foreign, None));
+        }
     }
 
     #[test]
