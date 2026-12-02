@@ -204,11 +204,11 @@ impl<'a> Swap<'a> {
     }
 
     /// Moves `name` from the staging `staged` holds into the expansion's folder. A name found
-    /// taken there, [`ExpansionError::Inconsistent`], was never moved, and the swap remembers it
-    /// for its rollback.
+    /// taken there, [`ExpansionError::Taken`], was never moved, and the swap remembers it for its
+    /// rollback.
     fn put_in_place(&self, staged: &Staged, name: &str) -> Result<(), ExpansionError> {
         let moved = self.checked_move(&staged.staging.path().join(name), &self.folder.join(name));
-        if matches!(moved, Err(ExpansionError::Inconsistent { .. })) {
+        if matches!(moved, Err(ExpansionError::Taken { .. })) {
             *self.taken.borrow_mut() = Some(name.to_owned());
         }
         moved
@@ -282,8 +282,9 @@ impl<'a> Swap<'a> {
     /// steps that has something to remove. A name the swap put in place that stands both there and
     /// in the staging, but the one it found taken, or with its staging gone; a name put aside that
     /// stands both in the expansion's folder and in the retired folder, or in neither; and anything
-    /// left in the retired folder stop it as [`ExpansionError::Inconsistent`]. Whatever stops it,
-    /// what is left, its journal among it, is the next start's to take back.
+    /// left in the retired folder stop it as [`ExpansionError::Inconsistent`], and a move back that
+    /// finds its place taken meanwhile as [`ExpansionError::Taken`]. Whatever stops it, what is
+    /// left, its journal among it, is the next start's to take back.
     pub(crate) fn roll_back(&self, journal: &mut JournalFile) -> Result<TakenBack, ExpansionError> {
         let moved = journal.journal().phase != ExpansionPhase::Staged;
         if journal.journal().phase == ExpansionPhase::Swapping {
@@ -451,7 +452,7 @@ impl<'a> Swap<'a> {
     }
 
     /// Moves `from` to `to` with the swap's move, once neither `from` nor the folder `to` lies in
-    /// has a link on its path. A name already at `to` is [`ExpansionError::Inconsistent`], a move
+    /// has a link on its path. A name already at `to` is [`ExpansionError::Taken`], a move
     /// across devices [`ExpansionError::OtherVolume`], and on Windows one that another program's
     /// hold or the folder's permissions refuse [`ExpansionError::InUse`], told at the name it would
     /// replace where one stands at `to`, as a receipt's replace finds one, which is what another
@@ -465,8 +466,8 @@ impl<'a> Swap<'a> {
     /// What a move of `from` to `to` that the system answered with `source` is.
     fn move_failure(&self, from: &Path, to: &Path, source: io::Error) -> ExpansionError {
         match source.kind() {
-            io::ErrorKind::AlreadyExists => ExpansionError::Inconsistent {
-                detail: format!("{} was taken during the change", to.display()).into(),
+            io::ErrorKind::AlreadyExists => ExpansionError::Taken {
+                path: to.to_path_buf(),
             },
             io::ErrorKind::CrossesDevices => ExpansionError::OtherVolume {
                 path: self.folder.clone(),

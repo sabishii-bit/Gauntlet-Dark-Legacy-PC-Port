@@ -878,8 +878,9 @@ pub fn expansion_state(state: ExpansionState) -> Option<&'static str> {
 /// gives it, and a check of a tree what [`verify`] gives it. A volume found too small for the new
 /// tree, before it is written, is `expansion.spaceForRepair` where removing the old tree would make
 /// the room, else `space.insufficient`. A move that Windows refused for another program's hold or
-/// the folder's permissions is `expansion.inUse`, and moves that can be neither finished nor taken
-/// back `recover.failed`. A file operation reports what [`files`] gives it, and the system's
+/// the folder's permissions is `expansion.inUse`; a move that found its place taken while the
+/// change ran, which the change then takes back from, and moves that can be neither finished nor
+/// taken back, `recover.failed`. A file operation reports what [`files`] gives it, and the system's
 /// refusal to look at, list or change a path what it answered: `space.ranOut` when the disk was
 /// full or the quota spent, else `io.failed`.
 pub fn expansion(error: &ExpansionError) -> Report {
@@ -914,7 +915,9 @@ pub fn expansion(error: &ExpansionError) -> Report {
         ExpansionError::Space { .. } => Report::Error(SPACE_INSUFFICIENT),
         ExpansionError::SpaceForRepair { .. } => Report::Error(EXPANSION_SPACE_FOR_REPAIR),
         ExpansionError::InUse { .. } => Report::Error(EXPANSION_IN_USE),
-        ExpansionError::Inconsistent { .. } => Report::Error(RECOVER_FAILED),
+        ExpansionError::Taken { .. } | ExpansionError::Inconsistent { .. } => {
+            Report::Error(RECOVER_FAILED)
+        }
         ExpansionError::Files(error) => Report::Error(files(error)),
         ExpansionError::Io { source, .. } => Report::Error(written(source)),
     }
@@ -2812,6 +2815,7 @@ mod tests {
                 "expansion.spaceForRepair",
             ),
             (ExpansionError::InUse { path: path() }, "expansion.inUse"),
+            (ExpansionError::Taken { path: path() }, "recover.failed"),
             (
                 ExpansionError::Inconsistent { detail: detail() },
                 "recover.failed",

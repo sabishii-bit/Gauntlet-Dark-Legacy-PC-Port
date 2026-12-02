@@ -698,7 +698,16 @@ mod tests {
             ..standing_in(&NoFaults, &FOLDERS)
         };
         let failure = switched_with(&root, Expansion::N64, false, &settings).unwrap_err();
-        assert_eq!(failure.error.rule(), "inconsistent", "{failure:?}");
+        // Named as the place taken while the switch ran, which it then takes back from, and no
+        // journal at odds with the folder.
+        assert_eq!(failure.error.rule(), "changed", "{failure:?}");
+        assert_eq!(
+            failure.error.to_string(),
+            format!(
+                "Something took the place the change was moving a name into: {}",
+                folder.join(EXTRACTED_OFF).display()
+            )
+        );
         assert_eq!(failure.changes, Changes::RolledBack);
         assert_eq!(
             fs::read(folder.join(EXTRACTED_OFF).join("another.bin")).unwrap(),

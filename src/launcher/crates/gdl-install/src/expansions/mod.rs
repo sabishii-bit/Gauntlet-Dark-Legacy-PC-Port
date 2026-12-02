@@ -439,7 +439,16 @@ pub enum ExpansionError {
         /// What could not be moved or removed.
         path: PathBuf,
     },
-    /// What the expansion's journal records does not match what the folder holds.
+    /// Something took a place the change was moving a name into while the change ran: the move,
+    /// which never replaces what is there, was not made, and a job takes back what it moved,
+    /// leaving what took the place as it stands.
+    #[error("Something took the place the change was moving a name into: {}", .path.display())]
+    Taken {
+        /// The place.
+        path: PathBuf,
+    },
+    /// What the expansion's journal records does not match what the folder holds, so that the
+    /// interrupted change can be neither finished nor taken back.
     #[error("The interrupted expansion change cannot be finished or taken back: {detail}")]
     Inconsistent {
         /// What does not match.
@@ -497,6 +506,7 @@ impl ExpansionError {
             ExpansionError::Space { .. } => "space",
             ExpansionError::SpaceForRepair { .. } => "spaceForRepair",
             ExpansionError::InUse { .. } => "inUse",
+            ExpansionError::Taken { .. } => "changed",
             ExpansionError::Inconsistent { .. } => "inconsistent",
             ExpansionError::Files(error) => error.rule(),
             ExpansionError::Io { .. } => "io",
@@ -728,6 +738,7 @@ pub(crate) mod tests {
                 "spaceForRepair",
             ),
             (ExpansionError::InUse { path: path.clone() }, "inUse"),
+            (ExpansionError::Taken { path: path.clone() }, "changed"),
             (
                 ExpansionError::Inconsistent { detail: detail() },
                 "inconsistent",

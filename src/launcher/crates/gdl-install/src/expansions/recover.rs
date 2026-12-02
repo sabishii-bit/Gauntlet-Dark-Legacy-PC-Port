@@ -448,11 +448,14 @@ impl Recovery<'_> {
 
 /// The recovery's outcome for `error`, which stopped it before the change of the journal `file`
 /// stood: the journal left as far as the recovery got, for the expansion alone, as a journal that
-/// does not match what the folder holds, as Windows' refusal of a move or a removal for another
-/// program's hold or the folder's permissions, or as any other refusal or a link met.
+/// does not match what the folder holds, a place a move of the recovery's found taken among it,
+/// since the name then stands in both its places; as Windows' refusal of a move or a removal for
+/// another program's hold or the folder's permissions; or as any other refusal or a link met.
 fn refused(file: &JournalFile, error: ExpansionError) -> ExpansionRecovery {
     let refusal = match &error {
-        ExpansionError::Inconsistent { .. } => ExpansionRefusal::Inconsistent,
+        ExpansionError::Inconsistent { .. } | ExpansionError::Taken { .. } => {
+            ExpansionRefusal::Inconsistent
+        }
         error if in_use(error) => ExpansionRefusal::InUse,
         _ => ExpansionRefusal::Failed,
     };
@@ -1399,6 +1402,11 @@ mod tests {
             refusal(ExpansionError::Inconsistent {
                 detail: "a name in both places".into()
             }),
+            ExpansionRefusal::Inconsistent
+        );
+        // A place a move of the recovery's found taken: the name then stands in both its places.
+        assert_eq!(
+            refusal(ExpansionError::Taken { path: path.clone() }),
             ExpansionRefusal::Inconsistent
         );
         assert_eq!(

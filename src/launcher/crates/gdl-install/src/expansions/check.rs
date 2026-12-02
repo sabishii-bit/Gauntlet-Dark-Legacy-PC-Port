@@ -310,7 +310,7 @@ pub(super) fn verify_failure(error: VerifyError) -> ExpansionError {
 /// 4. the staging removed and then the journal, each followed by [`FaultPoint::ExpansionCleanup`].
 ///
 /// What a failure leaves is as [`forget_dump`] says. A move that finds a name already where the
-/// receipt goes is the swap's [`ExpansionError::Inconsistent`], taken back as any failed move is.
+/// receipt goes is the swap's [`ExpansionError::Taken`], taken back as any failed move is.
 /// Gives what the player should be told of the change that stands: what stopped its cleanup, as
 /// [`ExpansionNotice::CleanupLeft`], or nothing.
 pub(super) fn write_receipt(

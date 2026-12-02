@@ -2174,15 +2174,22 @@ pub(super) mod tests {
                 installed_with(&root, Expansion::N64, &dump, &standing_in(&made, &FOLDERS))
                     .unwrap_err();
             let case = format!("the folder stood: {stood}");
-            match &failure.error {
-                ExpansionError::Inconsistent { detail } => {
-                    assert!(
-                        detail.contains("was taken during the change"),
-                        "{case}: {detail}"
-                    );
-                }
-                other => panic!("{case}: {other:?}"),
-            }
+            // The place taken while the change ran, from which it then takes back what it moved:
+            // the failure names the place, and no journal at odds with the folder.
+            let tree = folder.join(EXTRACTED);
+            assert!(
+                matches!(&failure.error, ExpansionError::Taken { path } if *path == tree),
+                "{case}: {failure:?}"
+            );
+            assert_eq!(failure.error.rule(), "changed", "{case}");
+            assert_eq!(
+                failure.error.to_string(),
+                format!(
+                    "Something took the place the change was moving a name into: {}",
+                    tree.display()
+                ),
+                "{case}"
+            );
             assert_eq!(failure.changes, changes, "{case}");
             // The player's folder stays as it was made, and nothing of the install's is left: a
             // folder the install made stays for what the player put in it.
