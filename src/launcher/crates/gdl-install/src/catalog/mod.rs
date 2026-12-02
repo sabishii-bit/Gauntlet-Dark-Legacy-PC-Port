@@ -333,7 +333,7 @@ fn is_folder(path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashSet;
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -504,7 +504,7 @@ mod tests {
     }
 
     /// `path` as the search gives a folder it found: links resolved, without a verbatim prefix.
-    pub(super) fn canonical(path: &Path) -> PathBuf {
+    pub(crate) fn canonical(path: &Path) -> PathBuf {
         strip_verbatim(&fs::canonicalize(path).unwrap())
     }
 

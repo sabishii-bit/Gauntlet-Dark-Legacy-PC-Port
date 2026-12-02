@@ -610,7 +610,7 @@ pub(in crate::expansions) mod tests {
     use std::path::{Path, PathBuf};
 
     use gdl_extract::Expansion;
-    use gdl_files::{state_json, strip_verbatim};
+    use gdl_files::state_json;
     use gdl_fixtures::{
         InstallFixture, MapKind, RuntimeFiles, backdate, link_folder, make_alpha_markers, map_at,
         pretty_json, snapshot,
@@ -624,6 +624,7 @@ pub(in crate::expansions) mod tests {
         ExpansionState, ExpansionStatus, StatusRead, StatusReason, status, status_reading,
         status_with,
     };
+    use crate::catalog::tests::canonical;
     use crate::catalog::{
         ASSETS_FOLDER, CopyPlace, GAME_ASSETS, UsedCopy, below, levels_below, levels_of,
     };
@@ -746,11 +747,6 @@ pub(in crate::expansions) mod tests {
         let levels = levels_below(folder, expansion);
         map_at(&levels, STRAY_MAP, kind_of(expansion)).unwrap();
         levels
-    }
-
-    /// `path` as the game keys a folder it found: canonical, without a verbatim prefix.
-    fn canonical(path: &Path) -> PathBuf {
-        strip_verbatim(&fs::canonicalize(path).unwrap())
     }
 
     /// The copy at `levels`, in the place `place`, holding `maps` maps.

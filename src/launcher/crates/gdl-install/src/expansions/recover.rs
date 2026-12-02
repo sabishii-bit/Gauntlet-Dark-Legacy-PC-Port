@@ -564,7 +564,9 @@ mod tests {
 
     use super::refused;
     use crate::expansions::install::install_with;
-    use crate::expansions::install::tests::{Dumps, FOLDERS, receipt_bytes, standing_in};
+    use crate::expansions::install::tests::{
+        Dumps, FOLDERS, leftovers, receipt_bytes, standing_in,
+    };
     use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
     use crate::expansions::journal::{ExpansionJournal, JournalFile};
     use crate::expansions::settings::ExpansionSettings;
@@ -700,25 +702,6 @@ mod tests {
         let mut entries = tree_entries(root);
         entries.remove(&format!("{STATE_DIR}/{LOCK_FILE}"));
         entries
-    }
-
-    /// The names in the launcher's state folder of the installation at `root` that a change to an
-    /// expansion makes: its stagings, its retired folders and its journals.
-    fn leftovers(root: &Path) -> Vec<String> {
-        let state = root.join(STATE_DIR);
-        let mut names: Vec<String> = fs::read_dir(&state)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name.starts_with("stage-") || name.starts_with("retired-"))
-            .collect();
-        if let Ok(journals) = fs::read_dir(state.join(JOURNAL_DIR)) {
-            names.extend(journals.map(|entry| {
-                let name = entry.unwrap().file_name().into_string().unwrap();
-                format!("{JOURNAL_DIR}/{name}")
-            }));
-        }
-        names.sort();
-        names
     }
 
     /// Holds `recovery` to have left the N64 change whose journal in the installation at `root`

@@ -723,6 +723,7 @@ mod tests {
         VerifiedBy, receipt_path,
     };
     use crate::compat::MIN_LAUNCHER;
+    use crate::expansions::journal::tests::running;
     use crate::expansions::{
         DREAMCAST_STAGING_PREFIX, EXPANSION_RECEIPT, EXTRACTED, N64_STAGING_PREFIX,
     };
@@ -745,11 +746,6 @@ mod tests {
 
     /// A name of more characters than a receipt of [`MAX_EXPANSION_RECEIPT_LEN`] bytes can hold.
     const TOO_LONG_NAME_CHARS: usize = 70_000;
-
-    /// The version the tests run the launcher as: the first launcher's.
-    fn running() -> Version {
-        Version::parse(MIN_LAUNCHER).unwrap()
-    }
 
     /// When the tests' receipts are written.
     fn written_at() -> SystemTime {
