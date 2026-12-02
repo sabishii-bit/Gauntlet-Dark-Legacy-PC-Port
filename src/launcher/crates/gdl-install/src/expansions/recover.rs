@@ -7,7 +7,8 @@
 //! aside into, and what the change puts in place, in the staging or in the expansion's folder. A
 //! name found in both of its places, or in neither, leaves everything as it stands, but one that a
 //! rollback took back into the staging and then removed with it, whether that removal finished or
-//! stopped part-way, and the new receipt of an adoption, a check or a forget whose staging is gone.
+//! stopped part-way, and the new receipt of an adoption, a check or a forget whose staging is gone
+//! or holds nothing.
 //! So do a name the change put in place that still stands in the expansion's folder once that
 //! removal began, which is not the change's, and a receipt in the expansion's folder that is
 //! neither the one the change put aside nor the journal's. Then:
@@ -22,8 +23,8 @@
 //! - a switch is finished when only the name it renames to stands, and was never made when only
 //!   the name it renames from does;
 //! - a change of the receipt was never made while its staging holds the new receipt, and is
-//!   finished once the expansion's folder holds it; one whose staging is gone is settled by the
-//!   receipt the expansion's folder holds;
+//!   finished once the expansion's folder holds it; one whose staging is gone, or stands holding
+//!   nothing, is settled by the receipt the expansion's folder holds;
 //! - a change committed is cleaned up after.
 //!
 //! A journal this launcher may change is completed whatever the layout of the receipt it
@@ -275,10 +276,12 @@ impl Recovery<'_> {
     /// Settles the change of the receipt that `file` records: one whose staging still holds the
     /// new receipt was never made, [`ExpansionRecovery::RolledBack`]; one whose receipt the
     /// expansion's folder holds is made, [`ExpansionRecovery::Finished`]. One whose staging is
-    /// gone whole was settled up to its journal, since its staging goes only once the receipt's
-    /// one move was made or given up: the receipt the expansion's folder holds tells which. Either
-    /// way its staging and then its journal go, each followed by
-    /// [`FaultPoint::ExpansionRollback`] or [`FaultPoint::ExpansionCleanup`].
+    /// gone whole, or stands holding nothing, was settled up to its journal, since its staging
+    /// goes only once the receipt's one move was made or given up, and its receipt, all it held,
+    /// goes before the folder: the receipt the expansion's folder holds tells which. A staging
+    /// that holds anything else, while the expansion's folder does not hold the journal's
+    /// receipt, is not the change's to settle. Either way its staging and then its journal go,
+    /// each followed by [`FaultPoint::ExpansionRollback`] or [`FaultPoint::ExpansionCleanup`].
     fn receipt_changed(&self, file: &JournalFile) -> Result<ExpansionRecovery, ExpansionError> {
         let journal = file.journal();
         let Some(name) = journal.staging.as_deref() else {
@@ -290,10 +293,10 @@ impl Recovery<'_> {
         let staged = is_there(&staging.join(EXPANSION_RECEIPT))?;
         let receipt = self.folder.join(EXPANSION_RECEIPT);
         let made = !staged && holds_receipt(&receipt, journal.receipt.as_ref());
-        if !staged && !made && is_there(&staging)? {
+        if !staged && !made && holds_anything(&staging)? {
             return Err(inconsistent(format!(
-                "{EXPANSION_RECEIPT} stands neither in the staging nor, as the journal's, in the \
-                 expansion's folder"
+                "{EXPANSION_RECEIPT} stands neither in the staging, which holds what the change \
+                 never staged, nor, as the journal's, in the expansion's folder"
             )));
         }
         remove_named(&self.state, staging_prefix(self.expansion), name)
@@ -515,6 +518,18 @@ pub(super) fn remove_emptied_folder(folder: &Path) -> Result<(), ExpansionError>
 /// Whether a folder, and no link, is at `path`.
 fn is_folder(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir())
+}
+
+/// Whether anything stands at `path` but a folder that holds nothing, looked at without following
+/// a link: an entry in such a folder, or anything else at its name.
+fn holds_anything(path: &Path) -> Result<bool, ExpansionError> {
+    let io = |source| ExpansionError::io(path, source);
+    match fs::symlink_metadata(path) {
+        Ok(entry) if entry.is_dir() => Ok(fs::read_dir(path).map_err(io)?.next().is_some()),
+        Ok(_) => Ok(true),
+        Err(error) if is_absent(&error) => Ok(false),
+        Err(source) => Err(io(source)),
+    }
 }
 
 /// The refusal to go on for `name`, found both in the expansion's folder and in the `other` place
@@ -1095,8 +1110,11 @@ mod tests {
     enum StagingLeft {
         /// The staging, with what the change's move left in it.
         Whole,
-        /// The staging, the receipt lost from it without being moved.
+        /// The staging, holding nothing: its receipt removed before the folder, as a removal of
+        /// the staging that stopped part-way leaves it.
         Emptied,
+        /// The staging, its receipt gone and a file the change never staged in it.
+        Other,
         /// Nothing: the staging was removed.
         Gone,
     }
@@ -1138,11 +1156,16 @@ mod tests {
 
     #[test]
     fn a_change_of_the_receipt_is_found_made_or_not_made() {
+        // A staging that holds nothing, its receipt removed or moved in, is settled as one that is
+        // gone: by the receipt in the expansion's folder. One that holds anything else is left,
+        // unless the expansion's folder holds the journal's receipt, which makes the change.
         for change in RECEIPT_CHANGES {
             for (moved_in, left) in [
                 (false, StagingLeft::Whole),
                 (true, StagingLeft::Whole),
                 (false, StagingLeft::Emptied),
+                (false, StagingLeft::Other),
+                (true, StagingLeft::Other),
                 (false, StagingLeft::Gone),
                 (true, StagingLeft::Gone),
             ] {
@@ -1150,18 +1173,25 @@ mod tests {
                 let (_dir, root) = installation();
                 let (journal, receipt, before) = receipt_change_left(&root, change, moved_in);
                 let staging = staging_of(&root, &journal);
+                let staged = staging.join(EXPANSION_RECEIPT);
                 match left {
                     StagingLeft::Whole => {}
-                    StagingLeft::Emptied => {
-                        fs::remove_file(staging.join(EXPANSION_RECEIPT)).unwrap()
+                    StagingLeft::Emptied => fs::remove_file(&staged).unwrap(),
+                    StagingLeft::Other => {
+                        if staged.exists() {
+                            fs::remove_file(&staged).unwrap();
+                        }
+                        fs::write(staging.join("other.bin"), b"another's").unwrap();
                     }
                     StagingLeft::Gone => fs::remove_dir_all(&staging).unwrap(),
                 }
                 write(&root, N64, &journal);
+                let laid = entries(&staging);
                 let recovery = recovered(&root, N64);
-                if left == StagingLeft::Emptied {
+                if left == StagingLeft::Other && !moved_in {
                     left_inconsistent(&recovery, &root, &journal);
                     assert_eq!(entries(&folder_of(&root, N64)), before, "{case}");
+                    assert_eq!(entries(&staging), laid, "{case}");
                     continue;
                 }
                 if moved_in {

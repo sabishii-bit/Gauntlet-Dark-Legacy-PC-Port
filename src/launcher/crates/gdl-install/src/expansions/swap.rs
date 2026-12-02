@@ -79,6 +79,17 @@ impl<'a> Swap<'a> {
         Swap::moving(root, expansion, settings.faults, settings.rename)
     }
 
+    /// The moves of a change to `expansion`'s receipt in the installation at `root`, which is
+    /// absolute: the receipt moved over the one that stands, as `settings` replace one, and the
+    /// fault points passed as they say.
+    pub(crate) fn replacing(
+        root: &'a Path,
+        expansion: Expansion,
+        settings: &'a ExpansionSettings<'a>,
+    ) -> Swap<'a> {
+        Swap::moving(root, expansion, settings.faults, settings.replace)
+    }
+
     /// The moves with which the next start's recovery finishes or takes back a change to
     /// `expansion` in the installation at `root`, which is absolute: each name moved by a rename
     /// that never replaces what is there, and the fault points passed at `faults`. Such a swap

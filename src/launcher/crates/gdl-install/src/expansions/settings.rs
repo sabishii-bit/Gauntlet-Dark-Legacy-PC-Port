@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use gdl_extract::Trust;
-use gdl_files::rename_noreplace;
+use gdl_files::{rename_noreplace, replace};
 
 use super::receipt::EXPANSION_LAYOUT;
 use crate::destination::FolderChecks;
@@ -46,6 +46,9 @@ pub(crate) struct ExpansionSettings<'a> {
     pub(crate) hold_poll: Duration,
     /// How each name the change moves is moved.
     pub(crate) rename: &'a MoveFn<'a>,
+    /// How a receipt a check or a forget writes is moved over the one that stands, as
+    /// [`replace`] moves it.
+    pub(crate) replace: &'a MoveFn<'a>,
     /// What the recovery the change runs first, of whatever jobs were left in the folder, asks.
     pub(crate) recovery: UpdateSettings<'a>,
 }
@@ -55,7 +58,8 @@ impl ExpansionSettings<'static> {
     /// system's measure of a volume, the current layout and the system's devices; no faults but,
     /// in a build with the test hooks, the pass the environment names; the game's own closed-game
     /// probe, the system's clock, holds that look again every [`HOLD_POLL`], moves that never
-    /// replace what is there, and for the recovery what the launcher's own recovery asks.
+    /// replace what is there but for a receipt's, which replaces the one that stands, and for the
+    /// recovery what the launcher's own recovery asks.
     pub(crate) fn shipped() -> ExpansionSettings<'static> {
         ExpansionSettings {
             trust: Trust::shipped(),
@@ -68,6 +72,7 @@ impl ExpansionSettings<'static> {
             clock: &SystemTime::now,
             hold_poll: HOLD_POLL,
             rename: &rename_noreplace,
+            replace: &replace,
             recovery: UpdateSettings::shipped(),
         }
     }
@@ -132,6 +137,19 @@ mod tests {
         std::fs::remove_file(&to).unwrap();
         (shipped.rename)(&from, &to).unwrap();
         assert_eq!(std::fs::read(&to).unwrap(), b"moved");
+        assert!(!from.exists());
+    }
+
+    #[test]
+    fn a_shipped_replace_puts_the_new_over_the_old() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from");
+        let to = dir.path().join("to");
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        let shipped = ExpansionSettings::shipped();
+        (shipped.replace)(&from, &to).unwrap();
+        assert_eq!(std::fs::read(&to).unwrap(), b"new");
         assert!(!from.exists());
     }
 

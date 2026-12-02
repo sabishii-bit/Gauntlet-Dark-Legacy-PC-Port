@@ -4,6 +4,7 @@
 //! is made under a journal, what it puts in place staged in the launcher's state folder and moved
 //! into place by rename, and what it takes out moved by rename into that folder before it goes.
 
+mod check;
 mod guard;
 mod install;
 mod journal;
@@ -25,10 +26,11 @@ mod toggle;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use gdl_extract::{Expansion, ExtractError, VerifyError};
+use gdl_extract::{Expansion, ExtractError, VerifyError, VerifyReport};
 use gdl_files::{FilesError, MAX_INSTALL_ROOT_UTF16, PhaseId};
 use gdl_media::{Console, DumpRefusal, MediaError};
 
+pub use check::{check, forget_dump};
 pub use guard::PlayerFiles;
 pub use install::{install, repair};
 pub(crate) use journal::ExpansionJournal;
@@ -65,6 +67,13 @@ pub const REMOVE: PhaseId = PhaseId("remove");
 /// The phase in which a switch of an expansion off or on, once the game is closed, renames its
 /// tree within the expansion's folder.
 pub const TOGGLE: PhaseId = PhaseId("toggle");
+
+/// The phase in which a check reads an expansion's tree against its manifests, and records what
+/// it found in the receipt beside it.
+pub const VERIFY: PhaseId = PhaseId("verify");
+
+/// The phase in which a forget writes an expansion's receipt anew without the dump's path.
+pub const FORGET: PhaseId = PhaseId("forget");
 
 /// The phase in which the recovery of whatever jobs were left in an installation finishes or
 /// takes back a change to an expansion.
@@ -113,6 +122,23 @@ pub struct ExpansionRemoved {
     pub kept: Vec<String>,
     /// What the player should be told of a change that stands, in the order it came.
     pub notices: Vec<ExpansionNotice>,
+}
+
+/// An expansion's tree checked, and what the check recorded in its receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExpansionChecked {
+    /// The tree checked.
+    pub tree: TreeName,
+    /// What the check found of the tree.
+    pub report: VerifyReport,
+    /// Whether each manifest the check read has the digest the receipt pins it to; none where no
+    /// receipt of this launcher's stands beside the tree.
+    pub pins_hold: Option<bool>,
+    /// The receipt the check wrote, recording when it was made and whether the tree was whole
+    /// and held to its pins; none where no receipt of this launcher's stands beside the tree: a
+    /// tree the launcher wrote no receipt for, or a receipt a later launcher wrote or one that
+    /// cannot be read, which the check leaves as it stands.
+    pub receipt: Option<ExpansionReceipt>,
 }
 
 /// What went wrong in a change to an expansion that stands, or what the player should know of it,
@@ -427,7 +453,8 @@ pub(crate) mod tests {
     use gdl_fixtures::{DiscSet, Edc, EntryState, backdate, expansion_rom, snapshot, tree_entries};
     use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, SourceName, US_DISC};
 
-    use super::install::tests::{Dumps, FOLDERS, Heard, Told, standing_in};
+    use super::check::{check_with, forget_dump_with};
+    use super::install::tests::{Dumps, FOLDERS, Heard, Told, installed_with, standing_in};
     use super::install::{install_with, repair_with};
     use super::journal::tests::{journal_bytes, other_than, running, shaped, write_journal};
     use super::remove::{keep_with, remove_with};
@@ -692,8 +719,9 @@ pub(crate) mod tests {
         /// What it is, as a case names it.
         name: &'static str,
         /// Lays out what the change needs of the expansion it is given in the installation at the
-        /// root it is given.
-        lay: fn(&Path, Expansion),
+        /// root it is given, from the dump at the path it is given where it installs a tree, with
+        /// the settings given.
+        lay: LayOf,
         /// Makes the change to the expansion it is given in the installation at the root it is
         /// given, from the dump at the path it is given where it reads one, with the job and the
         /// settings given.
@@ -701,6 +729,9 @@ pub(crate) mod tests {
         /// The state the expansion is in once the change is made.
         after: ExpansionState,
     }
+
+    /// How a [`Change`] lays out what it needs.
+    type LayOf = fn(&Path, Expansion, &Path, &ExpansionSettings<'_>);
 
     /// How a [`Change`] is made.
     type ChangeOf = fn(
@@ -712,11 +743,11 @@ pub(crate) mod tests {
     ) -> Result<(), ExpansionFailure>;
 
     /// Every change to an expansion, each over what it needs standing.
-    fn every_change() -> [Change; 5] {
+    fn every_change() -> [Change; 7] {
         [
             Change {
                 name: "an install",
-                lay: |_, _| {},
+                lay: |_, _, _, _| {},
                 make: |root, expansion, dump, job, settings| {
                     install_with(root, expansion, dump, &running(), job, settings).map(drop)
                 },
@@ -724,7 +755,7 @@ pub(crate) mod tests {
             },
             Change {
                 name: "a repair",
-                lay: |root, expansion| {
+                lay: |root, expansion, _, _| {
                     lay_out(root, expansion, TreeName::On);
                 },
                 make: |root, expansion, dump, job, settings| {
@@ -734,7 +765,7 @@ pub(crate) mod tests {
             },
             Change {
                 name: "a removal",
-                lay: |root, expansion| {
+                lay: |root, expansion, _, _| {
                     lay_out(root, expansion, TreeName::On);
                 },
                 make: |root, expansion, _, job, settings| {
@@ -744,7 +775,7 @@ pub(crate) mod tests {
             },
             Change {
                 name: "a discard",
-                lay: |root, expansion| {
+                lay: |root, expansion, _, _| {
                     lay_out(root, expansion, TreeName::On);
                     lay_out(root, expansion, TreeName::Off);
                 },
@@ -755,13 +786,34 @@ pub(crate) mod tests {
             },
             Change {
                 name: "a switch",
-                lay: |root, expansion| {
+                lay: |root, expansion, _, _| {
                     lay_out(root, expansion, TreeName::On);
                 },
                 make: |root, expansion, _, job, settings| {
                     set_enabled_with(root, expansion, false, &running(), job, settings).map(drop)
                 },
                 after: ExpansionState::Off,
+            },
+            Change {
+                name: "a check",
+                // A tree an install wrote from the dump, which the check reads whole.
+                lay: |root, expansion, dump, settings| {
+                    installed_with(root, expansion, dump, settings).unwrap();
+                },
+                make: |root, expansion, _, job, settings| {
+                    check_with(root, expansion, None, &running(), job, settings).map(drop)
+                },
+                after: ExpansionState::On,
+            },
+            Change {
+                name: "a forget",
+                lay: |root, expansion, _, _| {
+                    lay_out(root, expansion, TreeName::On);
+                },
+                make: |root, expansion, _, job, settings| {
+                    forget_dump_with(root, expansion, &running(), job, settings).map(drop)
+                },
+                after: ExpansionState::On,
             },
         ]
     }
@@ -784,7 +836,8 @@ pub(crate) mod tests {
             for expansion in Expansion::ALL {
                 let case = format!("{} of {expansion:?}", change.name);
                 let (_dir, root) = installation();
-                (change.lay)(&root, expansion);
+                let (dump, settings) = trusting(&dumps, expansion);
+                (change.lay)(&root, expansion, dump, &settings);
                 // Another job's lock, which it lets go once the change is told it waits.
                 let held = Mutex::new(Some(InstallFolder::at(&root).unwrap().lock().unwrap()));
                 let let_go = |_: Hold| {
@@ -796,7 +849,6 @@ pub(crate) mod tests {
                     cancel: &cancel,
                     progress: &heard,
                 };
-                let (dump, settings) = trusting(&dumps, expansion);
                 let made = (change.make)(&root, expansion, dump, &job, &settings);
                 assert!(made.is_ok(), "{case}: {made:?}");
                 assert_eq!(
@@ -822,7 +874,8 @@ pub(crate) mod tests {
             for expansion in Expansion::ALL {
                 let case = format!("{} of {expansion:?}", change.name);
                 let (_dir, root) = installation();
-                (change.lay)(&root, expansion);
+                let (dump, settings) = trusting(&dumps, expansion);
+                (change.lay)(&root, expansion, dump, &settings);
                 let other = other_than(expansion);
                 let staging = staged_install_left(&root, other);
                 let cancel = Cancel::default();
@@ -830,7 +883,6 @@ pub(crate) mod tests {
                     cancel: &cancel,
                     progress: &NoProgress,
                 };
-                let (dump, settings) = trusting(&dumps, expansion);
                 let made = (change.make)(&root, expansion, dump, &job, &settings);
                 assert!(made.is_ok(), "{case}: {made:?}");
                 let journal = root
@@ -883,7 +935,8 @@ pub(crate) mod tests {
             let (_dir, root) = installation();
             lay_out(&root, other, TreeName::On);
             fs::write(root.join(other.as_str()).join("notes.txt"), b"the player's").unwrap();
-            (change.lay)(&root, changed);
+            let (dump, settings) = trusting(&dumps, changed);
+            (change.lay)(&root, changed, dump, &settings);
             backdate(&root).unwrap();
             let before = (outside(&root), state(&root));
             let cancel = Cancel::default();
@@ -891,7 +944,6 @@ pub(crate) mod tests {
                 cancel: &cancel,
                 progress: &NoProgress,
             };
-            let (dump, settings) = trusting(&dumps, changed);
             let made = (change.make)(&root, changed, dump, &job, &settings);
             assert!(made.is_ok(), "{}: {made:?}", change.name);
             assert_eq!((outside(&root), state(&root)), before, "{}", change.name);

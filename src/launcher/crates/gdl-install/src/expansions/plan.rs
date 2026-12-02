@@ -15,9 +15,10 @@ use gdl_media::{MediaError, N64Rom, Source, Verdict, dump_path, identify};
 use gdl_release::Version;
 
 use super::ExpansionError;
+use super::check::remembered_path;
 use super::judge::{Judged, Judging, judge_change};
 use super::look::{TreeSize, tree_size};
-use super::names::TreeName;
+use super::names::{EXPANSION_RECEIPT, TreeName};
 use super::receipt::VerifiedBy;
 use super::settings::ExpansionSettings;
 use super::status::{ExpansionStatus, status_with};
@@ -181,6 +182,13 @@ pub enum ChangeRequest {
     /// looks under, or to the one it passes by; the receipt, every file of the tree and every
     /// other name in the expansion's folder stay.
     Enable(bool),
+    /// The tree named, or where none is named the one tree that stands, checked against its
+    /// manifests, and a Dreamcast tree against the trust's fingerprints too, and the check
+    /// recorded in the receipt beside it: when it was made, and whether it found the tree whole.
+    Check(Option<TreeName>),
+    /// The path of the dump the receipt remembers forgotten; the rest of the receipt, the tree and
+    /// every other name in the expansion's folder stay.
+    Forget,
 }
 
 /// What a change to an expansion other than an install or a repair would do, judged as its job
@@ -192,19 +200,21 @@ pub struct ChangePlan {
     /// The change asked for.
     pub request: ChangeRequest,
     /// Whether what stands is already as the change asks, so that it would change nothing: the
-    /// tree to keep standing alone, or the tree a switch asks for standing already.
+    /// tree to keep standing alone, the tree a switch asks for standing already, or a receipt that
+    /// remembers no dump's path to forget.
     pub nothing_to_do: bool,
     /// The tree the change keeps, checks or adopts, or the one a switch leaves standing; none for
-    /// a removal.
+    /// a removal and a forget.
     pub tree: Option<TreeName>,
-    /// The names the launcher owns that the change would move or put aside, in the order of its
-    /// names.
+    /// The names the launcher owns that the change would move, put aside or put anew in place, in
+    /// the order of its names: for a check or a forget the receipt, when it would write one.
     pub moved: Vec<String>,
     /// The other names in the expansion's folder, which the change would leave as they stand, in
     /// byte order.
     pub kept: Vec<String>,
-    /// How much the trees a removal or a discard puts aside hold together; none where it puts
-    /// no tree aside, and for a switch, which reads none of the tree it renames.
+    /// How much the trees a removal or a discard puts aside hold together, or the tree a check
+    /// reads holds; none where a removal or a discard puts no tree aside, and for a switch and a
+    /// forget, which read no tree.
     pub size: Option<TreeSize>,
     /// What stands now; [`ExpansionState::Installing`](super::ExpansionState::Installing) for an
     /// unfinished change, which the job recovers first.
@@ -226,7 +236,11 @@ pub struct ChangePlan {
 /// no other tree standing there is nothing to do. A switch is refused where no tree stands, where
 /// both do, where its receipt is missing or cannot be read, and where the dump the receipt
 /// remembers or the game's save folder lies inside the tree it renames; with the tree asked for
-/// standing already there is nothing to do. The trees a removal or a discard would put aside are
+/// standing already there is nothing to do. A check is refused where the tree it names does not
+/// stand, or where it names none, where no tree stands or both do; beside a receipt a later
+/// launcher wrote, or one that cannot be read, it would record nothing. A forget is refused where
+/// no receipt stands and where it cannot be read; with no dump's path remembered there is nothing
+/// to do. The trees a removal or a discard would put aside, or the tree a check would read, are
 /// then measured, a walk that refuses a tree refusing the plan.
 pub fn plan_change(
     root: &Path,
@@ -259,22 +273,44 @@ pub(crate) fn plan_change_with(
         running,
         settings,
     )?;
+    let remembers = judged
+        .receipt
+        .as_ref()
+        .is_some_and(|receipt| remembered_path(receipt).is_some());
     let (tree, nothing_to_do) = match request {
         ChangeRequest::Remove => (None, false),
         ChangeRequest::Keep(kept) => (Some(kept), judged.retire.is_empty()),
         ChangeRequest::Enable(enabled) => (Some(switched_to(enabled)), judged.retire.is_empty()),
+        ChangeRequest::Check(_) => (Some(judged.tree), false),
+        ChangeRequest::Forget => (None, !remembers),
     };
     let size = match request {
         ChangeRequest::Remove | ChangeRequest::Keep(_) => retired_size(&judged, expansion)?,
-        // A switch renames its tree where it stands, reading none of it.
-        ChangeRequest::Enable(_) => None,
+        ChangeRequest::Check(_) => Some(tree_size(&judged.root, expansion, judged.tree)?),
+        // A switch renames its tree where it stands, and a forget rewrites the receipt alone:
+        // neither reads the tree.
+        ChangeRequest::Enable(_) | ChangeRequest::Forget => None,
     };
+    // A check writes a receipt where one of this launcher's stands, and a forget where it
+    // remembers a dump's path.
+    let writes_receipt = match request {
+        ChangeRequest::Check(_) => judged.receipt.is_some(),
+        ChangeRequest::Forget => remembers,
+        ChangeRequest::Remove | ChangeRequest::Keep(_) | ChangeRequest::Enable(_) => false,
+    };
+    let moved = judged
+        .retire
+        .iter()
+        .copied()
+        .chain(writes_receipt.then_some(EXPANSION_RECEIPT))
+        .map(str::to_owned)
+        .collect();
     Ok(ChangePlan {
         expansion,
         request,
         nothing_to_do,
         tree,
-        moved: judged.retire.iter().map(|&name| name.to_owned()).collect(),
+        moved,
         kept: judged.kept.clone(),
         size,
         status: status_with(&judged.root, expansion, running, settings.layout),
@@ -1173,6 +1209,86 @@ mod tests {
         assert_eq!(plan.status.state, ExpansionState::Off);
         // The tree to keep gone is absent.
         let absent = planned_change(&root, Expansion::N64, ChangeRequest::Keep(TreeName::On));
+        assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
+    }
+
+    #[test]
+    fn a_check_plan_names_the_tree_it_reads_and_the_receipt_it_writes() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let n64 = root.join("n64");
+        fs::write(n64.join("notes.txt"), b"the player's").unwrap();
+        let on = tree_size(&root, Expansion::N64, TreeName::On).unwrap();
+        let plan = planned_change(&root, Expansion::N64, ChangeRequest::Check(None)).unwrap();
+        assert_eq!(plan.expansion, Expansion::N64);
+        assert_eq!(plan.request, ChangeRequest::Check(None));
+        assert!(!plan.nothing_to_do);
+        assert_eq!(plan.tree, Some(TreeName::On));
+        assert_eq!(plan.moved, [EXPANSION_RECEIPT]);
+        assert_eq!(plan.kept, ["notes.txt"]);
+        assert_eq!(plan.size, Some(on));
+        assert_eq!(plan.status.state, ExpansionState::On);
+        // Beside both trees, the one named is read; with none named it is a conflict.
+        install(&root, Expansion::N64, TreeName::Off);
+        let off = tree_size(&root, Expansion::N64, TreeName::Off).unwrap();
+        let request = ChangeRequest::Check(Some(TreeName::Off));
+        let plan = planned_change(&root, Expansion::N64, request).unwrap();
+        assert_eq!(plan.tree, Some(TreeName::Off));
+        assert_eq!(plan.size, Some(off));
+        assert_eq!(plan.status.state, ExpansionState::Conflict);
+        let conflict = planned_change(&root, Expansion::N64, ChangeRequest::Check(None));
+        assert!(
+            matches!(conflict, Err(ExpansionError::Conflict)),
+            "{conflict:?}"
+        );
+        // A tree named that does not stand is absent.
+        fs::remove_dir_all(n64.join(EXTRACTED_OFF)).unwrap();
+        let absent = planned_change(&root, Expansion::N64, request);
+        assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
+        // Beside a receipt it cannot rewrite, or none, the tree is read and nothing written.
+        let receipt = receipt_at(&root, Expansion::N64);
+        for (what, spoil) in [("unreadable", true), ("missing", false)] {
+            if spoil {
+                fs::write(&receipt, b"not json").unwrap();
+            } else {
+                fs::remove_file(&receipt).unwrap();
+            }
+            let plan = planned_change(&root, Expansion::N64, ChangeRequest::Check(None)).unwrap();
+            assert_eq!(plan.tree, Some(TreeName::On), "{what}");
+            assert_eq!(plan.moved, Vec::<String>::new(), "{what}");
+            assert_eq!(plan.size, Some(on), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_forget_plan_names_the_receipt_or_nothing() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        let plan = planned_change(&root, Expansion::N64, ChangeRequest::Forget).unwrap();
+        assert_eq!(plan.request, ChangeRequest::Forget);
+        assert!(!plan.nothing_to_do);
+        assert_eq!(plan.tree, None);
+        assert_eq!(plan.moved, [EXPANSION_RECEIPT]);
+        assert_eq!(plan.size, None);
+        assert_eq!(plan.status.state, ExpansionState::On);
+        // A receipt that remembers no dump's path leaves nothing to forget.
+        let receipt = receipt_at(&root, Expansion::N64);
+        let mut written: serde_json::Value =
+            serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+        written["source"].as_object_mut().unwrap().remove("path");
+        fs::write(&receipt, pretty_json(&written)).unwrap();
+        let plan = planned_change(&root, Expansion::N64, ChangeRequest::Forget).unwrap();
+        assert!(plan.nothing_to_do);
+        assert_eq!(plan.moved, Vec::<String>::new());
+        // A receipt that cannot be read, or none, is refused.
+        fs::write(&receipt, b"not json").unwrap();
+        let unreadable = planned_change(&root, Expansion::N64, ChangeRequest::Forget);
+        assert!(
+            matches!(unreadable, Err(ExpansionError::ReceiptUnreadable { .. })),
+            "{unreadable:?}"
+        );
+        fs::remove_file(&receipt).unwrap();
+        let absent = planned_change(&root, Expansion::N64, ChangeRequest::Forget);
         assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
     }
 
