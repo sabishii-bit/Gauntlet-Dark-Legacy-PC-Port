@@ -200,15 +200,7 @@ pub(crate) fn judge_unlocked(
         .lockable()
         .map_err(|error| lock_refusal(root, running, error))?;
     if let Some(left) = jobs_left(&folder, running).map_err(recovery_refusal)? {
-        if let Some(Err(error)) = left.install {
-            return Err(ExpansionError::Recover(RecoverError::Install(error)));
-        }
-        if let Some(Err(detail)) = left.update {
-            return Err(ExpansionError::Recover(
-                RecoverError::UpdateJournalUnreadable { detail },
-            ));
-        }
-        let [n64, dreamcast] = left.expansions;
+        let [n64, dreamcast] = left.expansion_jobs().map_err(ExpansionError::Recover)?;
         let own = match expansion {
             Expansion::N64 => n64,
             Expansion::Dreamcast => dreamcast,

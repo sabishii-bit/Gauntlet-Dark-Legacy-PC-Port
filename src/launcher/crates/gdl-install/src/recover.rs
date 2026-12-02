@@ -475,10 +475,29 @@ pub(crate) struct JobsLeft {
     /// The update's journal, held to what an update writes: `None` when there is none; otherwise
     /// the journal, or why it cannot be read, with its path.
     pub(crate) update: Option<Result<UpdateJournal, Box<str>>>,
-    /// Each expansion's journal, in the order of [`Expansion::ALL`], held to what a change to that
-    /// expansion writes: `None` when there is none; otherwise the journal, or why it cannot be
-    /// read, with its path.
-    pub(crate) expansions: [Option<Result<ExpansionJournal, Box<str>>>; 2],
+    /// Each expansion's journal.
+    pub(crate) expansions: ExpansionJobs,
+}
+
+/// Each expansion's journal left in an installation, in the order of [`Expansion::ALL`]: `None`
+/// when there is none; otherwise the journal, held to what a change to that expansion writes, or
+/// why it cannot be read, with its path.
+pub(crate) type ExpansionJobs = [Option<Result<ExpansionJournal, Box<str>>>; 2];
+
+impl JobsLeft {
+    /// Each expansion's journal as read, in the order of [`Expansion::ALL`], for its own part to
+    /// judge, once the base's own jobs are found readable: a fresh install's journal that cannot be
+    /// read refuses as [`RecoverError::Install`], then an update's as
+    /// [`RecoverError::UpdateJournalUnreadable`], as [`recover`] refuses them and in its order.
+    pub(crate) fn expansion_jobs(self) -> Result<ExpansionJobs, RecoverError> {
+        if let Some(Err(error)) = self.install {
+            return Err(RecoverError::Install(error));
+        }
+        if let Some(Err(detail)) = self.update {
+            return Err(RecoverError::UpdateJournalUnreadable { detail });
+        }
+        Ok(self.expansions)
+    }
 }
 
 /// Reads the jobs left in the installation's folder `folder` for the launcher of version

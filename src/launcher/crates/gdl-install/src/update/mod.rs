@@ -275,14 +275,8 @@ struct PlanBase {
 fn plan_base(root: &Path, running: &Version) -> Result<(InstallFolder, PlanBase), UpdateError> {
     let folder = InstallFolder::at(root).map_err(folder_error)?;
     if let Some(left) = jobs_left(&folder, running).map_err(recovery_refusal)? {
-        if let Some(Err(error)) = left.install {
-            return Err(UpdateError::Recover(RecoverError::Install(error)));
-        }
-        if let Some(Err(detail)) = left.update {
-            return Err(UpdateError::Recover(
-                RecoverError::UpdateJournalUnreadable { detail },
-            ));
-        }
+        // Each expansion's journal is its own change's to judge, not the update's.
+        left.expansion_jobs().map_err(UpdateError::Recover)?;
     }
     let inspection = InstallFolder::inspect(folder.root(), running);
     // Only the base's own jobs move installed files aside; an expansion's change, which its
