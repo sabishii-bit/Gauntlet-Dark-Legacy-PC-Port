@@ -412,7 +412,9 @@ impl Found {
                 .as_ref()
                 .map(|looked| looked.unknown.clone())
                 .unwrap_or_default(),
-            variants: looked.map(|looked| looked.variants).unwrap_or_default(),
+            variants: looked
+                .map(|looked| looked.all_variants(expansion))
+                .unwrap_or_default(),
             used: self.used,
             cleanup_pending,
             ..verdict.alone(expansion)

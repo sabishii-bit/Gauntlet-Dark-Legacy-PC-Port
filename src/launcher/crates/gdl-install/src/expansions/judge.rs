@@ -430,7 +430,7 @@ fn judge_names(
         retire,
         receipt,
         folder_stands: looked.folder == Entry::Folder,
-        kept: kept_beside(expansion, looked),
+        kept: kept_beside(looked),
     })
 }
 
@@ -445,16 +445,16 @@ fn checked_tree(asked: Option<TreeName>, trees: &[TreeName]) -> Result<TreeName,
     }
 }
 
-/// The names in `expansion`'s folder, as `looked` found them, that are none of the launcher's: the
-/// player's or another program's, and those that differ from the launcher's in letter case alone,
-/// in byte order.
-fn kept_beside(expansion: Expansion, looked: &Look) -> Vec<String> {
-    let inside = format!("{}/", expansion.as_str());
-    let variants = looked
-        .variants
+/// The names in the expansion's folder, as `looked` found them, that are none of the launcher's:
+/// the player's or another program's, and those that differ from the launcher's in letter case
+/// alone, in byte order.
+fn kept_beside(looked: &Look) -> Vec<String> {
+    let mut kept: Vec<String> = looked
+        .unknown
         .iter()
-        .filter_map(|variant| variant.strip_prefix(&inside).map(str::to_owned));
-    let mut kept: Vec<String> = looked.unknown.iter().cloned().chain(variants).collect();
+        .chain(&looked.variants_inside)
+        .cloned()
+        .collect();
     kept.sort();
     kept
 }

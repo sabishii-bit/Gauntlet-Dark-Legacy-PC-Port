@@ -26,11 +26,14 @@ pub(crate) struct Look {
     pub(crate) on: Entry,
     /// The tree while the expansion is off, `<p>/extracted.off`.
     pub(crate) off: Entry,
-    /// The other entries named as the expansion's folder, or as a name the launcher owns in it,
-    /// but for ASCII letter case: `N64`, `n64/Extracted`. Where the volume tells letter case
-    /// apart they are folders of their own, which no change of the launcher's touches. In byte
-    /// order, those beside the expansion's folder first.
+    /// The other entries beside the expansion's folder named as it but for ASCII letter case:
+    /// `N64`. Where the volume tells letter case apart they are folders of their own, which no
+    /// change of the launcher's touches. In byte order.
     pub(crate) variants: Vec<String>,
+    /// The other entries in the expansion's folder named as a name the launcher owns there but
+    /// for ASCII letter case, by their names in it: `Extracted`. Like
+    /// [`variants`](Self::variants), no change of the launcher's touches them. In byte order.
+    pub(crate) variants_inside: Vec<String>,
     /// Every other name in the expansion's folder, the player's or another program's, in byte
     /// order; a name that is not Unicode with U+FFFD for each part of it that is not.
     pub(crate) unknown: Vec<String>,
@@ -83,6 +86,18 @@ impl Look {
             .collect()
     }
 
+    /// Every name in [`variants`](Self::variants) and [`variants_inside`](Self::variants_inside)
+    /// of `expansion`, as a report names them: those beside the expansion's folder first, then
+    /// those in it under the launcher's name for the folder, `n64/Extracted`.
+    pub(crate) fn all_variants(&self, expansion: Expansion) -> Vec<String> {
+        let own = expansion.as_str();
+        let inside = self
+            .variants_inside
+            .iter()
+            .map(|variant| format!("{own}{SEPARATOR}{variant}"));
+        self.variants.iter().cloned().chain(inside).collect()
+    }
+
     /// Each name the launcher owns in the expansion's folder, with what stands there, in the
     /// order of [`OWNED_NAMES`].
     pub(crate) fn owned(&self) -> [(&'static str, Entry); 3] {
@@ -101,19 +116,20 @@ impl Look {
 /// A listed name that is the expansion's folder's, or an owned name's, in ASCII letter case but
 /// not in bytes is that very entry, and passed over, when the listing holds no name exactly so
 /// and the exact path found an entry, as on a volume that ignores letter case; otherwise it is
-/// another entry, named in [`Look::variants`]. A name that is not Unicode is never a variant.
+/// another entry, named in [`Look::variants`] or [`Look::variants_inside`]. A name that is not
+/// Unicode is never a variant.
 /// A listing or a look the system refuses is the system's refusal, [`ExpansionError::Io`].
 pub(crate) fn look(root: &Path, expansion: Expansion) -> Result<Look, ExpansionError> {
     let own = expansion.as_str();
     let folder_path = root.join(own);
     let folder = Entry::at(&folder_path)?;
-    let mut variants = case_variants(&listed(root)?, own, folder != Entry::Missing);
     let mut looked = Look {
         folder,
         receipt: Entry::Missing,
         on: Entry::Missing,
         off: Entry::Missing,
-        variants: Vec::new(),
+        variants: case_variants(&listed(root)?, own, folder != Entry::Missing),
+        variants_inside: Vec::new(),
         unknown: Vec::new(),
     };
     if folder == Entry::Folder {
@@ -127,10 +143,9 @@ pub(crate) fn look(root: &Path, expansion: Expansion) -> Result<Look, ExpansionE
             .flat_map(|(name, entry)| case_variants(&names, name, entry != Entry::Missing))
             .collect();
         inside.sort();
-        variants.extend(inside.into_iter().map(|variant| format!("{own}/{variant}")));
+        looked.variants_inside = inside;
         looked.unknown = unknown_names(&names);
     }
-    looked.variants = variants;
     Ok(looked)
 }
 
@@ -386,6 +401,7 @@ mod tests {
             on: Entry::Missing,
             off: Entry::Missing,
             variants: Vec::new(),
+            variants_inside: Vec::new(),
             unknown: Vec::new(),
         };
         assert_eq!(look(root, Expansion::N64).unwrap(), nothing);
@@ -456,8 +472,8 @@ mod tests {
         assert_eq!(looked.folder, Entry::Missing);
         assert_eq!(looked.variants, ["N64"]);
 
-        // Beside the launcher's names, each variant is named, those in the expansion's folder
-        // under the launcher's spelling of it, and none is unknown.
+        // Beside the launcher's names, each variant is named, those in the expansion's folder by
+        // their names in it, reported under the launcher's spelling of it, and none is unknown.
         let n64 = root.join("n64");
         fs::create_dir_all(n64.join(EXTRACTED)).unwrap();
         fs::create_dir(n64.join("Extracted")).unwrap();
@@ -467,8 +483,10 @@ mod tests {
         assert_eq!(looked.folder, Entry::Folder);
         assert_eq!(looked.on, Entry::Folder);
         assert_eq!(looked.receipt, Entry::Missing);
+        assert_eq!(looked.variants, ["N64"]);
+        assert_eq!(looked.variants_inside, ["EXPANSION.JSON", "Extracted"]);
         assert_eq!(
-            looked.variants,
+            looked.all_variants(Expansion::N64),
             ["N64", "n64/EXPANSION.JSON", "n64/Extracted"]
         );
         assert_eq!(looked.unknown, ["notes.txt"]);
@@ -485,7 +503,7 @@ mod tests {
         assert_eq!(looked.folder, Entry::Folder);
         assert_eq!(looked.on, Entry::Folder);
         assert_eq!(looked.receipt, Entry::File);
-        assert_eq!(looked.variants, Vec::<String>::new());
+        assert_eq!(looked.all_variants(Expansion::N64), Vec::<String>::new());
         assert_eq!(looked.unknown, Vec::<String>::new());
     }
 }
