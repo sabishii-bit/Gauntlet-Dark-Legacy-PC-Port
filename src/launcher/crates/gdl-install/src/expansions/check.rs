@@ -1029,6 +1029,29 @@ pub(super) mod tests {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_receipt_another_program_holds_is_in_use_where_it_stands() {
+        let (_dir, root) = installation();
+        lay_n64(&root);
+        let before = as_it_is(&root);
+        let receipt = receipt_at(&root, N64);
+        // Held open, with the sharing the standard library opens every file with, for longer than
+        // a move waits for a scanner: the receipt cannot be replaced, and the hold is told where
+        // it is, not at the receipt the check staged.
+        let held = fs::File::open(&receipt).unwrap();
+        let failure = Writes::Check.make(&root, &a_day_on(&NoFaults)).unwrap_err();
+        drop(held);
+        match &failure.error {
+            ExpansionError::InUse { path } => assert_eq!(*path, receipt),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(failure.error.rule(), "inUse");
+        assert_eq!(failure.changes, Changes::RolledBack);
+        assert_eq!(as_it_is(&root), before);
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
     #[test]
     fn a_failed_move_that_landed_is_the_change() {
         for writes in WRITES {

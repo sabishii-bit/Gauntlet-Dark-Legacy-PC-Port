@@ -430,7 +430,9 @@ impl<'a> Swap<'a> {
     /// Moves `from` to `to` with the swap's move, once neither `from` nor the folder `to` lies in
     /// has a link on its path. A name already at `to` is [`ExpansionError::Inconsistent`], a move
     /// across devices [`ExpansionError::OtherVolume`], and on Windows one that another program's
-    /// hold or the folder's permissions refuse [`ExpansionError::InUse`].
+    /// hold or the folder's permissions refuse [`ExpansionError::InUse`], told at the name it would
+    /// replace where one stands at `to`, as a receipt's replace finds one, which is what another
+    /// program holds in the expansion's folder, and otherwise at the name moved.
     pub(crate) fn checked_move(&self, from: &Path, to: &Path) -> Result<(), ExpansionError> {
         no_links(from).map_err(ExpansionError::files)?;
         no_links(to.parent().unwrap_or(to)).map_err(ExpansionError::files)?;
@@ -451,8 +453,15 @@ impl<'a> Swap<'a> {
                 .raw_os_error()
                 .is_some_and(|code| IN_USE_ERRORS.contains(&code)) =>
             {
+                // A move that never replaces found nothing at `to`, or it would have been refused
+                // as taken; one that replaces is held where the name it replaces is.
+                let held = if fs::symlink_metadata(to).is_ok() {
+                    to
+                } else {
+                    from
+                };
                 ExpansionError::InUse {
-                    path: from.to_path_buf(),
+                    path: held.to_path_buf(),
                 }
             }
             _ => ExpansionError::io(from, source),
