@@ -2058,8 +2058,9 @@ mod tests {
         assert!(took < super::RETIRED_DELETE_WINDOW, "{took:?}");
     }
 
-    /// Opens the file at `path` as a running launcher's image holds its file on Windows, sharing no
-    /// deletion; on Linux as any program holds a file.
+    /// Opens the file at `path` to read it: on Windows sharing reading alone, so that the file
+    /// cannot be removed while the handle is open, as a running launcher's image keeps its file
+    /// from removal; on Linux as any program holds a file, which does not keep it.
     fn hold_from_removal(path: &Path) -> fs::File {
         let mut options = fs::OpenOptions::new();
         options.read(true);

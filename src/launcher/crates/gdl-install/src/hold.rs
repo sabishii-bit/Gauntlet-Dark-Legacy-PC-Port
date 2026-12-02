@@ -422,9 +422,10 @@ mod tests {
         assert_eq!(answers.get(), 3);
     }
 
-    /// Keeps the game at `executable` in use for `how_long`, from another thread, as the system
-    /// holds a running program's file: on Windows open, sharing reading alone; on Linux run, as a
-    /// copy of the system's own waiting program. Gives the thread, which ends once the game has.
+    /// Keeps the game at `executable` in use for `how_long`, from another thread: on Windows open,
+    /// sharing reading alone, which refuses every open to write the file as a running program's
+    /// image refuses it; on Linux run, as a copy of the system's own waiting program. Gives the
+    /// thread, which ends once the game has.
     #[cfg(windows)]
     fn keep_in_use(executable: &Path, how_long: Duration) -> thread::JoinHandle<()> {
         use std::os::windows::fs::OpenOptionsExt;
@@ -443,9 +444,10 @@ mod tests {
         })
     }
 
-    /// Keeps the game at `executable` in use for `how_long`, from another thread, as the system
-    /// holds a running program's file: on Windows open, sharing reading alone; on Linux run, as a
-    /// copy of the system's own waiting program. Gives the thread, which ends once the game has.
+    /// Keeps the game at `executable` in use for `how_long`, from another thread: on Windows open,
+    /// sharing reading alone, which refuses every open to write the file as a running program's
+    /// image refuses it; on Linux run, as a copy of the system's own waiting program. Gives the
+    /// thread, which ends once the game has.
     #[cfg(unix)]
     fn keep_in_use(executable: &Path, how_long: Duration) -> thread::JoinHandle<()> {
         use std::os::unix::fs::PermissionsExt;

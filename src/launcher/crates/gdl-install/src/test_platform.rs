@@ -4,9 +4,8 @@
 
 use gdl_release::Platform;
 
-/// FILE_SHARE_READ: the share mode of a handle that lets others only read the file beside it, as
-/// the system holds a running program's file, and as a scanner's look at a file just written or a
-/// program still reading a file it opened may.
+/// FILE_SHARE_READ: the share mode of a handle that lets others open the file to read it, but not
+/// to write, rename or delete it, while the handle is open.
 #[cfg(windows)]
 pub(crate) const SHARE_READ: u32 = 0x1;
 
