@@ -11,7 +11,7 @@ use gdl_extract::{
     CheckedRom, Expansion, ExtractError, Strictness, Trust, check_n64, measure_dreamcast,
 };
 use gdl_files::Job;
-use gdl_media::{MediaError, N64Rom, Source, Verdict, dump_path, identify};
+use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, Source, Verdict, dump_path, identify};
 use gdl_release::Version;
 
 use super::ExpansionError;
@@ -487,6 +487,62 @@ pub(super) fn verified_by(expansion: Expansion, trust: &Trust) -> VerifiedBy {
     }
 }
 
+/// A dump identified for an expansion, as [`identify_dump`] found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IdentifiedDump {
+    /// Where its tree is read from: an N64 ROM, by its path as read, or a Dreamcast disc's sheet.
+    pub read_at: PathBuf,
+    /// Its files: the ROM, or the sheet and each track file beside it.
+    pub files: Vec<PathBuf>,
+    /// What identifying it read of it.
+    pub source: Source,
+}
+
+/// Why a dump is not one an expansion's tree is read from, as [`identify_dump`] found it.
+#[derive(Debug)]
+pub enum IdentifyError {
+    /// The dump could not be read or identified, or breaks a rule of its format, or the job was
+    /// asked to stop as it was read.
+    Read(MediaError),
+    /// The dump comes in a container the launcher does not read, or is nothing it knows.
+    Refused(DumpRefusal),
+    /// The dump is for another console than the expansion is extracted from: the one its content
+    /// tells, if any.
+    WrongSlot(Option<Console>),
+}
+
+/// Identifies the dump at `dump` for `expansion`, as every change from the player's dump and the
+/// extraction into a new folder identify one: its path read by its names as the extraction scripts
+/// read one, then its content identified. One in a container the launcher does not read, or of
+/// content it does not know, is refused, and one for another console is the wrong slot. Its
+/// identity is held to the trust by the check alone, which reads the dump and decides on it.
+pub fn identify_dump(expansion: Expansion, dump: &Path) -> Result<IdentifiedDump, IdentifyError> {
+    let dump = dump_path(dump);
+    let identity = identify(&dump).map_err(IdentifyError::Read)?;
+    if let Verdict::Refused(refusal) = identity.verdict
+        && refusal.refuses_container()
+    {
+        return Err(IdentifyError::Refused(refusal));
+    }
+    let (read_at, files) = match (expansion, &identity.source) {
+        (Expansion::N64, Source::N64 { .. }) => (dump.clone(), vec![dump]),
+        (Expansion::Dreamcast, Source::Dreamcast { sheet, tracks, .. }) => {
+            let folder = sheet.parent().unwrap_or(Path::new("")).to_path_buf();
+            let tracks = tracks.iter().map(|track| folder.join(&track.name));
+            (
+                sheet.clone(),
+                std::iter::once(sheet.clone()).chain(tracks).collect(),
+            )
+        }
+        _ => return Err(IdentifyError::WrongSlot(identity.console)),
+    };
+    Ok(IdentifiedDump {
+        read_at,
+        files,
+        source: identity.source,
+    })
+}
+
 /// The player's dump for an expansion, as identifying it found it.
 pub(super) struct PlayersDump {
     /// Where the change reads it: an N64 ROM, by its path as read, or a Dreamcast disc's sheet.
@@ -500,41 +556,26 @@ pub(super) struct PlayersDump {
 }
 
 impl PlayersDump {
-    /// The dump at `dump` for `expansion`, its path read by its names as the extraction scripts
-    /// read one, identified by its content: one in a container the launcher does not read, or of
-    /// content it does not know, is [`ExpansionError::Refused`], and one for another console
-    /// [`ExpansionError::WrongSlot`]. Its identity is held to the trust by the check alone.
+    /// The dump at `dump` for `expansion`, identified as [`identify_dump`] identifies it: one in a
+    /// container the launcher does not read, or of content it does not know, is
+    /// [`ExpansionError::Refused`], and one for another console [`ExpansionError::WrongSlot`].
     pub(super) fn identify(
         expansion: Expansion,
         dump: &Path,
     ) -> Result<PlayersDump, ExpansionError> {
-        let dump = dump_path(dump);
-        let identity = identify(&dump).map_err(read_failure)?;
-        if let Verdict::Refused(refusal) = identity.verdict
-            && refusal.refuses_container()
-        {
-            return Err(ExpansionError::Refused { refusal });
-        }
-        let (read_at, files) = match (expansion, &identity.source) {
-            (Expansion::N64, Source::N64 { .. }) => (dump.clone(), vec![dump]),
-            (Expansion::Dreamcast, Source::Dreamcast { sheet, tracks, .. }) => {
-                let folder = sheet.parent().unwrap_or(Path::new("")).to_path_buf();
-                let tracks = tracks.iter().map(|track| folder.join(&track.name));
-                (
-                    sheet.clone(),
-                    std::iter::once(sheet.clone()).chain(tracks).collect(),
-                )
-            }
-            _ => {
-                return Err(ExpansionError::WrongSlot {
-                    found: identity.console,
-                });
-            }
-        };
+        let IdentifiedDump {
+            read_at,
+            files,
+            source,
+        } = identify_dump(expansion, dump).map_err(|error| match error {
+            IdentifyError::Read(error) => read_failure(error),
+            IdentifyError::Refused(refusal) => ExpansionError::Refused { refusal },
+            IdentifyError::WrongSlot(found) => ExpansionError::WrongSlot { found },
+        })?;
         Ok(PlayersDump {
             read_at,
             files,
-            source: identity.source,
+            source,
             expansion,
         })
     }
@@ -599,12 +640,12 @@ mod tests {
         DiscSet, RAW_SECTOR, ROM_GAME_CODE_AT, expansion_rom, link_folder, make_alpha_markers,
         pretty_json, set_game_code, snapshot, synthetic_iso,
     };
-    use gdl_media::{Console, DumpRefusal, N64Rom};
+    use gdl_media::{Console, DumpRefusal, N64Rom, Source};
     use serde_json::json;
 
     use super::{
-        ChangePlan, ChangeRequest, ExpansionPlan, PlannedChange, SpaceRule, measured,
-        plan_change_with, plan_with,
+        ChangePlan, ChangeRequest, ExpansionPlan, IdentifyError, PlannedChange, SpaceRule,
+        identify_dump, measured, plan_change_with, plan_with,
     };
     use crate::destination::FolderChecks;
     use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
@@ -919,6 +960,58 @@ mod tests {
                 Err(ExpansionError::WrongSlot { found }) => assert_eq!(found, Some(console)),
                 other => panic!("{other:?}"),
             }
+        }
+    }
+
+    #[test]
+    fn a_dump_is_identified_for_its_expansion_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        // A ROM is read at its path, the one file it is.
+        let rom = write_n64_dump(dir.path());
+        let identified = identify_dump(Expansion::N64, &rom).unwrap();
+        assert_eq!(identified.read_at, rom);
+        assert_eq!(identified.files, std::slice::from_ref(&rom));
+        assert!(matches!(identified.source, Source::N64 { .. }));
+        // A disc is read at its sheet, with each track file beside it.
+        let sheet = write_dreamcast_dump(&dir.path().join("disc"));
+        let identified = identify_dump(Expansion::Dreamcast, &sheet).unwrap();
+        assert_eq!(identified.read_at, sheet);
+        let (first, tracks) = identified.files.split_first().unwrap();
+        assert_eq!(*first, sheet);
+        assert!(!tracks.is_empty());
+        for track in tracks {
+            assert_eq!(track.parent(), sheet.parent(), "{}", track.display());
+            assert!(track.is_file(), "{}", track.display());
+        }
+        assert!(matches!(identified.source, Source::Dreamcast { .. }));
+        // Each is the other's wrong slot, and a GameCube image either's.
+        let image = dir.path().join("game.iso");
+        fs::write(&image, synthetic_iso()).unwrap();
+        for (expansion, dump, console) in [
+            (Expansion::Dreamcast, &rom, Console::Nintendo64),
+            (Expansion::N64, &sheet, Console::Dreamcast),
+            (Expansion::N64, &image, Console::GameCube),
+            (Expansion::Dreamcast, &image, Console::GameCube),
+        ] {
+            match identify_dump(expansion, dump) {
+                Err(IdentifyError::WrongSlot(found)) => assert_eq!(found, Some(console)),
+                other => panic!("{expansion:?}: {other:?}"),
+            }
+        }
+        // Content the launcher does not know is refused, and a dump that is not there is the
+        // reader's to refuse.
+        let unknown = dir.path().join("unknown.bin");
+        fs::write(&unknown, b"nothing of a dump").unwrap();
+        for expansion in Expansion::ALL {
+            match identify_dump(expansion, &unknown) {
+                Err(IdentifyError::Refused(DumpRefusal::Unrecognized)) => {}
+                other => panic!("{expansion:?}: {other:?}"),
+            }
+            let missing = identify_dump(expansion, &dir.path().join("missing.z64"));
+            assert!(
+                matches!(missing, Err(IdentifyError::Read(_))),
+                "{missing:?}"
+            );
         }
     }
 

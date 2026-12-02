@@ -24,8 +24,9 @@ use gdl_files::{
     FilesError, Job, Journal, MAX_COMPONENT_CHARS, NameError, NameRule, NameRules, RelPath,
     Staging, absolute_lexical, is_absent, no_links, strip_verbatim,
 };
+use gdl_install::expansions::{IdentifyError, identify_dump};
 use gdl_install::{STATE_DIR, alpha_markers};
-use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, Source, Verdict, dump_path, identify};
+use gdl_media::{Console, DumpRefusal, MediaError, N64Rom};
 
 /// The rules an output's name is held to: any characters a component may hold, since a developer
 /// chooses it, but never the name of the launcher's state folder, in any letter case, which would
@@ -287,28 +288,19 @@ pub fn extract_to_new_folder(
     job: &Job<'_>,
 ) -> Result<ExtractSummary, ExtractionError> {
     let place = OutputPlace::checked(request.output)?;
-    let dump = dump_path(request.dump);
-    let identity = identify(&dump).map_err(read_failure)?;
-    if let Verdict::Refused(refusal) = identity.verdict
-        && refusal.refuses_container()
-    {
-        return Err(ExtractionError::Refused { refusal });
-    }
+    let wanted = request.expansion;
+    let dump = identify_dump(wanted, request.dump).map_err(|error| match error {
+        IdentifyError::Read(error) => read_failure(error),
+        IdentifyError::Refused(refusal) => ExtractionError::Refused { refusal },
+        IdentifyError::WrongSlot(found) => ExtractionError::WrongSlot { found, wanted },
+    })?;
     let mode = match request.strictness {
         StrictnessChoice::Script => Strictness::Script,
         StrictnessChoice::Install => Strictness::Install(trust),
     };
-    let counts = match (request.expansion, &identity.source) {
-        (Expansion::N64, Source::N64 { .. }) => extract_rom(&dump, &place, &mode, job)?,
-        (Expansion::Dreamcast, Source::Dreamcast { sheet, .. }) => {
-            extract_disc(sheet, &place, &mode, job)?
-        }
-        (wanted, _) => {
-            return Err(ExtractionError::WrongSlot {
-                found: identity.console,
-                wanted,
-            });
-        }
+    let counts = match wanted {
+        Expansion::N64 => extract_rom(&dump.read_at, &place, &mode, job)?,
+        Expansion::Dreamcast => extract_disc(&dump.read_at, &place, &mode, job)?,
     };
     Ok(ExtractSummary {
         expansion: request.expansion,
