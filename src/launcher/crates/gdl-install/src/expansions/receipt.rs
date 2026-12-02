@@ -467,6 +467,16 @@ impl ExpansionReceipt {
         }
     }
 
+    /// The path of the dump the receipt remembers: a cartridge's ROM or a disc's sheet, as the
+    /// launcher that read it took it; none where it remembers none.
+    pub fn remembered_path(&self) -> Option<&str> {
+        match &self.source {
+            Some(ExpansionSource::Cartridge(cartridge)) => cartridge.path.as_deref(),
+            Some(ExpansionSource::Disc(disc)) => disc.path.as_deref(),
+            None => None,
+        }
+    }
+
     /// A receipt of `expansion`'s tree, written by the launcher of version `running` at `now`,
     /// which is also when the tree was last checked, and found whole.
     fn new(
@@ -1009,6 +1019,33 @@ mod tests {
 "#
         );
         assert_eq!(rendered(&dreamcast_receipt(&installed)), expected);
+    }
+
+    #[test]
+    fn a_receipt_tells_the_dump_it_remembers() {
+        let (n64, disc) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let n64 = n64_receipt(&install_n64(n64.path()));
+        let disc = dreamcast_receipt(&install_dreamcast(disc.path()));
+        let remembering = |receipt: &ExpansionReceipt, path: Option<&str>| {
+            let mut receipt = receipt.clone();
+            match receipt.source.as_mut() {
+                Some(ExpansionSource::Cartridge(source)) => source.path = path.map(str::to_owned),
+                Some(ExpansionSource::Disc(source)) => source.path = path.map(str::to_owned),
+                None => panic!("{receipt:?}"),
+            }
+            receipt
+        };
+        for receipt in [&n64, &disc] {
+            let remembers = remembering(receipt, Some("/dumps/legends"));
+            assert_eq!(remembers.remembered_path(), Some("/dumps/legends"));
+            assert_eq!(remembering(receipt, None).remembered_path(), None);
+        }
+        // A tree adopted as it was found names no dump at all.
+        let adopted = ExpansionReceipt {
+            source: None,
+            ..n64.clone()
+        };
+        assert_eq!(adopted.remembered_path(), None);
     }
 
     #[test]

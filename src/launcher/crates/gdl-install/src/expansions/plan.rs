@@ -15,7 +15,6 @@ use gdl_media::{MediaError, N64Rom, Source, Verdict, dump_path, identify};
 use gdl_release::Version;
 
 use super::ExpansionError;
-use super::check::remembered_path;
 use super::judge::{Judged, Judging, judge_change};
 use super::look::{TREE_BOUNDS, TreeSize, WalkBounds, tree_size_within};
 use super::names::{EXPANSION_RECEIPT, TreeName};
@@ -390,7 +389,7 @@ pub(crate) fn plan_change_with(
     let remembers = judged
         .receipt
         .as_ref()
-        .is_some_and(|receipt| remembered_path(receipt).is_some());
+        .is_some_and(|receipt| receipt.remembered_path().is_some());
     let (tree, nothing_to_do) = match request {
         ChangeRequest::Remove => (None, false),
         ChangeRequest::Keep(kept) => (Some(kept), judged.retire.is_empty()),

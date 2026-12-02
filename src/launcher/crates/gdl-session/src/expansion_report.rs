@@ -62,13 +62,6 @@ const NOTHING: &str = "nothing";
 /// Why a forget's plan would change nothing: the receipt remembers no dump's path.
 const NO_DUMP_PATH: &str = "no dump path";
 
-/// The rule of the notice of a change that stands with its cleanup left for the next start.
-const CLEANUP_LEFT: &str = "cleanupLeft";
-
-/// The rule of the notice of a change that stands while the game would use another copy of the
-/// expansion's maps first.
-const SHADOWED: &str = "shadowed";
-
 /// How a check's report says the tree it read was found whole.
 const INTACT: &str = "intact";
 
@@ -165,7 +158,11 @@ pub(crate) fn change_plan_text(plan: &ChangePlan) -> String {
                 format!("{word} {expansion} {}", switch_word(enabled))
             }
             ChangeRequest::Forget => {
-                let path = plan.status.receipt.as_ref().and_then(remembered_path);
+                let path = plan
+                    .status
+                    .receipt
+                    .as_ref()
+                    .and_then(ExpansionReceipt::remembered_path);
                 format!("{word} {expansion} {}", path.unwrap_or(NOWHERE))
             }
             ChangeRequest::Keep(_) | ChangeRequest::Check(_) | ChangeRequest::Adopt => {
@@ -190,15 +187,6 @@ pub(crate) fn change_plan_text(plan: &ChangePlan) -> String {
 /// `recoveryPending: yes`; none otherwise.
 fn recovery_pending(status: &ExpansionStatus) -> Option<(&'static str, String)> {
     job_left(status).then(|| ("recoveryPending", YES.to_owned()))
-}
-
-/// The path of the dump `receipt` remembers, if any.
-fn remembered_path(receipt: &ExpansionReceipt) -> Option<&str> {
-    match &receipt.source {
-        Some(ExpansionSource::Cartridge(source)) => source.path.as_deref(),
-        Some(ExpansionSource::Disc(source)) => source.path.as_deref(),
-        None => None,
-    }
 }
 
 /// What `--expansion add --yes` or `--expansion repair --yes` prints of the tree it put in place,
@@ -359,11 +347,12 @@ fn notice_lines<'a>(
 /// `<code> (<rule>): <detail>`, the code as [`codes::expansion_notice`] gives it; a cleanup left
 /// with what stopped it, and another copy the game would use by its place and its folder.
 fn notice_line(notice: &ExpansionNotice) -> String {
-    let (rule, detail) = match notice {
-        ExpansionNotice::CleanupLeft { detail } => (CLEANUP_LEFT, detail.to_string()),
-        ExpansionNotice::Shadowed(used) => (SHADOWED, used_line(used)),
+    let detail = match notice {
+        ExpansionNotice::CleanupLeft { detail } => detail.to_string(),
+        ExpansionNotice::Shadowed(used) => used_line(used),
     };
-    format!("{} ({rule}): {detail}", codes::expansion_notice(notice))
+    let code = codes::expansion_notice(notice);
+    format!("{code} ({}): {detail}", notice.rule())
 }
 
 /// The states `statuses` as `--expansions` writes them in text, one expansion after another in the
@@ -452,7 +441,11 @@ fn receipt_lines(receipt: &ExpansionReceipt, lines: &mut Vec<(&'static str, Stri
         None => NOWHERE,
     };
     lines.push(("source", name.to_owned()));
-    lines.extend(remembered_path(receipt).map(|path| ("dumpPath", path.to_owned())));
+    lines.extend(
+        receipt
+            .remembered_path()
+            .map(|path| ("dumpPath", path.to_owned())),
+    );
 }
 
 /// The copy the game would use as a text report's line gives it: its place, then its folder.

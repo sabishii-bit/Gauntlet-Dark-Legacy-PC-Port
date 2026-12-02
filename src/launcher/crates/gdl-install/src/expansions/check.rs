@@ -226,19 +226,10 @@ pub(crate) fn forget_dump_with(
     Ok(ExpansionRecorded { receipt, notices })
 }
 
-/// The path of the dump `receipt` remembers, if it remembers one.
-pub(super) fn remembered_path(receipt: &ExpansionReceipt) -> Option<&str> {
-    match &receipt.source {
-        Some(ExpansionSource::Cartridge(cartridge)) => cartridge.path.as_deref(),
-        Some(ExpansionSource::Disc(disc)) => disc.path.as_deref(),
-        None => None,
-    }
-}
-
 /// `receipt` without the path of the dump it remembers, everything else in it as it is; none
 /// where it remembers none.
 fn forgotten(receipt: &ExpansionReceipt) -> Option<ExpansionReceipt> {
-    remembered_path(receipt)?;
+    receipt.remembered_path()?;
     let mut forgotten = receipt.clone();
     match &mut forgotten.source {
         Some(ExpansionSource::Cartridge(cartridge)) => cartridge.path = None,

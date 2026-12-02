@@ -190,6 +190,16 @@ pub enum ExpansionNotice {
     Shadowed(UsedCopy),
 }
 
+impl ExpansionNotice {
+    /// The notice's stable machine name, in camelCase, for reports and logs.
+    pub fn rule(&self) -> &'static str {
+        match self {
+            ExpansionNotice::CleanupLeft { .. } => "cleanupLeft",
+            ExpansionNotice::Shadowed(_) => "shadowed",
+        }
+    }
+}
+
 /// Why an expansion's interrupted change was left as it stood, for that expansion alone: the
 /// base game, its updates and the other expansion go on beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -500,9 +510,10 @@ pub(crate) mod tests {
     use super::toggle::set_enabled_with;
     use super::{
         EXPANSION_RECEIPT, EXTRACTED, ExpansionChange, ExpansionError, ExpansionFailure,
-        ExpansionRefusal, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, PlayerFiles, TreeName,
-        journal_name, status,
+        ExpansionNotice, ExpansionRefusal, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, PlayerFiles,
+        TreeName, journal_name, status,
     };
+    use crate::catalog::{CopyPlace, UsedCopy};
     use crate::faults::NoFaults;
     use crate::folder::{InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, STATE_DIR};
     use crate::probe::GameUseError;
@@ -743,6 +754,20 @@ pub(crate) mod tests {
             inside(PlayerFiles::Settings),
             "The game's settings cannot be read, so where its saves lie cannot be told: place"
         );
+    }
+
+    #[test]
+    fn every_expansion_notice_has_its_rule() {
+        let shadowed = ExpansionNotice::Shadowed(UsedCopy {
+            levels: PathBuf::from("Gauntlet/n64/extracted/levels"),
+            place: CopyPlace::GameFolder,
+            maps: 1,
+        });
+        let cleanup_left = ExpansionNotice::CleanupLeft {
+            detail: "why".into(),
+        };
+        assert_eq!(cleanup_left.rule(), "cleanupLeft");
+        assert_eq!(shadowed.rule(), "shadowed");
     }
 
     #[test]
