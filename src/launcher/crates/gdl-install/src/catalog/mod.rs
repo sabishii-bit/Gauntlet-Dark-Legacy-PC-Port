@@ -131,9 +131,7 @@ impl LaunchRoots {
 /// nothing is read past, where the game's Windows build, which cannot convert such a name, ends
 /// its whole search without a copy.
 pub fn legends_maps(expansion: Expansion, roots: &LaunchRoots) -> Option<Catalog> {
-    search(expansion, roots, None, &mut |levels| {
-        maps_in(levels, expansion)
-    })
+    legends_maps_once_made(expansion, roots, None)
 }
 
 /// The first catalog with a usable map that the game started from `roots` finds once an install
