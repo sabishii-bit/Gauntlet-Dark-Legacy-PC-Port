@@ -1609,6 +1609,65 @@ pub(super) mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_tree_its_plan_cannot_walk_is_planned_and_removed_unread() {
+        use std::os::unix::fs::PermissionsExt;
+
+        use gdl_fixtures::DeniedAccess;
+
+        // The removal of the tree that is on, and the discard of it beside the tree that is off.
+        for (request, after) in [
+            (ChangeRequest::Remove, ExpansionState::Absent),
+            (ChangeRequest::Keep(TreeName::Off), ExpansionState::Off),
+        ] {
+            let (_dir, root) = installation();
+            match request {
+                ChangeRequest::Remove => lay_on(&root),
+                _ => lay_both(&root),
+            }
+            // A folder in the tree that its owner cannot list, so that a walk of the tree is
+            // refused.
+            let sealed = tree_at(&root, Expansion::N64).join("sealed");
+            fs::create_dir(&sealed).unwrap();
+            let denied = DeniedAccess::unlisted(&[&sealed]).unwrap();
+            if fs::read_dir(&sealed).is_ok() {
+                eprintln!("skipped the folder that cannot be listed: this user lists any, as root");
+                return;
+            }
+            // The plan stands as its job does, the size of what it puts aside untold.
+            let settings = standing_in(&NoFaults, &FOLDERS);
+            let plan = plan_change_with(&root, Expansion::N64, request, &running(), &settings);
+            let plan = plan.unwrap();
+            assert_eq!(plan.moved[0], EXTRACTED, "{request:?}");
+            assert_eq!(plan.size, None, "{request:?}");
+            // The job moves the tree aside without reading it; only its cleanup, which lists what
+            // it removes, stops at the folder, and leaves it for the next start.
+            let cancel = Cancel::default();
+            let made = made_with(&root, Expansion::N64, request, &quiet(&cancel), &settings);
+            let done = made.unwrap();
+            assert!(
+                matches!(
+                    done.notices.as_slice(),
+                    [ExpansionNotice::CleanupLeft { .. }]
+                ),
+                "{done:?}"
+            );
+            assert!(!tree_at(&root, Expansion::N64).exists(), "{request:?}");
+            // Listed again where the change put it, it goes at the next start.
+            let journal = journal_at(&root, Expansion::N64).unwrap();
+            let retired = root
+                .join(STATE_DIR)
+                .join(journal["retired"].as_str().unwrap());
+            let moved = retired.join(EXTRACTED).join("sealed");
+            fs::set_permissions(&moved, fs::Permissions::from_mode(0o700)).unwrap();
+            drop(denied);
+            assert_eq!(recovered_at(&root).n64, ExpansionRecovery::CleanedUp);
+            assert_eq!(leftovers(&root), Vec::<String>::new());
+            assert_eq!(status(&root, Expansion::N64, &running()).state, after);
+        }
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_case_variant_beside_is_left_untouched() {

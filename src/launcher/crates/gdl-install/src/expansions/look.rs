@@ -182,16 +182,16 @@ pub struct TreeSize {
 
 /// How far a walk of a tree may go before it refuses the tree as too large.
 #[derive(Clone, Copy, Debug)]
-struct WalkBounds {
+pub(super) struct WalkBounds {
     /// The most entries it lists, folders included.
-    entries: usize,
+    pub(super) entries: usize,
     /// The most bytes of path text it keeps, each entry's path under the tree's top with `/`
     /// between its names, taken together.
-    name_bytes: usize,
+    pub(super) name_bytes: usize,
 }
 
 /// The bounds of a check's walk of a tree, which a walk that counts a tree is held to as well.
-const TREE_BOUNDS: WalkBounds = WalkBounds {
+pub(super) const TREE_BOUNDS: WalkBounds = WalkBounds {
     entries: MAX_TREE_ENTRIES,
     name_bytes: MAX_TREE_NAME_BYTES,
 };
@@ -212,8 +212,19 @@ pub fn tree_size(
     expansion: Expansion,
     tree: TreeName,
 ) -> Result<TreeSize, ExpansionError> {
+    tree_size_within(root, expansion, tree, TREE_BOUNDS)
+}
+
+/// How many files and bytes `expansion`'s tree `tree` in the installation at `root` holds, as
+/// [`tree_size`] counts them, the walk held to `bounds`.
+pub(super) fn tree_size_within(
+    root: &Path,
+    expansion: Expansion,
+    tree: TreeName,
+    bounds: WalkBounds,
+) -> Result<TreeSize, ExpansionError> {
     let top = root.join(expansion.as_str()).join(tree.as_str());
-    size_within(&top, TREE_BOUNDS)
+    size_within(&top, bounds)
 }
 
 /// How many files and bytes the tree at `top` holds, as [`tree_size`] counts them, the walk held

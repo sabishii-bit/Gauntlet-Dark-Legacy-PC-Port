@@ -17,7 +17,7 @@ use gdl_release::Version;
 use super::ExpansionError;
 use super::check::remembered_path;
 use super::judge::{Judged, Judging, judge_change};
-use super::look::{TreeSize, tree_size};
+use super::look::{TREE_BOUNDS, TreeSize, WalkBounds, tree_size_within};
 use super::names::{EXPANSION_RECEIPT, TreeName};
 use super::receipt::VerifiedBy;
 use super::settings::ExpansionSettings;
@@ -219,8 +219,8 @@ pub struct ChangePlan {
     /// byte order.
     pub kept: Vec<String>,
     /// How much the trees a removal or a discard puts aside hold together, or the tree a check or
-    /// an adoption reads holds; none where a removal or a discard puts no tree aside, and for a
-    /// switch and a forget, which read no tree.
+    /// an adoption reads holds; none where a removal or a discard puts no tree aside, or where a
+    /// walk of a tree it puts aside is refused, and for a switch and a forget, which read no tree.
     pub size: Option<TreeSize>,
     /// What stands now; [`ExpansionState::Installing`](super::ExpansionState::Installing) for an
     /// unfinished change, which the job recovers first.
@@ -248,7 +248,9 @@ pub struct ChangePlan {
 /// no receipt stands and where it cannot be read; with no dump's path remembered there is nothing
 /// to do. An adoption is refused where a receipt stands, whether it reads or not, where no tree
 /// stands and where both do. The trees a removal or a discard would put aside, or the tree a check
-/// or an adoption would read, are then measured, a walk that refuses a tree refusing the plan.
+/// or an adoption would read, are then measured: a walk that refuses the tree a check or an
+/// adoption reads refuses the plan, as it refuses the job, while one that refuses a tree a removal
+/// or a discard puts aside, which its job moves without reading, leaves the size untold.
 pub fn plan_change(
     root: &Path,
     expansion: Expansion,
@@ -291,15 +293,7 @@ pub(crate) fn plan_change_with(
         ChangeRequest::Check(_) | ChangeRequest::Adopt => (Some(judged.tree), false),
         ChangeRequest::Forget => (None, !remembers),
     };
-    let size = match request {
-        ChangeRequest::Remove | ChangeRequest::Keep(_) => retired_size(&judged, expansion)?,
-        ChangeRequest::Check(_) | ChangeRequest::Adopt => {
-            Some(tree_size(&judged.root, expansion, judged.tree)?)
-        }
-        // A switch renames its tree where it stands, and a forget rewrites the receipt alone:
-        // neither reads the tree.
-        ChangeRequest::Enable(_) | ChangeRequest::Forget => None,
-    };
+    let size = measured(&judged, expansion, request, TREE_BOUNDS)?;
     // A check writes a receipt where one of this launcher's stands, a forget where it remembers
     // a dump's path, and an adoption where none stands, as it is judged.
     let writes_receipt = match request {
@@ -327,16 +321,45 @@ pub(crate) fn plan_change_with(
     })
 }
 
+/// How much of `expansion`'s trees that `judged` found the change `request` reads or puts aside,
+/// each counted as [`tree_size`](super::tree_size) counts it with the walk held to `bounds`: the
+/// trees a removal or a discard puts aside, together, and none where it puts none aside; the tree
+/// a check or an adoption reads; and none for a switch, which renames its tree where it stands,
+/// or a forget, which rewrites the receipt alone. A removal and a discard move their trees aside
+/// without reading them, so a walk that refuses one leaves their size untold, never refusing a
+/// change the job would make; a check and an adoption read their tree as the walk does, and its
+/// refusal is theirs.
+fn measured(
+    judged: &Judged,
+    expansion: Expansion,
+    request: ChangeRequest,
+    bounds: WalkBounds,
+) -> Result<Option<TreeSize>, ExpansionError> {
+    match request {
+        ChangeRequest::Remove | ChangeRequest::Keep(_) => {
+            Ok(retired_size(judged, expansion, bounds).ok().flatten())
+        }
+        ChangeRequest::Check(_) | ChangeRequest::Adopt => {
+            tree_size_within(&judged.root, expansion, judged.tree, bounds).map(Some)
+        }
+        ChangeRequest::Enable(_) | ChangeRequest::Forget => Ok(None),
+    }
+}
+
 /// How much the trees of `expansion` that `judged` found the change puts aside hold together, each
-/// counted as [`tree_size`] counts it; none where it puts no tree aside.
-fn retired_size(judged: &Judged, expansion: Expansion) -> Result<Option<TreeSize>, ExpansionError> {
+/// counted with the walk held to `bounds`; none where it puts no tree aside.
+fn retired_size(
+    judged: &Judged,
+    expansion: Expansion,
+    bounds: WalkBounds,
+) -> Result<Option<TreeSize>, ExpansionError> {
     let mut total: Option<TreeSize> = None;
     let retired = judged
         .trees
         .iter()
         .filter(|tree| judged.retire.contains(&tree.as_str()));
     for &tree in retired {
-        let size = tree_size(&judged.root, expansion, tree)?;
+        let size = tree_size_within(&judged.root, expansion, tree, bounds)?;
         let sum = total.get_or_insert(TreeSize { files: 0, bytes: 0 });
         sum.files = sum.files.saturating_add(size.files);
         sum.bytes = sum.bytes.saturating_add(size.bytes);
@@ -459,7 +482,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use gdl_extract::{
-        Expansion, ExtractError, Strictness, Trust, check_dreamcast, check_n64, measure_dreamcast,
+        Expansion, ExtractError, Strictness, Trust, VerifyError, check_dreamcast, check_n64,
+        measure_dreamcast,
     };
     use gdl_files::{Cancel, Job, NoProgress, Volume};
     use gdl_fixtures::{
@@ -470,11 +494,13 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        ChangePlan, ChangeRequest, ExpansionPlan, PlannedChange, SpaceRule, plan_change_with,
-        plan_with,
+        ChangePlan, ChangeRequest, ExpansionPlan, PlannedChange, SpaceRule, measured,
+        plan_change_with, plan_with,
     };
     use crate::destination::FolderChecks;
     use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
+    use crate::expansions::judge::{Judging, judge_change};
+    use crate::expansions::look::{TREE_BOUNDS, WalkBounds};
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::tests::{install, installation, installation_of, receipt_at};
     use crate::expansions::tests::{
@@ -1220,6 +1246,48 @@ mod tests {
         // The tree to keep gone is absent.
         let absent = planned_change(&root, Expansion::N64, ChangeRequest::Keep(TreeName::On));
         assert!(matches!(absent, Err(ExpansionError::Absent)), "{absent:?}");
+    }
+
+    #[test]
+    fn a_walk_that_refuses_a_tree_leaves_a_removals_size_untold() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        install(&root, Expansion::N64, TreeName::Off);
+        let settings = ExpansionSettings::shipped();
+        let judged = |request| {
+            judge_change(
+                &root,
+                Expansion::N64,
+                Judging::Request(request),
+                &running(),
+                &settings,
+            )
+            .unwrap()
+        };
+        // A walk that may list one entry refuses either tree, which a full walk measures.
+        let narrow = WalkBounds {
+            entries: 1,
+            ..TREE_BOUNDS
+        };
+        let on = tree_size(&root, Expansion::N64, TreeName::On).unwrap();
+        // A removal and a discard move their trees aside unread, as their jobs do: the walk's
+        // refusal leaves the size untold, and the plan stands.
+        for request in [ChangeRequest::Remove, ChangeRequest::Keep(TreeName::Off)] {
+            let judged = judged(request);
+            let untold = measured(&judged, Expansion::N64, request, narrow);
+            assert_eq!(untold.unwrap(), None, "{request:?}");
+            let told = measured(&judged, Expansion::N64, request, TREE_BOUNDS);
+            assert!(told.unwrap().is_some(), "{request:?}");
+        }
+        // A check reads its tree as the walk does, so the walk's refusal is the check's.
+        let request = ChangeRequest::Check(Some(TreeName::On));
+        let judged = judged(request);
+        let told = measured(&judged, Expansion::N64, request, TREE_BOUNDS);
+        assert_eq!(told.unwrap(), Some(on));
+        match measured(&judged, Expansion::N64, request, narrow) {
+            Err(ExpansionError::Verify(VerifyError::TooLarge { .. })) => {}
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
