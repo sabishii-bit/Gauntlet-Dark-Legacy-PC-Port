@@ -839,12 +839,22 @@ pub(super) mod tests {
     fn runs_while_the_game_runs(writes: Writes) {
         let (_dir, root) = installation();
         let old = lay_n64(&root);
-        let game = |_: &Path| -> Result<(), GameUseError> { Err(GameUseError::Running) };
+        // The game runs throughout, but closes once a change is told it waits for it, so that a
+        // change that held would be heard holding rather than wait for ever.
+        let running_game = AtomicBool::new(true);
+        let close = |_: Hold| running_game.store(false, Ordering::SeqCst);
+        let game = |_: &Path| {
+            if running_game.load(Ordering::SeqCst) {
+                Err(GameUseError::Running)
+            } else {
+                Ok(())
+            }
+        };
         let settings = ExpansionSettings {
             game_closed: &game,
             ..a_day_on(&NoFaults)
         };
-        let heard = Heard::new(&|_| {});
+        let heard = Heard::new(&close);
         let cancel = Cancel::default();
         let job = Job {
             cancel: &cancel,
@@ -922,6 +932,62 @@ pub(super) mod tests {
         };
         let settings = a_day_on(&NoFaults);
         let result = check_with(&root, N64, None, &running(), &job, &settings);
+        let error = refused(result, "cancelled");
+        assert!(matches!(error, ExpansionError::Cancelled), "{error:?}");
+        assert_eq!(as_it_is(&root), before);
+        assert_eq!(leftovers(&root), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_cancel_once_the_tree_was_read_writes_nothing() {
+        /// A progress that remembers the last file a check tells it of and, when asked to, cancels
+        /// the job at the check's last advance, once every byte its manifests expect was read or
+        /// passed over.
+        struct LastAdvance<'a> {
+            cancel: Option<&'a Cancel>,
+            last: Mutex<Option<String>>,
+        }
+
+        impl Progress for LastAdvance<'_> {
+            fn phase(&self, _: PhaseId) {}
+
+            fn advance(&self, done: u64, total: u64, item: Option<&RelPath>) {
+                *self.last.lock().unwrap() = item.map(|item| item.as_str().to_owned());
+                if let Some(cancel) = self.cancel.filter(|_| done == total) {
+                    cancel.cancel();
+                }
+            }
+        }
+
+        let (_dir, root) = installation();
+        lay_n64(&root);
+        // The last file a check reads, found short, is passed over without a read, so that the
+        // check's last advance comes after the last look its read of the tree takes at the
+        // cancel.
+        let cancel = Cancel::default();
+        let finding = LastAdvance {
+            cancel: None,
+            last: Mutex::new(None),
+        };
+        let job = Job {
+            cancel: &cancel,
+            progress: &finding,
+        };
+        check_with(&root, N64, None, &running(), &job, &a_day_on(&NoFaults)).unwrap();
+        let last = finding.last.lock().unwrap().take().expect("a file read");
+        let last = tree_at(&root, N64).join(last);
+        assert!(fs::metadata(&last).unwrap().len() > 0, "{}", last.display());
+        fs::write(&last, b"").unwrap();
+        let before = as_it_is(&root);
+        let cancelling = LastAdvance {
+            cancel: Some(&cancel),
+            last: Mutex::new(None),
+        };
+        let job = Job {
+            cancel: &cancel,
+            progress: &cancelling,
+        };
+        let result = check_with(&root, N64, None, &running(), &job, &a_day_on(&NoFaults));
         let error = refused(result, "cancelled");
         assert!(matches!(error, ExpansionError::Cancelled), "{error:?}");
         assert_eq!(as_it_is(&root), before);
