@@ -99,8 +99,11 @@ fn same_ignoring_case(a: &[u8], b: &[u8]) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
-/// A name's bytes as the game reads them: as they are on Unix; on Windows as UTF-8, a UTF-16 unit
-/// that pairs with nothing read as U+FFFD.
+/// A name's bytes as the game compares them: as they are on Unix; on Windows as UTF-8, a UTF-16
+/// unit that pairs with nothing read as U+FFFD. There the game reads no such unit: its Windows
+/// build cannot convert a name holding one, and the conversion throws out of its whole search, so
+/// that wherever the search meets one (a name it lists while it looks a name up, a usable map's
+/// name, a catalog's path) the game finds no copy, while the launcher reads past it.
 pub(crate) fn name_bytes(name: &OsStr) -> Cow<'_, [u8]> {
     #[cfg(windows)]
     {
@@ -165,6 +168,33 @@ mod tests {
         // A name not found at any depth finds nothing, whatever lies below it.
         assert_eq!(locator.find("levels/tower2/worlds.wad").unwrap(), None);
         assert_eq!(locator.find("other/mount1").unwrap(), None);
+    }
+
+    // Only Windows names are UTF-16, in which a unit can pair with nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_unit_that_pairs_with_nothing_is_read_as_a_replacement() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+
+        use super::name_bytes;
+
+        let lone = OsString::from_wide(&[0xD800, u16::from(b'x')]);
+        assert_eq!(*name_bytes(&lone), *"\u{FFFD}x".as_bytes());
+        // A listing that holds such a name is read past it, and the name is found by that
+        // reading, where the game's own lookup cannot convert it.
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join(&lone), b"lone").unwrap();
+        fs::create_dir(dir.path().join("Levels")).unwrap();
+        assert_eq!(match_component(dir.path(), b"missing").unwrap(), None);
+        assert_eq!(
+            match_component(dir.path(), b"levels").unwrap(),
+            Some(dir.path().join("Levels"))
+        );
+        assert_eq!(
+            match_component(dir.path(), "\u{FFFD}x".as_bytes()).unwrap(),
+            Some(dir.path().join(&lone))
+        );
     }
 
     #[test]

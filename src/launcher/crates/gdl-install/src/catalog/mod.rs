@@ -71,7 +71,8 @@ fn map_files(expansion: Expansion) -> [&'static str; 2] {
 /// A map the game lists: a folder of the catalog holding the world and objects files.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapEntry {
-    /// The folder's name as the volume holds it.
+    /// The folder's name as the volume holds it; on Windows, a UTF-16 unit in it that pairs with
+    /// nothing is read as U+FFFD, where the game's Windows build finds no map at all.
     pub name: String,
     /// The map's folder: the catalog's folder joined with the name, absolute.
     pub directory: PathBuf,
@@ -126,7 +127,9 @@ impl LaunchRoots {
 /// again, the same once links are resolved, is passed over. A folder that cannot be opened holds
 /// nothing; one whose listing fails part-way while a name is looked up in it ends the search at
 /// the folder being tried, both places there, and the search goes on above it. `None` when no
-/// folder holds a usable map.
+/// folder holds a usable map. On Windows, a name it meets holding a UTF-16 unit that pairs with
+/// nothing is read past, where the game's Windows build, which cannot convert such a name, ends
+/// its whole search without a copy.
 pub fn legends_maps(expansion: Expansion, roots: &LaunchRoots) -> Option<Catalog> {
     search(expansion, roots, None, &mut |levels| {
         maps_in(levels, expansion)
@@ -261,7 +264,7 @@ fn search_at(
 }
 
 /// The key a folder is visited under: its path with `/` between names, and on Windows, whose
-/// volumes ignore letter case, in ASCII lower case.
+/// volumes ignore letter case, in ASCII lower case, its names read as `name_bytes` reads them.
 fn visit_key(path: &Path) -> Vec<u8> {
     #[cfg(windows)]
     {

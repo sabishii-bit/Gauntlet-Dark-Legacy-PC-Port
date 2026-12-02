@@ -441,6 +441,52 @@ mod tests {
         );
     }
 
+    // Only Windows names are UTF-16, in which a unit can pair with nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_name_the_games_windows_build_cannot_convert_is_read_past() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+
+        use crate::catalog::{MapEntry, legends_maps};
+
+        // The game lists the installation as it looks for `assets` there and meets a name holding
+        // a unit that pairs with nothing, and one of the launcher's own maps is named so too. The
+        // game's Windows build cannot convert either and finds no copy; the launcher reads each
+        // unit as U+FFFD and reports its own tree, with both maps.
+        let dir = tempfile::tempdir().unwrap();
+        let root = installation(dir.path());
+        let lone = OsString::from_wide(&[0xD800, u16::from(b'x')]);
+        fs::write(root.join(&lone), b"a file").unwrap();
+        let levels = below(&root, N64_LEVELS);
+        n64_map(&levels, "mount1");
+        fs::rename(n64_map(&levels, "odd"), levels.join(&lone)).unwrap();
+        let canonical_levels = canonical(&levels);
+        assert_eq!(
+            shadow_report(&root, Expansion::N64),
+            Some(UsedCopy {
+                levels: canonical_levels.clone(),
+                place: CopyPlace::Own,
+                maps: 2,
+            })
+        );
+        // The map's name is read with the replacement; its folder keeps the name the volume holds.
+        let catalog = legends_maps(Expansion::N64, &LaunchRoots::of_installation(&root)).unwrap();
+        assert_eq!(
+            catalog.maps,
+            [
+                MapEntry {
+                    name: "mount1".to_owned(),
+                    directory: canonical_levels.join("mount1"),
+                },
+                MapEntry {
+                    name: "\u{FFFD}x".to_owned(),
+                    directory: canonical_levels.join(&lone),
+                },
+            ]
+        );
+    }
+
     #[test]
     fn a_linked_levels_folder_inside_is_the_installations() {
         // The installation's assets folder leads, through a link, to maps kept elsewhere in it:
