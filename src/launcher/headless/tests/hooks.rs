@@ -7,8 +7,11 @@
 //! copy it put in place, beside a plan that takes the program's own file when the feed cannot be
 //! read; a fresh install of a GameCube disc's image without a window, from the runtime the
 //! program's own file carries, killed at each of the install's points and recovered as the next
-//! start recovers it; and a checksum list signed with the tests' own key, whose signature the feed
-//! then takes as a release's.
+//! start recovers it; the N64 expansion installed into such an installation from the tests' own
+//! ROM, which such a build alone trusts, where the game's search finds it, its install and its
+//! switch killed at each of their points and its removal at each of its moves, each recovered as
+//! the next start recovers it; and a checksum list signed with the tests' own key, whose signature
+//! the feed then takes as a release's.
 #![cfg(feature = "test-hooks")]
 
 mod common;
@@ -19,20 +22,25 @@ mod updates;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use gdl_files::Cancel;
+use gdl_files::{Cancel, strip_verbatim};
 use gdl_fixtures::{
-    LoopbackServer, ReleaseRow, Reply, Request, RuntimeFiles, TarEntry, append_sections,
-    folder_names, icon_disc_receipt, icon_iso, page, sha256_hex, sign_with_test_key, tar_gz,
-    tree_entries,
+    EntryState, InstallFixture, LoopbackServer, ReleaseRow, Reply, Request, RuntimeFiles, TarEntry,
+    append_sections, backdate, expansion_rom, folder_names, icon_disc_receipt, icon_iso, page,
+    sha256_hex, sign_with_test_key, snapshot, tar_gz, tree_entries,
+};
+use gdl_install::expansions::{
+    EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, N64_JOURNAL, N64_STAGING_PREFIX,
+    RECOVER_EXPANSION, REMOVE, TOGGLE,
 };
 use gdl_install::{
-    BUILD_INFO, CHECK_DISC, CHECK_GAME, COPY_DISC_FILES, COPY_LAUNCHER, DISC_FILES, FAULT_VARIABLE,
-    GET_RUNTIME, JOURNAL_DIR, LOCK_FILE, PERSONALISE, PREPARE, PUBLISH, RECEIPT_FILE,
-    RUNTIME_SECTION, STATE_DIR, UPDATE_JOURNAL, VERSION_FILE, WINDOW_SECTION,
-    installed_launcher_name, probe_game_version,
+    BUILD_INFO, CHECK_DISC, CHECK_GAME, CHECK_INSTALLED, CLEANUP, COPY_DISC_FILES, COPY_LAUNCHER,
+    DISC_FILES, FAULT_VARIABLE, FINISH_CLEANUP, GET_RUNTIME, JOURNAL_DIR, LOCK_FILE, PERSONALISE,
+    PREPARE, PUBLISH, RECEIPT_FILE, RUNTIME_SECTION, SAVES_FOLDER, STATE_DIR, UPDATE_JOURNAL,
+    VERSION_FILE, WINDOW_SECTION, installed_launcher_name, probe_game_version,
 };
 use gdl_release::{
     CheckedList, Feed, FeedConfig, Platform, REPOSITORY, ReleaseError, Version, checksums_asset,
@@ -132,6 +140,100 @@ const GAME: &str = "game";
 /// the tests' runtime passes, so that an install still killed past them fails the test rather than
 /// keep it going.
 const MOST_PUBLISH_PASSES: u32 = 64;
+
+/// The fault point a step of an expansion change's staging passes, by the name the fault variable
+/// takes.
+const EXPANSION_STAGE: &str = "expansion.stage";
+
+/// The fault point an expansion change passes as its journal moves to swapping and to committed.
+const EXPANSION_COMMIT: &str = "expansion.commit";
+
+/// The fault point an expansion change passes as it puts a name in place.
+const EXPANSION_PUBLISH: &str = "expansion.publish";
+
+/// The fault point a step of an expansion change's cleanup passes.
+const EXPANSION_CLEANUP: &str = "expansion.cleanup";
+
+/// The fault point a step of taking an expansion change back passes.
+const EXPANSION_ROLLBACK: &str = "expansion.rollback";
+
+/// The fault point an expansion's removal passes as it moves a name out of the expansion's folder.
+const EXPANSION_RETIRE: &str = "expansion.retire";
+
+/// Every fault point an expansion change, or its recovery, passes.
+const EXPANSION_POINTS: [&str; 6] = [
+    EXPANSION_STAGE,
+    EXPANSION_COMMIT,
+    EXPANSION_PUBLISH,
+    EXPANSION_CLEANUP,
+    EXPANSION_ROLLBACK,
+    EXPANSION_RETIRE,
+];
+
+/// The N64 expansion, as `--expansion` names it and as its folder in an installation is named.
+const N64: &str = "n64";
+
+/// The `--expansion` action that installs an expansion from a dump.
+const ADD_ACTION: &str = "add";
+
+/// The `--expansion` action that removes an expansion.
+const REMOVE_ACTION: &str = "remove";
+
+/// The `--expansion` action that switches an expansion off.
+const OFF_ACTION: &str = "off";
+
+/// The folder of an expansion's tree that holds its maps, where the game's search looks.
+const LEVELS: &str = "levels";
+
+/// The folder, outside every installation, that holds the dump the expansion tests install from.
+const DUMPS: &str = "dumps";
+
+/// The tests' own N64 ROM in that folder.
+const N64_DUMP: &str = "legends.z64";
+
+/// The folder an extraction of that ROM by the program writes its tree into, beside it.
+const EXTRACTION: &str = "extraction";
+
+/// The installation an install of the N64 expansion that nothing stops is made in, whose tree a
+/// recovery that finishes an install must leave.
+const REFERENCE: &str = "reference";
+
+/// A save of the player's in an installation's save folder, which no change to an expansion
+/// touches.
+const SAVE: &str = "hero.json";
+
+/// What that save holds.
+const SAVE_BYTES: &[u8] = b"the player's";
+
+/// The phases an install of the N64 expansion goes through, in turn; between the folder's check
+/// and the publish, those of the extraction, as it names them: the cartridge read, its tree
+/// unpacked, and what was written checked.
+const N64_INSTALL_PHASES: [&str; 6] = [
+    CHECK_INSTALLED.0,
+    "readCartridge",
+    "unpack",
+    "check",
+    PUBLISH.0,
+    CLEANUP.0,
+];
+
+/// The phases a removal of an expansion goes through, in turn.
+const REMOVAL_PHASES: [&str; 3] = [CHECK_INSTALLED.0, REMOVE.0, CLEANUP.0];
+
+/// The phases a switch of an expansion goes through, in turn.
+const SWITCH_PHASES: [&str; 2] = [CHECK_INSTALLED.0, TOGGLE.0];
+
+/// How `--expansions` reports an expansion that is not installed.
+const ABSENT: &str = "absent";
+
+/// How it reports an expansion whose tree the game uses.
+const ON: &str = "on";
+
+/// How it reports an expansion switched off.
+const OFF: &str = "off";
+
+/// Every entry of an installation, as [`contents`] gives them.
+type Contents = BTreeMap<String, Option<String>>;
 
 /// What a program wrote to one of its streams, as text.
 fn text(bytes: &[u8]) -> &str {
@@ -1084,6 +1186,629 @@ fn an_install_killed_at_each_install_point_recovers() {
     // At least the journal, a root, the roots recorded and the receipt.
     assert!(at > 4, "the publish passed {} times", at - 1);
     inputs.assert_untouched();
+}
+
+#[test]
+fn the_fault_variable_names_the_expansion_points() {
+    let program = Path::new(PROGRAM);
+    // The first pass of each point an expansion change or its recovery passes is one the program
+    // can kill itself at, and a mode that passes none runs.
+    for point in EXPANSION_POINTS {
+        let value = format!("{point}:1");
+        let output = run_program(program, Some(&value), &["--version"]);
+        assert_eq!(output.status.code(), Some(0), "{value}: {output:?}");
+        assert_eq!(text(&output.stdout), format!("{VERSION}\n"), "{value}");
+        assert_eq!(text(&output.stderr), "", "{value}");
+    }
+    // A point of an expansion no change passes, a pass of nought, and another letter case are
+    // refused before any mode runs.
+    for value in [
+        "expansion.nowhere:1",
+        "expansion.publish:0",
+        "Expansion.Publish:1",
+    ] {
+        let output = run_program(program, Some(value), &["--version"]);
+        assert_eq!(output.status.code(), Some(2), "{value}: {output:?}");
+        assert_eq!(
+            text(&output.stderr),
+            format!("error: GDL_LAUNCHER_FAULT names no fault point and pass: {value}\n"),
+            "{value}"
+        );
+        assert_eq!(text(&output.stdout), "", "{value}");
+    }
+}
+
+/// The lines of a run's output but those that tell its job's progress and its holds: what it
+/// reports once its job is done.
+fn results(out: &str) -> Vec<&str> {
+    past_progress(out)
+        .into_iter()
+        .filter(|line| !HOLD_LINES.iter().any(|start| line.starts_with(start)))
+        .collect()
+}
+
+/// Writes the tests' own N64 ROM, which a build with the test hooks alone trusts, into a folder of
+/// `dir`'s own outside every installation, and gives its path.
+fn n64_dump(dir: &Path) -> PathBuf {
+    let dumps = dir.join(DUMPS);
+    fs::create_dir_all(&dumps).unwrap();
+    let dump = dumps.join(N64_DUMP);
+    fs::write(&dump, expansion_rom().bytes).unwrap();
+    dump
+}
+
+/// An installation of the program's own release for `platform`, as the launcher leaves one, in the
+/// folder `name` of `dir`, with a save of the player's in its save folder.
+fn expansion_base(dir: &Path, name: &str, platform: Platform) -> PathBuf {
+    let runtime = RuntimeFiles::standard(platform.as_str(), VERSION);
+    let root = InstallFixture::write(&dir.join(name), runtime)
+        .unwrap()
+        .root;
+    fs::write(root.join(SAVES_FOLDER).join(SAVE), SAVE_BYTES).unwrap();
+    root
+}
+
+/// Makes the change the words `action` ask of the N64 expansion in the installation at `root`,
+/// through the program at `program`, killed at the pass `fault` names when one is given, to its
+/// end.
+fn change_n64(program: &Path, root: &Path, action: &[&OsStr], fault: Option<&str>) -> Output {
+    let mut args = vec![OsStr::new("--expansion"), OsStr::new(N64), root.as_os_str()];
+    args.extend_from_slice(action);
+    args.push(OsStr::new("--yes"));
+    run_program(program, fault, &args)
+}
+
+/// What an install of the N64 expansion that stands reports once it is done.
+fn n64_installed() -> [String; 2] {
+    [
+        format!("installed: {N64} {ADD_ACTION} {EXTRACTED}"),
+        "verified: cartridge".to_owned(),
+    ]
+}
+
+/// Installs the N64 expansion from the dump at `dump` into the installation at `root` through the
+/// program, nothing stopping it, and checks that it stands.
+#[track_caller]
+fn install_n64(root: &Path, dump: &Path) {
+    let add = [OsStr::new(ADD_ACTION), dump.as_os_str()];
+    let output = change_n64(Path::new(PROGRAM), root, &add, None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(text(&output.stderr), "", "{output:?}");
+    assert_eq!(results(text(&output.stdout)), n64_installed(), "{output:?}");
+}
+
+/// The N64 expansion's part of the report `--expansions --json` gives, through the program at
+/// `program`, of the installation at `root`; the run ends with status 0 and writes nothing to its
+/// error stream, and the report names the N64 expansion first.
+#[track_caller]
+fn n64_report(program: &Path, root: &Path) -> Value {
+    let args = [
+        OsStr::new("--expansions"),
+        root.as_os_str(),
+        OsStr::new("--json"),
+    ];
+    let output = run_program(program, None, &args);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(text(&output.stderr), "", "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let n64 = report["expansions"][0].clone();
+    assert_eq!(n64["expansion"], N64, "{report}");
+    n64
+}
+
+/// Every entry of the installation at `root`, as [`tree_entries`] gives them, but its lock and a
+/// journal folder that holds nothing, which a change leaves made.
+fn contents(root: &Path) -> Contents {
+    let mut entries = tree_entries(root);
+    entries.remove(&format!("{STATE_DIR}/{LOCK_FILE}"));
+    let journals = format!("{STATE_DIR}/{JOURNAL_DIR}");
+    let inside = format!("{journals}/");
+    if !entries.keys().any(|path| path.starts_with(&inside)) {
+        entries.remove(&journals);
+    }
+    entries
+}
+
+/// Every entry of the installation at `root` outside the N64 expansion's folder and the launcher's
+/// state, with its time of change: what no change to the expansion, killed or not, nor its
+/// recovery, may touch.
+fn rest_of(root: &Path) -> BTreeMap<PathBuf, EntryState> {
+    snapshot(root)
+        .unwrap()
+        .into_iter()
+        .filter(|(path, _)| {
+            !path.as_os_str().is_empty() && !path.starts_with(STATE_DIR) && !path.starts_with(N64)
+        })
+        .collect()
+}
+
+/// `contents` with the entry at the path `from`, and every entry below it, put at the path `to`
+/// instead, or left out where `to` is none; each path with `/` between its names.
+fn moved(contents: &Contents, from: &str, to: Option<&str>) -> Contents {
+    let below = format!("{from}/");
+    contents
+        .iter()
+        .filter_map(|(path, entry)| {
+            let rest = if path == from {
+                ""
+            } else if let Some(rest) = path.strip_prefix(&below) {
+                rest
+            } else {
+                return Some((path.clone(), entry.clone()));
+            };
+            let to = to?;
+            let path = if rest.is_empty() {
+                to.to_owned()
+            } else {
+                format!("{to}/{rest}")
+            };
+            Some((path, entry.clone()))
+        })
+        .collect()
+}
+
+/// The path of the entry `name` of the N64 expansion's folder in an installation, as [`contents`]
+/// names it.
+fn n64_entry(name: &str) -> String {
+    format!("{N64}/{name}")
+}
+
+/// The path of the N64 expansion's receipt in the installation at `root`.
+fn n64_receipt(root: &Path) -> PathBuf {
+    root.join(N64).join(EXPANSION_RECEIPT)
+}
+
+/// The phase the N64 expansion's journal in the installation at `root` records, as the journal
+/// writes it; `None` when none stands.
+fn journal_phase(root: &Path) -> Option<String> {
+    let path = root.join(STATE_DIR).join(JOURNAL_DIR).join(N64_JOURNAL);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
+        Err(error) => panic!("{}: {error}", path.display()),
+    };
+    let journal: Value = serde_json::from_slice(&bytes).unwrap();
+    let phase = journal["phase"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{journal}"));
+    Some(phase.to_owned())
+}
+
+/// The N64 expansion's stagings in the state folder of the installation at `root`.
+fn n64_stagings(root: &Path) -> Vec<String> {
+    folder_names(&root.join(STATE_DIR))
+        .unwrap()
+        .into_iter()
+        .filter(|name| name.starts_with(N64_STAGING_PREFIX))
+        .collect()
+}
+
+/// What an install of the N64 expansion that nothing stopped left of an installation: every entry,
+/// and what the receipt beside the tree holds.
+struct Installed {
+    /// Every entry, as [`contents`] gives them.
+    contents: Contents,
+    /// The receipt.
+    receipt: String,
+}
+
+impl Installed {
+    /// What the install left of the installation at `root`.
+    fn of(root: &Path) -> Installed {
+        Installed {
+            contents: contents(root),
+            receipt: fs::read_to_string(n64_receipt(root)).unwrap(),
+        }
+    }
+
+    /// What an install of the same dump into the same base holds, which the installation at `root`
+    /// holds when it left one: these entries, the receipt byte for byte but for the time it
+    /// records the tree was installed and checked, which the system's clock gives each install. A
+    /// receipt missing at `root` gives these entries as they are, which a comparison then refuses.
+    fn at(&self, root: &Path) -> Contents {
+        let Ok(receipt) = fs::read_to_string(n64_receipt(root)) else {
+            return self.contents.clone();
+        };
+        let ours = install_time(&self.receipt);
+        let theirs = install_time(&receipt);
+        assert_eq!(theirs.len(), ours.len(), "{receipt}");
+        // Once as the install's time and once as the check's.
+        assert_eq!(self.receipt.matches(&ours).count(), 2, "{}", self.receipt);
+        let expected = self.receipt.replace(&ours, &theirs);
+        let mut entries = self.contents.clone();
+        entries.insert(
+            n64_entry(EXPANSION_RECEIPT),
+            Some(sha256_hex(expected.as_bytes())),
+        );
+        entries
+    }
+}
+
+/// When the expansion receipt `receipt` says its tree was installed, which an install's receipt
+/// gives as the time of its check too.
+#[track_caller]
+fn install_time(receipt: &str) -> String {
+    let value: Value = serde_json::from_str(receipt).unwrap();
+    let installed = value["installed"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{value}"));
+    assert_eq!(value["checked"], installed, "{value}");
+    installed.to_owned()
+}
+
+/// What a kill at one pass of a change to the N64 expansion leaves, and what the next start's
+/// recovery makes of it.
+#[derive(Clone, Copy, Debug)]
+struct Kill {
+    /// The phase the change's journal was left at, as the journal writes it; `None` where none
+    /// stands.
+    phase: Option<&'static str>,
+    /// What the recovery's `n64:` line reports of the change.
+    outcome: &'static str,
+    /// Whether the expansion is left as the change leaves it, rather than as it stood before.
+    changed: bool,
+}
+
+/// A kill before the change's journal was written: its staging alone, which the next start sweeps.
+const BEFORE_THE_JOURNAL: Kill = Kill {
+    phase: None,
+    outcome: "nothing",
+    changed: false,
+};
+
+/// A kill once everything was staged and before anything moved: the change taken back.
+const STAGED: Kill = Kill {
+    phase: Some("staged"),
+    outcome: "rolledBack",
+    changed: false,
+};
+
+/// A kill while the change's moves were under way, before what decides it was moved: the change
+/// taken back.
+const TAKEN_BACK: Kill = Kill {
+    phase: Some("swapping"),
+    outcome: "rolledBack",
+    changed: false,
+};
+
+/// A kill while the change's moves were under way, once what decides it was moved, or at any move
+/// of a removal: the change finished.
+const FINISHED: Kill = Kill {
+    phase: Some("swapping"),
+    outcome: "finished",
+    changed: true,
+};
+
+/// A kill once the change stood, its cleanup left: the cleanup done.
+const COMMITTED: Kill = Kill {
+    phase: Some("committed"),
+    outcome: "cleanedUp",
+    changed: true,
+};
+
+/// A kill once the change's journal was gone: nothing left to do.
+const AFTER_THE_JOURNAL: Kill = Kill {
+    phase: None,
+    outcome: "nothing",
+    changed: true,
+};
+
+/// Each point a change passes, by the name the fault variable takes, with what a kill at each of
+/// its passes leaves, in turn.
+type Passes = [(&'static str, &'static [Kill])];
+
+/// The passes of an install of the N64 expansion into an installation without its folder: the
+/// tree extracted, its receipt staged and the journal written as staged; the journal moved to
+/// swapping, and to committed; the expansion's folder made, the tree put in place and then the
+/// receipt, which decides it; the staging removed, then the journal.
+const INSTALL_PASSES: [(&str, &[Kill]); 4] = [
+    (
+        EXPANSION_STAGE,
+        &[BEFORE_THE_JOURNAL, BEFORE_THE_JOURNAL, STAGED],
+    ),
+    (EXPANSION_COMMIT, &[TAKEN_BACK, COMMITTED]),
+    (EXPANSION_PUBLISH, &[TAKEN_BACK, FINISHED, FINISHED]),
+    (EXPANSION_CLEANUP, &[COMMITTED, AFTER_THE_JOURNAL]),
+];
+
+/// The passes of the moves of a removal of the N64 expansion, on and alone in its folder: the tree
+/// moved out, then the receipt; a removal is finished whatever it has moved.
+const REMOVAL_RETIRE_PASSES: [(&str, &[Kill]); 1] = [(EXPANSION_RETIRE, &[FINISHED, FINISHED])];
+
+/// The passes of a switch of the N64 expansion off: its journal written; the tree renamed, which
+/// decides it; the journal removed.
+const SWITCH_PASSES: [(&str, &[Kill]); 3] = [
+    (EXPANSION_COMMIT, &[TAKEN_BACK]),
+    (EXPANSION_PUBLISH, &[FINISHED]),
+    (EXPANSION_CLEANUP, &[AFTER_THE_JOURNAL]),
+];
+
+/// A change to the N64 expansion that the kill tests make through the program, and what it
+/// leaves.
+struct KilledChange<'a> {
+    /// The words of `--expansion` that ask for it, after the installation's folder.
+    action: &'a [&'a OsStr],
+    /// Lays out what stands before it in the installation at the root it is given.
+    lay: &'a dyn Fn(&Path),
+    /// The phases a run of it that nothing stops goes through, in turn.
+    phases: &'a [&'a str],
+    /// What such a run reports once the change stands.
+    made: &'a [String],
+    /// The expansion's state as `--expansions` reports it before the change, then once it stands.
+    states: [&'a str; 2],
+    /// What the installation at the root it is given holds once the change stands there, from what
+    /// it held before.
+    after: &'a dyn Fn(&Contents, &Path) -> Contents,
+    /// Each point it passes, with what a kill at each pass leaves.
+    passes: &'a Passes,
+}
+
+/// Makes `change` in a fresh installation for each run, in a folder of `dir`'s own named after the
+/// pass, for `platform`: killed at each pass of each point it names in turn, then once past the
+/// last pass of each, where it must run to its end and stand. After each kill, recovers the
+/// installation through the program as the next start does, and holds what the kill left, what the
+/// recovery reported and what it left to what `change` says: the installation as it stood before
+/// the change, or as the change leaves it, every entry outside the expansion's folder and the
+/// launcher's state as it was, to its time of change.
+fn every_pass_recovers(dir: &Path, platform: Platform, change: &KilledChange<'_>) {
+    let program = Path::new(PROGRAM);
+    for &(point, kills) in change.passes {
+        for at in 1..=kills.len() + 1 {
+            let fault = format!("{point}:{at}");
+            let root = expansion_base(dir, &fault.replace([':', '.'], "-"), platform);
+            (change.lay)(&root);
+            backdate(&root).unwrap();
+            let before = contents(&root);
+            let rest = rest_of(&root);
+            let ran = change_n64(program, &root, change.action, Some(&fault));
+            let Some(kill) = kills.get(at - 1) else {
+                // Past the point's last pass: the change runs to its end.
+                assert_eq!(ran.status.code(), Some(0), "{fault}: {ran:?}");
+                assert_eq!(text(&ran.stderr), "", "{fault}: {ran:?}");
+                let out = text(&ran.stdout);
+                assert_eq!(phases_of(out), change.phases, "{fault}: {ran:?}");
+                assert_eq!(results(out), change.made, "{fault}: {ran:?}");
+                let after = (change.after)(&before, &root);
+                assert_settled(&root, (&after, change.states[1]), &rest, &fault);
+                continue;
+            };
+            assert_eq!(ran.status.code(), Some(KILLED), "{fault}: {ran:?}");
+            assert_eq!(text(&ran.stderr), "", "{fault}: {ran:?}");
+            assert!(results(text(&ran.stdout)).is_empty(), "{fault}: {ran:?}");
+            assert_eq!(journal_phase(&root).as_deref(), kill.phase, "{fault}");
+            // A kill before the journal leaves the staging alone, which the next start sweeps.
+            let swept = if kill.phase.is_none() && !kill.changed {
+                let stagings = n64_stagings(&root);
+                assert_eq!(stagings.len(), 1, "{fault}: {stagings:?}");
+                stagings
+            } else {
+                Vec::new()
+            };
+
+            let recovered =
+                run_program(program, None, &[OsStr::new("--recover"), root.as_os_str()]);
+            assert_eq!(recovered.status.code(), Some(0), "{fault}: {recovered:?}");
+            assert_eq!(text(&recovered.stderr), "", "{fault}: {recovered:?}");
+            let out = text(&recovered.stdout);
+            let phases: &[&str] = match (kill.phase, swept.is_empty()) {
+                (Some(_), _) => &[RECOVER_EXPANSION.0, FINISH_CLEANUP.0],
+                (None, false) => &[FINISH_CLEANUP.0],
+                (None, true) => &[],
+            };
+            assert_eq!(phases_of(out), phases, "{fault}: {recovered:?}");
+            let mut lines = vec![
+                "install: nothing".to_owned(),
+                "update: nothing".to_owned(),
+                format!("{N64}: {}", kill.outcome),
+                "dreamcast: nothing".to_owned(),
+            ];
+            lines.extend(swept.iter().map(|name| format!("swept: {name}")));
+            assert_eq!(results(out), lines, "{fault}: {recovered:?}");
+            let (expected, state) = if kill.changed {
+                ((change.after)(&before, &root), change.states[1])
+            } else {
+                (before, change.states[0])
+            };
+            assert_settled(&root, (&expected, state), &rest, &fault);
+        }
+    }
+}
+
+/// Checks that the installation at `root` holds `expected`, nothing of a change to an expansion
+/// left in its state folder, and that `--expansions` reports the N64 expansion in `state`, with no
+/// change of its own left unfinished and no cleanup pending; and that every entry outside the
+/// expansion's folder and the launcher's state is as `rest`, to its time of change.
+#[track_caller]
+fn assert_settled(
+    root: &Path,
+    (expected, state): (&Contents, &str),
+    rest: &BTreeMap<PathBuf, EntryState>,
+    context: &str,
+) {
+    assert_eq!(contents(root), *expected, "{context}");
+    assert!(
+        rest_of(root) == *rest,
+        "{context}: what lies outside the expansion's folder changed"
+    );
+    let report = n64_report(Path::new(PROGRAM), root);
+    assert_eq!(report["state"], state, "{context}: {report}");
+    assert_eq!(report["reason"], Value::Null, "{context}: {report}");
+    assert_eq!(report["cleanupPending"], false, "{context}: {report}");
+}
+
+#[test]
+fn an_expansion_installed_without_a_window_is_found_by_the_game_search() {
+    let Some(platform) = this_platform() else {
+        return;
+    };
+    let _one = one_run_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    // A base installed from a disc's image by a launcher file without a window, a save of the
+    // player's in it.
+    let inputs = InstallInputs::new(dir.path(), platform, &kill_test_game(platform));
+    let root = dir.path().join(GAME);
+    let output = inputs.install(&root, None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(results(text(&output.stdout)), [installed_line(&root)]);
+    fs::write(root.join(SAVES_FOLDER).join(SAVE), SAVE_BYTES).unwrap();
+    let dump = n64_dump(dir.path());
+    backdate(&root).unwrap();
+    let rest = rest_of(&root);
+
+    // The same launcher file installs the N64 expansion from the tests' own ROM.
+    let add = [OsStr::new(ADD_ACTION), dump.as_os_str()];
+    let output = change_n64(&inputs.launcher, &root, &add, None);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(text(&output.stderr), "", "{output:?}");
+    let out = text(&output.stdout);
+    assert_eq!(phases_of(out), N64_INSTALL_PHASES, "{output:?}");
+    assert_eq!(results(out), n64_installed(), "{output:?}");
+
+    // Its tree is the one the program's extraction writes for the same ROM.
+    let extraction = dir.path().join(EXTRACTION);
+    let args = [
+        OsStr::new("--extract"),
+        OsStr::new(N64),
+        dump.as_os_str(),
+        OsStr::new("--output"),
+        extraction.as_os_str(),
+        OsStr::new("--strict"),
+        OsStr::new("script"),
+    ];
+    let extracted = run_program(Path::new(PROGRAM), None, &args);
+    assert_eq!(extracted.status.code(), Some(0), "{extracted:?}");
+    let tree = root.join(N64).join(EXTRACTED);
+    assert!(
+        tree_entries(&tree) == tree_entries(&extraction),
+        "the installed tree is not the extraction's"
+    );
+
+    // Reported on, the expansion is on, and the copy the game would use is its own tree, whose
+    // two maps it lists.
+    let report = n64_report(&inputs.launcher, &root);
+    assert_eq!(report["state"], ON, "{report}");
+    assert_eq!(report["trees"], serde_json::json!([EXTRACTED]), "{report}");
+    assert_eq!(report["cleanupPending"], false, "{report}");
+    assert_eq!(report["receipt"]["verified"], "cartridge", "{report}");
+    let levels = strip_verbatim(&fs::canonicalize(tree.join(LEVELS)).unwrap());
+    assert_eq!(report["used"]["place"], "own", "{report}");
+    assert_eq!(
+        report["used"]["levels"],
+        levels.display().to_string(),
+        "{report}"
+    );
+    assert_eq!(report["used"]["maps"], 2, "{report}");
+
+    // Nothing but the expansion's folder changed: the game stands as its install left it, the
+    // player's save among it, and the launcher's state holds what an installation keeps once its
+    // jobs are done; the image, the launcher file and the dump are as they were.
+    assert!(
+        rest_of(&root) == rest,
+        "what lies outside the expansion's folder changed"
+    );
+    assert_eq!(inspect_json(&root)["state"], "installed");
+    let state = root.join(STATE_DIR);
+    assert_eq!(
+        folder_names(&state).unwrap(),
+        [DISC_FILES, JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE]
+    );
+    assert!(folder_names(&state.join(JOURNAL_DIR)).unwrap().is_empty());
+    inputs.assert_untouched();
+    assert!(
+        fs::read(&dump).unwrap() == expansion_rom().bytes,
+        "the dump changed"
+    );
+}
+
+#[test]
+fn an_expansion_install_killed_at_each_expansion_point_recovers() {
+    let Some(platform) = this_platform() else {
+        return;
+    };
+    let _one = one_run_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    let dump = n64_dump(dir.path());
+    // What an install nothing stops leaves, which a recovery that finishes one leaves too.
+    let reference = expansion_base(dir.path(), REFERENCE, platform);
+    install_n64(&reference, &dump);
+    let installed = Installed::of(&reference);
+    let add = [OsStr::new(ADD_ACTION), dump.as_os_str()];
+    let made = n64_installed();
+    every_pass_recovers(
+        dir.path(),
+        platform,
+        &KilledChange {
+            action: &add,
+            lay: &|_| {},
+            phases: &N64_INSTALL_PHASES,
+            made: &made,
+            states: [ABSENT, ON],
+            after: &|_, root| installed.at(root),
+            passes: &INSTALL_PASSES,
+        },
+    );
+    assert!(
+        fs::read(&dump).unwrap() == expansion_rom().bytes,
+        "the dump changed"
+    );
+}
+
+#[test]
+fn an_expansion_removal_killed_at_each_retire_recovers() {
+    let Some(platform) = this_platform() else {
+        return;
+    };
+    let _one = one_run_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    let dump = n64_dump(dir.path());
+    let remove = [OsStr::new(REMOVE_ACTION)];
+    let made = [
+        format!("removed: {N64}"),
+        format!("retired: {EXTRACTED}"),
+        format!("retired: {EXPANSION_RECEIPT}"),
+    ];
+    // Removed, the expansion's folder goes with the names the launcher owns, since nothing else
+    // stood in it; the player's save stays as it was.
+    every_pass_recovers(
+        dir.path(),
+        platform,
+        &KilledChange {
+            action: &remove,
+            lay: &|root| install_n64(root, &dump),
+            phases: &REMOVAL_PHASES,
+            made: &made,
+            states: [ON, ABSENT],
+            after: &|before, _| moved(before, N64, None),
+            passes: &REMOVAL_RETIRE_PASSES,
+        },
+    );
+}
+
+#[test]
+fn a_switch_killed_at_each_pass_recovers() {
+    let Some(platform) = this_platform() else {
+        return;
+    };
+    let _one = one_run_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    let dump = n64_dump(dir.path());
+    let off = [OsStr::new(OFF_ACTION)];
+    let made = [format!("switched: {N64} {OFF_ACTION}")];
+    let (on_tree, off_tree) = (n64_entry(EXTRACTED), n64_entry(EXTRACTED_OFF));
+    // Switched off, the tree stands byte for byte under the other name, beside the same receipt.
+    every_pass_recovers(
+        dir.path(),
+        platform,
+        &KilledChange {
+            action: &off,
+            lay: &|root| install_n64(root, &dump),
+            phases: &SWITCH_PHASES,
+            made: &made,
+            states: [ON, OFF],
+            after: &|before, _| moved(before, &on_tree, Some(&off_tree)),
+            passes: &SWITCH_PASSES,
+        },
+    );
 }
 
 /// Runs the program's signing of the checksum list at `list` for the release `release`, to its end.
