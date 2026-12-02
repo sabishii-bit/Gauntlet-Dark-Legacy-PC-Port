@@ -457,8 +457,9 @@ pub(super) mod tests {
         rename_noreplace, state_json, strip_verbatim,
     };
     use gdl_fixtures::{
-        DiscSet, Edc, EntryState, backdate, expansion_rom, link_folder, make_alpha_markers, map_at,
-        pretty_json, set_game_code, snapshot, synthetic_iso, tree_entries,
+        DiscSet, Edc, EntryState, SparseFile, backdate, expansion_rom, link_folder,
+        make_alpha_markers, map_at, pretty_json, set_game_code, snapshot, synthetic_iso,
+        tree_entries,
     };
     use gdl_media::{DumpRefusal, N64Rom, Sha256Digest, US_DISC, identify};
     use serde_json::{Value, json};
@@ -475,7 +476,7 @@ pub(super) mod tests {
     use crate::expansions::{
         EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, ExpansionError,
         ExpansionFailure, ExpansionInstalled, ExpansionNotice, ExpansionReceipt, ExpansionRefusal,
-        ExpansionSource, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, N64_JOURNAL,
+        ExpansionSource, ExpansionState, MAX_EXPANSION_RECEIPT_LEN, MAX_SOURCE_TRACKS, N64_JOURNAL,
         N64_RETIRED_PREFIX, PlannedChange, PlayerFiles, ReceiptRead, SpaceRule, StatusReason,
         TreeName, VerifiedBy, journal_name, status, tree_size,
     };
@@ -965,6 +966,79 @@ pub(super) mod tests {
         let done = installed_with(&root, Expansion::Dreamcast, &sheet, &identity).unwrap();
         assert_eq!(done.receipt.verified, VerifiedBy::Identity.as_str());
         assert_eq!(tree_entries(&tree_at(&root, Expansion::Dreamcast)), tree);
+    }
+
+    /// The full disc set the tests hold to their trust, with audio tracks added after its own so
+    /// that its cue sheet lists `tracks` tracks, each added in a file of its own of one sector of
+    /// silence: a sheet the extractor reads whatever its count, though no pressed disc's passes
+    /// 99.
+    fn disc_of_tracks(tracks: usize) -> DiscSet {
+        let mut set = DiscSet::full(Edc::Computed);
+        let sheet = set.sheet.clone();
+        let mut text = String::from_utf8(set.file(&sheet).contents()).unwrap();
+        // The full set lists tracks 03 to 05; those added are numbered on from 06.
+        for number in 6..=tracks + 2 {
+            text.push_str(&format!(
+                "FILE \"track{number}.bin\" BINARY\r\n  TRACK {number:02} AUDIO\r\n    INDEX 01 \
+                 00:00:00\r\n"
+            ));
+        }
+        *set.file_mut(&sheet) = SparseFile::holding(text.into_bytes());
+        set.with_audio_files()
+    }
+
+    #[test]
+    fn a_sheet_of_more_tracks_than_a_disc_holds_is_refused_as_its_plan_refuses_it() {
+        // A disc's receipt records every track its sheet lists, up to as many as a disc holds: an
+        // install from a sheet that lists more would publish a receipt the launcher cannot read.
+        let cancel = Cancel::default();
+        let settings = standing_in(&NoFaults, &FOLDERS);
+        for tracks in [MAX_SOURCE_TRACKS, MAX_SOURCE_TRACKS + 1] {
+            let (dir, root) = installation();
+            let sheet = disc_of_tracks(tracks)
+                .write(&folder_in(dir.path(), "disc"))
+                .unwrap();
+            let before = as_it_is(&root);
+            let job = quiet(&cancel);
+            let plan = plan_asked_with(
+                &root,
+                Expansion::Dreamcast,
+                &sheet,
+                Asked::Install,
+                &running(),
+                &job,
+                &settings,
+            );
+            let done = installed_with(&root, Expansion::Dreamcast, &sheet, &settings);
+            if tracks > MAX_SOURCE_TRACKS {
+                let planned = plan.unwrap_err();
+                let error = refused(done, "tooManyTracks");
+                for refusal in [planned, error] {
+                    assert!(
+                        matches!(refusal, ExpansionError::TooManyTracks { tracks: listed }
+                            if listed == tracks),
+                        "{refusal:?}"
+                    );
+                }
+                assert_eq!(as_it_is(&root), before);
+                assert_eq!(leftovers(&root), Vec::<String>::new());
+            } else {
+                assert!(plan.is_ok(), "{plan:?}");
+                let done = done.unwrap();
+                match &done.receipt.source {
+                    Some(ExpansionSource::Disc(disc)) => assert_eq!(disc.tracks.len(), tracks),
+                    other => panic!("{other:?}"),
+                }
+                // The receipt written reads back as one of the launcher's own.
+                let read = ExpansionReceipt::read(
+                    &receipt_at(&root, Expansion::Dreamcast),
+                    Expansion::Dreamcast,
+                    &running(),
+                    EXPANSION_LAYOUT,
+                );
+                assert_eq!(read, Ok(ReceiptRead::Writable(Box::new(done.receipt))));
+            }
+        }
     }
 
     #[test]

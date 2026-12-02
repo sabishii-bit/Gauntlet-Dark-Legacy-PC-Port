@@ -35,7 +35,9 @@ pub const EXPANSION_LAYOUT: u64 = 1;
 /// The most bytes an expansion's receipt may hold: as many as an installation's.
 pub const MAX_EXPANSION_RECEIPT_LEN: u64 = MAX_RECEIPT_LEN;
 
-/// The most tracks a disc's receipt may list: a disc's sheet numbers its tracks from 1 to 99.
+/// The most tracks a disc's receipt may list: a disc's sheet numbers its tracks from 1 to 99. An
+/// install or a repair refuses a sheet that lists more before it reads the disc, so that it never
+/// writes a receipt the launcher cannot read.
 pub const MAX_SOURCE_TRACKS: usize = 99;
 
 /// The first layout of a tree.

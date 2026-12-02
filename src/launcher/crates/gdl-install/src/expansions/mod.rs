@@ -364,6 +364,15 @@ pub enum ExpansionError {
         /// What identifying it found.
         refusal: DumpRefusal,
     },
+    /// The disc's sheet lists more tracks than a disc holds, and than its receipt may record:
+    /// more than [`MAX_SOURCE_TRACKS`].
+    #[error(
+        "The disc's sheet lists {tracks} tracks, more than the {MAX_SOURCE_TRACKS} a disc holds"
+    )]
+    TooManyTracks {
+        /// How many tracks the sheet lists.
+        tracks: usize,
+    },
     /// The check or the extraction refused the dump or failed. A stop the job asked for is
     /// [`ExpansionError::Cancelled`].
     #[error(transparent)]
@@ -463,6 +472,7 @@ impl ExpansionError {
             ExpansionError::Dump(error) => error.rule(),
             ExpansionError::WrongSlot { .. } => "wrongSlot",
             ExpansionError::Refused { refusal } => refusal.as_str(),
+            ExpansionError::TooManyTracks { .. } => "tooManyTracks",
             ExpansionError::Extract(error) => error.rule(),
             ExpansionError::Verify(error) => error.rule(),
             ExpansionError::Damaged { .. } => "damaged",
@@ -670,6 +680,10 @@ pub(crate) mod tests {
                 "cdi",
             ),
             (
+                ExpansionError::TooManyTracks { tracks: 100 },
+                "tooManyTracks",
+            ),
+            (
                 ExpansionError::Extract(ExtractError::Refused {
                     refusal: DumpRefusal::HashMismatch,
                 }),
@@ -722,6 +736,10 @@ pub(crate) mod tests {
         assert_eq!(
             ExpansionError::Conflict.to_string(),
             "Both extracted and extracted.off stand; keep one first"
+        );
+        assert_eq!(
+            ExpansionError::TooManyTracks { tracks: 100 }.to_string(),
+            "The disc's sheet lists 100 tracks, more than the 99 a disc holds"
         );
         assert_eq!(
             ExpansionError::TooLong { units: 200 }.to_string(),

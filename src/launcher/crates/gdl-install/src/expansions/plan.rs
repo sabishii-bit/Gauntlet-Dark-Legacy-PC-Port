@@ -18,7 +18,7 @@ use super::ExpansionError;
 use super::judge::{Judged, Judging, judge_unlocked};
 use super::look::{TREE_BOUNDS, TreeSize, WalkBounds, tree_size_within};
 use super::names::{EXPANSION_RECEIPT, TreeName};
-use super::receipt::VerifiedBy;
+use super::receipt::{MAX_SOURCE_TRACKS, VerifiedBy};
 use super::settings::ExpansionSettings;
 use super::status::{ExpansionStatus, status_with};
 use super::toggle::switched_to;
@@ -115,14 +115,16 @@ pub struct ExpansionPlan {
 /// install's, an update's or the expansion's own journal that cannot be read), a later launcher's
 /// state, a launcher older than the installed release, a path the game does not reach files
 /// below, a link or what the launcher does not write at its names, both trees, a receipt a later
-/// launcher wrote, and on Unix a folder on another device than the launcher's state. The dump's path is then read by its names, as the
-/// extraction scripts read one, and the dump identified by its content: a container the launcher
-/// does not read, or content it does not know, is refused, and so is a dump for another console.
-/// A repair or a replace is refused when the dump it reads, or the one its receipt remembers, or
-/// the game's save folder, lies inside what it puts aside. The dump is then held to the shipped
-/// trust as the change holds it: an N64 ROM read whole and checked, a Dreamcast disc opened and
-/// measured, no disc file but SIZES.ROM read. Last, the room on the volume of the launcher's state
-/// is measured against what the change needs. Room never refuses a plan: the change does.
+/// launcher wrote, and on Unix a folder on another device than the launcher's state. The dump's
+/// path is then read by its names, as the extraction scripts read one, and the dump identified by
+/// its content: a container the launcher does not read, or content it does not know, is refused,
+/// and so are a dump for another console and a disc whose sheet lists more tracks than a disc
+/// holds. A repair or a replace is refused when the dump it reads, or the one its receipt
+/// remembers, or the game's save folder, lies inside what it puts aside. The dump is then held to
+/// the shipped trust as the change holds it: an N64 ROM read whole and checked, a Dreamcast disc
+/// opened and measured, no disc file but SIZES.ROM read. Last, the room on the volume of the
+/// launcher's state is measured against what the change needs. Room never refuses a plan: the
+/// change does.
 pub fn plan(
     root: &Path,
     expansion: Expansion,
@@ -570,7 +572,10 @@ pub(super) struct PlayersDump {
 impl PlayersDump {
     /// The dump at `dump` for `expansion`, identified as [`identify_dump`] identifies it: one in a
     /// container the launcher does not read, or of content it does not know, is
-    /// [`ExpansionError::Refused`], and one for another console [`ExpansionError::WrongSlot`].
+    /// [`ExpansionError::Refused`], and one for another console [`ExpansionError::WrongSlot`]. A
+    /// disc whose sheet lists more tracks than a disc holds is
+    /// [`ExpansionError::TooManyTracks`], before anything of it is read past its identity: the
+    /// receipt of a tree records every track of its disc, and could not record them all.
     pub(super) fn identify(
         expansion: Expansion,
         dump: &Path,
@@ -584,6 +589,13 @@ impl PlayersDump {
             IdentifyError::Refused(refusal) => ExpansionError::Refused { refusal },
             IdentifyError::WrongSlot(found) => ExpansionError::WrongSlot { found },
         })?;
+        if let Source::Dreamcast { tracks, .. } = &source
+            && tracks.len() > MAX_SOURCE_TRACKS
+        {
+            return Err(ExpansionError::TooManyTracks {
+                tracks: tracks.len(),
+            });
+        }
         Ok(PlayersDump {
             read_at,
             files,

@@ -868,14 +868,15 @@ pub fn expansion_state(state: ExpansionState) -> Option<&'static str> {
 /// `expansion.playerFilesInside`; and an expansion's folder on another volume or mount than the
 /// launcher's state `io.failed`. A reader's failure reports what [`media`] gives it, a dump for
 /// another console is `source.wrongSlot`, one refused for its container or content what
-/// [`dump_refusal`] gives the refusal, the dump's check or extraction what [`extract`] gives it,
-/// and a check of a tree what [`verify`] gives it. A volume found too small for the new tree,
-/// before it is written, is `expansion.spaceForRepair` where removing the old tree would make the
-/// room, else `space.insufficient`. A move that Windows refused for another program's hold or the
-/// folder's permissions is `expansion.inUse`, and moves that can be neither finished nor taken back
-/// `recover.failed`. A file operation reports what [`files`] gives it, and the system's refusal to
-/// look at, list or change a path what it answered: `space.ranOut` when the disk was full or the
-/// quota spent, else `io.failed`.
+/// [`dump_refusal`] gives the refusal, a disc whose sheet lists more tracks than a disc holds
+/// `source.damaged`, as a GDI that counts more is, the dump's check or extraction what [`extract`]
+/// gives it, and a check of a tree what [`verify`] gives it. A volume found too small for the new
+/// tree, before it is written, is `expansion.spaceForRepair` where removing the old tree would make
+/// the room, else `space.insufficient`. A move that Windows refused for another program's hold or
+/// the folder's permissions is `expansion.inUse`, and moves that can be neither finished nor taken
+/// back `recover.failed`. A file operation reports what [`files`] gives it, and the system's
+/// refusal to look at, list or change a path what it answered: `space.ranOut` when the disk was
+/// full or the quota spent, else `io.failed`.
 pub fn expansion(error: &ExpansionError) -> Report {
     match error {
         ExpansionError::Cancelled => Report::Cancelled,
@@ -902,6 +903,7 @@ pub fn expansion(error: &ExpansionError) -> Report {
         ExpansionError::Dump(error) => media(error),
         ExpansionError::WrongSlot { .. } => Report::Error(SOURCE_WRONG_SLOT),
         ExpansionError::Refused { refusal } => Report::Error(dump_refusal(*refusal)),
+        ExpansionError::TooManyTracks { .. } => Report::Error(SOURCE_DAMAGED),
         ExpansionError::Extract(error) => extract(error),
         ExpansionError::Verify(error) => verify(error),
         ExpansionError::Space { .. } => Report::Error(SPACE_INSUFFICIENT),
@@ -2780,6 +2782,10 @@ mod tests {
             (
                 ExpansionError::WrongSlot { found: None },
                 "source.wrongSlot",
+            ),
+            (
+                ExpansionError::TooManyTracks { tracks: 100 },
+                "source.damaged",
             ),
             (ExpansionError::Damaged { damage: 2 }, "expansion.damaged"),
             (
