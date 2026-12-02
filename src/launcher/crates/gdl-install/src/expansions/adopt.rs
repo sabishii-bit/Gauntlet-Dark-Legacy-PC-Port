@@ -156,10 +156,10 @@ mod tests {
     use gdl_extract::{DamageKind, Expansion, N64_MANIFEST, verify_tree};
     use gdl_files::{Cancel, Hold, Job, PhaseId, Progress, RelPath, rename_noreplace};
     use gdl_fixtures::{link_folder, pretty_json, snapshot, tree_entries};
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     use super::adopt_with;
-    use crate::expansions::check::tests::{assert_state, n64_journal};
+    use crate::expansions::check::tests::{assert_state, damage_a_listed_file, n64_journal};
     use crate::expansions::install::tests::{
         Dumps, FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, contents, installed,
         installed_with, journal_at, leftovers, n64_dump, quiet, receipt_bytes, recovered_at,
@@ -333,24 +333,10 @@ mod tests {
         let (_dir, root) = installation();
         lay_foreign(&root);
         let tree = tree_at(&root, N64);
-        // A file the manifest lists, of the size it records but not of its bytes.
-        let manifest: Value =
-            serde_json::from_slice(&fs::read(tree.join(N64_MANIFEST)).unwrap()).unwrap();
-        let listed = manifest["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["size"].as_u64() > Some(0))
-            .unwrap()["path"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        // The check names the file and what is wrong with it.
+        // A file the manifest lists, of the size it records but not of its bytes, which the check
+        // names with what is wrong with it.
+        let listed = damage_a_listed_file(&tree);
         let cancel = Cancel::default();
-        let file = tree.join(&listed);
-        let mut bytes = fs::read(&file).unwrap();
-        bytes[0] ^= 0xFF;
-        fs::write(&file, &bytes).unwrap();
         let report = verify_tree(&tree, N64, None, &quiet(&cancel)).unwrap();
         assert!(
             report

@@ -506,6 +506,48 @@ pub(super) mod tests {
         }
     }
 
+    /// A progress that remembers the last file a read of a tree tells it of and, when asked to,
+    /// cancels the job at the read's last advance, once every byte its manifests expect was read
+    /// or passed over.
+    pub(in crate::expansions) struct LastAdvance<'a> {
+        /// The job's cancel, asked to stop at the last advance; none to leave the job be.
+        pub(in crate::expansions) cancel: Option<&'a Cancel>,
+        /// The file the last advance told of.
+        pub(in crate::expansions) last: Mutex<Option<String>>,
+    }
+
+    impl Progress for LastAdvance<'_> {
+        fn phase(&self, _: PhaseId) {}
+
+        fn advance(&self, done: u64, total: u64, item: Option<&RelPath>) {
+            *self.last.lock().unwrap() = item.map(|item| item.as_str().to_owned());
+            if let Some(cancel) = self.cancel.filter(|_| done == total) {
+                cancel.cancel();
+            }
+        }
+    }
+
+    /// Changes a byte of a file the manifest of the N64 tree at `tree` lists, keeping its size, so
+    /// that a read of the tree finds its digest wrong; gives the file's path in the tree.
+    pub(in crate::expansions) fn damage_a_listed_file(tree: &Path) -> String {
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(tree.join(N64_MANIFEST)).unwrap()).unwrap();
+        let listed = manifest["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["size"].as_u64() > Some(0))
+            .unwrap()["path"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let file = tree.join(&listed);
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[0] ^= 0xFF;
+        fs::write(&file, &bytes).unwrap();
+        listed
+    }
+
     /// Checks `expansion`'s tree `tree` in the installation at `root`, asking the world through
     /// `settings`, with a job nothing cancels and nobody follows.
     fn checked_with(
@@ -705,21 +747,9 @@ pub(super) mod tests {
         let installed = lay_n64(&root);
         let tree = tree_at(&root, N64);
         // A file the manifest lists, of the size it records but not of its bytes.
-        let manifest: Value =
-            serde_json::from_slice(&fs::read(tree.join(N64_MANIFEST)).unwrap()).unwrap();
-        let listed = manifest["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["size"].as_u64() > Some(0))
-            .unwrap()["path"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let listed = damage_a_listed_file(&tree);
         let file = tree.join(&listed);
-        let mut bytes = fs::read(&file).unwrap();
-        bytes[0] ^= 0xFF;
-        fs::write(&file, &bytes).unwrap();
+        let bytes = fs::read(&file).unwrap();
         let done = checked(&root, N64, None).unwrap();
         assert!(
             done.report
@@ -976,25 +1006,6 @@ pub(super) mod tests {
 
     #[test]
     fn a_cancel_once_the_tree_was_read_writes_nothing() {
-        /// A progress that remembers the last file a check tells it of and, when asked to, cancels
-        /// the job at the check's last advance, once every byte its manifests expect was read or
-        /// passed over.
-        struct LastAdvance<'a> {
-            cancel: Option<&'a Cancel>,
-            last: Mutex<Option<String>>,
-        }
-
-        impl Progress for LastAdvance<'_> {
-            fn phase(&self, _: PhaseId) {}
-
-            fn advance(&self, done: u64, total: u64, item: Option<&RelPath>) {
-                *self.last.lock().unwrap() = item.map(|item| item.as_str().to_owned());
-                if let Some(cancel) = self.cancel.filter(|_| done == total) {
-                    cancel.cancel();
-                }
-            }
-        }
-
         let (_dir, root) = installation();
         lay_n64(&root);
         // The last file a check reads, found short, is passed over without a read, so that the

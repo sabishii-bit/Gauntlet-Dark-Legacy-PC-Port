@@ -409,7 +409,7 @@ pub(super) mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use gdl_extract::{Expansion, N64_MANIFEST};
+    use gdl_extract::{Expansion, verify_tree};
     use gdl_files::{
         Cancel, Hold, Job, MAX_JSON_LEN, PhaseId, Progress, RelPath, rename_noreplace,
     };
@@ -420,7 +420,9 @@ pub(super) mod tests {
     use tempfile::TempDir;
 
     use super::{keep_with, remove_with};
-    use crate::expansions::check::tests::{CHECKED_TEXT, a_day_on};
+    use crate::expansions::check::tests::{
+        CHECKED_TEXT, LastAdvance, a_day_on, damage_a_listed_file,
+    };
     use crate::expansions::guard::tests::{naming, write_settings};
     use crate::expansions::install::tests::{
         Dumps, FOLDERS, Heard, Told, UNREADABLE_JOURNAL, as_it_is, bytes_as_they_are, contents,
@@ -531,27 +533,6 @@ pub(super) mod tests {
         let folder = root.join(Expansion::N64.as_str());
         copy_tree(&folder.join(EXTRACTED), &folder.join(EXTRACTED_OFF));
         receipt
-    }
-
-    /// Changes a byte of a file the manifest of the N64 tree at `tree` lists, keeping its size, so
-    /// that a read of the tree finds its digest wrong; gives the file's path in the tree.
-    fn damage_a_listed_file(tree: &Path) -> String {
-        let manifest: Value =
-            serde_json::from_slice(&fs::read(tree.join(N64_MANIFEST)).unwrap()).unwrap();
-        let listed = manifest["files"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["size"].as_u64() > Some(0))
-            .unwrap()["path"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let file = tree.join(&listed);
-        let mut bytes = fs::read(&file).unwrap();
-        bytes[0] ^= 0xFF;
-        fs::write(&file, &bytes).unwrap();
-        listed
     }
 
     /// Every entry of the expansion's folder at `folder`, each with its time of change, but the
@@ -1372,6 +1353,52 @@ pub(super) mod tests {
             assert_eq!(as_it_is(&root), before, "{phase:?}");
             assert_eq!(leftovers(&root), Vec::<String>::new(), "{phase:?}");
         }
+    }
+
+    #[test]
+    fn a_keep_cancelled_once_it_read_the_tree_changes_nothing() {
+        // Cancelled as the read of the tree kept ends, with the game closed so that nothing holds:
+        // the keep looks at the cancel once more before it writes the receipt.
+        let (_dir, root) = installation();
+        lay_copied(&root);
+        let kept = root.join("n64").join(EXTRACTED);
+        // The last file the read reaches, found short, is passed over without a read, so that the
+        // read's last advance comes after the last look the read itself takes at the cancel.
+        let cancel = Cancel::default();
+        let finding = LastAdvance {
+            cancel: None,
+            last: Mutex::new(None),
+        };
+        let job = Job {
+            cancel: &cancel,
+            progress: &finding,
+        };
+        verify_tree(&kept, Expansion::N64, None, &job).unwrap();
+        let last = finding.last.lock().unwrap().take().expect("a file read");
+        let last = kept.join(last);
+        assert!(fs::metadata(&last).unwrap().len() > 0, "{}", last.display());
+        fs::write(&last, b"").unwrap();
+        let before = as_it_is(&root);
+        let cancelling = LastAdvance {
+            cancel: Some(&cancel),
+            last: Mutex::new(None),
+        };
+        let job = Job {
+            cancel: &cancel,
+            progress: &cancelling,
+        };
+        let made = keep_with(
+            &root,
+            Expansion::N64,
+            TreeName::On,
+            &running(),
+            &job,
+            &a_day_on(&NoFaults),
+        );
+        let error = refused(made, "cancelled");
+        assert!(matches!(error, ExpansionError::Cancelled), "{error:?}");
+        assert_eq!(as_it_is(&root), before);
+        assert_eq!(leftovers(&root), Vec::<String>::new());
     }
 
     #[test]
