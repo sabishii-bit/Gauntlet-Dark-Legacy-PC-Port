@@ -85,7 +85,8 @@ pub enum FolderState {
     /// The system refused to let the folder, or the launcher's state in it, be looked at or read.
     Unreadable,
     /// A fresh install's or an update's journal cannot be read as one, or what stands where the
-    /// journals' folder belongs is no folder. It is left for the launcher that wrote it.
+    /// journals' folder belongs is neither a folder nor a link. It is left for the launcher that
+    /// wrote it.
     JournalUnreadable,
     /// The folder holds an alpha installation, known by its names.
     AlphaInstall,
@@ -173,10 +174,11 @@ impl InstallFolder {
     /// - nothing is at the path, whatever lies above it, which leaves a folder yet to be made to
     ///   the job that would make it: [`FolderState::Absent`];
     /// - the folder is refused as [`InstallFolder::at`] refuses it, or cannot be listed;
-    /// - the journals in `.gdl-launcher/journal/`, pending files passed over: something other than
-    ///   a folder at that name gives [`FolderState::JournalUnreadable`]; a link at one, or one the
-    ///   system will not let be read, gives the state of that refusal; a fresh install's or an
-    ///   update's that cannot be read otherwise gives [`FolderState::JournalUnreadable`];
+    /// - the journals in `.gdl-launcher/journal/`, pending files passed over: something at that
+    ///   name that is neither a folder nor a link gives [`FolderState::JournalUnreadable`]; a link
+    ///   at it or at one of them, or one the system will not let be read, gives the state of that
+    ///   refusal; a fresh install's or an update's that cannot be read otherwise gives
+    ///   [`FolderState::JournalUnreadable`];
     ///   else one that a later launcher wrote, or of a kind this launcher does not know, gives
     ///   [`FolderState::NewerLauncher`]; else a fresh install's or an update's gives
     ///   [`FolderState::Pending`], but for an update's journal committed, which decides nothing
