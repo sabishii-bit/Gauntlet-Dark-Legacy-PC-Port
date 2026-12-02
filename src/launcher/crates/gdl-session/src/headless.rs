@@ -8,14 +8,16 @@
 //! feed's newest release or the runtime the program's own file carries, `--recover`, which
 //! recovers whatever jobs a crash or a kill left unfinished in an installation's folder,
 //! `--after-update`, which a launcher copy that an update put in place runs first, to wait for
-//! the launcher that ran the update to exit and to remove the copy it ran from, and
-//! `--expansions`, which reports the state of each Legends expansion in an installation's folder
-//! and the copy of it the game would use. A build with the test hooks also reads a loopback feed
-//! in place of GitHub's, holds the variable that names the fault point it kills itself at to
-//! naming one, and has `--install`, which installs the game from a GameCube disc's image as the
-//! window installs it, so that a rehearsal of an update makes its installation without one, and
-//! `--sign-test`, which signs a checksum list with the tests' own key as the release signing signs
-//! one, so that the rehearsal's release is checked as a signed release is.
+//! the launcher that ran the update to exit and to remove the copy it ran from, `--expansions`,
+//! which reports the state of each Legends expansion in an installation's folder and the copy of
+//! it the game would use, and `--expansion`, which plans a change to one of them, or makes it:
+//! installing it from the player's dump, repairing, removing, switching, checking or adopting its
+//! tree, keeping one of two, or forgetting its dump's path. A build with the test hooks also
+//! reads a loopback feed in place of GitHub's, holds the variable that names the fault point it
+//! kills itself at to naming one, and has `--install`, which installs the game from a GameCube
+//! disc's image as the window installs it, so that a rehearsal of an update makes its installation
+//! without one, and `--sign-test`, which signs a checksum list with the tests' own key as the
+//! release signing signs one, so that the rehearsal's release is checked as a signed release is.
 //! They run before anything builds a window, and what they print is technical text for whoever
 //! runs them, never words for players. A run is handed its arguments, its build, its own file's
 //! sections and the streams to write to, so that every mode runs inside a test as it runs in the
@@ -25,6 +27,7 @@ use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, Write};
+use std::iter::Peekable;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, mpsc};
 #[cfg(feature = "test-hooks")]
@@ -37,7 +40,10 @@ use gdl_files::{
 };
 #[cfg(feature = "test-hooks")]
 use gdl_files::{FilesError, read_bounded};
-use gdl_install::expansions;
+use gdl_install::expansions::{
+    self, ChangeRequest, ExpansionChecked, ExpansionError, ExpansionFailure, ExpansionInstalled,
+    ExpansionNotice, ExpansionReceipt, ExpansionRemoved, ExpansionStatus, PlannedChange, TreeName,
+};
 use gdl_install::{
     AFTER_UPDATE_OPTION, Access, Changes, ComponentAttributes, DestinationReport, FolderError,
     FolderState, INSPECTION_SCHEMA, Inspection, InstallFolder, InstallationSummary, Linger,
@@ -61,7 +67,11 @@ use gdl_release::{MAX_LIST_LEN, SIGNATURE_SUFFIX};
 use serde::Serialize;
 
 use crate::codes::{self, Report};
-use crate::expansion_report::{status_json, status_text};
+use crate::expansion_report::{
+    ADD, ADOPT, CHECK, FORGET, KEEP, OFF, ON, REMOVE, REPAIR, adopted_text, change_plan_text,
+    checked_text, forgotten_text, installed_text, journal_left, plan_text, removed_text,
+    status_json, status_text, switched_text, tree_named,
+};
 use crate::extraction::{
     Counts, ExtractRequest, ExtractSummary, StrictnessChoice, extract_to_new_folder, output_name,
 };
@@ -83,7 +93,9 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --inspect <dir> [--json] | --check-folder <dir> [--json] | \
                      --extract <n64|dreamcast> <dump> --output <dir> [--strict script] | \
                      --check-feed | --update <dir> [--yes] [--offline] | --recover <dir> | \
-                     --after-update <pid> | --expansions <dir> [--json] | --version";
+                     --after-update <pid> | --expansions <dir> [--json] | \
+                     --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|\
+                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | --version";
 
 /// The line that answers arguments the program does not take, in a build with the test hooks,
 /// whose feed modes also read a loopback feed and which also installs and signs with the tests'
@@ -95,6 +107,8 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --check-feed [--feed <url>] | \
                      --update <dir> [--yes] [--offline | --feed <url>] | --recover <dir> | \
                      --after-update <pid> | --expansions <dir> [--json] | \
+                     --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|\
+                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | \
                      --install <image> <dir> | --sign-test <file> <version> | --version";
 
 /// Whether this build carries the test hooks, whose feed modes take [`FEED_OPTION`].
@@ -139,7 +153,7 @@ const CHECK_FEED_OPTION: &str = "--check-feed";
 /// makes it.
 const UPDATE_OPTION: &str = "--update";
 
-/// The option of `--update` that makes the update it plans.
+/// The option of `--update` and `--expansion` that makes the change they plan.
 const YES_OPTION: &str = "--yes";
 
 /// The option of `--update` that asks no release feed, so that only the runtime the program's own
@@ -152,6 +166,10 @@ const RECOVER_OPTION: &str = "--recover";
 /// The mode that reports the state of each Legends expansion in the installation in the folder
 /// after it.
 const EXPANSIONS_OPTION: &str = "--expansions";
+
+/// The mode that plans a change to a Legends expansion, or with `--yes` makes it: the expansion,
+/// the installation's folder and the change follow it.
+const EXPANSION_OPTION: &str = "--expansion";
 
 /// The option of `--check-feed` and `--update` that, in a build with the test hooks, reads the
 /// loopback feed at the URL after it in place of GitHub's.
@@ -170,7 +188,7 @@ const SIGN_TEST_OPTION: &str = "--sign-test";
 /// The options that choose a mode: arguments with none of them are no headless run. The last is
 /// the mode a hand-over starts the launcher copy an update put in place with, the id of the
 /// process that ran the update after it.
-const MODE_OPTIONS: [&str; 10] = [
+const MODE_OPTIONS: [&str; 11] = [
     VERSION_OPTION,
     CHECK_PAYLOAD_OPTION,
     INSPECT_OPTION,
@@ -180,6 +198,7 @@ const MODE_OPTIONS: [&str; 10] = [
     UPDATE_OPTION,
     RECOVER_OPTION,
     EXPANSIONS_OPTION,
+    EXPANSION_OPTION,
     AFTER_UPDATE_OPTION,
 ];
 
@@ -256,11 +275,12 @@ pub fn open_own_file() -> OwnFile {
 /// Runs the headless mode that `args`, the program's arguments after its own name, ask for, and
 /// gives back its exit code; or `None` when no argument is `--check-payload`, `--inspect`,
 /// `--check-folder`, `--extract`, `--check-feed`, `--update`, `--recover`, `--after-update`,
-/// `--expansions` or `--version`, nor in a build with the test hooks `--install` or `--sign-test`,
-/// which is no headless run. A mode writes its report to `out` and a refusal to `err`. Arguments
-/// that ask for a mode in a form it does not take get the usage line on `err` and [`EXIT_USAGE`].
-/// An option's value is the argument after it, which must not be empty or begin with `--`; options
-/// may come in any order, each at most once.
+/// `--expansions`, `--expansion` or `--version`, nor in a build with the test hooks `--install` or
+/// `--sign-test`, which is no headless run. A mode writes its report to `out` and a refusal to
+/// `err`. Arguments that ask for a mode in a form it does not take get the usage line on `err` and
+/// [`EXIT_USAGE`]. An option's value is the argument after it, which must not be empty or begin
+/// with `--`; options may come in any order, each at most once, but for the change `--expansion`
+/// asks for and its value, which follow its folder.
 ///
 /// - `--version` writes the build's version.
 /// - `--check-payload` checks the runtime the launcher file carries, its sections as `own` holds
@@ -382,6 +402,35 @@ pub fn open_own_file() -> OwnFile {
 ///   use, `used: <place> <folder>` or `used: none`. With `--json` it writes every field as JSON,
 ///   the receipt as it reads among them. Whatever the folder holds, it exits [`EXIT_OK`]: what
 ///   goes wrong is a state.
+/// - `--expansion <n64|dreamcast> <dir> <action>` plans the change `<action>` asks of that
+///   expansion in the installation in the folder, `<dir>` made absolute, for a launcher of the
+///   build's version, judging it as the change judges it and changing nothing: `add <dump>`, an
+///   install from the player's dump, and `repair <dump>`, a new tree from it in place of what
+///   stands of the expansion, as [`expansions::plan`] plans them, an `add` of an expansion that
+///   stands refused as `folder.collision` and a `repair` of one that does not as
+///   `expansion.absent`, as the change refuses them; `remove`; `keep <on|off>`, which keeps that
+///   one of two trees and removes the other; `on` and `off`, which switch it; `check [on|off]`,
+///   which checks that tree, or the one that stands; `adopt`, which adopts a tree copied in by
+///   hand once it checks whole; and `forget`, which forgets the path of the dump the receipt
+///   remembers; each as [`expansions::plan_change`] plans it. The plan is a `name: value` line
+///   each: `plan: <change> <expansion> ...`, then what the change would read, move, keep and
+///   need, or `plan: nothing (<why>)` for a change that would change nothing, and
+///   `recoveryPending: yes` when a change of the expansion's own was left unfinished, which the
+///   change would recover first. With `--yes` it makes the change, as [`expansions::install`],
+///   [`expansions::repair`], [`expansions::remove`], [`expansions::keep`],
+///   [`expansions::set_enabled`], [`expansions::check`], [`expansions::adopt`] and
+///   [`expansions::forget_dump`] make them, waiting while another job holds the folder's lock or
+///   the game runs from it, and writing the change's progress as `--recover` writes a recovery's;
+///   then what it did: `installed: <expansion> <add|repair|replace> <tree>`, `removed:
+///   <expansion>`, `kept: <expansion> <tree>`, `unchanged: <expansion> <tree>` for a tree kept
+///   that stood alone, `switched: <expansion> <on|off>`, `checked: <expansion> <tree>
+///   intact|damaged`, `adopted: <expansion> <verified>` or `forgotten: <expansion>`, with the
+///   lines that follow each, and a `notice: <code> (<rule>): <detail>` line for each notice,
+///   among them a change whose journal was left for the next start. A refusal is the line
+///   `error: <code> (<rule>): <detail>`, and [`EXIT_REFUSED`]; with `--yes` the line
+///   `changes: none`, `changes: rolledBack` or `changes: kept` follows it, telling what the
+///   refused change left. A word that names no expansion or no action, and a value an action
+///   does not take or lacks, are usage errors.
 ///
 /// A build with the test hooks, which a release never is, takes `--feed <url>` beside
 /// `--check-feed`, and beside `--update` without `--offline`: the mode then reads the loopback feed
@@ -416,9 +465,9 @@ pub fn open_own_file() -> OwnFile {
 /// quotes from a dump, hold. A report that cannot be written to its stream gives
 /// [`EXIT_REFUSED`], since nobody saw it.
 ///
-/// Panics when `--inspect`, `--check-feed`, `--update`, `--recover`, `--after-update` or
-/// `--expansions` runs as a build whose version is not a semantic version, which no build script
-/// lets a build be.
+/// Panics when `--inspect`, `--check-feed`, `--update`, `--recover`, `--after-update`,
+/// `--expansions` or `--expansion` runs as a build whose version is not a semantic version, which
+/// no build script lets a build be.
 pub fn run(
     args: &[OsString],
     build: &Build<'_>,
@@ -472,6 +521,20 @@ pub fn run(
         Mode::AfterUpdate { pid } if pid == process::id() => usage(err),
         Mode::AfterUpdate { pid } => after_update_mode(pid, build, out, err),
         Mode::Expansions { folder, json } => expansions_mode(Path::new(folder), json, build, out),
+        Mode::Expansion {
+            expansion,
+            folder,
+            action,
+            yes,
+        } => {
+            let asked = ExpansionAsked {
+                expansion,
+                folder: Path::new(folder),
+                action,
+                yes,
+            };
+            expansion_mode(asked, build, out, err)
+        }
         #[cfg(feature = "test-hooks")]
         Mode::Install { image, folder } => {
             install_mode(Path::new(image), Path::new(folder), build, own, out, err)
@@ -579,6 +642,14 @@ enum Mode<'a> {
     /// `--expansions`, of the installation in `folder`, reported as JSON when `json` says so,
     /// else as text.
     Expansions { folder: &'a OsStr, json: bool },
+    /// `--expansion`, of `expansion` in the installation in `folder`: the change `action` asks
+    /// for, made when `yes` says so, else planned.
+    Expansion {
+        expansion: Expansion,
+        folder: &'a OsStr,
+        action: ExpansionAction<'a>,
+        yes: bool,
+    },
     /// `--install`, from the GameCube disc image at `image` into `folder`.
     #[cfg(feature = "test-hooks")]
     Install { image: &'a OsStr, folder: &'a OsStr },
@@ -609,12 +680,27 @@ enum Chosen<'a> {
     AfterUpdate(&'a OsStr),
     /// `--expansions`, with the folder after it.
     Expansions(&'a OsStr),
+    /// `--expansion`, with the expansion, the folder and the change after it.
+    Expansion(Expansion, &'a OsStr, ExpansionAction<'a>),
     /// `--install`, with the image and the folder after it.
     #[cfg(feature = "test-hooks")]
     Install(&'a OsStr, &'a OsStr),
     /// `--sign-test`, with the file and the version after it.
     #[cfg(feature = "test-hooks")]
     SignTest(&'a OsStr, &'a OsStr),
+}
+
+/// The change `--expansion` asks of an expansion.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExpansionAction<'a> {
+    /// `add <dump>`: the expansion installed from the dump at the path given, where none of it
+    /// stands.
+    Add(&'a OsStr),
+    /// `repair <dump>`: a new tree from the dump at the path given put in place of what stands of
+    /// the expansion.
+    Repair(&'a OsStr),
+    /// Any other action: the change the request names, which reads no dump.
+    Change(ChangeRequest),
 }
 
 /// Arguments that ask for a mode in a form it does not take.
@@ -643,7 +729,7 @@ fn parse(args: &[OsString]) -> Result<Mode<'_>, Misused> {
     let mut yes = false;
     let mut offline = false;
     let mut feed = None;
-    let mut rest = args.iter().map(OsString::as_os_str);
+    let mut rest = args.iter().map(OsString::as_os_str).peekable();
     while let Some(arg) = rest.next() {
         let mode = match arg.to_str() {
             Some(VERSION_OPTION) => Chosen::Version,
@@ -656,6 +742,11 @@ fn parse(args: &[OsString]) -> Result<Mode<'_>, Misused> {
             Some(RECOVER_OPTION) => Chosen::Recover(value(&mut rest)?),
             Some(AFTER_UPDATE_OPTION) => Chosen::AfterUpdate(value(&mut rest)?),
             Some(EXPANSIONS_OPTION) => Chosen::Expansions(value(&mut rest)?),
+            Some(EXPANSION_OPTION) => Chosen::Expansion(
+                expansion_named(value(&mut rest)?)?,
+                value(&mut rest)?,
+                expansion_action(&mut rest)?,
+            ),
             #[cfg(feature = "test-hooks")]
             Some(INSTALL_OPTION) => Chosen::Install(value(&mut rest)?, value(&mut rest)?),
             #[cfg(feature = "test-hooks")]
@@ -748,6 +839,18 @@ fn parse(args: &[OsString]) -> Result<Mode<'_>, Misused> {
         (Some(Chosen::Expansions(folder)), None, json, (None, false), (false, false, None)) => {
             Ok(Mode::Expansions { folder, json })
         }
+        (
+            Some(Chosen::Expansion(expansion, folder, action)),
+            None,
+            false,
+            (None, false),
+            (yes, false, None),
+        ) => Ok(Mode::Expansion {
+            expansion,
+            folder,
+            action,
+            yes,
+        }),
         #[cfg(feature = "test-hooks")]
         (
             Some(Chosen::Install(image, folder)),
@@ -778,6 +881,39 @@ fn process_id(value: &OsStr) -> Result<u32, Misused> {
         .and_then(|digits| digits.parse().ok())
         .filter(|&pid| pid != 0)
         .ok_or(Misused)
+}
+
+/// The expansion `word` names, as an installation's folder names it: `n64` or `dreamcast`, in
+/// that letter case. Any other word names no expansion the launcher installs.
+fn expansion_named(word: &OsStr) -> Result<Expansion, Misused> {
+    word.to_str().and_then(Expansion::parse).ok_or(Misused)
+}
+
+/// The change `--expansion` asks for, read from `rest` after the expansion and the folder: its
+/// action, then the value the action takes. `add` and `repair` take the dump; `keep` the tree it
+/// keeps, `on` or `off`; and `check` the tree it checks when `on` or `off` comes next. `on`, `off`,
+/// `remove`, `adopt` and `forget` take nothing. Any other word, a value missing, and a tree that is
+/// neither, are misused; an argument after an action that takes no value is held to the other
+/// options.
+fn expansion_action<'a, I>(rest: &mut Peekable<I>) -> Result<ExpansionAction<'a>, Misused>
+where
+    I: Iterator<Item = &'a OsStr>,
+{
+    let word = value(rest)?.to_str().ok_or(Misused)?;
+    let tree = |word: &OsStr| word.to_str().and_then(tree_named);
+    let request = match word {
+        ADD => return Ok(ExpansionAction::Add(value(rest)?)),
+        REPAIR => return Ok(ExpansionAction::Repair(value(rest)?)),
+        CHECK => ChangeRequest::Check(rest.next_if(|next| tree(next).is_some()).and_then(tree)),
+        ON => ChangeRequest::Enable(true),
+        OFF => ChangeRequest::Enable(false),
+        KEEP => ChangeRequest::Keep(tree(value(rest)?).ok_or(Misused)?),
+        REMOVE => ChangeRequest::Remove,
+        ADOPT => ChangeRequest::Adopt,
+        FORGET => ChangeRequest::Forget,
+        _ => return Err(Misused),
+    };
+    Ok(ExpansionAction::Change(request))
 }
 
 /// The value of the option just read: the next argument, which must be there, must not be empty,
@@ -1701,8 +1837,8 @@ fn refuse_update(err: &mut dyn Write, error: &UpdateError, changes: Option<Chang
 }
 
 /// Writes the line that reports a refusal to `err`, as [`refuse`] writes one, then, when `changes`
-/// tells what the refused update left, `changes: none`, `changes: rolledBack` or `changes: kept`;
-/// and gives back [`EXIT_REFUSED`], written or not.
+/// tells what the refused update or change to an expansion left, `changes: none`,
+/// `changes: rolledBack` or `changes: kept`; and gives back [`EXIT_REFUSED`], written or not.
 fn refused(
     err: &mut dyn Write,
     report: Report,
@@ -1975,6 +2111,239 @@ fn expansions_mode(folder: &Path, json: bool, build: &Build<'_>, out: &mut dyn W
         status_text(&statuses)
     };
     reported(out, &report)
+}
+
+/// What `--expansion` is asked to do: plan the change `action` asks of `expansion` in the
+/// installation in `folder`, or make it when `yes` says so.
+struct ExpansionAsked<'a> {
+    /// The expansion.
+    expansion: Expansion,
+    /// The installation's folder, as it was given.
+    folder: &'a Path,
+    /// The change asked for.
+    action: ExpansionAction<'a>,
+    /// Whether to make the change rather than only plan it.
+    yes: bool,
+}
+
+/// `--expansion`: plans the change `asked` names, or makes it, for the launcher the build is;
+/// writes the plan, or the change's progress and what it did, to `out`, and a refusal to `err`.
+fn expansion_mode(
+    asked: ExpansionAsked<'_>,
+    build: &Build<'_>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    let ExpansionAsked {
+        expansion,
+        folder,
+        action,
+        yes,
+    } = asked;
+    // A refusal before the change began left everything as it was, which a made change tells.
+    let untouched = yes.then_some(Changes::None);
+    let running = running_version(build);
+    let root = match absolute_lexical(folder) {
+        Ok(root) => root,
+        Err(source) => {
+            let path = folder.to_path_buf();
+            return refuse_expansion(err, &ExpansionError::Io { path, source }, untouched);
+        }
+    };
+    let changing = ExpansionChanging {
+        root: &root,
+        expansion,
+        running: &running,
+    };
+    if yes {
+        changing.make(action, out, err)
+    } else {
+        changing.plan(action, out, err)
+    }
+}
+
+/// A change to an expansion `--expansion` plans or makes: of `expansion` in the installation at
+/// `root`, an absolute path, by the launcher of version `running`.
+struct ExpansionChanging<'a> {
+    /// The installation's folder, absolute.
+    root: &'a Path,
+    /// The expansion.
+    expansion: Expansion,
+    /// The version of the launcher that runs.
+    running: &'a Version,
+}
+
+/// What a change to an expansion that stands did, as its job gave it.
+enum ExpansionMade {
+    /// A tree put in place from the player's dump.
+    Installed(ExpansionInstalled),
+    /// The expansion taken out of the installation, or where `kept` names a tree, the other of
+    /// its two trees.
+    Removed {
+        /// What the change took out, and what it left.
+        removed: ExpansionRemoved,
+        /// The tree a discard kept; none for a removal.
+        kept: Option<TreeName>,
+    },
+    /// The expansion switched on, when `enabled`, or off.
+    Switched {
+        /// Which way it was switched.
+        enabled: bool,
+        /// The expansion's status once it was.
+        after: ExpansionStatus,
+    },
+    /// A tree adopted, with the receipt written beside it.
+    Adopted(ExpansionReceipt),
+    /// A tree checked, and what the check recorded.
+    Checked(ExpansionChecked),
+    /// The dump's path the receipt remembered forgotten.
+    Forgotten,
+}
+
+impl ExpansionChanging<'_> {
+    /// Plans the change `action` asks for, as the change judges it, changing nothing, and writes
+    /// the plan to `out`, or why it was refused to `err`, with no line of what it left: a plan
+    /// leaves everything as it was.
+    fn plan(&self, action: ExpansionAction<'_>, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+        let planned = match action {
+            ExpansionAction::Add(dump) => self.plan_new_tree(Path::new(dump), false),
+            ExpansionAction::Repair(dump) => self.plan_new_tree(Path::new(dump), true),
+            ExpansionAction::Change(request) => {
+                expansions::plan_change(self.root, self.expansion, request, self.running)
+                    .map(|plan| change_plan_text(&plan))
+            }
+        };
+        match planned {
+            Ok(text) => reported(out, &text),
+            Err(error) => refuse_expansion(err, &error, None),
+        }
+    }
+
+    /// The plan of a new tree from the dump at `dump`, a repair when `repair` says so, else an
+    /// install, as [`expansions::plan`] plans it, and refused as the change refuses one whose
+    /// folder calls for the other, as [`refuse_other_change`] says.
+    fn plan_new_tree(&self, dump: &Path, repair: bool) -> Result<String, ExpansionError> {
+        // Nothing here asks the plan to stop, and nobody follows its reading of the dump.
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        let plan = expansions::plan(self.root, self.expansion, dump, self.running, &job)?;
+        refuse_other_change(repair, plan.change)?;
+        Ok(plan_text(&plan))
+    }
+
+    /// Makes the change `action` asks for, writing its progress to `out` as it goes and what it
+    /// did once it stands, or why it was refused, with what it left, to `err`.
+    fn make(&self, action: ExpansionAction<'_>, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+        let (answered, shown) = printing(out, |progress| {
+            // Nothing here asks the change to stop, so a hold lasts until what holds it ends.
+            let cancel = Cancel::default();
+            let job = Job {
+                cancel: &cancel,
+                progress,
+            };
+            self.made(action, &job)
+        });
+        let made = match answered {
+            Ok(made) => made,
+            Err(failure) => {
+                return refuse_expansion(err, &failure.error, Some(failure.changes));
+            }
+        };
+        match shown.and_then(|()| written(out, &self.made_text(&made))) {
+            Ok(()) => EXIT_OK,
+            Err(_) => EXIT_REFUSED,
+        }
+    }
+
+    /// Makes the change `action` asks for through its job, with `job`'s cancel and progress.
+    fn made(
+        &self,
+        action: ExpansionAction<'_>,
+        job: &Job<'_>,
+    ) -> Result<ExpansionMade, ExpansionFailure> {
+        let (root, expansion, running) = (self.root, self.expansion, self.running);
+        let request = match action {
+            ExpansionAction::Add(dump) => {
+                let installed = expansions::install(root, expansion, Path::new(dump), running, job);
+                return installed.map(ExpansionMade::Installed);
+            }
+            ExpansionAction::Repair(dump) => {
+                let repaired = expansions::repair(root, expansion, Path::new(dump), running, job);
+                return repaired.map(ExpansionMade::Installed);
+            }
+            ExpansionAction::Change(request) => request,
+        };
+        Ok(match request {
+            ChangeRequest::Remove => ExpansionMade::Removed {
+                removed: expansions::remove(root, expansion, running, job)?,
+                kept: None,
+            },
+            ChangeRequest::Keep(tree) => ExpansionMade::Removed {
+                removed: expansions::keep(root, expansion, tree, running, job)?,
+                kept: Some(tree),
+            },
+            ChangeRequest::Enable(enabled) => ExpansionMade::Switched {
+                enabled,
+                after: expansions::set_enabled(root, expansion, enabled, running, job)?,
+            },
+            ChangeRequest::Check(tree) => {
+                ExpansionMade::Checked(expansions::check(root, expansion, tree, running, job)?)
+            }
+            ChangeRequest::Adopt => {
+                ExpansionMade::Adopted(expansions::adopt(root, expansion, running, job)?)
+            }
+            ChangeRequest::Forget => {
+                expansions::forget_dump(root, expansion, running, job)?;
+                ExpansionMade::Forgotten
+            }
+        })
+    }
+
+    /// What `--expansion` prints of a change that stands, `made`. A check and a forget give no
+    /// status of their own, so the expansion's is read once they stand, to tell a journal of
+    /// theirs left for the next start.
+    fn made_text(&self, made: &ExpansionMade) -> String {
+        match made {
+            ExpansionMade::Installed(installed) => installed_text(installed),
+            ExpansionMade::Removed { removed, kept } => removed_text(removed, *kept),
+            ExpansionMade::Switched { enabled, after } => {
+                switched_text(self.expansion, *enabled, after)
+            }
+            ExpansionMade::Adopted(receipt) => adopted_text(self.expansion, receipt),
+            ExpansionMade::Checked(checked) => checked_text(checked, self.left().as_slice()),
+            ExpansionMade::Forgotten => forgotten_text(self.expansion, self.left().as_slice()),
+        }
+    }
+
+    /// The notice of a change's journal left for the next start, as the expansion's status tells
+    /// it now, as [`journal_left`] reads one; none where none stands.
+    fn left(&self) -> Option<ExpansionNotice> {
+        journal_left(&expansions::status(self.root, self.expansion, self.running))
+    }
+}
+
+/// Refuses the plan of a new tree whose expansion's folder calls for `change` where `--expansion`
+/// asked for the other, a repair when `repair` says so, else an install, as the change refuses it
+/// once it has judged the folder: an install of an expansion that stands is
+/// [`ExpansionError::Present`], and a repair of one that does not [`ExpansionError::Absent`].
+fn refuse_other_change(repair: bool, change: PlannedChange) -> Result<(), ExpansionError> {
+    match (repair, change) {
+        (false, PlannedChange::Add) | (true, PlannedChange::Repair | PlannedChange::Replace) => {
+            Ok(())
+        }
+        (false, PlannedChange::Repair | PlannedChange::Replace) => Err(ExpansionError::Present),
+        (true, PlannedChange::Add) => Err(ExpansionError::Absent),
+    }
+}
+
+/// Writes the line that reports the refusal of a change to an expansion, or of its plan, `error`,
+/// to `err`, as [`refuse`] writes one, then, when `changes` tells what the refused change left, a
+/// line that tells it; and gives back [`EXIT_REFUSED`].
+fn refuse_expansion(err: &mut dyn Write, error: &ExpansionError, changes: Option<Changes>) -> u8 {
+    refused(err, codes::expansion(error), error.rule(), error, changes)
 }
 
 /// `--install`, in a build with the test hooks: installs the game from the GameCube disc image at
@@ -2687,7 +3056,7 @@ pub(crate) fn shown(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::ffi::{OsStr, OsString};
     use std::fs;
     use std::io::{self, Write};
@@ -2696,15 +3065,17 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use gdl_extract::Expansion;
+    use gdl_extract::{Expansion, Strictness, Trust, measure_dreamcast};
     use gdl_files::{
-        FolderProbe, Hold, PAYLOAD_NAMES, PhaseId, RelPath, root_utf16_len, strip_verbatim,
+        Cancel, FolderProbe, Hold, Job, NoProgress, PAYLOAD_NAMES, PhaseId, RelPath,
+        root_utf16_len, strip_verbatim,
     };
     use gdl_fixtures::{
-        DiscSet, Edc, InstallFixture, MapKind, RawEntry, RuntimeFiles, append_sections, backdate,
-        folder_names, make_alpha_markers, map_at, pretty_json, sha256_hex, snapshot, tiny_elf,
+        DiscSet, Edc, EntryState, InstallFixture, MAP_OBJECTS_TEXT, MAP_WORLD_TEXT, MapKind,
+        RawEntry, RuntimeFiles, append_sections, backdate, folder_names, make_alpha_markers,
+        map_at, pretty_json, sha256_hex, snapshot, snapshot_outside, tiny_elf, tree_entries,
     };
-    use gdl_install::expansions::{N64_JOURNAL, N64_STAGING_PREFIX};
+    use gdl_install::expansions::{MAX_EXPANSION_RECEIPT_LEN, N64_JOURNAL, N64_STAGING_PREFIX};
     use gdl_install::{
         Blocker, Changes, ComponentAttributes, DEFAULT_CONFIG, DOWNLOAD_PREFIX, DestinationReport,
         ExpansionRecovery, FileChanges, GUNE5D, InstallFolder, JOURNAL_DIR, KnownFolder, LOCK_FILE,
@@ -3301,6 +3672,60 @@ mod tests {
                 &["--after-update", "1", "--expansions", "folder"],
                 "two modes",
             ),
+            (&["--expansion"], "--expansion without its values"),
+            (&["--expansion", "n64"], "--expansion without a folder"),
+            (
+                &["--expansion", "n64", "folder"],
+                "--expansion without an action",
+            ),
+            (
+                &["--expansion", "n64", "", "remove"],
+                "--expansion with an empty folder",
+            ),
+            (
+                &["--expansion", "n64", "--yes", "remove"],
+                "--expansion followed by an option",
+            ),
+            (
+                &["--expansion", "n64", "folder", "remove", "--json"],
+                "--json beside --expansion",
+            ),
+            (
+                &["--expansion", "n64", "folder", "on", "--offline"],
+                "--offline beside --expansion",
+            ),
+            (
+                &["--expansion", "n64", "folder", "on", "--output", "out"],
+                "--output beside --expansion",
+            ),
+            (
+                &[
+                    "--expansion",
+                    "n64",
+                    "a",
+                    "on",
+                    "--expansion",
+                    "n64",
+                    "b",
+                    "on",
+                ],
+                "--expansion twice",
+            ),
+            (
+                &["--expansion", "n64", "folder", "on", "--recover", "folder"],
+                "two modes",
+            ),
+            (
+                &[
+                    "--expansions",
+                    "folder",
+                    "--expansion",
+                    "n64",
+                    "folder",
+                    "on",
+                ],
+                "two modes",
+            ),
         ];
         for &(args, what) in cases {
             let ran = run_release(args);
@@ -3319,7 +3744,8 @@ mod tests {
              [--json] | --check-folder <dir> [--json] | --extract <n64|dreamcast> <dump> \
              --output <dir> [--strict script] | --check-feed | --update <dir> [--yes] \
              [--offline] | --recover <dir> | --after-update <pid> | --expansions <dir> [--json] | \
-             --version"
+             --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|on|off|\
+             keep <on|off>|remove|adopt|forget> [--yes] | --version"
         );
         // A build with the test hooks reads a loopback feed too, installs, and signs with the
         // tests' own key.
@@ -3330,9 +3756,155 @@ mod tests {
              [--json] | --check-folder <dir> [--json] | --extract <n64|dreamcast> <dump> \
              --output <dir> [--strict script] | --check-feed [--feed <url>] | --update <dir> \
              [--yes] [--offline | --feed <url>] | --recover <dir> | --after-update <pid> | \
-             --expansions <dir> [--json] | --install <image> <dir> | \
-             --sign-test <file> <version> | --version"
+             --expansions <dir> [--json] | --expansion <n64|dreamcast> <dir> <add <dump>|\
+             repair <dump>|check [on|off]|on|off|keep <on|off>|remove|adopt|forget> [--yes] | \
+             --install <image> <dir> | --sign-test <file> <version> | --version"
         );
+    }
+
+    #[test]
+    fn the_expansion_mode_parses_each_action() {
+        // Read as modes and never run.
+        let parsed = |args: &[&str]| {
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            format!("{:?}", mode_of(&args))
+        };
+        let mode = |expansion: &str, action: &str, yes: bool| {
+            format!(
+                "Some(Ok(Expansion {{ expansion: {expansion}, folder: \"dir\", action: {action}, \
+                 yes: {yes} }}))"
+            )
+        };
+        let cases: &[(&[&str], &str, &str, bool)] = &[
+            (
+                &["--expansion", "n64", "dir", "add", "rom.z64"],
+                "N64",
+                "Add(\"rom.z64\")",
+                false,
+            ),
+            (
+                &[
+                    "--expansion",
+                    "dreamcast",
+                    "dir",
+                    "repair",
+                    "disc.cue",
+                    "--yes",
+                ],
+                "Dreamcast",
+                "Repair(\"disc.cue\")",
+                true,
+            ),
+            // A dump named as an action is a dump all the same.
+            (
+                &["--expansion", "n64", "dir", "add", "on"],
+                "N64",
+                "Add(\"on\")",
+                false,
+            ),
+            (
+                &["--yes", "--expansion", "n64", "dir", "remove"],
+                "N64",
+                "Change(Remove)",
+                true,
+            ),
+            (
+                &["--expansion", "n64", "dir", "keep", "on"],
+                "N64",
+                "Change(Keep(On))",
+                false,
+            ),
+            (
+                &["--expansion", "n64", "dir", "keep", "off", "--yes"],
+                "N64",
+                "Change(Keep(Off))",
+                true,
+            ),
+            (
+                &["--expansion", "n64", "dir", "on"],
+                "N64",
+                "Change(Enable(true))",
+                false,
+            ),
+            (
+                &["--expansion", "dreamcast", "dir", "off", "--yes"],
+                "Dreamcast",
+                "Change(Enable(false))",
+                true,
+            ),
+            (
+                &["--expansion", "n64", "dir", "check"],
+                "N64",
+                "Change(Check(None))",
+                false,
+            ),
+            (
+                &["--expansion", "n64", "dir", "check", "--yes"],
+                "N64",
+                "Change(Check(None))",
+                true,
+            ),
+            (
+                &["--expansion", "n64", "dir", "check", "on"],
+                "N64",
+                "Change(Check(Some(On)))",
+                false,
+            ),
+            (
+                &["--expansion", "n64", "dir", "check", "off", "--yes"],
+                "N64",
+                "Change(Check(Some(Off)))",
+                true,
+            ),
+            (
+                &["--expansion", "n64", "dir", "adopt"],
+                "N64",
+                "Change(Adopt)",
+                false,
+            ),
+            (
+                &["--expansion", "dreamcast", "dir", "forget", "--yes"],
+                "Dreamcast",
+                "Change(Forget)",
+                true,
+            ),
+        ];
+        for &(args, expansion, action, yes) in cases {
+            assert_eq!(parsed(args), mode(expansion, action, yes), "{args:?}");
+        }
+
+        // Refused before anything is read: an expansion the launcher does not install or one in
+        // another letter case, an action that is none, a dump missing, empty or an option, a value
+        // given to an action that takes none, a tree that is neither, and `--yes` twice.
+        let refused: &[&[&str]] = &[
+            &["--expansion", "gamecube", "dir", "remove"],
+            &["--expansion", "N64", "dir", "remove"],
+            &["--expansion", "n64", "dir", "install", "rom.z64"],
+            &["--expansion", "n64", "dir", "Remove"],
+            &["--expansion", "n64", "dir", "switch", "on"],
+            &["--expansion", "n64", "dir", ""],
+            &["--expansion", "n64", "dir", "add"],
+            &["--expansion", "n64", "dir", "add", ""],
+            &["--expansion", "n64", "dir", "add", "--yes"],
+            &["--expansion", "n64", "dir", "repair"],
+            &["--expansion", "n64", "dir", "on", "rom.z64"],
+            &["--expansion", "n64", "dir", "off", "on"],
+            &["--expansion", "n64", "dir", "remove", "rom.z64"],
+            &["--expansion", "n64", "dir", "adopt", "on"],
+            &["--expansion", "n64", "dir", "forget", "rom.z64"],
+            &["--expansion", "n64", "dir", "keep"],
+            &["--expansion", "n64", "dir", "keep", "both"],
+            &["--expansion", "n64", "dir", "keep", "--yes"],
+            &["--expansion", "n64", "dir", "check", "both"],
+            &["--expansion", "n64", "dir", "check", "on", "off"],
+            &["--expansion", "n64", "dir", "remove", "--yes", "--yes"],
+        ];
+        for &args in refused {
+            let ran = run_release(args);
+            assert_eq!(ran.code, Some(EXIT_USAGE), "{args:?}: {ran:?}");
+            assert_eq!(ran.err, format!("{USAGE}\n"), "{args:?}");
+            assert_eq!(ran.out, "", "{args:?}");
+        }
     }
 
     /// A loopback feed's base, as a test-hooks build takes one, which no test reads.
@@ -4628,6 +5200,296 @@ mod tests {
             assert_eq!(told["state"], "unavailable");
             assert_eq!(told["used"], Value::Null);
         }
+    }
+
+    /// The arguments that ask `--expansion` for the change `action` names, with the value after
+    /// it where it takes one, of `expansion` in the installation at `root`, made when `yes` says
+    /// so.
+    fn expansion_args(expansion: &str, root: &Path, action: &[&OsStr], yes: bool) -> Vec<OsString> {
+        let mut args: Vec<OsString> = vec!["--expansion".into(), expansion.into(), root.into()];
+        args.extend(action.iter().map(|&word| word.to_owned()));
+        if yes {
+            args.push("--yes".into());
+        }
+        args
+    }
+
+    /// What a refused change must leave as it was of the installation at `root`: everything
+    /// outside the launcher's state, each entry to its time of change, and every entry of the
+    /// state but its lock, which every change takes.
+    fn all_but_the_lock(
+        root: &Path,
+    ) -> (
+        BTreeMap<PathBuf, EntryState>,
+        BTreeMap<String, Option<String>>,
+    ) {
+        let mut state = tree_entries(&root.join(STATE_DIR));
+        state.remove(LOCK_FILE);
+        (snapshot_outside(root, STATE_DIR).unwrap(), state)
+    }
+
+    /// What the manifest of the tests' hand-made N64 tree holds.
+    const N64_MANIFEST: &[u8] = b"{\"files\": []}\n";
+
+    /// The dump the receipt of the tests' hand-made N64 tree remembers.
+    const N64_DUMP_PATH: &str = "/dumps/legends.z64";
+
+    /// Lays out the N64 expansion on in the installation at `root`, as an install leaves it but
+    /// for its tree's files: two maps where the game looks and the manifest at the tree's top, and
+    /// beside the tree its receipt, which pins that manifest and remembers [`N64_DUMP_PATH`].
+    /// Gives the receipt.
+    fn n64_on(root: &Path) -> Value {
+        let folder = root.join(Expansion::N64.as_str());
+        let tree = folder.join("extracted");
+        for map in ["mount1", "tower2"] {
+            map_at(&tree.join("levels"), map, MapKind::N64).unwrap();
+        }
+        fs::write(tree.join("manifest.json"), N64_MANIFEST).unwrap();
+        let mut receipt = n64_install_journal("committed")["receipt"].clone();
+        receipt["manifests"]["manifest.json"] = json!(sha256_hex(N64_MANIFEST));
+        receipt["source"]["path"] = json!(N64_DUMP_PATH);
+        fs::write(folder.join("expansion.json"), pretty_json(&receipt)).unwrap();
+        receipt
+    }
+
+    #[test]
+    fn a_new_tree_is_planned_as_its_change_judges_the_folder() {
+        let Some(platform) = this_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (fixture, _) = installation(dir.path(), platform, VERSION);
+        let root = &fixture.root;
+        // A disc that is the US disc by its boot area, which a plan measures from its sheet and
+        // SIZES.ROM alone, but whose files no fingerprints the launcher holds a dump to, its own
+        // or the tests', hold.
+        let dumps = dir.path().join("dumps");
+        fs::create_dir(&dumps).unwrap();
+        let sheet = DiscSet::catalog(Edc::Computed).write(&dumps).unwrap();
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        let trust = Trust::shipped();
+        let tree_bytes = measure_dreamcast(&sheet, &Strictness::Install(&trust), &job).unwrap();
+        let needed = tree_bytes + MAX_EXPANSION_RECEIPT_LEN + SPACE_MARGIN;
+        let new_tree = |action: &str, yes: bool| {
+            let action = [OsStr::new(action), sheet.as_os_str()];
+            expansion_args("dreamcast", root, &action, yes)
+        };
+        backdate(dir.path()).unwrap();
+        let before = snapshot(dir.path()).unwrap();
+
+        // An install where nothing of the expansion stands. The room on the volume is the
+        // machine's, and the rule follows from it.
+        let ran = run_release(&new_tree("add", false));
+        assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
+        assert_eq!(ran.err, "");
+        let available: u64 = ran
+            .out
+            .lines()
+            .find_map(|line| line.strip_prefix("availableBytes: "))
+            .expect("the room on the volume")
+            .parse()
+            .unwrap();
+        let space = if needed <= available { "fits" } else { "short" };
+        assert_eq!(
+            ran.out,
+            format!(
+                "plan: add dreamcast\ntree: extracted\nverified: fingerprints\n\
+                 treeBytes: {tree_bytes}\nneededBytes: {needed}\navailableBytes: {available}\n\
+                 space: {space}\n"
+            )
+        );
+        // A repair where nothing stands, refused as the repair refuses it.
+        assert_refused(
+            &run_release(&new_tree("repair", false)),
+            "error: expansion.absent (absent): The expansion is not installed in this folder\n",
+        );
+        assert!(
+            snapshot(dir.path()).unwrap() == before,
+            "a plan changed the folder"
+        );
+
+        // Made, the install reads every file of the disc against the fingerprints, which refuse
+        // it before anything is made.
+        let kept = all_but_the_lock(root);
+        let ran = run_release(&new_tree("add", true));
+        assert_eq!(ran.code, Some(EXIT_REFUSED), "{ran:?}");
+        assert_eq!(phases_of(&ran.out), ["checkInstalled", "readDisc"]);
+        assert_eq!(past_progress(&ran.out), Vec::<&str>::new());
+        assert!(
+            ran.err.starts_with("error: dump.hashMismatch (fingerprint"),
+            "{}",
+            ran.err
+        );
+        assert!(ran.err.ends_with("\nchanges: none\n"), "{}", ran.err);
+        assert_eq!(ran.err.lines().count(), 2, "{}", ran.err);
+        assert!(
+            all_but_the_lock(root) == kept,
+            "the refusal changed the folder"
+        );
+        assert!(
+            snapshot(&dumps).unwrap() == before_under(&before, "dumps"),
+            "the dump changed"
+        );
+
+        // A tree the launcher did not write: an install is refused as it is beside one, and a
+        // repair replaces it, the tree it puts aside measured.
+        let foreign = root.join("dreamcast").join("extracted");
+        fs::create_dir_all(&foreign).unwrap();
+        let copied = b"copied in by hand";
+        fs::write(foreign.join("notes.bin"), copied).unwrap();
+        backdate(dir.path()).unwrap();
+        let before = snapshot(dir.path()).unwrap();
+        assert_refused(
+            &run_release(&new_tree("add", false)),
+            "error: folder.collision (present): The expansion is installed in this folder \
+             already\n",
+        );
+        let ran = run_release(&new_tree("repair", false));
+        assert_eq!(ran.code, Some(EXIT_OK), "{ran:?}");
+        assert_eq!(ran.err, "");
+        let lines: Vec<&str> = ran.out.lines().collect();
+        assert_eq!(
+            lines[..4],
+            [
+                "plan: replace dreamcast",
+                "tree: extracted",
+                "verified: fingerprints",
+                format!("treeBytes: {tree_bytes}").as_str(),
+            ],
+            "{}",
+            ran.out
+        );
+        assert!(
+            lines.contains(&format!("oldBytes: {}", copied.len()).as_str()),
+            "{}",
+            ran.out
+        );
+        assert!(
+            snapshot(dir.path()).unwrap() == before,
+            "a plan changed the folder"
+        );
+    }
+
+    /// What `before`, a snapshot of a folder, holds under its entry `name`, each path taken from
+    /// that entry, as a snapshot of that entry gives it.
+    fn before_under(
+        before: &BTreeMap<PathBuf, EntryState>,
+        name: &str,
+    ) -> BTreeMap<PathBuf, EntryState> {
+        before
+            .iter()
+            .filter_map(|(path, state)| {
+                let under = path.strip_prefix(name).ok()?;
+                Some((under.to_path_buf(), *state))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn changes_that_read_no_dump_are_planned_and_made() {
+        let Some(platform) = this_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (fixture, state) = installation(dir.path(), platform, VERSION);
+        let root = &fixture.root;
+        let receipt = n64_on(root);
+        let args = |action: &[&str], yes: bool| {
+            let action: Vec<&OsStr> = action.iter().map(OsStr::new).collect();
+            expansion_args("n64", root, &action, yes)
+        };
+        let bytes = 2 * (MAP_WORLD_TEXT.len() + MAP_OBJECTS_TEXT.len()) + N64_MANIFEST.len();
+        backdate(dir.path()).unwrap();
+        let before = snapshot(dir.path()).unwrap();
+
+        // Each planned as its change judges it, changing nothing.
+        let planned: &[(&[&str], String)] = &[
+            (&["keep", "on"], "plan: nothing (on)\n".to_owned()),
+            (&["on"], "plan: nothing (on)\n".to_owned()),
+            (&["off"], "plan: switch n64 off\n".to_owned()),
+            (
+                &["remove"],
+                format!(
+                    "plan: remove n64\nretire: extracted\nretire: expansion.json\nfiles: 5\n\
+                     bytes: {bytes}\n"
+                ),
+            ),
+            (
+                &["check"],
+                format!("plan: check n64 extracted\nfiles: 5\nbytes: {bytes}\n"),
+            ),
+            (&["forget"], format!("plan: forget n64 {N64_DUMP_PATH}\n")),
+        ];
+        for (action, plan) in planned {
+            let ran = run_release(&args(action, false));
+            assert_eq!(ran.code, Some(EXIT_OK), "{action:?}: {ran:?}");
+            assert_eq!(
+                (ran.out.as_str(), ran.err.as_str()),
+                (plan.as_str(), ""),
+                "{action:?}"
+            );
+        }
+        // What the change refuses, its plan refuses: an adoption beside a receipt, a check of a
+        // tree that does not stand, keeping a tree that does not.
+        let present = "error: folder.collision (present): The expansion is installed in this \
+                       folder already\n";
+        let absent = "error: expansion.absent (absent): The expansion is not installed in this \
+                      folder\n";
+        for (action, refusal) in [
+            (&["adopt"][..], present),
+            (&["check", "off"][..], absent),
+            (&["keep", "off"][..], absent),
+        ] {
+            assert_refused(&run_release(&args(action, false)), refusal);
+        }
+        assert!(
+            snapshot(dir.path()).unwrap() == before,
+            "a plan changed the folder"
+        );
+
+        // Keeping the only tree changes nothing, and waits for no game.
+        let ran = run_release(&args(&["keep", "on"], true));
+        assert_eq!(
+            (ran.code, ran.out.as_str(), ran.err.as_str()),
+            (
+                Some(EXIT_OK),
+                "phase: checkInstalled\nunchanged: n64 extracted\n",
+                ""
+            )
+        );
+        // Forgetting the dump's path writes the receipt anew without it.
+        let ran = run_release(&args(&["forget"], true));
+        assert_eq!(
+            (ran.code, ran.out.as_str(), ran.err.as_str()),
+            (
+                Some(EXIT_OK),
+                "phase: checkInstalled\nphase: forget\nforgotten: n64\n",
+                ""
+            )
+        );
+        let written: Value =
+            serde_json::from_slice(&fs::read(root.join("n64").join("expansion.json")).unwrap())
+                .unwrap();
+        let mut forgotten = receipt;
+        forgotten["source"].as_object_mut().unwrap().remove("path");
+        assert_eq!(written, forgotten);
+        let ran = run_release(&args(&["forget"], false));
+        assert_eq!(
+            (ran.out.as_str(), ran.err.as_str()),
+            ("plan: nothing (no dump path)\n", "")
+        );
+        // Neither left a journal or a staging: the state holds the receipt, the lock the changes
+        // took and the journal folder a change writes in.
+        let left: Vec<String> = tree_entries(&state).into_keys().collect();
+        assert!(
+            left.iter()
+                .all(|name| [JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE].contains(&name.as_str())),
+            "{left:?}"
+        );
     }
 
     #[test]

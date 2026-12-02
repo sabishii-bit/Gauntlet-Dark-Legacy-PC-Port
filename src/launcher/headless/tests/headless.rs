@@ -1,8 +1,8 @@
 //! The headless program as the release scripts and developers run it: the version it reports, its
 //! check of the runtime its file carries, its reports of what a folder is to the launcher and to
 //! an install, its extraction of a Legends expansion's tree into a new folder, its recovery of
-//! what jobs left unfinished in an installation's folder, and its report of the expansions in an
-//! installation.
+//! what jobs left unfinished in an installation's folder, its report of the expansions in an
+//! installation, and its plans and changes of one of them.
 
 mod common;
 
@@ -18,13 +18,15 @@ use std::time::Instant;
 
 use gdl_files::{RETRY_INTERVAL, RETRY_WINDOW, strip_verbatim};
 use gdl_fixtures::{
-    DiscSet, Edc, EntryState, InstallFixture, Listed, MapKind, RuntimeFiles, append_sections_at,
-    backdate, listed, make_alpha_markers, map_at, pretty_json, sha256_hex, snapshot,
-    snapshot_outside, tree_listing, unhex,
+    DiscSet, Edc, EntryState, InstallFixture, Listed, MAP_OBJECTS_TEXT, MAP_WORLD_TEXT, MapKind,
+    RuntimeFiles, append_sections_at, backdate, expansion_rom, listed, make_alpha_markers, map_at,
+    pretty_json, set_game_code, sha256_hex, snapshot, snapshot_outside, tree_entries, tree_listing,
+    unhex,
 };
+use gdl_install::expansions::N64_JOURNAL;
 use gdl_install::{
-    DOWNLOAD_PREFIX, MIN_LAUNCHER, RUNTIME_SECTION, STATE_DIR, UPDATE_STAGING_PREFIX,
-    probe_game_version,
+    DOWNLOAD_PREFIX, JOURNAL_DIR, LOCK_FILE, MIN_LAUNCHER, RUNTIME_SECTION, STATE_DIR,
+    UPDATE_STAGING_PREFIX, probe_game_version,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -46,7 +48,9 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --inspect <dir> [--json] | --check-folder <dir> [--json] | \
                      --extract <n64|dreamcast> <dump> --output <dir> [--strict script] | \
                      --check-feed | --update <dir> [--yes] [--offline] | --recover <dir> | \
-                     --after-update <pid> | --expansions <dir> [--json] | --version\n";
+                     --after-update <pid> | --expansions <dir> [--json] | \
+                     --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|\
+                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | --version\n";
 
 /// The line that answers arguments the program does not take, in a build with the test hooks,
 /// whose feed modes also read a loopback feed and which also installs and signs with the tests'
@@ -58,6 +62,8 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --check-feed [--feed <url>] | \
                      --update <dir> [--yes] [--offline | --feed <url>] | --recover <dir> | \
                      --after-update <pid> | --expansions <dir> [--json] | \
+                     --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|\
+                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | \
                      --install <image> <dir> | --sign-test <file> <version> | --version\n";
 
 /// The features `--check-payload` lists for this build: none, as a release is built.
@@ -328,6 +334,23 @@ fn usage_errors_exit_2() {
         &["--expansions", "folder", "--json", "--json"],
         &["--expansions", "folder", "--yes"],
         &["--expansions", "folder", "--inspect", "folder"],
+        &["--expansion"],
+        &["--expansion", "gamecube", "folder", "remove"],
+        &["--expansion", "n64", "folder"],
+        &["--expansion", "n64", "folder", "install", "rom.z64"],
+        &["--expansion", "n64", "folder", "add"],
+        &["--expansion", "n64", "folder", "on", "rom.z64"],
+        &["--expansion", "n64", "folder", "keep", "both"],
+        &["--expansion", "n64", "folder", "remove", "--yes", "--yes"],
+        &["--expansion", "n64", "folder", "remove", "--json"],
+        &[
+            "--expansion",
+            "n64",
+            "folder",
+            "on",
+            "--expansions",
+            "folder",
+        ],
     ];
     for &args in cases {
         let output = run_program(args);
@@ -1006,6 +1029,25 @@ fn n64_receipt(manifest: &str) -> Value {
     })
 }
 
+/// What the manifest of the N64 tree the expansion tests lay out holds.
+const N64_MANIFEST: &[u8] = b"{\"files\": []}\n";
+
+/// Lays out in the installation at `root` the N64 expansion on, as an install leaves it: its tree
+/// with its manifest at the top and two maps where the game looks, and its receipt beside it, as
+/// [`n64_receipt`] writes one for that manifest. Gives the receipt and the folder of the maps.
+fn n64_on(root: &Path) -> (Value, PathBuf) {
+    let n64 = root.join("n64");
+    let tree = n64.join("extracted");
+    let levels = tree.join("levels");
+    for map in ["mount1", "tower2"] {
+        map_at(&levels, map, MapKind::N64).unwrap();
+    }
+    fs::write(tree.join("manifest.json"), N64_MANIFEST).unwrap();
+    let receipt = n64_receipt(&sha256_hex(N64_MANIFEST));
+    fs::write(n64.join("expansion.json"), pretty_json(&receipt)).unwrap();
+    (receipt, levels)
+}
+
 #[test]
 fn expansions_reports_each_expansion_without_a_window() {
     let Some(platform) = this_platform() else {
@@ -1014,18 +1056,8 @@ fn expansions_reports_each_expansion_without_a_window() {
     let dir = tempfile::tempdir().unwrap();
     let runtime = RuntimeFiles::standard(platform, VERSION);
     let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
-    // The N64 expansion on, as an install leaves it: its tree with its manifest at the top and
-    // two maps where the game looks, and its receipt beside it; and no Dreamcast expansion.
-    let n64 = fixture.root.join("n64");
-    let tree = n64.join("extracted");
-    let levels = tree.join("levels");
-    for map in ["mount1", "tower2"] {
-        map_at(&levels, map, MapKind::N64).unwrap();
-    }
-    let manifest = b"{\"files\": []}\n";
-    fs::write(tree.join("manifest.json"), manifest).unwrap();
-    let receipt = n64_receipt(&sha256_hex(manifest));
-    fs::write(n64.join("expansion.json"), pretty_json(&receipt)).unwrap();
+    // The N64 expansion on, as an install leaves it, and no Dreamcast expansion.
+    let (receipt, levels) = n64_on(&fixture.root);
     let used = strip_verbatim(&fs::canonicalize(&levels).unwrap());
     backdate(dir.path()).unwrap();
     let before = snapshot(dir.path()).unwrap();
@@ -1098,5 +1130,174 @@ fn expansions_reports_each_expansion_without_a_window() {
     assert!(
         snapshot(dir.path()).unwrap() == before,
         "the folder changed"
+    );
+}
+
+/// The arguments that ask `--expansion` for the change `action` names, with the value after it
+/// where it takes one, of `expansion` in the installation at `root`, made when `yes` says so.
+fn expansion_args(expansion: &str, root: &Path, action: &[&OsStr], yes: bool) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec!["--expansion".into(), expansion.into(), root.into()];
+    args.extend(action.iter().map(|&word| word.to_owned()));
+    if yes {
+        args.push("--yes".into());
+    }
+    args
+}
+
+/// What a refused change must leave as it was of the installation at `root`: everything outside
+/// the launcher's state, each entry to its time of change, and every entry of the state but its
+/// lock, which every change takes.
+fn all_but_the_lock(
+    root: &Path,
+) -> (
+    BTreeMap<PathBuf, EntryState>,
+    BTreeMap<String, Option<String>>,
+) {
+    let mut state = tree_entries(&root.join(STATE_DIR));
+    state.remove(LOCK_FILE);
+    (snapshot_outside(root, STATE_DIR).unwrap(), state)
+}
+
+#[test]
+fn expansion_refuses_a_dump_the_trust_does_not_hold_and_changes_nothing() {
+    let Some(platform) = this_platform() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = RuntimeFiles::standard(platform, VERSION);
+    let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
+    // The tests' own ROM, given the US cartridge's game code in its header: the US cartridge by
+    // its name, whose digest is not the one the launcher trusts, nor the tests' own.
+    let mut rom = expansion_rom().bytes;
+    set_game_code(&mut rom, *b"NGXE");
+    let dumps = dir.path().join("dumps");
+    fs::create_dir(&dumps).unwrap();
+    let dump = dumps.join("legends.z64");
+    fs::write(&dump, &rom).unwrap();
+    let args = |yes| {
+        expansion_args(
+            "n64",
+            &fixture.root,
+            &[OsStr::new("add"), dump.as_os_str()],
+            yes,
+        )
+    };
+    let refusal = "error: dump.hashMismatch (hashMismatch): the dump is refused for an \
+                   installation: hashMismatch\n";
+    backdate(dir.path()).unwrap();
+    let before = snapshot(dir.path()).unwrap();
+
+    // Planned, it is refused as the install refuses it, and nothing is changed.
+    let output = run_program(&args(false));
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(text(&output.stderr), refusal);
+    assert_eq!(text(&output.stdout), "");
+    assert!(
+        snapshot(dir.path()).unwrap() == before,
+        "the plan changed the folder"
+    );
+
+    // Made, it is refused as the cartridge is read, before anything is made.
+    let kept = all_but_the_lock(&fixture.root);
+    let output = run_program(&args(true));
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(
+        text(&output.stdout),
+        "phase: checkInstalled\nphase: readCartridge\n"
+    );
+    assert_eq!(text(&output.stderr), format!("{refusal}changes: none\n"));
+    assert!(
+        all_but_the_lock(&fixture.root) == kept,
+        "the refusal changed the installation"
+    );
+    assert!(
+        snapshot(&dumps).unwrap() == snapshot_under(&before, "dumps"),
+        "the dump changed"
+    );
+}
+
+/// What `before`, a snapshot of a folder, holds of its entry `name`, by each path under that
+/// entry, as a snapshot of that entry gives it.
+fn snapshot_under(
+    before: &BTreeMap<PathBuf, EntryState>,
+    name: &str,
+) -> BTreeMap<PathBuf, EntryState> {
+    before
+        .iter()
+        .filter_map(|(path, state)| Some((path.strip_prefix(name).ok()?.to_path_buf(), *state)))
+        .collect()
+}
+
+#[test]
+fn expansion_switches_and_removes_an_expansion_without_a_window() {
+    let Some(platform) = this_platform() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let runtime = RuntimeFiles::standard(platform, VERSION);
+    let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
+    let root = &fixture.root;
+    n64_on(root);
+    // A save of the player's, which no change to an expansion touches.
+    fs::write(root.join("saves").join("hero.json"), b"{}").unwrap();
+    let n64 = root.join("n64");
+    let tree = tree_entries(&n64);
+    let journal = root.join(STATE_DIR).join(JOURNAL_DIR).join(N64_JOURNAL);
+    let args = |action: &str, yes| expansion_args("n64", root, &[OsStr::new(action)], yes);
+    let bytes = 2 * (MAP_WORLD_TEXT.len() + MAP_OBJECTS_TEXT.len()) + N64_MANIFEST.len();
+    backdate(dir.path()).unwrap();
+    let before = snapshot(dir.path()).unwrap();
+
+    // Planned without `--yes`: what the removal would take out, and nothing changed.
+    let output = run_program(&args("remove", false));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        text(&output.stdout),
+        format!(
+            "plan: remove n64\nretire: extracted\nretire: expansion.json\nfiles: 5\n\
+             bytes: {bytes}\n"
+        )
+    );
+    assert_eq!(text(&output.stderr), "");
+    assert!(
+        snapshot(dir.path()).unwrap() == before,
+        "the plan changed the folder"
+    );
+
+    // Switched off and on again: the tree renamed and back, byte for byte, no journal left.
+    for (action, on, off) in [("off", false, true), ("on", true, false)] {
+        let output = run_program(&args(action, true));
+        assert_eq!(output.status.code(), Some(0), "{action}: {output:?}");
+        assert_eq!(
+            text(&output.stdout),
+            format!("phase: checkInstalled\nphase: toggle\nswitched: n64 {action}\n"),
+            "{action}"
+        );
+        assert_eq!(text(&output.stderr), "", "{action}");
+        assert_eq!(n64.join("extracted").is_dir(), on, "{action}");
+        assert_eq!(n64.join("extracted.off").is_dir(), off, "{action}");
+        assert!(!journal.exists(), "{action}");
+    }
+    assert_eq!(tree_entries(&n64), tree);
+
+    // Removed: every name the launcher owns taken out, and the expansion's folder with them,
+    // since nothing else stood in it; the player's saves and the game's settings as they were.
+    let players = |root: &Path| ["saves", "config"].map(|folder| tree_entries(&root.join(folder)));
+    let kept = players(root);
+    let output = run_program(&args("remove", true));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        text(&output.stdout),
+        "phase: checkInstalled\nphase: remove\nphase: cleanup\nremoved: n64\nretired: extracted\n\
+         retired: expansion.json\n"
+    );
+    assert_eq!(text(&output.stderr), "");
+    assert!(!n64.exists());
+    assert!(!journal.exists());
+    assert_eq!(players(root), kept);
+    let output = run_program(&[OsStr::new("--expansions"), root.as_os_str()]);
+    assert!(
+        text(&output.stdout).starts_with("expansion: n64\nstate: absent\n"),
+        "{output:?}"
     );
 }

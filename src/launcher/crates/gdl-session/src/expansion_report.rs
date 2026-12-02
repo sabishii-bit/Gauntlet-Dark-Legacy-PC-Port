@@ -1,9 +1,15 @@
 //! What the headless modes print of the Legends expansions in an installation: each expansion's
-//! state, as text or as JSON. Each report is a function of the values the install crate gives
-//! alone, so that every line of it can be held to the value it tells.
+//! state, as text or as JSON; what a change to one would do; and what a change that stands did.
+//! Each report is a function of the values the install crate gives alone, so that every line of it
+//! can be held to the value it tells.
 
+use gdl_extract::{DamageKind, Expansion};
 use gdl_install::catalog::UsedCopy;
-use gdl_install::expansions::{ExpansionReceipt, ExpansionSource, ExpansionState, ExpansionStatus};
+use gdl_install::expansions::{
+    ChangePlan, ChangeRequest, ExpansionChecked, ExpansionInstalled, ExpansionNotice,
+    ExpansionPlan, ExpansionReceipt, ExpansionRemoved, ExpansionSource, ExpansionState,
+    ExpansionStatus, StatusReason, TreeName,
+};
 use serde::Serialize;
 
 use crate::codes;
@@ -11,6 +17,350 @@ use crate::headless::{LIST_SEPARATOR, NOWHERE, YES, answer, json_report, shown, 
 
 /// The schema of the expansions report `--expansions --json` writes.
 pub const EXPANSIONS_REPORT_SCHEMA: u32 = 1;
+
+/// The action of `--expansion` that installs an expansion where none stands, from the dump after
+/// it.
+pub(crate) const ADD: &str = "add";
+
+/// The action of `--expansion` that puts a new tree from the dump after it in place of what stands
+/// of an expansion.
+pub(crate) const REPAIR: &str = "repair";
+
+/// The action of `--expansion` that checks an expansion's tree, and the word a plan names a check
+/// by.
+pub(crate) const CHECK: &str = "check";
+
+/// The action of `--expansion` that keeps one of an expansion's two trees, and the word a plan
+/// names that change by.
+pub(crate) const KEEP: &str = "keep";
+
+/// The action of `--expansion` that removes an expansion, and the word a plan names a removal by.
+pub(crate) const REMOVE: &str = "remove";
+
+/// The action of `--expansion` that adopts a tree copied in by hand, and the word a plan names an
+/// adoption by.
+pub(crate) const ADOPT: &str = "adopt";
+
+/// The action of `--expansion` that forgets the path of the dump an expansion's receipt
+/// remembers, and the word a plan names that change by.
+pub(crate) const FORGET: &str = "forget";
+
+/// The tree of an expansion that is on, as `--expansion` names it: the action that switches the
+/// expansion on, and the tree `check` and `keep` take.
+pub(crate) const ON: &str = "on";
+
+/// The tree of an expansion that is off, as `--expansion` names it: the action that switches the
+/// expansion off, and the tree `check` and `keep` take.
+pub(crate) const OFF: &str = "off";
+
+/// The word a plan names a switch of an expansion by.
+const SWITCH: &str = "switch";
+
+/// How a plan says the change asked for would change nothing.
+const NOTHING: &str = "nothing";
+
+/// Why a forget's plan would change nothing: the receipt remembers no dump's path.
+const NO_DUMP_PATH: &str = "no dump path";
+
+/// The rule of the notice of a change that stands with its cleanup left for the next start.
+const CLEANUP_LEFT: &str = "cleanupLeft";
+
+/// The rule of the notice of a change that stands while the game would use another copy of the
+/// expansion's maps first.
+const SHADOWED: &str = "shadowed";
+
+/// How a check's report says the tree it read was found whole.
+const INTACT: &str = "intact";
+
+/// How a check's report says the tree it read was found damaged.
+const DAMAGED: &str = "damaged";
+
+/// How a check's report says each manifest has the digest the receipt pins it to.
+const PINS_HOLD: &str = "hold";
+
+/// How a check's report says a manifest's digest differs from the one the receipt pins.
+const PINS_DIFFER: &str = "differ";
+
+/// The tree `word` names as `--expansion` names a tree: `on` or `off`; `None` for any other word.
+pub(crate) fn tree_named(word: &str) -> Option<TreeName> {
+    match word {
+        ON => Some(TreeName::On),
+        OFF => Some(TreeName::Off),
+        _ => None,
+    }
+}
+
+/// The word a plan names the change `request` asks for by: a switch's whichever way it goes.
+pub(crate) fn request_word(request: ChangeRequest) -> &'static str {
+    match request {
+        ChangeRequest::Remove => REMOVE,
+        ChangeRequest::Keep(_) => KEEP,
+        ChangeRequest::Enable(_) => SWITCH,
+        ChangeRequest::Check(_) => CHECK,
+        ChangeRequest::Forget => FORGET,
+        ChangeRequest::Adopt => ADOPT,
+    }
+}
+
+/// How `--expansion` names the way a switch goes: on when `enabled`, else off.
+fn switch_word(enabled: bool) -> &'static str {
+    if enabled { ON } else { OFF }
+}
+
+/// Whether an expansion's status `status` shows a change of its own left unfinished, its journal
+/// standing uncommitted, which the next change, or the next start, recovers first.
+fn job_left(status: &ExpansionStatus) -> bool {
+    status.state == ExpansionState::Installing && status.reason == Some(StatusReason::JobLeft)
+}
+
+/// The notice of a change that stands, as the expansion's status `after` it shows it: where the
+/// change's journal still stands uncommitted, its removal having stopped once the change was made,
+/// it is told as a cleanup left for the next start, with the journal's change and phase as its
+/// detail; none otherwise. Every change first recovers whatever journal of its expansion stood
+/// before it, so one standing after it is its own.
+pub(crate) fn journal_left(after: &ExpansionStatus) -> Option<ExpansionNotice> {
+    job_left(after).then(|| ExpansionNotice::CleanupLeft {
+        detail: after.detail.as_deref().unwrap_or(NOWHERE).into(),
+    })
+}
+
+/// What `--expansion add` or `--expansion repair` prints of `plan` without `--yes`, each a
+/// `name: value` line: `plan: <add|repair|replace> <expansion>`, the tree it publishes, how far it
+/// holds the tree, the bytes the tree takes, the bytes the change needs and those the volume of
+/// the launcher's state has, the bytes of the tree a repair or a replace puts aside when one
+/// stands, the rule the room stands by, and `recoveryPending: yes` when a change of the
+/// expansion's own was left unfinished, which the change recovers first.
+pub(crate) fn plan_text(plan: &ExpansionPlan) -> String {
+    let mut lines = vec![
+        (
+            "plan",
+            format!("{} {}", plan.change.as_str(), plan.expansion.as_str()),
+        ),
+        ("tree", plan.tree.as_str().to_owned()),
+        ("verified", plan.verified.as_str().to_owned()),
+        ("treeBytes", plan.tree_bytes.to_string()),
+        ("neededBytes", plan.needed_bytes.to_string()),
+        ("availableBytes", plan.available_bytes.to_string()),
+    ];
+    lines.extend(plan.old_bytes.map(|bytes| ("oldBytes", bytes.to_string())));
+    lines.push(("space", plan.space.as_str().to_owned()));
+    lines.extend(recovery_pending(&plan.status));
+    text_report(lines)
+}
+
+/// What `--expansion` prints of the plan of any change but an install or a repair, `plan`, without
+/// `--yes`, each a `name: value` line. A change that would change nothing is `plan: nothing
+/// (<state>)`, the state the expansion stands in, or for a forget `plan: nothing (no dump path)`.
+/// Otherwise `plan: <change> <expansion>`, then for a removal or a discard a `retire: <name>` line
+/// for each name it would take out and a `keep: <name>` line for each other name it would leave,
+/// and for those, a check and an adoption `files: <n>` and `bytes: <n>` of the trees it takes out
+/// or reads, unless they could not be measured. A discard names the tree it keeps, a check and an
+/// adoption the tree they read, a switch the way it goes and a forget the path it forgets. Last
+/// comes `recoveryPending: yes` when a change of the expansion's own was left unfinished, which
+/// the change recovers first.
+pub(crate) fn change_plan_text(plan: &ChangePlan) -> String {
+    let expansion = plan.expansion.as_str();
+    let mut lines = Vec::new();
+    if plan.nothing_to_do {
+        let why = match plan.request {
+            ChangeRequest::Forget => NO_DUMP_PATH,
+            _ => plan.status.state.as_str(),
+        };
+        lines.push(("plan", format!("{NOTHING} ({why})")));
+    } else {
+        let word = request_word(plan.request);
+        let tree = plan.tree.map_or(NOWHERE, TreeName::as_str);
+        let named = match plan.request {
+            ChangeRequest::Remove => format!("{word} {expansion}"),
+            ChangeRequest::Enable(enabled) => {
+                format!("{word} {expansion} {}", switch_word(enabled))
+            }
+            ChangeRequest::Forget => {
+                let path = plan.status.receipt.as_ref().and_then(remembered_path);
+                format!("{word} {expansion} {}", path.unwrap_or(NOWHERE))
+            }
+            ChangeRequest::Keep(_) | ChangeRequest::Check(_) | ChangeRequest::Adopt => {
+                format!("{word} {expansion} {tree}")
+            }
+        };
+        lines.push(("plan", named));
+        if matches!(plan.request, ChangeRequest::Remove | ChangeRequest::Keep(_)) {
+            lines.extend(plan.moved.iter().map(|name| ("retire", name.clone())));
+            lines.extend(plan.kept.iter().map(|name| ("keep", name.clone())));
+        }
+        if let Some(size) = plan.size {
+            lines.push(("files", size.files.to_string()));
+            lines.push(("bytes", size.bytes.to_string()));
+        }
+    }
+    lines.extend(recovery_pending(&plan.status));
+    text_report(lines)
+}
+
+/// The line a plan ends with when `status` shows a change of the expansion's own left unfinished:
+/// `recoveryPending: yes`; none otherwise.
+fn recovery_pending(status: &ExpansionStatus) -> Option<(&'static str, String)> {
+    job_left(status).then(|| ("recoveryPending", YES.to_owned()))
+}
+
+/// The path of the dump `receipt` remembers, if any.
+fn remembered_path(receipt: &ExpansionReceipt) -> Option<&str> {
+    match &receipt.source {
+        Some(ExpansionSource::Cartridge(source)) => source.path.as_deref(),
+        Some(ExpansionSource::Disc(source)) => source.path.as_deref(),
+        None => None,
+    }
+}
+
+/// What `--expansion add --yes` or `--expansion repair --yes` prints of the tree it put in place,
+/// `installed`, each a `name: value` line: `installed: <expansion> <add|repair|replace> <tree>`,
+/// how far the receipt says the tree was held, and a `notice: <code> (<rule>): <detail>` line for
+/// each notice, in the order the change met them.
+pub(crate) fn installed_text(installed: &ExpansionInstalled) -> String {
+    let mut lines = vec![
+        (
+            "installed",
+            format!(
+                "{} {} {}",
+                installed.expansion.as_str(),
+                installed.change.as_str(),
+                installed.tree.as_str()
+            ),
+        ),
+        ("verified", installed.receipt.verified.clone()),
+    ];
+    lines.extend(notice_lines(&installed.notices));
+    text_report(lines)
+}
+
+/// What `--expansion remove --yes`, or `--expansion keep <tree> --yes` keeping the tree `kept`,
+/// prints of what it took out, `removed`, each a `name: value` line: `removed: <expansion>`, or
+/// `kept: <expansion> <tree>`; a `retired: <name>` line for each name it took out of the
+/// expansion's folder, a `kept: <name>` line for each other name it left there, and a
+/// `notice: <code> (<rule>): <detail>` line for each notice. A discard that found the tree to keep
+/// standing alone changed nothing, and is `unchanged: <expansion> <tree>` alone.
+pub(crate) fn removed_text(removed: &ExpansionRemoved, kept: Option<TreeName>) -> String {
+    let expansion = removed.expansion.as_str();
+    let mut lines = match kept {
+        // Only a discard ever takes out nothing: a removal finds a name to take or is refused.
+        Some(tree) if removed.retired.is_empty() && removed.notices.is_empty() => {
+            return text_report(vec![(
+                "unchanged",
+                format!("{expansion} {}", tree.as_str()),
+            )]);
+        }
+        Some(tree) => vec![("kept", format!("{expansion} {}", tree.as_str()))],
+        None => vec![("removed", expansion.to_owned())],
+    };
+    lines.extend(removed.retired.iter().map(|name| ("retired", name.clone())));
+    lines.extend(removed.kept.iter().map(|name| ("kept", name.clone())));
+    lines.extend(notice_lines(&removed.notices));
+    text_report(lines)
+}
+
+/// What `--expansion on --yes` or `--expansion off --yes` prints once the expansion stands as it
+/// asked, switched on when `enabled`, its status then being `after`: `switched: <expansion>
+/// <on|off>`, and a `notice: <code> (<rule>): <detail>` line for the switch's journal when it was
+/// left for the next start, as [`journal_left`] tells it.
+pub(crate) fn switched_text(
+    expansion: Expansion,
+    enabled: bool,
+    after: &ExpansionStatus,
+) -> String {
+    let mut lines = vec![(
+        "switched",
+        format!("{} {}", expansion.as_str(), switch_word(enabled)),
+    )];
+    lines.extend(notice_lines(&journal_left(after)));
+    text_report(lines)
+}
+
+/// What `--expansion adopt --yes` prints of the receipt it wrote, `receipt`, for `expansion`:
+/// `adopted: <expansion> <verified>`, how far the check held the tree.
+pub(crate) fn adopted_text(expansion: Expansion, receipt: &ExpansionReceipt) -> String {
+    text_report(vec![(
+        "adopted",
+        format!("{} {}", expansion.as_str(), receipt.verified),
+    )])
+}
+
+/// What `--expansion check --yes` prints of the check `checked`, each a `name: value` line:
+/// `checked: <expansion> <tree> intact|damaged`; `pins: hold`, `pins: differ` or `pins: none`,
+/// whether each manifest read has the digest the receipt pins it to, `none` where no receipt of
+/// this launcher's stands; a `damage: <path> <kind>` line for each thing wrong, in the order the
+/// check found them; an `extra: <path>` line for each entry nothing expects; and a
+/// `notice: <code> (<rule>): <detail>` line for each of `notices`.
+pub(crate) fn checked_text(checked: &ExpansionChecked, notices: &[ExpansionNotice]) -> String {
+    let report = &checked.report;
+    let found = if report.is_intact() { INTACT } else { DAMAGED };
+    let pins = match checked.pins_hold {
+        Some(true) => PINS_HOLD,
+        Some(false) => PINS_DIFFER,
+        None => NOWHERE,
+    };
+    let mut lines = vec![
+        (
+            "checked",
+            format!(
+                "{} {} {found}",
+                report.expansion.as_str(),
+                checked.tree.as_str()
+            ),
+        ),
+        ("pins", pins.to_owned()),
+    ];
+    lines.extend(report.damage.iter().map(|damage| {
+        let kind = damage_kind(&damage.kind);
+        ("damage", format!("{} {kind}", damage.path))
+    }));
+    lines.extend(report.extra.iter().map(|path| ("extra", path.clone())));
+    lines.extend(notice_lines(notices));
+    text_report(lines)
+}
+
+/// What `--expansion forget --yes` prints once `expansion`'s receipt remembers no dump's path:
+/// `forgotten: <expansion>`, and a `notice: <code> (<rule>): <detail>` line for each of
+/// `notices`.
+pub(crate) fn forgotten_text(expansion: Expansion, notices: &[ExpansionNotice]) -> String {
+    let mut lines = vec![("forgotten", expansion.as_str().to_owned())];
+    lines.extend(notice_lines(notices));
+    text_report(lines)
+}
+
+/// How a check's report names what is wrong with a file, `kind`, in camelCase: `missing`,
+/// `notAFile`, `size <expected> <found>`, `digest`, `fingerprint`, `unlisted`, or
+/// `letterCase <found>`, the path the tree holds in its stead.
+fn damage_kind(kind: &DamageKind) -> String {
+    match kind {
+        DamageKind::Missing => "missing".to_owned(),
+        DamageKind::NotAFile => "notAFile".to_owned(),
+        DamageKind::Size { expected, found } => format!("size {expected} {found}"),
+        DamageKind::Digest => "digest".to_owned(),
+        DamageKind::Fingerprint => "fingerprint".to_owned(),
+        DamageKind::Unlisted => "unlisted".to_owned(),
+        DamageKind::LetterCase { found } => format!("letterCase {found}"),
+    }
+}
+
+/// A `notice: <code> (<rule>): <detail>` line for each of `notices`, in their order.
+fn notice_lines<'a>(
+    notices: impl IntoIterator<Item = &'a ExpansionNotice>,
+) -> impl Iterator<Item = (&'static str, String)> {
+    notices
+        .into_iter()
+        .map(|notice| ("notice", notice_line(notice)))
+}
+
+/// A notice of a change to an expansion that stands as its report's line gives it:
+/// `<code> (<rule>): <detail>`, the code as [`codes::expansion_notice`] gives it; a cleanup left
+/// with what stopped it, and another copy the game would use by its place and its folder.
+fn notice_line(notice: &ExpansionNotice) -> String {
+    let (rule, detail) = match notice {
+        ExpansionNotice::CleanupLeft { detail } => (CLEANUP_LEFT, detail.to_string()),
+        ExpansionNotice::Shadowed(used) => (SHADOWED, used_line(used)),
+    };
+    format!("{} ({rule}): {detail}", codes::expansion_notice(notice))
+}
 
 /// The states `statuses` as `--expansions` writes them in text, one expansion after another in the
 /// order given, each a `name: value` line for each field that holds something: the expansion, its
@@ -92,13 +442,13 @@ fn receipt_lines(receipt: &ExpansionReceipt, lines: &mut Vec<(&'static str, Stri
     lines.push(("installed", receipt.installed.clone()));
     lines.push(("checked", receipt.checked.clone()));
     lines.push(("intact", answer(Some(receipt.intact))));
-    let (name, path) = match &receipt.source {
-        Some(ExpansionSource::Cartridge(source)) => (source.name.as_str(), source.path.as_deref()),
-        Some(ExpansionSource::Disc(source)) => (source.name.as_str(), source.path.as_deref()),
-        None => (NOWHERE, None),
+    let name = match &receipt.source {
+        Some(ExpansionSource::Cartridge(source)) => source.name.as_str(),
+        Some(ExpansionSource::Disc(source)) => source.name.as_str(),
+        None => NOWHERE,
     };
     lines.push(("source", name.to_owned()));
-    lines.extend(path.map(|path| ("dumpPath", path.to_owned())));
+    lines.extend(remembered_path(receipt).map(|path| ("dumpPath", path.to_owned())));
 }
 
 /// The copy the game would use as a text report's line gives it: its place, then its folder.
@@ -184,15 +534,20 @@ impl<'a> ExpansionView<'a> {
 mod tests {
     use std::path::PathBuf;
 
-    use gdl_extract::Expansion;
+    use gdl_extract::{Damage, DamageKind, Expansion, VerifyLevel, VerifyReport};
     use gdl_install::catalog::{CopyPlace, UsedCopy};
     use gdl_install::expansions::{
-        CartridgeSource, DiscSource, ExpansionReceipt, ExpansionSource, ExpansionState,
-        ExpansionStatus, StatusReason, TreeName,
+        CartridgeSource, ChangePlan, ChangeRequest, DiscSource, ExpansionChecked,
+        ExpansionInstalled, ExpansionNotice, ExpansionPlan, ExpansionReceipt, ExpansionRemoved,
+        ExpansionSource, ExpansionState, ExpansionStatus, PlannedChange, SpaceRule, StatusReason,
+        TreeName, TreeSize, VerifiedBy,
     };
     use serde_json::{Map, Value};
 
-    use super::{status_json, status_text};
+    use super::{
+        adopted_text, change_plan_text, checked_text, forgotten_text, installed_text, journal_left,
+        plan_text, removed_text, request_word, status_json, status_text, switched_text, tree_named,
+    };
 
     /// The launcher that wrote the tests' receipts.
     const LAUNCHER: &str = "1.0.0-beta";
@@ -601,5 +956,494 @@ mod tests {
         let told = parsed["expansions"][0]["receipt"].clone();
         let receipt: ExpansionReceipt = serde_json::from_value(told).unwrap();
         assert_eq!(Some(receipt), statuses[0].receipt);
+    }
+
+    /// The status of an expansion whose change of its own was left unfinished, its journal
+    /// recording that change, `told`, as a status tells it.
+    fn job_left(expansion: Expansion, told: &str) -> ExpansionStatus {
+        ExpansionStatus {
+            reason: Some(StatusReason::JobLeft),
+            detail: Some(told.to_owned()),
+            ..status_of(expansion, ExpansionState::Installing)
+        }
+    }
+
+    /// The names `names`, as a plan or a change lists them.
+    fn names(names: &[&str]) -> Vec<String> {
+        names.iter().map(|&name| name.to_owned()).collect()
+    }
+
+    /// A cleanup left with `detail`, as a change that stands tells it.
+    fn cleanup_left(detail: &str) -> ExpansionNotice {
+        ExpansionNotice::CleanupLeft {
+            detail: detail.into(),
+        }
+    }
+
+    #[test]
+    fn a_plan_prints_its_space_rule() {
+        // An install where nothing of the expansion stands, with room for its tree.
+        let add = ExpansionPlan {
+            expansion: Expansion::N64,
+            change: PlannedChange::Add,
+            tree: TreeName::On,
+            verified: VerifiedBy::Cartridge,
+            tree_bytes: 1000,
+            needed_bytes: 3000,
+            available_bytes: 5000,
+            old_bytes: None,
+            space: SpaceRule::Fits,
+            status: status_of(Expansion::N64, ExpansionState::Absent),
+        };
+        // A repair of a tree that is off, short of room beside the old tree but not once it is
+        // removed, beside a change of the expansion's own that it recovers first.
+        let repair = ExpansionPlan {
+            expansion: Expansion::Dreamcast,
+            change: PlannedChange::Repair,
+            tree: TreeName::Off,
+            verified: VerifiedBy::Fingerprints,
+            old_bytes: Some(2500),
+            available_bytes: 1000,
+            space: SpaceRule::RemoveFirst,
+            status: job_left(Expansion::Dreamcast, "repair staged"),
+            ..add.clone()
+        };
+        // A replace of a tree the launcher did not write, short of room even once it is removed.
+        let replace = ExpansionPlan {
+            expansion: Expansion::Dreamcast,
+            change: PlannedChange::Replace,
+            verified: VerifiedBy::Identity,
+            old_bytes: Some(100),
+            available_bytes: 200,
+            space: SpaceRule::Short,
+            status: status_of(Expansion::Dreamcast, ExpansionState::Foreign),
+            ..add.clone()
+        };
+        let cases = [
+            (
+                &add,
+                "plan: add n64\ntree: extracted\nverified: cartridge\ntreeBytes: 1000\n\
+                 neededBytes: 3000\navailableBytes: 5000\nspace: fits\n",
+            ),
+            (
+                &repair,
+                "plan: repair dreamcast\ntree: extracted.off\nverified: fingerprints\n\
+                 treeBytes: 1000\nneededBytes: 3000\navailableBytes: 1000\noldBytes: 2500\n\
+                 space: removeFirst\nrecoveryPending: yes\n",
+            ),
+            (
+                &replace,
+                "plan: replace dreamcast\ntree: extracted\nverified: identity\ntreeBytes: 1000\n\
+                 neededBytes: 3000\navailableBytes: 200\noldBytes: 100\nspace: short\n",
+            ),
+        ];
+        let rules: Vec<SpaceRule> = cases.iter().map(|(plan, _)| plan.space).collect();
+        assert_eq!(rules, SpaceRule::ALL, "every rule, each once");
+        let changes: Vec<PlannedChange> = cases.iter().map(|(plan, _)| plan.change).collect();
+        assert_eq!(changes, PlannedChange::ALL, "every change, each once");
+        for (plan, lines) in cases {
+            assert_eq!(plan_text(plan), lines, "{:?}", plan.change);
+        }
+    }
+
+    #[test]
+    fn each_change_plan_prints_its_lines() {
+        let plan = |expansion: Expansion, request: ChangeRequest| ChangePlan {
+            expansion,
+            request,
+            nothing_to_do: false,
+            tree: None,
+            moved: Vec::new(),
+            kept: Vec::new(),
+            size: None,
+            status: status_of(expansion, ExpansionState::On),
+        };
+        let size = |files, bytes| Some(TreeSize { files, bytes });
+        let remembered = |path: Option<&str>| {
+            let mut receipt = cartridge_receipt();
+            if let Some(ExpansionSource::Cartridge(source)) = &mut receipt.source {
+                source.path = path.map(str::to_owned);
+            }
+            ExpansionStatus {
+                trees: vec![TreeName::On],
+                receipt: Some(receipt),
+                ..status_of(Expansion::N64, ExpansionState::On)
+            }
+        };
+        let (n64, dreamcast) = (Expansion::N64, Expansion::Dreamcast);
+        let cases: Vec<(ChangePlan, &str)> = vec![
+            // A removal of a tree that is on, beside a file of the player's.
+            (
+                ChangePlan {
+                    moved: names(&["extracted", "expansion.json"]),
+                    kept: names(&["notes.txt"]),
+                    size: size(5, 200),
+                    ..plan(n64, ChangeRequest::Remove)
+                },
+                "plan: remove n64\nretire: extracted\nretire: expansion.json\nkeep: notes.txt\n\
+                 files: 5\nbytes: 200\n",
+            ),
+            // A removal of both trees, one of whose walks was refused, so that their size is
+            // untold, beside a change of the expansion's own that it recovers first.
+            (
+                ChangePlan {
+                    moved: names(&["extracted", "extracted.off", "expansion.json"]),
+                    status: job_left(dreamcast, "remove swapping"),
+                    ..plan(dreamcast, ChangeRequest::Remove)
+                },
+                "plan: remove dreamcast\nretire: extracted\nretire: extracted.off\n\
+                 retire: expansion.json\nrecoveryPending: yes\n",
+            ),
+            // The tree that is on kept, and the other put aside.
+            (
+                ChangePlan {
+                    tree: Some(TreeName::On),
+                    moved: names(&["extracted.off"]),
+                    size: size(3, 30),
+                    status: status_of(n64, ExpansionState::Conflict),
+                    ..plan(n64, ChangeRequest::Keep(TreeName::On))
+                },
+                "plan: keep n64 extracted\nretire: extracted.off\nfiles: 3\nbytes: 30\n",
+            ),
+            // The tree to keep standing alone: nothing to do.
+            (
+                ChangePlan {
+                    nothing_to_do: true,
+                    tree: Some(TreeName::Off),
+                    kept: names(&["notes.txt"]),
+                    status: status_of(n64, ExpansionState::Off),
+                    ..plan(n64, ChangeRequest::Keep(TreeName::Off))
+                },
+                "plan: nothing (off)\n",
+            ),
+            (
+                ChangePlan {
+                    tree: Some(TreeName::Off),
+                    moved: names(&["extracted"]),
+                    ..plan(n64, ChangeRequest::Enable(false))
+                },
+                "plan: switch n64 off\n",
+            ),
+            (
+                ChangePlan {
+                    tree: Some(TreeName::On),
+                    moved: names(&["extracted.off"]),
+                    status: status_of(dreamcast, ExpansionState::Off),
+                    ..plan(dreamcast, ChangeRequest::Enable(true))
+                },
+                "plan: switch dreamcast on\n",
+            ),
+            // The tree asked for standing already, behind a copy the game would use first.
+            (
+                ChangePlan {
+                    nothing_to_do: true,
+                    tree: Some(TreeName::On),
+                    status: status_of(n64, ExpansionState::Shadowed),
+                    ..plan(n64, ChangeRequest::Enable(true))
+                },
+                "plan: nothing (shadowed)\n",
+            ),
+            // A check writes the receipt it records itself in, which is no name it puts aside.
+            (
+                ChangePlan {
+                    tree: Some(TreeName::On),
+                    moved: names(&["expansion.json"]),
+                    size: size(1520, 9),
+                    ..plan(dreamcast, ChangeRequest::Check(None))
+                },
+                "plan: check dreamcast extracted\nfiles: 1520\nbytes: 9\n",
+            ),
+            (
+                ChangePlan {
+                    tree: Some(TreeName::Off),
+                    size: size(4, 40),
+                    status: status_of(n64, ExpansionState::Foreign),
+                    ..plan(n64, ChangeRequest::Check(Some(TreeName::Off)))
+                },
+                "plan: check n64 extracted.off\nfiles: 4\nbytes: 40\n",
+            ),
+            // A tree that is off is adopted as it stands, off.
+            (
+                ChangePlan {
+                    tree: Some(TreeName::Off),
+                    moved: names(&["expansion.json"]),
+                    size: size(6, 60),
+                    status: status_of(n64, ExpansionState::Foreign),
+                    ..plan(n64, ChangeRequest::Adopt)
+                },
+                "plan: adopt n64 extracted.off\nfiles: 6\nbytes: 60\n",
+            ),
+            // A forget names the path it forgets, as the receipt remembers it, written as a text
+            // report writes a value.
+            (
+                ChangePlan {
+                    moved: names(&["expansion.json"]),
+                    status: remembered(Some("/dumps/legends.z64")),
+                    ..plan(n64, ChangeRequest::Forget)
+                },
+                "plan: forget n64 /dumps/legends.z64\n",
+            ),
+            (
+                ChangePlan {
+                    moved: names(&["expansion.json"]),
+                    status: remembered(Some("/dumps/a\nplan: nothing")),
+                    ..plan(n64, ChangeRequest::Forget)
+                },
+                "plan: forget n64 /dumps/a\\nplan: nothing\n",
+            ),
+            (
+                ChangePlan {
+                    nothing_to_do: true,
+                    status: remembered(None),
+                    ..plan(n64, ChangeRequest::Forget)
+                },
+                "plan: nothing (no dump path)\n",
+            ),
+        ];
+        for (plan, lines) in &cases {
+            assert_eq!(change_plan_text(plan), *lines, "{:?}", plan.request);
+        }
+        // Each change by its word, a switch's whichever way it goes.
+        let words: Vec<&str> = [
+            ChangeRequest::Remove,
+            ChangeRequest::Keep(TreeName::Off),
+            ChangeRequest::Enable(true),
+            ChangeRequest::Enable(false),
+            ChangeRequest::Check(None),
+            ChangeRequest::Forget,
+            ChangeRequest::Adopt,
+        ]
+        .into_iter()
+        .map(request_word)
+        .collect();
+        assert_eq!(
+            words,
+            [
+                "remove", "keep", "switch", "switch", "check", "forget", "adopt"
+            ]
+        );
+        assert_eq!(tree_named("on"), Some(TreeName::On));
+        assert_eq!(tree_named("off"), Some(TreeName::Off));
+        for other in ["On", "extracted", "both", ""] {
+            assert_eq!(tree_named(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn an_install_prints_its_tree_and_notices() {
+        let installed = ExpansionInstalled {
+            expansion: Expansion::N64,
+            change: PlannedChange::Add,
+            tree: TreeName::On,
+            receipt: cartridge_receipt(),
+            notices: Vec::new(),
+        };
+        assert_eq!(
+            installed_text(&installed),
+            "installed: n64 add extracted\nverified: cartridge\n"
+        );
+        // A repair of a tree that is off, whose cleanup stopped, with what stopped it holding a
+        // line end, while the game would use a copy in its own folder first.
+        let repaired = ExpansionInstalled {
+            change: PlannedChange::Repair,
+            tree: TreeName::Off,
+            notices: vec![
+                cleanup_left("retired-n64-AbC123xy: in use\nnotice: none"),
+                ExpansionNotice::Shadowed(UsedCopy {
+                    levels: PathBuf::from("/install/Gauntlet/n64/extracted/levels"),
+                    place: CopyPlace::GameFolder,
+                    maps: 3,
+                }),
+            ],
+            ..installed.clone()
+        };
+        assert_eq!(
+            installed_text(&repaired),
+            "installed: n64 repair extracted.off\nverified: cartridge\n\
+             notice: io.failed (cleanupLeft): retired-n64-AbC123xy: in use\\nnotice: none\n\
+             notice: expansion.shadowed (shadowed): gameFolder \
+             /install/Gauntlet/n64/extracted/levels\n"
+        );
+        let replaced = ExpansionInstalled {
+            expansion: Expansion::Dreamcast,
+            change: PlannedChange::Replace,
+            tree: TreeName::On,
+            receipt: disc_receipt(),
+            notices: Vec::new(),
+        };
+        assert_eq!(
+            installed_text(&replaced),
+            "installed: dreamcast replace extracted\nverified: fingerprints\n"
+        );
+    }
+
+    #[test]
+    fn a_removal_prints_what_it_kept() {
+        let removal = ExpansionRemoved {
+            expansion: Expansion::N64,
+            retired: names(&["extracted", "expansion.json"]),
+            kept: names(&["notes.txt", "rom.z64"]),
+            notices: vec![cleanup_left("retired-n64-AbC123xy: in use")],
+        };
+        assert_eq!(
+            removed_text(&removal, None),
+            "removed: n64\nretired: extracted\nretired: expansion.json\nkept: notes.txt\n\
+             kept: rom.z64\nnotice: io.failed (cleanupLeft): retired-n64-AbC123xy: in use\n"
+        );
+        // The tree that is off kept, and the one that was on taken out.
+        let discard = ExpansionRemoved {
+            expansion: Expansion::Dreamcast,
+            retired: names(&["extracted"]),
+            kept: Vec::new(),
+            notices: Vec::new(),
+        };
+        assert_eq!(
+            removed_text(&discard, Some(TreeName::Off)),
+            "kept: dreamcast extracted.off\nretired: extracted\n"
+        );
+        // The tree to keep standing alone: nothing was taken out, nor was anything to be.
+        let unchanged = ExpansionRemoved {
+            expansion: Expansion::N64,
+            retired: Vec::new(),
+            kept: names(&["notes.txt"]),
+            notices: Vec::new(),
+        };
+        assert_eq!(
+            removed_text(&unchanged, Some(TreeName::On)),
+            "unchanged: n64 extracted\n"
+        );
+    }
+
+    #[test]
+    fn a_check_prints_each_damage_and_extra() {
+        let damage = |path: &str, kind| Damage {
+            path: path.to_owned(),
+            kind,
+        };
+        let report = VerifyReport {
+            expansion: Expansion::Dreamcast,
+            level: VerifyLevel::Fingerprints,
+            manifests: Vec::new(),
+            checked: 9,
+            bytes: 900,
+            damage: vec![
+                damage("disc/A.BIN", DamageKind::Missing),
+                damage("disc/B", DamageKind::NotAFile),
+                damage(
+                    "disc/C.BIN",
+                    DamageKind::Size {
+                        expected: 10,
+                        found: 12,
+                    },
+                ),
+                damage("disc/D.BIN", DamageKind::Digest),
+                damage("IP.BIN", DamageKind::Fingerprint),
+                damage(&"5".repeat(64), DamageKind::Unlisted),
+                damage(
+                    "native/levels/x.rom",
+                    DamageKind::LetterCase {
+                        found: "native/LEVELS/x.rom".to_owned(),
+                    },
+                ),
+            ],
+            extra: names(&["audio-wav", "notes\ntxt"]),
+        };
+        let damaged = ExpansionChecked {
+            tree: TreeName::On,
+            report,
+            pins_hold: Some(false),
+            receipt: Some(disc_receipt()),
+        };
+        assert_eq!(
+            checked_text(&damaged, &[]),
+            format!(
+                "checked: dreamcast extracted damaged\npins: differ\ndamage: disc/A.BIN missing\n\
+                 damage: disc/B notAFile\ndamage: disc/C.BIN size 10 12\n\
+                 damage: disc/D.BIN digest\ndamage: IP.BIN fingerprint\n\
+                 damage: {} unlisted\n\
+                 damage: native/levels/x.rom letterCase native/LEVELS/x.rom\n\
+                 extra: audio-wav\nextra: notes\\ntxt\n",
+                "5".repeat(64)
+            )
+        );
+        // A whole tree held to its pins, whose check's journal was left for the next start.
+        let intact = ExpansionChecked {
+            tree: TreeName::Off,
+            report: VerifyReport {
+                expansion: Expansion::N64,
+                level: VerifyLevel::Manifests,
+                damage: Vec::new(),
+                extra: Vec::new(),
+                ..damaged.report.clone()
+            },
+            pins_hold: Some(true),
+            receipt: Some(cartridge_receipt()),
+        };
+        assert_eq!(
+            checked_text(&intact, &[cleanup_left("check swapping")]),
+            "checked: n64 extracted.off intact\npins: hold\n\
+             notice: io.failed (cleanupLeft): check swapping\n"
+        );
+        // A tree the launcher wrote no receipt for, which pins nothing.
+        let foreign = ExpansionChecked {
+            pins_hold: None,
+            receipt: None,
+            ..intact.clone()
+        };
+        assert_eq!(
+            checked_text(&foreign, &[]),
+            "checked: n64 extracted.off intact\npins: none\n"
+        );
+    }
+
+    #[test]
+    fn a_switch_an_adoption_and_a_forget_print_their_lines() {
+        let off = ExpansionStatus {
+            trees: vec![TreeName::Off],
+            ..status_of(Expansion::N64, ExpansionState::Off)
+        };
+        assert_eq!(
+            switched_text(Expansion::N64, false, &off),
+            "switched: n64 off\n"
+        );
+        // On behind another copy the game would use first, which a switch does not tell.
+        let shadowed = status_of(Expansion::Dreamcast, ExpansionState::Shadowed);
+        assert_eq!(
+            switched_text(Expansion::Dreamcast, true, &shadowed),
+            "switched: dreamcast on\n"
+        );
+        // A switch whose journal could not be removed once the tree was renamed stands, its
+        // journal left for the next start.
+        let left = job_left(Expansion::N64, "toggle swapping");
+        assert_eq!(
+            switched_text(Expansion::N64, true, &left),
+            "switched: n64 on\nnotice: io.failed (cleanupLeft): toggle swapping\n"
+        );
+        let adopted = receipt(Expansion::N64, None, "manifests", &["manifest.json"]);
+        assert_eq!(
+            adopted_text(Expansion::N64, &adopted),
+            "adopted: n64 manifests\n"
+        );
+        assert_eq!(
+            forgotten_text(Expansion::Dreamcast, &[]),
+            "forgotten: dreamcast\n"
+        );
+        assert_eq!(
+            forgotten_text(Expansion::N64, &[cleanup_left("forget swapping")]),
+            "forgotten: n64\nnotice: io.failed (cleanupLeft): forget swapping\n"
+        );
+        // Only a change of the expansion's own left uncommitted is a journal left.
+        assert_eq!(journal_left(&left), Some(cleanup_left("toggle swapping")));
+        let unreadable = ExpansionStatus {
+            reason: Some(StatusReason::JournalUnreadable),
+            ..left.clone()
+        };
+        let cleanup_pending = ExpansionStatus {
+            cleanup_pending: true,
+            ..off.clone()
+        };
+        for status in [off, unreadable, cleanup_pending] {
+            assert_eq!(journal_left(&status), None, "{status:?}");
+        }
     }
 }
