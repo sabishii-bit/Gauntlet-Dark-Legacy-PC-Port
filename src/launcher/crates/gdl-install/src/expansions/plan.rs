@@ -501,6 +501,7 @@ mod tests {
     use crate::expansions::journal::tests::{journal_bytes, running, shaped, write_journal};
     use crate::expansions::judge::{Judging, judge_change};
     use crate::expansions::look::{TREE_BOUNDS, WalkBounds};
+    use crate::expansions::remove::tests::newer_receipt;
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::tests::{install, installation, installation_of, receipt_at};
     use crate::expansions::tests::{
@@ -1288,6 +1289,58 @@ mod tests {
             Err(ExpansionError::Verify(VerifyError::TooLarge { .. })) => {}
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_later_launchers_receipt_beside_both_trees_closes_every_change_but_a_check() {
+        let (_dir, root) = installation();
+        install(&root, Expansion::N64, TreeName::On);
+        install(&root, Expansion::N64, TreeName::Off);
+        newer_receipt(&root.join("n64"));
+        let status = crate::expansions::status(&root, Expansion::N64, &running());
+        assert_eq!(
+            (status.state, status.reason),
+            (ExpansionState::Newer, Some(StatusReason::ReceiptNewer))
+        );
+        // Every change the status offers none of refuses the receipt, before both trees.
+        let settings = ExpansionSettings::shipped();
+        let new_tree = judge_change(
+            &root,
+            Expansion::N64,
+            Judging::NewTree,
+            &running(),
+            &settings,
+        );
+        assert!(
+            matches!(new_tree, Err(ExpansionError::NewerReceipt)),
+            "{:?}",
+            new_tree.err()
+        );
+        for request in [
+            ChangeRequest::Remove,
+            ChangeRequest::Keep(TreeName::On),
+            ChangeRequest::Keep(TreeName::Off),
+            ChangeRequest::Enable(true),
+            ChangeRequest::Enable(false),
+            ChangeRequest::Adopt,
+            ChangeRequest::Forget,
+        ] {
+            let refused = planned_change(&root, Expansion::N64, request);
+            assert!(
+                matches!(refused, Err(ExpansionError::NewerReceipt)),
+                "{request:?}: {refused:?}"
+            );
+        }
+        // A check reads the tree it names beside such a receipt and writes nothing, and one that
+        // names none cannot tell which tree to read.
+        let request = ChangeRequest::Check(Some(TreeName::Off));
+        let plan = planned_change(&root, Expansion::N64, request).unwrap();
+        assert_eq!(plan.moved, Vec::<String>::new());
+        let conflict = planned_change(&root, Expansion::N64, ChangeRequest::Check(None));
+        assert!(
+            matches!(conflict, Err(ExpansionError::Conflict)),
+            "{conflict:?}"
+        );
     }
 
     #[test]

@@ -208,10 +208,11 @@ pub struct ExpansionStatus {
 ///   pending.
 /// - The launcher's names in the expansion's folder: a link at any of them, or what the launcher
 ///   does not write there, makes it [`ExpansionState::Foreign`]; none of them standing,
-///   [`ExpansionState::Absent`]; both trees, [`ExpansionState::Conflict`].
-/// - The receipt: a later launcher's makes it [`ExpansionState::Newer`]; one that cannot be read,
-///   or one without a tree, [`ExpansionState::Damaged`]; a tree without one is
-///   [`ExpansionState::Foreign`].
+///   [`ExpansionState::Absent`]; a receipt a later launcher wrote, which closes the expansion to
+///   every change of this launcher's, [`ExpansionState::Newer`]; and then both trees, whatever
+///   else the receipt is, [`ExpansionState::Conflict`].
+/// - The receipt: one that cannot be read, or one without a tree, makes it
+///   [`ExpansionState::Damaged`]; a tree without one is [`ExpansionState::Foreign`].
 /// - The tree and its receipt: a manifest missing or not the one the receipt pins, or a last
 ///   check that found damage, makes it [`ExpansionState::Damaged`]; a tree of an earlier layout
 ///   under a launcher of the installed release, [`ExpansionState::Outdated`]; then
@@ -453,26 +454,33 @@ impl Found {
             return verdict;
         }
         let trees = looked.trees();
-        if trees.len() > 1 {
-            return Verdict::plain(ExpansionState::Conflict);
-        }
+        // A later launcher's receipt closes the expansion to every change of this launcher's,
+        // keeping one of two trees among them, so it decides before both trees do; whatever else
+        // stands at the receipt's name, both trees are a conflict, which keeping one resolves.
         let receipt = match &self.receipt {
-            None | Some(Err(ReceiptProblem::Missing)) => None,
+            None | Some(Err(ReceiptProblem::Missing)) => Ok(None),
             Some(Err(ReceiptProblem::Links { path })) => {
-                return Verdict::of(ExpansionState::Foreign, StatusReason::Links)
-                    .with(path.display());
+                Err(Verdict::of(ExpansionState::Foreign, StatusReason::Links).with(path.display()))
             }
-            Some(Err(problem @ ReceiptProblem::Unreadable { .. })) => {
-                return Verdict::of(ExpansionState::Damaged, StatusReason::ReceiptUnreadable)
-                    .with(problem);
-            }
+            Some(Err(problem @ ReceiptProblem::Unreadable { .. })) => Err(Verdict::of(
+                ExpansionState::Damaged,
+                StatusReason::ReceiptUnreadable,
+            )
+            .with(problem)),
             Some(Ok(ReceiptRead::Newer(NewerPart::Stamp))) => {
                 return Verdict::of(ExpansionState::Newer, StatusReason::ReceiptNewer);
             }
             Some(Ok(ReceiptRead::Newer(NewerPart::Layout))) => {
                 return Verdict::of(ExpansionState::Newer, StatusReason::LayoutNewer);
             }
-            Some(Ok(ReceiptRead::Writable(receipt))) => Some(receipt),
+            Some(Ok(ReceiptRead::Writable(receipt))) => Ok(Some(receipt)),
+        };
+        if trees.len() > 1 {
+            return Verdict::plain(ExpansionState::Conflict);
+        }
+        let receipt = match receipt {
+            Ok(receipt) => receipt,
+            Err(verdict) => return verdict,
         };
         match (receipt, trees.first()) {
             (None, None) => Verdict::plain(ExpansionState::Absent),
@@ -938,19 +946,25 @@ pub(in crate::expansions) mod tests {
             let status = judged(&root, expansion);
             assert_state(&status, ExpansionState::Conflict, None);
             assert_eq!(status.receipt, None);
-            // So they are beside a receipt that cannot be read, or a later launcher's: the trees
-            // decide before the receipt, so that keeping one stays the change offered.
+            // So they are beside a receipt that cannot be read: the trees decide before it, since
+            // keeping one of them resolves them whatever the receipt.
+            fs::write(receipt_at(&root, expansion), b"{").unwrap();
+            let status = judged(&root, expansion);
+            assert_state(&status, ExpansionState::Conflict, None);
+            assert_eq!(status.receipt, None);
+            // A later launcher's receipt decides before them: it closes the expansion to every
+            // change of this launcher's, keeping one of them among them.
             let mut later = serde_json::to_value(&receipt).unwrap();
             later["minLauncher"] = json!("9.0.0");
-            for (what, bytes) in [
-                ("not JSON", b"{".to_vec()),
-                ("a later launcher's", pretty_json(&later)),
-            ] {
-                fs::write(receipt_at(&root, expansion), bytes).unwrap();
-                let status = judged(&root, expansion);
-                assert_state(&status, ExpansionState::Conflict, None);
-                assert_eq!(status.receipt, None, "{what}");
-            }
+            fs::write(receipt_at(&root, expansion), pretty_json(&later)).unwrap();
+            let status = judged(&root, expansion);
+            assert_state(
+                &status,
+                ExpansionState::Newer,
+                Some(StatusReason::ReceiptNewer),
+            );
+            assert_eq!(status.trees, [TreeName::On, TreeName::Off]);
+            assert_eq!(status.receipt, None);
         }
     }
 

@@ -173,9 +173,9 @@ impl Room {
 ///    [`ExpansionError::Left`]; one that reads is recovered by the job before it changes anything;
 /// 4. the launcher's names in the expansion's folder, each looked at without following a link: a
 ///    link at the folder or at any of them is [`ExpansionError::Links`]; a folder that is no
-///    folder, or a name of the wrong kind, [`ExpansionError::Foreign`]; both trees, for a new tree,
-///    [`ExpansionError::Conflict`]; and a receipt a later launcher wrote
-///    [`ExpansionError::NewerReceipt`]. Names that differ from the launcher's in letter case alone
+///    folder, or a name of the wrong kind, [`ExpansionError::Foreign`]; a receipt a later launcher
+///    wrote [`ExpansionError::NewerReceipt`]; and then both trees, for a new tree,
+///    [`ExpansionError::Conflict`]. Names that differ from the launcher's in letter case alone
 ///    are passed over. A receipt that cannot be read is put aside with its tree. A removal needs
 ///    a name of the launcher's to stand, [`ExpansionError::Absent`] otherwise, and a tree to
 ///    stand only beside its receipt, [`ExpansionError::Foreign`] otherwise; both trees beside it
@@ -309,18 +309,6 @@ fn judge_names(
         return Err(ExpansionError::Foreign);
     }
     let trees = looked.trees();
-    // A new tree cannot stand beside both, a switch cannot rename one onto the other, and neither
-    // a check that names no tree nor an adoption can tell which of them to read.
-    let one_tree = matches!(
-        judging,
-        Judging::NewTree
-            | Judging::Request(
-                ChangeRequest::Enable(_) | ChangeRequest::Check(None) | ChangeRequest::Adopt
-            )
-    );
-    if one_tree && trees.len() > 1 {
-        return Err(ExpansionError::Conflict);
-    }
     let checking = matches!(judging, Judging::Request(ChangeRequest::Check(_)));
     let (receipt_stands, receipt, unreadable) = match looked.receipt {
         Entry::File => {
@@ -342,6 +330,20 @@ fn judge_names(
         }
         _ => (false, None, None),
     };
+    // A new tree cannot stand beside both, a switch cannot rename one onto the other, and neither
+    // a check that names no tree nor an adoption can tell which of them to read. A later
+    // launcher's receipt, which closes the expansion to every change but a check, refused them
+    // first, as the expansion's status tells it before both trees.
+    let one_tree = matches!(
+        judging,
+        Judging::NewTree
+            | Judging::Request(
+                ChangeRequest::Enable(_) | ChangeRequest::Check(None) | ChangeRequest::Adopt
+            )
+    );
+    if one_tree && trees.len() > 1 {
+        return Err(ExpansionError::Conflict);
+    }
     let retire: Vec<&'static str> = match judging {
         Judging::NewTree | Judging::Request(ChangeRequest::Remove) => trees
             .iter()
