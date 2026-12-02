@@ -34,6 +34,7 @@ use crate::compat::{
     Access, JOURNAL_NAMES, JOURNAL_SCHEMA, abandoned_install, access, install_leftover_files,
     is_install_journal_leftover, is_install_leftover, stamp_of,
 };
+use crate::expansions::{DREAMCAST_JOURNAL, N64_JOURNAL};
 use crate::faults::FaultPoints;
 use crate::folder::{
     FolderError, InstallFolder, InstallLock, JOURNAL_DIR, LockError, RECEIPT_FILE, STATE_DIR,
@@ -42,9 +43,14 @@ use crate::folder::{
 #[cfg(windows)]
 use crate::platform;
 use crate::receipt::{MAX_RECEIPT_LEN, RECEIPT_SCHEMA, Receipt};
+use crate::update::UPDATE_JOURNAL;
 
 /// The phase in which the launcher recovers a fresh install that was stopped before it finished.
 pub const RECOVER_INSTALL: PhaseId = PhaseId("recoverInstall");
+
+/// The journals of the jobs that run only in an installation: an update's and a change to either
+/// expansion's. While one stands, the folder was an installation when its job began.
+const INSTALLATION_JOURNALS: [&str; 3] = [UPDATE_JOURNAL, N64_JOURNAL, DREAMCAST_JOURNAL];
 
 /// What recovering a folder did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,9 +166,9 @@ impl RecoveryError {
 /// and is left as it is; then
 ///
 /// - without the install's journal, the install's stagings and its pending files go, and the list
-///   of the disc's files when no receipt stands beside it; a state folder that then holds only
-///   what an install makes before its first journal is given up with its lock, and the record
-///   forgets the folder;
+///   of the disc's files when neither a receipt nor the journal of an update or of a change to an
+///   expansion stands beside it; a state folder that then holds only what an install makes before
+///   its first journal is given up with its lock, and the record forgets the folder;
 /// - a journal of a staging install, or of a rollback, takes the install back as the job takes
 ///   a failure back, but never beside a receipt that stands;
 /// - a journal of a publish puts every root left in the staging in place and writes the receipt
@@ -315,12 +321,25 @@ impl Found {
         self.names.iter().any(|name| name == RECEIPT_FILE)
     }
 
+    /// Whether the list of the disc's files in the state folder is the installation's: while a
+    /// name of the receipt's stands beside it, or the journal of a job that runs only in an
+    /// installation, an update's or a change to an expansion's, which says the folder was an
+    /// installation when that job began, whatever has become of its receipt since.
+    pub(crate) fn claims_disc_files(&self) -> bool {
+        self.has_receipt()
+            || self
+                .journals
+                .iter()
+                .flatten()
+                .any(|name| INSTALLATION_JOURNALS.iter().any(|&journal| name == journal))
+    }
+
     /// Whether a recovery of the install has anything to finish or remove: the install's journal,
     /// anything an install leaves that no job goes on with, the list of the disc's files among it
-    /// while no receipt stands beside it, or a state folder an install left before its first
-    /// journal.
+    /// while nothing [claims it](Found::claims_disc_files) for the installation, or a state folder
+    /// an install left before its first journal.
     pub(crate) fn calls_for_work(&self) -> bool {
-        let claimed = self.has_receipt();
+        let claimed = self.claims_disc_files();
         let left = self.names.iter().any(|name| {
             name.to_str()
                 .is_some_and(|name| is_install_leftover(name, claimed))
@@ -564,9 +583,10 @@ struct Recovery<'r> {
 
 impl<'r> Recovery<'r> {
     /// Recovers a state folder that holds no install journal: removes the install's stagings and
-    /// pending files, and the list of the disc's files when no receipt stands beside it, then gives
-    /// the state folder up under `lock` when it holds only what an install makes before its first
-    /// journal, the record told to forget the folder.
+    /// pending files, and the list of the disc's files unless something
+    /// [claims it](Found::claims_disc_files) for the installation, then gives the state folder up
+    /// under `lock` when it holds only what an install makes before its first journal, the record
+    /// told to forget the folder.
     fn without_journal(
         &self,
         lock: InstallLock,
@@ -575,7 +595,7 @@ impl<'r> Recovery<'r> {
     ) -> Result<Done, RecoveryError> {
         let state = self.state;
         let mut went = remove_stagings(state, &found.names, None)?;
-        for file in install_leftover_files(state, found.has_receipt()) {
+        for file in install_leftover_files(state, found.claims_disc_files()) {
             went |= remove_if_there(&file).map_err(RecoveryError::Files)?;
         }
         let left = Found::at(state)?;
@@ -832,7 +852,8 @@ mod tests {
     use std::io;
     use std::path::{Path, PathBuf};
 
-    use gdl_files::{Cancel, FilesError, Job, NoProgress, retry_locked};
+    use gdl_extract::Expansion;
+    use gdl_files::{Cancel, FilesError, Job, NoProgress, pending_path, retry_locked, sync_folder};
     use gdl_fixtures::{
         folder_names, link_folder, pretty_json, sha256_hex, snapshot, tree_entries,
     };
@@ -843,18 +864,23 @@ mod tests {
     use super::{RecoveryError, RecoveryOutcome, recover_install_with};
     use crate::compat::tests::{journal_names, state_names};
     use crate::compat::{StateName, abandoned_install, launcher_state_name};
+    use crate::expansions::tests::staged_install_left;
     use crate::faults::NoFaults;
     use crate::folder::{
         InstallFolder, JOURNAL_DIR, LOCK_FILE, LockError, RECEIPT_FILE, STATE_DIR, names_in,
     };
+    use crate::hold::HOLD_POLL;
     use crate::install::disc_files::DISC_FILES;
     use crate::install::journal::INSTALL_JOURNAL;
     use crate::install::settings::InstallSettings;
     use crate::install::tests::{
         AsItWas, Heard, USER_BYTES, USER_FILE, answering, destination_in, heard_of, standing_in,
     };
+    use crate::probe::GameUseError;
     use crate::receipt::{InstalledLauncher, Receipt, installed_launcher_name};
+    use crate::recover::{self, ExpansionRecovery, RecoverError, UpdateRecovery, recover_with};
     use crate::test_platform::this_platform;
+    use crate::update::{UPDATE_JOURNAL, UpdateSettings, retired_name};
 
     /// The launcher's version, which the tests recover as and the hand-written state carries.
     const VERSION: &str = "1.0.0-beta";
@@ -880,6 +906,12 @@ mod tests {
 
     /// The most bytes an error may take, so that returning one by value stays cheap.
     const MOST_ERROR_BYTES: usize = 128;
+
+    /// The release the hand-written update journal updates the installation to.
+    const NEXT: &str = "1.0.0-beta.1";
+
+    /// The staging the hand-written update journal names.
+    const UPDATE_STAGING: &str = "stage-AbC123xy";
 
     /// The receipt the hand-written journals of a publish carry, for this platform.
     fn receipt() -> Receipt {
@@ -1128,6 +1160,106 @@ mod tests {
         assert!(recovered.heard.is_empty(), "{context}");
         assert!(recovered.shell.is_empty(), "{context}");
         error
+    }
+
+    /// An installation a fresh install left standing, whose receipt was removed since from outside
+    /// the launcher: every root in place, and a state folder holding its lock, its journal folder
+    /// and the list of the disc's files, and nothing else.
+    fn installed_without_receipt() -> Left {
+        let left = Left::staged(false);
+        for root in ROOTS {
+            left.put_in_place(root);
+        }
+        left.remove_staging();
+        left
+    }
+
+    /// What `left`, an installation whose receipt went, holds once its jobs are recovered, by
+    /// [`tree_entries`]'s paths: what its install left standing, but the receipt.
+    fn installed_but_the_receipt(left: &Left) -> BTreeMap<String, Option<String>> {
+        let mut entries = left.installed_tree();
+        entries.remove(&format!("{STATE_DIR}/{RECEIPT_FILE}"));
+        entries
+    }
+
+    /// Lays out in the state of `left` what an update to [`NEXT`] leaves once its journal recorded
+    /// it staged: its staging, holding what it staged, and the journal, which lists no installed
+    /// name to move aside and found no launcher copy at the installation's top. Gives the
+    /// staging's path.
+    fn update_staged(left: &Left) -> PathBuf {
+        let platform = this_platform();
+        let staging = left.state().join(UPDATE_STAGING);
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join("VERSION"), format!("{NEXT}\n")).unwrap();
+        let mut next = receipt();
+        next.version = NEXT.to_owned();
+        let journal = json!({
+            "schema": 1,
+            "minLauncher": VERSION,
+            "phase": "staged",
+            "from": VERSION,
+            "to": NEXT,
+            "staging": UPDATE_STAGING,
+            "backup": [],
+            "publish": [],
+            "madeFolders": [],
+            "launcher": installed_launcher_name(platform),
+            "launcherMissing": true,
+            "retired": retired_name(VERSION, UPDATE_STAGING, platform).unwrap(),
+            "receipt": next,
+        });
+        fs::write(left.journals().join(UPDATE_JOURNAL), pretty_json(&journal)).unwrap();
+        staging
+    }
+
+    /// A closed-game probe that finds the game closed.
+    fn closed(_: &Path) -> Result<(), GameUseError> {
+        Ok(())
+    }
+
+    /// What a recovery of every job gives when it found nothing to do.
+    fn nothing_recovered() -> recover::Recovered {
+        recover::Recovered {
+            install: RecoveryOutcome::Nothing,
+            update: UpdateRecovery::Nothing,
+            n64: ExpansionRecovery::Nothing,
+            dreamcast: ExpansionRecovery::Nothing,
+            swept: Vec::new(),
+            left: Vec::new(),
+        }
+    }
+
+    /// Recovers every job left in the folder at `root`, the install's, an update's and each
+    /// expansion's, as the launcher's start does, with the install tests' stand-ins and a game
+    /// that is closed; gives what it gave and what the record of installations heard.
+    fn recover_every_job(
+        root: &Path,
+    ) -> (
+        Result<recover::Recovered, RecoverError>,
+        Vec<(&'static str, PathBuf)>,
+    ) {
+        let install = standing_in(&NoFaults, &answering);
+        let settings = UpdateSettings {
+            faults: install.faults,
+            folders: install.folders,
+            probe: install.probe,
+            game_closed: &closed,
+            #[cfg(windows)]
+            personalise: install.personalise,
+            notify_shell: install.notify_shell,
+            write_receipt: &Receipt::write,
+            sync_folder: &sync_folder,
+            hold_poll: HOLD_POLL,
+        };
+        let running = Version::parse(VERSION).unwrap();
+        let mut record = Heard::default();
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        let recovered = recover_with(root, &running, &mut record, &job, &settings);
+        (recovered, record.calls)
     }
 
     #[test]
@@ -1805,6 +1937,119 @@ mod tests {
             folder_names(&state).unwrap(),
             [JOURNAL_DIR, LOCK_FILE, "notes.txt"]
         );
+        assert!(recovered.heard.is_empty(), "{:?}", recovered.heard);
+    }
+
+    #[test]
+    fn a_disc_list_beside_an_update_journal_is_kept_without_the_receipt() {
+        // The receipt removed from outside while an update stood staged: the update's journal says
+        // the folder was an installation, so the install's part finds the list of the disc's files
+        // the installation's and removes nothing, and the update is taken back beside it.
+        let left = installed_without_receipt();
+        let staging = update_staged(&left);
+        let before = snapshot(left.top.path()).unwrap();
+        let alone = left.recover();
+        assert_eq!(alone.outcome.unwrap(), RecoveryOutcome::Nothing);
+        assert!(alone.heard.is_empty(), "{:?}", alone.heard);
+        assert_eq!(snapshot(left.top.path()).unwrap(), before);
+
+        let (recovered, heard) = recover_every_job(&left.root);
+        assert_eq!(
+            recovered.unwrap(),
+            recover::Recovered {
+                update: UpdateRecovery::RolledBack {
+                    kept: Vec::new(),
+                    launcher_restored: false
+                },
+                ..nothing_recovered()
+            }
+        );
+        assert!(heard.is_empty(), "{heard:?}");
+        assert!(!staging.exists());
+        assert_eq!(tree_entries(&left.root), installed_but_the_receipt(&left));
+        assert_eq!(fs::read(left.state().join(DISC_FILES)).unwrap(), DISC_LIST);
+    }
+
+    #[test]
+    fn a_disc_list_beside_an_expansion_journal_is_kept_without_the_receipt() {
+        // The receipt removed from outside while an install of either expansion stood staged: its
+        // journal claims the list of the disc's files for the installation as an update's does,
+        // and the change is taken back beside it.
+        for expansion in Expansion::ALL {
+            let context = expansion.as_str();
+            let left = installed_without_receipt();
+            let staging = staged_install_left(&left.root, expansion);
+            let before = snapshot(left.top.path()).unwrap();
+            let alone = left.recover();
+            assert_eq!(
+                alone.outcome.unwrap(),
+                RecoveryOutcome::Nothing,
+                "{context}"
+            );
+            assert_eq!(snapshot(left.top.path()).unwrap(), before, "{context}");
+
+            let (recovered, heard) = recover_every_job(&left.root);
+            let rolled_back = ExpansionRecovery::RolledBack { kept: Vec::new() };
+            let expected = match expansion {
+                Expansion::N64 => recover::Recovered {
+                    n64: rolled_back,
+                    ..nothing_recovered()
+                },
+                Expansion::Dreamcast => recover::Recovered {
+                    dreamcast: rolled_back,
+                    ..nothing_recovered()
+                },
+            };
+            assert_eq!(recovered.unwrap(), expected, "{context}");
+            assert!(heard.is_empty(), "{context}: {heard:?}");
+            assert!(!staging.exists(), "{context}");
+            assert_eq!(
+                tree_entries(&left.root),
+                installed_but_the_receipt(&left),
+                "{context}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_abandoned_install_still_loses_its_disc_list() {
+        // No receipt and no journal beside the list of the disc's files: nothing says the folder
+        // is an installation, so the list goes as an install's leftover, as it always has, and the
+        // state folder with it when it then holds only what an install makes before its journal;
+        // first for an install stopped before its first journal.
+        let left = Left::staged(false);
+        let recovered = left.recover();
+        assert_eq!(
+            recovered.outcome.unwrap(),
+            RecoveryOutcome::AbandonedRemoved
+        );
+        assert!(!left.state().exists());
+        assert_eq!(folder_names(&left.root).unwrap(), left.holding(&[]));
+        assert_eq!(recovered.heard, heard_of(&left.root, &["forget"]));
+
+        // An installation whose receipt went from outside, with no job left in it.
+        let left = installed_without_receipt();
+        let recovered = left.recover();
+        assert_eq!(
+            recovered.outcome.unwrap(),
+            RecoveryOutcome::AbandonedRemoved
+        );
+        assert!(!left.state().exists());
+        assert_eq!(folder_names(&left.root).unwrap(), left.holding(&ROOTS));
+        assert_eq!(recovered.heard, heard_of(&left.root, &["forget"]));
+
+        // The same beside an update journal's pending file alone, which is no journal: the list
+        // goes, and the name the install's part does not remove keeps the state folder.
+        let left = installed_without_receipt();
+        let pending = pending_path(&left.journals().join(UPDATE_JOURNAL));
+        fs::write(&pending, b"{").unwrap();
+        let recovered = left.recover();
+        assert_eq!(recovered.outcome.unwrap(), RecoveryOutcome::CleanedUp);
+        assert_eq!(
+            folder_names(&left.state()).unwrap(),
+            [JOURNAL_DIR, LOCK_FILE]
+        );
+        assert_eq!(fs::read(&pending).unwrap(), b"{");
         assert!(recovered.heard.is_empty(), "{:?}", recovered.heard);
     }
 

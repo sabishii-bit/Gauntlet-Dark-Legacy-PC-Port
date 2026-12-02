@@ -217,8 +217,8 @@ pub fn launcher_state_name(name: &str) -> Option<StateName> {
 /// Whether `name`, directly under `.gdl-launcher/`, is what a fresh install leaves there that no
 /// job goes on with, which a rollback or a recovery removes: one of its stagings, by the name its
 /// rules give one, the pending file of a state file it writes there, or the list of the disc's
-/// files unless `claimed`, the installation's, as it is beside a receipt or under the journal of a
-/// publish.
+/// files unless `claimed`, the installation's, as it is beside a receipt, under the journal of a
+/// publish, or beside the journal of an update or of a change to an expansion.
 pub(crate) fn is_install_leftover(name: &str, claimed: bool) -> bool {
     is_staging_name(INSTALL_STAGING_PREFIX, name)
         || (name == DISC_FILES && !claimed)
