@@ -5562,6 +5562,88 @@ mod tests {
     }
 
     #[test]
+    fn changes_that_read_a_tree_are_made_as_asked() {
+        // An adoption, checks and a discard, each made through the program over trees the N64
+        // extractor wrote, so that what each was asked for shows in what it made.
+        let Some(platform) = this_platform() else {
+            return;
+        };
+        let folders = Folders::new();
+        let (fixture, _) = installation(&folders.root, platform, VERSION);
+        let root = &fixture.root;
+        let folder = root.join(Expansion::N64.as_str());
+        fs::create_dir(&folder).unwrap();
+        let (name, image) = default_rom();
+        let rom = folders.dump(&name, &image);
+        // Extracts the ROM beside the installation into `output` and moves the tree in as `tree`.
+        let tree_in = |output: &str, tree: &str| {
+            let output = folders.output(output);
+            let ran = run_release(&extract_args("n64", &rom, &output, true));
+            assert_eq!((ran.code, ran.err.as_str()), (Some(EXIT_OK), ""), "{ran:?}");
+            fs::rename(&output, folder.join(tree)).unwrap();
+        };
+        let made = |action: &[&str]| {
+            let action: Vec<&OsStr> = action.iter().map(OsStr::new).collect();
+            let ran = run_release(&expansion_args("n64", root, &action, true));
+            assert_eq!(ran.code, Some(EXIT_OK), "{action:?}: {ran:?}");
+            assert_eq!(ran.err, "", "{action:?}");
+            ran.out
+        };
+
+        // A tree without a receipt, adopted: found whole and given a receipt naming no dump.
+        tree_in("first", "extracted");
+        assert_eq!(past_progress(&made(&["adopt"])), ["adopted: n64 manifests"]);
+        let receipt: Value =
+            serde_json::from_slice(&fs::read(folder.join("expansion.json")).unwrap()).unwrap();
+        assert_eq!(
+            (&receipt["verified"], &receipt["source"]),
+            (&json!("manifests"), &Value::Null)
+        );
+        // Checked where no tree is named, and by its name: the tree that is on, whole, each
+        // manifest as the receipt pins it.
+        for action in [&["check"][..], &["check", "on"][..]] {
+            assert_eq!(
+                past_progress(&made(action)),
+                ["checked: n64 extracted intact", "pins: hold"],
+                "{action:?}"
+            );
+        }
+        // A check of the tree that is off, which does not stand, is refused before anything.
+        let kept = all_but_the_lock(root);
+        let ran = run_release(&expansion_args(
+            "n64",
+            root,
+            &[OsStr::new("check"), OsStr::new("off")],
+            true,
+        ));
+        assert_eq!(ran.code, Some(EXIT_REFUSED), "{ran:?}");
+        assert_eq!(
+            ran.err,
+            "error: expansion.absent (absent): The expansion is not installed in this folder\n\
+             changes: none\n"
+        );
+        assert!(
+            all_but_the_lock(root) == kept,
+            "the refusal changed the folder"
+        );
+
+        // Both trees: keeping the one that is off takes out the one that is on, and leaves the
+        // tree kept as it was.
+        tree_in("second", "extracted.off");
+        let off = snapshot(&folder.join("extracted.off")).unwrap();
+        assert_eq!(
+            past_progress(&made(&["keep", "off"])),
+            ["kept: n64 extracted.off", "retired: extracted"]
+        );
+        assert!(!folder.join("extracted").exists());
+        assert!(snapshot(&folder.join("extracted.off")).unwrap() == off);
+        assert_eq!(
+            past_progress(&made(&["check"])),
+            ["checked: n64 extracted.off intact", "pins: hold"]
+        );
+    }
+
+    #[test]
     fn a_report_that_cannot_be_written_fails_the_run() {
         let dir = tempfile::tempdir().unwrap();
         let mut own: OwnFile = Ok(None);
