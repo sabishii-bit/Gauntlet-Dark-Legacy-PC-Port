@@ -132,6 +132,7 @@ pub(crate) fn check_with(
         ExpansionChange::Check,
         &receipt,
         settings,
+        &Swap::replacing(&judged.root, expansion, settings),
     )?;
     Ok(ExpansionChecked {
         tree: judged.tree,
@@ -211,6 +212,7 @@ pub(crate) fn forget_dump_with(
         ExpansionChange::Forget,
         &receipt,
         settings,
+        &Swap::replacing(&judged.root, expansion, settings),
     )?;
     Ok(receipt)
 }
@@ -261,25 +263,29 @@ fn verify_failure(error: VerifyError) -> ExpansionError {
     }
 }
 
-/// Puts `receipt` in place of the receipt of `expansion` that `judged` found, for the change
-/// `change`, asking the world through `settings`:
+/// Puts `receipt` in `expansion`'s folder that `judged` found, for the change `change`, asking the
+/// world through `settings` and moving it with `swap`'s move: over the receipt that stands for a
+/// check or a forget, and where none stands for an adoption, by a move that never replaces what
+/// is there.
 ///
 /// 1. a staging made in the launcher's state with the expansion's prefix, the receipt written into
 ///    it and the staging synced; then [`FaultPoint::ExpansionStage`] passed;
 /// 2. the installation's folder, the expansion's and the state folder held to have no link on their
 ///    paths, and the journal written as swapping, listing the receipt's one move; then
 ///    [`FaultPoint::ExpansionCommit`] passed;
-/// 3. the receipt moved over the one that stands, the move from which the change stands; then
+/// 3. the receipt moved into the expansion's folder, the move from which the change stands; then
 ///    [`FaultPoint::ExpansionPublish`] passed;
 /// 4. the staging removed and then the journal, each followed by [`FaultPoint::ExpansionCleanup`].
 ///
-/// What a failure leaves is as [`forget_dump`] says.
-fn write_receipt(
+/// What a failure leaves is as [`forget_dump`] says. A move that finds a name already where the
+/// receipt goes is the swap's [`ExpansionError::Inconsistent`], taken back as any failed move is.
+pub(super) fn write_receipt(
     judged: &Judged,
     expansion: Expansion,
     change: ExpansionChange,
     receipt: &ExpansionReceipt,
     settings: &ExpansionSettings<'_>,
+    swap: &Swap<'_>,
 ) -> Result<(), ExpansionFailure> {
     let state = judged.root.join(STATE_DIR);
     let folder = judged.root.join(expansion.as_str());
@@ -334,7 +340,6 @@ fn write_receipt(
     };
     // Removed by its name, as the journal names it, from here on.
     drop(staging);
-    let swap = Swap::replacing(&judged.root, expansion, settings);
     let staged_receipt = state.join(&name).join(EXPANSION_RECEIPT);
     let moved = swap
         .pass(FaultPoint::ExpansionCommit)
@@ -342,7 +347,7 @@ fn write_receipt(
     if let Err(error) = moved
         && !swap.receipt_landed(journal.journal())
     {
-        return Err(taken_back(&swap, error, &state, expansion, &name, &journal));
+        return Err(taken_back(swap, error, &state, expansion, &name, &journal));
     }
     // The change stands from here on, its one move made: what stops what follows leaves the
     // journal for the next start, which finds the receipt in place.
@@ -396,7 +401,7 @@ fn taken_back(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::fmt::Debug;
     use std::fs;
     use std::io;
@@ -1532,7 +1537,7 @@ mod tests {
     /// install of the fixture ROM writes, extracted in a staging of `dir`, and a receipt of it
     /// that remembers the ROM.
     #[cfg(windows)]
-    fn lay_n64_by_hand(dir: &Path, root: &Path) {
+    pub(in crate::expansions) fn lay_n64_by_hand(dir: &Path, root: &Path) {
         use gdl_extract::{Strictness, check_n64, extract_n64};
         use gdl_files::{PAYLOAD_NAMES, Staging};
         use gdl_media::{N64Rom, identify};

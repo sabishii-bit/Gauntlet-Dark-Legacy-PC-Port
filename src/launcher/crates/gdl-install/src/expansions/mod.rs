@@ -4,6 +4,7 @@
 //! is made under a journal, what it puts in place staged in the launcher's state folder and moved
 //! into place by rename, and what it takes out moved by rename into that folder before it goes.
 
+mod adopt;
 mod check;
 mod guard;
 mod install;
@@ -30,6 +31,7 @@ use gdl_extract::{Expansion, ExtractError, VerifyError, VerifyReport};
 use gdl_files::{FilesError, MAX_INSTALL_ROOT_UTF16, PhaseId};
 use gdl_media::{Console, DumpRefusal, MediaError};
 
+pub use adopt::adopt;
 pub use check::{check, forget_dump};
 pub use guard::PlayerFiles;
 pub use install::{install, repair};
@@ -74,6 +76,10 @@ pub const VERIFY: PhaseId = PhaseId("verify");
 
 /// The phase in which a forget writes an expansion's receipt anew without the dump's path.
 pub const FORGET: PhaseId = PhaseId("forget");
+
+/// The phase in which an adoption, once it found a tree without a receipt whole, writes a receipt
+/// beside it.
+pub const ADOPT: PhaseId = PhaseId("adopt");
 
 /// The phase in which the recovery of whatever jobs were left in an installation finishes or
 /// takes back a change to an expansion.
@@ -252,7 +258,8 @@ pub enum ExpansionError {
         /// The link.
         path: PathBuf,
     },
-    /// A name the launcher owns stands in the expansion's folder, where an install makes it.
+    /// A name the launcher owns stands in the expansion's folder, where an install makes it, or a
+    /// receipt stands where an adoption writes one.
     #[error("The expansion is installed in this folder already")]
     Present,
     /// Nothing of the expansion's stands for the change to act on.
@@ -453,13 +460,14 @@ pub(crate) mod tests {
     use gdl_fixtures::{DiscSet, Edc, EntryState, backdate, expansion_rom, snapshot, tree_entries};
     use gdl_media::{Console, DumpRefusal, MediaError, N64Rom, SourceName, US_DISC};
 
+    use super::adopt::adopt_with;
     use super::check::{check_with, forget_dump_with};
     use super::install::tests::{Dumps, FOLDERS, Heard, Told, installed_with, standing_in};
     use super::install::{install_with, repair_with};
     use super::journal::tests::{journal_bytes, other_than, running, shaped, write_journal};
     use super::remove::{keep_with, remove_with};
     use super::settings::ExpansionSettings;
-    use super::status::tests::{install as lay_out, installation};
+    use super::status::tests::{install as lay_out, installation, receipt_at};
     use super::toggle::set_enabled_with;
     use super::{
         EXPANSION_RECEIPT, EXTRACTED, ExpansionChange, ExpansionError, ExpansionFailure,
@@ -743,7 +751,7 @@ pub(crate) mod tests {
     ) -> Result<(), ExpansionFailure>;
 
     /// Every change to an expansion, each over what it needs standing.
-    fn every_change() -> [Change; 7] {
+    fn every_change() -> [Change; 8] {
         [
             Change {
                 name: "an install",
@@ -812,6 +820,19 @@ pub(crate) mod tests {
                 },
                 make: |root, expansion, _, job, settings| {
                     forget_dump_with(root, expansion, &running(), job, settings).map(drop)
+                },
+                after: ExpansionState::On,
+            },
+            Change {
+                name: "an adoption",
+                // A tree an install wrote from the dump, its receipt taken away, as a tree copied
+                // in by hand stands; the adoption reads it whole.
+                lay: |root, expansion, dump, settings| {
+                    installed_with(root, expansion, dump, settings).unwrap();
+                    fs::remove_file(receipt_at(root, expansion)).unwrap();
+                },
+                make: |root, expansion, _, job, settings| {
+                    adopt_with(root, expansion, &running(), job, settings).map(drop)
                 },
                 after: ExpansionState::On,
             },

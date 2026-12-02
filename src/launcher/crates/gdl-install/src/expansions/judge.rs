@@ -45,15 +45,16 @@ pub(crate) struct Judged {
     /// stands without one.
     pub(crate) change: PlannedChange,
     /// The tree a new tree is published as: the one that stands, so that a tree that is off stays
-    /// off, or the tree that is on where none stands. For a check, the tree it reads.
+    /// off, or the tree that is on where none stands. For a check or an adoption, the tree it
+    /// reads.
     pub(crate) tree: TreeName,
     /// The trees that stand, the one that is on first.
     pub(crate) trees: Vec<TreeName>,
     /// The names the launcher owns that the change puts aside, in the order of its names: every
     /// one that stands, or for a discard the tree not kept alone, which is none where the tree kept
     /// stands alone. For a switch, the tree it renames to the other tree's name, which is none
-    /// where the tree asked for stands already. None for a check or a forget, which put a receipt
-    /// over the one that stands and nothing aside.
+    /// where the tree asked for stands already. None for a check, a forget or an adoption, which
+    /// put a receipt in place, over the one that stands or where none does, and nothing aside.
     pub(crate) retire: Vec<&'static str>,
     /// The receipt that stands, when it reads as this launcher's: for a check, none beside a
     /// receipt a later launcher wrote or one that cannot be read, which it leaves as they stand.
@@ -190,7 +191,11 @@ impl Room {
 ///    [`ExpansionError::Absent`] where none does and [`ExpansionError::Conflict`] where both do;
 ///    beside a receipt a later launcher wrote, or one that cannot be read, it records nothing. A
 ///    forget needs a receipt, [`ExpansionError::Absent`] otherwise, that reads,
-///    [`ExpansionError::ReceiptUnreadable`] otherwise, and as this launcher's;
+///    [`ExpansionError::ReceiptUnreadable`] otherwise, and as this launcher's. An adoption needs
+///    one tree to stand, [`ExpansionError::Absent`] where none does and
+///    [`ExpansionError::Conflict`] where both do, with no receipt beside it: one that reads, or
+///    cannot be read, is [`ExpansionError::Present`], since the tree is the launcher's already or
+///    is repaired instead; it reads that tree, and puts nothing aside;
 /// 5. on Unix, the installation's folder, the expansion's and its trees must lie on the device of
 ///    the launcher's state, [`ExpansionError::OtherVolume`] otherwise;
 /// 6. for a removal, a discard or a switch, the dump its receipt remembers and the game's save
@@ -230,9 +235,12 @@ pub(crate) fn judge_change(
     #[cfg(unix)]
     same_device(&root, expansion, &looked, settings)?;
     match judging {
-        // A new tree's change holds the dump it reads once it has identified it, and a check or
-        // a forget moves no tree.
-        Judging::NewTree | Judging::Request(ChangeRequest::Check(_) | ChangeRequest::Forget) => {}
+        // A new tree's change holds the dump it reads once it has identified it, and a check, a
+        // forget or an adoption moves no tree.
+        Judging::NewTree
+        | Judging::Request(
+            ChangeRequest::Check(_) | ChangeRequest::Forget | ChangeRequest::Adopt,
+        ) => {}
         Judging::Request(
             ChangeRequest::Remove | ChangeRequest::Keep(_) | ChangeRequest::Enable(_),
         ) => {
@@ -301,11 +309,14 @@ fn judge_names(
         return Err(ExpansionError::Foreign);
     }
     let trees = looked.trees();
-    // A new tree cannot stand beside both, a switch cannot rename one onto the other, and a check
-    // that names no tree cannot tell which of them to read.
+    // A new tree cannot stand beside both, a switch cannot rename one onto the other, and neither
+    // a check that names no tree nor an adoption can tell which of them to read.
     let one_tree = matches!(
         judging,
-        Judging::NewTree | Judging::Request(ChangeRequest::Enable(_) | ChangeRequest::Check(None))
+        Judging::NewTree
+            | Judging::Request(
+                ChangeRequest::Enable(_) | ChangeRequest::Check(None) | ChangeRequest::Adopt
+            )
     );
     if one_tree && trees.len() > 1 {
         return Err(ExpansionError::Conflict);
@@ -376,6 +387,17 @@ fn judge_names(
             }
             if let Some(detail) = unreadable {
                 return Err(ExpansionError::ReceiptUnreadable { detail });
+            }
+            Vec::new()
+        }
+        // An adoption writes a receipt where none stands, beside the one tree, and puts nothing
+        // aside. Beside a receipt that cannot be read, the tree is the launcher's to repair.
+        Judging::Request(ChangeRequest::Adopt) => {
+            if receipt_stands {
+                return Err(ExpansionError::Present);
+            }
+            if trees.is_empty() {
+                return Err(ExpansionError::Absent);
             }
             Vec::new()
         }
