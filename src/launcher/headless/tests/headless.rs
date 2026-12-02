@@ -1163,20 +1163,44 @@ fn all_but_the_lock(
 
 #[test]
 fn expansion_refuses_a_dump_the_trust_does_not_hold_and_changes_nothing() {
+    // The tests' own ROM, given the US cartridge's game code in its header: the US cartridge by
+    // its name, whose digest is not the one the launcher trusts, nor the tests' own.
+    let mut rom = expansion_rom().bytes;
+    set_game_code(&mut rom, *b"NGXE");
+    refuses_the_rom(
+        &rom,
+        "error: dump.hashMismatch (hashMismatch): the dump is refused for an installation: \
+         hashMismatch\n",
+    );
+}
+
+/// A build without the test hooks, as players run it, holds a cartridge to the one a player
+/// owns and refuses the tests' own ROM, which a build with them installs, as another game's.
+#[cfg(not(feature = "test-hooks"))]
+#[test]
+fn a_players_build_refuses_the_tests_own_rom_and_changes_nothing() {
+    refuses_the_rom(
+        &expansion_rom().bytes,
+        "error: source.otherGame (otherGame): the dump is refused for an installation: \
+         otherGame\n",
+    );
+}
+
+/// Holds the program to refuse installing the N64 expansion from the ROM `rom` into a fresh
+/// installation with the line `refusal`, planned and made, the installation and the ROM left as
+/// they were.
+#[track_caller]
+fn refuses_the_rom(rom: &[u8], refusal: &str) {
     let Some(platform) = this_platform() else {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
     let runtime = RuntimeFiles::standard(platform, VERSION);
     let fixture = InstallFixture::write(&dir.path().join("install"), runtime).unwrap();
-    // The tests' own ROM, given the US cartridge's game code in its header: the US cartridge by
-    // its name, whose digest is not the one the launcher trusts, nor the tests' own.
-    let mut rom = expansion_rom().bytes;
-    set_game_code(&mut rom, *b"NGXE");
     let dumps = dir.path().join("dumps");
     fs::create_dir(&dumps).unwrap();
     let dump = dumps.join("legends.z64");
-    fs::write(&dump, &rom).unwrap();
+    fs::write(&dump, rom).unwrap();
     let args = |yes| {
         expansion_args(
             "n64",
@@ -1185,8 +1209,6 @@ fn expansion_refuses_a_dump_the_trust_does_not_hold_and_changes_nothing() {
             yes,
         )
     };
-    let refusal = "error: dump.hashMismatch (hashMismatch): the dump is refused for an \
-                   installation: hashMismatch\n";
     backdate(dir.path()).unwrap();
     let before = snapshot(dir.path()).unwrap();
 
