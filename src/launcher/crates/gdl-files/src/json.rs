@@ -896,8 +896,10 @@ mod tests {
             fs::write(&real, b"{}").unwrap();
             let raced = dir.path().join("raced.json");
             symlink_file(&raced, &real).unwrap();
-            let error = super::open_regular(&raced).unwrap_err();
+            let error = super::open_regular(&raced, super::Links::Refused).unwrap_err();
             assert_eq!(error.raw_os_error(), Some(libc::ELOOP), "{error}");
+            // The file another program keeps is opened through it, as that program opens it.
+            assert!(super::open_regular(&raced, super::Links::Followed).is_ok());
         }
     }
 }
