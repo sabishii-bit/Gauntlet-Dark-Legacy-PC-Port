@@ -139,6 +139,79 @@ pub fn plan(
     )
 }
 
+/// Plans an install of `expansion` in the installation at `root` from the dump at `dump`, by the
+/// launcher of version `running`, as [`install`](fn@super::install) judges one: as [`plan`] plans
+/// the change the folder calls for, but where a name the launcher owns stands in the expansion's
+/// folder, refused as [`ExpansionError::Present`] once the folder is judged, before the dump is
+/// read, as the install refuses it.
+pub fn plan_install(
+    root: &Path,
+    expansion: Expansion,
+    dump: &Path,
+    running: &Version,
+    job: &Job<'_>,
+) -> Result<ExpansionPlan, ExpansionError> {
+    let settings = ExpansionSettings::shipped();
+    plan_asked_with(
+        root,
+        expansion,
+        dump,
+        Asked::Install,
+        running,
+        job,
+        &settings,
+    )
+}
+
+/// Plans a repair of `expansion` in the installation at `root` from the dump at `dump`, by the
+/// launcher of version `running`, as [`repair`](fn@super::repair) judges one: as [`plan`] plans
+/// the change the folder calls for, but where nothing of the expansion stands, refused as
+/// [`ExpansionError::Absent`] once the folder is judged, before the dump is read, as the repair
+/// refuses it.
+pub fn plan_repair(
+    root: &Path,
+    expansion: Expansion,
+    dump: &Path,
+    running: &Version,
+    job: &Job<'_>,
+) -> Result<ExpansionPlan, ExpansionError> {
+    let settings = ExpansionSettings::shipped();
+    plan_asked_with(
+        root,
+        expansion,
+        dump,
+        Asked::Repair,
+        running,
+        job,
+        &settings,
+    )
+}
+
+/// Which change from the player's dump a job, or its plan, was asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Asked {
+    /// An install, where the launcher owns no name in the expansion's folder.
+    Install,
+    /// A repair of what stands of the expansion: a refresh or a replace among it.
+    Repair,
+}
+
+impl Asked {
+    /// Refuses the change asked when the expansion's folder calls for `change` instead: an
+    /// install of an expansion that stands, [`ExpansionError::Present`], or a repair of one that
+    /// does not, [`ExpansionError::Absent`].
+    pub(super) fn refuse_other(self, change: PlannedChange) -> Result<(), ExpansionError> {
+        match (self, change) {
+            (Asked::Install, PlannedChange::Add)
+            | (Asked::Repair, PlannedChange::Repair | PlannedChange::Replace) => Ok(()),
+            (Asked::Install, PlannedChange::Repair | PlannedChange::Replace) => {
+                Err(ExpansionError::Present)
+            }
+            (Asked::Repair, PlannedChange::Add) => Err(ExpansionError::Absent),
+        }
+    }
+}
+
 /// Plans the change as [`plan`] does, asking the world beyond the folder through `settings`.
 pub(crate) fn plan_with(
     root: &Path,
@@ -148,7 +221,39 @@ pub(crate) fn plan_with(
     job: &Job<'_>,
     settings: &ExpansionSettings<'_>,
 ) -> Result<ExpansionPlan, ExpansionError> {
+    planned(root, expansion, dump, None, running, job, settings)
+}
+
+/// Plans the change `asked` names as [`plan_install`] or [`plan_repair`] does, asking the world
+/// beyond the folder through `settings`.
+pub(crate) fn plan_asked_with(
+    root: &Path,
+    expansion: Expansion,
+    dump: &Path,
+    asked: Asked,
+    running: &Version,
+    job: &Job<'_>,
+    settings: &ExpansionSettings<'_>,
+) -> Result<ExpansionPlan, ExpansionError> {
+    planned(root, expansion, dump, Some(asked), running, job, settings)
+}
+
+/// Plans the change the folder calls for, as [`plan`] does, or where `asked` names the change
+/// asked for, refuses it once the folder is judged when the folder calls for the other, before the
+/// dump is read, as the job refuses it; asking the world beyond the folder through `settings`.
+fn planned(
+    root: &Path,
+    expansion: Expansion,
+    dump: &Path,
+    asked: Option<Asked>,
+    running: &Version,
+    job: &Job<'_>,
+    settings: &ExpansionSettings<'_>,
+) -> Result<ExpansionPlan, ExpansionError> {
     let judged = judge_change(root, expansion, Judging::NewTree, running, settings)?;
+    if let Some(asked) = asked {
+        asked.refuse_other(judged.change)?;
+    }
     let read = PlayersDump::identify(expansion, dump)?;
     judged.refuse_player_files(expansion, &read.files)?;
     let mode = Strictness::Install(&settings.trust);

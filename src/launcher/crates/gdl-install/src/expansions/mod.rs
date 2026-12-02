@@ -47,6 +47,7 @@ pub use names::{
 };
 pub use plan::{
     ChangePlan, ChangeRequest, ExpansionPlan, PlannedChange, SpaceRule, plan, plan_change,
+    plan_install, plan_repair,
 };
 pub use receipt::{
     CartridgeSource, DiscSource, EXPANSION_LAYOUT, EXPANSION_RECEIPT_SCHEMA, ExpansionReceipt,

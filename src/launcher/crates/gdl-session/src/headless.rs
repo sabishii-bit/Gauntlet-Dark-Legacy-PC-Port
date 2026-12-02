@@ -42,7 +42,7 @@ use gdl_files::{
 use gdl_files::{FilesError, read_bounded};
 use gdl_install::expansions::{
     self, ChangeRequest, ExpansionChecked, ExpansionError, ExpansionFailure, ExpansionInstalled,
-    ExpansionNotice, ExpansionReceipt, ExpansionRemoved, ExpansionStatus, PlannedChange, TreeName,
+    ExpansionNotice, ExpansionReceipt, ExpansionRemoved, ExpansionStatus, TreeName,
 };
 use gdl_install::{
     AFTER_UPDATE_OPTION, Access, Changes, ComponentAttributes, DestinationReport,
@@ -2246,9 +2246,9 @@ impl ExpansionChanging<'_> {
         }
     }
 
-    /// The plan of a new tree from the dump at `dump`, a repair when `repair` says so, else an
-    /// install, as [`expansions::plan`] plans it, and refused as the change refuses one whose
-    /// folder calls for the other, as [`refuse_other_change`] says.
+    /// The plan of a new tree from the dump at `dump`, a repair when `repair` says so, as
+    /// [`expansions::plan_repair`] plans it, else an install, as [`expansions::plan_install`]
+    /// does: each refused as its change refuses it.
     fn plan_new_tree(&self, dump: &Path, repair: bool) -> Result<String, ExpansionError> {
         // Nothing here asks the plan to stop, and nobody follows its reading of the dump.
         let cancel = Cancel::default();
@@ -2256,8 +2256,12 @@ impl ExpansionChanging<'_> {
             cancel: &cancel,
             progress: &NoProgress,
         };
-        let plan = expansions::plan(self.root, self.expansion, dump, self.running, &job)?;
-        refuse_other_change(repair, plan.change)?;
+        let planned = if repair {
+            expansions::plan_repair
+        } else {
+            expansions::plan_install
+        };
+        let plan = planned(self.root, self.expansion, dump, self.running, &job)?;
         Ok(plan_text(&plan))
     }
 
@@ -2349,20 +2353,6 @@ impl ExpansionChanging<'_> {
     /// it now, as [`journal_left`] reads one; none where none stands.
     fn left(&self) -> Option<ExpansionNotice> {
         journal_left(&expansions::status(self.root, self.expansion, self.running))
-    }
-}
-
-/// Refuses the plan of a new tree whose expansion's folder calls for `change` where `--expansion`
-/// asked for the other, a repair when `repair` says so, else an install, as the change refuses it
-/// once it has judged the folder: an install of an expansion that stands is
-/// [`ExpansionError::Present`], and a repair of one that does not [`ExpansionError::Absent`].
-fn refuse_other_change(repair: bool, change: PlannedChange) -> Result<(), ExpansionError> {
-    match (repair, change) {
-        (false, PlannedChange::Add) | (true, PlannedChange::Repair | PlannedChange::Replace) => {
-            Ok(())
-        }
-        (false, PlannedChange::Repair | PlannedChange::Replace) => Err(ExpansionError::Present),
-        (true, PlannedChange::Add) => Err(ExpansionError::Absent),
     }
 }
 
@@ -3100,7 +3090,8 @@ mod tests {
     use gdl_fixtures::{
         DiscSet, Edc, EntryState, InstallFixture, MAP_OBJECTS_TEXT, MAP_WORLD_TEXT, MapKind,
         RawEntry, RuntimeFiles, append_sections, backdate, folder_names, make_alpha_markers,
-        map_at, pretty_json, sha256_hex, snapshot, snapshot_outside, tiny_elf, tree_entries,
+        map_at, pretty_json, sha256_hex, snapshot, snapshot_outside, synthetic_iso, tiny_elf,
+        tree_entries,
     };
     use gdl_install::expansions::{
         DREAMCAST_JOURNAL, DREAMCAST_STAGING_PREFIX, ExpansionRefusal, MAX_EXPANSION_RECEIPT_LEN,
@@ -5402,6 +5393,64 @@ mod tests {
             snapshot(dir.path()).unwrap() == before,
             "a plan changed the folder"
         );
+    }
+
+    #[test]
+    fn a_new_tree_the_folder_does_not_call_for_is_refused_before_its_dump_is_read() {
+        let Some(platform) = this_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (fixture, _) = installation(dir.path(), platform, VERSION);
+        let root = &fixture.root;
+        // A GameCube disc's image, which no expansion is read from, so that a plan or a change
+        // that reads it refuses it.
+        let dumps = dir.path().join("dumps");
+        fs::create_dir(&dumps).unwrap();
+        let image = dumps.join("game.iso");
+        fs::write(&image, synthetic_iso()).unwrap();
+        let new_tree = |action: &str, yes: bool| {
+            let action = [OsStr::new(action), image.as_os_str()];
+            expansion_args("n64", root, &action, yes)
+        };
+        let absent = "error: expansion.absent (absent): The expansion is not installed in this \
+                      folder\n";
+        let present = "error: folder.collision (present): The expansion is installed in this \
+                       folder already\n";
+        let wrong_slot = "error: source.wrongSlot (wrongSlot): The dump is for gamecube, not for \
+                          this expansion\n";
+        // Each refused by the same rule, planned or made, and the made change refused before it
+        // reads the dump, changing nothing.
+        let refused_alike = |action: &str, refusal: &str, read: bool| {
+            backdate(dir.path()).unwrap();
+            let before = snapshot(dir.path()).unwrap();
+            assert_refused(&run_release(&new_tree(action, false)), refusal);
+            assert!(
+                snapshot(dir.path()).unwrap() == before,
+                "{action}: the plan changed the folder"
+            );
+            let kept = all_but_the_lock(root);
+            let ran = run_release(&new_tree(action, true));
+            assert_eq!(ran.code, Some(EXIT_REFUSED), "{action}: {ran:?}");
+            let phases: &[&str] = if read {
+                &["checkInstalled", "readCartridge"]
+            } else {
+                &["checkInstalled"]
+            };
+            assert_eq!(phases_of(&ran.out), phases, "{action}");
+            assert_eq!(ran.err, format!("{refusal}changes: none\n"), "{action}");
+            assert!(all_but_the_lock(root) == kept, "{action}: the change");
+        };
+
+        // Nothing of the expansion stands: a repair is refused as such whatever its dump, and an
+        // install reads the image and refuses it.
+        refused_alike("repair", absent, false);
+        refused_alike("add", wrong_slot, true);
+        // The expansion stands: an install is refused as such whatever its dump, and a repair
+        // reads the image and refuses it.
+        n64_on(root);
+        refused_alike("add", present, false);
+        refused_alike("repair", wrong_slot, true);
     }
 
     /// What `before`, a snapshot of a folder, holds under its entry `name`, each path taken from

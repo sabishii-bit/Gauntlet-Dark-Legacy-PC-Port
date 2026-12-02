@@ -16,7 +16,7 @@ use gdl_files::{Hold, Job, PhaseId, Progress, RelPath, no_links};
 use gdl_release::{Platform, Version};
 
 use super::judge::{Judged, Judging, judge_base, judge_change};
-use super::plan::{PlannedChange, PlayersDump, extract_failure, verified_by};
+use super::plan::{Asked, PlannedChange, PlayersDump, extract_failure, verified_by};
 use super::receipt::ExpansionSource;
 use super::settings::ExpansionSettings;
 use super::stage::{CheckedDump, NewTree, pass, stage};
@@ -45,11 +45,12 @@ use crate::update::{CHECK_INSTALLED, CLEANUP};
 ///    it, whatever jobs were left in the folder recovered first, held for while the game runs
 ///    where a journal stands, an interrupted change to this expansion that the recovery left as
 ///    it stood refusing the install as [`ExpansionError::Left`], one to the other expansion
-///    refusing nothing; then the folder judged as [`plan`](fn@super::plan) judges it: an
-///    installation the launcher made and may change, at a path the game reaches files below, the
-///    expansion's own journal readable, the launcher's names in the expansion's folder as the
-///    change can take them, and on Unix the expansion's folder on the device of the launcher's
-///    state. A name the launcher owns that stands there already is [`ExpansionError::Present`].
+///    refusing nothing; then the folder judged as [`plan_install`](fn@super::plan_install) judges
+///    it: an installation the launcher made and may change, at a path the game reaches files
+///    below, the expansion's own journal readable, the launcher's names in the expansion's folder
+///    as the change can take them, and on Unix the expansion's folder on the device of the
+///    launcher's state. A name the launcher owns that stands there already is
+///    [`ExpansionError::Present`], before the dump is read.
 /// 2. `readCartridge` or `readDisc`: the dump's path read by its names and the dump identified by
 ///    its content, as [`plan`](fn@super::plan) identifies it; an N64 ROM read whole and checked
 ///    under the trust, a Dreamcast disc opened and measured under it; the room the tree, its
@@ -127,8 +128,9 @@ pub(crate) fn install_with(
 /// receipt's own, when that one reads as this launcher's. Every other name in the expansion's
 /// folder stays as it stands.
 ///
-/// The folder is judged as [`install`] judges it, but where nothing of the expansion stands the
-/// repair is [`ExpansionError::Absent`]. The change is refused before the dump is read past its
+/// The folder is judged as [`plan_repair`](fn@super::plan_repair) judges it: as [`install`]
+/// judges it, but where nothing of the expansion stands the repair is [`ExpansionError::Absent`],
+/// before the dump is read. The change is refused before the dump is read past its
 /// identity when the dump, the one the old receipt remembers or the game's save folder lies inside
 /// what it moves aside. The new tree needs its room while the old one stands: too little is
 /// [`ExpansionError::SpaceForRepair`] where removing the old tree would make that room, and
@@ -162,31 +164,6 @@ pub(crate) fn repair_with(
     settings: &ExpansionSettings<'_>,
 ) -> Result<ExpansionInstalled, ExpansionFailure> {
     put_in_place(root, expansion, dump, running, job, settings, Asked::Repair)
-}
-
-/// Which change a job that puts a tree in place was asked for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Asked {
-    /// An install, where the launcher owns no name in the expansion's folder.
-    Install,
-    /// A repair of what stands of the expansion: a refresh or a replace among it.
-    Repair,
-}
-
-impl Asked {
-    /// Refuses the change asked when the expansion's folder calls for `change` instead: an
-    /// install of an expansion that stands, [`ExpansionError::Present`], or a repair of one that
-    /// does not, [`ExpansionError::Absent`].
-    fn refuse_other(self, change: PlannedChange) -> Result<(), ExpansionError> {
-        match (self, change) {
-            (Asked::Install, PlannedChange::Add)
-            | (Asked::Repair, PlannedChange::Repair | PlannedChange::Replace) => Ok(()),
-            (Asked::Install, PlannedChange::Repair | PlannedChange::Replace) => {
-                Err(ExpansionError::Present)
-            }
-            (Asked::Repair, PlannedChange::Add) => Err(ExpansionError::Absent),
-        }
-    }
 }
 
 /// Puts a new tree of `expansion` in place in the installation at `root` from the dump at `dump`,
@@ -527,7 +504,7 @@ pub(super) mod tests {
     use crate::catalog::{CopyPlace, GAME_ASSETS, LaunchRoots, legends_maps, levels_below};
     use crate::destination::{FolderChecks, no_legends_copies};
     use crate::expansions::journal::tests::{running, write_journal};
-    use crate::expansions::plan::plan_with;
+    use crate::expansions::plan::{Asked, plan_asked_with, plan_with};
     use crate::expansions::settings::ExpansionSettings;
     use crate::expansions::status::status_with;
     use crate::expansions::status::tests::{install as lay_out, installation, receipt_at};
@@ -2982,6 +2959,13 @@ pub(super) mod tests {
     fn every_refusal_of_a_change_is_its_plans() {
         // Whatever refuses an install or a repair before it moves anything refuses its plan by
         // the same rule, and the folder and the dump beside it stay as they were.
+        // A receipted tree laid out where `lay` laid an installation out.
+        let with_tree = |lay: &dyn Fn() -> Laid| -> Laid {
+            let (dir, root, dump) = lay();
+            lay_out(&root, Expansion::N64, TreeName::On);
+            (dir, root, dump)
+        };
+        let gamecube_image = || with_dump("game.iso", &synthetic_iso());
         let later_journal = || {
             let (dir, root, dump) = with_n64_dump();
             let journals = root.join(STATE_DIR).join(JOURNAL_DIR);
@@ -3029,7 +3013,8 @@ pub(super) mod tests {
             link_folder(&linked, &root).unwrap();
             (dir, linked, dump)
         };
-        let cases: [Refusal<'_>; 13] = [
+        let receipt_gone = |folder: &Path| fs::remove_file(folder.join(EXPANSION_RECEIPT)).unwrap();
+        let cases: [Refusal<'_>; 16] = [
             (
                 "an alpha folder",
                 "baseMissing",
@@ -3108,21 +3093,36 @@ pub(super) mod tests {
                 &|| with_dump("named.z64", &named_rom()),
                 Trust::shipped(),
             ),
+            // What stands of the expansion calls for a repair, which an install refuses before
+            // it reads the dump, whatever the dump is.
+            (
+                "an installed expansion",
+                "present",
+                &|| with_tree(&with_n64_dump),
+                test_trust(),
+            ),
+            (
+                "a tree the launcher wrote no receipt for",
+                "present",
+                &|| changed(&receipt_gone),
+                test_trust(),
+            ),
+            (
+                "an installed expansion, from a GameCube image",
+                "present",
+                &|| with_tree(&gamecube_image),
+                test_trust(),
+            ),
         ];
         // A repair's, over a receipted tree wherever an installation stands: the same refusals,
         // and the dump inside the tree it puts aside.
-        let with_tree = |lay: &dyn Fn() -> Laid| -> Laid {
-            let (dir, root, dump) = lay();
-            lay_out(&root, Expansion::N64, TreeName::On);
-            (dir, root, dump)
-        };
         let dump_inside = || {
             let (dir, root) = installation();
             lay_out(&root, Expansion::N64, TreeName::On);
             let dump = write_n64_dump(&tree_at(&root, Expansion::N64));
             (dir, root, dump)
         };
-        let repairs: [Refusal<'_>; 14] = [
+        let repairs: [Refusal<'_>; 16] = [
             (
                 "an alpha folder",
                 "baseMissing",
@@ -3207,33 +3207,56 @@ pub(super) mod tests {
                 &dump_inside,
                 test_trust(),
             ),
+            // Nothing of the expansion stands, which a repair refuses before it reads the dump,
+            // whatever the dump is.
+            (
+                "nothing of the expansion",
+                "absent",
+                &with_n64_dump,
+                test_trust(),
+            ),
+            (
+                "nothing of the expansion, from a GameCube image",
+                "absent",
+                &gamecube_image,
+                test_trust(),
+            ),
         ];
-        let jobs: [(&str, PutInPlace, &[Refusal<'_>]); 2] = [
-            ("the install", installed_with, &cases),
-            ("the repair", repaired_with, &repairs),
+        let jobs: [(&str, PutInPlace, Asked, &[Refusal<'_>]); 2] = [
+            ("the install", installed_with, Asked::Install, &cases),
+            ("the repair", repaired_with, Asked::Repair, &repairs),
         ];
-        for (job_name, job, cases) in jobs {
+        for (job_name, job, asked, cases) in jobs {
             for (what, rule, lay, trust) in cases {
                 let what = format!("{job_name} beside {what}");
-                agree(&what, rule, *lay, trust.clone(), job);
+                agree(&what, rule, *lay, trust.clone(), (job, asked));
             }
         }
     }
 
-    /// Holds the plan of an install or a repair and the job `job` to refuse the folder and the
-    /// dump `lay` lays out, the dump held to `trust`, by the rule `rule`, the job changing nothing
-    /// in the folder or beside it; `what` names the case.
-    fn agree(what: &str, rule: &str, lay: &dyn Fn() -> Laid, trust: Trust, job: PutInPlace) {
+    /// Holds the plan of an install or a repair, as `asked` names it, and the job `job` that makes
+    /// it to refuse the folder and the dump `lay` lays out, the dump held to `trust`, by the rule
+    /// `rule`, the plan and the job changing nothing in the folder or beside it; `what` names the
+    /// case.
+    fn agree(
+        what: &str,
+        rule: &str,
+        lay: &dyn Fn() -> Laid,
+        trust: Trust,
+        (job, asked): (PutInPlace, Asked),
+    ) {
         let (dir, root, dump) = lay();
         let settings = ExpansionSettings {
             trust,
             ..standing_in(&NoFaults, &FOLDERS)
         };
+        let before = contents(dir.path());
         let cancel = Cancel::default();
-        let planned = plan_with(
+        let planned = plan_asked_with(
             &root,
             Expansion::N64,
             &dump,
+            asked,
             &running(),
             &quiet(&cancel),
             &settings,
@@ -3242,7 +3265,7 @@ pub(super) mod tests {
             Err(error) => assert_eq!(error.rule(), rule, "{what}: the plan's {error:?}"),
             Ok(plan) => panic!("{what}: {plan:?}"),
         }
-        let before = contents(dir.path());
+        assert_eq!(contents(dir.path()), before, "{what}: the plan");
         match job(&root, Expansion::N64, &dump, &settings) {
             Err(failure) => {
                 assert_eq!(failure.error.rule(), rule, "{what}: {failure:?}");
