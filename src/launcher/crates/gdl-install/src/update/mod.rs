@@ -304,7 +304,7 @@ fn plan_base(root: &Path, running: &Version) -> Result<(InstallFolder, PlanBase)
     let base = PlanBase {
         from,
         installed,
-        recovery_pending: base_pending || !inspection.expansion_jobs.is_empty(),
+        recovery_pending: inspection.recovery_pending(),
         cleanup_pending: inspection.cleanup_pending,
     };
     Ok((folder, base))

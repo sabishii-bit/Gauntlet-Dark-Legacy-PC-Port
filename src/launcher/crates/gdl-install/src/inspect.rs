@@ -243,6 +243,14 @@ impl InstallFolder {
 }
 
 impl Inspection {
+    /// Whether the next start's recovery has a job here to finish or take back, which an update
+    /// recovers first too: a fresh install's or an update's left unfinished, which makes the
+    /// folder's state [`FolderState::Pending`], or a change to an expansion left uncommitted,
+    /// which decides no state of the folder but is recovered all the same.
+    pub fn recovery_pending(&self) -> bool {
+        self.state == FolderState::Pending || !self.expansion_jobs.is_empty()
+    }
+
     /// The inspection of the folder at `path` whose state `verdict` decided before anything in
     /// the folder could be looked at.
     fn decided(path: &Path, verdict: Verdict) -> Inspection {
@@ -1508,6 +1516,7 @@ mod tests {
         assert_eq!(inspection.detail, None, "{what}");
         assert_eq!(inspection.journals, [name], "{what}");
         assert_eq!(inspection.expansion_jobs, jobs, "{what}");
+        assert_eq!(inspection.recovery_pending(), !jobs.is_empty(), "{what}");
         assert!(!inspection.cleanup_pending, "{what}");
         assert_eq!(
             inspection.installation,
@@ -1582,6 +1591,29 @@ mod tests {
         let inspection = inspect(&fixture.root);
         assert_state(&inspection, FolderState::Pending, "beside an install's job");
         assert_eq!(inspection.expansion_jobs, Expansion::ALL);
+    }
+
+    #[test]
+    fn a_recovery_is_pending_for_the_bases_job_or_an_expansions() {
+        // Nothing left to recover beside the installation.
+        let (_dir, fixture) = installation();
+        let inspection = inspect(&fixture.root);
+        assert_state(&inspection, FolderState::Installed, "nothing left");
+        assert!(!inspection.recovery_pending());
+        // A fresh install's job, which makes the folder pending, alone and beside an expansion's.
+        write_journal(&fixture.root, INSTALL_JOURNAL, &own_journal());
+        let inspection = inspect(&fixture.root);
+        assert_state(&inspection, FolderState::Pending, "an install's job");
+        assert!(inspection.expansion_jobs.is_empty());
+        assert!(inspection.recovery_pending());
+        staged_install_left(&fixture.root, Expansion::N64);
+        assert!(inspect(&fixture.root).recovery_pending());
+        // An expansion's change alone, which decides no state of the folder.
+        let (_dir, fixture) = installation();
+        staged_install_left(&fixture.root, Expansion::Dreamcast);
+        let inspection = inspect(&fixture.root);
+        assert_state(&inspection, FolderState::Installed, "an expansion's change");
+        assert!(inspection.recovery_pending());
     }
 
     #[test]

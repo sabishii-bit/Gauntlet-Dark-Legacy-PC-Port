@@ -46,7 +46,7 @@ use gdl_install::expansions::{
 };
 use gdl_install::{
     AFTER_UPDATE_OPTION, Access, Changes, ComponentAttributes, DestinationReport,
-    ExpansionRecovery, FolderError, FolderState, INSPECTION_SCHEMA, Inspection, InstallFolder,
+    ExpansionRecovery, FolderError, INSPECTION_SCHEMA, Inspection, InstallFolder,
     InstallationSummary, Linger, LockError, PREVIOUS_WAIT_LIMIT, Payload, PayloadError, PlanSource,
     Previous, Probed, RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RUNTIME_SECTION,
     RecoverError, Recovered, RecoveryOutcome, Relation, RetiredCopy, RetiredSweep, SPACE_MARGIN,
@@ -1553,7 +1553,7 @@ fn update_mode(
     // What the update would do first is told before its source is sought, which may take a while.
     let inspection = InstallFolder::inspect(&root, &running);
     let mut first = Vec::new();
-    if inspection.state == FolderState::Pending || !inspection.expansion_jobs.is_empty() {
+    if inspection.recovery_pending() {
         first.push(("plan", "recover".to_owned()));
     }
     if inspection.cleanup_pending {
