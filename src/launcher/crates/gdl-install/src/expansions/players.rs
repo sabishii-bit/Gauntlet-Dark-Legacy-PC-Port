@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime};
 
 use gdl_extract::{Expansion, Trust};
@@ -72,6 +72,11 @@ const PLAYERS_DISC: (&str, &str, &str) = ("T9710N", "V1.003", "U");
 
 /// A save of the test's own, kept where the game keeps a player's saves.
 const SAVE: (&str, &[u8]) = ("hero.json", b"{\"level\": 12}");
+
+/// Held by each test that installs into the installation these tests keep, for as long as it
+/// installs and looks, so that none looks at what another is installing: the two may share one
+/// installation, and the test harness may run them side by side.
+static INSTALLING: Mutex<()> = Mutex::new(());
 
 /// What an install of the player's dump installs, and what of it a test holds it to.
 struct PlayersDump {
@@ -390,6 +395,8 @@ fn assert_checks_whole(root: &Path, players: &PlayersDump, settings: &ExpansionS
 /// the reference tree, its maps to the game's search and the tree to its check, and tells how long
 /// the install took.
 fn installs_as_the_reference_tree_and_is_found(players: &PlayersDump) {
+    // Another test that failed while it held the installation leaves it to this one as it stands.
+    let _alone = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     let what = players.what;
     let (_dir, root) = players_installation_root();
     let settings = players_settings();
