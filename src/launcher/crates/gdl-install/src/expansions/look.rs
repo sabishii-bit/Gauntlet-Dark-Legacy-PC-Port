@@ -80,7 +80,7 @@ impl Look {
 
     /// The tree folders that stand as folders, the one that is on first.
     pub(crate) fn trees(&self) -> Vec<TreeName> {
-        [TreeName::On, TreeName::Off]
+        TreeName::ALL
             .into_iter()
             .filter(|&tree| self.tree(tree) == Entry::Folder)
             .collect()
@@ -101,11 +101,30 @@ impl Look {
     /// Each name the launcher owns in the expansion's folder, with what stands there, in the
     /// order of [`OWNED_NAMES`].
     pub(crate) fn owned(&self) -> [(&'static str, Entry); 3] {
-        [
-            (TreeName::On.as_str(), self.on),
-            (TreeName::Off.as_str(), self.off),
-            (EXPANSION_RECEIPT, self.receipt),
-        ]
+        OWNED_NAMES.map(|name| {
+            let entry = match TreeName::named(name) {
+                Some(tree) => self.tree(tree),
+                None => self.receipt,
+            };
+            (name, entry)
+        })
+    }
+
+    /// The first name the launcher owns in the expansion's folder, in the order of
+    /// [`OWNED_NAMES`], where something stands that the launcher never writes there: a tree's
+    /// name that is no folder, a receipt's that is no regular file, or anything that is neither.
+    /// A link is none of these, since every judge of the folder tells a link apart first; and
+    /// none where every name holds what the launcher writes, or nothing.
+    pub(crate) fn wrong_kind(&self) -> Option<&'static str> {
+        self.owned()
+            .into_iter()
+            .find(|&(name, entry)| match entry {
+                Entry::Missing | Entry::Link => false,
+                Entry::Folder => name == EXPANSION_RECEIPT,
+                Entry::File => name != EXPANSION_RECEIPT,
+                Entry::Other => true,
+            })
+            .map(|(name, _)| name)
     }
 }
 
@@ -490,6 +509,50 @@ mod tests {
             ["N64", "n64/EXPANSION.JSON", "n64/Extracted"]
         );
         assert_eq!(looked.unknown, ["notes.txt"]);
+    }
+
+    #[test]
+    fn the_first_owned_name_of_the_wrong_kind_is_told() {
+        use Entry::{File, Folder, Link, Missing, Other};
+
+        let looked = |on, off, receipt| Look {
+            folder: Folder,
+            receipt,
+            on,
+            off,
+            variants: Vec::new(),
+            variants_inside: Vec::new(),
+            unknown: Vec::new(),
+        };
+        assert_eq!(
+            looked(Folder, Missing, File).owned(),
+            [
+                (EXTRACTED, Folder),
+                (EXTRACTED_OFF, Missing),
+                (EXPANSION_RECEIPT, File)
+            ]
+        );
+        // What the launcher writes, nothing, or a link, which is told apart before: none.
+        for (on, off, receipt) in [
+            (Folder, Missing, File),
+            (Missing, Folder, File),
+            (Folder, Folder, Missing),
+            (Missing, Missing, Missing),
+            (Link, Link, Link),
+        ] {
+            assert_eq!(looked(on, off, receipt).wrong_kind(), None);
+        }
+        for (on, off, receipt, wrong) in [
+            (File, Missing, File, EXTRACTED),
+            (Folder, Other, File, EXTRACTED_OFF),
+            (Folder, Missing, Folder, EXPANSION_RECEIPT),
+            (Folder, Missing, Other, EXPANSION_RECEIPT),
+            // The first in the order of the launcher's names.
+            (Other, File, Folder, EXTRACTED),
+            (Link, File, Folder, EXTRACTED_OFF),
+        ] {
+            assert_eq!(looked(on, off, receipt).wrong_kind(), Some(wrong));
+        }
     }
 
     #[cfg(windows)]

@@ -848,7 +848,7 @@ pub(super) mod tests {
         copy_tree(&folder.join(EXTRACTED), &other);
         let receipt = receipt_file(&root, N64);
         let before = as_it_is(&root);
-        for tree in [TreeName::On, TreeName::Off] {
+        for tree in TreeName::ALL {
             let done = checked(&root, N64, Some(tree)).unwrap();
             assert_eq!(done.tree, tree);
             assert!(

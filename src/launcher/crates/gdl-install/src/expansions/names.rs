@@ -75,6 +75,14 @@ pub enum TreeName {
 }
 
 impl TreeName {
+    /// Both tree folders, the one that is on first, in the order of [`OWNED_NAMES`].
+    pub const ALL: [TreeName; 2] = [TreeName::On, TreeName::Off];
+
+    /// The tree folder `name` names, if it names one.
+    pub(crate) fn named(name: &str) -> Option<TreeName> {
+        TreeName::ALL.into_iter().find(|tree| tree.as_str() == name)
+    }
+
     /// The folder's name under the expansion's folder.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -190,6 +198,19 @@ mod tests {
             assert_eq!(staging, format!("stage-{own}-"));
             assert_eq!(retired, format!("retired-{own}-"));
             assert_eq!(journal, format!("expansion-{own}.json"));
+        }
+    }
+
+    #[test]
+    fn the_trees_are_the_owned_names_before_the_receipt() {
+        assert_eq!(TreeName::ALL, [TreeName::On, TreeName::Off]);
+        assert_eq!(TreeName::ALL.map(TreeName::as_str), OWNED_NAMES[..2]);
+        assert_eq!(OWNED_NAMES[2], EXPANSION_RECEIPT);
+        for tree in TreeName::ALL {
+            assert_eq!(TreeName::named(tree.as_str()), Some(tree));
+        }
+        for name in [EXPANSION_RECEIPT, "Extracted", "extracted.OFF", "", "n64"] {
+            assert_eq!(TreeName::named(name), None, "{name}");
         }
     }
 

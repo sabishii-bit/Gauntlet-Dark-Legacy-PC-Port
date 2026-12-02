@@ -446,7 +446,7 @@ mod tests {
 
     #[test]
     fn switching_to_the_state_it_is_in_changes_nothing() {
-        for tree in [TreeName::On, TreeName::Off] {
+        for tree in TreeName::ALL {
             let (_dir, root) = installation();
             lay_out(&root, Expansion::N64, tree);
             let folder = root.join("n64");

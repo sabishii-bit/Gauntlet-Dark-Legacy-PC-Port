@@ -399,13 +399,7 @@ fn judge_names(
     if matches!(looked.folder, Entry::File | Entry::Other) {
         return Err(ExpansionError::Foreign);
     }
-    let wrong_kind = owned.iter().any(|&(name, entry)| match entry {
-        Entry::Missing | Entry::Link => false,
-        Entry::Folder => name == EXPANSION_RECEIPT,
-        Entry::File => name != EXPANSION_RECEIPT,
-        Entry::Other => true,
-    });
-    if wrong_kind {
+    if looked.wrong_kind().is_some() {
         return Err(ExpansionError::Foreign);
     }
     let trees = looked.trees();

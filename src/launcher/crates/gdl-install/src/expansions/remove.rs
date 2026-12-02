@@ -1417,7 +1417,7 @@ pub(super) mod tests {
 
     #[test]
     fn keeping_the_only_tree_changes_nothing() {
-        for kept in [TreeName::On, TreeName::Off] {
+        for kept in TreeName::ALL {
             let (_dir, root) = installation();
             lay_out(&root, Expansion::N64, kept);
             fs::write(root.join("n64").join("notes.txt"), b"the player's").unwrap();

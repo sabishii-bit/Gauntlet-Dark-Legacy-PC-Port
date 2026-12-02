@@ -2711,7 +2711,7 @@ pub(super) mod tests {
 
     #[test]
     fn a_replace_takes_a_foreign_tree_and_keeps_its_unknown_names() {
-        for tree in [TreeName::On, TreeName::Off] {
+        for tree in TreeName::ALL {
             let (dir, root) = installation();
             // The player keeps their dump and a file of theirs in the expansion's folder, beside
             // a tree they copied in by hand, which the launcher wrote no receipt for.

@@ -274,7 +274,9 @@ impl ExpansionJournal {
                 matches!(retire, [tree] if is_tree(tree)) && publish.is_empty()
             }
             ExpansionChange::Toggle => match (retire, publish) {
-                ([from], [to]) => tree_named(from).is_some_and(|from| from.other().as_str() == *to),
+                ([from], [to]) => {
+                    TreeName::named(from).is_some_and(|from| from.other().as_str() == *to)
+                }
                 _ => false,
             },
             ExpansionChange::Adopt | ExpansionChange::Check | ExpansionChange::Forget => {
@@ -473,16 +475,9 @@ fn owned_names<'a>(key: &str, names: &'a [String]) -> Result<Vec<&'a str>, Strin
         .collect()
 }
 
-/// The tree folder `name` names, if it names one.
-fn tree_named(name: &str) -> Option<TreeName> {
-    [TreeName::On, TreeName::Off]
-        .into_iter()
-        .find(|tree| tree.as_str() == name)
-}
-
 /// Whether `name` is one of an expansion's two tree folders.
 fn is_tree(name: &str) -> bool {
-    tree_named(name).is_some()
+    TreeName::named(name).is_some()
 }
 
 #[cfg(test)]

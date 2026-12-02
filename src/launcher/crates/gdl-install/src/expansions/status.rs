@@ -563,13 +563,7 @@ fn foreign_entry(looked: &Look, folder: &Path) -> Option<Verdict> {
             return Some(not_folder(folder));
         }
     }
-    let wrong = owned.into_iter().find(|&(name, entry)| match entry {
-        Entry::Missing | Entry::Link => false,
-        Entry::Folder => name == EXPANSION_RECEIPT,
-        Entry::File => name != EXPANSION_RECEIPT,
-        Entry::Other => true,
-    });
-    if let Some((name, _)) = wrong {
+    if let Some(name) = looked.wrong_kind() {
         return Some(not_folder(&folder.join(name)));
     }
     owned
@@ -972,7 +966,7 @@ pub(in crate::expansions) mod tests {
 
     #[test]
     fn a_tree_without_a_receipt_is_foreign() {
-        for tree in [TreeName::On, TreeName::Off] {
+        for tree in TreeName::ALL {
             let (_dir, root) = installation();
             for expansion in Expansion::ALL {
                 lay_tree(&root, expansion, tree);
