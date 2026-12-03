@@ -11,6 +11,10 @@ mod version;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
+    println!(
+        "cargo::rerun-if-changed={}",
+        manifest.join("../launcher.manifest").display()
+    );
     println!("cargo::rerun-if-env-changed=TAURI_CONFIG");
     let guarded = match std::env::var("TAURI_CONFIG") {
         Ok(config) => front_end_guard::check_override(Some(&config)),
@@ -34,7 +38,12 @@ fn main() {
     match effective {
         Ok(effective) => {
             println!("cargo::rustc-env=GDL_VERSION={effective}");
-            tauri_build::build();
+            let windows = tauri_build::WindowsAttributes::new()
+                .app_manifest(include_str!("../launcher.manifest"));
+            let attributes = tauri_build::Attributes::new().windows_attributes(windows);
+            if let Err(error) = tauri_build::try_build(attributes) {
+                println!("cargo::error={error:#}");
+            }
         }
         Err(message) => println!("cargo::error={message}"),
     }
