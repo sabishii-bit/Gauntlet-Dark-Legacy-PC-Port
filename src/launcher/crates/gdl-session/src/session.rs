@@ -234,9 +234,13 @@ impl Session {
             *opened = Some((choice.folder, choice.by));
         }
         let (path, started_by) = opened.as_ref().expect("startup chosen");
+        // A reload cannot select an installation log while a job may remove that state.
+        let _plans = lock(&self.plans);
         let start = self.folder_open(path, Purpose::Installation)?;
         self.given(Path::new(&start.path));
-        self.shared.move_log(&start);
+        if self.jobs.running().is_none() {
+            self.shared.move_log(&start);
+        }
         let prefs = self.shared.prefs.read();
         let expansions_shown =
             lock(&self.expansions_override).unwrap_or_else(|| prefs.expansions_shown());
@@ -1301,7 +1305,9 @@ impl Shared {
         };
         let view = mode::folder_view(&inspection, &facts, purpose);
         // Inspection may discover that a formerly playable folder can no longer be changed.
-        self.log.per_user();
+        if !matches!(view.mode, Mode::Launch | Mode::Update | Mode::OlderLauncher) {
+            self.log.leave_beside(Path::new(&view.path));
+        }
         self.log.line(
             Level::Info,
             &format!("Folder inspection: {inspection:?}; mode: {:?}", view.mode),
@@ -4921,6 +4927,125 @@ pub(crate) mod tests {
             "pathNotGiven"
         );
         assert!(session.check_given(&folder).is_err());
+    }
+
+    #[test]
+    fn folder_refreshes_preserve_the_open_installations_log_until_it_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("install");
+        let fixture = installed(&folder);
+        let other = dir.path().join("other");
+        installed(&other);
+        let other_before = snapshot(&other).unwrap();
+        let session = session(dir.path(), &folder);
+        assert_eq!(session.open().unwrap().start.mode, Mode::Launch);
+        let beside = folder.join(STATE_DIR).join("logs");
+        let local = dir.path().join("local").join("logs");
+        let local_before = snapshot(&local).unwrap();
+        assert_eq!(
+            session
+                .folder_open(&folder, Purpose::Installation)
+                .unwrap()
+                .mode,
+            Mode::Launch
+        );
+        session.folder_open(&other, Purpose::Installation).unwrap();
+        session
+            .folder_open(&dir.path().join("missing"), Purpose::Installation)
+            .unwrap();
+        session
+            .log()
+            .line(Level::Info, "after the folder refreshes");
+        assert_eq!(snapshot(&local).unwrap(), local_before);
+        assert_eq!(snapshot(&other).unwrap(), other_before);
+        assert!(session.check_given(&other).is_err());
+        assert!(logs(&beside).iter().any(|path| {
+            fs::read_to_string(path)
+                .unwrap()
+                .contains("after the folder refreshes")
+        }));
+
+        fixture
+            .write_receipt(&json!({"schema": 2, "minLauncher": MIN_LAUNCHER}))
+            .unwrap();
+        let before = snapshot(&folder).unwrap();
+        assert_eq!(
+            session
+                .folder_open(&folder, Purpose::Installation)
+                .unwrap()
+                .mode,
+            Mode::Invalid
+        );
+        session
+            .log()
+            .line(Level::Info, "after the folder was refused");
+        assert_eq!(snapshot(&folder).unwrap(), before);
+        assert!(logs(&local).iter().any(|path| {
+            fs::read_to_string(path)
+                .unwrap()
+                .contains("after the folder was refused")
+        }));
+    }
+
+    #[test]
+    fn reopening_during_a_job_keeps_logging_outside_the_installation() {
+        use std::sync::mpsc;
+
+        struct PauseStarted {
+            ready: mpsc::SyncSender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl JobSink for PauseStarted {
+            fn send(&self, event: &JobEvent) {
+                if matches!(event, JobEvent::Started { .. }) {
+                    self.ready.send(()).unwrap();
+                    lock(&self.release).recv_timeout(WAIT).unwrap();
+                }
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("install");
+        installed(&folder);
+        let session = session(dir.path(), &folder);
+        assert_eq!(session.open().unwrap().start.mode, Mode::Launch);
+        session.log().line(Level::Info, "before the job");
+        let before = snapshot(&folder).unwrap();
+        let plan = lock(&session.plans).insert(StoredPlan::Recover {
+            folder: folder.clone(),
+        });
+        let (ready, receive_ready) = mpsc::sync_channel(1);
+        let (release, receive_release) = mpsc::sync_channel(1);
+        session
+            .start(
+                plan.as_str(),
+                Arc::new(PauseStarted {
+                    ready,
+                    release: Mutex::new(receive_release),
+                }),
+            )
+            .unwrap();
+        let assertions = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            receive_ready.recv_timeout(WAIT).unwrap();
+            assert_eq!(session.open().unwrap().start.mode, Mode::Launch);
+            session.log().line(Level::Info, "while the job is active");
+            assert_eq!(snapshot(&folder).unwrap(), before);
+            assert!(
+                logs(&dir.path().join("local").join("logs"))
+                    .iter()
+                    .any(|path| {
+                        fs::read_to_string(path)
+                            .unwrap()
+                            .contains("while the job is active")
+                    })
+            );
+        }));
+        let _ = release.send(());
+        assert!(session.wait_idle(WAIT));
+        if let Err(payload) = assertions {
+            std::panic::resume_unwind(payload);
+        }
     }
 
     #[test]

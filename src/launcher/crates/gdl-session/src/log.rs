@@ -131,6 +131,17 @@ impl LauncherLog {
         self.lock().folder = LogFolder::User(self.local_data.clone());
     }
 
+    /// Leaves a selected installation that an inspection no longer permits, without selecting
+    /// another destination or disturbing the log when an unrelated folder was inspected.
+    pub(crate) fn leave_beside(&self, root: &Path) {
+        let root = folder_path(root);
+        let mut state = self.lock();
+        if matches!(&state.folder, LogFolder::Installation(selected) if same_log_root(selected, &root))
+        {
+            state.folder = LogFolder::User(self.local_data.clone());
+        }
+    }
+
     /// Also appends subsequent lines to this explicit diagnostic file, without pruning it or
     /// creating its parent folders. Its absolute path must be free of links.
     pub fn also_to(&self, diagnostic: &Path) {
@@ -315,6 +326,21 @@ fn folder_path(path: &Path) -> PathBuf {
         path.pop();
     }
     path
+}
+
+/// Case aliases can revoke a Windows log destination; this comparison grants no path access.
+fn same_log_root(selected: &Path, inspected: &Path) -> bool {
+    if selected == inspected {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        let selected = selected.to_string_lossy().to_uppercase();
+        let inspected = inspected.to_string_lossy().to_uppercase();
+        Path::new(&selected) == Path::new(&inspected)
+    }
+    #[cfg(not(windows))]
+    false
 }
 
 fn real_folder(path: &Path) -> bool {
@@ -532,6 +558,81 @@ mod tests {
 
     fn at_user(root: &Path) -> LauncherLog {
         LauncherLog::new(&root.join("local-data"))
+    }
+
+    #[test]
+    fn revoking_an_inspected_folder_only_leaves_the_selected_installation() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("game");
+        let logs = installation(&root);
+        let other = dir.path().join("other");
+        installation(&other);
+        let other_before = snapshot(&other).unwrap();
+        let user_logs = dir.path().join("local-data").join(LOGS_DIR);
+        let log = at_user(dir.path());
+        log.move_beside(&root);
+        log.leave_beside(&other);
+        log.line_at(day(1), Level::Info, "the selected installation stays");
+        assert_eq!(snapshot(&other).unwrap(), other_before);
+        assert!(!user_logs.exists());
+        assert!(
+            fs::read_to_string(named(&logs, 1))
+                .unwrap()
+                .contains("the selected installation stays")
+        );
+        let before = snapshot(&root).unwrap();
+        log.leave_beside(&root.join("."));
+        log.line_at(day(1), Level::Info, "the selected installation was refused");
+        assert_eq!(snapshot(&root).unwrap(), before);
+        assert!(
+            fs::read_to_string(named(&user_logs, 1))
+                .unwrap()
+                .contains("the selected installation was refused")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_unicode_case_alias_can_revoke_the_selected_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ÄGame");
+        installation(&root);
+        let log = at_user(dir.path());
+        log.move_beside(&root);
+        log.line_at(day(1), Level::Info, "before the refusal");
+        let before = snapshot(&root).unwrap();
+        let alias = PathBuf::from(root.to_str().unwrap().to_lowercase());
+        assert_ne!(root, alias);
+        log.leave_beside(&alias);
+        log.line_at(day(1), Level::Info, "after the refusal");
+        assert_eq!(snapshot(&root).unwrap(), before);
+        assert!(
+            fs::read_to_string(named(&dir.path().join("local-data").join(LOGS_DIR), 1))
+                .unwrap()
+                .contains("after the refusal")
+        );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_case_differences_do_not_revoke_another_folders_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("ÄGame");
+        let logs = installation(&root);
+        let log = at_user(dir.path());
+        log.move_beside(&root);
+        log.leave_beside(&dir.path().join("ägame"));
+        log.line_at(
+            day(1),
+            Level::Info,
+            "the different name leaves this log selected",
+        );
+        assert!(
+            fs::read_to_string(named(&logs, 1))
+                .unwrap()
+                .contains("the different name leaves this log selected")
+        );
+        assert!(!dir.path().join("local-data").exists());
     }
 
     #[test]
