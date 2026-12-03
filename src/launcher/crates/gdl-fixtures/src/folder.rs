@@ -38,11 +38,6 @@ const ROOT_CHAR: char = 'r';
 /// its own. Every other name it leaves is a file.
 const ALPHA_FOLDERS: [&str; 2] = [".gdl-update", ".gdl-installer-update"];
 
-/// Characters that cmd changes in a command line even between quotes: `%` and `!` begin variables,
-/// and `"` ends the quoting.
-#[cfg(windows)]
-const CHANGED_BY_CMD: [u8; 3] = *b"%!\"";
-
 /// The mode of a denied entry: no reading, writing or searching for anyone but root.
 #[cfg(unix)]
 const NO_ACCESS: u32 = 0o000;
@@ -301,54 +296,10 @@ fn utf16_len(path: &Path) -> io::Result<usize> {
         })
 }
 
-/// Makes `link` a junction to the folder `target` through `mklink /J`, which, unlike a symbolic
-/// link, needs no privilege. Both paths reach cmd absolute and quoted; a path holding a character
-/// that cmd would change even so is refused before anything runs.
+/// Makes `link` a junction to the folder `target`, without a shell or symbolic-link privileges.
 #[cfg(windows)]
 pub fn make_junction(link: &Path, target: &Path) -> io::Result<()> {
-    use std::ffi::OsString;
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-
-    let link = std::path::absolute(link)?;
-    let target = std::path::absolute(target)?;
-    for path in [&link, &target] {
-        let bytes = path.as_os_str().as_encoded_bytes();
-        if bytes.iter().any(|byte| CHANGED_BY_CMD.contains(byte)) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("cmd would change {}", path.display()),
-            ));
-        }
-    }
-    let quoted = |path: &Path| {
-        let mut text = OsString::from("\"");
-        text.push(path.as_os_str());
-        text.push("\"");
-        text
-    };
-    let shell = std::env::var_os("ComSpec").unwrap_or_else(|| OsString::from("cmd.exe"));
-    let output = Command::new(shell)
-        .args(["/d", "/c", "mklink", "/J"])
-        .raw_arg(quoted(&link))
-        .raw_arg(quoted(&target))
-        .output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "mklink /J {} {} failed ({}): {}",
-            link.display(),
-            target.display(),
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    if !fs::symlink_metadata(&link)?.file_type().is_symlink() {
-        return Err(io::Error::other(format!(
-            "mklink /J made no junction at {}",
-            link.display()
-        )));
-    }
-    Ok(())
+    crate::platform::make_junction(link, target)
 }
 
 /// Makes `link` a link to the folder `target` the way each system lets any account make one: a
@@ -1539,9 +1490,8 @@ mod tests {
         use super::make_junction;
 
         let dir = tempfile::tempdir().unwrap();
-        // Characters that cmd reads specially outside quotes must reach mklink as they are, in a
-        // path with a space and in one without, which argument quoting alone would leave bare.
-        for folder in ["a b & (c) ^d", "x&y^z(1)"] {
+        // Names reach the file system directly, including characters a shell would expand.
+        for folder in ["a b & (c) ^d", "x&y^z(1)", "100%", "%TEMP%", "loud!", "ä"] {
             let place = dir.path().join(folder);
             let target = place.join("target");
             fs::create_dir_all(&target).unwrap();
@@ -1560,25 +1510,12 @@ mod tests {
             let read = fs::read(link.join("file.txt")).unwrap();
             assert_eq!(read, b"through the junction");
 
-            // A link that exists already is refused, as mklink refuses it.
+            // An existing entry is never replaced.
             assert!(make_junction(&link, &target).is_err(), "{folder}");
             // Removing the junction leaves what it pointed to.
             fs::remove_dir(&link).unwrap();
             assert!(target.join("file.txt").is_file(), "{folder}");
         }
-
-        // Paths that cmd would change are refused before anything runs.
-        let target = dir.path().join("x&y^z(1)").join("target");
-        let other = dir.path().join("other");
-        for name in ["100%", "%TEMP%", "loud!", "quote\"d"] {
-            let changed = dir.path().join(name);
-            let error = make_junction(&changed, &target).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{name}");
-            assert!(fs::symlink_metadata(&changed).is_err(), "{name}");
-            let error = make_junction(&other, &changed).unwrap_err();
-            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{name}");
-        }
-        assert!(fs::symlink_metadata(&other).is_err());
     }
 
     #[test]

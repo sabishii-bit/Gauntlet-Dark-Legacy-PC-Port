@@ -3,7 +3,7 @@
 //! stand-in, so the launcher's plain tests run without the player's own dumps or game; and where
 //! the trusted machine keeps those dumps, and what was made of them, for the ignored tests that
 //! read them.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 mod feed;
 mod folder;
@@ -13,6 +13,9 @@ mod loopback;
 mod maps;
 mod minisign;
 mod n64;
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod platform;
 mod players;
 mod program;
 mod runtime;
