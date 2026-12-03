@@ -2118,7 +2118,7 @@ pub(crate) mod tests {
                 || session.hand_over(&root),
             )
             .unwrap_err();
-            assert_eq!(error.rule, "launcherMissing");
+            assert_eq!(error.rule, "notOffered");
             Arc::get_mut(&mut session.shared).unwrap().platform = None;
             with_handover_starter(
                 |_| panic!("a platformless session must not start a copy"),
