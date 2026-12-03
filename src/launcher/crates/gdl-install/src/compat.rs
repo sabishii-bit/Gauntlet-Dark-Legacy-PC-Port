@@ -16,6 +16,7 @@ use crate::expansions::{
 };
 use crate::folder::{JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE};
 use crate::install::{DISC_FILES, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX};
+use crate::launch::LOGS_DIR;
 use crate::update::{DOWNLOAD_PREFIX, UPDATE_BACKUP, UPDATE_JOURNAL, UPDATE_STAGING_PREFIX};
 
 /// The lowest launcher version allowed to change a state file of schema 1. Every state file
@@ -49,8 +50,8 @@ const MAX_SHOWN_CHARS: usize = 64;
 
 /// The names this launcher gives its state directly under `.gdl-launcher/`, beside those it makes
 /// with a random part, and what each holds. The receipt's, the lock's and the journals' are the
-/// folder module's constants, the disc's list the install's and the backup the update's, so that
-/// each name has one spelling.
+/// folder module's constants, the disc's list the install's, the backup the update's and the logs'
+/// the launch's, so that each name has one spelling.
 pub(crate) const FIXED_NAMES: [(&str, StateName); 8] = [
     (RECEIPT_FILE, StateName::Receipt),
     (LOCK_FILE, StateName::Lock),
@@ -59,7 +60,7 @@ pub(crate) const FIXED_NAMES: [(&str, StateName); 8] = [
     (DISC_FILES, StateName::DiscFiles),
     (UPDATE_BACKUP, StateName::UpdateBackup),
     ("bin", StateName::Bin),
-    ("logs", StateName::Logs),
+    (LOGS_DIR, StateName::Logs),
 ];
 
 /// The prefixes of the folders a job makes directly under `.gdl-launcher/`, each followed by a

@@ -22,6 +22,7 @@ mod host;
 mod icon;
 mod inspect;
 mod install;
+mod launch;
 mod payload;
 #[allow(unsafe_code)]
 mod platform;
@@ -71,6 +72,10 @@ pub use install::{
     RecoveryError, RecoveryOutcome, RuntimeSummary, SAVES_FOLDER, SPACE_MARGIN, Unrecorded,
     install_game, install_names, plan_install, recover_install,
 };
+pub use launch::{
+    GAME_LOG_PREFIX, GAME_LOG_SUFFIX, GAME_LOGS_KEPT, GameProcess, LOGS_DIR, LaunchError,
+    LaunchOptions, is_game_log, launch,
+};
 pub use payload::{
     BUILD_INFO, BuildInfo, DATA_SUFFIX, DEFAULT_CONFIG, LIBRARY_SUFFIX, MAX_BUILD_INFO_LEN,
     MAX_PAYLOAD_BYTES, MAX_PAYLOAD_ENTRIES, MAX_VERSION_FILE_LEN, PORTABLE_FLAG, Payload,
@@ -110,6 +115,34 @@ pub fn windows_build() -> Option<u32> {
     {
         None
     }
+}
+
+/// The key under which the game's stand-in records the error mode it started in: Windows alone
+/// has one.
+#[cfg(all(test, windows))]
+const STAND_IN_ERROR_MODE: &str = "errorMode";
+
+/// The game's stand-in, played by a copy of this test program the tests start as the game, without
+/// arguments: named to come first among the tests, so that it runs before any other and ends the
+/// program. On Windows it also records the error mode it started in, then refuses fault dialogs,
+/// since a game starts in the system's default mode, which shows them. Nothing in a run of the
+/// tests.
+#[test]
+fn a_game_stand_in() {
+    gdl_fixtures::play_stand_in(|| {
+        #[cfg(windows)]
+        {
+            let started = platform::error_mode();
+            platform::refuse_fault_dialogs();
+            let mut extra = serde_json::Map::new();
+            extra.insert(STAND_IN_ERROR_MODE.to_owned(), started.into());
+            extra
+        }
+        #[cfg(not(windows))]
+        {
+            serde_json::Map::new()
+        }
+    });
 }
 
 /// Held while children of this test program run that must not run beside one another: a job a kill

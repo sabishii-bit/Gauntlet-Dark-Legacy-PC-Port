@@ -7,7 +7,9 @@ mod linux;
 mod windows;
 
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{OpenedPid, exec_directly, pidfd_kill, pidfd_open, pidfd_wait};
+pub(crate) use linux::{
+    OpenedPid, exec_directly, exec_directly_with_env, pidfd_kill, pidfd_open, pidfd_wait,
+};
 #[cfg(all(target_os = "linux", test))]
 pub(crate) use linux::{exec_directly_marking_each, leak_descriptor};
 #[cfg(all(windows, test))]

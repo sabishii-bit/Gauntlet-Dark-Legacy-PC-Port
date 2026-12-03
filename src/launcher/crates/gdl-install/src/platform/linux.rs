@@ -1,11 +1,11 @@
-//! The Linux calls: starting a program with execv from a hook that runs in the child before it
-//! starts, once close_range, or fcntl one descriptor at a time, has marked every descriptor past
-//! the standard streams close-on-exec, so that the program inherits none of them; and another
-//! process, opened by its id as a descriptor with pidfd_open, to be waited for with poll and ended
-//! with pidfd_send_signal, so that a process that took the id of one that ended is never waited
-//! for or signalled in its place.
+//! The Linux calls: starting a program with execv, or with execve and an environment of its own,
+//! from a hook that runs in the child before it starts, once close_range, or fcntl one descriptor
+//! at a time, has marked every descriptor past the standard streams close-on-exec, so that the
+//! program inherits none of them; and another process, opened by its id as a descriptor with
+//! pidfd_open, to be waited for with poll and ended with pidfd_send_signal, so that a process that
+//! took the id of one that ended is never waited for or signalled in its place.
 
-use std::ffi::{CString, c_char, c_int, c_uint};
+use std::ffi::{CString, OsString, c_char, c_int, c_uint};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -48,30 +48,49 @@ enum Marking {
 /// use them. A program or argument that holds a NUL never reaches the hook: std refuses such a
 /// command as it starts it.
 pub(crate) fn exec_directly(command: &mut Command) -> io::Result<()> {
-    install_hook(command, Marking::Range)
+    install_hook(command, Marking::Range, None)
+}
+
+/// What [`exec_directly`] does, the program started with execve and exactly `env` as its
+/// environment, each variable a name and its value, whatever this process's own environment is:
+/// so that a program started long after the launcher started, from a thread of its own, gets the
+/// environment the launcher was given, not one a library changed since. A command whose own
+/// environment was changed is refused as [`exec_directly`] refuses it, since its changes would not
+/// reach the program; so are a variable whose name is empty or holds `=`, and a name or value that
+/// holds a NUL, which no environment can carry, before anything starts.
+pub(crate) fn exec_directly_with_env(
+    command: &mut Command,
+    env: &[(OsString, OsString)],
+) -> io::Result<()> {
+    install_hook(command, Marking::Range, Some(env))
 }
 
 /// What [`exec_directly`] does, with every descriptor marked one at a time, as on a kernel that
 /// refuses close_range.
 #[cfg(test)]
 pub(crate) fn exec_directly_marking_each(command: &mut Command) -> io::Result<()> {
-    install_hook(command, Marking::EachDescriptor)
+    install_hook(command, Marking::EachDescriptor, None)
 }
 
-/// Sets the hook that marks the descriptors as `marking` says and starts `command`'s program.
-fn install_hook(command: &mut Command, marking: Marking) -> io::Result<()> {
+/// Sets the hook that marks the descriptors as `marking` says and starts `command`'s program, with
+/// `env` as its environment when given and this process's otherwise.
+fn install_hook(
+    command: &mut Command,
+    marking: Marking,
+    env: Option<&[(OsString, OsString)]>,
+) -> io::Result<()> {
     if command.get_envs().next().is_some() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "a program started without inherited descriptors takes this process's environment",
+            "a program started without inherited descriptors takes no change to the environment",
         ));
     }
-    let program = Program::of(command)?;
+    let program = Program::of(command, env)?;
     let limit = descriptor_limit();
     // SAFETY: the hook runs in the child between fork and exec, where only calls safe in a
-    // signal handler may be made: it calls close_range, fcntl and execv, which are, and reads
-    // errno; it allocates nothing, takes no lock and touches only what it owns, the program's
-    // strings made before the fork.
+    // signal handler may be made: it calls close_range, fcntl and execv or execve, which are, and
+    // reads errno; it allocates nothing, takes no lock and touches only what it owns, the
+    // program's strings made before the fork.
     unsafe {
         command.pre_exec(move || {
             mark_inherited(limit, marking)?;
@@ -81,8 +100,8 @@ fn install_hook(command: &mut Command, marking: Marking) -> io::Result<()> {
     Ok(())
 }
 
-/// A program and its arguments as execv takes them: NUL-terminated strings, and a list of
-/// pointers to them that a null ends.
+/// A program, its arguments and the environment it is given as execv and execve take them:
+/// NUL-terminated strings, and lists of pointers to them that a null ends.
 struct Program {
     /// The program's path, which is also its first argument.
     path: CString,
@@ -90,49 +109,77 @@ struct Program {
     _args: Vec<CString>,
     /// Pointers to the path and to each argument, then a null.
     argv: Vec<*const c_char>,
+    /// Each variable of the environment the program is given, as `name=value`, which `envp`
+    /// points into.
+    _variables: Vec<CString>,
+    /// Pointers to each variable, then a null, when the program is given an environment of its
+    /// own; `None` when it takes this process's.
+    envp: Option<Vec<*const c_char>>,
 }
 
-// SAFETY: `argv` points only into strings this value owns, whose bytes stay where they are while
-// it lives, since moving a CString moves only its pointer; nothing writes through the pointers.
+// SAFETY: `argv` and `envp` point only into strings this value owns, whose bytes stay where they
+// are while it lives, since moving a CString moves only its pointer; nothing writes through the
+// pointers.
 unsafe impl Send for Program {}
 // SAFETY: the same; the value is only read.
 unsafe impl Sync for Program {}
 
 impl Program {
-    /// `command`'s program and arguments, refused when one holds a NUL, which std's command,
-    /// keeping a stand-in for such a string, never gives.
-    fn of(command: &Command) -> io::Result<Program> {
-        let c_string = |text: &std::ffi::OsStr| {
-            CString::new(text.as_bytes()).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "a program or argument given to Linux holds a NUL",
-                )
-            })
+    /// `command`'s program and arguments, and `env` when given, refused when one holds a NUL,
+    /// which std's command, keeping a stand-in for such a string, never gives, or when a variable's
+    /// name is empty or holds `=`, which would make another variable of it.
+    fn of(command: &Command, env: Option<&[(OsString, OsString)]>) -> io::Result<Program> {
+        let refused = |what: &str| io::Error::new(io::ErrorKind::InvalidInput, what);
+        let c_string = |text: &[u8]| {
+            CString::new(text).map_err(|_| refused("a string given to Linux holds a NUL"))
         };
-        let path = c_string(command.get_program())?;
+        let path = c_string(command.get_program().as_bytes())?;
         let args = command
             .get_args()
-            .map(c_string)
+            .map(|arg| c_string(arg.as_bytes()))
             .collect::<io::Result<Vec<_>>>()?;
         let mut argv = Vec::with_capacity(args.len() + 2);
         argv.push(path.as_ptr());
         argv.extend(args.iter().map(|arg| arg.as_ptr()));
         argv.push(std::ptr::null());
+        let mut variables = Vec::with_capacity(env.map_or(0, <[_]>::len));
+        for (name, value) in env.unwrap_or_default() {
+            let name = name.as_bytes();
+            if name.is_empty() || name.contains(&b'=') {
+                return Err(refused("a variable's name is empty or holds '='"));
+            }
+            variables.push(c_string(&[name, &b"="[..], value.as_bytes()].concat())?);
+        }
+        let envp = env.map(|_| {
+            let mut envp: Vec<*const c_char> = variables.iter().map(|v| v.as_ptr()).collect();
+            envp.push(std::ptr::null());
+            envp
+        });
         Ok(Program {
             path,
             _args: args,
             argv,
+            _variables: variables,
+            envp,
         })
     }
 
     /// Replaces the calling process with the program; returns only when the system refused, with
     /// why.
     fn exec(&self) -> io::Error {
-        // SAFETY: the path and every argument are NUL-terminated strings this value owns, and
-        // `argv` points at each of them in turn, then at a null, as execv requires; execv only
-        // reads them, and returns only when it fails.
-        unsafe { libc::execv(self.path.as_ptr(), self.argv.as_ptr()) };
+        match &self.envp {
+            // SAFETY: the path, every argument and every variable are NUL-terminated strings this
+            // value owns; `argv` points at the path and each argument in turn, then at a null, and
+            // `envp` at each variable, then at a null, as execve requires; execve only reads them,
+            // and returns only when it fails.
+            Some(envp) => unsafe {
+                libc::execve(self.path.as_ptr(), self.argv.as_ptr(), envp.as_ptr())
+            },
+            // SAFETY: the path and every argument are NUL-terminated strings this value owns, and
+            // `argv` points at each of them in turn, then at a null, as execv requires; execv only
+            // reads them, and returns only when it fails.
+            None => unsafe { libc::execv(self.path.as_ptr(), self.argv.as_ptr()) },
+        };
         io::Error::last_os_error()
     }
 }
@@ -313,16 +360,69 @@ pub(crate) fn leak_descriptor(file: &std::fs::File) -> io::Result<OwnedFd> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
     use std::io;
     use std::process::{Command, Stdio};
 
-    use super::exec_directly;
+    use super::{exec_directly, exec_directly_with_env};
 
     /// A program of the system's own that does nothing and succeeds.
     const DOES_NOTHING: &str = "/bin/true";
 
+    /// A program of the system's own that writes its environment, a variable a line, and ends.
+    const WRITES_ITS_ENVIRONMENT: &str = "/usr/bin/env";
+
     /// A variable the test changes for a command, which nothing reads.
     const VARIABLE: &str = "GDL_EXEC_DIRECTLY_TEST";
+
+    /// `env` as a command's environment, each variable a name and its value.
+    fn given(env: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+        env.iter()
+            .map(|&(name, value)| (OsString::from(name), OsString::from(value)))
+            .collect()
+    }
+
+    /// What [`WRITES_ITS_ENVIRONMENT`] writes when started with `env` as its environment.
+    fn environment_written(env: &[(OsString, OsString)]) -> String {
+        let mut command = Command::new(WRITES_ITS_ENVIRONMENT);
+        command.stdin(Stdio::null());
+        exec_directly_with_env(&mut command, env).unwrap();
+        let output = command.output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    #[test]
+    fn a_given_environment_is_the_whole_environment() {
+        // Whatever this process's own environment holds, the program gets exactly what is given,
+        // in its order.
+        let env = given(&[(VARIABLE, "given value"), ("SECOND", "")]);
+        assert_eq!(
+            environment_written(&env),
+            format!("{VARIABLE}=given value\nSECOND=\n")
+        );
+        // An empty one is empty.
+        assert_eq!(environment_written(&[]), "");
+    }
+
+    #[test]
+    fn a_variable_no_environment_can_carry_is_refused() {
+        for (what, env) in [
+            ("an empty name", given(&[("", "value")])),
+            ("a name with '='", given(&[("A=B", "value")])),
+            ("a NUL in a name", given(&[("A\0B", "value")])),
+            ("a NUL in a value", given(&[(VARIABLE, "a\0b")])),
+        ] {
+            let mut command = Command::new(DOES_NOTHING);
+            let error = exec_directly_with_env(&mut command, &env).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{what}: {error}");
+        }
+        // A change to the command's own environment would not reach the program either.
+        let mut command = Command::new(DOES_NOTHING);
+        command.env(VARIABLE, "1");
+        let error = exec_directly_with_env(&mut command, &given(&[])).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+    }
 
     #[test]
     fn a_changed_environment_is_refused() {

@@ -1,7 +1,8 @@
 //! Builders of synthetic discs and disc icons, ROMs, GD-ROM sets, Legends maps, payloads, release
-//! feeds, a test key's signatures, Linux launcher archives and installations, so the launcher's
-//! plain tests run without the player's own dumps; and where the trusted machine keeps those
-//! dumps, and what was made of them, for the ignored tests that read them.
+//! feeds, a test key's signatures, Linux launcher archives and installations, and the game's
+//! stand-in, so the launcher's plain tests run without the player's own dumps or game; and where
+//! the trusted machine keeps those dumps, and what was made of them, for the ignored tests that
+//! read them.
 #![forbid(unsafe_code)]
 
 mod feed;
@@ -55,9 +56,19 @@ pub use players::{
     players_n64_rom, players_n64_tree, repository_root,
 };
 pub use program::{
-    FAKE_CERTIFICATE_LEN, SparseFile, TRAILER_MAGIC, append_sections, append_sections_at,
-    fake_sign, table_and_trailer, tiny_elf, tiny_pe,
+    FAKE_CERTIFICATE_LEN, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_OUTPUT,
+    STAND_IN_RECORD, STAND_IN_SLEEP, SparseFile, StandInAsk, StandInRecord, TRAILER_MAGIC,
+    append_sections, append_sections_at, fake_sign, first_test, place_stand_in, play_stand_in,
+    table_and_trailer, tiny_elf, tiny_pe,
 };
 pub use runtime::{RuntimeFiles, pretty_json, sha256_hex, unhex};
 pub use ustar::{TarEntry, tar_gz};
 pub use zip::{RawEntry, RawZip, crc32};
+
+/// The game's stand-in, played by a copy of this test program its tests start without arguments:
+/// named to come first among them, so that it runs before any other and ends the program. Nothing
+/// in a run of the tests.
+#[test]
+fn a_game_stand_in() {
+    play_stand_in(serde_json::Map::new);
+}

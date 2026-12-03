@@ -1,0 +1,996 @@
+//! Starting an installation's game as Play does: its executable by its absolute path, never
+//! through a shell, in the installation's folder, with no arguments and the environment it is
+//! given, out of the launcher's process group and, where the system lets it, its job; with its
+//! output in a log of its own under the state folder, of which the newest [`GAME_LOGS_KEPT`] are
+//! kept.
+
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Instant, SystemTime};
+
+use gdl_files::{RETRY_INTERVAL, RETRY_WINDOW, no_links};
+use gdl_release::Version;
+
+use crate::folder::InstallFolder;
+#[cfg(target_os = "linux")]
+use crate::platform;
+use crate::probe::is_text_busy;
+use crate::receipt::ReceiptError;
+use crate::utc::{is_utc_text, utc_text};
+
+/// The folder in an installation's state folder that holds the launcher's logs and the game's.
+pub const LOGS_DIR: &str = "logs";
+
+/// What a game log's name begins with, before the time it was begun.
+pub const GAME_LOG_PREFIX: &str = "game-";
+
+/// What a game log's name ends with.
+pub const GAME_LOG_SUFFIX: &str = ".log";
+
+/// How many game logs are kept, the newest.
+pub const GAME_LOGS_KEPT: usize = 10;
+
+/// How many game logs can be begun within one second: the first is named by its time alone, each
+/// after it by its time and its count among them.
+const MAX_LOGS_PER_SECOND: u32 = 100;
+
+/// What stands between a game log's time and its count, in the name of each but the first begun
+/// in a second.
+const COUNT_SEPARATOR: char = '-';
+
+/// The characters of a time as [`utc_text`] writes it that a log's name leaves out, as ISO 8601's
+/// basic form does: Windows takes no colon in a file's name.
+const LEFT_OUT_OF_NAMES: [char; 2] = ['-', ':'];
+
+/// Where a time in a log's name takes back what the name leaves out, to read as [`utc_text`]
+/// writes it: after how many of its characters, and which.
+const PUT_BACK: [(usize, char); 4] = [(4, '-'), (6, '-'), (11, ':'), (13, ':')];
+
+/// What Windows refuses a start with when the job the launcher runs in forbids its programs to
+/// break away from it.
+#[cfg(windows)]
+const ERROR_ACCESS_DENIED: i32 = windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED.cast_signed();
+
+/// How the game is started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaunchOptions {
+    /// Whether the game's output goes to a log of its own. Otherwise it goes where the launcher's
+    /// own output goes, and on Windows to a console window of the game's own when the launcher has
+    /// none.
+    pub capture: bool,
+}
+
+/// A game started from an installation.
+#[derive(Debug)]
+pub struct GameProcess {
+    /// The game's process.
+    child: Child,
+    /// When it started.
+    pub started: SystemTime,
+    /// The log its output goes to: `None` when its output was not captured, or no log could be
+    /// made, in which case its output goes nowhere.
+    pub log: Option<PathBuf>,
+    /// Whether the game runs in the job object the launcher runs in, because that job forbids its
+    /// programs to break away from it, so that whatever ends the job ends the game too: Windows
+    /// alone has such jobs. The caller logs it.
+    pub kept_in_job: bool,
+}
+
+impl GameProcess {
+    /// The game's process id.
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    /// Waits for the game to end, and gives how it ended.
+    pub fn wait(mut self) -> io::Result<ExitStatus> {
+        self.child.wait()
+    }
+}
+
+/// Starts the game of the installation `folder`, read as a launcher of version `running` reads it,
+/// as Play does: `<folder>/<executable>`, which the installation's release record names, by its
+/// absolute path, never through a shell, in `folder`, with no arguments and `env`, each variable a
+/// name and its value, as its whole environment. It is never in the launcher's process group, nor
+/// in the launcher's job object where the system lets it leave it; on Windows it starts in the
+/// system's default error mode, not the launcher's, which fails critical errors.
+///
+/// With `options.capture`, nothing to read, and both its output streams going to a new log,
+/// `.gdl-launcher/logs/game-<time>.log`, the time being UTC as ISO 8601's basic form writes it,
+/// such as `20261202T153045Z`, and a count after it for each later log begun in the same second;
+/// on Windows without a console window. Once the game has started, the oldest game logs past the
+/// newest [`GAME_LOGS_KEPT`] are removed, never the one just begun. A log that cannot be made, as
+/// where a link or a file has the logs folder's name, leaves the game started without one, its
+/// output going nowhere. Without capture, its streams are the launcher's own.
+///
+/// An installation that cannot be read is refused before anything is made or started, and one
+/// whose executable is not there as a file, reached through no link, is [`LaunchError::Missing`].
+/// A start Linux refuses because the file is open to write, as for a moment after it was written,
+/// is tried again for the time the launcher retries a refused file operation for.
+pub fn launch(
+    folder: &InstallFolder,
+    running: &Version,
+    options: &LaunchOptions,
+    env: &[(OsString, OsString)],
+) -> Result<GameProcess, LaunchError> {
+    let game = folder.installed(running).map_err(|error| match error {
+        ReceiptError::GameMissing { executable } => LaunchError::Missing { executable },
+        other => LaunchError::Receipt(other),
+    })?;
+    let root = folder.root();
+    let executable = root.join(&game.build_info.executable);
+    let mut command = Command::new(&executable);
+    command.current_dir(root).stdin(Stdio::null());
+    let log = if options.capture {
+        begin_log(folder, SystemTime::now())
+    } else {
+        None
+    };
+    let log_path = match log {
+        Some(GameLog {
+            path,
+            output,
+            errors,
+        }) => {
+            command.stdout(output).stderr(errors);
+            Some(path)
+        }
+        None if options.capture => {
+            command.stdout(Stdio::null()).stderr(Stdio::null());
+            None
+        }
+        None => {
+            command.stdout(Stdio::inherit()).stderr(Stdio::inherit());
+            None
+        }
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+
+        command.process_group(0);
+    }
+    #[cfg(target_os = "linux")]
+    let prepared = platform::exec_directly_with_env(&mut command, env);
+    #[cfg(not(target_os = "linux"))]
+    let prepared: io::Result<()> = {
+        command
+            .env_clear()
+            .envs(env.iter().map(|(name, value)| (name, value)));
+        Ok(())
+    };
+    #[cfg(windows)]
+    let started = prepared.and_then(|()| start_out_of_job(&mut command, options.capture));
+    #[cfg(not(windows))]
+    let started = prepared.and_then(|()| spawn(&mut command).map(|child| (child, false)));
+    // The command holds the log open until it goes; the game holds its own handles on it.
+    drop(command);
+    let (child, kept_in_job) = match started {
+        Ok(started) => started,
+        Err(error) => {
+            if let Some(path) = &log_path {
+                // The log of a game that never started holds nothing to keep.
+                let _ = fs::remove_file(path);
+            }
+            return Err(LaunchError::Start(error));
+        }
+    };
+    let started = SystemTime::now();
+    if let Some(path) = &log_path {
+        prune_logs(path);
+    }
+    Ok(GameProcess {
+        child,
+        started,
+        log: log_path,
+        kept_in_job,
+    })
+}
+
+/// Starts `command`, and gives the game and whether it was kept in the launcher's job: first out
+/// of that job, and once more in it when the system answers that the job forbids its programs to
+/// break away.
+#[cfg(windows)]
+fn start_out_of_job(command: &mut Command, capture: bool) -> io::Result<(Child, bool)> {
+    use std::os::windows::process::CommandExt;
+
+    command.creation_flags(game_flags(capture, true));
+    match spawn(command) {
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED) => {
+            command.creation_flags(game_flags(capture, false));
+            spawn(command).map(|child| (child, true))
+        }
+        started => started.map(|child| (child, false)),
+    }
+}
+
+/// The creation flags the game starts with on Windows: in a process group of its own, in the
+/// system's default error mode rather than the launcher's, out of the launcher's job when
+/// `break_away`, and without a console window when its output is captured, since it then writes
+/// nothing to one.
+#[cfg(windows)]
+fn game_flags(capture: bool, break_away: bool) -> u32 {
+    use windows_sys::Win32::System::Threading::{
+        CREATE_BREAKAWAY_FROM_JOB, CREATE_DEFAULT_ERROR_MODE, CREATE_NEW_PROCESS_GROUP,
+        CREATE_NO_WINDOW,
+    };
+
+    let mut flags = CREATE_NEW_PROCESS_GROUP | CREATE_DEFAULT_ERROR_MODE;
+    if capture {
+        flags |= CREATE_NO_WINDOW;
+    }
+    if break_away {
+        flags |= CREATE_BREAKAWAY_FROM_JOB;
+    }
+    flags
+}
+
+/// Starts `command`, tried again every [`RETRY_INTERVAL`] for up to [`RETRY_WINDOW`] while the
+/// system refuses the program for [`is_text_busy`].
+fn spawn(command: &mut Command) -> io::Result<Child> {
+    let begun = Instant::now();
+    loop {
+        match command.spawn() {
+            Err(error) if is_text_busy(&error) && begun.elapsed() < RETRY_WINDOW => {
+                thread::sleep(RETRY_INTERVAL);
+            }
+            started => return started,
+        }
+    }
+}
+
+/// A game log just begun: its path, and the handles the game's output and errors are written
+/// through.
+struct GameLog {
+    /// The log.
+    path: PathBuf,
+    /// The handle the game's standard output is written through.
+    output: File,
+    /// The handle its standard error is written through: the same file's.
+    errors: File,
+}
+
+/// Begins a new game log in `folder`'s logs folder for a game started at `now`, making the folder
+/// when it is missing: `None` when the folder or one above it is a link, something that is not a
+/// folder has its name, or the system refuses to make either. The log is made new, never
+/// following a link at its name, so one begun in the same second takes the next count.
+fn begin_log(folder: &InstallFolder, now: SystemTime) -> Option<GameLog> {
+    let logs = folder.state_dir().join(LOGS_DIR);
+    no_links(&logs).ok()?;
+    match fs::create_dir(&logs) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(_) => return None,
+    }
+    // Looked at without following a link, so one that took the name since the check is refused
+    // rather than followed.
+    if !fs::symlink_metadata(&logs).is_ok_and(|metadata| metadata.is_dir()) {
+        return None;
+    }
+    let stamp = log_stamp(now);
+    for count in 0..MAX_LOGS_PER_SECOND {
+        let path = logs.join(game_log_name(&stamp, count));
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(output) => {
+                let Ok(errors) = output.try_clone() else {
+                    drop(output);
+                    let _ = fs::remove_file(&path);
+                    return None;
+                };
+                return Some(GameLog {
+                    path,
+                    output,
+                    errors,
+                });
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Removes the oldest game logs beside `kept`, the log just begun, past the newest
+/// [`GAME_LOGS_KEPT`] counting `kept`, which is never removed whatever its time. Only regular
+/// files named as game logs are counted or removed; one the system will not remove, as Windows
+/// will not while a game still writes it, is left.
+fn prune_logs(kept: &Path) {
+    let (Some(logs), Some(kept_name)) = (kept.parent(), kept.file_name()) else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(logs) else {
+        return;
+    };
+    let mut others: Vec<((String, u32), PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name() != kept_name)
+        .filter_map(|entry| {
+            let order = game_log_order(&entry.file_name())?;
+            let path = entry.path();
+            fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| metadata.is_file())
+                .then_some((order, path))
+        })
+        .collect();
+    // Newest first.
+    others.sort_unstable_by(|one, other| other.0.cmp(&one.0));
+    for (_, path) in others.into_iter().skip(GAME_LOGS_KEPT - 1) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+/// `time` as a game log's name gives it: UTC to the second as [`utc_text`] writes it, without what
+/// [`LEFT_OUT_OF_NAMES`] leaves out, such as `20261202T153045Z`.
+fn log_stamp(time: SystemTime) -> String {
+    utc_text(time).replace(LEFT_OUT_OF_NAMES, "")
+}
+
+/// The time `stamp` gives as [`utc_text`] writes it, when it is a time as [`log_stamp`] writes one,
+/// of a date the calendar has.
+fn utc_text_of_stamp(stamp: &str) -> Option<String> {
+    if !stamp.is_ascii() {
+        return None;
+    }
+    let mut text = String::with_capacity(stamp.len() + PUT_BACK.len());
+    let mut from = 0;
+    for (at, separator) in PUT_BACK {
+        text.push_str(stamp.get(from..at)?);
+        text.push(separator);
+        from = at;
+    }
+    text.push_str(stamp.get(from..)?);
+    is_utc_text(&text).then_some(text)
+}
+
+/// The name of the game log begun at `stamp` that is `count`th among those begun in that second,
+/// from 0.
+fn game_log_name(stamp: &str, count: u32) -> String {
+    if count == 0 {
+        format!("{GAME_LOG_PREFIX}{stamp}{GAME_LOG_SUFFIX}")
+    } else {
+        format!("{GAME_LOG_PREFIX}{stamp}{COUNT_SEPARATOR}{count}{GAME_LOG_SUFFIX}")
+    }
+}
+
+/// Where the game log named `name` stands among the others: its time as its name gives it, then
+/// its count among those begun in that second; `None` for a name no game log is given.
+fn game_log_order(name: &OsStr) -> Option<(String, u32)> {
+    let rest = name
+        .to_str()?
+        .strip_prefix(GAME_LOG_PREFIX)?
+        .strip_suffix(GAME_LOG_SUFFIX)?;
+    let (stamp, count) = match rest.split_once(COUNT_SEPARATOR) {
+        None => (rest, 0),
+        Some((stamp, count)) => {
+            // Written as a count is written: digits without a leading nought.
+            let plain = count.bytes().all(|byte| byte.is_ascii_digit()) && !count.starts_with('0');
+            (stamp, count.parse().ok().filter(|_| plain)?)
+        }
+    };
+    utc_text_of_stamp(stamp)?;
+    (count < MAX_LOGS_PER_SECOND).then(|| (stamp.to_owned(), count))
+}
+
+/// Whether `name` is one [`launch`] gives a game log: `game-<time>.log` or `game-<time>-<count>.log`
+/// for a time as it writes one, of a date the calendar has, and a count from 1.
+pub fn is_game_log(name: &OsStr) -> bool {
+    game_log_order(name).is_some()
+}
+
+/// Why the game was not started, as technical detail for logs. What a player reads is chosen from
+/// it elsewhere.
+#[derive(Debug, thiserror::Error)]
+pub enum LaunchError {
+    /// The installation cannot be read through its receipt.
+    #[error(transparent)]
+    Receipt(ReceiptError),
+    /// The game's executable is not there as a file.
+    #[error("The game's program is missing: {}", .executable.display())]
+    Missing {
+        /// Where the executable belongs.
+        executable: PathBuf,
+    },
+    /// The system did not start the game.
+    #[error("The game did not start: {0}")]
+    Start(#[source] io::Error),
+}
+
+impl LaunchError {
+    /// Why the game was not started, as a stable machine name in camelCase, for reports and logs:
+    /// the receipt's own for an installation that cannot be read.
+    pub fn rule(&self) -> &'static str {
+        match self {
+            LaunchError::Receipt(error) => error.rule(),
+            LaunchError::Missing { .. } => "missing",
+            LaunchError::Start(_) => "start",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::env;
+    use std::error::Error;
+    use std::ffi::{OsStr, OsString};
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use gdl_files::retry_locked;
+    use gdl_fixtures::{
+        InstallFixture, RuntimeFiles, STAND_IN_ERRORS, STAND_IN_OUTPUT, StandInAsk, StandInRecord,
+        first_test, folder_names, link_folder, place_stand_in,
+    };
+    use gdl_release::Version;
+    use tempfile::TempDir;
+
+    use super::{
+        GAME_LOG_PREFIX, GAME_LOGS_KEPT, GameProcess, LOGS_DIR, LaunchError, LaunchOptions,
+        MAX_LOGS_PER_SECOND, game_log_name, game_log_order, is_game_log, launch, log_stamp,
+        utc_text_of_stamp,
+    };
+    use crate::compat::MIN_LAUNCHER;
+    use crate::folder::{InstallFolder, RECEIPT_FILE};
+    use crate::receipt::ReceiptError;
+    use crate::test_platform::this_platform;
+    use crate::utc::utc_text;
+
+    /// The test of this program that plays the game's stand-in, which must run first.
+    const STAND_IN_TEST: &str = "a_game_stand_in";
+
+    /// A variable a test gives the game, which nothing else sets.
+    const GIVEN: &str = "GDL_LAUNCH_TEST_GIVEN";
+
+    /// The code a test asks the stand-in to end with.
+    const EXIT: i32 = 3;
+
+    /// The most bytes an error may take, so that returning one by value stays cheap.
+    const MOST_ERROR_BYTES: usize = 128;
+
+    /// The variable that makes a run of this test program play its part in
+    /// `the_error_mode_is_the_system_default`. Unset, as in a run of the tests, that part does
+    /// nothing.
+    #[cfg(windows)]
+    const ERROR_MODE_CHILD: &str = "GDL_LAUNCH_ERROR_MODE_CHILD";
+
+    /// The test that a child run of this program, started in the default error mode, runs alone.
+    #[cfg(windows)]
+    const LAUNCHING_TEST: &str = "launch::tests::launching_from_the_default_error_mode";
+
+    /// The version the tests run the launcher as: the first launcher's.
+    fn running() -> Version {
+        Version::parse(MIN_LAUNCHER).unwrap()
+    }
+
+    /// The launch of a game whose output is captured.
+    const CAPTURED: LaunchOptions = LaunchOptions { capture: true };
+
+    /// An installation of the test's own, its executable the game's stand-in.
+    struct Installed {
+        /// The folder the installation and the stand-in's record lie in.
+        dir: TempDir,
+        /// The installation.
+        folder: InstallFolder,
+        /// The game's executable: a copy of this test program.
+        executable: PathBuf,
+        /// Where the stand-in records what it found.
+        record: PathBuf,
+    }
+
+    impl Installed {
+        /// An installation of the standard runtime for this platform with the stand-in in the
+        /// executable's place.
+        fn new() -> Installed {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("install");
+            let runtime = RuntimeFiles::standard(this_platform().as_str(), MIN_LAUNCHER);
+            InstallFixture::write(&root, runtime).unwrap();
+            let folder = InstallFolder::at(&root).unwrap();
+            let executable = folder.root().join(this_platform().executable());
+            place_stand_in(&executable).unwrap();
+            let record = dir.path().join("record.json");
+            Installed {
+                dir,
+                folder,
+                executable,
+                record,
+            }
+        }
+
+        /// The installation's logs folder.
+        fn logs(&self) -> PathBuf {
+            self.folder.state_dir().join(LOGS_DIR)
+        }
+
+        /// Starts the game with `environment`, as Play does.
+        fn launch(&self, environment: &[(OsString, OsString)]) -> GameProcess {
+            launch(&self.folder, &running(), &CAPTURED, environment).unwrap()
+        }
+
+        /// Starts the game asked to record what it finds and end at once, with this process's
+        /// environment, and waits for it to end well.
+        fn play(&self) -> GameProcess {
+            let environment = StandInAsk::recording(&self.record).environment(env::vars_os());
+            self.launch(&environment)
+        }
+
+        /// What the stand-in recorded, once it ended.
+        fn recorded(&self) -> StandInRecord {
+            StandInRecord::read(&self.record).unwrap()
+        }
+    }
+
+    impl Drop for Installed {
+        /// Removes the stand-in once the game that ran it has ended, waiting out a moment in
+        /// which Windows, or a scanner, still holds the file of a program that ended, so that no
+        /// copy of this program outlives its test.
+        fn drop(&mut self) {
+            let _ = retry_locked(|| fs::remove_file(&self.executable));
+        }
+    }
+
+    /// Waits for `game` to end, which it must do well.
+    #[track_caller]
+    fn ended_well(game: GameProcess) {
+        let status = game.wait().unwrap();
+        assert!(status.success(), "{status}");
+    }
+
+    /// This process's environment without the variables named in `left_out`, told apart without
+    /// regard to letter case, as Windows tells them.
+    fn own_environment_without(left_out: &[&str]) -> Vec<(OsString, OsString)> {
+        env::vars_os()
+            .filter(|(name, _)| {
+                !left_out.iter().any(|left| {
+                    name.to_str()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(left))
+                })
+            })
+            .collect()
+    }
+
+    /// `environment` as a stand-in records it: each text as its lossy UTF-8.
+    fn as_recorded(environment: &[(OsString, OsString)]) -> BTreeMap<String, String> {
+        environment
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value.to_string_lossy().into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// The game logs in `logs`, by name: regular files named as game logs.
+    fn game_logs(logs: &Path) -> Vec<String> {
+        folder_names(logs)
+            .unwrap()
+            .into_iter()
+            .filter(|name| is_game_log(OsStr::new(name)))
+            .filter(|name| fs::symlink_metadata(logs.join(name)).unwrap().is_file())
+            .collect()
+    }
+
+    #[test]
+    fn the_stand_in_is_the_first_test_this_program_runs() {
+        // A copy of this program started without arguments, as the game is, plays the stand-in
+        // only when that test comes first.
+        let program = env::current_exe().unwrap();
+        assert_eq!(first_test(&program).unwrap(), STAND_IN_TEST);
+    }
+
+    #[test]
+    fn the_game_starts_in_its_folder_without_arguments() {
+        let installed = Installed::new();
+        let ask = StandInAsk {
+            exit: EXIT,
+            ..StandInAsk::recording(&installed.record)
+        };
+        let game = installed.launch(&ask.environment(env::vars_os()));
+        assert!(game.started <= SystemTime::now());
+        let status = game.wait().unwrap();
+        // How it ended is the game's own.
+        assert_eq!(status.code(), Some(EXIT), "{status}");
+        let found = installed.recorded();
+        assert_eq!(
+            fs::canonicalize(&found.folder).unwrap(),
+            fs::canonicalize(installed.folder.root()).unwrap()
+        );
+        // Its own name alone: no argument, and the executable by its path.
+        assert_eq!(found.args.len(), 1, "{:?}", found.args);
+        assert!(Path::new(&found.args[0]).is_absolute(), "{:?}", found.args);
+        assert_eq!(
+            fs::canonicalize(&found.args[0]).unwrap(),
+            fs::canonicalize(&installed.executable).unwrap()
+        );
+    }
+
+    #[test]
+    fn its_output_is_captured() {
+        let installed = Installed::new();
+        let game = installed.play();
+        let log = game.log.clone().expect("a captured game has a log");
+        ended_well(game);
+        // A log of its own, under the state folder's logs, named for when it was begun.
+        assert_eq!(log.parent(), Some(installed.logs().as_path()));
+        assert!(is_game_log(log.file_name().unwrap()), "{}", log.display());
+        // Both its streams went to it.
+        let text = fs::read_to_string(&log).unwrap();
+        for line in [STAND_IN_OUTPUT, STAND_IN_ERRORS] {
+            assert!(text.lines().any(|written| written == line), "{text}");
+        }
+        assert_eq!(game_logs(&installed.logs()), [log_name(&log)]);
+
+        // Without capture, nothing is made and its streams are this process's own; on Windows the
+        // game would open a console window of its own, so only Linux shows it.
+        #[cfg(target_os = "linux")]
+        {
+            let environment = StandInAsk::recording(&installed.record).environment(env::vars_os());
+            let options = LaunchOptions { capture: false };
+            let game = launch(&installed.folder, &running(), &options, &environment).unwrap();
+            assert_eq!(game.log, None);
+            ended_well(game);
+            assert_eq!(game_logs(&installed.logs()), [log_name(&log)]);
+        }
+    }
+
+    /// The name of the file at `path`.
+    fn log_name(path: &Path) -> String {
+        path.file_name().unwrap().to_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn ten_logs_are_kept() {
+        assert_eq!(GAME_LOGS_KEPT, 10);
+        let installed = Installed::new();
+        let logs = installed.logs();
+        fs::create_dir(&logs).unwrap();
+        // Nine logs of games played before, and one of a later time than now, as a clock set
+        // back since leaves.
+        let past: Vec<String> = (1..=9)
+            .map(|day| format!("{GAME_LOG_PREFIX}202001{day:02}T000000Z.log"))
+            .collect();
+        let later = "game-29991231T235959Z.log";
+        for name in past.iter().map(String::as_str).chain([later]) {
+            fs::write(logs.join(name), name).unwrap();
+        }
+        // Names no game log is given, among them the launcher's own logs, and a folder of a game
+        // log's name: none is counted or removed.
+        let others = [
+            "launcher-2020-01-01.log",
+            "game-notatime.log",
+            "game-20201301T000000Z.log",
+            "game-20200101T000000Z-0.log",
+            "game-20200101T000000Z-01.log",
+            "notes.txt",
+        ];
+        for name in others {
+            fs::write(logs.join(name), name).unwrap();
+        }
+        let folder = "game-20200101T000000Z-1.log";
+        fs::create_dir(logs.join(folder)).unwrap();
+
+        // Each waited for at once, as nothing here waits for another.
+        let first_game = installed.play();
+        let first = first_game.log.clone().unwrap();
+        ended_well(first_game);
+        let second_game = installed.play();
+        let second = second_game.log.clone().unwrap();
+        ended_well(second_game);
+        assert_ne!(first, second);
+        let mut expected: Vec<String> = past[2..].to_vec();
+        expected.extend([later.to_owned(), log_name(&first), log_name(&second)]);
+        expected.sort();
+        let mut kept = game_logs(&logs);
+        kept.sort();
+        assert_eq!(kept.len(), GAME_LOGS_KEPT, "{kept:?}");
+        assert_eq!(kept, expected);
+        // The two oldest went; the rest stand as they were.
+        for name in &past[..2] {
+            assert!(!logs.join(name).exists(), "{name}");
+        }
+        for name in others {
+            assert_eq!(fs::read_to_string(logs.join(name)).unwrap(), name);
+        }
+        assert!(logs.join(folder).is_dir());
+    }
+
+    #[test]
+    fn the_environment_is_the_one_given() {
+        let installed = Installed::new();
+        // This process's own, less a variable it has and with one it lacks.
+        let mut base = own_environment_without(&["PATH"]);
+        assert!(env::var_os("PATH").is_some());
+        base.push((OsString::from(GIVEN), OsString::from("given value")));
+        let environment = StandInAsk::recording(&installed.record).environment(base);
+        ended_well(installed.launch(&environment));
+        let found = installed.recorded();
+        assert_eq!(found.variables, as_recorded(&environment));
+        assert_eq!(found.variables[GIVEN], "given value");
+        assert!(
+            !found
+                .variables
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case("PATH"))
+        );
+    }
+
+    #[test]
+    fn a_missing_program_is_refused_before_anything_starts() {
+        let installed = Installed::new();
+        // A folder in the executable's place, then nothing there.
+        retry_locked(|| fs::remove_file(&installed.executable)).unwrap();
+        fs::create_dir(&installed.executable).unwrap();
+        for what in ["a folder", "nothing"] {
+            match launch(&installed.folder, &running(), &CAPTURED, &[]) {
+                Err(LaunchError::Missing { executable }) => {
+                    assert_eq!(executable, installed.executable, "{what}");
+                }
+                other => panic!("{what}: {other:?}"),
+            }
+            fs::remove_dir(&installed.executable).ok();
+        }
+        // An installation that cannot be read: its receipt gone.
+        fs::remove_file(installed.folder.state_dir().join(RECEIPT_FILE)).unwrap();
+        match launch(&installed.folder, &running(), &CAPTURED, &[]) {
+            Err(error @ LaunchError::Receipt(ReceiptError::Unreadable { .. })) => {
+                assert_eq!(error.rule(), "unreadable");
+            }
+            other => panic!("{other:?}"),
+        }
+        // Nothing was made: no log, nor a folder for one.
+        assert!(!installed.logs().exists());
+        assert!(!installed.record.exists());
+    }
+
+    #[test]
+    fn a_log_that_cannot_be_made_leaves_the_game_without_one() {
+        // A file with the logs folder's name, and a link there to a folder elsewhere, which is
+        // never written through.
+        let file = Installed::new();
+        fs::write(file.logs(), b"not a folder").unwrap();
+        let game = file.play();
+        assert_eq!(game.log, None);
+        ended_well(game);
+        assert_eq!(file.recorded().args.len(), 1);
+        assert_eq!(fs::read(file.logs()).unwrap(), b"not a folder");
+
+        let linked = Installed::new();
+        let elsewhere = linked.dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        link_folder(&linked.logs(), &elsewhere).unwrap();
+        let game = linked.play();
+        assert_eq!(game.log, None);
+        ended_well(game);
+        assert!(linked.record.exists());
+        assert!(folder_names(&elsewhere).unwrap().is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn no_descriptor_past_the_streams_reaches_the_game() {
+        let installed = Installed::new();
+        // A descriptor without close-on-exec, as a library that opens a file without the flag
+        // leaves one, which every program std starts inherits.
+        let held = fs::File::create(installed.dir.path().join("held.txt")).unwrap();
+        let leaked = crate::platform::leak_descriptor(&held).unwrap();
+        ended_well(installed.play());
+        drop(leaked);
+        assert_eq!(installed.recorded().descriptors, Some(vec![0, 1, 2]));
+    }
+
+    /// The process group of the process whose `stat` file, under `/proc`, is at `stat`: its fifth
+    /// field, the third after the name, which ends at the last parenthesis and may hold spaces.
+    #[cfg(target_os = "linux")]
+    fn process_group(stat: &Path) -> u32 {
+        let text = fs::read_to_string(stat).unwrap();
+        let after_name = &text[text.rfind(')').unwrap() + 1..];
+        after_name
+            .split_whitespace()
+            .nth(2)
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_game_has_its_own_process_group() {
+        let installed = Installed::new();
+        let game = installed.play();
+        let pid = game.id();
+        // Read before the game is waited for, so that its process stays to be looked at even
+        // once it has ended.
+        let group = process_group(&Path::new("/proc").join(pid.to_string()).join("stat"));
+        let own = process_group(Path::new("/proc/self/stat"));
+        ended_well(game);
+        assert_eq!(group, pid);
+        assert_ne!(group, own);
+    }
+
+    /// The game starts in a child of this program started in the system's default error mode,
+    /// as a launcher started from Explorer is.
+    #[cfg(windows)]
+    #[test]
+    fn the_error_mode_is_the_system_default() {
+        crate::default_error_mode::run_in_default_error_mode(LAUNCHING_TEST, ERROR_MODE_CHILD);
+    }
+
+    /// The child's part of `the_error_mode_is_the_system_default`.
+    #[cfg(windows)]
+    #[test]
+    fn launching_from_the_default_error_mode() {
+        use std::os::windows::process::CommandExt;
+        use std::process::{Command, Stdio};
+
+        use windows_sys::Win32::System::Diagnostics::Debug::{
+            SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX,
+        };
+        use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+        use crate::default_error_mode::{ERROR_MODE_CHECKED, started_in_default_error_mode};
+        use crate::platform::{error_mode, fail_critical_errors};
+
+        let Some(started) = started_in_default_error_mode(ERROR_MODE_CHILD) else {
+            return;
+        };
+        // The launcher fails critical errors once it has probed a game.
+        fail_critical_errors();
+        let launcher = error_mode();
+        assert_ne!(launcher & SEM_FAILCRITICALERRORS, 0);
+        let installed = Installed::new();
+        let environment = StandInAsk::recording(&installed.record)
+            .environment(own_environment_without(&[ERROR_MODE_CHILD]));
+        let recorded_mode = |installed: &Installed| {
+            installed.recorded().extra[crate::STAND_IN_ERROR_MODE]
+                .as_u64()
+                .unwrap()
+        };
+        // A program started as std starts one takes the launcher's mode.
+        let plain = Command::new(&installed.executable)
+            .current_dir(installed.folder.root())
+            .env_clear()
+            .envs(environment.iter().map(|(name, value)| (name, value)))
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(plain.success(), "{plain}");
+        assert_eq!(recorded_mode(&installed), u64::from(launcher));
+        // The game takes the system's default, which this program started in before it refused
+        // fault dialogs for itself: nothing of the launcher's mode.
+        fs::remove_file(&installed.record).unwrap();
+        ended_well(installed.launch(&environment));
+        let default = started & !SEM_NOGPFAULTERRORBOX;
+        assert_eq!(recorded_mode(&installed), u64::from(default));
+        drop(installed);
+        std::process::exit(ERROR_MODE_CHECKED);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_game_starts_out_of_the_launchers_groups() {
+        use windows_sys::Win32::System::Threading::{
+            CREATE_BREAKAWAY_FROM_JOB, CREATE_DEFAULT_ERROR_MODE, CREATE_NEW_PROCESS_GROUP,
+            CREATE_NO_WINDOW,
+        };
+
+        use super::game_flags;
+
+        let always = CREATE_NEW_PROCESS_GROUP | CREATE_DEFAULT_ERROR_MODE;
+        // Its own process group and the default error mode always; no console window while its
+        // output is captured; out of the launcher's job unless the job forbids it.
+        assert_eq!(
+            game_flags(true, true),
+            always | CREATE_NO_WINDOW | CREATE_BREAKAWAY_FROM_JOB
+        );
+        assert_eq!(game_flags(true, false), always | CREATE_NO_WINDOW);
+        assert_eq!(game_flags(false, true), always | CREATE_BREAKAWAY_FROM_JOB);
+        assert_eq!(game_flags(false, false), always);
+    }
+
+    #[test]
+    fn log_names_tell_their_time_and_count() {
+        // 2026-12-02T15:30:45Z.
+        let time = UNIX_EPOCH + Duration::from_secs(1_796_225_445);
+        assert_eq!(utc_text(time), "2026-12-02T15:30:45Z");
+        let stamp = log_stamp(time);
+        assert_eq!(stamp, "20261202T153045Z");
+        assert_eq!(
+            utc_text_of_stamp(&stamp).as_deref(),
+            Some("2026-12-02T15:30:45Z")
+        );
+        assert_eq!(game_log_name(&stamp, 0), "game-20261202T153045Z.log");
+        assert_eq!(game_log_name(&stamp, 12), "game-20261202T153045Z-12.log");
+        // A later time, or a later count in the same second, stands after.
+        let order = |name: &str| game_log_order(OsStr::new(name)).unwrap();
+        let mut names = [
+            "game-20261202T153046Z.log",
+            "game-20261202T153045Z-10.log",
+            "game-20261202T153045Z-2.log",
+            "game-20261202T153045Z.log",
+            "game-20251231T235959Z-99.log",
+        ];
+        names.sort_by_key(|name| order(name));
+        assert_eq!(
+            names,
+            [
+                "game-20251231T235959Z-99.log",
+                "game-20261202T153045Z.log",
+                "game-20261202T153045Z-2.log",
+                "game-20261202T153045Z-10.log",
+                "game-20261202T153046Z.log",
+            ]
+        );
+        let last = game_log_name(&stamp, MAX_LOGS_PER_SECOND - 1);
+        assert!(is_game_log(OsStr::new(&last)), "{last}");
+        // What no game log is named.
+        for name in [
+            "",
+            "game-.log",
+            "game-20261202T153045Z",
+            "game-20261202T153045Z.txt",
+            "Game-20261202T153045Z.log",
+            "launcher-2026-12-02.log",
+            "game-2026-12-02T15:30:45Z.log",
+            "game-20261202t153045z.log",
+            "game-20261202T153045Z-0.log",
+            "game-20261202T153045Z-01.log",
+            "game-20261202T153045Z-.log",
+            "game-20261202T153045Z-+1.log",
+            game_log_name(&stamp, MAX_LOGS_PER_SECOND).as_str(),
+            "game-20261202T153045Z-1-1.log",
+            "game-20260230T000000Z.log",
+            "game-20261202T246000Z.log",
+            "game-20261202T153045Z\u{e9}.log",
+            "game-2026120\u{e9}T15304Z.log",
+        ] {
+            assert!(!is_game_log(OsStr::new(name)), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn launch_errors_say_what_failed() {
+        let executable = Path::new("install").join(this_platform().executable());
+        let shown = executable.display();
+        let denied = || io::Error::new(io::ErrorKind::PermissionDenied, "denied");
+        for (error, text, rule) in [
+            (
+                LaunchError::Missing {
+                    executable: executable.clone(),
+                },
+                format!("The game's program is missing: {shown}"),
+                "missing",
+            ),
+            (
+                LaunchError::Start(denied()),
+                "The game did not start: denied".to_owned(),
+                "start",
+            ),
+            (
+                LaunchError::Receipt(ReceiptError::Disagrees { field: "version" }),
+                ReceiptError::Disagrees { field: "version" }.to_string(),
+                "disagrees",
+            ),
+        ] {
+            assert_eq!(error.to_string(), text);
+            assert_eq!(error.rule(), rule, "{text}");
+            match &error {
+                LaunchError::Start(_) => {
+                    assert_eq!(error.source().unwrap().to_string(), "denied");
+                }
+                _ => assert!(error.source().is_none(), "{text}"),
+            }
+        }
+        assert!(size_of::<LaunchError>() <= MOST_ERROR_BYTES);
+    }
+}
