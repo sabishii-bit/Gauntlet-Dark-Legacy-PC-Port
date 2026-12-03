@@ -97,6 +97,20 @@ pub use update::{
     UpdateOutcome, UpdatePhase, UpdatePlan, UpdateRequest, UpdateSource, Updated, VERIFY_DOWNLOAD,
     installed_release, plan_update, update,
 };
+pub use utc::utc_text;
+
+/// The system's build number, such as 19045 for Windows 10 22H2, as the system itself gives it,
+/// whatever manifest the program carries: `None` off Windows, or when the system does not say.
+pub fn windows_build() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        Some(platform::windows_build()).filter(|&build| build != 0)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
 
 /// Held while children of this test program run that must not run beside one another: a job a kill
 /// may end, an install's or an update's, and a hand-over test's children.
@@ -120,4 +134,19 @@ fn given_folder(variable: &str) -> std::path::PathBuf {
     std::env::var_os(variable)
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| panic!("{variable} names no folder"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::windows_build;
+
+    #[test]
+    fn only_windows_tells_its_build() {
+        // Windows tells the build the system itself gives, whatever manifest the test program
+        // carries; any other system tells none.
+        #[cfg(windows)]
+        assert_eq!(windows_build(), Some(crate::platform::windows_build()));
+        #[cfg(not(windows))]
+        assert_eq!(windows_build(), None);
+    }
 }

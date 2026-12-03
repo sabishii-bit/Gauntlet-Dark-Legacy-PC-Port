@@ -155,9 +155,14 @@ fn remembered(receipt: Option<&ExpansionReceipt>) -> Vec<PathBuf> {
     std::iter::once(path).chain(tracks).collect()
 }
 
-/// The folder the game in the installation at `root` keeps the player's saves in, as
-/// [`refuse_player_files`] reads it from the game's settings.
-fn save_folder(root: &Path) -> Result<PathBuf, ExpansionError> {
+/// The folder the game in the installation at `root` keeps the player's saves in, read as the
+/// game reads it: the folder its settings, `config/settings.json` read following a link, name as
+/// `save.directory`, joined to `root` as the game joins it; or the game's own `saves` when
+/// nothing is there, something that is no file is there, or the settings name no folder. Settings
+/// the system will not let be read, or longer than [`MAX_JSON_LEN`] bytes, are refused as
+/// [`ExpansionError::PlayerFilesInside`] for [`PlayerFiles::Settings`], since where the saves lie
+/// cannot then be told. Nothing is changed.
+pub fn save_folder(root: &Path) -> Result<PathBuf, ExpansionError> {
     let settings = root.join(CONFIG_FOLDER).join(SETTINGS_FILE);
     let default = root.join(SAVES_FOLDER);
     let unread = || ExpansionError::PlayerFilesInside {

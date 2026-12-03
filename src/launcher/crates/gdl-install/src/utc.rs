@@ -53,10 +53,10 @@ const FIELDS: [(usize, u8); 6] = [
 ];
 
 /// `time` as the launcher's state files record a time: UTC to the second, the part of a second
-/// past it dropped. A time before the Unix epoch is written as the epoch, and one past
-/// [`MAX_UTC_SECONDS`] as that second, so that a clock set far wrong still gives a time every
-/// reader takes.
-pub(crate) fn utc_text(time: SystemTime) -> String {
+/// past it dropped. A time before the Unix epoch is written as the epoch, and one past the last
+/// second a year of four digits reaches as that second, 9999-12-31T23:59:59Z, so that a clock set
+/// far wrong still gives a time every reader takes.
+pub fn utc_text(time: SystemTime) -> String {
     let seconds = time
         .duration_since(UNIX_EPOCH)
         .map_or(0, |since| since.as_secs())

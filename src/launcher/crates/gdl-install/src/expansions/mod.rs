@@ -35,7 +35,7 @@ use gdl_media::{Console, DumpRefusal, MediaError};
 
 pub use adopt::adopt;
 pub use check::{check, forget_dump};
-pub use guard::PlayerFiles;
+pub use guard::{PlayerFiles, save_folder};
 pub use install::{install, repair};
 pub(crate) use journal::{ExpansionChange, ExpansionJournal, ExpansionPhase};
 pub use look::{TreeSize, tree_size};
