@@ -1,0 +1,391 @@
+{
+  "Finding": {
+    "alphaInstall": {
+      "args": {
+        "markers": "installation.json, .gdl-update.lock"
+      },
+      "code": "folder.alphaInstall",
+      "rule": "alphaInstall"
+    },
+    "alphaName": {
+      "args": {
+        "name": "installation.json"
+      },
+      "code": "folder.alphaInstall",
+      "rule": "alphaName"
+    },
+    "cloudSynced": {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "code": "folder.cloudSynced",
+      "rule": "cloudSynced"
+    },
+    "collision": {
+      "args": {
+        "names": "Gauntlet, gauntlet.exe"
+      },
+      "code": "folder.collision",
+      "rule": "collision"
+    },
+    "ignoresCase": {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "code": "folder.ignoresCase",
+      "rule": "ignoresCase"
+    },
+    "insideInstallation": {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "code": "folder.insideInstallation",
+      "rule": "insideInstallation"
+    },
+    "legendsCopy": {
+      "args": {
+        "expansion": "n64",
+        "levels": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\n64"
+      },
+      "code": "expansion.shadowed",
+      "rule": "legendsCopy"
+    },
+    "links": {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "code": "folder.links",
+      "rule": "links"
+    },
+    "noexec": {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "code": "folder.noexec",
+      "rule": "noexec"
+    },
+    "nonAsciiOldWindows": {
+      "args": {
+        "build": 17763
+      },
+      "code": "folder.nonAsciiOldWindows",
+      "rule": "nonAsciiOldWindows"
+    },
+    "notDirectory": {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "code": "folder.notDirectory",
+      "rule": "notDirectory"
+    },
+    "notWritable": {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "code": "folder.notWritable",
+      "rule": "notWritable"
+    },
+    "protected": {
+      "args": {
+        "folder": "documents",
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "code": "folder.protected",
+      "rule": "protected"
+    },
+    "space": {
+      "args": {
+        "available": 2048,
+        "needed": 4096
+      },
+      "code": "space.insufficient",
+      "rule": "space"
+    },
+    "tooLong": {
+      "args": {
+        "limit": 180,
+        "units": 181
+      },
+      "code": "path.tooLong",
+      "rule": "tooLong"
+    },
+    "unreachable": {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "code": "folder.notDirectory",
+      "rule": "unreachable"
+    },
+    "unsupported": {
+      "args": {
+        "nativeMachine": 43620
+      },
+      "code": "system.unsupported",
+      "rule": "unsupported"
+    }
+  },
+  "InspectionView": {
+    "alphaMarkers": [
+      "installation.json"
+    ],
+    "cleanupPending": true,
+    "detail": "receipt.json: minLauncher 9.0.0, schema 1",
+    "expansionJobs": [
+      "n64",
+      "dreamcast"
+    ],
+    "installation": {
+      "access": "readOnly",
+      "commit": "0123456789abcdef",
+      "disc": null,
+      "discRevision": null,
+      "launcher": "1.0.0-beta",
+      "platform": "windows-x64",
+      "relation": "older",
+      "version": "1.0.1"
+    },
+    "journals": [
+      "update.json"
+    ],
+    "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "state": "newerLauncher",
+    "unknownNames": [
+      "future-state.json"
+    ]
+  },
+  "InstallStatus": {
+    "availableBytes": 2048,
+    "blockers": [
+      {
+        "args": {
+          "nativeMachine": 43620
+        },
+        "code": "system.unsupported",
+        "rule": "unsupported"
+      },
+      {
+        "args": {
+          "name": "installation.json"
+        },
+        "code": "folder.alphaInstall",
+        "rule": "alphaName"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.notDirectory",
+        "rule": "unreachable"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.notDirectory",
+        "rule": "notDirectory"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.links",
+        "rule": "links"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.insideInstallation",
+        "rule": "insideInstallation"
+      },
+      {
+        "args": {
+          "markers": "installation.json, .gdl-update.lock"
+        },
+        "code": "folder.alphaInstall",
+        "rule": "alphaInstall"
+      },
+      {
+        "args": {
+          "names": "Gauntlet, gauntlet.exe"
+        },
+        "code": "folder.collision",
+        "rule": "collision"
+      },
+      {
+        "args": {
+          "limit": 180,
+          "units": 181
+        },
+        "code": "path.tooLong",
+        "rule": "tooLong"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.notWritable",
+        "rule": "notWritable"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.ignoresCase",
+        "rule": "ignoresCase"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.noexec",
+        "rule": "noexec"
+      },
+      {
+        "args": {
+          "available": 2048,
+          "needed": 4096
+        },
+        "code": "space.insufficient",
+        "rule": "space"
+      }
+    ],
+    "inspection": {
+      "alphaMarkers": [
+        "installation.json"
+      ],
+      "cleanupPending": true,
+      "detail": "receipt.json: minLauncher 9.0.0, schema 1",
+      "expansionJobs": [
+        "n64",
+        "dreamcast"
+      ],
+      "installation": {
+        "access": "readOnly",
+        "commit": "0123456789abcdef",
+        "disc": null,
+        "discRevision": null,
+        "launcher": "1.0.0-beta",
+        "platform": "windows-x64",
+        "relation": "older",
+        "version": "1.0.1"
+      },
+      "journals": [
+        "update.json"
+      ],
+      "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "state": "newerLauncher",
+      "unknownNames": [
+        "future-state.json"
+      ]
+    },
+    "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "ready": false,
+    "warnings": [
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.cloudSynced",
+        "rule": "cloudSynced"
+      },
+      {
+        "args": {
+          "folder": "documents",
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.protected",
+        "rule": "protected"
+      },
+      {
+        "args": {
+          "build": 17763
+        },
+        "code": "folder.nonAsciiOldWindows",
+        "rule": "nonAsciiOldWindows"
+      },
+      {
+        "args": {
+          "expansion": "n64",
+          "levels": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\n64"
+        },
+        "code": "expansion.shadowed",
+        "rule": "legendsCopy"
+      }
+    ]
+  },
+  "InstallationView": {
+    "access": "readOnly",
+    "commit": "0123456789abcdef",
+    "disc": null,
+    "discRevision": null,
+    "launcher": "1.0.0-beta",
+    "platform": "windows-x64",
+    "relation": "older",
+    "version": "1.0.1"
+  },
+  "LauncherError": {
+    "actions": [
+      "chooseFolder",
+      "retry"
+    ],
+    "args": {
+      "available": 2048,
+      "needed": 4096
+    },
+    "changes": "rolledBack",
+    "code": "space.insufficient",
+    "detail": "Not enough free disk space for the installation",
+    "rule": "space"
+  },
+  "Purpose": [
+    "installation",
+    "installDestination"
+  ],
+  "Slot": [
+    "gamecube",
+    "n64",
+    "dreamcast"
+  ],
+  "arguments": [
+    {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "purpose": "installation"
+      },
+      "command": "folder_open"
+    },
+    {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "purpose": "installDestination"
+      },
+      "command": "folder_open"
+    },
+    {
+      "args": {
+        "slot": "gamecube"
+      },
+      "command": "pick_source"
+    },
+    {
+      "args": {
+        "slot": "n64"
+      },
+      "command": "pick_source"
+    },
+    {
+      "args": {
+        "slot": "dreamcast"
+      },
+      "command": "pick_source"
+    },
+    {
+      "args": {
+        "path": "C:\\Dumps\\synthetic.iso",
+        "slot": "gamecube"
+      },
+      "command": "source_identify"
+    }
+  ]
+}
