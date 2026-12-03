@@ -19,6 +19,7 @@ use gdl_release::ReleaseError;
 
 use crate::error::Action;
 use crate::extraction::ExtractionError;
+use crate::prefs::PrefsError;
 use crate::privilege::Refusal;
 use crate::window_start::StartRefusal;
 
@@ -905,6 +906,15 @@ pub fn files(error: &FilesError) -> &'static str {
         | FilesError::Json { .. }
         | FilesError::NotRoot { .. } => IO_FAILED,
     }
+}
+
+/// A preferences lock that stayed busy is `io.failed`; other refusals keep the file operation's
+/// code. A later launcher's preferences are read-only and produce no error.
+pub fn prefs(error: &PrefsError) -> Report {
+    Report::Error(match error {
+        PrefsError::Busy => IO_FAILED,
+        PrefsError::Files(error) => files(error),
+    })
 }
 
 /// The code a refusal to read a file the player or a developer chose reports: a link on its path,
@@ -2741,6 +2751,24 @@ mod tests {
         refusals
     }
 
+    /// Preferences add only the busy lock; file refusals keep the same codes as other writes.
+    fn prefs_refusals() -> Vec<(crate::prefs::PrefsError, Report)> {
+        let mut refusals = vec![(crate::prefs::PrefsError::Busy, Report::Error("io.failed"))];
+        refusals.extend(
+            files_refusals()
+                .into_iter()
+                .map(|(error, code)| (crate::prefs::PrefsError::Files(error), Report::Error(code))),
+        );
+        refusals
+    }
+
+    #[test]
+    fn every_preferences_error_has_its_code() {
+        for (error, expected) in prefs_refusals() {
+            assert_eq!(super::prefs(&error), expected, "{}: {error}", error.rule());
+        }
+    }
+
     /// One failure of every kind an extraction meets, with what each reports: a reader's, the
     /// staging's and a refused dump's once each, a staged file's write once for each of the
     /// system's answers, and the extraction's own by every rule.
@@ -4454,6 +4482,11 @@ mod tests {
                 .map(|(refused, _)| dump_refusal(refused)),
         );
         returned.extend(files_refusals().iter().map(|(error, _)| files(error)));
+        returned.extend(
+            prefs_refusals()
+                .iter()
+                .filter_map(|(error, _)| code_of(super::prefs(error))),
+        );
         returned.extend(files_refusals().iter().map(|(error, _)| chosen_file(error)));
         returned.extend(
             extract_refusals()
