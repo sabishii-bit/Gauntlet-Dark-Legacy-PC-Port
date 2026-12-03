@@ -58,6 +58,17 @@ impl TestChild {
         }
     }
 
+    /// Starts a fixture without creating a Windows console, keeping the ordinary deadline
+    /// and ownership rules. The caller still supplies the command and stream redirections.
+    pub fn spawn_hidden(command: &mut Command) -> io::Result<Self> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(crate::folder::CREATE_NO_WINDOW);
+        }
+        Self::spawn(command)
+    }
+
     /// The identifier of this owned child.
     pub fn id(&self) -> u32 {
         self.child.id()
@@ -200,12 +211,7 @@ mod tests {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(crate::folder::CREATE_NO_WINDOW);
-        }
-        let mut child = TestChild::spawn(&mut command).unwrap();
+        let mut child = TestChild::spawn_hidden(&mut command).unwrap();
         let begun = Instant::now();
         while !record.is_file() {
             assert!(child.try_wait().unwrap().is_none());

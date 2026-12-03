@@ -2092,22 +2092,30 @@ pub(crate) mod tests {
 
         #[cfg(feature = "test-hooks")]
         #[test]
-        fn a_session_hand_over_prepares_the_real_command_without_starting_it() {
+        fn a_session_hand_over_runs_only_the_standalone_fixture() {
+            use std::cell::Cell;
+            use std::process::Stdio;
+            use std::rc::Rc;
+
+            use gdl_fixtures::{StandInAsk, StandInRecord, TestChild, place_stand_in};
             use gdl_install::{AFTER_UPDATE_OPTION, with_handover_starter};
 
-            const STARTED_PID: u32 = 123;
             let dir = tempfile::tempdir().unwrap();
             let root = installed(&dir.path().join("installed")).root;
             let program = root.join(gdl_install::installed_launcher_name(platform()));
-            fs::write(&program, b"not an executable").unwrap();
+            place_stand_in(&program).unwrap();
+            let record = dir.path().join("hand-over-record.json");
             let mut inputs = env(dir.path());
-            inputs.environment = vec![("ONLY_CAPTURED".into(), "yes".into())];
+            inputs.environment = StandInAsk::recording(&record)
+                .environment([("ONLY_CAPTURED".into(), "yes".into())]);
             let mut session = Session::new(inputs, &WindowArgs::default(), StartHint::None);
             session.given(&root);
             let expected_root = root.clone();
             let snapshot = session.environment.clone();
+            let started_pid = Rc::new(Cell::new(0));
+            let capture_pid = Rc::clone(&started_pid);
             let pid = with_handover_starter(
-                move |command| {
+                move |mut command| {
                     assert_eq!(command.get_program(), program.as_os_str());
                     assert_eq!(command.get_current_dir(), Some(expected_root.as_path()));
                     let args: Vec<_> = command.get_args().map(OsString::from).collect();
@@ -2118,17 +2126,34 @@ pub(crate) mod tests {
                             std::process::id().to_string().into()
                         ]
                     );
-                    let environment: Vec<_> = command
-                        .get_envs()
-                        .map(|(key, value)| (key.to_os_string(), value.unwrap().to_os_string()))
-                        .collect();
-                    assert_eq!(environment, snapshot);
-                    Ok(STARTED_PID)
+                    command.stdout(Stdio::null()).stderr(Stdio::null());
+                    // Linux supplies the snapshot directly to execve, outside Command's
+                    // visible environment changes. Observe the bounded fixture itself.
+                    let mut child = TestChild::spawn_hidden(&mut command)?;
+                    let pid = child.id();
+                    capture_pid.set(pid);
+                    assert!(child.wait()?.success());
+                    Ok(pid)
                 },
                 || session.hand_over(&root),
             )
             .unwrap();
-            assert_eq!(pid, STARTED_PID);
+            assert_ne!(pid, 0);
+            assert_eq!(pid, started_pid.get());
+            let found = StandInRecord::read(&record).unwrap();
+            assert_eq!(found.folder, root);
+            assert_eq!(
+                &found.args[1..],
+                &[
+                    AFTER_UPDATE_OPTION.to_owned(),
+                    std::process::id().to_string()
+                ]
+            );
+            let expected: BTreeMap<_, _> = snapshot
+                .into_iter()
+                .map(|(name, value)| (name.into_string().unwrap(), value.into_string().unwrap()))
+                .collect();
+            assert_eq!(found.variables, expected);
             let error = with_handover_starter(
                 |_| {
                     Err(std::io::Error::new(
