@@ -11,14 +11,16 @@ use gdl_files::{FilesError, Hold};
 use gdl_install::expansions::{ExpansionError, ExpansionNotice, ExpansionRefusal, ExpansionState};
 use gdl_install::{
     Blocker, DestinationError, FolderError, FolderState, GameStartError, GameUseError, IconError,
-    InstallError, InstallNotice, LockError, PayloadError, ReceiptError, RecoverError,
+    InstallError, InstallNotice, LaunchError, LockError, PayloadError, ReceiptError, RecoverError,
     RecoveryError, SectionsError, UpdateError, UpdateNotice, Warning,
 };
 use gdl_media::{DiscRule, DumpRefusal, GameCubeRule, MediaError, RomRule, TplRule};
 use gdl_release::ReleaseError;
 
+use crate::error::Action;
 use crate::extraction::ExtractionError;
 use crate::privilege::Refusal;
+use crate::window_start::StartRefusal;
 
 /// A runtime zip, or the launcher file that carries one, breaks a rule the launcher holds it to,
 /// or does not hold the bytes its records give; or a runtime changes more names than an update's
@@ -117,6 +119,9 @@ const GAME_MISSING: &str = "game.missing";
 /// The game did not start and print its version.
 const GAME_PROBE_FAILED: &str = "game.probeFailed";
 
+/// The system refused to start the game's program when Play asked for it.
+const GAME_START_FAILED: &str = "game.startFailed";
+
 /// The launcher's receipt cannot be read, or disagrees with the files it pins, or the release
 /// record it pins names a file no runtime holds.
 const INSTALL_RECEIPT_INVALID: &str = "install.receiptInvalid";
@@ -156,6 +161,15 @@ const ELEVATED_REFUSED: &str = "elevated.refused";
 
 /// The window does not start as root unless the player allows it.
 const ROOT_REFUSED: &str = "root.refused";
+
+/// No WebView2 runtime answers, so the window cannot open.
+const WEBVIEW_MISSING: &str = "webview.missing";
+
+/// The WebView2 runtime is older than the floor the window is built against.
+const WEBVIEW_TOO_OLD: &str = "webview.tooOld";
+
+/// The window's web view could not be built, including a retry with a temporary profile.
+const WINDOW_FAILED_TO_START: &str = "window.failedToStart";
 
 /// The dump is nothing the launcher knows: its content is that of no container the launcher reads,
 /// nor of one it knows to refuse.
@@ -314,7 +328,7 @@ const EXPANSION_ABSENT: &str = "expansion.absent";
 
 /// Every code this module's functions give, each once: the codes the page's string table holds
 /// words for.
-pub const CODES: [&str; 60] = [
+pub const CODES: [&str; 64] = [
     PAYLOAD_DAMAGED,
     IO_FAILED,
     SPACE_RAN_OUT,
@@ -335,6 +349,7 @@ pub const CODES: [&str; 60] = [
     GAME_RUNNING,
     GAME_MISSING,
     GAME_PROBE_FAILED,
+    GAME_START_FAILED,
     INSTALL_RECEIPT_INVALID,
     INSTALL_OTHER_PLATFORM,
     STATE_NEWER_LAUNCHER,
@@ -343,6 +358,9 @@ pub const CODES: [&str; 60] = [
     SYSTEM_UNSUPPORTED,
     ELEVATED_REFUSED,
     ROOT_REFUSED,
+    WEBVIEW_MISSING,
+    WEBVIEW_TOO_OLD,
+    WINDOW_FAILED_TO_START,
     SOURCE_UNRECOGNIZED,
     SOURCE_OTHER_GAME,
     SOURCE_OTHER_REVISION,
@@ -385,6 +403,125 @@ pub enum Report {
     Cancelled,
     /// The job fails with the problem this code names.
     Error(&'static str),
+}
+
+/// Where a refusal occurred: choosing a destination or working in an existing installation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActionContext {
+    /// A destination's finding or a fresh install's failure.
+    Destination,
+    /// A plan, job or read of an installation that already stands.
+    Installation,
+}
+
+/// Actions for a problem, in primary-first order. The caller removes actions the folder cannot
+/// take, such as Play without a game or opening an installed launcher without its copy. Context
+/// keeps a refusal inside an installation from suggesting a different install destination.
+/// Unknown codes offer nothing.
+pub fn actions(code: &str, rule: &str, context: ActionContext) -> &'static [Action] {
+    use Action::{
+        ChooseFolder, ChooseSource, CopyDetails, OpenInstalledLauncher, OpenLog, OpenReleases,
+        Play, RemoveThenAdd, Retry, Stop, UseDefaultFolder, UseInOtherSlot, UseSuggestedFolder,
+    };
+
+    match (code, rule, context) {
+        (FOLDER_NOT_DIRECTORY, "unreachable", ActionContext::Installation) => {
+            &[Retry, ChooseFolder, CopyDetails]
+        }
+        (FOLDER_NOT_WRITABLE, "executableNotWritable", _)
+        | (FOLDER_LINKS | FOLDER_NOT_WRITABLE, _, ActionContext::Installation)
+        | (SPACE_RAN_OUT | SPACE_INSUFFICIENT, _, ActionContext::Installation) => {
+            &[Retry, CopyDetails]
+        }
+        (STATE_NEWER_LAUNCHER, "newerReceipt", _) => &[OpenReleases],
+        (LAUNCHER_OLDER, "recoverUpdate", _) => &[OpenReleases, ChooseFolder, CopyDetails],
+        (GAME_PROBE_FAILED, "probeFailed", _) => &[],
+        (
+            PAYLOAD_DAMAGED | RELEASE_INCOMPLETE | RELEASE_SIGNATURE_INVALID | DOWNLOAD_CORRUPT,
+            _,
+            _,
+        ) => &[Retry, OpenReleases, CopyDetails],
+        (
+            IO_FAILED
+            | RECOVER_FAILED
+            | EXPANSION_IN_USE
+            | UPDATE_CLEANUP_PENDING
+            | GAME_PROBE_FAILED,
+            _,
+            _,
+        ) => &[Retry, CopyDetails],
+        (SPACE_RAN_OUT | SPACE_INSUFFICIENT, _, ActionContext::Destination) => {
+            &[ChooseFolder, Retry]
+        }
+        (
+            FOLDER_LINKS
+            | FOLDER_NOT_DIRECTORY
+            | FOLDER_NOT_WRITABLE
+            | FOLDER_IGNORES_CASE
+            | FOLDER_NOEXEC
+            | FOLDER_INSIDE_INSTALLATION
+            | PATH_TOO_LONG,
+            _,
+            _,
+        ) => &[ChooseFolder, UseDefaultFolder],
+        (FOLDER_ALPHA_INSTALL, _, _) => &[UseDefaultFolder, ChooseFolder],
+        (FOLDER_COLLISION, _, _) => &[UseSuggestedFolder, UseDefaultFolder, ChooseFolder],
+        (LOCK_BUSY | GAME_RUNNING, _, _) => &[Stop],
+        (
+            GAME_MISSING | INSTALL_RECEIPT_INVALID | INSTALL_OTHER_PLATFORM | JOURNAL_UNREADABLE,
+            _,
+            _,
+        ) => &[ChooseFolder, CopyDetails],
+        (STATE_NEWER_LAUNCHER, _, _) => &[Play, OpenInstalledLauncher, OpenReleases],
+        (LAUNCHER_OLDER, _, _) => &[OpenInstalledLauncher, Play],
+        (SOURCE_WRONG_SLOT, _, _) => &[UseInOtherSlot, ChooseSource],
+        (
+            SOURCE_UNRECOGNIZED
+            | SOURCE_OTHER_GAME
+            | SOURCE_OTHER_REVISION
+            | SOURCE_UNSUPPORTED_CONTAINER
+            | DUMP_DC_CDI
+            | SOURCE_ARCHIVE
+            | SOURCE_INCOMPLETE
+            | SOURCE_DAMAGED
+            | DUMP_HASH_MISMATCH,
+            _,
+            _,
+        ) => &[ChooseSource],
+        (NET_OFFLINE | NET_FAILED | NET_UNTRUSTED_HOST, _, _) => &[Retry],
+        (
+            UPDATE_OWNED_FILE_CHANGED
+            | UPDATE_UNOWNED_FILE
+            | UPDATE_CASE_CHANGE
+            | EXPANSION_BASE_MISSING
+            | EXPANSION_LAYOUT_OUTDATED
+            | EXPANSION_FOREIGN
+            | EXPANSION_TOGGLE_CONFLICT
+            | EXPANSION_DAMAGED
+            | EXPANSION_PLAYER_FILES_INSIDE
+            | EXPANSION_ABSENT,
+            _,
+            _,
+        ) => &[CopyDetails],
+        (EXPANSION_SPACE_FOR_REPAIR, _, _) => &[RemoveThenAdd, CopyDetails],
+        (GAME_START_FAILED, _, _) => &[Retry, OpenLog, CopyDetails],
+        (
+            NET_RATE_LIMITED
+            | SYSTEM_UNSUPPORTED
+            | ELEVATED_REFUSED
+            | ROOT_REFUSED
+            | WEBVIEW_MISSING
+            | WEBVIEW_TOO_OLD
+            | WINDOW_FAILED_TO_START
+            | FOLDER_CLOUD_SYNCED
+            | FOLDER_PROTECTED
+            | FOLDER_NON_ASCII_OLD_WINDOWS
+            | EXPANSION_SHADOWED,
+            _,
+            _,
+        ) => &[],
+        _ => &[],
+    }
 }
 
 // Each match below names every variant rather than ending in a wildcard, so that a refusal added
@@ -568,6 +705,16 @@ pub fn game_start(error: &GameStartError) -> Report {
     }
 }
 
+/// The code of a failed Play request: the receipt's own refusal, a missing program, or the
+/// system's refusal to start it. A Play request is distinct from the staged version probe.
+pub fn launch(error: &LaunchError) -> &'static str {
+    match error {
+        LaunchError::Receipt(error) => receipt(error),
+        LaunchError::Missing { .. } => GAME_MISSING,
+        LaunchError::Start(_) => GAME_START_FAILED,
+    }
+}
+
 /// What a fresh install's failure reports, whether planning or the job met it. A cancel has none.
 /// A finding that refuses the install reports what [`blocker`] gives it, so that a link on the
 /// folder chosen, or on a folder above it, is `folder.links` wherever the install met it. A failure
@@ -694,6 +841,17 @@ pub fn refusal(refusal: Refusal) -> &'static str {
     match refusal {
         Refusal::Elevated => ELEVATED_REFUSED,
         Refusal::Root => ROOT_REFUSED,
+    }
+}
+
+/// The code of what prevents the window from starting, including its host and runtime checks.
+pub fn start_refusal(refused: &StartRefusal) -> &'static str {
+    match refused {
+        StartRefusal::Privilege(privilege) => refusal(*privilege),
+        StartRefusal::Unsupported(_) => SYSTEM_UNSUPPORTED,
+        StartRefusal::WebviewMissing { .. } => WEBVIEW_MISSING,
+        StartRefusal::WebviewTooOld { .. } => WEBVIEW_TOO_OLD,
+        StartRefusal::WindowFailed { .. } => WINDOW_FAILED_TO_START,
     }
 }
 
@@ -1273,6 +1431,11 @@ mod tests {
     };
     use serde_json::json;
 
+    use super::{ActionContext, actions, launch, start_refusal};
+    use crate::error::Action;
+    use crate::window_start::{StartRefusal, WebviewVersion};
+    use gdl_install::LaunchError;
+
     use super::{
         CODES, Report, blocker, chosen_file, destination, dump_refusal, expansion,
         expansion_notice, expansion_refusal, expansion_state, extract, extraction, files, folder,
@@ -1800,6 +1963,313 @@ mod tests {
             (GameStartError::Cancelled, Report::Cancelled),
             (GameStartError::Io(denied()), failed),
         ]
+    }
+
+    /// Every way Play can fail, including every refusal nested in its receipt error.
+    fn launch_errors() -> Vec<(LaunchError, &'static str)> {
+        let mut errors: Vec<_> = receipt_refusals()
+            .into_iter()
+            .map(|(error, code)| (LaunchError::Receipt(error), code))
+            .collect();
+        errors.extend([
+            (LaunchError::Missing { executable: path() }, "game.missing"),
+            (LaunchError::Start(denied()), "game.startFailed"),
+        ]);
+        errors
+    }
+
+    /// Every reason the window may refuse to start, independent of the test host.
+    fn start_refusals() -> Vec<(StartRefusal, &'static str)> {
+        vec![
+            (
+                StartRefusal::Privilege(Refusal::Elevated),
+                "elevated.refused",
+            ),
+            (StartRefusal::Privilege(Refusal::Root), "root.refused"),
+            (
+                StartRefusal::Unsupported(Unsupported {
+                    native_machine: 0xaa64,
+                }),
+                "system.unsupported",
+            ),
+            (
+                StartRefusal::WebviewMissing { detail: detail() },
+                "webview.missing",
+            ),
+            (
+                StartRefusal::WebviewTooOld {
+                    found: WebviewVersion([1, 2, 3, 4]),
+                },
+                "webview.tooOld",
+            ),
+            (
+                StartRefusal::WindowFailed { detail: detail() },
+                "window.failedToStart",
+            ),
+        ]
+    }
+
+    #[test]
+    fn every_launch_error_has_its_code() {
+        for (error, expected) in launch_errors() {
+            assert_eq!(launch(&error), expected, "{error:?}");
+        }
+        assert_ne!(
+            Report::Error(launch(&LaunchError::Start(denied()))),
+            game_start(&GameStartError::Start(denied()))
+        );
+    }
+
+    #[test]
+    fn every_start_refusal_has_its_code() {
+        for (refused, expected) in start_refusals() {
+            assert_eq!(start_refusal(&refused), expected, "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn every_code_has_its_actions() {
+        use Action::*;
+        let groups: &[(&[&str], &[Action])] = &[
+            (
+                &[
+                    "payload.damaged",
+                    "release.incomplete",
+                    "release.signatureInvalid",
+                    "download.corrupt",
+                ],
+                &[Retry, OpenReleases, CopyDetails],
+            ),
+            (
+                &[
+                    "io.failed",
+                    "recover.failed",
+                    "expansion.inUse",
+                    "update.cleanupPending",
+                    "game.probeFailed",
+                ],
+                &[Retry, CopyDetails],
+            ),
+            (
+                &["space.ranOut", "space.insufficient"],
+                &[ChooseFolder, Retry],
+            ),
+            (
+                &[
+                    "folder.links",
+                    "folder.notDirectory",
+                    "folder.notWritable",
+                    "folder.ignoresCase",
+                    "folder.noexec",
+                    "folder.insideInstallation",
+                    "path.tooLong",
+                ],
+                &[ChooseFolder, UseDefaultFolder],
+            ),
+            (&["folder.alphaInstall"], &[UseDefaultFolder, ChooseFolder]),
+            (
+                &["folder.collision"],
+                &[UseSuggestedFolder, UseDefaultFolder, ChooseFolder],
+            ),
+            (&["lock.busy", "game.running"], &[Stop]),
+            (
+                &[
+                    "game.missing",
+                    "install.receiptInvalid",
+                    "install.otherPlatform",
+                    "journal.unreadable",
+                ],
+                &[ChooseFolder, CopyDetails],
+            ),
+            (
+                &["state.newerLauncher"],
+                &[Play, OpenInstalledLauncher, OpenReleases],
+            ),
+            (&["launcher.older"], &[OpenInstalledLauncher, Play]),
+            (
+                &[
+                    "source.unrecognized",
+                    "source.otherGame",
+                    "source.otherRevision",
+                    "source.unsupportedContainer",
+                    "source.archive",
+                    "source.incomplete",
+                    "source.damaged",
+                    "dump.dc.cdi",
+                    "dump.hashMismatch",
+                ],
+                &[ChooseSource],
+            ),
+            (&["source.wrongSlot"], &[UseInOtherSlot, ChooseSource]),
+            (
+                &["net.offline", "net.failed", "net.untrustedHost"],
+                &[Retry],
+            ),
+            (
+                &[
+                    "update.ownedFileChanged",
+                    "update.unownedFile",
+                    "update.caseChange",
+                    "expansion.baseMissing",
+                    "expansion.layoutOutdated",
+                    "expansion.foreign",
+                    "expansion.toggleConflict",
+                    "expansion.damaged",
+                    "expansion.playerFilesInside",
+                    "expansion.absent",
+                ],
+                &[CopyDetails],
+            ),
+            (&["expansion.spaceForRepair"], &[RemoveThenAdd, CopyDetails]),
+            (&["game.startFailed"], &[Retry, OpenLog, CopyDetails]),
+            (
+                &[
+                    "net.rateLimited",
+                    "system.unsupported",
+                    "elevated.refused",
+                    "root.refused",
+                    "webview.missing",
+                    "webview.tooOld",
+                    "window.failedToStart",
+                    "folder.cloudSynced",
+                    "folder.protected",
+                    "folder.nonAsciiOldWindows",
+                    "expansion.shadowed",
+                ],
+                &[],
+            ),
+        ];
+        let mut covered = BTreeSet::new();
+        for &(codes, expected) in groups {
+            for &code in codes {
+                assert!(covered.insert(code), "duplicate action case: {code}");
+                assert_eq!(
+                    actions(code, "", ActionContext::Destination),
+                    expected,
+                    "{code}"
+                );
+                for context in [ActionContext::Destination, ActionContext::Installation] {
+                    let actual = actions(code, "", context);
+                    assert_eq!(
+                        actual.contains(&Stop),
+                        matches!(code, "lock.busy" | "game.running"),
+                        "{code}"
+                    );
+                    for (index, action) in actual.iter().enumerate() {
+                        assert!(
+                            !actual[..index].contains(action),
+                            "duplicate action for {code}"
+                        );
+                    }
+                    let installed_override = matches!(
+                        code,
+                        "folder.links"
+                            | "folder.notWritable"
+                            | "space.ranOut"
+                            | "space.insufficient"
+                    );
+                    if context == ActionContext::Installation && !installed_override {
+                        assert_eq!(actual, expected, "{code}");
+                    }
+                }
+            }
+        }
+        assert_eq!(covered, CODES.into_iter().collect());
+        for context in [ActionContext::Destination, ActionContext::Installation] {
+            for code in ["", "unknown", "source.unknown", "expansion.unknown"] {
+                assert!(actions(code, "", context).is_empty(), "{code}");
+            }
+        }
+    }
+
+    #[test]
+    fn rule_specific_actions_keep_their_order_and_context() {
+        use Action::*;
+        for context in [ActionContext::Destination, ActionContext::Installation] {
+            for (code, rule, expected) in [
+                (
+                    "folder.notWritable",
+                    "executableNotWritable",
+                    &[Retry, CopyDetails][..],
+                ),
+                ("state.newerLauncher", "newerReceipt", &[OpenReleases]),
+                (
+                    "launcher.older",
+                    "recoverUpdate",
+                    &[OpenReleases, ChooseFolder, CopyDetails],
+                ),
+                ("game.probeFailed", "probeRefused", &[Retry, CopyDetails]),
+                ("game.probeFailed", "probeFailed", &[]),
+            ] {
+                assert_eq!(actions(code, rule, context), expected, "{code}/{rule}");
+            }
+        }
+        assert_eq!(
+            actions(
+                "folder.notDirectory",
+                "unreachable",
+                ActionContext::Installation
+            ),
+            &[Retry, ChooseFolder, CopyDetails]
+        );
+        assert_eq!(
+            actions(
+                "folder.notDirectory",
+                "unreachable",
+                ActionContext::Destination
+            ),
+            &[ChooseFolder, UseDefaultFolder]
+        );
+    }
+
+    #[test]
+    fn a_refusal_inside_an_installation_never_offers_another_folder() {
+        let update_errors = [
+            UpdateError::Links { path: path() },
+            UpdateError::Game(GameUseError::NotWritable { path: path() }),
+            UpdateError::Files(FilesError::Io {
+                path: path(),
+                source: io::ErrorKind::StorageFull.into(),
+            }),
+            UpdateError::Space {
+                needed: 4096,
+                available: 2048,
+            },
+        ];
+        let expansion_errors = [
+            ExpansionError::Links { path: path() },
+            ExpansionError::Game(GameUseError::NotWritable { path: path() }),
+            ExpansionError::Files(FilesError::Io {
+                path: path(),
+                source: io::ErrorKind::StorageFull.into(),
+            }),
+            ExpansionError::Space {
+                needed: 4096,
+                available: 2048,
+            },
+        ];
+        let refusals = update_errors
+            .iter()
+            .map(|error| (update(error), error.rule()))
+            .chain(
+                expansion_errors
+                    .iter()
+                    .map(|error| (expansion(error), error.rule())),
+            );
+        for (report, rule) in refusals {
+            let Report::Error(code) = report else {
+                panic!("a refusal was cancelled")
+            };
+            assert_eq!(
+                actions(code, rule, ActionContext::Installation),
+                &[Action::Retry, Action::CopyDetails],
+                "{code}/{rule}"
+            );
+            assert!(
+                actions(code, rule, ActionContext::Destination).contains(&Action::ChooseFolder),
+                "{code}/{rule}"
+            );
+        }
     }
 
     /// One finding of every kind that refuses an install into a folder, with its code: the host
@@ -3956,6 +4426,12 @@ mod tests {
         );
         returned.extend(lock_refusals().iter().map(|(error, _)| lock(error)));
         returned.extend(game_use_refusals().iter().map(|(error, _)| game_use(error)));
+        returned.extend(launch_errors().iter().map(|(error, _)| launch(error)));
+        returned.extend(
+            start_refusals()
+                .iter()
+                .map(|(refused, _)| start_refusal(refused)),
+        );
         returned.extend(
             game_start_refusals()
                 .iter()

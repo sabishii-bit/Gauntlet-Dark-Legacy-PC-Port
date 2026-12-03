@@ -6,8 +6,10 @@
 #![forbid(unsafe_code)]
 
 pub mod codes;
+pub mod error;
 pub mod expansion_report;
 pub mod extraction;
 pub mod headless;
 pub mod privilege;
 pub mod updating;
+pub mod window_start;
