@@ -4,13 +4,15 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use gdl_extract::Expansion;
 use gdl_install::InstallPlan;
+use gdl_install::expansions::{ChangeRequest, PlannedChange};
 use gdl_media::GameCubeImage;
 use gdl_release::{Release, Version};
 use serde::Serialize;
 
 use crate::error::SessionError;
-use crate::job::{PhaseSpec, Unit};
+use crate::job::{JobKind, PhaseSpec, Unit};
 
 /// The most plans retained, with the oldest discarded when a new one exceeds the limit.
 pub const MAX_PLANS: usize = 16;
@@ -41,6 +43,17 @@ pub(crate) enum StoredPlan {
         folder: PathBuf,
         source: StoredSource,
         phases: Vec<PhaseSpec>,
+    },
+    Expansion {
+        folder: PathBuf,
+        expansion: Expansion,
+        dump: PathBuf,
+        change: PlannedChange,
+    },
+    ExpansionChange {
+        folder: PathBuf,
+        expansion: Expansion,
+        request: ChangeRequest,
     },
 }
 
@@ -133,6 +146,72 @@ fn byte_phase(id: gdl_files::PhaseId) -> PhaseSpec {
     }
 }
 
+/// Expansion jobs take their lock before recovery; only reading can be cancelled outside holds.
+pub(crate) fn expansion_phases(expansion: Expansion) -> Vec<PhaseSpec> {
+    let mut phases = expansion_start(true);
+    phases.extend([
+        byte_phase(match expansion {
+            Expansion::N64 => gdl_extract::READ_CARTRIDGE,
+            Expansion::Dreamcast => gdl_extract::READ_DISC,
+        }),
+        byte_phase(gdl_extract::UNPACK),
+        byte_phase(gdl_extract::CHECK),
+        uncounted(gdl_install::PUBLISH, false),
+        uncounted(gdl_install::CLEANUP, false),
+    ]);
+    phases
+}
+
+/// A request's worker kind is independent of whether its latest judgment finds work to do.
+pub(crate) fn expansion_change_kind(request: ChangeRequest) -> JobKind {
+    match request {
+        ChangeRequest::Remove | ChangeRequest::Keep(_) => JobKind::ExpansionRemove,
+        ChangeRequest::Enable(_) => JobKind::ExpansionToggle,
+        ChangeRequest::Check(_) => JobKind::Verify,
+        ChangeRequest::Forget => JobKind::ExpansionForget,
+        ChangeRequest::Adopt => JobKind::ExpansionAdopt,
+    }
+}
+
+/// Optional phases remain listed because the worker judges the folder again under its lock.
+pub(crate) fn expansion_change_phases(request: ChangeRequest) -> Vec<PhaseSpec> {
+    use gdl_install::expansions::{ADOPT, FORGET, REMOVE, TOGGLE, VERIFY};
+    let mut phases = expansion_start(matches!(request, ChangeRequest::Check(_)));
+    match request {
+        ChangeRequest::Remove | ChangeRequest::Keep(_) => {
+            if matches!(request, ChangeRequest::Keep(_)) {
+                phases.push(byte_phase(VERIFY));
+            }
+            phases.extend([
+                uncounted(REMOVE, false),
+                uncounted(gdl_install::CLEANUP, false),
+            ]);
+        }
+        ChangeRequest::Enable(_) => phases.push(uncounted(TOGGLE, false)),
+        ChangeRequest::Check(_) => phases.push(byte_phase(VERIFY)),
+        ChangeRequest::Forget => phases.push(uncounted(FORGET, false)),
+        ChangeRequest::Adopt => {
+            phases.extend([byte_phase(VERIFY), uncounted(ADOPT, false)]);
+        }
+    }
+    phases
+}
+
+fn expansion_start(cancellable: bool) -> Vec<PhaseSpec> {
+    let mut phases = vec![uncounted(gdl_install::CHECK_INSTALLED, cancellable)];
+    phases.extend(recovery_phases());
+    phases
+}
+
+fn uncounted(id: gdl_files::PhaseId, cancellable: bool) -> PhaseSpec {
+    PhaseSpec {
+        id: id.0,
+        unit: Unit::None,
+        cancellable,
+        bytes: None,
+    }
+}
+
 /// The update takes its lock before recovery, then becomes non-cancellable at the swap.
 pub(crate) fn update_phases(release: bool) -> Vec<PhaseSpec> {
     let mut phases = vec![PhaseSpec {
@@ -169,6 +248,8 @@ pub(crate) fn update_phases(release: bool) -> Vec<PhaseSpec> {
 
 #[cfg(test)]
 mod tests {
+    use gdl_install::expansions::TreeName;
+
     use super::*;
 
     #[test]
@@ -240,5 +321,142 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn expansion_reads_are_cancellable_until_publication() {
+        for (expansion, read) in [
+            (Expansion::N64, "readCartridge"),
+            (Expansion::Dreamcast, "readDisc"),
+        ] {
+            let phases = expansion_phases(expansion);
+            assert_expansion_phases(
+                &phases,
+                true,
+                &[
+                    (read, Unit::Bytes, true),
+                    ("unpack", Unit::Bytes, true),
+                    ("check", Unit::Bytes, true),
+                    ("publish", Unit::None, false),
+                    ("cleanup", Unit::None, false),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn expansion_changes_expose_only_their_reading_as_cancellable() {
+        for (request, kind, check_cancellable, expected) in [
+            (
+                ChangeRequest::Remove,
+                JobKind::ExpansionRemove,
+                false,
+                vec![
+                    ("remove", Unit::None, false),
+                    ("cleanup", Unit::None, false),
+                ],
+            ),
+            (
+                ChangeRequest::Keep(TreeName::On),
+                JobKind::ExpansionRemove,
+                false,
+                vec![
+                    ("verify", Unit::Bytes, true),
+                    ("remove", Unit::None, false),
+                    ("cleanup", Unit::None, false),
+                ],
+            ),
+            (
+                ChangeRequest::Keep(TreeName::Off),
+                JobKind::ExpansionRemove,
+                false,
+                vec![
+                    ("verify", Unit::Bytes, true),
+                    ("remove", Unit::None, false),
+                    ("cleanup", Unit::None, false),
+                ],
+            ),
+            (
+                ChangeRequest::Enable(true),
+                JobKind::ExpansionToggle,
+                false,
+                vec![("toggle", Unit::None, false)],
+            ),
+            (
+                ChangeRequest::Enable(false),
+                JobKind::ExpansionToggle,
+                false,
+                vec![("toggle", Unit::None, false)],
+            ),
+            (
+                ChangeRequest::Check(None),
+                JobKind::Verify,
+                true,
+                vec![("verify", Unit::Bytes, true)],
+            ),
+            (
+                ChangeRequest::Check(Some(TreeName::On)),
+                JobKind::Verify,
+                true,
+                vec![("verify", Unit::Bytes, true)],
+            ),
+            (
+                ChangeRequest::Check(Some(TreeName::Off)),
+                JobKind::Verify,
+                true,
+                vec![("verify", Unit::Bytes, true)],
+            ),
+            (
+                ChangeRequest::Forget,
+                JobKind::ExpansionForget,
+                false,
+                vec![("forget", Unit::None, false)],
+            ),
+            (
+                ChangeRequest::Adopt,
+                JobKind::ExpansionAdopt,
+                false,
+                vec![("verify", Unit::Bytes, true), ("adopt", Unit::None, false)],
+            ),
+        ] {
+            assert_eq!(expansion_change_kind(request), kind, "{request:?}");
+            assert_expansion_phases(
+                &expansion_change_phases(request),
+                check_cancellable,
+                &expected,
+            );
+        }
+    }
+
+    #[track_caller]
+    fn assert_expansion_phases(
+        phases: &[PhaseSpec],
+        check_cancellable: bool,
+        operation: &[(&'static str, Unit, bool)],
+    ) {
+        let mut expected = vec![
+            ("checkInstalled", Unit::None, check_cancellable),
+            ("recoverInstall", Unit::None, false),
+            ("recoverUpdate", Unit::None, false),
+            ("recoverExpansion", Unit::None, false),
+            ("finishCleanup", Unit::None, false),
+        ];
+        expected.extend_from_slice(operation);
+        assert_eq!(
+            phases
+                .iter()
+                .map(|phase| (phase.id, phase.unit, phase.cancellable))
+                .collect::<Vec<_>>(),
+            expected,
+        );
+        assert!(phases.iter().all(|phase| phase.bytes.is_none()));
+        assert_eq!(
+            phases
+                .iter()
+                .map(|phase| phase.id)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            phases.len(),
+        );
     }
 }

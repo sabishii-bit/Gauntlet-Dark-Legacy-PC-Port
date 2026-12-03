@@ -1,5 +1,6 @@
 //! The page's values, copied explicitly from library reports so stored state never leaks into IPC.
 
+pub mod expansion;
 pub mod folder;
 pub mod input;
 pub mod install;
@@ -37,7 +38,7 @@ pub(crate) mod tests {
     use crate::error::{Action, ArgValue, ChangesView, LauncherError};
 
     use super::folder::{InspectionView, InstallationView};
-    use super::input::{Purpose, Slot, UpdateFrom};
+    use super::input::{ChangeRequestView, ExpansionId, Purpose, Slot, TreeNameView, UpdateFrom};
     use super::install::InstallStatus;
 
     /// A display path only; no test opens it.
@@ -126,6 +127,20 @@ pub(crate) mod tests {
             "Purpose": [Purpose::Installation, Purpose::InstallDestination],
             "Slot": [Slot::Gamecube, Slot::N64, Slot::Dreamcast],
             "UpdateFrom": [UpdateFrom::Auto, UpdateFrom::Offered],
+            "ExpansionId": [ExpansionId::N64, ExpansionId::Dreamcast],
+            "TreeNameView": [TreeNameView::On, TreeNameView::Off],
+            "ChangeRequestView": [
+                ChangeRequestView::Remove,
+                ChangeRequestView::Keep { tree: TreeNameView::On },
+                ChangeRequestView::Keep { tree: TreeNameView::Off },
+                ChangeRequestView::Enable { enabled: true },
+                ChangeRequestView::Enable { enabled: false },
+                ChangeRequestView::Check { tree: None },
+                ChangeRequestView::Check { tree: Some(TreeNameView::On) },
+                ChangeRequestView::Check { tree: Some(TreeNameView::Off) },
+                ChangeRequestView::Forget,
+                ChangeRequestView::Adopt,
+            ],
             "JobEvent": crate::job::tests::event_shapes(),
             "arguments": [
                 {"command": "session_open", "args": {}},
@@ -142,6 +157,19 @@ pub(crate) mod tests {
                 {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Auto}},
                 {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Offered}},
                 {"command": "release_notes", "args": {"version": "1.0.1"}},
+                {"command": "expansions_status", "args": {"folder": FOLDER}},
+                {"command": "plan_expansion", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "source": "/synthetic/dump.z64"}},
+                {"command": "plan_expansion", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "source": "/synthetic/disc.gdi"}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Remove}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "request": ChangeRequestView::Keep { tree: TreeNameView::On }}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "request": ChangeRequestView::Keep { tree: TreeNameView::Off }}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Enable { enabled: true }}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Enable { enabled: false }}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Check { tree: None }}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Check { tree: Some(TreeNameView::On) }}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Check { tree: Some(TreeNameView::Off) }}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Forget}},
+                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "request": ChangeRequestView::Adopt}},
                 {"command": "job_start", "args": {"planId": "p-1", "events": "__CHANNEL__:1"}},
                 {"command": "job_cancel", "args": {"jobId": "j-1"}},
                 {"command": "job_attach", "args": {"jobId": "j-1", "events": "__CHANNEL__:2"}},
@@ -151,6 +179,7 @@ pub(crate) mod tests {
             super::install::tests::plan_shapes(),
             super::recovery::tests::shapes(),
             super::update::tests::shapes(),
+            super::expansion::tests::shapes(),
             crate::session::tests::shapes(),
         ] {
             for (name, view) in views.as_object().unwrap() {
@@ -198,6 +227,18 @@ pub(crate) mod tests {
             let read: UpdateFrom = serde_json::from_value(value.clone()).unwrap();
             assert_eq!(serde_json::to_value(read).unwrap(), *value);
         }
+        for value in golden["ExpansionId"].as_array().unwrap() {
+            let read: ExpansionId = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(read).unwrap(), *value);
+        }
+        for value in golden["TreeNameView"].as_array().unwrap() {
+            let read: TreeNameView = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(read).unwrap(), *value);
+        }
+        for value in golden["ChangeRequestView"].as_array().unwrap() {
+            let read: ChangeRequestView = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(read).unwrap(), *value);
+        }
         for call in golden["arguments"].as_array().unwrap() {
             let args = call["args"].as_object().unwrap();
             let keys: Vec<_> = args.keys().map(String::as_str).collect();
@@ -225,9 +266,28 @@ pub(crate) mod tests {
                         let _: String = serde_json::from_value(args[key].clone()).unwrap();
                     }
                 }
-                "plan_recover" => {
+                "plan_recover" | "expansions_status" => {
                     assert_eq!(keys, ["folder"]);
                     let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
+                }
+                command @ ("plan_expansion" | "plan_expansion_change") => {
+                    let extra = if command == "plan_expansion" {
+                        "source"
+                    } else {
+                        "request"
+                    };
+                    assert_eq!(keys, ["folder", "platform", extra]);
+                    let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
+                    let platform: ExpansionId =
+                        serde_json::from_value(args["platform"].clone()).unwrap();
+                    assert_eq!(serde_json::to_value(platform).unwrap(), args["platform"]);
+                    if command == "plan_expansion" {
+                        let _: String = serde_json::from_value(args["source"].clone()).unwrap();
+                    } else {
+                        let request: ChangeRequestView =
+                            serde_json::from_value(args["request"].clone()).unwrap();
+                        assert_eq!(serde_json::to_value(request).unwrap(), args["request"]);
+                    }
                 }
                 "update_check" => {
                     assert_eq!(keys, ["folder", "force"]);

@@ -64,11 +64,290 @@ impl TryFrom<String> for UpdateFrom {
     }
 }
 
+/// The optional expansion named by a page command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, try_from = "String")]
+pub enum ExpansionId {
+    N64,
+    Dreamcast,
+}
+
+impl TryFrom<String> for ExpansionId {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "n64" => Ok(Self::N64),
+            "dreamcast" => Ok(Self::Dreamcast),
+            _ => Err(format!("Unknown expansion {value:?}")),
+        }
+    }
+}
+
+impl From<ExpansionId> for gdl_extract::Expansion {
+    fn from(value: ExpansionId) -> Self {
+        match value {
+            ExpansionId::N64 => Self::N64,
+            ExpansionId::Dreamcast => Self::Dreamcast,
+        }
+    }
+}
+
+impl From<gdl_extract::Expansion> for ExpansionId {
+    fn from(value: gdl_extract::Expansion) -> Self {
+        match value {
+            gdl_extract::Expansion::N64 => Self::N64,
+            gdl_extract::Expansion::Dreamcast => Self::Dreamcast,
+        }
+    }
+}
+
+/// The expansion tree the page may name, with no arbitrary path accepted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, try_from = "String")]
+pub enum TreeNameView {
+    #[serde(rename = "extracted")]
+    On,
+    #[serde(rename = "extracted.off")]
+    Off,
+}
+
+impl TryFrom<String> for TreeNameView {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "extracted" => Ok(Self::On),
+            "extracted.off" => Ok(Self::Off),
+            _ => Err(format!("Unknown expansion tree {value:?}")),
+        }
+    }
+}
+
+impl From<TreeNameView> for gdl_install::expansions::TreeName {
+    fn from(value: TreeNameView) -> Self {
+        match value {
+            TreeNameView::On => Self::On,
+            TreeNameView::Off => Self::Off,
+        }
+    }
+}
+
+impl From<gdl_install::expansions::TreeName> for TreeNameView {
+    fn from(value: gdl_install::expansions::TreeName) -> Self {
+        match value {
+            gdl_install::expansions::TreeName::On => Self::On,
+            gdl_install::expansions::TreeName::Off => Self::Off,
+        }
+    }
+}
+
+/// One expansion change, without a source dump or a caller-selected filesystem path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ChangeRequestView {
+    Remove,
+    Keep { tree: TreeNameView },
+    Enable { enabled: bool },
+    Check { tree: Option<TreeNameView> },
+    Forget,
+    Adopt,
+}
+
+impl<'de> Deserialize<'de> for ChangeRequestView {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // Empty struct variants reject extra fields; internally tagged unit variants ignore them.
+        #[derive(Deserialize)]
+        #[serde(
+            tag = "kind",
+            rename_all = "camelCase",
+            rename_all_fields = "camelCase",
+            deny_unknown_fields
+        )]
+        enum Request {
+            Remove {},
+            Keep {
+                tree: TreeNameView,
+            },
+            Enable {
+                enabled: bool,
+            },
+            Check {
+                #[serde(deserialize_with = "Option::deserialize")]
+                tree: Option<TreeNameView>,
+            },
+            Forget {},
+            Adopt {},
+        }
+        Ok(match Request::deserialize(deserializer)? {
+            Request::Remove {} => Self::Remove,
+            Request::Keep { tree } => Self::Keep { tree },
+            Request::Enable { enabled } => Self::Enable { enabled },
+            Request::Check { tree } => Self::Check { tree },
+            Request::Forget {} => Self::Forget,
+            Request::Adopt {} => Self::Adopt,
+        })
+    }
+}
+
+impl From<ChangeRequestView> for gdl_install::expansions::ChangeRequest {
+    fn from(value: ChangeRequestView) -> Self {
+        match value {
+            ChangeRequestView::Remove => Self::Remove,
+            ChangeRequestView::Keep { tree } => Self::Keep(tree.into()),
+            ChangeRequestView::Enable { enabled } => Self::Enable(enabled),
+            ChangeRequestView::Check { tree } => Self::Check(tree.map(Into::into)),
+            ChangeRequestView::Forget => Self::Forget,
+            ChangeRequestView::Adopt => Self::Adopt,
+        }
+    }
+}
+
+impl From<gdl_install::expansions::ChangeRequest> for ChangeRequestView {
+    fn from(value: gdl_install::expansions::ChangeRequest) -> Self {
+        match value {
+            gdl_install::expansions::ChangeRequest::Remove => Self::Remove,
+            gdl_install::expansions::ChangeRequest::Keep(tree) => Self::Keep { tree: tree.into() },
+            gdl_install::expansions::ChangeRequest::Enable(enabled) => Self::Enable { enabled },
+            gdl_install::expansions::ChangeRequest::Check(tree) => Self::Check {
+                tree: tree.map(Into::into),
+            },
+            gdl_install::expansions::ChangeRequest::Forget => Self::Forget,
+            gdl_install::expansions::ChangeRequest::Adopt => Self::Adopt,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{Purpose, Slot, UpdateFrom};
+    use super::{ChangeRequestView, ExpansionId, Purpose, Slot, TreeNameView, UpdateFrom};
+
+    #[test]
+    fn expansion_names_take_only_the_documented_strings() {
+        for (value, name) in [
+            (ExpansionId::N64, "n64"),
+            (ExpansionId::Dreamcast, "dreamcast"),
+        ] {
+            assert_eq!(serde_json::to_value(value).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<ExpansionId>(json!(name)).unwrap(),
+                value
+            );
+            assert_eq!(
+                ExpansionId::from(gdl_extract::Expansion::from(value)),
+                value
+            );
+        }
+        for (value, name) in [
+            (TreeNameView::On, "extracted"),
+            (TreeNameView::Off, "extracted.off"),
+        ] {
+            assert_eq!(serde_json::to_value(value).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<TreeNameView>(json!(name)).unwrap(),
+                value
+            );
+            assert_eq!(
+                TreeNameView::from(gdl_install::expansions::TreeName::from(value)),
+                value
+            );
+        }
+        for value in [
+            json!(null),
+            json!(true),
+            json!(0),
+            json!([]),
+            json!({}),
+            json!(""),
+            json!("N64"),
+            json!("dc"),
+            json!("n64 "),
+            json!({"n64": null}),
+        ] {
+            assert!(
+                serde_json::from_value::<ExpansionId>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+        for value in [
+            json!(null),
+            json!(true),
+            json!(0),
+            json!([]),
+            json!({}),
+            json!(""),
+            json!("on"),
+            json!("Extracted"),
+            json!("../extracted"),
+            json!({"extracted": null}),
+        ] {
+            assert!(
+                serde_json::from_value::<TreeNameView>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn expansion_changes_refuse_unknown_and_incomplete_fields() {
+        for request in [
+            ChangeRequestView::Remove,
+            ChangeRequestView::Keep {
+                tree: TreeNameView::On,
+            },
+            ChangeRequestView::Keep {
+                tree: TreeNameView::Off,
+            },
+            ChangeRequestView::Enable { enabled: true },
+            ChangeRequestView::Enable { enabled: false },
+            ChangeRequestView::Check { tree: None },
+            ChangeRequestView::Check {
+                tree: Some(TreeNameView::On),
+            },
+            ChangeRequestView::Forget,
+            ChangeRequestView::Adopt,
+        ] {
+            let mut value = serde_json::to_value(request).unwrap();
+            assert_eq!(
+                serde_json::from_value::<ChangeRequestView>(value.clone()).unwrap(),
+                request
+            );
+            assert_eq!(
+                ChangeRequestView::from(gdl_install::expansions::ChangeRequest::from(request)),
+                request
+            );
+            value["extra"] = json!(true);
+            assert!(
+                serde_json::from_value::<ChangeRequestView>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+        for value in [
+            json!({}),
+            json!("remove"),
+            json!({"kind":"Remove"}),
+            json!({"kind":"install"}),
+            json!({"kind":"keep"}),
+            json!({"kind":"keep","tree":null}),
+            json!({"kind":"enable"}),
+            json!({"kind":"enable","enabled":"true"}),
+            json!({"kind":"check"}),
+            json!({"kind":"check","tree":"elsewhere"}),
+            json!({"kind":"remove","tree":"extracted"}),
+        ] {
+            assert!(
+                serde_json::from_value::<ChangeRequestView>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
 
     #[test]
     fn update_sources_take_only_the_documented_strings() {

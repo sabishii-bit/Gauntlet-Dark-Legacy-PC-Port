@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use gdl_extract::{Expansion, ExtractError, VerifyError};
 use gdl_files::{FilesError, Hold, MAX_INSTALL_ROOT_UTF16};
+use gdl_install::expansions::{ExpansionError, ExpansionFailure};
 use gdl_install::{
     Blocker, Changes, DestinationError, GameUseError, IconError, InstallError, InstallFailure,
     LockError, PayloadError, RecoverError, RecoveryError, SectionsError, UpdateError,
@@ -195,6 +197,34 @@ impl LauncherError {
     /// A failed update keeps the library's account of what it changed or left for recovery.
     pub(crate) fn update(failure: &UpdateFailure) -> Self {
         let mut problem = Self::update_plan(&failure.error);
+        problem.changes = Some(failure.changes.into());
+        problem
+    }
+
+    /// An expansion refusal keeps the requested console even when the dump has none.
+    pub(crate) fn expansion_plan(error: &ExpansionError, expansion: Expansion) -> Self {
+        if let ExpansionError::Recover(error) = error {
+            let mut problem = Self::recover(error);
+            problem.changes = None;
+            return problem;
+        }
+        let rule = match error {
+            ExpansionError::Game(GameUseError::NotWritable { .. }) => "executableNotWritable",
+            ExpansionError::WrongSlot { found: None } => "unknownConsole",
+            _ => error.rule(),
+        };
+        Self::from_report(
+            codes::expansion(error),
+            rule,
+            expansion_args(error, expansion),
+            error.to_string(),
+            codes::ActionContext::Installation,
+        )
+    }
+
+    /// A failed expansion change reports exactly what the library left in the installation.
+    pub(crate) fn expansion(failure: &ExpansionFailure, expansion: Expansion) -> Self {
+        let mut problem = Self::expansion_plan(&failure.error, expansion);
         problem.changes = Some(failure.changes.into());
         problem
     }
@@ -608,6 +638,109 @@ fn update_args(error: &UpdateError) -> BTreeMap<&'static str, ArgValue> {
     }
 }
 
+fn expansion_args(
+    error: &ExpansionError,
+    expansion: Expansion,
+) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        ExpansionError::Lock(error) => lock_args(error),
+        ExpansionError::Recover(error) => recover_args(error),
+        ExpansionError::OlderLauncher { running, installed } => BTreeMap::from([
+            ("running", ArgValue::Text(running.to_string())),
+            ("installed", ArgValue::Text(installed.to_string())),
+        ]),
+        ExpansionError::TooLong { units } => BTreeMap::from([
+            (
+                "units",
+                ArgValue::from(u64::try_from(*units).expect("path length fits u64")),
+            ),
+            (
+                "limit",
+                ArgValue::from(u64::try_from(MAX_INSTALL_ROOT_UTF16).expect("path limit fits u64")),
+            ),
+        ]),
+        ExpansionError::Game(
+            GameUseError::NotWritable { path } | GameUseError::Io { path, .. },
+        )
+        | ExpansionError::Links { path }
+        | ExpansionError::Present { path }
+        | ExpansionError::Absent { path }
+        | ExpansionError::Foreign { path }
+        | ExpansionError::PlayerFilesInside { path, .. }
+        | ExpansionError::OtherVolume { path }
+        | ExpansionError::InUse { path }
+        | ExpansionError::Taken { path }
+        | ExpansionError::Io { path, .. } => path_args(path),
+        ExpansionError::Dump(error) => media_args(error),
+        ExpansionError::WrongSlot { found } => {
+            let mut args = text_arg("wanted", expansion.console().as_str());
+            if let Some(found) = found {
+                args.insert("found", ArgValue::Text(found.as_str().into()));
+            }
+            args
+        }
+        ExpansionError::TooManyTracks { tracks } => BTreeMap::from([(
+            "tracks",
+            ArgValue::from(u64::try_from(*tracks).expect("track count fits u64")),
+        )]),
+        ExpansionError::Extract(error) => extract_args(error),
+        ExpansionError::Verify(error) => verify_args(error),
+        ExpansionError::Damaged { damage } => BTreeMap::from([(
+            "damage",
+            ArgValue::from(u64::try_from(*damage).expect("damage count fits u64")),
+        )]),
+        ExpansionError::Space { needed, available } => BTreeMap::from([
+            ("needed", ArgValue::from(*needed)),
+            ("available", ArgValue::from(*available)),
+        ]),
+        ExpansionError::SpaceForRepair {
+            needed,
+            available,
+            freed,
+        } => BTreeMap::from([
+            ("needed", ArgValue::from(*needed)),
+            ("available", ArgValue::from(*available)),
+            ("freed", ArgValue::from(*freed)),
+        ]),
+        ExpansionError::Files(error) => files_args(error),
+        ExpansionError::Game(GameUseError::Running | GameUseError::Missing)
+        | ExpansionError::Cancelled
+        | ExpansionError::Left { .. }
+        | ExpansionError::Base { .. }
+        | ExpansionError::NewerLauncher
+        | ExpansionError::NewerReceipt
+        | ExpansionError::Conflict
+        | ExpansionError::ReceiptUnreadable { .. }
+        | ExpansionError::Refused { .. }
+        | ExpansionError::Inconsistent { .. } => BTreeMap::new(),
+    }
+}
+
+fn extract_args(error: &ExtractError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        ExtractError::Media(error) => media_args(error),
+        ExtractError::Files(error) => files_args(error),
+        ExtractError::Io { path, .. } => path_args(path),
+        ExtractError::Changed { path } | ExtractError::Fingerprint { path, .. } => {
+            text_arg("path", path)
+        }
+        ExtractError::Tree { .. }
+        | ExtractError::Native { .. }
+        | ExtractError::Refused { .. }
+        | ExtractError::Cancelled => BTreeMap::new(),
+    }
+}
+
+fn verify_args(error: &VerifyError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        VerifyError::Links { path }
+        | VerifyError::Manifest { path, .. }
+        | VerifyError::TooLarge { path }
+        | VerifyError::Io { path, .. } => path_args(path),
+        VerifyError::Cancelled => BTreeMap::new(),
+    }
+}
+
 fn recover_args(error: &RecoverError) -> BTreeMap<&'static str, ArgValue> {
     match error {
         RecoverError::Lock(error) | RecoverError::Install(RecoveryError::Lock(error)) => {
@@ -663,14 +796,19 @@ pub(crate) mod tests {
     use std::io;
     use std::path::PathBuf;
 
-    use gdl_extract::Expansion;
+    use gdl_extract::{
+        Expansion, ExtractError, FingerprintRule, NativeRule, TreeRule, VerifyError,
+    };
     use gdl_files::{DISC_NAMES, FilesError, Hold, RelPath};
+    use gdl_install::expansions::{
+        ExpansionError, ExpansionFailure, ExpansionRefusal, PlayerFiles,
+    };
     use gdl_install::{
         Blocker, Changes, DestinationError, GameUseError, IconError, InstallError, InstallFailure,
         KnownFolder, LockError, PayloadError, ReceiptError, RecoverError, RecoveryError,
         SectionsError, UpdateError, UpdateFailure, Warning,
     };
-    use gdl_media::{GameCubeRule, MediaError};
+    use gdl_media::{Console, DumpRefusal, GameCubeRule, MediaError};
     use gdl_release::{Platform, ReleaseError};
     use serde_json::{Value, json};
 
@@ -1239,6 +1377,440 @@ pub(crate) mod tests {
             let problem = LauncherError::update(&failure);
             assert_eq!(problem.code, "space.insufficient");
             assert_eq!(problem.actions, [Action::Retry, Action::CopyDetails]);
+            assert_eq!(problem.changes, Some(expected));
+        }
+    }
+
+    #[test]
+    fn expansion_refusals_keep_their_values_and_full_diagnostic() {
+        let path = PathBuf::from("/synthetic/expansion");
+        let path_arg = json!({"path": "/synthetic/expansion"});
+        let detail = "technical diagnostic \u{1d11e}\n".repeat(MOST_ERROR_BYTES);
+        let mut cases = vec![
+            (ExpansionError::Lock(LockError::Busy), json!({})),
+            (ExpansionError::Game(GameUseError::Running), json!({})),
+            (ExpansionError::Game(GameUseError::Missing), json!({})),
+            (
+                ExpansionError::Base {
+                    detail: detail.clone().into(),
+                },
+                json!({}),
+            ),
+            (ExpansionError::NewerLauncher, json!({})),
+            (
+                ExpansionError::OlderLauncher {
+                    running: "1.0.0".into(),
+                    installed: "1.0.1".into(),
+                },
+                json!({"running": "1.0.0", "installed": "1.0.1"}),
+            ),
+            (ExpansionError::NewerReceipt, json!({})),
+            (
+                ExpansionError::TooLong { units: 181 },
+                json!({"units": 181, "limit": 180}),
+            ),
+            (
+                ExpansionError::Links { path: path.clone() },
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Present { path: path.clone() },
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Absent { path: path.clone() },
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Foreign { path: path.clone() },
+                path_arg.clone(),
+            ),
+            (ExpansionError::Conflict, json!({})),
+            (
+                ExpansionError::ReceiptUnreadable {
+                    detail: detail.clone().into(),
+                },
+                json!({}),
+            ),
+            (
+                ExpansionError::OtherVolume { path: path.clone() },
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Dump(MediaError::Io {
+                    path: path.clone(),
+                    source: io::ErrorKind::PermissionDenied.into(),
+                }),
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Refused {
+                    refusal: DumpRefusal::Unrecognized,
+                },
+                json!({}),
+            ),
+            (
+                ExpansionError::TooManyTracks { tracks: 100 },
+                json!({"tracks": 100}),
+            ),
+            (ExpansionError::Damaged { damage: 3 }, json!({"damage": 3})),
+            (
+                ExpansionError::Space {
+                    needed: u64::MAX,
+                    available: 2,
+                },
+                json!({"needed": u64::MAX, "available": 2}),
+            ),
+            (
+                ExpansionError::SpaceForRepair {
+                    needed: u64::MAX,
+                    available: 2,
+                    freed: 3,
+                },
+                json!({"needed": u64::MAX, "available": 2, "freed": 3}),
+            ),
+            (
+                ExpansionError::InUse { path: path.clone() },
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Taken { path: path.clone() },
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Inconsistent {
+                    detail: detail.clone().into(),
+                },
+                json!({}),
+            ),
+            (
+                ExpansionError::Files(FilesError::TooLarge {
+                    path: path.clone(),
+                    limit: 99,
+                }),
+                json!({"path": "/synthetic/expansion", "limit": 99}),
+            ),
+            (
+                ExpansionError::Io {
+                    path: path.clone(),
+                    source: io::ErrorKind::StorageFull.into(),
+                },
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Game(GameUseError::Io {
+                    path: path.clone(),
+                    source: io::ErrorKind::PermissionDenied.into(),
+                }),
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Recover(RecoverError::OlderLauncher {
+                    running: "1.0.0".into(),
+                    installed: "1.0.1".into(),
+                }),
+                json!({"running": "1.0.0", "installed": "1.0.1"}),
+            ),
+        ];
+        cases.extend(ExpansionRefusal::ALL.into_iter().map(|refusal| {
+            (
+                ExpansionError::Left {
+                    refusal,
+                    detail: detail.clone().into(),
+                },
+                json!({}),
+            )
+        }));
+        cases.extend(
+            [PlayerFiles::Dump, PlayerFiles::Saves, PlayerFiles::Settings]
+                .into_iter()
+                .map(|what| {
+                    (
+                        ExpansionError::PlayerFilesInside {
+                            what,
+                            path: path.clone(),
+                        },
+                        path_arg.clone(),
+                    )
+                }),
+        );
+        for (error, args) in cases {
+            let problem = LauncherError::expansion_plan(&error, Expansion::N64);
+            assert_eq!(
+                serde_json::to_value(&problem.args).unwrap(),
+                args,
+                "{error:?}"
+            );
+            assert_eq!(problem.rule, error.rule());
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(problem.changes, None);
+        }
+    }
+
+    #[test]
+    fn extraction_and_verification_refusals_keep_their_nested_values() {
+        let path = PathBuf::from("/synthetic/expansion");
+        let path_arg = json!({"path": "/synthetic/expansion"});
+        let detail = "technical diagnostic \u{1d11e}\n".repeat(MOST_ERROR_BYTES);
+        let mut cases = vec![
+            (
+                ExpansionError::Extract(ExtractError::Media(MediaError::Io {
+                    path: path.clone(),
+                    source: io::ErrorKind::PermissionDenied.into(),
+                })),
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Extract(ExtractError::Files(FilesError::TooLarge {
+                    path: path.clone(),
+                    limit: 99,
+                })),
+                json!({"path": "/synthetic/expansion", "limit": 99}),
+            ),
+            (
+                ExpansionError::Extract(ExtractError::Io {
+                    path: path.clone(),
+                    source: io::ErrorKind::StorageFull.into(),
+                }),
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Extract(ExtractError::Changed {
+                    path: "map/world.wad".into(),
+                }),
+                json!({"path": "map/world.wad"}),
+            ),
+            (
+                ExpansionError::Extract(ExtractError::Refused {
+                    refusal: DumpRefusal::Unrecognized,
+                }),
+                json!({}),
+            ),
+            (
+                ExpansionError::Verify(VerifyError::Links { path: path.clone() }),
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Verify(VerifyError::Manifest {
+                    path: path.clone(),
+                    detail: detail.clone().into(),
+                }),
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Verify(VerifyError::TooLarge { path: path.clone() }),
+                path_arg.clone(),
+            ),
+            (
+                ExpansionError::Verify(VerifyError::Io {
+                    path: path.clone(),
+                    source: io::ErrorKind::StorageFull.into(),
+                }),
+                path_arg,
+            ),
+        ];
+        cases.extend(
+            [
+                TreeRule::Duplicate,
+                TreeRule::FolderCase,
+                TreeRule::Conflict,
+            ]
+            .into_iter()
+            .map(|rule| {
+                (
+                    ExpansionError::Extract(ExtractError::Tree {
+                        rule,
+                        detail: detail.clone().into(),
+                    }),
+                    json!({}),
+                )
+            }),
+        );
+        cases.extend(
+            [
+                NativeRule::TableMissing,
+                NativeRule::TooLarge,
+                NativeRule::DiskTruncated,
+            ]
+            .into_iter()
+            .map(|rule| {
+                (
+                    ExpansionError::Extract(ExtractError::Native {
+                        rule,
+                        detail: detail.clone().into(),
+                    }),
+                    json!({}),
+                )
+            }),
+        );
+        cases.extend(
+            [
+                FingerprintRule::Missing,
+                FingerprintRule::Unexpected,
+                FingerprintRule::Digest,
+            ]
+            .into_iter()
+            .map(|rule| {
+                (
+                    ExpansionError::Extract(ExtractError::Fingerprint {
+                        path: "map/world.wad".into(),
+                        rule,
+                    }),
+                    json!({"path": "map/world.wad"}),
+                )
+            }),
+        );
+        for (error, args) in cases {
+            let problem = LauncherError::expansion_plan(&error, Expansion::Dreamcast);
+            assert_eq!(
+                serde_json::to_value(&problem.args).unwrap(),
+                args,
+                "{error:?}"
+            );
+            assert_eq!(problem.rule, error.rule());
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(problem.changes, None);
+        }
+    }
+
+    #[test]
+    fn a_wrong_slot_without_a_console_has_its_own_rule() {
+        for expansion in Expansion::ALL {
+            for found in [
+                None,
+                Some(Console::GameCube),
+                Some(Console::Nintendo64),
+                Some(Console::Dreamcast),
+            ] {
+                let error = ExpansionError::WrongSlot { found };
+                let problem = LauncherError::expansion_plan(&error, expansion);
+                let mut args = json!({"wanted": expansion.console().as_str()});
+                if let Some(found) = found {
+                    args["found"] = json!(found.as_str());
+                }
+                assert_eq!(serde_json::to_value(&problem.args).unwrap(), args);
+                assert_eq!(problem.code, "source.wrongSlot");
+                assert_eq!(
+                    problem.rule,
+                    if found.is_some() {
+                        "wrongSlot"
+                    } else {
+                        "unknownConsole"
+                    }
+                );
+                assert_eq!(
+                    problem.actions,
+                    [Action::UseInOtherSlot, Action::ChooseSource]
+                );
+                assert_eq!(problem.detail, error.to_string());
+                assert_eq!(problem.changes, None);
+            }
+        }
+    }
+
+    #[test]
+    fn expansion_failures_keep_installation_actions_and_the_changes_left() {
+        for error in [
+            ExpansionError::Game(GameUseError::NotWritable {
+                path: "/synthetic/game".into(),
+            }),
+            ExpansionError::Recover(RecoverError::Game(GameUseError::NotWritable {
+                path: "/synthetic/game".into(),
+            })),
+        ] {
+            let problem = LauncherError::expansion_plan(&error, Expansion::N64);
+            assert_eq!(problem.code, "folder.notWritable");
+            assert_eq!(problem.rule, "executableNotWritable");
+            assert_eq!(
+                serde_json::to_value(&problem.args).unwrap(),
+                json!({"path": "/synthetic/game"})
+            );
+            assert_eq!(problem.actions, [Action::Retry, Action::CopyDetails]);
+            assert_eq!(problem.changes, None);
+        }
+        for (error, code, actions) in [
+            (
+                ExpansionError::Links {
+                    path: "/synthetic/link".into(),
+                },
+                "folder.links",
+                vec![Action::Retry, Action::CopyDetails],
+            ),
+            (
+                ExpansionError::Space {
+                    needed: 8,
+                    available: 4,
+                },
+                "space.insufficient",
+                vec![Action::Retry, Action::CopyDetails],
+            ),
+            (
+                ExpansionError::Io {
+                    path: "/synthetic/tree".into(),
+                    source: io::ErrorKind::StorageFull.into(),
+                },
+                "space.ranOut",
+                vec![Action::Retry, Action::CopyDetails],
+            ),
+            (
+                ExpansionError::SpaceForRepair {
+                    needed: 8,
+                    available: 4,
+                    freed: 8,
+                },
+                "expansion.spaceForRepair",
+                vec![Action::RemoveThenAdd, Action::CopyDetails],
+            ),
+            (
+                ExpansionError::NewerReceipt,
+                "state.newerLauncher",
+                vec![Action::OpenReleases],
+            ),
+            (
+                ExpansionError::Lock(LockError::Busy),
+                "lock.busy",
+                vec![Action::Stop],
+            ),
+            (
+                ExpansionError::Game(GameUseError::Running),
+                "game.running",
+                vec![Action::Stop],
+            ),
+            (
+                ExpansionError::InUse {
+                    path: "/synthetic/tree".into(),
+                },
+                "expansion.inUse",
+                vec![Action::Retry, Action::CopyDetails],
+            ),
+            (
+                ExpansionError::Taken {
+                    path: "/synthetic/tree".into(),
+                },
+                "recover.failed",
+                vec![Action::Retry, Action::CopyDetails],
+            ),
+        ] {
+            let problem = LauncherError::expansion_plan(&error, Expansion::N64);
+            assert_eq!(problem.code, code, "{error:?}");
+            assert_eq!(problem.actions, actions, "{error:?}");
+            assert_eq!(problem.changes, None);
+        }
+        for (changes, expected) in [
+            (Changes::None, ChangesView::None),
+            (Changes::RolledBack, ChangesView::RolledBack),
+            (Changes::Kept, ChangesView::Kept),
+        ] {
+            let failure = ExpansionFailure {
+                error: ExpansionError::Recover(RecoverError::Game(GameUseError::NotWritable {
+                    path: "/synthetic/game".into(),
+                })),
+                changes,
+                checked: None,
+            };
+            let problem = LauncherError::expansion(&failure, Expansion::Dreamcast);
+            assert_eq!(problem.code, "folder.notWritable");
+            assert_eq!(problem.rule, "executableNotWritable");
             assert_eq!(problem.changes, Some(expected));
         }
     }

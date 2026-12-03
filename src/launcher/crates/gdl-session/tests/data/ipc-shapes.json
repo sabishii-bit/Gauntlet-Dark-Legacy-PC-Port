@@ -57,6 +57,1545 @@
     },
     "version": "1.0.1"
   },
+  "ChangePlanView": [
+    {
+      "card": {
+        "actions": [
+          "off",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "on",
+        "trees": [
+          "extracted"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": {
+          "levels": "/synthetic/game/n64/extracted/levels",
+          "maps": 2,
+          "place": "own"
+        },
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "extracted",
+        "expansion.json"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": false,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "remove",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "cleanup",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "kind": "remove"
+      },
+      "size": {
+        "bytes": 100,
+        "files": 5
+      },
+      "tree": null
+    },
+    {
+      "card": {
+        "actions": [
+          "keepOn",
+          "keepOff"
+        ],
+        "cleanupPending": false,
+        "code": "expansion.toggleConflict",
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": {
+          "off": null,
+          "on": {
+            "bytes": 64,
+            "files": 4
+          }
+        },
+        "state": "conflict",
+        "trees": [
+          "extracted",
+          "extracted.off"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": {
+          "levels": "/synthetic/game/n64/extracted/levels",
+          "maps": 2,
+          "place": "own"
+        },
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "extracted.off",
+        "expansion.json"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": false,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "verify",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": false,
+          "id": "remove",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "cleanup",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "kind": "keep",
+        "tree": "extracted"
+      },
+      "size": {
+        "bytes": 100,
+        "files": 5
+      },
+      "tree": "extracted"
+    },
+    {
+      "card": {
+        "actions": [
+          "keepOn",
+          "keepOff"
+        ],
+        "cleanupPending": false,
+        "code": "expansion.toggleConflict",
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": {
+          "off": null,
+          "on": {
+            "bytes": 64,
+            "files": 4
+          }
+        },
+        "state": "conflict",
+        "trees": [
+          "extracted",
+          "extracted.off"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": {
+          "levels": "/synthetic/game/n64/extracted/levels",
+          "maps": 2,
+          "place": "own"
+        },
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "extracted",
+        "expansion.json"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": false,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "verify",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": false,
+          "id": "remove",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "cleanup",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "kind": "keep",
+        "tree": "extracted.off"
+      },
+      "size": {
+        "bytes": 100,
+        "files": 5
+      },
+      "tree": "extracted.off"
+    },
+    {
+      "card": {
+        "actions": [
+          "on",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "off",
+        "trees": [
+          "extracted.off"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": null,
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "extracted.off"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": false,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "toggle",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "enabled": true,
+        "kind": "enable"
+      },
+      "size": null,
+      "tree": "extracted"
+    },
+    {
+      "card": {
+        "actions": [
+          "off",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "on",
+        "trees": [
+          "extracted"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": {
+          "levels": "/synthetic/game/n64/extracted/levels",
+          "maps": 2,
+          "place": "own"
+        },
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "extracted"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": false,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "toggle",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "enabled": false,
+        "kind": "enable"
+      },
+      "size": null,
+      "tree": "extracted.off"
+    },
+    {
+      "card": {
+        "actions": [
+          "off",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "on",
+        "trees": [
+          "extracted"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": {
+          "levels": "/synthetic/game/n64/extracted/levels",
+          "maps": 2,
+          "place": "own"
+        },
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "expansion.json"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": true,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "verify",
+          "unit": "bytes"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "kind": "check",
+        "tree": null
+      },
+      "size": {
+        "bytes": 100,
+        "files": 5
+      },
+      "tree": "extracted"
+    },
+    {
+      "card": {
+        "actions": [
+          "off",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "on",
+        "trees": [
+          "extracted"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": {
+          "levels": "/synthetic/game/n64/extracted/levels",
+          "maps": 2,
+          "place": "own"
+        },
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "expansion.json"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": true,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "verify",
+          "unit": "bytes"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "kind": "check",
+        "tree": "extracted"
+      },
+      "size": {
+        "bytes": 100,
+        "files": 5
+      },
+      "tree": "extracted"
+    },
+    {
+      "card": {
+        "actions": [
+          "on",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "off",
+        "trees": [
+          "extracted.off"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": null,
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "expansion.json"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": true,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "verify",
+          "unit": "bytes"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "kind": "check",
+        "tree": "extracted.off"
+      },
+      "size": {
+        "bytes": 100,
+        "files": 5
+      },
+      "tree": "extracted.off"
+    },
+    {
+      "card": {
+        "actions": [
+          "off",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "on",
+        "trees": [
+          "extracted"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": {
+          "levels": "/synthetic/game/n64/extracted/levels",
+          "maps": 2,
+          "place": "own"
+        },
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "expansion.json"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": false,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "forget",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "kind": "forget"
+      },
+      "size": null,
+      "tree": null
+    },
+    {
+      "card": {
+        "actions": [
+          "adopt",
+          "replace",
+          "leave"
+        ],
+        "cleanupPending": false,
+        "code": "expansion.foreign",
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": null,
+        "sizes": null,
+        "state": "foreign",
+        "trees": [
+          "extracted"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": {
+          "levels": "/synthetic/game/n64/extracted/levels",
+          "maps": 2,
+          "place": "own"
+        },
+        "variants": []
+      },
+      "expansion": "n64",
+      "kept": [
+        "notes.txt"
+      ],
+      "moved": [
+        "expansion.json"
+      ],
+      "nothingToDo": false,
+      "phases": [
+        {
+          "cancellable": false,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "verify",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": false,
+          "id": "adopt",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-6",
+      "request": {
+        "kind": "adopt"
+      },
+      "size": {
+        "bytes": 100,
+        "files": 5
+      },
+      "tree": "extracted"
+    }
+  ],
+  "ChangeRequestView": [
+    {
+      "kind": "remove"
+    },
+    {
+      "kind": "keep",
+      "tree": "extracted"
+    },
+    {
+      "kind": "keep",
+      "tree": "extracted.off"
+    },
+    {
+      "enabled": true,
+      "kind": "enable"
+    },
+    {
+      "enabled": false,
+      "kind": "enable"
+    },
+    {
+      "kind": "check",
+      "tree": null
+    },
+    {
+      "kind": "check",
+      "tree": "extracted"
+    },
+    {
+      "kind": "check",
+      "tree": "extracted.off"
+    },
+    {
+      "kind": "forget"
+    },
+    {
+      "kind": "adopt"
+    }
+  ],
+  "ExpansionCard": [
+    {
+      "actions": [
+        "off",
+        "check",
+        "remove",
+        "forget"
+      ],
+      "cleanupPending": false,
+      "code": null,
+      "detail": null,
+      "expansion": "n64",
+      "reason": null,
+      "receipt": {
+        "checked": "2026-12-01T10:04:05Z",
+        "installed": "2026-12-01T10:03:04Z",
+        "intact": true,
+        "layout": 1,
+        "remembersDump": true,
+        "sourceName": "synthetic.z64",
+        "verified": "cartridge"
+      },
+      "sizes": null,
+      "state": "on",
+      "trees": [
+        "extracted"
+      ],
+      "unknownNames": [
+        "notes.txt"
+      ],
+      "used": {
+        "levels": "/synthetic/game/n64/extracted/levels",
+        "maps": 2,
+        "place": "own"
+      },
+      "variants": []
+    },
+    {
+      "actions": [
+        "keepOn",
+        "keepOff"
+      ],
+      "cleanupPending": false,
+      "code": "expansion.toggleConflict",
+      "detail": null,
+      "expansion": "n64",
+      "reason": null,
+      "receipt": {
+        "checked": "2026-12-01T10:04:05Z",
+        "installed": "2026-12-01T10:03:04Z",
+        "intact": true,
+        "layout": 1,
+        "remembersDump": true,
+        "sourceName": "synthetic.z64",
+        "verified": "cartridge"
+      },
+      "sizes": {
+        "off": null,
+        "on": {
+          "bytes": 64,
+          "files": 4
+        }
+      },
+      "state": "conflict",
+      "trees": [
+        "extracted",
+        "extracted.off"
+      ],
+      "unknownNames": [
+        "notes.txt"
+      ],
+      "used": {
+        "levels": "/synthetic/game/n64/extracted/levels",
+        "maps": 2,
+        "place": "own"
+      },
+      "variants": []
+    }
+  ],
+  "ExpansionChecked": {
+    "card": {
+      "actions": [
+        "on",
+        "check",
+        "remove",
+        "forget"
+      ],
+      "cleanupPending": false,
+      "code": null,
+      "detail": null,
+      "expansion": "n64",
+      "reason": null,
+      "receipt": {
+        "checked": "2026-12-01T10:04:05Z",
+        "installed": "2026-12-01T10:03:04Z",
+        "intact": true,
+        "layout": 1,
+        "remembersDump": true,
+        "sourceName": "synthetic.z64",
+        "verified": "cartridge"
+      },
+      "sizes": null,
+      "state": "off",
+      "trees": [
+        "extracted.off"
+      ],
+      "unknownNames": [
+        "notes.txt"
+      ],
+      "used": null,
+      "variants": []
+    },
+    "checked": {
+      "checkedBytes": 512,
+      "checkedFiles": 6,
+      "damage": [
+        {
+          "path": "levels/missing.map",
+          "rule": "missing"
+        }
+      ],
+      "damageCount": 1,
+      "extra": [
+        "notes.txt"
+      ],
+      "extraCount": 1,
+      "intact": false,
+      "pinsHold": true,
+      "recorded": true,
+      "tree": "extracted.off"
+    },
+    "expansion": "n64",
+    "kind": "expansionChecked",
+    "notices": [
+      {
+        "args": {},
+        "code": "io.failed",
+        "detail": "synthetic cleanup refused",
+        "rule": "cleanupLeft",
+        "source": "expansion"
+      },
+      {
+        "args": {
+          "levels": "/synthetic/game/levels",
+          "maps": 3,
+          "place": "gameFolder"
+        },
+        "code": "expansion.shadowed",
+        "rule": "shadowed",
+        "source": "expansion"
+      }
+    ]
+  },
+  "ExpansionCheckedView": {
+    "checkedBytes": 512,
+    "checkedFiles": 6,
+    "damage": [
+      {
+        "path": "levels/missing.map",
+        "rule": "missing"
+      }
+    ],
+    "damageCount": 1,
+    "extra": [
+      "notes.txt"
+    ],
+    "extraCount": 1,
+    "intact": false,
+    "pinsHold": true,
+    "recorded": true,
+    "tree": "extracted.off"
+  },
+  "ExpansionId": [
+    "n64",
+    "dreamcast"
+  ],
+  "ExpansionInstalled": {
+    "card": {
+      "actions": [
+        "on",
+        "check",
+        "remove",
+        "forget"
+      ],
+      "cleanupPending": false,
+      "code": null,
+      "detail": null,
+      "expansion": "n64",
+      "reason": null,
+      "receipt": {
+        "checked": "2026-12-01T10:04:05Z",
+        "installed": "2026-12-01T10:03:04Z",
+        "intact": true,
+        "layout": 1,
+        "remembersDump": true,
+        "sourceName": "synthetic.z64",
+        "verified": "cartridge"
+      },
+      "sizes": null,
+      "state": "off",
+      "trees": [
+        "extracted.off"
+      ],
+      "unknownNames": [
+        "notes.txt"
+      ],
+      "used": null,
+      "variants": []
+    },
+    "change": "repair",
+    "expansion": "n64",
+    "kind": "expansionInstalled",
+    "notices": [
+      {
+        "args": {},
+        "code": "io.failed",
+        "detail": "synthetic cleanup refused",
+        "rule": "cleanupLeft",
+        "source": "expansion"
+      },
+      {
+        "args": {
+          "levels": "/synthetic/game/levels",
+          "maps": 3,
+          "place": "gameFolder"
+        },
+        "code": "expansion.shadowed",
+        "rule": "shadowed",
+        "source": "expansion"
+      }
+    ],
+    "tree": "extracted.off"
+  },
+  "ExpansionNotice": [
+    {
+      "args": {},
+      "code": "io.failed",
+      "detail": "synthetic cleanup refused",
+      "rule": "cleanupLeft",
+      "source": "expansion"
+    },
+    {
+      "args": {
+        "levels": "/synthetic/game/levels",
+        "maps": 3,
+        "place": "gameFolder"
+      },
+      "code": "expansion.shadowed",
+      "rule": "shadowed",
+      "source": "expansion"
+    }
+  ],
+  "ExpansionPlanView": [
+    {
+      "availableBytes": 8192,
+      "card": {
+        "actions": [
+          "on",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "off",
+        "trees": [
+          "extracted.off"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": null,
+        "variants": []
+      },
+      "change": "repair",
+      "expansion": "n64",
+      "neededBytes": 4096,
+      "oldBytes": 2048,
+      "phases": [
+        {
+          "cancellable": true,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "readCartridge",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "unpack",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "check",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": false,
+          "id": "publish",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "cleanup",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-5",
+      "space": "fits",
+      "tree": "extracted.off",
+      "treeBytes": 1024,
+      "verified": "cartridge",
+      "volume": "synthetic volume"
+    },
+    {
+      "availableBytes": 3072,
+      "card": {
+        "actions": [
+          "on",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "off",
+        "trees": [
+          "extracted.off"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": null,
+        "variants": []
+      },
+      "change": "repair",
+      "expansion": "n64",
+      "neededBytes": 4096,
+      "oldBytes": 2048,
+      "phases": [
+        {
+          "cancellable": true,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "readCartridge",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "unpack",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "check",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": false,
+          "id": "publish",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "cleanup",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-5",
+      "space": "removeFirst",
+      "tree": "extracted.off",
+      "treeBytes": 1024,
+      "verified": "cartridge",
+      "volume": "synthetic volume"
+    },
+    {
+      "availableBytes": 1024,
+      "card": {
+        "actions": [
+          "on",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "cleanupPending": false,
+        "code": null,
+        "detail": null,
+        "expansion": "n64",
+        "reason": null,
+        "receipt": {
+          "checked": "2026-12-01T10:04:05Z",
+          "installed": "2026-12-01T10:03:04Z",
+          "intact": true,
+          "layout": 1,
+          "remembersDump": true,
+          "sourceName": "synthetic.z64",
+          "verified": "cartridge"
+        },
+        "sizes": null,
+        "state": "off",
+        "trees": [
+          "extracted.off"
+        ],
+        "unknownNames": [
+          "notes.txt"
+        ],
+        "used": null,
+        "variants": []
+      },
+      "change": "repair",
+      "expansion": "n64",
+      "neededBytes": 4096,
+      "oldBytes": 2048,
+      "phases": [
+        {
+          "cancellable": true,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "readCartridge",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "unpack",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "check",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": false,
+          "id": "publish",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "cleanup",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-5",
+      "space": "short",
+      "tree": "extracted.off",
+      "treeBytes": 1024,
+      "verified": "cartridge",
+      "volume": "synthetic volume"
+    }
+  ],
+  "ExpansionRecorded": {
+    "card": {
+      "actions": [
+        "off",
+        "check",
+        "remove",
+        "forget"
+      ],
+      "cleanupPending": false,
+      "code": null,
+      "detail": null,
+      "expansion": "n64",
+      "reason": null,
+      "receipt": {
+        "checked": "2026-12-01T10:04:05Z",
+        "installed": "2026-12-01T10:03:04Z",
+        "intact": true,
+        "layout": 1,
+        "remembersDump": true,
+        "sourceName": "synthetic.z64",
+        "verified": "cartridge"
+      },
+      "sizes": null,
+      "state": "on",
+      "trees": [
+        "extracted"
+      ],
+      "unknownNames": [
+        "notes.txt"
+      ],
+      "used": {
+        "levels": "/synthetic/game/n64/extracted/levels",
+        "maps": 2,
+        "place": "own"
+      },
+      "variants": []
+    },
+    "expansion": "n64",
+    "kind": "expansionRecorded",
+    "notices": [
+      {
+        "args": {},
+        "code": "io.failed",
+        "detail": "synthetic cleanup refused",
+        "rule": "cleanupLeft",
+        "source": "expansion"
+      },
+      {
+        "args": {
+          "levels": "/synthetic/game/levels",
+          "maps": 3,
+          "place": "gameFolder"
+        },
+        "code": "expansion.shadowed",
+        "rule": "shadowed",
+        "source": "expansion"
+      }
+    ]
+  },
   "ExpansionRecoveryView": [
     {
       "kind": "nothing"
@@ -134,6 +1673,151 @@
       "kind": "refused"
     }
   ],
+  "ExpansionRemoved": {
+    "card": {
+      "actions": [
+        "off",
+        "check",
+        "remove",
+        "forget"
+      ],
+      "cleanupPending": false,
+      "code": null,
+      "detail": null,
+      "expansion": "n64",
+      "reason": null,
+      "receipt": {
+        "checked": "2026-12-01T10:04:05Z",
+        "installed": "2026-12-01T10:03:04Z",
+        "intact": true,
+        "layout": 1,
+        "remembersDump": true,
+        "sourceName": "synthetic.z64",
+        "verified": "cartridge"
+      },
+      "sizes": null,
+      "state": "on",
+      "trees": [
+        "extracted"
+      ],
+      "unknownNames": [
+        "notes.txt"
+      ],
+      "used": {
+        "levels": "/synthetic/game/n64/extracted/levels",
+        "maps": 2,
+        "place": "own"
+      },
+      "variants": []
+    },
+    "checked": {
+      "checkedBytes": 512,
+      "checkedFiles": 6,
+      "damage": [
+        {
+          "path": "levels/missing.map",
+          "rule": "missing"
+        }
+      ],
+      "damageCount": 1,
+      "extra": [
+        "notes.txt"
+      ],
+      "extraCount": 1,
+      "intact": false,
+      "pinsHold": true,
+      "recorded": true,
+      "tree": "extracted"
+    },
+    "expansion": "n64",
+    "kept": [
+      "notes.txt"
+    ],
+    "kind": "expansionRemoved",
+    "notices": [
+      {
+        "args": {},
+        "code": "io.failed",
+        "detail": "synthetic cleanup refused",
+        "rule": "cleanupLeft",
+        "source": "expansion"
+      },
+      {
+        "args": {
+          "levels": "/synthetic/game/levels",
+          "maps": 3,
+          "place": "gameFolder"
+        },
+        "code": "expansion.shadowed",
+        "rule": "shadowed",
+        "source": "expansion"
+      }
+    ],
+    "retired": [
+      "extracted.off"
+    ]
+  },
+  "ExpansionSwitched": {
+    "card": {
+      "actions": [
+        "off",
+        "check",
+        "remove",
+        "forget"
+      ],
+      "cleanupPending": false,
+      "code": null,
+      "detail": null,
+      "expansion": "n64",
+      "reason": null,
+      "receipt": {
+        "checked": "2026-12-01T10:04:05Z",
+        "installed": "2026-12-01T10:03:04Z",
+        "intact": true,
+        "layout": 1,
+        "remembersDump": true,
+        "sourceName": "synthetic.z64",
+        "verified": "cartridge"
+      },
+      "sizes": null,
+      "state": "on",
+      "trees": [
+        "extracted"
+      ],
+      "unknownNames": [
+        "notes.txt"
+      ],
+      "used": {
+        "levels": "/synthetic/game/n64/extracted/levels",
+        "maps": 2,
+        "place": "own"
+      },
+      "variants": []
+    },
+    "expansion": "n64",
+    "kind": "expansionSwitched",
+    "notices": [
+      {
+        "args": {},
+        "code": "io.failed",
+        "detail": "synthetic cleanup refused",
+        "rule": "cleanupLeft",
+        "source": "expansion"
+      },
+      {
+        "args": {
+          "levels": "/synthetic/game/levels",
+          "maps": 3,
+          "place": "gameFolder"
+        },
+        "code": "expansion.shadowed",
+        "rule": "shadowed",
+        "source": "expansion"
+      }
+    ],
+    "renamed": false,
+    "tree": "extracted"
+  },
   "Finding": {
     "alphaInstall": {
       "args": {
@@ -1109,6 +2793,10 @@
     "n64",
     "dreamcast"
   ],
+  "TreeNameView": [
+    "extracted",
+    "extracted.off"
+  ],
   "UpdateFrom": [
     "auto",
     "offered"
@@ -1555,6 +3243,135 @@
         "version": "1.0.1"
       },
       "command": "release_notes"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "command": "expansions_status"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "n64",
+        "source": "/synthetic/dump.z64"
+      },
+      "command": "plan_expansion"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "dreamcast",
+        "source": "/synthetic/disc.gdi"
+      },
+      "command": "plan_expansion"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "n64",
+        "request": {
+          "kind": "remove"
+        }
+      },
+      "command": "plan_expansion_change"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "dreamcast",
+        "request": {
+          "kind": "keep",
+          "tree": "extracted"
+        }
+      },
+      "command": "plan_expansion_change"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "dreamcast",
+        "request": {
+          "kind": "keep",
+          "tree": "extracted.off"
+        }
+      },
+      "command": "plan_expansion_change"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "n64",
+        "request": {
+          "enabled": true,
+          "kind": "enable"
+        }
+      },
+      "command": "plan_expansion_change"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "n64",
+        "request": {
+          "enabled": false,
+          "kind": "enable"
+        }
+      },
+      "command": "plan_expansion_change"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "n64",
+        "request": {
+          "kind": "check",
+          "tree": null
+        }
+      },
+      "command": "plan_expansion_change"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "n64",
+        "request": {
+          "kind": "check",
+          "tree": "extracted"
+        }
+      },
+      "command": "plan_expansion_change"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "n64",
+        "request": {
+          "kind": "check",
+          "tree": "extracted.off"
+        }
+      },
+      "command": "plan_expansion_change"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "n64",
+        "request": {
+          "kind": "forget"
+        }
+      },
+      "command": "plan_expansion_change"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "platform": "dreamcast",
+        "request": {
+          "kind": "adopt"
+        }
+      },
+      "command": "plan_expansion_change"
     },
     {
       "args": {

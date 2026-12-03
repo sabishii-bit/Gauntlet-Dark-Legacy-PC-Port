@@ -219,6 +219,39 @@ pub enum JobResult {
         recovered: Box<crate::view::recovery::RecoveredView>,
         hand_over: bool,
     },
+    ExpansionInstalled {
+        expansion: crate::view::input::ExpansionId,
+        change: &'static str,
+        tree: crate::view::input::TreeNameView,
+        card: Box<crate::view::expansion::ExpansionCard>,
+        notices: Vec<Notice>,
+    },
+    ExpansionRemoved {
+        expansion: crate::view::input::ExpansionId,
+        retired: Vec<String>,
+        kept: Vec<String>,
+        checked: Option<crate::view::expansion::ExpansionCheckedView>,
+        card: Box<crate::view::expansion::ExpansionCard>,
+        notices: Vec<Notice>,
+    },
+    ExpansionSwitched {
+        expansion: crate::view::input::ExpansionId,
+        tree: crate::view::input::TreeNameView,
+        renamed: bool,
+        card: Box<crate::view::expansion::ExpansionCard>,
+        notices: Vec<Notice>,
+    },
+    ExpansionChecked {
+        expansion: crate::view::input::ExpansionId,
+        checked: crate::view::expansion::ExpansionCheckedView,
+        card: Box<crate::view::expansion::ExpansionCard>,
+        notices: Vec<Notice>,
+    },
+    ExpansionRecorded {
+        expansion: crate::view::input::ExpansionId,
+        card: Box<crate::view::expansion::ExpansionCard>,
+        notices: Vec<Notice>,
+    },
 }
 
 /// The terminal state of a worker.
@@ -703,8 +736,15 @@ impl EventProgress {
         self.change(|run, events| {
             run.flush(events);
             run.finished = true;
-            if let Some(JobResult::Installed { notices, .. } | JobResult::Updated { notices, .. }) =
-                &end.result
+            if let Some(
+                JobResult::Installed { notices, .. }
+                | JobResult::Updated { notices, .. }
+                | JobResult::ExpansionInstalled { notices, .. }
+                | JobResult::ExpansionRemoved { notices, .. }
+                | JobResult::ExpansionSwitched { notices, .. }
+                | JobResult::ExpansionChecked { notices, .. }
+                | JobResult::ExpansionRecorded { notices, .. },
+            ) = &end.result
             {
                 for notice in notices {
                     events.push(run.delivery(
@@ -1156,6 +1196,127 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn every_expansion_result_flushes_progress_then_notices_then_finished() {
+        let results = crate::view::expansion::tests::results();
+        assert_eq!(results.len(), 5);
+        for result in results {
+            let notices = match &result {
+                JobResult::ExpansionInstalled { notices, .. }
+                | JobResult::ExpansionRemoved { notices, .. }
+                | JobResult::ExpansionSwitched { notices, .. }
+                | JobResult::ExpansionChecked { notices, .. }
+                | JobResult::ExpansionRecorded { notices, .. } => notices.clone(),
+                _ => panic!("expected an expansion result"),
+            };
+            assert_eq!(notices.len(), 2);
+            let fixture = Fixture::new();
+            let progress = fixture.progress(
+                vec![phase("verify", Unit::Bytes, true, None)],
+                ProgressScope::Phase,
+            );
+            let now = Instant::now();
+            progress.phase_at(PhaseId("verify"), now);
+            progress.advance_at(50, 100, None, now);
+            progress.advance_at(100, 100, None, now);
+            assert_eq!(counts(&fixture.sink.events()), [(50, 100, None)]);
+            progress.finish(JobEnd {
+                outcome: Outcome::Succeeded,
+                changes: ChangesView::Committed,
+                result: Some(result.clone()),
+                error: None,
+            });
+            let events = fixture.end();
+            assert_eq!(
+                &events[events.len() - 4..],
+                &[
+                    JobEvent::Progress {
+                        done: 100,
+                        total: 100,
+                        unit: Unit::Bytes,
+                        item: None,
+                        bytes_per_second: None,
+                        overall: None,
+                    },
+                    JobEvent::Notice {
+                        notice: notices[0].clone()
+                    },
+                    JobEvent::Notice {
+                        notice: notices[1].clone()
+                    },
+                    JobEvent::Finished {
+                        outcome: Outcome::Succeeded,
+                        changes: ChangesView::Committed,
+                        result: Some(result),
+                        error: None,
+                    },
+                ],
+            );
+            let lines = fixture.log.tail(100);
+            assert_eq!(lines.len(), events.len());
+            for (line, event) in lines.iter().zip(&events) {
+                assert!(line.ends_with(&serde_json::to_string(event).unwrap()));
+            }
+            progress.finish(succeeded());
+            assert_eq!(fixture.sink.events(), events);
+        }
+    }
+
+    #[test]
+    fn a_refused_keep_still_sends_the_recorded_check_s_notices() {
+        use gdl_extract::Expansion;
+        use gdl_install::Changes;
+        use gdl_install::expansions::{ExpansionError, ExpansionFailure};
+
+        let result = crate::view::expansion::tests::results()
+            .into_iter()
+            .find(|result| matches!(result, JobResult::ExpansionChecked { .. }))
+            .unwrap();
+        let JobResult::ExpansionChecked {
+            notices, checked, ..
+        } = &result
+        else {
+            unreachable!()
+        };
+        assert!(checked.recorded);
+        let notices = notices.clone();
+        let failure = ExpansionFailure {
+            error: ExpansionError::Taken {
+                path: "/synthetic/retired/tree".into(),
+            },
+            changes: Changes::RolledBack,
+            checked: None,
+        };
+        let error = LauncherError::expansion(&failure, Expansion::N64);
+        let fixture = Fixture::new();
+        let expected_result = result.clone();
+        let expected_error = error.clone();
+        fixture.start(move |_| JobEnd {
+            outcome: Outcome::Failed,
+            changes: ChangesView::RolledBack,
+            result: Some(result),
+            error: Some(error),
+        });
+        let events = fixture.end();
+        assert_eq!(
+            &events[1..],
+            &[
+                JobEvent::Notice {
+                    notice: notices[0].clone()
+                },
+                JobEvent::Notice {
+                    notice: notices[1].clone()
+                },
+                JobEvent::Finished {
+                    outcome: Outcome::Failed,
+                    changes: ChangesView::RolledBack,
+                    result: Some(expected_result),
+                    error: Some(expected_error),
+                },
+            ],
+        );
+    }
+
+    #[test]
     fn recovery_result_keeps_the_handover_and_recovery_outcomes() {
         let fixture = Fixture::new();
         fixture.start(|_| JobEnd {
@@ -1435,6 +1596,107 @@ pub(crate) mod tests {
                 })
             ));
         }
+    }
+
+    #[test]
+    fn expansion_cancel_gates_follow_the_read_and_commit_boundaries() {
+        use crate::plans::{expansion_change_phases, expansion_phases};
+        use gdl_extract::Expansion;
+        use gdl_install::expansions::{ChangeRequest, TreeName};
+
+        let mut cases: Vec<_> = Expansion::ALL.into_iter().map(expansion_phases).collect();
+        cases.extend(
+            [
+                ChangeRequest::Remove,
+                ChangeRequest::Keep(TreeName::On),
+                ChangeRequest::Enable(false),
+                ChangeRequest::Check(None),
+                ChangeRequest::Adopt,
+                ChangeRequest::Forget,
+            ]
+            .into_iter()
+            .map(expansion_change_phases),
+        );
+        for phases in cases {
+            for phase in &phases {
+                let fixture = Fixture::new();
+                let progress = fixture.progress(phases.clone(), ProgressScope::Phase);
+                assert!(!fixture.slot.cancel("j-1").unwrap());
+                progress.phase(PhaseId(phase.id));
+                assert_eq!(
+                    fixture.slot.cancel("j-1").unwrap(),
+                    phase.cancellable,
+                    "{}",
+                    phase.id
+                );
+                if !phase.cancellable {
+                    let cancel = fixture
+                        .slot
+                        .shared
+                        .lock()
+                        .running
+                        .as_ref()
+                        .unwrap()
+                        .cancel
+                        .clone();
+                    assert!(!cancel.is_cancelled());
+                    progress.hold(Hold::LockBusy);
+                    assert!(fixture.slot.cancel("j-1").unwrap());
+                    assert!(cancel.is_cancelled());
+                    progress.resumed();
+                    assert!(!fixture.slot.cancel("j-1").unwrap());
+                }
+                progress.finish(succeeded());
+                fixture.end();
+                assert!(
+                    fixture
+                        .log
+                        .tail(100)
+                        .iter()
+                        .all(|line| !line.contains("unplanned phase"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_keep_that_finds_one_tree_finishes_before_its_cancellable_read() {
+        use crate::plans::expansion_change_phases;
+        use gdl_install::expansions::{ChangeRequest, TreeName};
+
+        let fixture = Fixture::new();
+        let progress = fixture.progress(
+            expansion_change_phases(ChangeRequest::Keep(TreeName::On)),
+            ProgressScope::Phase,
+        );
+        assert!(!fixture.slot.cancel("j-1").unwrap());
+        progress.phase(PhaseId("checkInstalled"));
+        assert!(!fixture.slot.cancel("j-1").unwrap());
+        progress.finish(succeeded());
+        let events = fixture.end();
+        assert!(matches!(
+            events.as_slice(),
+            [
+                JobEvent::Started { .. },
+                JobEvent::Phase {
+                    id: "checkInstalled",
+                    cancellable: false,
+                    unit: Unit::None
+                },
+                JobEvent::Finished {
+                    outcome: Outcome::Succeeded,
+                    changes: ChangesView::None,
+                    ..
+                },
+            ]
+        ));
+        assert!(
+            fixture
+                .log
+                .tail(100)
+                .iter()
+                .all(|line| !line.contains("unplanned phase"))
+        );
     }
 
     #[test]

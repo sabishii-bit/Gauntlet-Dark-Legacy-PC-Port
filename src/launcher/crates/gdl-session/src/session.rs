@@ -4,11 +4,13 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use gdl_extract::Expansion;
-use gdl_files::{Cancel, Job, no_links};
+use gdl_files::{Cancel, Hold, Job, NoProgress, PhaseId, Progress, RelPath, no_links};
+use gdl_install::expansions::{self, ChangeRequest, ExpansionFailure, PlannedChange};
 use gdl_install::{
     ExpansionRecovery, FolderRecord, InstallError, InstallFailure, InstallFolder, InstallPlan,
     Installed, PlanSource, Probed, RecoverError, Recovered, RecoveryOutcome, Sections, UpdateError,
@@ -21,6 +23,7 @@ use gdl_release::{
 use serde::Serialize;
 
 use crate::error::{ChangesView, LauncherError, SessionError};
+use crate::expansion_cards;
 use crate::handing_over::{self, AfterUpdate};
 use crate::headless::{OwnFile, shown};
 use crate::job::{
@@ -30,13 +33,15 @@ use crate::log::{LauncherLog, Level};
 use crate::mode::{self, FolderFacts, Mode};
 use crate::path_arg::{GivenPaths, PathArg};
 use crate::plans::{
-    Plans, StoredPlan, StoredSource, install_phases, recovery_phases, update_phases,
+    Plans, StoredPlan, StoredSource, expansion_change_kind, expansion_change_phases,
+    expansion_phases, install_phases, recovery_phases, update_phases,
 };
 use crate::prefs::{KnownState, PrefsRecord, PrefsStore, TEXT_SIZES};
 use crate::startup::{self, StartInputs, StartedBy};
 use crate::updating::{self, SourceChoice};
+use crate::view::expansion::{ChangePlanView, ExpansionCard, ExpansionPlanView};
 use crate::view::folder::{FolderView, FoldersView};
-use crate::view::input::{Purpose, UpdateFrom};
+use crate::view::input::{ChangeRequestView, ExpansionId, Purpose, UpdateFrom};
 use crate::view::install::InstallPlanView;
 use crate::view::recovery::{RecoverPlanView, RecoveredView};
 use crate::view::update::{ReleaseNotes, UpdateOffer, UpdatePlanView, UpdateStatus};
@@ -272,6 +277,90 @@ impl Session {
 
     fn check_given(&self, path: &Path) -> Result<(), LauncherError> {
         lock(&self.given).check(path).map_err(problem)
+    }
+
+    /// Reads both expansions without taking the installation's lock or changing their files.
+    pub fn expansions_status(&self, folder: &Path) -> Result<[ExpansionCard; 2], LauncherError> {
+        let folder = checked(folder)?;
+        let view = self
+            .shared
+            .folder_view(folder.as_path(), Purpose::Installation);
+        Ok(Expansion::ALL.map(|expansion| {
+            self.shared
+                .expansion_card(folder.as_path(), expansion, &view)
+        }))
+    }
+
+    /// Plans an add, repair or replacement from a dump; the job checks it again before writing.
+    pub fn plan_expansion(
+        &self,
+        folder: &Path,
+        expansion: ExpansionId,
+        dump: &Path,
+    ) -> Result<ExpansionPlanView, LauncherError> {
+        let folder = checked(folder)?;
+        let dump = checked(dump)?;
+        self.check_given(folder.as_path())?;
+        let expansion = expansion.into();
+        let plan = expansions::plan(
+            folder.as_path(),
+            expansion,
+            dump.as_path(),
+            &self.shared.running,
+            &Job {
+                cancel: &Cancel::default(),
+                progress: &NoProgress,
+            },
+        )
+        .map_err(|error| LauncherError::expansion_plan(&error, expansion))?;
+        let view = self
+            .shared
+            .folder_view(folder.as_path(), Purpose::Installation);
+        let card = expansion_cards::card(folder.as_path(), &plan.status, &view);
+        let id = lock(&self.plans).insert(StoredPlan::Expansion {
+            folder: folder.as_path().into(),
+            expansion,
+            dump: dump.as_path().into(),
+            change: plan.change,
+        });
+        Ok(ExpansionPlanView::from_plan(
+            id.as_str().into(),
+            &plan,
+            card,
+            crate::view::install::volume_shown(folder.as_path()),
+            expansion_phases(expansion),
+        ))
+    }
+
+    /// Plans a change of the tree or its receipt without accepting a library type from the page.
+    pub fn plan_expansion_change(
+        &self,
+        folder: &Path,
+        expansion: ExpansionId,
+        request: ChangeRequestView,
+    ) -> Result<ChangePlanView, LauncherError> {
+        let folder = checked(folder)?;
+        self.check_given(folder.as_path())?;
+        let expansion = expansion.into();
+        let request = request.into();
+        let plan =
+            expansions::plan_change(folder.as_path(), expansion, request, &self.shared.running)
+                .map_err(|error| LauncherError::expansion_plan(&error, expansion))?;
+        let view = self
+            .shared
+            .folder_view(folder.as_path(), Purpose::Installation);
+        let card = expansion_cards::card(folder.as_path(), &plan.status, &view);
+        let id = lock(&self.plans).insert(StoredPlan::ExpansionChange {
+            folder: folder.as_path().into(),
+            expansion,
+            request,
+        });
+        Ok(ChangePlanView::from_plan(
+            id.as_str().into(),
+            &plan,
+            card,
+            expansion_change_phases(request),
+        ))
     }
 
     /// Checks only the installation record and release feed; no disc or game is opened.
@@ -518,6 +607,16 @@ impl Session {
             StoredPlan::Update { phases, .. } => {
                 (JobKind::Update, phases.clone(), ProgressScope::Phase)
             }
+            StoredPlan::Expansion { expansion, .. } => (
+                JobKind::ExpansionInstall,
+                expansion_phases(*expansion),
+                ProgressScope::Phase,
+            ),
+            StoredPlan::ExpansionChange { request, .. } => (
+                expansion_change_kind(*request),
+                expansion_change_phases(*request),
+                ProgressScope::Phase,
+            ),
         };
         self.jobs
             .start(
@@ -763,9 +862,209 @@ impl Shared {
         }
     }
 
+    fn expansion_card(
+        &self,
+        root: &Path,
+        expansion: Expansion,
+        view: &FolderView,
+    ) -> ExpansionCard {
+        expansion_cards::card(
+            root,
+            &expansions::status(root, expansion, &self.running),
+            view,
+        )
+    }
+
+    fn finish_expansion(
+        &self,
+        root: &Path,
+        expansion: Expansion,
+        result: Result<ExpansionOutcome, ExpansionFailure>,
+    ) -> JobEnd {
+        let view = self.folder_view(root, Purpose::Installation);
+        let result = match result {
+            Ok(result) => result,
+            Err(failure) => {
+                let changes = failure.changes.into();
+                let mut end = if matches!(failure.error, expansions::ExpansionError::Cancelled) {
+                    cancelled(changes)
+                } else {
+                    failed(LauncherError::expansion(&failure, expansion), changes)
+                };
+                // A refused discard may already have recorded the kept tree's check.
+                end.result =
+                    failure
+                        .checked
+                        .as_deref()
+                        .map(|checked| JobResult::ExpansionChecked {
+                            expansion: expansion.into(),
+                            checked: checked.into(),
+                            card: Box::new(self.expansion_card(root, expansion, &view)),
+                            notices: checked.notices.iter().map(Into::into).collect(),
+                        });
+                return end;
+            }
+        };
+        let card = Box::new(match &result {
+            // The switch reports the judgment made while it still held the installation.
+            ExpansionOutcome::Switched(switched) => {
+                expansion_cards::card(root, &switched.status, &view)
+            }
+            _ => self.expansion_card(root, expansion, &view),
+        });
+        let expansion = expansion.into();
+        let (result, changed) = match result {
+            ExpansionOutcome::Installed(installed) => (
+                JobResult::ExpansionInstalled {
+                    expansion,
+                    change: installed.change.as_str(),
+                    tree: installed.tree.into(),
+                    card,
+                    notices: installed.notices.iter().map(Into::into).collect(),
+                },
+                true,
+            ),
+            ExpansionOutcome::Removed(removed) => {
+                let changed = !removed.retired.is_empty()
+                    || removed
+                        .checked
+                        .as_ref()
+                        .is_some_and(|checked| checked.receipt.is_some());
+                let notices = removed
+                    .checked
+                    .iter()
+                    .flat_map(|checked| &checked.notices)
+                    .chain(&removed.notices)
+                    .map(Into::into)
+                    .collect();
+                (
+                    JobResult::ExpansionRemoved {
+                        expansion,
+                        retired: removed.retired,
+                        kept: removed.kept,
+                        checked: removed.checked.as_ref().map(Into::into),
+                        card,
+                        notices,
+                    },
+                    changed,
+                )
+            }
+            ExpansionOutcome::Switched(switched) => (
+                JobResult::ExpansionSwitched {
+                    expansion,
+                    tree: switched.tree.into(),
+                    renamed: switched.renamed,
+                    card,
+                    notices: switched.notices.iter().map(Into::into).collect(),
+                },
+                switched.renamed,
+            ),
+            ExpansionOutcome::Checked(checked) => {
+                let changed = checked.receipt.is_some();
+                (
+                    JobResult::ExpansionChecked {
+                        expansion,
+                        checked: (&checked).into(),
+                        card,
+                        notices: checked.notices.iter().map(Into::into).collect(),
+                    },
+                    changed,
+                )
+            }
+            ExpansionOutcome::Recorded { recorded, changed } => (
+                JobResult::ExpansionRecorded {
+                    expansion,
+                    card,
+                    notices: recorded.notices.iter().map(Into::into).collect(),
+                },
+                changed,
+            ),
+        };
+        if let Err(error) = PrefsRecord::new(&self.prefs, &self.now).installed(root) {
+            self.log.line(
+                Level::Warn,
+                &format!("Recording expansion installation: {error}"),
+            );
+        }
+        self.move_log(&view);
+        succeeded(
+            result,
+            if changed {
+                ChangesView::Committed
+            } else {
+                ChangesView::None
+            },
+        )
+    }
+
     fn run(&self, plan: StoredPlan, job: &Job<'_>) -> JobEnd {
         let mut record = PrefsRecord::new(&self.prefs, &self.now);
         match plan {
+            StoredPlan::Expansion {
+                folder,
+                expansion,
+                dump,
+                change,
+            } => {
+                let result = match change {
+                    PlannedChange::Add => {
+                        expansions::install(&folder, expansion, &dump, &self.running, job)
+                    }
+                    PlannedChange::Repair | PlannedChange::Replace => {
+                        expansions::repair(&folder, expansion, &dump, &self.running, job)
+                    }
+                };
+                self.finish_expansion(&folder, expansion, result.map(ExpansionOutcome::Installed))
+            }
+            StoredPlan::ExpansionChange {
+                folder,
+                expansion,
+                request,
+            } => {
+                let result = match request {
+                    ChangeRequest::Remove => {
+                        expansions::remove(&folder, expansion, &self.running, job)
+                            .map(ExpansionOutcome::Removed)
+                    }
+                    ChangeRequest::Keep(tree) => {
+                        expansions::keep(&folder, expansion, tree, &self.running, job)
+                            .map(ExpansionOutcome::Removed)
+                    }
+                    ChangeRequest::Enable(enabled) => {
+                        expansions::set_enabled(&folder, expansion, enabled, &self.running, job)
+                            .map(ExpansionOutcome::Switched)
+                    }
+                    ChangeRequest::Check(tree) => {
+                        expansions::check(&folder, expansion, tree, &self.running, job)
+                            .map(ExpansionOutcome::Checked)
+                    }
+                    ChangeRequest::Forget => {
+                        let progress = ForgetProgress {
+                            inner: job.progress,
+                            wrote: AtomicBool::new(false),
+                        };
+                        let observed = Job {
+                            cancel: job.cancel,
+                            progress: &progress,
+                        };
+                        expansions::forget_dump(&folder, expansion, &self.running, &observed).map(
+                            |recorded| ExpansionOutcome::Recorded {
+                                recorded,
+                                changed: progress.wrote.load(Ordering::Acquire),
+                            },
+                        )
+                    }
+                    ChangeRequest::Adopt => {
+                        expansions::adopt(&folder, expansion, &self.running, job).map(|recorded| {
+                            ExpansionOutcome::Recorded {
+                                recorded,
+                                changed: true,
+                            }
+                        })
+                    }
+                };
+                self.finish_expansion(&folder, expansion, result)
+            }
             StoredPlan::Install {
                 folder,
                 plan,
@@ -979,6 +1278,40 @@ impl Shared {
                 }
             }
         }
+    }
+}
+
+enum ExpansionOutcome {
+    Installed(expansions::ExpansionInstalled),
+    Removed(expansions::ExpansionRemoved),
+    Switched(expansions::ExpansionSwitched),
+    Checked(expansions::ExpansionChecked),
+    Recorded {
+        recorded: expansions::ExpansionRecorded,
+        changed: bool,
+    },
+}
+
+struct ForgetProgress<'a> {
+    inner: &'a dyn Progress,
+    wrote: AtomicBool,
+}
+impl Progress for ForgetProgress<'_> {
+    fn phase(&self, phase: PhaseId) {
+        // A no-op returns before this phase; the saved plan can be stale by worker time.
+        if phase == expansions::FORGET {
+            self.wrote.store(true, Ordering::Release);
+        }
+        self.inner.phase(phase);
+    }
+    fn advance(&self, done: u64, total: u64, item: Option<&RelPath>) {
+        self.inner.advance(done, total, item);
+    }
+    fn hold(&self, hold: Hold) {
+        self.inner.hold(hold);
+    }
+    fn resumed(&self) {
+        self.inner.resumed();
     }
 }
 
@@ -1270,6 +1603,600 @@ pub(crate) mod tests {
 
     fn journal_path(root: &Path, name: &str) -> PathBuf {
         root.join(STATE_DIR).join(JOURNAL_DIR).join(name)
+    }
+
+    #[test]
+    fn expansion_reads_are_lock_free_and_grant_no_write_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let fixture = installed(&dir.path().join("game"));
+        let session = session(dir.path(), &dir.path().join("elsewhere"));
+        let folder_lock = InstallFolder::at(&fixture.root).unwrap().lock().unwrap();
+        drop(folder_lock);
+        let before = snapshot(&fixture.root).unwrap();
+        let folder_lock = InstallFolder::at(&fixture.root).unwrap().lock().unwrap();
+        let cards = session.expansions_status(&fixture.root).unwrap();
+        assert_eq!(
+            cards.map(|card| card.expansion),
+            [ExpansionId::N64, ExpansionId::Dreamcast]
+        );
+        assert_eq!(
+            session
+                .plan_expansion_change(&fixture.root, ExpansionId::N64, ChangeRequestView::Remove)
+                .unwrap_err()
+                .rule,
+            "pathNotGiven"
+        );
+        assert_eq!(
+            session
+                .plan_expansion(&fixture.root, ExpansionId::N64, &dir.path().join("dump"))
+                .unwrap_err()
+                .rule,
+            "pathNotGiven"
+        );
+        for path in [
+            "relative",
+            "https://example.invalid/game",
+            "/bad\0path",
+            r"\\?\C:\game",
+        ] {
+            assert_eq!(
+                session.expansions_status(Path::new(path)).unwrap_err().rule,
+                "pathRefused"
+            );
+            assert_eq!(
+                session
+                    .plan_expansion_change(
+                        Path::new(path),
+                        ExpansionId::N64,
+                        ChangeRequestView::Remove
+                    )
+                    .unwrap_err()
+                    .rule,
+                "pathRefused"
+            );
+        }
+        drop(folder_lock);
+        assert_eq!(snapshot(&fixture.root).unwrap(), before);
+    }
+
+    #[cfg(feature = "test-hooks")]
+    mod expansions {
+        use super::*;
+        use crate::expansion_cards::CardAction;
+        use crate::view::input::TreeNameView;
+        use gdl_fixtures::{DiscSet, Edc, expansion_rom};
+        use gdl_install::expansions::{
+            self as library, EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF, TreeName,
+        };
+
+        fn dump(root: &Path, expansion: ExpansionId) -> PathBuf {
+            fs::create_dir_all(root).unwrap();
+            match expansion {
+                ExpansionId::N64 => {
+                    let path = root.join("synthetic.z64");
+                    fs::write(&path, expansion_rom().bytes).unwrap();
+                    path
+                }
+                ExpansionId::Dreamcast => DiscSet::full(Edc::Computed)
+                    .with_audio_files()
+                    .write(root)
+                    .unwrap(),
+            }
+        }
+
+        fn done(events: &[JobEvent], expected: ChangesView) -> &JobResult {
+            match events.last().unwrap() {
+                JobEvent::Finished {
+                    outcome: Outcome::Succeeded,
+                    changes,
+                    result: Some(result),
+                    error: None,
+                    ..
+                } => {
+                    assert_eq!(*changes, expected);
+                    result
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+
+        fn changed(
+            session: &Session,
+            folder: &Path,
+            expansion: ExpansionId,
+            request: ChangeRequestView,
+        ) -> Vec<JobEvent> {
+            let plan = session
+                .plan_expansion_change(folder, expansion, request)
+                .unwrap();
+            let events = run(session, &plan.plan_id);
+            let mut previous = 0;
+            for event in &events {
+                if let JobEvent::Phase {
+                    id,
+                    unit,
+                    cancellable,
+                    ..
+                } = event
+                {
+                    let index = plan
+                        .phases
+                        .iter()
+                        .position(|phase| phase.id == *id)
+                        .unwrap();
+                    assert!(index >= previous, "{events:?}");
+                    let phase = &plan.phases[index];
+                    assert_eq!((*unit, *cancellable), (phase.unit, phase.cancellable));
+                    previous = index;
+                }
+            }
+            let ids: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    JobEvent::Phase { id, .. } => Some(*id),
+                    _ => None,
+                })
+                .collect();
+            let expected: &[&str] = match request {
+                ChangeRequestView::Check { .. } => &["checkInstalled", "verify"],
+                _ if plan.nothing_to_do => &["checkInstalled"],
+                ChangeRequestView::Remove => &["checkInstalled", "remove", "cleanup"],
+                ChangeRequestView::Keep { .. } => {
+                    &["checkInstalled", "verify", "remove", "cleanup"]
+                }
+                ChangeRequestView::Enable { .. } => &["checkInstalled", "toggle"],
+                ChangeRequestView::Forget => &["checkInstalled", "forget"],
+                ChangeRequestView::Adopt => &["checkInstalled", "verify", "adopt"],
+            };
+            assert_eq!(ids, expected);
+            events
+        }
+
+        fn add(session: &Session, folder: &Path, expansion: ExpansionId, source: &Path) {
+            session.given(folder);
+            let plan = session.plan_expansion(folder, expansion, source).unwrap();
+            assert_eq!(plan.change, "add");
+            let events = run(session, &plan.plan_id);
+            assert!(matches!(
+                done(&events, ChangesView::Committed),
+                JobResult::ExpansionInstalled { change: "add", .. }
+            ));
+            let ids: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    JobEvent::Phase { id, .. } => Some(*id),
+                    _ => None,
+                })
+                .collect();
+            let read = match expansion {
+                ExpansionId::N64 => "readCartridge",
+                ExpansionId::Dreamcast => "readDisc",
+            };
+            assert_eq!(
+                ids,
+                [
+                    "checkInstalled",
+                    read,
+                    "unpack",
+                    "check",
+                    "publish",
+                    "cleanup"
+                ]
+            );
+            assert_eq!(
+                session
+                    .start(&plan.plan_id, Arc::new(Heard::default()))
+                    .unwrap_err()
+                    .rule,
+                "planUnknown"
+            );
+        }
+
+        #[test]
+        fn both_sources_install_repair_off_check_forget_and_remove() {
+            for expansion in [ExpansionId::N64, ExpansionId::Dreamcast] {
+                let dir = tempfile::tempdir().unwrap();
+                let fixture = installed(&dir.path().join("game"));
+                let session = session(dir.path(), &fixture.root);
+                let source = dump(&dir.path().join("dump"), expansion);
+                add(&session, &fixture.root, expansion, &source);
+                let cards = session.expansions_status(&fixture.root).unwrap();
+                assert_eq!(
+                    cards.map(|card| card.expansion),
+                    [ExpansionId::N64, ExpansionId::Dreamcast]
+                );
+                let events = changed(
+                    &session,
+                    &fixture.root,
+                    expansion,
+                    ChangeRequestView::Enable { enabled: false },
+                );
+                assert!(
+                    matches!(done(&events, ChangesView::Committed), JobResult::ExpansionSwitched { tree: TreeNameView::Off, renamed: true, card, .. } if card.state == "off")
+                );
+                let events = changed(
+                    &session,
+                    &fixture.root,
+                    expansion,
+                    ChangeRequestView::Enable { enabled: false },
+                );
+                assert!(matches!(
+                    done(&events, ChangesView::None),
+                    JobResult::ExpansionSwitched { renamed: false, .. }
+                ));
+                let repair = session
+                    .plan_expansion(&fixture.root, expansion, &source)
+                    .unwrap();
+                assert_eq!(repair.change, "repair");
+                assert_eq!(repair.tree, TreeNameView::Off);
+                let events = run(&session, &repair.plan_id);
+                assert!(matches!(
+                    done(&events, ChangesView::Committed),
+                    JobResult::ExpansionInstalled {
+                        change: "repair",
+                        tree: TreeNameView::Off,
+                        ..
+                    }
+                ));
+                let events = changed(
+                    &session,
+                    &fixture.root,
+                    expansion,
+                    ChangeRequestView::Check { tree: None },
+                );
+                assert!(
+                    matches!(done(&events, ChangesView::Committed), JobResult::ExpansionChecked { checked, .. } if checked.intact && checked.recorded)
+                );
+                let stale = session
+                    .plan_expansion_change(&fixture.root, expansion, ChangeRequestView::Forget)
+                    .unwrap();
+                assert!(!stale.nothing_to_do);
+                let events = changed(
+                    &session,
+                    &fixture.root,
+                    expansion,
+                    ChangeRequestView::Forget,
+                );
+                assert!(
+                    matches!(done(&events, ChangesView::Committed), JobResult::ExpansionRecorded { card, .. } if !card.receipt.as_ref().unwrap().remembers_dump)
+                );
+                let events = run(&session, &stale.plan_id);
+                done(&events, ChangesView::None);
+                let name = Expansion::from(expansion).as_str();
+                fs::write(fixture.root.join(name).join("player-note.txt"), b"kept").unwrap();
+                let events = changed(
+                    &session,
+                    &fixture.root,
+                    expansion,
+                    ChangeRequestView::Remove,
+                );
+                assert!(
+                    matches!(done(&events, ChangesView::Committed), JobResult::ExpansionRemoved { kept, card, .. } if kept == &["player-note.txt"] && card.state == "absent")
+                );
+                assert_eq!(
+                    fs::read(fixture.root.join(name).join("player-note.txt")).unwrap(),
+                    b"kept"
+                );
+                let entry = session
+                    .shared
+                    .prefs
+                    .read()
+                    .installations
+                    .into_iter()
+                    .find(|entry| entry.path == shown(&fixture.root))
+                    .unwrap();
+                assert!(entry.last_used.is_some());
+            }
+        }
+
+        #[test]
+        fn a_foreign_tree_is_found_checked_and_adopted() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = installed(&dir.path().join("game"));
+            let session = session(dir.path(), &fixture.root);
+            let source = dump(&dir.path().join("dump"), ExpansionId::N64);
+            add(&session, &fixture.root, ExpansionId::N64, &source);
+            let folder = fixture.root.join("n64");
+            fs::remove_file(folder.join(EXPANSION_RECEIPT)).unwrap();
+            let before = snapshot(&folder).unwrap();
+            let [card, _] = session.expansions_status(&fixture.root).unwrap();
+            assert_eq!(card.state, "foreign");
+            assert_eq!(
+                card.actions,
+                [CardAction::Adopt, CardAction::Replace, CardAction::Leave]
+            );
+            let events = changed(
+                &session,
+                &fixture.root,
+                ExpansionId::N64,
+                ChangeRequestView::Check { tree: None },
+            );
+            assert!(
+                matches!(done(&events, ChangesView::None), JobResult::ExpansionChecked { checked, .. } if checked.intact && !checked.recorded)
+            );
+            assert_eq!(snapshot(&folder).unwrap(), before);
+            let events = changed(
+                &session,
+                &fixture.root,
+                ExpansionId::N64,
+                ChangeRequestView::Adopt,
+            );
+            assert!(
+                matches!(done(&events, ChangesView::Committed), JobResult::ExpansionRecorded { card, .. } if card.state == "on" && !card.receipt.as_ref().unwrap().remembers_dump)
+            );
+        }
+
+        #[test]
+        fn a_foreign_tree_can_be_replaced_and_a_conflict_keeps_only_the_chosen_tree() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = installed(&dir.path().join("game"));
+            let session = session(dir.path(), &fixture.root);
+            session.given(&fixture.root);
+            let source = dump(&dir.path().join("dump"), ExpansionId::N64);
+            let folder = fixture.root.join("n64");
+            fs::create_dir_all(folder.join(EXTRACTED)).unwrap();
+            fs::write(folder.join(EXTRACTED).join("foreign.txt"), b"replace").unwrap();
+            let plan = session
+                .plan_expansion(&fixture.root, ExpansionId::N64, &source)
+                .unwrap();
+            assert_eq!(plan.change, "replace");
+            let events = run(&session, &plan.plan_id);
+            assert!(matches!(
+                done(&events, ChangesView::Committed),
+                JobResult::ExpansionInstalled {
+                    change: "replace",
+                    ..
+                }
+            ));
+            fs::create_dir(folder.join(EXTRACTED_OFF)).unwrap();
+            fs::write(folder.join(EXTRACTED_OFF).join("other.txt"), b"other").unwrap();
+            let [card, _] = session.expansions_status(&fixture.root).unwrap();
+            assert_eq!(card.state, "conflict");
+            let sizes = card.sizes.unwrap();
+            assert!(sizes.on.unwrap().bytes > 0);
+            assert_eq!(sizes.off.unwrap().bytes, 5);
+            let events = changed(
+                &session,
+                &fixture.root,
+                ExpansionId::N64,
+                ChangeRequestView::Keep {
+                    tree: TreeNameView::On,
+                },
+            );
+            assert!(
+                matches!(done(&events, ChangesView::Committed), JobResult::ExpansionRemoved { retired, checked: Some(checked), .. } if retired == &[EXTRACTED_OFF] && checked.recorded && checked.intact)
+            );
+            assert!(!folder.join(EXTRACTED_OFF).exists());
+            let events = changed(
+                &session,
+                &fixture.root,
+                ExpansionId::N64,
+                ChangeRequestView::Keep {
+                    tree: TreeNameView::On,
+                },
+            );
+            done(&events, ChangesView::None);
+        }
+
+        #[test]
+        fn plans_name_their_folder_and_workers_refuse_a_tree_that_arrives_later() {
+            let dir = tempfile::tempdir().unwrap();
+            let first = installed(&dir.path().join("first"));
+            let second = installed(&dir.path().join("second"));
+            let session = session(dir.path(), &first.root);
+            session.given(&second.root);
+            let source = dump(&dir.path().join("dump"), ExpansionId::N64);
+            let plan = session
+                .plan_expansion(&second.root, ExpansionId::N64, &source)
+                .unwrap();
+            let planted = second.root.join("n64").join(EXTRACTED);
+            fs::create_dir_all(&planted).unwrap();
+            fs::write(planted.join("keep.txt"), b"keep").unwrap();
+            let events = run(&session, &plan.plan_id);
+            assert!(
+                matches!(events.last(), Some(JobEvent::Finished { outcome: Outcome::Failed, changes: ChangesView::None, error: Some(error), .. }) if error.rule == "present")
+            );
+            assert!(!first.root.join("n64").exists());
+            assert_eq!(fs::read(planted.join("keep.txt")).unwrap(), b"keep");
+        }
+
+        #[test]
+        fn a_switch_returns_the_status_it_read_under_its_lock() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = installed(&dir.path().join("game"));
+            let session = session(dir.path(), &fixture.root);
+            let source = dump(&dir.path().join("dump"), ExpansionId::N64);
+            add(&session, &fixture.root, ExpansionId::N64, &source);
+            let switched = library::set_enabled(
+                &fixture.root,
+                Expansion::N64,
+                false,
+                &session.shared.running,
+                &Job {
+                    cancel: &Cancel::default(),
+                    progress: &NoProgress,
+                },
+            )
+            .unwrap();
+            fs::rename(
+                fixture.root.join("n64").join(EXTRACTED_OFF),
+                fixture.root.join("n64").join(EXTRACTED),
+            )
+            .unwrap();
+            assert_eq!(
+                session.expansions_status(&fixture.root).unwrap()[0].state,
+                "on"
+            );
+            let end = session.shared.finish_expansion(
+                &fixture.root,
+                Expansion::N64,
+                Ok(ExpansionOutcome::Switched(switched)),
+            );
+            assert!(
+                matches!(end.result, Some(JobResult::ExpansionSwitched { card, .. }) if card.state == "off")
+            );
+        }
+
+        #[test]
+        fn a_newer_receipt_makes_the_card_read_only_and_the_worker_refuses_it() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = installed(&dir.path().join("game"));
+            let session = session(dir.path(), &fixture.root);
+            let source = dump(&dir.path().join("dump"), ExpansionId::N64);
+            add(&session, &fixture.root, ExpansionId::N64, &source);
+            let plan = session
+                .plan_expansion_change(&fixture.root, ExpansionId::N64, ChangeRequestView::Remove)
+                .unwrap();
+            let receipt = fixture.root.join("n64").join(EXPANSION_RECEIPT);
+            let mut value: Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+            value["minLauncher"] = json!("99.0.0");
+            fs::write(&receipt, pretty_json(&value)).unwrap();
+            let before = snapshot(&fixture.root.join("n64")).unwrap();
+            let [card, _] = session.expansions_status(&fixture.root).unwrap();
+            assert_eq!(card.state, "newer");
+            assert!(card.actions.iter().all(|action| matches!(
+                action,
+                CardAction::OpenInstalledLauncher | CardAction::UpdateLauncher
+            )));
+            let events = run(&session, &plan.plan_id);
+            assert!(
+                matches!(events.last(), Some(JobEvent::Finished { outcome: Outcome::Failed, changes: ChangesView::None, error: Some(error), .. }) if error.rule == "newerReceipt")
+            );
+            assert_eq!(snapshot(&fixture.root.join("n64")).unwrap(), before);
+        }
+
+        #[test]
+        fn an_expansion_waiting_for_the_lock_can_cancel_without_changing_its_tree() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = installed(&dir.path().join("game"));
+            let session = session(dir.path(), &fixture.root);
+            let source = dump(&dir.path().join("dump"), ExpansionId::N64);
+            add(&session, &fixture.root, ExpansionId::N64, &source);
+            let plan = session
+                .plan_expansion_change(&fixture.root, ExpansionId::N64, ChangeRequestView::Remove)
+                .unwrap();
+            let before = snapshot(&fixture.root.join("n64")).unwrap();
+            let folder_lock = InstallFolder::at(&fixture.root).unwrap().lock().unwrap();
+            let heard = Arc::new(Heard::default());
+            let id = session.start(&plan.plan_id, heard.clone()).unwrap();
+            let held = heard.held();
+            let cancelled = session.cancel(&id);
+            drop(folder_lock);
+            assert!(session.wait_idle(WAIT));
+            assert!(held);
+            assert!(cancelled.unwrap());
+            assert!(matches!(
+                heard.events().last(),
+                Some(JobEvent::Finished {
+                    outcome: Outcome::Cancelled,
+                    changes: ChangesView::None,
+                    error: None,
+                    ..
+                })
+            ));
+            assert_eq!(snapshot(&fixture.root.join("n64")).unwrap(), before);
+        }
+
+        #[test]
+        fn a_failed_keep_keeps_its_recorded_check_and_notices_beside_the_error() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = installed(&dir.path().join("game"));
+            let session = session(dir.path(), &fixture.root);
+            let source = dump(&dir.path().join("dump"), ExpansionId::N64);
+            add(&session, &fixture.root, ExpansionId::N64, &source);
+            let mut checked = library::check(
+                &fixture.root,
+                Expansion::N64,
+                Some(TreeName::On),
+                &session.shared.running,
+                &Job {
+                    cancel: &Cancel::default(),
+                    progress: &NoProgress,
+                },
+            )
+            .unwrap();
+            checked.notices.push(library::ExpansionNotice::CleanupLeft {
+                detail: "synthetic cleanup refusal".into(),
+            });
+            let end = session.shared.finish_expansion(
+                &fixture.root,
+                Expansion::N64,
+                Err(ExpansionFailure {
+                    error: library::ExpansionError::Taken {
+                        path: fixture.root.join("n64").join(EXTRACTED_OFF),
+                    },
+                    changes: gdl_install::Changes::RolledBack,
+                    checked: Some(Box::new(checked)),
+                }),
+            );
+            assert_eq!(end.outcome, Outcome::Failed);
+            assert_eq!(end.changes, ChangesView::RolledBack);
+            assert_eq!(end.error.unwrap().changes, Some(ChangesView::RolledBack));
+            assert!(
+                matches!(end.result, Some(JobResult::ExpansionChecked { checked, notices, .. }) if checked.recorded && notices.len() == 1 && notices[0].rule == "cleanupLeft")
+            );
+        }
+
+        #[test]
+        fn the_testers_switch_changes_only_the_ribbon() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = installed(&dir.path().join("game"));
+            let hidden = session(&dir.path().join("hidden"), &fixture.root);
+            let visible = Session::new(
+                env(&dir.path().join("visible")),
+                &WindowArgs {
+                    directory: Some(fixture.root.clone()),
+                    expansions: Some(true),
+                    ..WindowArgs::default()
+                },
+                StartHint::None,
+            );
+            let mut hidden_view = serde_json::to_value(hidden.open().unwrap()).unwrap();
+            let visible_view = serde_json::to_value(visible.open().unwrap()).unwrap();
+            assert_eq!(hidden_view["expansionsShown"], false);
+            assert_eq!(hidden_view["prefs"]["showExpansions"], false);
+            assert_eq!(visible_view["prefs"]["showExpansions"], true);
+            hidden_view["expansionsShown"] = json!(true);
+            hidden_view["prefs"]["showExpansions"] = json!(true);
+            assert_eq!(hidden_view, visible_view);
+            assert_eq!(visible.shared.prefs.read().show_expansions, Some(true));
+            assert_eq!(
+                hidden.expansions_status(&fixture.root).unwrap(),
+                visible.expansions_status(&fixture.root).unwrap()
+            );
+            let source = dump(&dir.path().join("dump"), ExpansionId::N64);
+            let mut a = hidden
+                .plan_expansion(&fixture.root, ExpansionId::N64, &source)
+                .unwrap();
+            let b = visible
+                .plan_expansion(&fixture.root, ExpansionId::N64, &source)
+                .unwrap();
+            let id = a.plan_id.clone();
+            a.plan_id.clone_from(&b.plan_id);
+            // Other tests and applications can allocate space between these two measurements.
+            assert!(a.available_bytes >= a.needed_bytes);
+            assert!(b.available_bytes >= b.needed_bytes);
+            a.available_bytes = b.available_bytes;
+            assert_eq!(a, b);
+            let events = run(&hidden, &id);
+            done(&events, ChangesView::Committed);
+            let mut a = hidden
+                .plan_expansion_change(
+                    &fixture.root,
+                    ExpansionId::N64,
+                    ChangeRequestView::Enable { enabled: false },
+                )
+                .unwrap();
+            let b = visible
+                .plan_expansion_change(
+                    &fixture.root,
+                    ExpansionId::N64,
+                    ChangeRequestView::Enable { enabled: false },
+                )
+                .unwrap();
+            a.plan_id.clone_from(&b.plan_id);
+            assert_eq!(a, b);
+        }
     }
 
     #[cfg(feature = "test-hooks")]
@@ -3179,6 +4106,11 @@ pub(crate) mod tests {
             let home = session.open().unwrap().start;
             assert_eq!(home.mode, Mode::Launch);
             assert_eq!(home.cleanup_pending, opened.cleanup_pending);
+            let [card, _] = session.expansions_status(&folder).unwrap();
+            assert_eq!(card.state, "installing");
+            assert_eq!(card.reason, Some("journalUnreadable"));
+            assert!(card.actions.is_empty());
+            assert!(!card.cleanup_pending);
             assert_eq!(
                 session.plan_recover(&folder).unwrap_err().rule,
                 "notRecoverable"
