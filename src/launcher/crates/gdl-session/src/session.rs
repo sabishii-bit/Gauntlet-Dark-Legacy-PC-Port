@@ -329,7 +329,12 @@ impl Session {
             0,
         )
         .map_err(|error| LauncherError::destination(&error))?;
-        Ok(InstallStatus::from_reports(&inspection, &report))
+        let status = InstallStatus::from_reports(&inspection, &report);
+        if status.suggested.is_some() && self.check_given(path.as_path()).is_ok() {
+            // Only a folder already chosen in Rust can authorize its fixed installation child.
+            self.given(&path.as_path().join(startup::DEFAULT_FOLDER));
+        }
+        Ok(status)
     }
 
     /// Finds the chosen installation or its first direct child, with no recursive search.
@@ -2103,6 +2108,44 @@ pub(crate) mod tests {
             assert!(status.ready);
             assert_eq!(status.available_bytes, Some(1234));
             assert_eq!(status.suggested, None);
+        }
+
+        #[test]
+        fn a_chosen_collision_authorizes_only_its_fixed_suggested_child() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("chosen");
+            fs::create_dir_all(root.join(STATE_DIR)).unwrap();
+            fs::write(root.join(STATE_DIR).join("players-file"), b"keep").unwrap();
+            let before = snapshot(&root).unwrap();
+            let (session, source) = install_session(dir.path(), &dir.path().join("elsewhere"));
+            let child = root.join(startup::DEFAULT_FOLDER);
+            let read = session.install_inspect(&root).unwrap();
+            assert_eq!(read.suggested, Some(shown(&child)));
+            assert_eq!(
+                session.plan_install(&source, &child).unwrap_err().rule,
+                "pathNotGiven"
+            );
+
+            session.given(&root);
+            assert_eq!(
+                session.plan_install(&source, &child).unwrap_err().rule,
+                "pathNotGiven"
+            );
+            assert_eq!(
+                session.install_inspect(&root).unwrap().suggested,
+                read.suggested
+            );
+            let plan = session.plan_install(&source, &child).unwrap();
+            assert!(plan.ready);
+            assert_eq!(plan.destination, shown(&child));
+            assert_eq!(
+                session
+                    .plan_install(&source, &root.join("other"))
+                    .unwrap_err()
+                    .rule,
+                "pathNotGiven"
+            );
+            assert_eq!(snapshot(&root).unwrap(), before);
         }
 
         #[test]
