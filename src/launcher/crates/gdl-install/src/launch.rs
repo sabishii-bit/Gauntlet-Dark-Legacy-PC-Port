@@ -126,13 +126,16 @@ pub fn launch(
 
 /// Starts a game through `start`, after preparing its command and output, so that cleanup after
 /// a failed start follows the same path as a real system refusal.
-fn launch_with(
+fn launch_with<F>(
     folder: &InstallFolder,
     running: &Version,
     options: &LaunchOptions,
     env: &[(OsString, OsString)],
-    start: &dyn Fn(&mut Command, bool) -> io::Result<(Child, bool)>,
-) -> Result<GameProcess, LaunchError> {
+    start: &F,
+) -> Result<GameProcess, LaunchError>
+where
+    F: Fn(&mut Command, bool) -> io::Result<(Child, bool)>,
+{
     let game = folder.installed(running).map_err(|error| match error {
         ReceiptError::GameMissing { executable } => LaunchError::Missing { executable },
         other => LaunchError::Receipt(other),
