@@ -1254,6 +1254,72 @@ mod tests {
         assert_eq!(snapshot(dir.path()).unwrap(), before);
     }
 
+    #[test]
+    fn a_payload_collision_allows_a_child_but_installation_state_refuses_it() {
+        const SUGGESTED_CHILD: &str = "Gauntlet Dark Legacy";
+        const AVAILABLE: u64 = 4096;
+
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("chosen");
+        fs::create_dir(&parent).unwrap();
+        fs::write(parent.join(NAMES[0]), b"kept").unwrap();
+        let child = parent.join(SUGGESTED_CHILD);
+        let checks = FolderChecks {
+            probe: &|path, probed| {
+                assert_eq!(path, parent.as_path());
+                assert_eq!(probed, ProbedFolder::AboveDestination);
+                Ok(WRITABLE)
+            },
+            volume: &|_| {
+                Ok(Volume {
+                    available: AVAILABLE,
+                    noexec: false,
+                })
+            },
+            refuse_folded_case: cfg!(target_os = "linux"),
+            refuse_noexec: cfg!(target_os = "linux"),
+            legends_copies: &no_legends_copies,
+            #[cfg(windows)]
+            known_folders: &Vec::new,
+            #[cfg(windows)]
+            cloud_roots: &Vec::new,
+            #[cfg(windows)]
+            windows_build: &|| FIRST_UTF8_BUILD,
+        };
+        let parent_report = report_with(
+            &parent,
+            &names_of(&NAMES),
+            0,
+            &checks,
+            DestinationCheck::ReadOnly,
+        )
+        .unwrap();
+        assert_eq!(
+            parent_report.blockers,
+            [Blocker::Collision {
+                names: vec![NAMES[0].into()]
+            }]
+        );
+        let child_report = judge_with(&child, &names_of(&NAMES), 0, &checks).unwrap();
+        assert!(child_report.blockers.is_empty(), "{child_report:?}");
+        assert_eq!(child_report.probe, Some(WRITABLE));
+        assert!(!child.exists());
+
+        // Another installation's state remains an enclosing boundary even when a child
+        // would otherwise avoid all of the parent's payload collisions.
+        fs::create_dir(parent.join(STATE_DIR)).unwrap();
+        let child_report = judge_with(&child, &names_of(&NAMES), 0, &checks).unwrap();
+        assert_eq!(
+            child_report.blockers,
+            [Blocker::InsideInstallation {
+                path: parent.clone()
+            }]
+        );
+        assert_eq!(child_report.probe, None);
+        assert!(!child.exists());
+        assert_eq!(fs::read(parent.join(NAMES[0])).unwrap(), b"kept");
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_missing_drive_is_unreachable() {

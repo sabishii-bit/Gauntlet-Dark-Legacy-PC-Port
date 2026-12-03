@@ -2222,12 +2222,32 @@ pub(crate) mod tests {
         fn a_chosen_collision_authorizes_only_its_fixed_suggested_child() {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().join("chosen");
-            fs::create_dir_all(root.join(STATE_DIR)).unwrap();
-            fs::write(root.join(STATE_DIR).join("players-file"), b"keep").unwrap();
+            fs::create_dir_all(root.join("Gauntlet")).unwrap();
+            fs::write(root.join("Gauntlet").join("players-file"), b"keep").unwrap();
             let before = snapshot(&root).unwrap();
             let (session, source) = install_session(dir.path(), &dir.path().join("elsewhere"));
             let child = root.join(startup::DEFAULT_FOLDER);
-            let read = session.install_inspect(&root).unwrap();
+            let inspect = || {
+                session.install_inspect_with(&root, |_, _, _| {
+                    Ok(DestinationReport {
+                        path: root.clone(),
+                        exists: Some(true),
+                        nearest_existing: Some(root.clone()),
+                        available_bytes: Some(1234),
+                        root_utf16: None,
+                        probe: None,
+                        noexec: None,
+                        blockers: vec![gdl_install::Blocker::Collision {
+                            names: vec!["Gauntlet".into()],
+                        }],
+                        warnings: Vec::new(),
+                        components: Vec::new(),
+                        onedrive_variables: Vec::new(),
+                        cloud_roots: Vec::new(),
+                    })
+                })
+            };
+            let read = inspect().unwrap();
             assert_eq!(read.suggested, Some(shown(&child)));
             assert_eq!(
                 session.plan_install(&source, &child).unwrap_err().rule,
@@ -2239,10 +2259,7 @@ pub(crate) mod tests {
                 session.plan_install(&source, &child).unwrap_err().rule,
                 "pathNotGiven"
             );
-            assert_eq!(
-                session.install_inspect(&root).unwrap().suggested,
-                read.suggested
-            );
+            assert_eq!(inspect().unwrap().suggested, read.suggested);
             let plan = session.plan_install(&source, &child).unwrap();
             assert!(plan.ready);
             assert_eq!(plan.destination, shown(&child));
