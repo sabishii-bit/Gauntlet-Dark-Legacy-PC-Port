@@ -43,7 +43,7 @@ pub use compat::{
 };
 pub use destination::{
     Blocker, ComponentAttributes, DestinationError, DestinationReport, KnownFolder, Warning,
-    judge_destination,
+    inspect_destination, judge_destination,
 };
 pub use expansions::save_folder;
 #[cfg(feature = "test-hooks")]

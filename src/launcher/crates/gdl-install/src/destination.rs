@@ -1,9 +1,7 @@
-//! Judging a folder chosen to install into, before anything is written there: what refuses an
-//! install there, what a player should be warned of, and what the judging found, for an install's
-//! plan and for a report of the folder. Nothing is written but the entries a folder probe makes
-//! and removes at once, and the removal of those an earlier probe left in the folder it probes,
-//! and nothing at all in a folder the launcher must not write into: once such a folder is found,
-//! the judging ends.
+//! Reading a destination's refusals and warnings, and probing an authorized destination for an
+//! installation plan. Read-only inspection leaves probe-dependent facts unknown. A full judgment
+//! may make and remove probe entries, including empty entries earlier probes left behind, but
+//! stops before writing into a folder the launcher must not change.
 
 use std::ffi::OsStr;
 use std::fmt;
@@ -562,6 +560,30 @@ pub fn judge_destination(
     judge_with(destination, names, needed_bytes, &FolderChecks::SHIPPED)
 }
 
+/// Reads the same destination facts as [`judge_destination`] without making or removing any
+/// entries. Writability and case handling remain unknown (`probe` is `None`); an authorized
+/// installation plan must still run the full judgment before it can be ready.
+pub fn inspect_destination(
+    destination: &Path,
+    names: &[RelPath],
+    needed_bytes: u64,
+) -> Result<DestinationReport, DestinationError> {
+    report_with(
+        destination,
+        names,
+        needed_bytes,
+        &FolderChecks::SHIPPED,
+        DestinationCheck::ReadOnly,
+    )
+}
+
+/// Whether a report may create and remove entries to measure the destination's filesystem.
+#[derive(Clone, Copy)]
+enum DestinationCheck {
+    ReadOnly,
+    Probe,
+}
+
 /// Judges `destination` as [`judge_destination`] does, asking the system through `checks`.
 pub(crate) fn judge_with(
     destination: &Path,
@@ -569,12 +591,29 @@ pub(crate) fn judge_with(
     needed_bytes: u64,
     checks: &FolderChecks<'_>,
 ) -> Result<DestinationReport, DestinationError> {
+    report_with(
+        destination,
+        names,
+        needed_bytes,
+        checks,
+        DestinationCheck::Probe,
+    )
+}
+
+/// Collects shared destination facts, probing only when the caller has authorized writes.
+fn report_with(
+    destination: &Path,
+    names: &[RelPath],
+    needed_bytes: u64,
+    checks: &FolderChecks<'_>,
+    access: DestinationCheck,
+) -> Result<DestinationReport, DestinationError> {
     #[cfg(windows)]
     platform::fail_critical_errors();
     let path = absolute_lexical(destination)
         .map_err(|source| DestinationError::io(destination, source))?;
     let mut report = DestinationReport::new(path);
-    judge_into(&mut report, names, needed_bytes, checks)?;
+    judge_into(&mut report, names, needed_bytes, checks, access)?;
     Ok(report)
 }
 
@@ -585,6 +624,7 @@ fn judge_into(
     names: &[RelPath],
     needed_bytes: u64,
     checks: &FolderChecks<'_>,
+    access: DestinationCheck,
 ) -> Result<(), DestinationError> {
     let path = report.path.clone();
     if let Some(name) = alpha_name_in(&path) {
@@ -667,22 +707,24 @@ fn judge_into(
         }
     }
     judge_length(report)?;
-    let probed = if exists {
-        ProbedFolder::Destination
-    } else {
-        ProbedFolder::AboveDestination
-    };
-    let probe = (checks.probe)(&nearest, probed).map_err(DestinationError::Files)?;
-    report.probe = Some(probe);
-    if !probe.writable {
-        report.blockers.push(Blocker::NotWritable {
-            path: nearest.clone(),
-        });
-    }
-    if probe.ignores_case && checks.refuse_folded_case {
-        report.blockers.push(Blocker::IgnoresCase {
-            path: nearest.clone(),
-        });
+    if let DestinationCheck::Probe = access {
+        let probed = if exists {
+            ProbedFolder::Destination
+        } else {
+            ProbedFolder::AboveDestination
+        };
+        let probe = (checks.probe)(&nearest, probed).map_err(DestinationError::Files)?;
+        report.probe = Some(probe);
+        if !probe.writable {
+            report.blockers.push(Blocker::NotWritable {
+                path: nearest.clone(),
+            });
+        }
+        if probe.ignores_case && checks.refuse_folded_case {
+            report.blockers.push(Blocker::IgnoresCase {
+                path: nearest.clone(),
+            });
+        }
     }
     let volume =
         (checks.volume)(&nearest).map_err(|source| DestinationError::io(&nearest, source))?;
@@ -922,8 +964,8 @@ mod tests {
     #[cfg(windows)]
     use gdl_files::MAX_INSTALL_ROOT_UTF16;
     use gdl_files::{
-        ALPHA_NAMES, Cancel, FilesError, FolderProbe, Job, NoProgress, PAYLOAD_NAMES, ProbedFolder,
-        RelPath, Volume, strip_verbatim,
+        ALPHA_NAMES, Cancel, FilesError, FolderProbe, Job, NoProgress, PAYLOAD_NAMES, PROBE_PREFIX,
+        ProbedFolder, RelPath, Volume, probe_folder, strip_verbatim,
     };
     use gdl_fixtures::{
         InstallFixture, MapKind, RuntimeFiles, append_sections, backdate, deny_writes,
@@ -934,10 +976,10 @@ mod tests {
     use gdl_release::Version;
 
     use super::{
-        Blocker, CLOUD_ATTRIBUTES, DestinationError, DestinationReport, FIRST_UTF8_BUILD,
-        FolderChecks, KnownFolder, OFFLINE, PINNED, RECALL_ON_DATA_ACCESS, RECALL_ON_OPEN,
-        UNPINNED, Warning, is_cloud_marked, judge_destination, judge_with, no_legends_copies,
-        non_ascii_warning, protection_of, under_cloud_roots,
+        Blocker, CLOUD_ATTRIBUTES, DestinationCheck, DestinationError, DestinationReport,
+        FIRST_UTF8_BUILD, FolderChecks, KnownFolder, OFFLINE, PINNED, RECALL_ON_DATA_ACCESS,
+        RECALL_ON_OPEN, UNPINNED, Warning, is_cloud_marked, judge_destination, judge_with,
+        no_legends_copies, non_ascii_warning, protection_of, report_with, under_cloud_roots,
     };
     use crate::MIN_LAUNCHER;
     use crate::catalog::LegendsCopy;
@@ -1089,6 +1131,127 @@ mod tests {
             assert!(report.components.is_empty());
             assert!(report.warnings.is_empty());
         }
+    }
+
+    #[test]
+    fn reading_a_destination_never_probes_it_or_its_existing_ancestor() {
+        const PROBE_FILE_SUFFIX: &str = "Abcd1234";
+        const PROBE_FOLDER_SUFFIX: &str = "Efgh5678";
+        const AVAILABLE: u64 = 4096;
+
+        for missing in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let top = dir.path();
+            let old_file = top.join(format!("{PROBE_PREFIX}{PROBE_FILE_SUFFIX}"));
+            let old_folder = top.join(format!("{PROBE_PREFIX}{PROBE_FOLDER_SUFFIX}"));
+            fs::write(&old_file, []).unwrap();
+            fs::create_dir(&old_folder).unwrap();
+            fs::write(top.join("kept.txt"), b"unchanged").unwrap();
+            backdate(top).unwrap();
+            let before = snapshot(top).unwrap();
+            let destination = if missing {
+                top.join("new").join("game")
+            } else {
+                top.to_path_buf()
+            };
+            let checks = FolderChecks {
+                probe: &probe_folder,
+                volume: &|_| {
+                    Ok(Volume {
+                        available: AVAILABLE,
+                        noexec: false,
+                    })
+                },
+                refuse_folded_case: cfg!(target_os = "linux"),
+                refuse_noexec: cfg!(target_os = "linux"),
+                legends_copies: &no_legends_copies,
+                #[cfg(windows)]
+                known_folders: &Vec::new,
+                #[cfg(windows)]
+                cloud_roots: &Vec::new,
+                #[cfg(windows)]
+                windows_build: &|| FIRST_UTF8_BUILD,
+            };
+
+            let report = report_with(
+                &destination,
+                &names_of(&NAMES),
+                0,
+                &checks,
+                DestinationCheck::ReadOnly,
+            )
+            .unwrap();
+            assert!(report.blockers.is_empty(), "{report:?}");
+            assert_eq!(report.exists, Some(!missing));
+            assert_eq!(report.nearest_existing.as_deref(), Some(top));
+            assert_eq!(report.available_bytes, Some(AVAILABLE));
+            assert_eq!(report.probe, None);
+            assert_eq!(snapshot(top).unwrap(), before);
+
+            // The same entries are old enough for a real probe to remove. This proves the
+            // read's unchanged snapshot covers probe cleanup as well as temporary writes.
+            let judged = judge_with(&destination, &names_of(&NAMES), 0, &checks).unwrap();
+            assert_eq!(judged.probe, Some(WRITABLE));
+            assert!(!old_file.exists());
+            assert!(!old_folder.exists());
+            assert_eq!(fs::read(top.join("kept.txt")).unwrap(), b"unchanged");
+            if missing {
+                assert!(!destination.exists());
+            }
+        }
+    }
+
+    #[test]
+    fn reading_keeps_name_and_volume_refusals_without_claiming_probe_results() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Gauntlet"), b"kept").unwrap();
+        backdate(dir.path()).unwrap();
+        let before = snapshot(dir.path()).unwrap();
+        let checks = FolderChecks {
+            probe: &|_, _| panic!("read-only inspection must not probe"),
+            volume: &|_| {
+                Ok(Volume {
+                    available: 0,
+                    noexec: true,
+                })
+            },
+            refuse_folded_case: true,
+            refuse_noexec: true,
+            legends_copies: &no_legends_copies,
+            #[cfg(windows)]
+            known_folders: &Vec::new,
+            #[cfg(windows)]
+            cloud_roots: &Vec::new,
+            #[cfg(windows)]
+            windows_build: &|| FIRST_UTF8_BUILD,
+        };
+        let report = report_with(
+            dir.path(),
+            &names_of(&NAMES),
+            NEEDED,
+            &checks,
+            DestinationCheck::ReadOnly,
+        )
+        .unwrap();
+        assert_eq!(
+            report.blockers,
+            [
+                Blocker::Collision {
+                    names: vec!["Gauntlet".into()]
+                },
+                Blocker::Noexec {
+                    path: dir.path().into()
+                },
+                Blocker::Space {
+                    needed: NEEDED,
+                    available: 0
+                },
+            ]
+        );
+        assert_eq!(report.probe, None);
+        assert_eq!(report.available_bytes, Some(0));
+        assert_eq!(report.noexec, Some(true));
+        assert_eq!(snapshot(dir.path()).unwrap(), before);
     }
 
     #[cfg(windows)]

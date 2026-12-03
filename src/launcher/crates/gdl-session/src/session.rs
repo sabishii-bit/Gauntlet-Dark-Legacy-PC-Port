@@ -305,10 +305,10 @@ impl Session {
         })
     }
 
-    /// Judges the destination without an installation lock or a disc. The library's temporary
-    /// probes check writability and case handling; this read grants no installation permission.
+    /// Reads destination facts without probes, a lock or a disc. Authorized planning still
+    /// checks writability and case handling before an installation can start.
     pub fn install_inspect(&self, path: &Path) -> Result<InstallStatus, LauncherError> {
-        self.install_inspect_with(path, gdl_install::judge_destination)
+        self.install_inspect_with(path, gdl_install::inspect_destination)
     }
 
     fn install_inspect_with(
