@@ -247,6 +247,35 @@ class EnvironmentTests(unittest.TestCase):
 
 
 class WorkspaceTests(unittest.TestCase):
+    def test_the_ui_list_is_what_git_tracks(self):
+        # Directory embedding keeps nested names; the committed list prevents an extra local
+        # file from silently becoming part of the program.
+        if not (ROOT / ".git").exists():
+            self.skipTest("the UI inventory comparison needs a Git checkout")
+        listed = (WORKSPACE / "desktop" / "ui-files.txt").read_text(encoding="utf-8").splitlines()
+        tracked = subprocess.run(["git", "ls-files", "-z", "--", "src/launcher/ui"],
+                                 cwd=ROOT, check=True, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, timeout=10,
+                                 creationflags=(subprocess.CREATE_NO_WINDOW
+                                                if sys.platform == "win32" else 0))
+        prefix = "src/launcher/ui/"
+        names = tracked.stdout.decode("utf-8").split("\0")[:-1]
+        self.assertTrue(names)
+        self.assertTrue(all(name.startswith(prefix) for name in names))
+        self.assertEqual(listed, sorted((name[len(prefix):] for name in names),
+                                       key=lambda name: name.encode("utf-8")))
+
+    def test_the_window_embeds_the_ui_folder_and_can_fetch_its_strings(self):
+        config = json.loads((WORKSPACE / "desktop" / "tauri.conf.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["build"], {"frontendDist": "../ui"})
+        security = config["app"]["security"]
+        self.assertEqual(security["csp"],
+                         "default-src 'self'; script-src 'self'; style-src 'self'; "
+                         "img-src 'self' data: blob:; font-src 'self'; "
+                         "connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; "
+                         "base-uri 'none'; form-action 'none'")
+        self.assertTrue(security["freezePrototype"])
+
     def test_the_workspace_uses_the_toolchain_the_workflows_pin(self):
         toolchain = (WORKSPACE / "rust-toolchain.toml").read_text(encoding="utf-8")
         channel = re.search(r'^channel\s*=\s*"([^"]+)"', toolchain, re.MULTILINE).group(1)

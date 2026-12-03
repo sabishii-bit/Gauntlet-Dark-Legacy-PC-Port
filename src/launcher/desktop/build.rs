@@ -4,11 +4,24 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
+#[path = "front_end_guard.rs"]
+mod front_end_guard;
 #[path = "../version.rs"]
 mod version;
 
 fn main() {
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets it"));
+    println!("cargo::rerun-if-env-changed=TAURI_CONFIG");
+    let guarded = match std::env::var("TAURI_CONFIG") {
+        Ok(config) => front_end_guard::check_override(Some(&config)),
+        Err(std::env::VarError::NotPresent) => front_end_guard::check_override(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err("TAURI_CONFIG is not UTF-8".to_owned()),
+    }
+    .and_then(|()| front_end_guard::check(&manifest.join("../ui"), &manifest.join("ui-files.txt")));
+    if let Err(message) = guarded {
+        println!("cargo::error={message}");
+        return;
+    }
     let version_file = version::version_path(&manifest);
     // Tauri's build watches its configuration but not the icons it builds into the program.
     let icons = manifest.join("icons");
