@@ -1229,7 +1229,14 @@ pub(crate) mod tests {
             succeeded()
         });
         assert_ne!(id, next);
-        fixture.end();
+        assert!(matches!(
+            fixture.end().last(),
+            Some(JobEvent::Finished {
+                outcome: Outcome::Succeeded,
+                error: None,
+                ..
+            })
+        ));
     }
 
     #[test]
