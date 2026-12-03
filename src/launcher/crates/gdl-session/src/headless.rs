@@ -2690,7 +2690,8 @@ struct InspectionView<'a> {
     state: &'static str,
     /// The code of the problem the state shows, when it shows one.
     code: Option<&'static str>,
-    /// The text of the refusal that decided the state, as the refusal gives it, paths and all.
+    /// What decided the state, as the inspection gives it: the refusal's text, paths and all, or
+    /// the later launcher's state file with its stamp.
     detail: Option<&'a str>,
     /// The alpha installer's names at the folder's top.
     alpha_markers: &'a [&'static str],
@@ -4838,27 +4839,37 @@ mod tests {
             )
         );
 
-        // An installation a later launcher made: still told of, but closed to this one, and with
-        // the disc its receipt names unread.
+        // An installation a later launcher made: still told of, but closed to this one, with the
+        // disc its receipt names unread, and the receipt named with its stamp as what decided.
         let later = RuntimeFiles::standard(platform.as_str(), "1.0.1");
         let fixture = InstallFixture::write(&dir.path().join("later"), later).unwrap();
         fixture
             .write_receipt(&json!({"schema": 2, "minLauncher": VERSION, "disc": [7]}))
             .unwrap();
         let shown = fixture.root.display().to_string();
+        let decided = format!("receipt.json: minLauncher {VERSION}, schema 2");
         assert_eq!(
             inspected(&fixture.root, false),
             format!(
                 "state: newerLauncher\npath: {shown}\ncode: state.newerLauncher\n\
-                 cleanupPending: no\n{}",
+                 detail: {decided}\ncleanupPending: no\n{}",
                 installation_lines("1.0.1", platform, "older", "readOnly", false)
             )
         );
         let parsed: Value = serde_json::from_str(&inspected(&fixture.root, true)).unwrap();
         assert_eq!(parsed["code"], "state.newerLauncher");
+        assert_eq!(parsed["detail"], decided);
         assert_eq!(parsed["installation"]["disc"], Value::Null);
         assert_eq!(parsed["installation"]["discRevision"], Value::Null);
         assert_eq!(parsed["installation"]["access"], "readOnly");
+        // A journal a later launcher left decides before the receipt, and is the one named.
+        let journals = fixture.root.join(STATE_DIR).join(JOURNAL_DIR);
+        fs::create_dir(&journals).unwrap();
+        fs::write(journals.join("repair.json"), b"").unwrap();
+        let parsed: Value = serde_json::from_str(&inspected(&fixture.root, true)).unwrap();
+        assert_eq!(parsed["state"], "newerLauncher");
+        assert_eq!(parsed["detail"], "journal/repair.json");
+        assert_eq!(parsed["journals"], json!(["repair.json"]));
 
         // A job left unfinished beside an installation, and names in its state folder that this
         // launcher's rules do not make.
@@ -5062,7 +5073,8 @@ mod tests {
         assert_eq!(parsed["installation"]["commit"], FORGED);
 
         // Unix lets a name hold any character but the separator: in the state folder, and among
-        // the journals, where a name of no kind this launcher knows is listed.
+        // the journals, where a name of no kind this launcher knows is listed, and named in the
+        // detail as what decided the state.
         #[cfg(unix)]
         {
             const NOTES: &str = "notes\nstate: empty";
@@ -5072,14 +5084,19 @@ mod tests {
             fs::create_dir(state.join(JOURNAL_DIR)).unwrap();
             fs::write(state.join(JOURNAL_DIR).join(JOURNAL), b"").unwrap();
             let text = inspected(&fixture.root, false);
-            let listed = fields(&["code", "journals"], &["unknownNames"]);
+            let listed = fields(&["code", "detail", "journals"], &["unknownNames"]);
             assert_eq!(fields_of(&text), listed, "{text}");
+            assert!(
+                text.contains(r"detail: journal/x\u{1b}]0;title\u{7}"),
+                "{text}"
+            );
             assert!(text.contains(r"journals: x\u{1b}]0;title\u{7}"), "{text}");
             assert!(
                 text.contains(r"unknownNames: notes\nstate: empty"),
                 "{text}"
             );
             let parsed: Value = serde_json::from_str(&inspected(&fixture.root, true)).unwrap();
+            assert_eq!(parsed["detail"], format!("journal/{JOURNAL}"));
             assert_eq!(parsed["journals"], json!([JOURNAL]));
             assert_eq!(parsed["unknownNames"], json!([NOTES]));
         }

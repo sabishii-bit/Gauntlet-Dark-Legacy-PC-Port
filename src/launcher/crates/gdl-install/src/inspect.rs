@@ -23,7 +23,8 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use crate::compat::{
-    Access, JOURNAL_NAMES, JOURNAL_SCHEMA, abandoned_install, access, launcher_state_name, stamp_of,
+    Access, JOURNAL_NAMES, JOURNAL_SCHEMA, Stamp, abandoned_install, access, launcher_state_name,
+    stamp_of,
 };
 use crate::expansions::{ExpansionJournal, ExpansionPhase, journal_name};
 use crate::folder::{
@@ -48,8 +49,10 @@ pub struct Inspection {
     pub path: String,
     /// What the folder is to the launcher that looked.
     pub state: FolderState,
-    /// The text of the refusal that decided the state, as technical detail for logs; `None` when
-    /// no refusal decided it.
+    /// What decided the state, as technical detail for logs: the text of the refusal that decided
+    /// it, or, for [`FolderState::NewerLauncher`], the later launcher's state file that did,
+    /// named under `.gdl-launcher/` with `/` between its parts, and the stamp read from it;
+    /// `None` when neither decided it.
     pub detail: Option<String>,
     /// The alpha installer's names at the folder's top, as [`crate::alpha_markers`] gives them,
     /// in every state; none when the folder could not be listed.
@@ -191,6 +194,11 @@ impl InstallFolder {
     ///   nothing but what an install makes before one, gives [`FolderState::Pending`];
     /// - a receipt, read through [`InstallFolder::installed`];
     /// - the alpha installer's names, then nothing in the folder, then anything else.
+    ///
+    /// A later launcher's state names what decided it in [`Inspection::detail`]: the journal, the
+    /// first in name order, or the receipt, with the stamp read from it, as in
+    /// `journal/update.json: minLauncher 9.0.0, schema 1`; a journal of a kind this launcher does
+    /// not know is named alone, since it is not read.
     ///
     /// Nothing is made or changed, the installation's lock is not taken, so the inspection runs
     /// beside a job, and no entry the alpha installer named is opened. A failure is the folder's
@@ -342,6 +350,19 @@ impl Verdict {
             },
         )
     }
+
+    /// A later launcher's state, decided by its state file `file`, named under the state folder,
+    /// with `stamp` when one was read from it.
+    fn later(file: &str, stamp: Option<&Stamp>) -> Verdict {
+        let detail = match stamp {
+            Some(stamp) => format!(
+                "{file}: minLauncher {}, schema {}",
+                stamp.min_launcher, stamp.schema
+            ),
+            None => file.to_owned(),
+        };
+        Verdict::by(FolderState::NewerLauncher, detail)
+    }
 }
 
 /// The folder at `root`, an absolute path folded by name, once it is a directory with no link on
@@ -440,7 +461,7 @@ impl StateFolder {
             Err(verdict) => return found.decided(verdict),
         };
         let mut refusal = None;
-        let mut later = false;
+        let mut later = None;
         let mut unfinished = false;
         let mut expansion_jobs = Vec::new();
         let journals = journal_names.iter().flatten();
@@ -451,7 +472,9 @@ impl StateFolder {
                 Journal::CleanupPending => found.cleanup_pending = true,
                 Journal::ExpansionJob(expansion) => expansion_jobs.push(expansion),
                 Journal::Expansion => {}
-                Journal::Later => later = true,
+                Journal::Later(verdict) => {
+                    later.get_or_insert(verdict);
+                }
                 Journal::Refused(verdict) => {
                     refusal.get_or_insert(verdict);
                 }
@@ -466,7 +489,7 @@ impl StateFolder {
         // so, but its recovery gives the state folder up.
         let abandoned = abandoned_install(&names, journal_names.as_deref());
         found.verdict = refusal
-            .or_else(|| later.then(|| Verdict::of(FolderState::NewerLauncher)))
+            .or(later)
             .or_else(|| unfinished.then(|| Verdict::of(FolderState::Pending)))
             .or_else(|| abandoned.then(|| Verdict::of(FolderState::Pending)));
         found
@@ -494,8 +517,8 @@ enum Journal {
     /// read, which that expansion's own status tells of.
     Expansion,
     /// A later launcher's: of a later schema, asking for a later launcher, or of a kind this
-    /// launcher does not know, which it does not read.
-    Later,
+    /// launcher does not know, which it does not read; with the verdict that names it.
+    Later(Verdict),
     /// Gone since its folder was listed, as a job that ends removes its journal.
     Gone,
     /// One that cannot be read, with the state that decides.
@@ -508,7 +531,7 @@ impl Journal {
     /// it and the system's refusal to read it, which are the folder's as any journal's are.
     fn judge(dir: &Path, name: &OsStr, running: &Version) -> Journal {
         let Some(name) = name.to_str().filter(|name| JOURNAL_NAMES.contains(name)) else {
-            return Journal::Later;
+            return Journal::Later(Verdict::later(&journal_file(&shown_name(name)), None));
         };
         let path = dir.join(name);
         let expansion = Expansion::ALL
@@ -529,7 +552,9 @@ impl Journal {
         };
         match stamp_of(&object) {
             Ok(stamp) => match (access(&stamp, JOURNAL_SCHEMA, running), expansion) {
-                (Access::ReadOnly, _) => Journal::Later,
+                (Access::ReadOnly, _) => {
+                    Journal::Later(Verdict::later(&journal_file(name), Some(&stamp)))
+                }
                 (Access::Writable, Some(expansion)) => Journal::of_expansion(&object, expansion),
                 (Access::Writable, None) if name == UPDATE_JOURNAL => {
                     Journal::of_update(&object, &path)
@@ -638,12 +663,12 @@ fn read_receipt(
     }
     match folder.installed(running) {
         Ok(game) => {
-            let state = match game.access {
-                Access::Writable => FolderState::Installed,
-                Access::ReadOnly => FolderState::NewerLauncher,
+            let verdict = match game.access {
+                Access::Writable => Verdict::of(FolderState::Installed),
+                Access::ReadOnly => Verdict::later(RECEIPT_FILE, Some(&game.stamp)),
             };
             let summary = InstallationSummary::of(&game, running);
-            (Some(Verdict::of(state)), Some(summary))
+            (Some(verdict), Some(summary))
         }
         Err(error) => {
             let state = match error {
@@ -669,6 +694,12 @@ fn is_pending(name: &OsStr) -> bool {
 /// How a report shows the name `name`.
 fn shown_name(name: &OsStr) -> String {
     name.to_string_lossy().into_owned()
+}
+
+/// How a report names the journal `name` under the state folder: inside the journals' folder,
+/// with `/` between the two on every system, so that the report reads alike on each.
+fn journal_file(name: &str) -> String {
+    format!("{JOURNAL_DIR}/{name}")
 }
 
 /// How a report shows the path `path`: without a verbatim prefix.
@@ -1155,8 +1186,9 @@ mod tests {
             let inspection = inspect(&root);
             assert_state(&inspection, state, what);
             assert_eq!(inspection.journals, ["install.json"], "{what}");
-            let refused = state == FolderState::JournalUnreadable;
-            assert_eq!(inspection.detail.is_some(), refused, "{what}");
+            // A refusal is told, and so is the later launcher's journal; a job to finish is not.
+            let told = state != FolderState::Pending;
+            assert_eq!(inspection.detail.is_some(), told, "{what}");
         }
         // The refusal names the journal and what its stamp lacks.
         let (_dir, root) = bare_folder();
@@ -1175,14 +1207,14 @@ mod tests {
         );
 
         // A kind this launcher does not know is a later launcher's, whatever it holds, and is not
-        // read; so is a known kind in another letter case.
+        // read, so only its name is told; so is a known kind in another letter case.
         for name in ["repair.json", "Install.json", "install.json.old"] {
             let (_dir, root) = bare_folder();
             write_journal(&root, name, b"not JSON\n");
             let inspection = inspect(&root);
             assert_state(&inspection, FolderState::NewerLauncher, name);
             assert_eq!(inspection.journals, [name]);
-            assert_eq!(inspection.detail, None, "{name}");
+            assert_eq!(inspection.detail, Some(format!("journal/{name}")), "{name}");
         }
 
         // The pending files that interrupted writes leave are passed over, so a journal folder
@@ -1624,12 +1656,14 @@ mod tests {
             stamped["minLauncher"] = json!("9.0.0");
             let mut later_schema = removal_of(expansion, "swapping");
             later_schema["schema"] = json!(2);
-            for (what, journal) in [
-                ("stamped", stamped),
-                ("of a later schema", later_schema),
+            let schema_2 = format!("minLauncher {MIN_LAUNCHER}, schema 2");
+            for (what, journal, stamp) in [
+                ("stamped", stamped, "minLauncher 9.0.0, schema 1"),
+                ("of a later schema", later_schema, schema_2.as_str()),
                 (
                     "a later stamp alone",
                     json!({"schema": 2, "minLauncher": MIN_LAUNCHER}),
+                    schema_2.as_str(),
                 ),
             ] {
                 let what = format!("{name}: {what}");
@@ -1637,7 +1671,8 @@ mod tests {
                 write_journal(&fixture.root, name, &pretty_json(&journal));
                 let inspection = inspect(&fixture.root);
                 assert_state(&inspection, FolderState::NewerLauncher, &what);
-                assert_eq!(inspection.detail, None, "{what}");
+                let named = format!("journal/{name}: {stamp}");
+                assert_eq!(inspection.detail, Some(named), "{what}");
                 assert_eq!(inspection.journals, [name], "{what}");
                 assert!(inspection.expansion_jobs.is_empty(), "{what}");
             }
@@ -1889,20 +1924,23 @@ mod tests {
             access: Access::ReadOnly,
             ..summary("1.0.1", MIN_LAUNCHER, Relation::Older)
         };
-        for (what, receipt) in [
+        for (what, receipt, stamp) in [
             (
                 "a later schema",
                 json!({"schema": 2, "minLauncher": MIN_LAUNCHER, "disc": [7], "future": {"x": 1}}),
+                format!("minLauncher {MIN_LAUNCHER}, schema 2"),
             ),
             (
                 "a later launcher",
                 json!({"schema": 1, "minLauncher": "1.0.1"}),
+                "minLauncher 1.0.1, schema 1".to_owned(),
             ),
         ] {
             fixture.write_receipt(&receipt).unwrap();
             let inspection = inspect(&fixture.root);
             assert_state(&inspection, FolderState::NewerLauncher, what);
-            assert_eq!(inspection.detail, None, "{what}");
+            let named = format!("receipt.json: {stamp}");
+            assert_eq!(inspection.detail, Some(named), "{what}");
             assert_eq!(inspection.installation.as_ref(), Some(&read_only), "{what}");
         }
         // The launcher the receipt asks for reads it as its own, and refuses what it holds.
@@ -1937,6 +1975,142 @@ mod tests {
         let inspection = inspect(&fixture.root);
         assert_state(&inspection, FolderState::GameMissing, "no game");
         assert_eq!(inspection.installation, None);
+    }
+
+    #[test]
+    fn a_newer_receipt_names_itself() {
+        // The receipt is named under the state folder, never by its path, with the stamp read
+        // from it, the version as its text gives it, build metadata and all.
+        let (_dir, fixture) = installation_of("1.0.1");
+        for (what, receipt, detail) in [
+            (
+                "a later schema",
+                json!({"schema": 2, "minLauncher": MIN_LAUNCHER}),
+                format!("receipt.json: minLauncher {MIN_LAUNCHER}, schema 2"),
+            ),
+            (
+                "a later launcher, with build metadata",
+                json!({"schema": 1, "minLauncher": "1.0.1+build.3"}),
+                "receipt.json: minLauncher 1.0.1+build.3, schema 1".to_owned(),
+            ),
+            (
+                "both",
+                json!({"schema": 3, "minLauncher": "2.0.0-rc.1"}),
+                "receipt.json: minLauncher 2.0.0-rc.1, schema 3".to_owned(),
+            ),
+        ] {
+            fixture.write_receipt(&receipt).unwrap();
+            let inspection = inspect(&fixture.root);
+            assert_state(&inspection, FolderState::NewerLauncher, what);
+            assert_eq!(inspection.detail, Some(detail), "{what}");
+        }
+
+        // A job of this launcher's beside it decides, and names nothing.
+        write_journal(&fixture.root, INSTALL_JOURNAL, &own_journal());
+        let inspection = inspect(&fixture.root);
+        assert_state(&inspection, FolderState::Pending, "a job beside it");
+        assert_eq!(inspection.detail, None);
+
+        // A later launcher's journal beside it decides, and is the one named.
+        let later = journal(json!(1), json!("9.0.0"));
+        write_journal(&fixture.root, UPDATE_JOURNAL, &later);
+        let inspection = inspect(&fixture.root);
+        assert_state(
+            &inspection,
+            FolderState::NewerLauncher,
+            "a later job beside it",
+        );
+        assert_eq!(
+            inspection.detail.as_deref(),
+            Some("journal/update.json: minLauncher 9.0.0, schema 1")
+        );
+    }
+
+    #[test]
+    fn a_newer_journal_names_itself() {
+        // Each kind of journal a later launcher stamped is named under the state folder with the
+        // stamp read from it; one of a kind this launcher does not know is not read, and is named
+        // alone.
+        let n64 = journal_name(Expansion::N64);
+        for (name, bytes, detail) in [
+            (
+                INSTALL_JOURNAL,
+                journal(json!(1), json!("9.0.0+build.7")),
+                "journal/install.json: minLauncher 9.0.0+build.7, schema 1".to_owned(),
+            ),
+            (
+                UPDATE_JOURNAL,
+                journal(json!(2), json!(MIN_LAUNCHER)),
+                format!("journal/update.json: minLauncher {MIN_LAUNCHER}, schema 2"),
+            ),
+            (
+                n64,
+                journal(json!(1), json!("1.1.0")),
+                format!("journal/{n64}: minLauncher 1.1.0, schema 1"),
+            ),
+            (
+                "repair.json",
+                journal(json!(1), json!("9.0.0")),
+                "journal/repair.json".to_owned(),
+            ),
+        ] {
+            let (_dir, root) = bare_folder();
+            write_journal(&root, name, &bytes);
+            let inspection = inspect(&root);
+            assert_state(&inspection, FolderState::NewerLauncher, name);
+            assert_eq!(inspection.detail, Some(detail), "{name}");
+        }
+
+        // Of several, the first in name order is named, whatever stands beside them: a job of
+        // this launcher's own, a kind it does not know, or a later launcher's receipt.
+        let later = || journal(json!(2), json!(MIN_LAUNCHER));
+        for (what, journals, named) in [
+            (
+                "beside the launcher's own",
+                vec![(INSTALL_JOURNAL, own_journal()), (UPDATE_JOURNAL, later())],
+                format!("journal/update.json: minLauncher {MIN_LAUNCHER}, schema 2"),
+            ),
+            (
+                "two later ones",
+                vec![(INSTALL_JOURNAL, later()), (UPDATE_JOURNAL, later())],
+                format!("journal/install.json: minLauncher {MIN_LAUNCHER}, schema 2"),
+            ),
+            (
+                "a kind it does not know first",
+                vec![("audit.json", own_journal()), (UPDATE_JOURNAL, later())],
+                "journal/audit.json".to_owned(),
+            ),
+            (
+                "a kind it does not know after",
+                vec![(INSTALL_JOURNAL, later()), ("repair.json", own_journal())],
+                format!("journal/install.json: minLauncher {MIN_LAUNCHER}, schema 2"),
+            ),
+        ] {
+            let (_dir, fixture) = installation();
+            let mut receipt = fixture.receipt();
+            receipt["minLauncher"] = json!("9.0.0");
+            fixture.write_receipt(&receipt).unwrap();
+            for (name, bytes) in &journals {
+                write_journal(&fixture.root, name, bytes);
+            }
+            let inspection = inspect(&fixture.root);
+            assert_state(&inspection, FolderState::NewerLauncher, what);
+            assert_eq!(inspection.detail, Some(named), "{what}");
+        }
+
+        // A journal that cannot be read comes first, and its refusal is what is told.
+        let (_dir, root) = bare_folder();
+        write_journal(&root, INSTALL_JOURNAL, b"[]\n");
+        write_journal(&root, UPDATE_JOURNAL, &later());
+        let inspection = inspect(&root);
+        assert_state(
+            &inspection,
+            FolderState::JournalUnreadable,
+            "beside a refusal",
+        );
+        let shown = format!("{}: ", journal_dir(&root).join(INSTALL_JOURNAL).display());
+        let detail = inspection.detail.unwrap_or_default();
+        assert!(detail.starts_with(&shown), "{detail}");
     }
 
     #[test]

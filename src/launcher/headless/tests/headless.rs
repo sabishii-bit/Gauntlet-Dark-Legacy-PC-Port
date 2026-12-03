@@ -381,6 +381,25 @@ fn inspect_reports_json() {
     assert_eq!(installation["launcher"], VERSION);
     assert_eq!(installation["relation"], "same");
     assert_eq!(installation["access"], "writable");
+    assert_eq!(report["detail"], Value::Null);
+
+    // An installation a later launcher made: closed to this one, its receipt named with the stamp
+    // that closed it.
+    let later = RuntimeFiles::standard(platform, LATER_VERSION);
+    let fixture = InstallFixture::write(&dir.path().join("later"), later).unwrap();
+    fixture
+        .write_receipt(&json!({"schema": 1, "minLauncher": LATER_VERSION}))
+        .unwrap();
+    let report = inspect_json(&fixture.root);
+    assert_eq!(report["state"], "newerLauncher");
+    assert_eq!(report["code"], "state.newerLauncher");
+    assert_eq!(
+        report["detail"],
+        format!("receipt.json: minLauncher {LATER_VERSION}, schema 1")
+    );
+    assert_eq!(report["installation"]["version"], LATER_VERSION);
+    assert_eq!(report["installation"]["relation"], "older");
+    assert_eq!(report["installation"]["access"], "readOnly");
 
     // An empty folder.
     let empty = dir.path().join("empty");
