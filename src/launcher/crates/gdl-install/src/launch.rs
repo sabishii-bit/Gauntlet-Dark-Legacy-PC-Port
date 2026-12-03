@@ -15,7 +15,9 @@ use std::time::{Instant, SystemTime};
 use gdl_files::{RETRY_INTERVAL, RETRY_WINDOW, no_links};
 use gdl_release::Version;
 
+use crate::compat::Access;
 use crate::folder::InstallFolder;
+use crate::inspect::FolderState;
 #[cfg(target_os = "linux")]
 use crate::platform;
 use crate::probe::is_text_busy;
@@ -105,7 +107,9 @@ impl GameProcess {
 /// on Windows without a console window. Once the game has started, the oldest game logs past the
 /// newest [`GAME_LOGS_KEPT`] are removed, never the one just begun. A log that cannot be made, as
 /// where a link or a file has the logs folder's name, leaves the game started without one, its
-/// output going nowhere. Without capture, its streams are the launcher's own.
+/// output going nowhere. A receipt or journal that closes the installation to changes, or a
+/// pending job, likewise leaves the game without a log. Without capture, its streams are the
+/// launcher's own.
 ///
 /// An installation that cannot be read is refused before anything is made or started, and one
 /// whose executable is not there as a file, reached through no link, is [`LaunchError::Missing`].
@@ -125,7 +129,10 @@ pub fn launch(
     let executable = root.join(&game.build_info.executable);
     let mut command = Command::new(&executable);
     command.current_dir(root).stdin(Stdio::null());
-    let log = if options.capture {
+    let log = if options.capture
+        && game.access == Access::Writable
+        && InstallFolder::inspect(root, running).state == FolderState::Installed
+    {
         begin_log(folder, SystemTime::now())
     } else {
         None
@@ -425,9 +432,10 @@ mod tests {
     use gdl_files::retry_locked;
     use gdl_fixtures::{
         InstallFixture, RuntimeFiles, STAND_IN_ERRORS, STAND_IN_OUTPUT, StandInAsk, StandInRecord,
-        first_test, folder_names, link_folder, place_stand_in,
+        first_test, folder_names, link_folder, place_stand_in, snapshot,
     };
     use gdl_release::Version;
+    use serde_json::json;
     use tempfile::TempDir;
 
     use super::{
@@ -436,7 +444,8 @@ mod tests {
         utc_text_of_stamp,
     };
     use crate::compat::MIN_LAUNCHER;
-    use crate::folder::{InstallFolder, RECEIPT_FILE};
+    use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE};
+    use crate::inspect::FolderState;
     use crate::receipt::ReceiptError;
     use crate::test_platform::this_platform;
     use crate::utc::utc_text;
@@ -700,6 +709,95 @@ mod tests {
             assert_eq!(fs::read_to_string(logs.join(name)).unwrap(), name);
         }
         assert!(logs.join(folder).is_dir());
+    }
+
+    #[test]
+    fn a_read_only_installation_plays_without_changing_its_files() {
+        for (name, state, receipt, journal) in [
+            (
+                "later receipt schema",
+                FolderState::NewerLauncher,
+                Some(json!({"schema": 2, "minLauncher": MIN_LAUNCHER})),
+                None,
+            ),
+            (
+                "later receipt launcher",
+                FolderState::NewerLauncher,
+                Some(json!({"schema": 1, "minLauncher": "9.0.0"})),
+                None,
+            ),
+            (
+                "later journal schema",
+                FolderState::NewerLauncher,
+                None,
+                Some(("install.json", r#"{"schema":2,"minLauncher":"1.0.0-beta"}"#)),
+            ),
+            (
+                "later journal launcher",
+                FolderState::NewerLauncher,
+                None,
+                Some(("install.json", r#"{"schema":1,"minLauncher":"9.0.0"}"#)),
+            ),
+            (
+                "unknown journal",
+                FolderState::NewerLauncher,
+                None,
+                Some(("another-job.json", "left for its launcher")),
+            ),
+            (
+                "unreadable journal",
+                FolderState::JournalUnreadable,
+                None,
+                Some(("install.json", "not JSON")),
+            ),
+            (
+                "unfinished job",
+                FolderState::Pending,
+                None,
+                Some(("install.json", r#"{"schema":1,"minLauncher":"1.0.0-beta"}"#)),
+            ),
+        ] {
+            let installed = Installed::new();
+            if let Some(receipt) = receipt {
+                fs::write(
+                    installed.folder.state_dir().join(RECEIPT_FILE),
+                    serde_json::to_vec(&receipt).unwrap(),
+                )
+                .unwrap();
+            }
+            if let Some((file, contents)) = journal {
+                let journals = installed.folder.state_dir().join(JOURNAL_DIR);
+                fs::create_dir_all(&journals).unwrap();
+                fs::write(journals.join(file), contents).unwrap();
+            }
+            assert_eq!(
+                InstallFolder::inspect(installed.folder.root(), &running()).state,
+                state,
+                "{name}"
+            );
+            // Both making a logs folder and pruning one that is full are changes. Neither is
+            // permitted, even though the game's own executable remains playable.
+            for with_logs in [false, true] {
+                if with_logs {
+                    fs::create_dir(installed.logs()).unwrap();
+                    for day in 1..=GAME_LOGS_KEPT {
+                        let file = format!("game-202001{day:02}T000000Z.log");
+                        fs::write(installed.logs().join(&file), &file).unwrap();
+                    }
+                }
+                let before = snapshot(installed.folder.root()).unwrap();
+                let game = installed.play();
+                let log = game.log.clone();
+                ended_well(game);
+                assert_eq!(log, None, "{name}, with logs: {with_logs}");
+                assert_eq!(installed.recorded().args.len(), 1, "{name}");
+                assert_eq!(
+                    snapshot(installed.folder.root()).unwrap(),
+                    before,
+                    "{name}, with logs: {with_logs}"
+                );
+            }
+        }
     }
 
     #[test]
