@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use gdl_extract::Expansion;
 use gdl_install::{Access, Blocker, FolderState, Inspection, ReceiptError, Relation, UpdateError};
 use serde::Serialize;
 
@@ -40,6 +41,8 @@ pub struct FolderFacts {
     pub folders: Option<FoldersView>,
     /// Whether this process already ran a recovery of the folder, whatever its outcome.
     pub recovered: bool,
+    /// Expansion jobs a completed recovery refused; they remain visible on their own cards.
+    pub refused_expansions: Vec<Expansion>,
     /// Whether either expansion's status reports a committed change awaiting cleanup.
     pub expansion_cleanup_pending: bool,
     /// The receipt's own refusal, read again for a receipt's state.
@@ -146,7 +149,13 @@ fn classify(
                     )),
                 );
             };
-            if inspection.recovery_pending() {
+            if inspection.recovery_pending()
+                && (!facts.recovered
+                    || inspection
+                        .expansion_jobs
+                        .iter()
+                        .any(|expansion| !facts.refused_expansions.contains(expansion)))
+            {
                 return (Mode::Recover, facts.game_present, None);
             }
             if !inspection.journals.is_empty() && !facts.recovered {
@@ -750,6 +759,66 @@ mod tests {
                         assert!(!view.can_change);
                         assert!(view.problem.is_none());
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn completed_expansion_refusals_open_home_without_bypassing_untried_work() {
+        for purpose in PURPOSES {
+            for expansion in Expansion::ALL {
+                for (relation, mode) in [
+                    (Relation::Same, Mode::Launch),
+                    (Relation::Newer, Mode::Update),
+                    (Relation::Older, Mode::OlderLauncher),
+                ] {
+                    let mut inspection = inspection(FolderState::Installed);
+                    inspection.installation = Some(installation(relation));
+                    inspection.expansion_jobs = vec![expansion];
+                    inspection.journals =
+                        vec![gdl_install::expansions::journal_name(expansion).into()];
+                    let mut facts = FolderFacts {
+                        game_present: true,
+                        refused_expansions: vec![expansion],
+                        ..FolderFacts::default()
+                    };
+                    assert_eq!(
+                        folder_view(&inspection, &facts, purpose).mode,
+                        Mode::Recover
+                    );
+                    facts.recovered = true;
+                    let home = folder_view(&inspection, &facts, purpose);
+                    assert_eq!(home.mode, mode);
+                    assert!(home.can_play);
+                    assert_eq!(home.can_change, relation != Relation::Older);
+                    assert_eq!(home.inspection.journals, inspection.journals);
+
+                    inspection.expansion_jobs = Expansion::ALL.to_vec();
+                    assert_eq!(
+                        folder_view(&inspection, &facts, purpose).mode,
+                        Mode::Recover
+                    );
+                    facts.refused_expansions = Expansion::ALL.to_vec();
+                    assert_eq!(folder_view(&inspection, &facts, purpose).mode, mode);
+
+                    inspection.state = FolderState::Pending;
+                    let pending = folder_view(&inspection, &facts, purpose);
+                    assert_eq!(
+                        pending.mode,
+                        if relation == Relation::Older {
+                            Mode::Invalid
+                        } else {
+                            Mode::Recover
+                        }
+                    );
+                    assert!(!pending.can_change);
+
+                    inspection.state = FolderState::Installed;
+                    inspection.installation.as_mut().unwrap().access = Access::ReadOnly;
+                    let newer = folder_view(&inspection, &facts, purpose);
+                    assert_eq!(newer.mode, Mode::Invalid);
+                    assert!(!newer.can_change);
                 }
             }
         }

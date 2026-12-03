@@ -1,6 +1,6 @@
 //! A window session owns its plans and workers; every request names the folder it concerns.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -102,7 +102,7 @@ struct Shared {
     own: Mutex<OwnFile>,
     prefs: PrefsStore,
     log: Arc<LauncherLog>,
-    recovered: Mutex<BTreeSet<PathBuf>>,
+    recovered: Mutex<BTreeMap<PathBuf, Vec<Expansion>>>,
     now: fn() -> SystemTime,
     planner: Planner,
     installer: Installer,
@@ -160,7 +160,7 @@ impl Session {
                 own: Mutex::new(env.own),
                 prefs,
                 log,
-                recovered: Mutex::new(BTreeSet::new()),
+                recovered: Mutex::new(BTreeMap::new()),
                 now: env.now,
                 planner: gdl_install::plan_install,
                 installer: gdl_install::install_game,
@@ -1250,6 +1250,9 @@ impl Shared {
         let launcher_copy = self.platform.is_some_and(|platform| {
             regular(&path.join(gdl_install::installed_launcher_name(platform)))
         });
+        let recovered = lock(&self.recovered)
+            .get(Path::new(&inspection.path))
+            .cloned();
         let facts = FolderFacts {
             known: self
                 .prefs
@@ -1269,7 +1272,8 @@ impl Shared {
                 saves: gdl_install::save_folder(path).ok().as_deref().map(shown),
                 settings: shown(&path.join(gdl_install::CONFIG_FOLDER)),
             }),
-            recovered: lock(&self.recovered).contains(Path::new(&inspection.path)),
+            recovered: recovered.is_some(),
+            refused_expansions: recovered.unwrap_or_default(),
             expansion_cleanup_pending: [Expansion::N64, Expansion::Dreamcast].into_iter().any(
                 |expansion| {
                     gdl_install::expansions::status(path, expansion, &self.running).cleanup_pending
@@ -1294,6 +1298,17 @@ impl Shared {
         } else {
             self.log.per_user();
         }
+    }
+
+    /// Only a completed recovery can establish which expansion jobs it tried and refused.
+    fn record_recovery(&self, folder: &Path, recovered: &Recovered) {
+        let refused = Expansion::ALL
+            .into_iter()
+            .filter(|&expansion| {
+                matches!(recovered.of(expansion), ExpansionRecovery::Refused { .. })
+            })
+            .collect();
+        lock(&self.recovered).insert(folder.into(), refused);
     }
 
     fn expansion_card(
@@ -1542,17 +1557,14 @@ impl Shared {
                 ) {
                     Ok(was) => was,
                     Err(error) => {
-                        lock(&self.recovered).insert(folder);
+                        lock(&self.recovered).insert(folder, Vec::new());
                         return failed(LauncherError::recover(&error), ChangesView::Kept);
                     }
                 };
                 let result = gdl_install::recover(&folder, &self.running, &mut record, job);
-                // A cancelled lock wait must retry even if only committed cleanup remains.
-                if !matches!(result, Err(RecoverError::Cancelled)) {
-                    lock(&self.recovered).insert(folder.clone());
-                }
                 match result {
                     Ok(recovered) => {
+                        self.record_recovery(&folder, &recovered);
                         let view = self.folder_view(&folder, Purpose::Installation);
                         if view.can_play
                             && let Err(error) = record.installed(&folder)
@@ -1574,8 +1586,12 @@ impl Shared {
                             changes,
                         )
                     }
+                    // A cancelled lock wait must retry even if only committed cleanup remains.
                     Err(RecoverError::Cancelled) => cancelled(ChangesView::Kept),
-                    Err(error) => failed(LauncherError::recover(&error), ChangesView::Kept),
+                    Err(error) => {
+                        lock(&self.recovered).insert(folder, Vec::new());
+                        failed(LauncherError::recover(&error), ChangesView::Kept)
+                    }
                 }
             }
             StoredPlan::Update { folder, source, .. } => {
@@ -1640,7 +1656,11 @@ impl Shared {
                 };
                 match result {
                     Ok(outcome) => {
-                        lock(&self.recovered).insert(folder.clone());
+                        let recovered = match &outcome {
+                            UpdateOutcome::Updated(updated) => &updated.recovered,
+                            UpdateOutcome::AlreadyCurrent { recovered, .. } => recovered,
+                        };
+                        self.record_recovery(&folder, recovered);
                         let view = self.folder_view(&folder, Purpose::Installation);
                         if let Err(error) = record.installed(&folder) {
                             self.log.line(
@@ -1686,7 +1706,7 @@ impl Shared {
                     Err(failure) => {
                         let mut changes = failure.changes.into();
                         let result = failure.recovered.as_deref().map(|recovered| {
-                            lock(&self.recovered).insert(folder.clone());
+                            self.record_recovery(&folder, recovered);
                             if changes != ChangesView::Kept
                                 && recovery_changes(recovered) == ChangesView::Committed
                             {
@@ -4177,8 +4197,24 @@ pub(crate) mod tests {
                     kept: Vec::new(),
                     launcher_restored: true,
                 },
+                n64: ExpansionRecovery::Refused {
+                    refusal: expansions::ExpansionRefusal::Inconsistent,
+                    detail: "synthetic expansion trees stand in both places".into(),
+                },
                 ..nothing()
             }
+        }
+
+        fn updated_after_recovery(
+            request: UpdateRequest<'_>,
+            job: &Job<'_>,
+        ) -> Result<UpdateOutcome, UpdateFailure> {
+            let outcome = complete(request, job)?;
+            let UpdateOutcome::Updated(mut updated) = outcome else {
+                panic!("the synthetic release must offer an update")
+            };
+            updated.recovered = restored();
+            Ok(UpdateOutcome::Updated(updated))
         }
 
         fn current_after_recovery(
@@ -4235,6 +4271,12 @@ pub(crate) mod tests {
         fn recovery_is_reported_even_when_the_update_stops_or_is_current() {
             for (updater, outcome, hands, changes) in [
                 (
+                    updated_after_recovery as Updater,
+                    Outcome::Succeeded,
+                    true,
+                    ChangesView::Committed,
+                ),
+                (
                     current_after_recovery as Updater,
                     Outcome::Succeeded,
                     true,
@@ -4270,6 +4312,7 @@ pub(crate) mod tests {
                 let mut session = prepared(dir.path(), &folder, true);
                 Arc::get_mut(&mut session.shared).unwrap().updater = updater;
                 let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+                inconsistent_expansion(&folder);
                 let events = run(&session, &plan.plan_id);
                 let JobEvent::Finished {
                     outcome: actual,
@@ -4287,11 +4330,15 @@ pub(crate) mod tests {
                     assert!(error.is_none());
                 }
                 let hand_over = match result {
-                    JobResult::AlreadyCurrent { hand_over, .. }
+                    JobResult::Updated { hand_over, .. }
+                    | JobResult::AlreadyCurrent { hand_over, .. }
                     | JobResult::Recovered { hand_over, .. } => *hand_over,
                     _ => panic!("wrong result"),
                 };
                 assert_eq!(hand_over, hands);
+                let home = session.folder_open(&folder, Purpose::Installation).unwrap();
+                assert_eq!(home.mode, Mode::Launch);
+                assert_eq!(home.inspection.expansion_jobs, [Expansion::N64.as_str()]);
             }
         }
     }
@@ -4310,6 +4357,49 @@ pub(crate) mod tests {
             &json!({"schema": JOURNAL_SCHEMA, "minLauncher": MIN_LAUNCHER}),
         );
         journal_path(root, name)
+    }
+
+    /// A readable expansion journal cannot choose between its staged and published trees.
+    fn inconsistent_expansion(root: &Path) -> (PathBuf, PathBuf) {
+        use gdl_install::expansions::{
+            EXPANSION_LAYOUT, EXPANSION_RECEIPT, EXPANSION_RECEIPT_SCHEMA, EXTRACTED, N64_JOURNAL,
+            staging_prefix,
+        };
+
+        const RANDOM: &str = "AbC123xy";
+        const WRITTEN_AT: &str = "2026-12-01T10:03:04Z";
+        let staging = format!("{}{RANDOM}", staging_prefix(Expansion::N64));
+        let stage = root.join(STATE_DIR).join(&staging);
+        fs::create_dir_all(stage.join(EXTRACTED)).unwrap();
+        fs::write(stage.join(EXTRACTED).join("new.bin"), b"staged tree").unwrap();
+        let tree = root.join(Expansion::N64.as_str()).join(EXTRACTED);
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join("other.bin"), b"another tree").unwrap();
+        let manifests: BTreeMap<_, _> = Expansion::N64
+            .manifests()
+            .iter()
+            .map(|name| (*name, "a".repeat(64)))
+            .collect();
+        let receipt = json!({
+            "schema": EXPANSION_RECEIPT_SCHEMA, "minLauncher": MIN_LAUNCHER,
+            "platform": Expansion::N64.as_str(), "layout": EXPANSION_LAYOUT,
+            "source": null, "verified": "manifests", "manifests": manifests,
+            "launcher": VERSION, "installed": WRITTEN_AT, "checked": WRITTEN_AT,
+            "intact": true
+        });
+        fs::write(stage.join(EXPANSION_RECEIPT), pretty_json(&receipt)).unwrap();
+        write_journal(
+            root,
+            N64_JOURNAL,
+            &json!({
+                "schema": JOURNAL_SCHEMA, "minLauncher": MIN_LAUNCHER,
+                "phase": "swapping", "change": "install",
+                "platform": Expansion::N64.as_str(), "staging": staging,
+                "retire": [], "publish": [EXTRACTED, EXPANSION_RECEIPT],
+                "madeFolder": true, "receipt": receipt
+            }),
+        );
+        (journal_path(root, N64_JOURNAL), stage)
     }
 
     /// The fixture records cancellation before recovery, so the real rollback removes the roots
@@ -5726,6 +5816,63 @@ pub(crate) mod tests {
         }
 
         #[test]
+        fn a_readable_refused_expansion_journal_reaches_home_after_one_recovery() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            installed(&folder);
+            let (journal, stage) = inconsistent_expansion(&folder);
+            let expansion = folder.join(Expansion::N64.as_str());
+            let before = (
+                fs::read(&journal).unwrap(),
+                snapshot(&stage).unwrap(),
+                snapshot(&expansion).unwrap(),
+            );
+            let session = session(dir.path(), &folder);
+            let opened = session.open().unwrap().start;
+            assert_eq!(opened.mode, Mode::Recover);
+            assert_eq!(opened.inspection.state, "installed");
+            assert_eq!(opened.inspection.expansion_jobs, [Expansion::N64.as_str()]);
+
+            let plan = session.plan_recover(&folder).unwrap();
+            let events = run(&session, &plan.plan_id);
+            let (result, hand_over) = recovered(&events);
+            assert!(result.worth_telling && !hand_over);
+            assert!(matches!(
+                &result.n64,
+                ExpansionRecoveryView::Refused { error } if error.rule == "inconsistent"
+            ));
+            let home = session.folder_open(&folder, Purpose::Installation).unwrap();
+            assert_eq!(home.mode, Mode::Launch);
+            assert!(home.can_play && home.can_change);
+            assert_eq!(
+                home.inspection.expansion_jobs,
+                opened.inspection.expansion_jobs
+            );
+            assert_eq!(home.cleanup_pending, opened.cleanup_pending);
+            let [card, _] = session.expansions_status(&folder).unwrap();
+            assert_eq!(card.state, "installing");
+            assert!(card.actions.is_empty());
+            assert_eq!(
+                session.plan_recover(&folder).unwrap_err().rule,
+                "notRecoverable"
+            );
+            let refusal = session
+                .plan_expansion_change(&folder, ExpansionId::N64, ChangeRequestView::Remove)
+                .unwrap_err();
+            assert_eq!(refusal.rule, "foreign");
+            assert_eq!(
+                (
+                    fs::read(&journal).unwrap(),
+                    snapshot(&stage).unwrap(),
+                    snapshot(&expansion).unwrap(),
+                ),
+                before
+            );
+            let next = super::session(&dir.path().join("next-session"), &folder);
+            assert_eq!(next.open().unwrap().start.mode, Mode::Recover);
+        }
+
+        #[test]
         fn a_cleanup_left_again_is_never_worth_telling() {
             let dir = tempfile::tempdir().unwrap();
             let folder = dir.path().join("install");
@@ -5945,7 +6092,7 @@ pub(crate) mod tests {
             ));
             assert!(journal.is_file());
             assert_eq!(session.open().unwrap().start.mode, Mode::Recover);
-            assert!(!lock(&session.shared.recovered).contains(&folder));
+            assert!(!lock(&session.shared.recovered).contains_key(&folder));
             let done = run(&session, &second.plan_id);
             assert!(recovered(&done).0.worth_telling);
             assert_eq!(session.open().unwrap().start.mode, Mode::Launch);
