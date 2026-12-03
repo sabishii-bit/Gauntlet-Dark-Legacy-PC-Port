@@ -130,6 +130,26 @@ fn path_start(character: char) -> bool {
     character.is_whitespace() || matches!(character, '\'' | '"' | '(' | '[' | '{' | '=' | ':')
 }
 
+/// Keeps the original byte boundary when Unicode casing changes the length of a path component.
+fn matching_prefix(text: &str, expected: &str, windows: bool) -> Option<usize> {
+    if !windows || expected.is_empty() {
+        return text.strip_prefix(expected).map(|_| expected.len());
+    }
+    let mut characters = text.char_indices();
+    let mut end = 0;
+    for expected in expected.chars() {
+        let (at, character) = characters.next()?;
+        if character != expected
+            && !character.to_uppercase().eq(expected.to_uppercase())
+            && !character.to_lowercase().eq(expected.to_lowercase())
+        {
+            return None;
+        }
+        end = at + character.len_utf8();
+    }
+    Some(end)
+}
+
 /// Replaces complete home prefixes before hiding the account name in any remaining path.
 fn sanitize(text: &str, home: &str, user: Option<&str>, windows: bool) -> String {
     let home = home.trim_end_matches(separator);
@@ -153,25 +173,22 @@ fn sanitize(text: &str, home: &str, user: Option<&str>, windows: bool) -> String
     while at < text.len() {
         let rest = &text[at..];
         let before = text[..at].chars().next_back();
-        let home = before.is_none_or(path_start).then(|| {
-            homes.iter().find(|home| {
-                !home.is_empty()
-                    && rest.get(..home.len()).is_some_and(|candidate| {
-                        if windows {
-                            candidate.eq_ignore_ascii_case(home)
-                        } else {
-                            candidate == *home
-                        }
-                    })
-                    && rest[home.len()..]
+        let home_end = before.is_none_or(path_start).then(|| {
+            homes
+                .iter()
+                .filter(|home| !home.is_empty())
+                .find_map(|home| {
+                    let end = matching_prefix(rest, home, windows)?;
+                    rest[end..]
                         .chars()
                         .next()
                         .is_none_or(|next| separator(next) || path_end(next))
-            })
+                        .then_some(end)
+                })
         });
-        if let Some(Some(home)) = home {
+        if let Some(Some(end)) = home_end {
             hidden.push('~');
-            at += home.len();
+            at += end;
         } else {
             let next = rest.chars().next().expect("not at the end");
             hidden.push(next);
@@ -186,20 +203,15 @@ fn sanitize(text: &str, home: &str, user: Option<&str>, windows: bool) -> String
     while at < hidden.len() {
         let rest = &hidden[at..];
         let before = hidden[..at].chars().next_back();
-        let candidate = rest.get(..user.len());
-        let matches = candidate.is_some_and(|candidate| {
-            if windows {
-                candidate.eq_ignore_ascii_case(user)
-            } else {
-                candidate == user
-            }
-        });
-        let after = matches.then(|| rest[user.len()..].chars().next()).flatten();
+        let end = matching_prefix(rest, user, windows);
+        let after = end.and_then(|end| rest[end..].chars().next());
         let path_component = before.is_some_and(separator)
             || (before.is_none_or(path_start) && after.is_some_and(separator));
-        if path_component && matches && after.is_none_or(|next| separator(next) || path_end(next)) {
+        if let Some(end) = end.filter(|_| {
+            path_component && after.is_none_or(|next| separator(next) || path_end(next))
+        }) {
             result.push_str("<user>");
-            at += user.len();
+            at += end;
         } else {
             let next = rest.chars().next().expect("not at the end");
             result.push(next);
@@ -393,6 +405,78 @@ mod tests {
             assert_eq!(sanitize(text, home, Some(user), windows), expected);
         }
         assert_eq!(sanitize("unchanged", "", Some(""), false), "unchanged");
+    }
+
+    #[test]
+    fn windows_unicode_case_aliases_hide_home_and_account_components() {
+        for (home, user, text, expected) in [
+            (
+                r"C:\Users\Älice",
+                "Älice",
+                r"c:\users\älice\game D:\backups\älice\save",
+                r"~\game D:\backups\<user>\save",
+            ),
+            (
+                r"C:\Users\Älice",
+                "Älice",
+                r#"{"home":"c:\\users\\älice\\game","copy":"D:\\älice\\save"}"#,
+                r#"{"home":"~\\game","copy":"D:\\<user>\\save"}"#,
+            ),
+            (
+                r"C:\Users\Älice",
+                "Älice",
+                r"\\?\c:\users\älice\game D:/backups/ÄLICE/save",
+                r"~\game D:/backups/<user>/save",
+            ),
+            (
+                r"\\server\share\Älice",
+                "Älice",
+                r#"{"home":"\\\\?\\unc\\SERVER\\SHARE\\älice\\game"}"#,
+                r#"{"home":"~\\game"}"#,
+            ),
+            (
+                r"C:\Users\ılice",
+                "ılice",
+                r"C:\Users\ILICE\game D:\ILICE\save",
+                r"~\game D:\<user>\save",
+            ),
+            (
+                r"C:\Users\Ilice",
+                "Ilice",
+                r"C:\Users\ılice\game D:\ılice\save",
+                r"~\game D:\<user>\save",
+            ),
+            (
+                r"C:\Users\IẞK",
+                "IẞK",
+                r"C:\Users\ıßK\game D:\ıßK\save",
+                r"~\game D:\<user>\save",
+            ),
+        ] {
+            assert_eq!(sanitize(text, home, Some(user), true), expected);
+        }
+    }
+
+    #[test]
+    fn unicode_redaction_keeps_component_boundaries_and_unix_case() {
+        assert_eq!(
+            sanitize(
+                r"c:\users\älice2\game D:\älice.txt älice was here älice\game",
+                r"C:\Users\Älice",
+                Some("Älice"),
+                true,
+            ),
+            r"c:\users\älice2\game D:\älice.txt älice was here <user>\game",
+        );
+        assert_eq!(
+            sanitize(
+                "/home/älice/game /srv/älice/save /home/Älice/game /srv/Älice/save",
+                "/home/Älice",
+                Some("Älice"),
+                false,
+            ),
+            "/home/älice/game /srv/älice/save ~/game /srv/<user>/save",
+        );
     }
 
     #[test]
