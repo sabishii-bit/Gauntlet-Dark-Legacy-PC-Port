@@ -10,6 +10,7 @@ pub mod error;
 pub mod expansion_report;
 pub mod extraction;
 pub mod headless;
+pub mod mode;
 pub mod prefs;
 pub mod privilege;
 pub mod updating;

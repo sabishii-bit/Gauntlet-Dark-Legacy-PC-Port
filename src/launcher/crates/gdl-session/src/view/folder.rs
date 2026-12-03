@@ -1,11 +1,72 @@
 //! The inspected folder and its installation, with only the values the page needs.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
-use gdl_install::{Access, Inspection, InstallationSummary, Relation};
+use gdl_install::{Access, Inspection, InstallationSummary, ReceiptError, Relation};
 use serde::Serialize;
 
+use crate::codes::{self, ActionContext};
+use crate::error::{ArgValue, LauncherError};
 use crate::headless::shown;
+use crate::mode::Mode;
+
+/// What the page may do with a folder, together with the findings that decided it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderView {
+    pub path: String,
+    pub mode: Mode,
+    pub problem: Option<LauncherError>,
+    pub can_play: bool,
+    pub can_change: bool,
+    pub installed_launcher: bool,
+    pub cleanup_pending: bool,
+    pub retry_after_ms: Option<u64>,
+    pub suggested: Option<String>,
+    pub folders: Option<FoldersView>,
+    pub inspection: InspectionView,
+}
+
+/// The locations an installation's page can show, with no save path when it could not be read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoldersView {
+    pub game: String,
+    pub saves: Option<String>,
+    pub settings: String,
+}
+
+impl LauncherError {
+    /// Keeps a receipt refusal's own values when an inspection cannot carry them.
+    pub(crate) fn receipt(error: &ReceiptError, context: ActionContext) -> Self {
+        let args = match error {
+            ReceiptError::Links { path } | ReceiptError::Io { path, .. } => {
+                BTreeMap::from([("path", ArgValue::Text(shown(path)))])
+            }
+            ReceiptError::Unreadable { .. } => BTreeMap::new(),
+            ReceiptError::Disagrees { field } => {
+                BTreeMap::from([("field", ArgValue::Text((*field).into()))])
+            }
+            ReceiptError::OtherPlatform { platform } => {
+                BTreeMap::from([("platform", ArgValue::Text(platform.as_str().into()))])
+            }
+            ReceiptError::GameMissing { executable } => {
+                BTreeMap::from([("executable", ArgValue::Text(shown(executable)))])
+            }
+        };
+        let code = codes::receipt(error);
+        let rule = error.rule();
+        Self {
+            code,
+            rule,
+            args,
+            changes: None,
+            actions: codes::actions(code, rule, context).to_vec(),
+            detail: error.to_string(),
+        }
+    }
+}
 
 /// The folder's read-only inspection, independent of the library's serialized state files.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -80,12 +141,21 @@ impl From<&InstallationSummary> for InstallationView {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::path::PathBuf;
+
     use gdl_extract::Expansion;
-    use gdl_install::{Access, FolderState, Inspection, InstallationSummary, Relation};
+    use gdl_install::{
+        Access, FolderState, Inspection, InstallationSummary, ReceiptError, Relation,
+    };
     use gdl_release::Platform;
     use serde_json::{Value, json};
 
-    use super::{InspectionView, InstallationView};
+    use crate::codes::ActionContext;
+    use crate::error::LauncherError;
+    use crate::mode::Mode;
+
+    use super::{FolderView, FoldersView, InspectionView, InstallationView};
 
     fn inspection(state: FolderState) -> Inspection {
         Inspection {
@@ -112,6 +182,237 @@ mod tests {
             relation: Relation::Older,
             access: Access::ReadOnly,
         }
+    }
+
+    #[test]
+    fn every_mode_has_its_wire_name() {
+        for (mode, name) in [
+            (Mode::Install, "install"),
+            (Mode::Update, "update"),
+            (Mode::OlderLauncher, "olderLauncher"),
+            (Mode::Launch, "launch"),
+            (Mode::Recover, "recover"),
+            (Mode::Invalid, "invalid"),
+            (Mode::AlphaFolder, "alphaFolder"),
+        ] {
+            assert_eq!(serde_json::to_value(mode).unwrap(), name);
+        }
+    }
+
+    #[test]
+    fn the_folder_view_has_only_its_documented_fields() {
+        let source = inspection(FolderState::Absent);
+        let path = source.path.clone();
+        let error = ReceiptError::GameMissing {
+            executable: PathBuf::from(r"C:\Games\Gauntlet Dark Legacy\gauntlet.exe"),
+        };
+        let view = FolderView {
+            path: path.clone(),
+            mode: Mode::Invalid,
+            problem: Some(LauncherError::receipt(&error, ActionContext::Installation)),
+            can_play: false,
+            can_change: false,
+            installed_launcher: true,
+            cleanup_pending: true,
+            retry_after_ms: Some(3000),
+            suggested: Some(r"C:\Games\Gauntlet Dark Legacy (2)".into()),
+            folders: Some(FoldersView {
+                game: r"C:\Games\Gauntlet Dark Legacy".into(),
+                saves: Some(r"C:\Games\Gauntlet Dark Legacy\saves".into()),
+                settings: r"C:\Games\Gauntlet Dark Legacy\config".into(),
+            }),
+            inspection: InspectionView::from(&source),
+        };
+        assert_eq!(
+            serde_json::to_value(view).unwrap(),
+            json!({
+                "path": path,
+                "mode": "invalid",
+                "problem": {
+                    "code": "game.missing", "rule": "gameMissing",
+                    "args": {"executable": r"C:\Games\Gauntlet Dark Legacy\gauntlet.exe"},
+                    "actions": ["chooseFolder", "copyDetails"],
+                    "detail": error.to_string(),
+                },
+                "canPlay": false,
+                "canChange": false,
+                "installedLauncher": true,
+                "cleanupPending": true,
+                "retryAfterMs": 3000,
+                "suggested": r"C:\Games\Gauntlet Dark Legacy (2)",
+                "folders": {
+                    "game": r"C:\Games\Gauntlet Dark Legacy",
+                    "saves": r"C:\Games\Gauntlet Dark Legacy\saves",
+                    "settings": r"C:\Games\Gauntlet Dark Legacy\config",
+                },
+                "inspection": {
+                    "path": path, "state": "absent", "detail": null,
+                    "alphaMarkers": [], "journals": [], "cleanupPending": false,
+                    "expansionJobs": [], "unknownNames": [], "installation": null,
+                },
+            }),
+        );
+    }
+
+    #[test]
+    fn absent_folder_values_and_an_unknown_save_location_stay_null() {
+        let source = inspection(FolderState::Empty);
+        let path = source.path.clone();
+        let view = FolderView {
+            path: path.clone(),
+            mode: Mode::Install,
+            problem: None,
+            can_play: false,
+            can_change: false,
+            installed_launcher: false,
+            cleanup_pending: false,
+            retry_after_ms: None,
+            suggested: None,
+            folders: None,
+            inspection: InspectionView::from(&source),
+        };
+        assert_eq!(
+            serde_json::to_value(view).unwrap(),
+            json!({
+                "path": path, "mode": "install", "problem": null,
+                "canPlay": false, "canChange": false, "installedLauncher": false,
+                "cleanupPending": false, "retryAfterMs": null, "suggested": null,
+                "folders": null,
+                "inspection": {
+                    "path": path, "state": "empty", "detail": null,
+                    "alphaMarkers": [], "journals": [], "cleanupPending": false,
+                    "expansionJobs": [], "unknownNames": [], "installation": null,
+                },
+            }),
+        );
+        assert_eq!(
+            serde_json::to_value(FoldersView {
+                game: "game".into(),
+                saves: None,
+                settings: "game/config".into(),
+            })
+            .unwrap(),
+            json!({"game": "game", "saves": null, "settings": "game/config"}),
+        );
+    }
+
+    #[test]
+    fn every_receipt_refusal_keeps_its_rule_values_actions_and_detail() {
+        let path = PathBuf::from(r"C:\Games\Gauntlet Dark Legacy\receipt.json");
+        let executable = PathBuf::from(r"C:\Games\Gauntlet Dark Legacy\gauntlet.exe");
+        let cases = [
+            (
+                ReceiptError::Links { path: path.clone() },
+                "folder.links",
+                "links",
+                json!({"path": path.to_str().unwrap()}),
+                json!(["retry", "copyDetails"]),
+                json!(["chooseFolder", "useDefaultFolder"]),
+            ),
+            (
+                ReceiptError::Unreadable {
+                    detail: "receipt.json is not an object".into(),
+                },
+                "install.receiptInvalid",
+                "unreadable",
+                json!({}),
+                json!(["chooseFolder", "copyDetails"]),
+                json!(["chooseFolder", "copyDetails"]),
+            ),
+            (
+                ReceiptError::Disagrees { field: "VERSION" },
+                "install.receiptInvalid",
+                "disagrees",
+                json!({"field": "VERSION"}),
+                json!(["chooseFolder", "copyDetails"]),
+                json!(["chooseFolder", "copyDetails"]),
+            ),
+            (
+                ReceiptError::OtherPlatform {
+                    platform: Platform::LinuxX64,
+                },
+                "install.otherPlatform",
+                "otherPlatform",
+                json!({"platform": "linux-x64"}),
+                json!(["chooseFolder", "copyDetails"]),
+                json!(["chooseFolder", "copyDetails"]),
+            ),
+            (
+                ReceiptError::GameMissing {
+                    executable: executable.clone(),
+                },
+                "game.missing",
+                "gameMissing",
+                json!({"executable": executable.to_str().unwrap()}),
+                json!(["chooseFolder", "copyDetails"]),
+                json!(["chooseFolder", "copyDetails"]),
+            ),
+            (
+                ReceiptError::Io {
+                    path: path.clone(),
+                    source: io::Error::from(io::ErrorKind::PermissionDenied),
+                },
+                "io.failed",
+                "io",
+                json!({"path": path.to_str().unwrap()}),
+                json!(["retry", "copyDetails"]),
+                json!(["retry", "copyDetails"]),
+            ),
+        ];
+        for (error, code, rule, args, installed_actions, destination_actions) in cases {
+            for (context, actions) in [
+                (ActionContext::Installation, installed_actions),
+                (ActionContext::Destination, destination_actions),
+            ] {
+                assert_eq!(
+                    serde_json::to_value(LauncherError::receipt(&error, context)).unwrap(),
+                    json!({
+                        "code": code, "rule": rule, "args": args,
+                        "actions": actions, "detail": error.to_string(),
+                    }),
+                    "{rule}: {context:?}",
+                );
+            }
+        }
+    }
+
+    /// Exercises every receipt argument that names a path without opening that path.
+    fn assert_receipt_path(path: &str, expected: &str) {
+        let path = PathBuf::from(path);
+        for (error, name) in [
+            (ReceiptError::Links { path: path.clone() }, "path"),
+            (
+                ReceiptError::Io {
+                    path: path.clone(),
+                    source: io::Error::from(io::ErrorKind::PermissionDenied),
+                },
+                "path",
+            ),
+            (ReceiptError::GameMissing { executable: path }, "executable"),
+        ] {
+            let value =
+                serde_json::to_value(LauncherError::receipt(&error, ActionContext::Installation))
+                    .unwrap();
+            assert_eq!(value["args"], json!({(name): expected}));
+            assert_eq!(value["detail"], error.to_string());
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn receipt_path_arguments_lose_their_verbatim_prefix() {
+        for (path, expected) in [
+            (r"\\?\C:\Games\game", r"C:\Games\game"),
+            (r"\\?\UNC\server\share\game", r"\\server\share\game"),
+        ] {
+            assert_receipt_path(path, expected);
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn receipt_path_arguments_keep_backslashes_in_unix_names() {
+        assert_receipt_path(r"/tmp/\\?\game", r"/tmp/\\?\game");
     }
 
     #[test]
