@@ -126,6 +126,11 @@ impl LauncherLog {
         };
     }
 
+    /// Returns to per-user logging before work that can remove an installation's state.
+    pub(crate) fn per_user(&self) {
+        self.lock().folder = LogFolder::User(self.local_data.clone());
+    }
+
     /// Also appends subsequent lines to this explicit diagnostic file, without pruning it or
     /// creating its parent folders. Its absolute path must be free of links.
     pub fn also_to(&self, diagnostic: &Path) {
@@ -560,6 +565,7 @@ mod tests {
                 JobEvent::Finished {
                     outcome: Outcome::Failed,
                     changes: ChangesView::Kept,
+                    result: None,
                     error: Some(LauncherError::session(&SessionError::Panicked {
                         detail: "worker failed".into(),
                     })),
@@ -577,6 +583,7 @@ mod tests {
                 JobEvent::Finished {
                     outcome: Outcome::Cancelled,
                     changes: ChangesView::None,
+                    result: None,
                     error: None,
                 },
                 "info",
@@ -586,6 +593,7 @@ mod tests {
                 JobEvent::Finished {
                     outcome: Outcome::Succeeded,
                     changes: ChangesView::Committed,
+                    result: None,
                     error: None,
                 },
                 "info",

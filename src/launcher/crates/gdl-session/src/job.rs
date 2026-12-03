@@ -157,6 +157,8 @@ pub enum JobEvent {
         outcome: Outcome,
         changes: ChangesView,
         #[serde(skip_serializing_if = "Option::is_none")]
+        result: Option<JobResult>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         error: Option<LauncherError>,
     },
 }
@@ -178,7 +180,28 @@ pub struct JobStart {
 pub struct JobEnd {
     pub outcome: Outcome,
     pub changes: ChangesView,
+    pub result: Option<JobResult>,
     pub error: Option<LauncherError>,
+}
+
+/// A completed job's public result, copied without exposing its stored receipt or plan.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum JobResult {
+    Installed {
+        folder: String,
+        version: String,
+        notices: Vec<Notice>,
+    },
+    Recovered {
+        folder: String,
+        recovered: Box<crate::view::recovery::RecoveredView>,
+        hand_over: bool,
+    },
 }
 
 /// The terminal state of a worker.
@@ -303,6 +326,7 @@ impl JobSlot {
                         JobEnd {
                             outcome: Outcome::Failed,
                             changes: ChangesView::Kept,
+                            result: None,
                             error: Some(error),
                         }
                     });
@@ -662,10 +686,21 @@ impl EventProgress {
         self.change(|run, events| {
             run.flush(events);
             run.finished = true;
+            if let Some(JobResult::Installed { notices, .. }) = &end.result {
+                for notice in notices {
+                    events.push(run.delivery(
+                        JobEvent::Notice {
+                            notice: notice.clone(),
+                        },
+                        false,
+                    ));
+                }
+            }
             events.push(run.delivery(
                 JobEvent::Finished {
                     outcome: end.outcome,
                     changes: end.changes,
+                    result: end.result,
                     error: if end.outcome == Outcome::Cancelled {
                         None
                     } else {
@@ -898,7 +933,54 @@ pub(crate) mod tests {
         JobEnd {
             outcome: Outcome::Succeeded,
             changes: ChangesView::None,
+            result: None,
             error: None,
+        }
+    }
+
+    fn installed() -> JobResult {
+        JobResult::Installed {
+            folder: r"C:\Games\Gauntlet".into(),
+            version: "0.1.0".into(),
+            notices: vec![
+                Notice {
+                    source: NoticeSource::Install,
+                    rule: "notRecorded",
+                    code: "io.failed",
+                    args: BTreeMap::new(),
+                    detail: Some("synthetic preference write refused".into()),
+                },
+                Notice {
+                    source: NoticeSource::Install,
+                    rule: "cleanupLeft",
+                    code: "io.failed",
+                    args: BTreeMap::new(),
+                    detail: Some("synthetic cleanup refused".into()),
+                },
+            ],
+        }
+    }
+
+    fn recovered() -> JobResult {
+        use crate::view::recovery::{
+            ExpansionRecoveryView, InstallRecoveryView, RecoveredView, UpdateRecoveryView,
+        };
+
+        JobResult::Recovered {
+            folder: r"C:\Games\Gauntlet".into(),
+            recovered: Box::new(RecoveredView {
+                install: InstallRecoveryView::Nothing,
+                update: UpdateRecoveryView::RolledBack {
+                    kept: vec!["user-notes.txt".into()],
+                    launcher_restored: true,
+                },
+                n64: ExpansionRecoveryView::Nothing,
+                dreamcast: ExpansionRecoveryView::Nothing,
+                swept: vec![".gdl-update-old".into()],
+                left: vec![".gdl-update-left".into()],
+                worth_telling: true,
+            }),
+            hand_over: true,
         }
     }
 
@@ -956,6 +1038,104 @@ pub(crate) mod tests {
             JobEvent::Progress { done: 2, .. }
         ));
         assert!(matches!(events.last(), Some(JobEvent::Finished { .. })));
+    }
+
+    #[test]
+    fn successful_install_flushes_progress_then_notices_then_its_result() {
+        let fixture = Fixture::new();
+        let progress = fixture.progress(
+            vec![phase("copyDiscFiles", Unit::Bytes, true, Some(100))],
+            ProgressScope::Job,
+        );
+        let began = Instant::now();
+        progress.phase_at(PhaseId("copyDiscFiles"), began);
+        progress.advance_at(50, 100, None, began);
+        progress.advance_at(100, 100, None, began);
+        assert_eq!(counts(&fixture.sink.events()), [(50, 100, None)]);
+        let result = installed();
+        let JobResult::Installed { notices, .. } = &result else {
+            unreachable!()
+        };
+        progress.finish(JobEnd {
+            outcome: Outcome::Succeeded,
+            changes: ChangesView::Committed,
+            result: Some(result.clone()),
+            error: None,
+        });
+        let events = fixture.end();
+        assert!(matches!(
+            events[events.len() - 4],
+            JobEvent::Progress {
+                done: 100,
+                total: 100,
+                ..
+            }
+        ));
+        assert_eq!(
+            &events[events.len() - 3..],
+            &[
+                JobEvent::Notice {
+                    notice: notices[0].clone()
+                },
+                JobEvent::Notice {
+                    notice: notices[1].clone()
+                },
+                JobEvent::Finished {
+                    outcome: Outcome::Succeeded,
+                    changes: ChangesView::Committed,
+                    result: Some(result),
+                    error: None
+                }
+            ]
+        );
+        let lines = fixture.log.tail(100);
+        assert_eq!(lines.len(), events.len());
+        for (line, event) in lines.iter().zip(&events) {
+            assert!(line.ends_with(&serde_json::to_string(event).unwrap()));
+        }
+        progress.advance_at(101, 100, None, began + PROGRESS_INTERVAL);
+        progress.finish(succeeded());
+        assert_eq!(fixture.sink.events(), events);
+    }
+
+    #[test]
+    fn recovery_result_keeps_the_handover_and_recovery_outcomes() {
+        let fixture = Fixture::new();
+        fixture.start(|_| JobEnd {
+            outcome: Outcome::Succeeded,
+            changes: ChangesView::Committed,
+            result: Some(recovered()),
+            error: None,
+        });
+        let events = fixture.end();
+        assert_eq!(events.len(), 2);
+        let finished = serde_json::to_value(events.last().unwrap()).unwrap();
+        assert_eq!(
+            finished,
+            json!({
+                "kind": "finished",
+                "outcome": "succeeded",
+                "changes": "committed",
+                "result": {
+                    "kind": "recovered",
+                    "folder": r"C:\Games\Gauntlet",
+                    "recovered": {
+                        "install": {"kind": "nothing"},
+                        "update": {
+                            "kind": "rolledBack",
+                            "kept": ["user-notes.txt"],
+                            "launcherRestored": true
+                        },
+                        "n64": {"kind": "nothing"},
+                        "dreamcast": {"kind": "nothing"},
+                        "swept": [".gdl-update-old"],
+                        "left": [".gdl-update-left"],
+                        "worthTelling": true
+                    },
+                    "handOver": true
+                }
+            })
+        );
     }
 
     #[test]
@@ -1149,6 +1329,7 @@ pub(crate) mod tests {
         progress.finish(JobEnd {
             outcome: Outcome::Cancelled,
             changes: ChangesView::Kept,
+            result: None,
             error: Some(LauncherError::session(&SessionError::JobRunning)),
         });
         assert!(matches!(
@@ -1179,6 +1360,7 @@ pub(crate) mod tests {
                 JobEnd {
                     outcome: Outcome::Cancelled,
                     changes: ChangesView::Kept,
+                    result: None,
                     error: None,
                 }
             });
@@ -1211,6 +1393,7 @@ pub(crate) mod tests {
             JobEnd {
                 outcome: Outcome::Cancelled,
                 changes: ChangesView::RolledBack,
+                result: None,
                 error: None,
             }
         });
@@ -1258,7 +1441,7 @@ pub(crate) mod tests {
             1
         );
         assert!(
-            matches!(events.last(), Some(JobEvent::Finished { outcome: Outcome::Failed, changes: ChangesView::Kept, error: Some(error) }) if error.code == "internal" && error.rule == "panicked" && error.changes == Some(ChangesView::Kept) && error.detail.contains("synthetic worker panic"))
+            matches!(events.last(), Some(JobEvent::Finished { outcome: Outcome::Failed, changes: ChangesView::Kept, error: Some(error), .. }) if error.code == "internal" && error.rule == "panicked" && error.changes == Some(ChangesView::Kept) && error.detail.contains("synthetic worker panic"))
         );
         assert!(matches!(
             events[events.len() - 2],
@@ -1598,7 +1781,9 @@ pub(crate) mod tests {
             "notice": JobEvent::Notice { notice },
             "hold": JobEvent::Hold { error: hold, resumes_when: "lockFree" },
             "resumed": JobEvent::Resumed,
-            "finished": JobEvent::Finished { outcome: Outcome::Failed, changes: ChangesView::Kept, error: Some(failure) },
+            "finished": JobEvent::Finished { outcome: Outcome::Failed, changes: ChangesView::Kept, result: None, error: Some(failure) },
+            "finishedInstalled": JobEvent::Finished { outcome: Outcome::Succeeded, changes: ChangesView::Committed, result: Some(installed()), error: None },
+            "finishedRecovered": JobEvent::Finished { outcome: Outcome::Succeeded, changes: ChangesView::Committed, result: Some(recovered()), error: None },
         })
     }
 
@@ -1622,6 +1807,7 @@ pub(crate) mod tests {
         let end = JobEvent::Finished {
             outcome: Outcome::Cancelled,
             changes: ChangesView::RolledBack,
+            result: None,
             error: None,
         };
         assert_eq!(

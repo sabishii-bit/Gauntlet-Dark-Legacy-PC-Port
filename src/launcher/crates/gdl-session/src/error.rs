@@ -1,33 +1,61 @@
 //! Problems shown by the page, with values for its words and actions in primary-first order.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
-use gdl_files::{Hold, MAX_INSTALL_ROOT_UTF16};
-use gdl_install::{Blocker, GameUseError, LockError, Warning};
+use gdl_files::{FilesError, Hold, MAX_INSTALL_ROOT_UTF16};
+use gdl_install::{
+    Blocker, Changes, DestinationError, GameUseError, IconError, InstallError, InstallFailure,
+    LockError, PayloadError, RecoverError, RecoveryError, SectionsError, Warning,
+};
+use gdl_media::MediaError;
 use serde::Serialize;
 
 use crate::codes;
 use crate::headless::shown;
+use crate::prefs::PrefsError;
+use crate::startup::DefaultFolderUnavailable;
 use crate::view::Finding;
 
 /// A request the session cannot carry out, or a worker that stopped unexpectedly.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
+    #[error("No stored launcher plan is named {plan}")]
+    PlanUnknown { plan: String },
     #[error("A launcher job is already running")]
     JobRunning,
     #[error("No running launcher job is named {job}")]
     JobUnknown { job: String },
     #[error("A launcher job panicked: {detail}")]
     Panicked { detail: Box<str> },
+    #[error("The folder has no recoverable work: {}", .path.display())]
+    NotRecoverable { path: PathBuf },
+    #[error("The page supplied a refused path: {given:?}")]
+    PathRefused { given: Box<str> },
+    #[error("The session did not supply this folder: {}", .path.display())]
+    PathNotGiven { path: PathBuf },
+    #[error("The launcher file carries no runtime")]
+    NoRuntime,
+    #[error(transparent)]
+    Prefs(#[from] PrefsError),
+    #[error(transparent)]
+    DefaultFolderUnavailable(#[from] DefaultFolderUnavailable),
 }
 
 impl SessionError {
     /// The rule that refused the request, kept separate from its diagnostic text.
     pub fn rule(&self) -> &'static str {
         match self {
+            Self::PlanUnknown { .. } => "planUnknown",
             Self::JobRunning => "jobRunning",
             Self::JobUnknown { .. } => "jobUnknown",
             Self::Panicked { .. } => "panicked",
+            Self::NotRecoverable { .. } => "notRecoverable",
+            Self::PathRefused { .. } => "pathRefused",
+            Self::PathNotGiven { .. } => "pathNotGiven",
+            Self::NoRuntime => "noRuntime",
+            Self::Prefs(error) => error.rule(),
+            Self::DefaultFolderUnavailable(error) => error.rule(),
         }
     }
 }
@@ -71,10 +99,20 @@ impl LauncherError {
             unreachable!("a session failure has a problem code");
         };
         let args = match error {
+            SessionError::PlanUnknown { plan } => text_arg("plan", plan),
             SessionError::JobUnknown { job } => {
                 BTreeMap::from([("job", ArgValue::Text(job.clone()))])
             }
-            SessionError::JobRunning | SessionError::Panicked { .. } => BTreeMap::new(),
+            SessionError::NotRecoverable { path } | SessionError::PathNotGiven { path } => {
+                path_args(path)
+            }
+            SessionError::PathRefused { given } => text_arg("given", given),
+            SessionError::Prefs(PrefsError::Files(error)) => files_args(error),
+            SessionError::JobRunning
+            | SessionError::Panicked { .. }
+            | SessionError::NoRuntime
+            | SessionError::Prefs(PrefsError::Busy)
+            | SessionError::DefaultFolderUnavailable(_) => BTreeMap::new(),
         };
         Self {
             code,
@@ -84,6 +122,85 @@ impl LauncherError {
             actions: codes::actions(code, error.rule(), codes::ActionContext::Installation)
                 .to_vec(),
             detail: error.to_string(),
+        }
+    }
+
+    /// An install's planning refusal carries every value its nested error makes available.
+    pub(crate) fn install_plan(error: &InstallError) -> Self {
+        Self::from_report(
+            codes::install(error),
+            error.rule(),
+            install_args(error),
+            error.to_string(),
+            codes::ActionContext::Destination,
+        )
+    }
+
+    /// A failed install keeps the library's account of what it left in the destination.
+    pub(crate) fn install(failure: &InstallFailure) -> Self {
+        let mut error = Self::install_plan(&failure.error);
+        error.changes = Some(failure.changes.into());
+        error
+    }
+
+    /// A failed recovery keeps the journals it could not finish for another attempt.
+    pub(crate) fn recover(error: &RecoverError) -> Self {
+        let rule = if matches!(error, RecoverError::Game(GameUseError::NotWritable { .. })) {
+            "executableNotWritable"
+        } else {
+            error.rule()
+        };
+        let mut problem = Self::from_report(
+            codes::recover(error),
+            rule,
+            recover_args(error),
+            error.to_string(),
+            codes::ActionContext::Installation,
+        );
+        problem.changes = Some(ChangesView::Kept);
+        problem
+    }
+
+    /// A source read's failure preserves its file name without interpreting technical detail.
+    pub(crate) fn media(error: &MediaError) -> Self {
+        Self::from_report(
+            codes::media(error),
+            error.rule(),
+            media_args(error),
+            error.to_string(),
+            codes::ActionContext::Destination,
+        )
+    }
+
+    /// A launcher file rejected before planning keeps the section reader's exact refusal.
+    pub(crate) fn sections(error: &SectionsError) -> Self {
+        Self::from_report(
+            codes::sections(error),
+            error.rule(),
+            sections_args(error),
+            error.to_string(),
+            codes::ActionContext::Destination,
+        )
+    }
+
+    /// Cancellation is a job outcome; callers build a problem only for an actual refusal.
+    fn from_report(
+        report: codes::Report,
+        rule: &'static str,
+        args: BTreeMap<&'static str, ArgValue>,
+        detail: String,
+        context: codes::ActionContext,
+    ) -> Self {
+        let codes::Report::Error(code) = report else {
+            unreachable!("a cancelled operation has no problem");
+        };
+        Self {
+            code,
+            rule,
+            args,
+            changes: None,
+            actions: codes::actions(code, rule, context).to_vec(),
+            detail,
         }
     }
 
@@ -190,6 +307,191 @@ pub enum ChangesView {
     Committed,
 }
 
+impl From<Changes> for ChangesView {
+    fn from(changes: Changes) -> Self {
+        match changes {
+            Changes::None => Self::None,
+            Changes::RolledBack => Self::RolledBack,
+            Changes::Kept => Self::Kept,
+        }
+    }
+}
+
+fn text_arg(name: &'static str, text: &str) -> BTreeMap<&'static str, ArgValue> {
+    BTreeMap::from([(name, ArgValue::Text(text.into()))])
+}
+
+fn path_args(path: &Path) -> BTreeMap<&'static str, ArgValue> {
+    text_arg("path", &shown(path))
+}
+
+fn files_args(error: &FilesError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        FilesError::Io { path, .. }
+        | FilesError::Link { path }
+        | FilesError::Json { path, .. }
+        | FilesError::Exists { path } => path_args(path),
+        FilesError::TooLarge { path, limit } => {
+            let mut args = path_args(path);
+            args.insert("limit", ArgValue::from(*limit));
+            args
+        }
+        FilesError::NotRoot { name } => text_arg("name", name),
+    }
+}
+
+fn media_args(error: &MediaError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        MediaError::Io { path, .. } => path_args(path),
+        MediaError::Write { file, .. } => text_arg("file", file.as_str()),
+        MediaError::Cancelled
+        | MediaError::Rom { .. }
+        | MediaError::Disc { .. }
+        | MediaError::GameCube { .. }
+        | MediaError::Tpl { .. } => BTreeMap::new(),
+    }
+}
+
+fn sections_args(error: &SectionsError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        SectionsError::TableLength { len } => BTreeMap::from([("len", ArgValue::from(*len))]),
+        SectionsError::Schema { found } => BTreeMap::from([("found", ArgValue::from(*found))]),
+        SectionsError::ProgramLength { recorded, actual } => BTreeMap::from([
+            ("recorded", ArgValue::from(*recorded)),
+            ("actual", ArgValue::from(*actual)),
+        ]),
+        SectionsError::SectionName { name }
+        | SectionsError::SectionDigestText { name }
+        | SectionsError::SectionTooLarge { name }
+        | SectionsError::SectionDigest { name }
+        | SectionsError::MissingSection { name } => text_arg("name", name),
+        SectionsError::SectionPlace {
+            name, offset, size, ..
+        } => BTreeMap::from([
+            ("name", ArgValue::Text(name.to_string())),
+            ("offset", ArgValue::from(*offset)),
+            ("size", ArgValue::from(*size)),
+        ]),
+        SectionsError::Io(_)
+        | SectionsError::Write(_)
+        | SectionsError::UnknownProgram
+        | SectionsError::PeHeaders { .. }
+        | SectionsError::ElfHeaders { .. }
+        | SectionsError::CertificatesUnaligned
+        | SectionsError::CertificatesNotAtEnd
+        | SectionsError::CertificatesInsideImage
+        | SectionsError::TableHash
+        | SectionsError::TableJson { .. }
+        | SectionsError::TableNotAfterSections
+        | SectionsError::NoSections
+        | SectionsError::Cancelled => BTreeMap::new(),
+    }
+}
+
+fn payload_args(error: &PayloadError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        PayloadError::TooManyEntries { count } => BTreeMap::from([(
+            "count",
+            ArgValue::from(u64::try_from(*count).expect("entry count fits u64")),
+        )]),
+        PayloadError::TooLarge { bytes } | PayloadError::BuildInfoTooLarge { bytes } => {
+            BTreeMap::from([("bytes", ArgValue::from(*bytes))])
+        }
+        PayloadError::Encrypted { name }
+        | PayloadError::DataDescriptor { name }
+        | PayloadError::Directory { name }
+        | PayloadError::Link { name }
+        | PayloadError::Duplicate { name }
+        | PayloadError::Conflict { name }
+        | PayloadError::UnknownRoot { name }
+        | PayloadError::FileAsFolder { name }
+        | PayloadError::FolderAsFile { name }
+        | PayloadError::PlatformRoot { name }
+        | PayloadError::DataNotJson { name }
+        | PayloadError::Missing { name }
+        | PayloadError::Executable { name }
+        | PayloadError::Digest { name }
+        | PayloadError::Inventory { name }
+        | PayloadError::Damaged { name, .. } => text_arg("name", name),
+        PayloadError::Method { name, method } => BTreeMap::from([
+            ("name", ArgValue::Text(name.to_string())),
+            ("method", ArgValue::Number(i64::from(*method))),
+        ]),
+        PayloadError::Name { error } => text_arg("name", &error.name),
+        PayloadError::Version { text } | PayloadError::Platform { text } => text_arg("text", text),
+        PayloadError::OtherPlatform { platform } => text_arg("platform", platform.as_str()),
+        PayloadError::OtherVersion { found, expected } => BTreeMap::from([
+            ("found", ArgValue::Text(found.to_string())),
+            ("expected", ArgValue::Text(expected.to_string())),
+        ]),
+        PayloadError::Sections(error) => sections_args(error),
+        PayloadError::Archive
+        | PayloadError::Zip64
+        | PayloadError::Rows { .. }
+        | PayloadError::LocalHeader { .. }
+        | PayloadError::BuildInfo { .. }
+        | PayloadError::VersionFile
+        | PayloadError::Cancelled
+        | PayloadError::Io(_) => BTreeMap::new(),
+    }
+}
+
+fn lock_args(error: &LockError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        LockError::Busy => BTreeMap::new(),
+        LockError::Links { path }
+        | LockError::NoStateFolder { path }
+        | LockError::Io { path, .. } => path_args(path),
+    }
+}
+
+fn install_args(error: &InstallError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        InstallError::Blocked(blocker) => LauncherError::finding(blocker).args,
+        InstallError::Destination(DestinationError::Io { path, .. })
+        | InstallError::Icon(IconError::Embed { path, .. } | IconError::Rehash { path, .. })
+        | InstallError::Io { path, .. } => path_args(path),
+        InstallError::Destination(DestinationError::Files(error)) | InstallError::Files(error) => {
+            files_args(error)
+        }
+        InstallError::Image(error) | InstallError::Icon(IconError::Tpl(error)) => media_args(error),
+        InstallError::Runtime(error) => payload_args(error),
+        InstallError::Launcher(error) => sections_args(error),
+        InstallError::Lock(error) => lock_args(error),
+        InstallError::Icon(IconError::Decoded)
+        | InstallError::Record { .. }
+        | InstallError::Cancelled => BTreeMap::new(),
+    }
+}
+
+fn recover_args(error: &RecoverError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        RecoverError::Lock(error) | RecoverError::Install(RecoveryError::Lock(error)) => {
+            lock_args(error)
+        }
+        RecoverError::Game(GameUseError::NotWritable { path } | GameUseError::Io { path, .. })
+        | RecoverError::Install(RecoveryError::Io { path, .. })
+        | RecoverError::Io { path, .. } => path_args(path),
+        RecoverError::OlderLauncher { running, installed } => BTreeMap::from([
+            ("running", ArgValue::Text(running.to_string())),
+            ("installed", ArgValue::Text(installed.to_string())),
+        ]),
+        RecoverError::Install(RecoveryError::Files(error)) | RecoverError::Files(error) => {
+            files_args(error)
+        }
+        RecoverError::Game(GameUseError::Running | GameUseError::Missing)
+        | RecoverError::Cancelled
+        | RecoverError::NewerLauncher
+        | RecoverError::Install(
+            RecoveryError::NewerLauncher
+            | RecoveryError::JournalUnreadable { .. }
+            | RecoveryError::Inconsistent { .. },
+        )
+        | RecoverError::UpdateJournalUnreadable { .. }
+        | RecoverError::UpdateInconsistent { .. } => BTreeMap::new(),
+    }
+}
+
 /// An action the page may offer, worded by its string table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -214,17 +516,350 @@ pub enum Action {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::BTreeMap;
+    use std::io;
     use std::path::PathBuf;
 
     use gdl_extract::Expansion;
-    use gdl_files::Hold;
-    use gdl_install::{Blocker, KnownFolder, Warning};
+    use gdl_files::{DISC_NAMES, FilesError, Hold, RelPath};
+    use gdl_install::{
+        Blocker, Changes, DestinationError, GameUseError, IconError, InstallError, InstallFailure,
+        KnownFolder, LockError, PayloadError, RecoverError, RecoveryError, SectionsError, Warning,
+    };
+    use gdl_media::{GameCubeRule, MediaError};
+    use gdl_release::Platform;
     use serde_json::{Value, json};
+
+    use crate::prefs::PrefsError;
+    use crate::startup::DefaultFolderUnavailable;
 
     use super::{Action, ArgValue, ChangesView, LauncherError, SessionError};
 
     /// The most bytes a problem may take when returned by value.
     const MOST_ERROR_BYTES: usize = 128;
+
+    #[test]
+    fn request_refusals_keep_their_values_and_distinct_codes() {
+        let path = PathBuf::from("/synthetic/game");
+        for (error, code, rule, args) in [
+            (
+                SessionError::PlanUnknown {
+                    plan: "p-19".into(),
+                },
+                "internal",
+                "planUnknown",
+                json!({"plan": "p-19"}),
+            ),
+            (
+                SessionError::NotRecoverable { path: path.clone() },
+                "internal",
+                "notRecoverable",
+                json!({"path": "/synthetic/game"}),
+            ),
+            (
+                SessionError::PathRefused {
+                    given: "relative\0path".into(),
+                },
+                "internal",
+                "pathRefused",
+                json!({"given": "relative\0path"}),
+            ),
+            (
+                SessionError::PathNotGiven { path: path.clone() },
+                "internal",
+                "pathNotGiven",
+                json!({"path": "/synthetic/game"}),
+            ),
+            (
+                SessionError::NoRuntime,
+                "payload.damaged",
+                "noRuntime",
+                json!({}),
+            ),
+            (
+                SessionError::Prefs(PrefsError::Busy),
+                "io.failed",
+                "prefsBusy",
+                json!({}),
+            ),
+            (
+                SessionError::Prefs(PrefsError::Files(FilesError::TooLarge { path, limit: 99 })),
+                "io.failed",
+                "tooLarge",
+                json!({"path": "/synthetic/game", "limit": 99}),
+            ),
+            (
+                SessionError::DefaultFolderUnavailable(DefaultFolderUnavailable),
+                "internal",
+                "defaultFoldersFull",
+                json!({}),
+            ),
+        ] {
+            let problem = LauncherError::session(&error);
+            assert_eq!((problem.code, problem.rule), (code, rule));
+            assert_eq!(serde_json::to_value(problem.args).unwrap(), args);
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(problem.changes, None);
+        }
+        assert!(size_of::<SessionError>() <= MOST_ERROR_BYTES);
+    }
+
+    #[test]
+    fn install_failures_keep_destination_actions_and_the_library_s_changes() {
+        for (changes, expected) in [
+            (Changes::None, ChangesView::None),
+            (Changes::RolledBack, ChangesView::RolledBack),
+            (Changes::Kept, ChangesView::Kept),
+        ] {
+            let failure = InstallFailure {
+                error: InstallError::Blocked(Blocker::Space {
+                    needed: 4096,
+                    available: 2048,
+                }),
+                changes,
+            };
+            let problem = LauncherError::install(&failure);
+            assert_eq!(problem.code, "space.insufficient");
+            assert_eq!(problem.rule, "space");
+            assert_eq!(
+                serde_json::to_value(problem.args).unwrap(),
+                json!({"needed": 4096, "available": 2048})
+            );
+            assert_eq!(problem.actions, [Action::ChooseFolder, Action::Retry]);
+            assert_eq!(problem.changes, Some(expected));
+            assert_eq!(problem.detail, failure.to_string());
+        }
+        for (blocker, expected) in blocker_cases() {
+            let error = InstallError::Blocked(blocker);
+            let problem = LauncherError::install_plan(&error);
+            assert_eq!(
+                serde_json::to_value(problem.args).unwrap(),
+                expected["args"]
+            );
+            assert_eq!(problem.code, expected["code"].as_str().unwrap());
+            assert_eq!(problem.rule, expected["rule"].as_str().unwrap());
+            assert_eq!(problem.changes, None);
+        }
+    }
+
+    #[test]
+    fn nested_install_refusals_preserve_paths_and_their_own_details() {
+        let path = PathBuf::from("/synthetic/file");
+        for error in [
+            InstallError::Destination(DestinationError::Io {
+                path: path.clone(),
+                source: io::ErrorKind::PermissionDenied.into(),
+            }),
+            InstallError::Destination(DestinationError::Files(FilesError::Link {
+                path: path.clone(),
+            })),
+            InstallError::Image(MediaError::Io {
+                path: path.clone(),
+                source: io::ErrorKind::NotFound.into(),
+            }),
+            InstallError::Icon(IconError::Embed {
+                path: path.clone(),
+                source: io::ErrorKind::PermissionDenied.into(),
+            }),
+            InstallError::Icon(IconError::Rehash {
+                path: path.clone(),
+                source: io::ErrorKind::PermissionDenied.into(),
+            }),
+            InstallError::Lock(LockError::NoStateFolder { path: path.clone() }),
+            InstallError::Files(FilesError::Exists { path: path.clone() }),
+            InstallError::Io {
+                path: path.clone(),
+                source: io::ErrorKind::PermissionDenied.into(),
+            },
+        ] {
+            let problem = LauncherError::install_plan(&error);
+            assert_eq!(
+                serde_json::to_value(problem.args).unwrap(),
+                json!({"path": "/synthetic/file"})
+            );
+            assert_eq!(problem.rule, error.rule());
+            assert_eq!(problem.detail, error.to_string());
+        }
+        let error = InstallError::Files(FilesError::NotRoot {
+            name: "nested/root".into(),
+        });
+        assert_eq!(
+            LauncherError::install_plan(&error).args["name"],
+            ArgValue::Text("nested/root".into())
+        );
+    }
+
+    #[test]
+    fn runtime_and_section_refusals_keep_typed_counts_and_names() {
+        for (error, expected) in [
+            (
+                PayloadError::TooManyEntries { count: 7 },
+                json!({"count": 7}),
+            ),
+            (
+                PayloadError::TooLarge { bytes: u64::MAX },
+                json!({"bytes": u64::MAX}),
+            ),
+            (
+                PayloadError::BuildInfoTooLarge { bytes: 1_048_577 },
+                json!({"bytes": 1_048_577}),
+            ),
+            (
+                PayloadError::Method {
+                    name: "data/file.json".into(),
+                    method: 12,
+                },
+                json!({"name": "data/file.json", "method": 12}),
+            ),
+            (
+                PayloadError::OtherPlatform {
+                    platform: Platform::LinuxX64,
+                },
+                json!({"platform": "linux-x64"}),
+            ),
+            (
+                PayloadError::OtherVersion {
+                    found: "1.0.1".into(),
+                    expected: "1.0.0-beta".into(),
+                },
+                json!({"found": "1.0.1", "expected": "1.0.0-beta"}),
+            ),
+            (
+                PayloadError::Version {
+                    text: "unknown".into(),
+                },
+                json!({"text": "unknown"}),
+            ),
+            (
+                PayloadError::Missing {
+                    name: "VERSION".into(),
+                },
+                json!({"name": "VERSION"}),
+            ),
+            (
+                PayloadError::Damaged {
+                    name: "data/file.json".into(),
+                    detail: "digest differs".into(),
+                },
+                json!({"name": "data/file.json"}),
+            ),
+        ] {
+            let error = InstallError::Runtime(error);
+            let problem = LauncherError::install_plan(&error);
+            assert_eq!(problem.code, "payload.damaged");
+            assert_eq!(problem.rule, error.rule());
+            assert_eq!(serde_json::to_value(problem.args).unwrap(), expected);
+            assert_eq!(problem.detail, error.to_string());
+        }
+        for (error, expected) in [
+            (
+                SectionsError::TableLength { len: u64::MAX },
+                json!({"len": u64::MAX}),
+            ),
+            (SectionsError::Schema { found: 2 }, json!({"found": 2})),
+            (
+                SectionsError::ProgramLength {
+                    recorded: 1000,
+                    actual: 900,
+                },
+                json!({"recorded": 1000, "actual": 900}),
+            ),
+            (
+                SectionsError::SectionPlace {
+                    name: "runtime".into(),
+                    offset: 100,
+                    size: 200,
+                    reason: "overlaps the table",
+                },
+                json!({"name": "runtime", "offset": 100, "size": 200}),
+            ),
+            (
+                SectionsError::MissingSection {
+                    name: "runtime".into(),
+                },
+                json!({"name": "runtime"}),
+            ),
+        ] {
+            let direct = LauncherError::sections(&error);
+            let nested =
+                LauncherError::install_plan(&InstallError::Runtime(PayloadError::Sections(error)));
+            assert_eq!(direct, nested);
+            assert_eq!(serde_json::to_value(direct.args).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn media_details_stay_out_of_word_arguments_and_are_never_truncated() {
+        let detail = "disc parser diagnostic \u{1d11e}\n".repeat(MOST_ERROR_BYTES);
+        let media = MediaError::GameCube {
+            rule: GameCubeRule::OtherGame,
+            detail: detail.clone().into(),
+        };
+        let problem = LauncherError::media(&media);
+        assert_eq!(problem.code, "source.otherGame");
+        assert_eq!(problem.rule, "otherGame");
+        assert!(problem.args.is_empty());
+        assert_eq!(problem.detail, detail);
+        assert_eq!(problem.actions, [Action::ChooseSource]);
+        let media = MediaError::Write {
+            file: RelPath::parse("Gauntlet/file", &DISC_NAMES).unwrap(),
+            source: io::ErrorKind::StorageFull.into(),
+        };
+        let problem = LauncherError::media(&media);
+        assert_eq!(problem.code, "space.ranOut");
+        assert_eq!(problem.args["file"], ArgValue::Text("Gauntlet/file".into()));
+    }
+
+    #[test]
+    fn recovery_keeps_its_journals_and_never_offers_a_new_install_destination() {
+        let path = PathBuf::from("/synthetic/gauntlet.exe");
+        for (error, code, rule, args) in [
+            (
+                RecoverError::Game(GameUseError::NotWritable { path: path.clone() }),
+                "folder.notWritable",
+                "executableNotWritable",
+                json!({"path": "/synthetic/gauntlet.exe"}),
+            ),
+            (
+                RecoverError::Lock(LockError::Links { path: path.clone() }),
+                "folder.links",
+                "links",
+                json!({"path": "/synthetic/gauntlet.exe"}),
+            ),
+            (
+                RecoverError::Install(RecoveryError::Files(FilesError::TooLarge {
+                    path,
+                    limit: 7,
+                })),
+                "io.failed",
+                "tooLarge",
+                json!({"path": "/synthetic/gauntlet.exe", "limit": 7}),
+            ),
+            (
+                RecoverError::UpdateInconsistent {
+                    detail: "missing backup".into(),
+                },
+                "recover.failed",
+                "inconsistent",
+                json!({}),
+            ),
+        ] {
+            let problem = LauncherError::recover(&error);
+            assert_eq!((problem.code, problem.rule), (code, rule));
+            assert_eq!(serde_json::to_value(problem.args).unwrap(), args);
+            assert_eq!(problem.changes, Some(ChangesView::Kept));
+            assert_eq!(problem.actions, [Action::Retry, Action::CopyDetails]);
+            assert_eq!(problem.detail, error.to_string());
+        }
+        let error = RecoverError::OlderLauncher {
+            running: "1.0.0-beta".into(),
+            installed: "1.0.1".into(),
+        };
+        let problem = LauncherError::recover(&error);
+        assert_eq!(
+            serde_json::to_value(problem.args).unwrap(),
+            json!({"running": "1.0.0-beta", "installed": "1.0.1"})
+        );
+    }
 
     #[test]
     fn session_failures_keep_their_rule_arguments_and_full_diagnostic() {

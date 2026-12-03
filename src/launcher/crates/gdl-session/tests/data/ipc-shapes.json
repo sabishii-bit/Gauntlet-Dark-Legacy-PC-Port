@@ -1,4 +1,91 @@
 {
+  "AfterUpdateView": {
+    "lingering": null,
+    "previous": "exited",
+    "sweep": {
+      "lockBusy": false,
+      "retiredKept": 0,
+      "retiredRemoved": 1
+    },
+    "waitedMs": 250
+  },
+  "ExpansionRecoveryView": [
+    {
+      "kind": "nothing"
+    },
+    {
+      "kept": [
+        "n64"
+      ],
+      "kind": "rolledBack"
+    },
+    {
+      "kind": "finished"
+    },
+    {
+      "kind": "cleanedUp"
+    },
+    {
+      "detail": "Could not remove the retired expansion tree",
+      "kind": "cleanupLeft"
+    },
+    {
+      "error": {
+        "actions": [
+          "chooseFolder",
+          "copyDetails"
+        ],
+        "args": {},
+        "changes": "kept",
+        "code": "journal.unreadable",
+        "detail": "Expansion journal was left for a later recovery",
+        "rule": "journalUnreadable"
+      },
+      "kind": "refused"
+    },
+    {
+      "error": {
+        "actions": [
+          "retry",
+          "copyDetails"
+        ],
+        "args": {},
+        "changes": "kept",
+        "code": "recover.failed",
+        "detail": "Expansion journal was left for a later recovery",
+        "rule": "inconsistent"
+      },
+      "kind": "refused"
+    },
+    {
+      "error": {
+        "actions": [
+          "retry",
+          "copyDetails"
+        ],
+        "args": {},
+        "changes": "kept",
+        "code": "expansion.inUse",
+        "detail": "Expansion journal was left for a later recovery",
+        "rule": "inUse"
+      },
+      "kind": "refused"
+    },
+    {
+      "error": {
+        "actions": [
+          "retry",
+          "copyDetails"
+        ],
+        "args": {},
+        "changes": "kept",
+        "code": "recover.failed",
+        "detail": "Expansion journal was left for a later recovery",
+        "rule": "failed"
+      },
+      "kind": "refused"
+    }
+  ],
   "Finding": {
     "alphaInstall": {
       "args": {
@@ -153,6 +240,228 @@
       "future-state.json"
     ]
   },
+  "InstallNotice": [
+    {
+      "args": {
+        "firstLine": "synthetic game version",
+        "status": 2,
+        "stderrTail": "synthetic probe refused"
+      },
+      "code": "game.probeFailed",
+      "rule": "probeFailed",
+      "source": "install"
+    },
+    {
+      "args": {
+        "startError": "synthetic game did not start",
+        "stderrTail": ""
+      },
+      "code": "game.probeFailed",
+      "rule": "probeFailed",
+      "source": "install"
+    },
+    {
+      "args": {},
+      "code": "io.failed",
+      "detail": "The record refused the completed installation",
+      "rule": "notRecorded",
+      "source": "install"
+    },
+    {
+      "args": {},
+      "code": "io.failed",
+      "detail": "The committed install's staging could not be removed",
+      "rule": "cleanupLeft",
+      "source": "install"
+    }
+  ],
+  "InstallPlanView": {
+    "availableBytes": 2048,
+    "blockers": [
+      {
+        "args": {
+          "nativeMachine": 43620
+        },
+        "code": "system.unsupported",
+        "rule": "unsupported"
+      },
+      {
+        "args": {
+          "name": "installation.json"
+        },
+        "code": "folder.alphaInstall",
+        "rule": "alphaName"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.notDirectory",
+        "rule": "unreachable"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.notDirectory",
+        "rule": "notDirectory"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.links",
+        "rule": "links"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.insideInstallation",
+        "rule": "insideInstallation"
+      },
+      {
+        "args": {
+          "markers": "installation.json, .gdl-update.lock"
+        },
+        "code": "folder.alphaInstall",
+        "rule": "alphaInstall"
+      },
+      {
+        "args": {
+          "names": "Gauntlet, gauntlet.exe"
+        },
+        "code": "folder.collision",
+        "rule": "collision"
+      },
+      {
+        "args": {
+          "limit": 180,
+          "units": 181
+        },
+        "code": "path.tooLong",
+        "rule": "tooLong"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.notWritable",
+        "rule": "notWritable"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.ignoresCase",
+        "rule": "ignoresCase"
+      },
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.noexec",
+        "rule": "noexec"
+      },
+      {
+        "args": {
+          "available": 2048,
+          "needed": 4096
+        },
+        "code": "space.insufficient",
+        "rule": "space"
+      }
+    ],
+    "destination": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "disc": {
+      "bytes": 4096,
+      "container": "gameCubeCiso",
+      "files": 7,
+      "folders": 3,
+      "revision": 1
+    },
+    "launcherBytes": 1024,
+    "launcherVersion": "1.0.1",
+    "neededBytes": 13312,
+    "phases": [
+      {
+        "bytes": 4096,
+        "cancellable": true,
+        "id": "copyDiscFiles",
+        "unit": "bytes"
+      }
+    ],
+    "planId": "p-1",
+    "ready": false,
+    "roots": [
+      "Gauntlet",
+      "carddemo",
+      "config",
+      "data",
+      "saves"
+    ],
+    "runtime": {
+      "bytes": 8192,
+      "commit": "0123456789abcdef",
+      "files": 12,
+      "platform": "windows-x64",
+      "version": "1.0.1"
+    },
+    "volume": "C:",
+    "warnings": [
+      {
+        "args": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.cloudSynced",
+        "rule": "cloudSynced"
+      },
+      {
+        "args": {
+          "folder": "documents",
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+        },
+        "code": "folder.protected",
+        "rule": "protected"
+      },
+      {
+        "args": {
+          "build": 17763
+        },
+        "code": "folder.nonAsciiOldWindows",
+        "rule": "nonAsciiOldWindows"
+      },
+      {
+        "args": {
+          "expansion": "n64",
+          "levels": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\n64"
+        },
+        "code": "expansion.shadowed",
+        "rule": "legendsCopy"
+      }
+    ]
+  },
+  "InstallRecoveryView": [
+    {
+      "kind": "nothing"
+    },
+    {
+      "kept": [
+        "saves"
+      ],
+      "kind": "rolledBack"
+    },
+    {
+      "kind": "finished",
+      "version": "1.0.1"
+    },
+    {
+      "kind": "cleanedUp"
+    },
+    {
+      "kind": "abandonedRemoved"
+    }
+  ],
   "InstallStatus": {
     "availableBytes": 2048,
     "blockers": [
@@ -340,6 +649,67 @@
       "kind": "finished",
       "outcome": "failed"
     },
+    "finishedInstalled": {
+      "changes": "committed",
+      "kind": "finished",
+      "outcome": "succeeded",
+      "result": {
+        "folder": "C:\\Games\\Gauntlet",
+        "kind": "installed",
+        "notices": [
+          {
+            "args": {},
+            "code": "io.failed",
+            "detail": "synthetic preference write refused",
+            "rule": "notRecorded",
+            "source": "install"
+          },
+          {
+            "args": {},
+            "code": "io.failed",
+            "detail": "synthetic cleanup refused",
+            "rule": "cleanupLeft",
+            "source": "install"
+          }
+        ],
+        "version": "0.1.0"
+      }
+    },
+    "finishedRecovered": {
+      "changes": "committed",
+      "kind": "finished",
+      "outcome": "succeeded",
+      "result": {
+        "folder": "C:\\Games\\Gauntlet",
+        "handOver": true,
+        "kind": "recovered",
+        "recovered": {
+          "dreamcast": {
+            "kind": "nothing"
+          },
+          "install": {
+            "kind": "nothing"
+          },
+          "left": [
+            ".gdl-update-left"
+          ],
+          "n64": {
+            "kind": "nothing"
+          },
+          "swept": [
+            ".gdl-update-old"
+          ],
+          "update": {
+            "kept": [
+              "user-notes.txt"
+            ],
+            "kind": "rolledBack",
+            "launcherRestored": true
+          },
+          "worthTelling": true
+        }
+      }
+    },
     "hold": {
       "error": {
         "actions": [
@@ -428,12 +798,196 @@
     "installation",
     "installDestination"
   ],
+  "RecoverPlanView": {
+    "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "journals": [
+      "install.json",
+      "update.json"
+    ],
+    "phases": [
+      {
+        "cancellable": false,
+        "id": "recoverInstall",
+        "unit": "none"
+      }
+    ],
+    "planId": "p-2"
+  },
+  "RecoveredView": {
+    "dreamcast": {
+      "kind": "finished"
+    },
+    "install": {
+      "kept": [
+        "saves"
+      ],
+      "kind": "rolledBack"
+    },
+    "left": [
+      "retired-launcher-AbC123xy"
+    ],
+    "n64": {
+      "error": {
+        "actions": [
+          "chooseFolder",
+          "copyDetails"
+        ],
+        "args": {},
+        "changes": "kept",
+        "code": "journal.unreadable",
+        "detail": "Expansion journal was left for a later recovery",
+        "rule": "journalUnreadable"
+      },
+      "kind": "refused"
+    },
+    "swept": [
+      "stage-AbC123xy"
+    ],
+    "update": {
+      "kept": [],
+      "kind": "rolledBack",
+      "launcherRestored": true
+    },
+    "worthTelling": true
+  },
+  "SessionView": {
+    "afterUpdate": {
+      "lingering": null,
+      "previous": "exited",
+      "sweep": {
+        "lockBusy": false,
+        "retiredKept": 0,
+        "retiredRemoved": 1
+      },
+      "waitedMs": 250
+    },
+    "expansionsShown": false,
+    "game": {
+      "exit": null,
+      "folder": null,
+      "log": null,
+      "pid": null,
+      "startedAt": null,
+      "state": "idle"
+    },
+    "hint": "afterUpdate",
+    "installations": [
+      {
+        "lastUsed": "2023-11-14T22:13:20Z",
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "state": "installed"
+      }
+    ],
+    "job": null,
+    "launcher": {
+      "commit": "0123456789abcdef",
+      "features": [
+        "test-hooks"
+      ],
+      "platform": "windows-x64",
+      "version": "1.0.0-beta",
+      "webEngine": "120.0.2210.91"
+    },
+    "offered": null,
+    "paths": [
+      "C:\\Dumps\\synthetic.iso"
+    ],
+    "prefs": {
+      "readOnly": false,
+      "showExpansions": false,
+      "textSize": 1.25,
+      "textSizes": [
+        1.0,
+        1.25,
+        1.5,
+        1.75,
+        2.0
+      ],
+      "writable": true
+    },
+    "start": {
+      "canChange": false,
+      "canPlay": false,
+      "cleanupPending": true,
+      "folders": null,
+      "inspection": {
+        "alphaMarkers": [
+          "installation.json"
+        ],
+        "cleanupPending": true,
+        "detail": "receipt.json: minLauncher 9.0.0, schema 1",
+        "expansionJobs": [
+          "n64",
+          "dreamcast"
+        ],
+        "installation": {
+          "access": "readOnly",
+          "commit": "0123456789abcdef",
+          "disc": null,
+          "discRevision": null,
+          "launcher": "1.0.0-beta",
+          "platform": "windows-x64",
+          "relation": "older",
+          "version": "1.0.1"
+        },
+        "journals": [
+          "update.json"
+        ],
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "state": "newerLauncher",
+        "unknownNames": [
+          "future-state.json"
+        ]
+      },
+      "installedLauncher": false,
+      "mode": "invalid",
+      "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "problem": {
+        "actions": [
+          "openReleases"
+        ],
+        "args": {},
+        "code": "state.newerLauncher",
+        "detail": "receipt.json: minLauncher 9.0.0, schema 1",
+        "rule": "newerLauncher"
+      },
+      "retryAfterMs": null,
+      "suggested": null
+    },
+    "startedBy": "directory"
+  },
   "Slot": [
     "gamecube",
     "n64",
     "dreamcast"
   ],
+  "UpdateRecoveryView": [
+    {
+      "kind": "nothing"
+    },
+    {
+      "kept": [
+        "data/new-folder"
+      ],
+      "kind": "rolledBack",
+      "launcherRestored": true
+    },
+    {
+      "kind": "finished"
+    },
+    {
+      "kind": "cleanedUp"
+    },
+    {
+      "detail": "Could not remove the update backup",
+      "kind": "cleanupLeft"
+    }
+  ],
   "arguments": [
+    {
+      "args": {},
+      "command": "session_open"
+    },
     {
       "args": {
         "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
@@ -472,6 +1026,39 @@
         "slot": "gamecube"
       },
       "command": "source_identify"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "source": "C:\\Dumps\\synthetic.iso"
+      },
+      "command": "plan_install"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "command": "plan_recover"
+    },
+    {
+      "args": {
+        "events": "__CHANNEL__:1",
+        "planId": "p-1"
+      },
+      "command": "job_start"
+    },
+    {
+      "args": {
+        "jobId": "j-1"
+      },
+      "command": "job_cancel"
+    },
+    {
+      "args": {
+        "events": "__CHANNEL__:2",
+        "jobId": "j-1"
+      },
+      "command": "job_attach"
     }
   ]
 }

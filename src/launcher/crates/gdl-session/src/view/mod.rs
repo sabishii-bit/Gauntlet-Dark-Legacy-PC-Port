@@ -3,6 +3,7 @@
 pub mod folder;
 pub mod input;
 pub mod install;
+pub mod recovery;
 
 use std::collections::BTreeMap;
 
@@ -115,7 +116,7 @@ pub(crate) mod tests {
                     .map(|warning| (warning.rule(), LauncherError::warning(warning))),
             )
             .collect();
-        json!({
+        let mut shapes = json!({
             "LauncherError": error,
             "Finding": findings,
             "InspectionView": InspectionView::from(&inspection),
@@ -125,14 +126,37 @@ pub(crate) mod tests {
             "Slot": [Slot::Gamecube, Slot::N64, Slot::Dreamcast],
             "JobEvent": crate::job::tests::event_shapes(),
             "arguments": [
+                {"command": "session_open", "args": {}},
                 {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::Installation}},
                 {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::InstallDestination}},
                 {"command": "pick_source", "args": {"slot": Slot::Gamecube}},
                 {"command": "pick_source", "args": {"slot": Slot::N64}},
                 {"command": "pick_source", "args": {"slot": Slot::Dreamcast}},
                 {"command": "source_identify", "args": {"path": r"C:\Dumps\synthetic.iso", "slot": Slot::Gamecube}},
+                {"command": "plan_install", "args": {"source": r"C:\Dumps\synthetic.iso", "folder": FOLDER}},
+                {"command": "plan_recover", "args": {"folder": FOLDER}},
+                {"command": "job_start", "args": {"planId": "p-1", "events": "__CHANNEL__:1"}},
+                {"command": "job_cancel", "args": {"jobId": "j-1"}},
+                {"command": "job_attach", "args": {"jobId": "j-1", "events": "__CHANNEL__:2"}},
             ],
-        })
+        });
+        for views in [
+            super::install::tests::plan_shapes(),
+            super::recovery::tests::shapes(),
+            crate::session::tests::shapes(),
+        ] {
+            for (name, view) in views.as_object().unwrap() {
+                assert!(
+                    shapes
+                        .as_object_mut()
+                        .unwrap()
+                        .insert(name.clone(), view.clone())
+                        .is_none(),
+                    "a wire shape is named twice: {name}"
+                );
+            }
+        }
+        shapes
     }
 
     #[test]
@@ -166,6 +190,7 @@ pub(crate) mod tests {
             let args = call["args"].as_object().unwrap();
             let keys: Vec<_> = args.keys().map(String::as_str).collect();
             match call["command"].as_str().unwrap() {
+                "session_open" => assert!(keys.is_empty()),
                 "folder_open" => {
                     assert_eq!(keys, ["path", "purpose"]);
                     assert!(args["path"].is_string());
@@ -181,6 +206,35 @@ pub(crate) mod tests {
                     }
                     let read: Slot = serde_json::from_value(args["slot"].clone()).unwrap();
                     assert_eq!(serde_json::to_value(read).unwrap(), args["slot"]);
+                }
+                "plan_install" => {
+                    assert_eq!(keys, ["folder", "source"]);
+                    for key in ["folder", "source"] {
+                        let _: String = serde_json::from_value(args[key].clone()).unwrap();
+                    }
+                }
+                "plan_recover" => {
+                    assert_eq!(keys, ["folder"]);
+                    let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
+                }
+                "job_cancel" => {
+                    assert_eq!(keys, ["jobId"]);
+                    let _: String = serde_json::from_value(args["jobId"].clone()).unwrap();
+                }
+                command @ ("job_start" | "job_attach") => {
+                    let id = if command == "job_start" {
+                        "planId"
+                    } else {
+                        "jobId"
+                    };
+                    assert_eq!(keys, ["events", id]);
+                    let _: String = serde_json::from_value(args[id].clone()).unwrap();
+                    let events: String = serde_json::from_value(args["events"].clone()).unwrap();
+                    let _: u32 = events
+                        .strip_prefix("__CHANNEL__:")
+                        .unwrap()
+                        .parse()
+                        .unwrap();
                 }
                 command => panic!("No input reader for {command}"),
             }

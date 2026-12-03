@@ -721,12 +721,19 @@ pub fn launch(error: &LaunchError) -> &'static str {
     }
 }
 
-/// A failed session request or panicked worker reports an internal problem to copy details of.
+/// Invalid requests are internal problems; bundled runtime and preferences refusals keep their codes.
 pub fn session(error: &SessionError) -> Report {
     match error {
         SessionError::JobRunning
         | SessionError::JobUnknown { .. }
+        | SessionError::PlanUnknown { .. }
+        | SessionError::NotRecoverable { .. }
+        | SessionError::PathRefused { .. }
+        | SessionError::PathNotGiven { .. }
+        | SessionError::DefaultFolderUnavailable(_)
         | SessionError::Panicked { .. } => Report::Error(INTERNAL),
+        SessionError::NoRuntime => Report::Error(PAYLOAD_DAMAGED),
+        SessionError::Prefs(error) => prefs(error),
     }
 }
 
@@ -1456,7 +1463,7 @@ mod tests {
     use serde_json::json;
 
     use super::{ActionContext, actions, launch, session, start_refusal};
-    use crate::error::{Action, SessionError};
+    use crate::error::{Action, ChangesView, LauncherError, SessionError};
     use crate::window_start::{StartRefusal, WebviewVersion};
     use gdl_install::LaunchError;
 
@@ -2005,11 +2012,31 @@ mod tests {
     /// Every failure the session itself reports, independent of a worker's underlying job.
     fn session_errors() -> Vec<(SessionError, Report)> {
         let internal = Report::Error("internal");
-        vec![
+        let mut errors = vec![
             (SessionError::JobRunning, internal),
             (SessionError::JobUnknown { job: "j-1".into() }, internal),
             (SessionError::Panicked { detail: detail() }, internal),
-        ]
+            (SessionError::PlanUnknown { plan: "p-1".into() }, internal),
+            (SessionError::NotRecoverable { path: path() }, internal),
+            (
+                SessionError::PathRefused {
+                    given: "relative".into(),
+                },
+                internal,
+            ),
+            (SessionError::PathNotGiven { path: path() }, internal),
+            (SessionError::NoRuntime, DAMAGED),
+            (
+                SessionError::DefaultFolderUnavailable(crate::startup::DefaultFolderUnavailable),
+                internal,
+            ),
+        ];
+        errors.extend(
+            prefs_refusals()
+                .into_iter()
+                .map(|(error, report)| (SessionError::Prefs(error), report)),
+        );
+        errors
     }
 
     /// Every reason the window may refuse to start, independent of the test host.
@@ -2058,6 +2085,17 @@ mod tests {
     fn every_session_error_has_its_code() {
         for (error, expected) in session_errors() {
             assert_eq!(session(&error), expected, "{}: {error}", error.rule());
+            let Report::Error(code) = expected else {
+                panic!("a session refusal has a code");
+            };
+            assert_problem(
+                &LauncherError::session(&error),
+                code,
+                error.rule(),
+                error.to_string(),
+                ActionContext::Installation,
+                None,
+            );
         }
     }
 
@@ -2065,6 +2103,110 @@ mod tests {
     fn every_start_refusal_has_its_code() {
         for (refused, expected) in start_refusals() {
             assert_eq!(start_refusal(&refused), expected, "{refused:?}");
+        }
+    }
+
+    /// A view must preserve its library refusal while using actions for where it happened.
+    #[track_caller]
+    fn assert_problem(
+        problem: &LauncherError,
+        code: &'static str,
+        rule: &'static str,
+        detail: String,
+        context: ActionContext,
+        changes: Option<ChangesView>,
+    ) {
+        assert_eq!(problem.code, code, "{problem:?}");
+        assert_eq!(problem.rule, rule, "{problem:?}");
+        assert_eq!(problem.detail, detail, "{problem:?}");
+        assert_eq!(problem.actions, actions(code, rule, context), "{problem:?}");
+        assert_eq!(problem.changes, changes, "{problem:?}");
+    }
+
+    #[test]
+    fn every_install_refusal_builds_its_problem_before_and_after_a_job() {
+        for (error, report) in install_failures() {
+            let Report::Error(code) = report else {
+                continue;
+            };
+            let plan_problem = LauncherError::install_plan(&error);
+            assert_problem(
+                &plan_problem,
+                code,
+                error.rule(),
+                error.to_string(),
+                ActionContext::Destination,
+                None,
+            );
+            let failure = InstallFailure {
+                error,
+                changes: Changes::Kept,
+            };
+            let job_problem = LauncherError::install(&failure);
+            assert_problem(
+                &job_problem,
+                code,
+                failure.rule(),
+                failure.to_string(),
+                ActionContext::Destination,
+                Some(ChangesView::Kept),
+            );
+            assert_eq!(plan_problem.args, job_problem.args);
+        }
+    }
+
+    #[test]
+    fn every_source_and_section_refusal_builds_its_problem() {
+        for (error, report) in media_refusals() {
+            let Report::Error(code) = report else {
+                continue;
+            };
+            assert_problem(
+                &LauncherError::media(&error),
+                code,
+                error.rule(),
+                error.to_string(),
+                ActionContext::Destination,
+                None,
+            );
+        }
+        for (error, report) in sections_refusals() {
+            let Report::Error(code) = report else {
+                continue;
+            };
+            let direct = LauncherError::sections(&error);
+            assert_problem(
+                &direct,
+                code,
+                error.rule(),
+                error.to_string(),
+                ActionContext::Destination,
+                None,
+            );
+            let nested = InstallError::Runtime(PayloadError::Sections(error));
+            assert_eq!(LauncherError::install_plan(&nested), direct);
+        }
+    }
+
+    #[test]
+    fn every_recovery_refusal_builds_its_problem_with_kept_changes() {
+        for (error, report) in recover_failures() {
+            let Report::Error(code) = report else {
+                continue;
+            };
+            let rule = if matches!(error, RecoverError::Game(GameUseError::NotWritable { .. })) {
+                "executableNotWritable"
+            } else {
+                error.rule()
+            };
+            assert_problem(
+                &LauncherError::recover(&error),
+                code,
+                rule,
+                error.to_string(),
+                ActionContext::Installation,
+                Some(ChangesView::Kept),
+            );
         }
     }
 
