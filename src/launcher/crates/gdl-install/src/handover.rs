@@ -4,7 +4,9 @@
 //! waiting for it. The new copy, before anything else, waits for the launcher process the update
 //! replaced to exit, so that it never takes that process for a running launcher of its own, ending
 //! it at the limit only when it is a launcher; and it removes the installation's retired launcher
-//! copies that no journal names, which a launcher still running from one keeps on Windows.
+//! copies that no journal names, which a launcher still running from one keeps on Windows. An
+//! installation's launcher copy is also started on its own, with nothing to wait for, when a
+//! player opens the launcher an installation holds rather than the one running.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -17,7 +19,8 @@ use std::time::{Duration, Instant};
 
 use gdl_extract::Expansion;
 use gdl_files::{
-    MAX_JSON_LEN, PENDING_SUFFIX, absolute_lexical, is_absent, read_json_bounded, strip_verbatim,
+    FilesError, MAX_JSON_LEN, PENDING_SUFFIX, absolute_lexical, is_absent, no_links,
+    read_json_bounded, strip_verbatim,
 };
 use gdl_release::{Platform, Version, launcher_asset, linux_member};
 use serde_json::{Map, Value};
@@ -677,28 +680,89 @@ pub fn hand_over_needed(was_installed_copy: bool, running: &Version, installed: 
 
 /// Starts the launcher copy installed in the installation at `root`, for a launcher built for
 /// `platform`, as the new copy of a hand-over: `<root>/<installed launcher> --after-update <the id
-/// of this process>`, in `root`, as [`handover_command`] starts it; and gives the id of the process
-/// it started. It is never waited for: the caller goes on to exit, and the new copy waits for it.
-pub fn hand_over(root: &Path, platform: Platform) -> io::Result<u32> {
+/// of this process>`, in `root`, with `env` as its whole environment when given and this
+/// process's own otherwise, as [`handover_command`] starts it; and gives the id of the process it
+/// started. It is never waited for: the caller goes on to exit, and the new copy waits for it.
+pub fn hand_over(
+    root: &Path,
+    platform: Platform,
+    env: Option<&[(OsString, OsString)]>,
+) -> io::Result<u32> {
     let root = absolute_lexical(root)?;
     let program = root.join(installed_launcher_name(platform));
     let args = [
         OsString::from(AFTER_UPDATE_OPTION),
         OsString::from(process::id().to_string()),
     ];
-    let started = handover_command(&program, &root, &args)?.spawn()?;
+    let started = handover_command(&program, &root, &args, env)?.spawn()?;
     Ok(started.id())
 }
 
-/// The command [`hand_over`] runs, for `program` and `args`: by the program's absolute path, never
-/// through a shell, in `root`, with nothing to read and both output streams this process's own, and
-/// with this process's environment as it is; on Linux with no descriptor past the standard three,
-/// and on Windows with no console window made, as [`handover_flags`] says. A program given by a
-/// relative path is refused, since which folder it would be found from is not certain.
+/// Starts the launcher copy installed in the installation at `root`, for a launcher built for
+/// `platform`, on its own: `<root>/<installed launcher>` with no arguments, so that it waits for
+/// nothing and opens as a launcher the player started, in `root`, with `env` as its whole
+/// environment when given and this process's own otherwise, as [`handover_command`] starts it;
+/// and gives the id of the process it started, which is never waited for. The copy must be a
+/// regular file reached through no link, a link at any folder above it included: anything else is
+/// refused before anything starts.
+pub fn start_installed_launcher(
+    root: &Path,
+    platform: Platform,
+    env: Option<&[(OsString, OsString)]>,
+) -> io::Result<u32> {
+    let started = installed_launcher_command(root, platform, env)?.spawn()?;
+    Ok(started.id())
+}
+
+/// The command [`start_installed_launcher`] runs, once the copy it starts was found to be a regular
+/// file reached through no link: refused with [`io::ErrorKind::InvalidInput`] at a link or at
+/// anything but a regular file, and as the system answered where nothing is there or it could not
+/// look.
+fn installed_launcher_command(
+    root: &Path,
+    platform: Platform,
+    env: Option<&[(OsString, OsString)]>,
+) -> io::Result<Command> {
+    let root = absolute_lexical(root)?;
+    let program = root.join(installed_launcher_name(platform));
+    no_links(&program).map_err(refused_copy)?;
+    // Looked at itself, never through a link, which the check above has refused.
+    let entry = fs::symlink_metadata(&program)
+        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", program.display())))?;
+    if !entry.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "{}: a launcher copy is started only from a regular file",
+                program.display()
+            ),
+        ));
+    }
+    handover_command(&program, &root, &[], env)
+}
+
+/// The refusal of a launcher copy whose path the links check refused: a link is refused as an input
+/// that is not taken, and a path the system would not let the check look at as the system answered.
+fn refused_copy(error: FilesError) -> io::Error {
+    let kind = match &error {
+        FilesError::Io { source, .. } => source.kind(),
+        _ => io::ErrorKind::InvalidInput,
+    };
+    io::Error::new(kind, error)
+}
+
+/// The command [`hand_over`] and [`start_installed_launcher`] run, for `program` and `args`: by the
+/// program's absolute path, never through a shell, in `root`, with nothing to read and both output
+/// streams this process's own, and with `env`, each variable a name and its value, as its whole
+/// environment when given, else this process's environment as it is; on Linux with no descriptor
+/// past the standard three, and on Windows with no console window made, as [`handover_flags`]
+/// says. A program given by a relative path is refused, since which folder it would be found from
+/// is not certain.
 pub(crate) fn handover_command(
     program: &Path,
     root: &Path,
     args: &[OsString],
+    env: Option<&[(OsString, OsString)]>,
 ) -> io::Result<Command> {
     if !program.is_absolute() {
         return Err(io::Error::new(
@@ -720,7 +784,16 @@ pub(crate) fn handover_command(
         command.creation_flags(handover_flags(platform::has_console()));
     }
     #[cfg(target_os = "linux")]
-    platform::exec_directly(&mut command)?;
+    match env {
+        Some(env) => platform::exec_directly_with_env(&mut command, env)?,
+        None => platform::exec_directly(&mut command)?,
+    }
+    #[cfg(not(target_os = "linux"))]
+    if let Some(env) = env {
+        command
+            .env_clear()
+            .envs(env.iter().map(|(name, value)| (name, value)));
+    }
     Ok(command)
 }
 
@@ -736,6 +809,7 @@ pub(crate) fn handover_flags(has_console: bool) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::env;
     use std::ffi::OsString;
     use std::fs::{self, File};
@@ -748,10 +822,10 @@ mod tests {
 
     #[cfg(windows)]
     use gdl_files::strip_verbatim;
-    use gdl_files::{RETRY_INTERVAL, RETRY_WINDOW, retry_locked};
+    use gdl_files::{FilesError, RETRY_INTERVAL, RETRY_WINDOW, retry_locked};
     use gdl_fixtures::{
-        InstallFixture, RuntimeFiles, append_sections, pretty_json, symlink_file_where_allowed,
-        tiny_elf, tiny_pe,
+        InstallFixture, RuntimeFiles, StandInAsk, StandInRecord, append_sections, link_folder,
+        pretty_json, symlink_file_where_allowed, tiny_elf, tiny_pe,
     };
     use gdl_release::{Platform, Version, launcher_asset, linux_member};
     use serde_json::{Value, json};
@@ -759,8 +833,8 @@ mod tests {
 
     use super::{
         AFTER_UPDATE_OPTION, Linger, Previous, RetiredSweep, at_the_limit, hand_over_needed,
-        handover_command, is_installed_copy, is_launcher_image, started_before, sweep_retired,
-        wait_for_previous,
+        handover_command, installed_launcher_command, is_installed_copy, is_launcher_image,
+        start_installed_launcher, started_before, sweep_retired, wait_for_previous,
     };
     use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE, STATE_DIR};
@@ -972,6 +1046,20 @@ mod tests {
 
     /// The staging the hand-written update journals name.
     const STAGING: &str = "stage-AbC123xy";
+
+    /// The file the game's stand-in, started as an installation's launcher copy, records what it
+    /// found in.
+    const RECORD: &str = "record.json";
+
+    /// A variable a test gives a launcher copy, which nothing else sets.
+    const GIVEN: &str = "GDL_HANDOVER_GIVEN";
+
+    /// The value a test gives [`GIVEN`].
+    const GIVEN_VALUE: &str = "given value";
+
+    /// A variable this process holds, which the environment a test gives a launcher copy leaves
+    /// out, as the environment taken at a launcher's start leaves out one set after it.
+    const SET_LATER: &str = "PATH";
 
     /// Writes `line` on a line of its own, past the test harness's capture of what a test prints
     /// and after the test's name the harness has begun a line with.
@@ -1186,7 +1274,7 @@ mod tests {
         ]
         .map(OsString::from);
         // Never waited for, as a hand-over leaves the copy it starts; only asked whether it ended.
-        let mut new_copy = handover_command(&own, root, &args)
+        let mut new_copy = handover_command(&own, root, &args, None)
             .unwrap()
             .spawn()
             .unwrap();
@@ -2319,7 +2407,7 @@ mod tests {
         let root = dir.path();
         let program = root.join(installed_launcher_name(this_platform()));
         let args = [OsString::from(AFTER_UPDATE_OPTION), OsString::from("4242")];
-        let command = handover_command(&program, root, &args).unwrap();
+        let command = handover_command(&program, root, &args, None).unwrap();
         assert_eq!(command.get_program(), program.as_os_str());
         let given: Vec<_> = command.get_args().collect();
         assert_eq!(
@@ -2327,11 +2415,161 @@ mod tests {
             args.iter().map(OsString::as_os_str).collect::<Vec<_>>()
         );
         assert_eq!(command.get_current_dir(), Some(root));
+        // Given no environment, it leaves this process's as it is.
         assert_eq!(command.get_envs().count(), 0);
         // Which folder a relative path would be found from is not certain.
         let relative = Path::new(installed_launcher_name(this_platform()));
-        let error = handover_command(relative, root, &args).unwrap_err();
+        let error = handover_command(relative, root, &args, None).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+    }
+
+    /// Starts the launcher copy of the installation at `root` by the command
+    /// [`start_installed_launcher`] runs, given `env`, its output read as it comes and on Windows
+    /// without a window, so that the test holds the copy and none outlives it.
+    fn start_copy(root: &Path, env: &[(OsString, OsString)]) -> Started {
+        let command = installed_launcher_command(root, this_platform(), Some(env)).unwrap();
+        #[cfg(windows)]
+        let command = {
+            use std::os::windows::process::CommandExt;
+            use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+
+            let mut command = command;
+            command.creation_flags(CREATE_NO_WINDOW);
+            command
+        };
+        Started::spawn(command)
+    }
+
+    /// Waits for `copy`, a stand-in started as an installation's launcher copy, to end well, and
+    /// gives what it recorded in `record`.
+    #[track_caller]
+    fn recorded_by(mut copy: Started, record: &Path) -> StandInRecord {
+        let status = copy.ended();
+        assert!(status.success(), "{status}: {:?}", copy.seen);
+        StandInRecord::read(record).unwrap()
+    }
+
+    #[test]
+    fn the_installed_launcher_starts_with_nothing_to_wait_for() {
+        let _one = crate::one_test_child();
+        let dir = installation();
+        let root = dir.path();
+        let copy = launcher_copy_in(root);
+        let records = tempfile::tempdir().unwrap();
+        let record = records.path().join(RECORD);
+        let environment = StandInAsk::recording(&record).environment(env::vars_os());
+        let found = recorded_by(start_copy(root, &environment), &record);
+        // Its own name alone, by its path, and so no launcher to wait for and no option to heed:
+        // it opens as a launcher the player started.
+        assert_eq!(found.args.len(), 1, "{:?}", found.args);
+        assert!(Path::new(&found.args[0]).is_absolute(), "{:?}", found.args);
+        assert_eq!(
+            fs::canonicalize(&found.args[0]).unwrap(),
+            fs::canonicalize(&copy).unwrap()
+        );
+        assert_eq!(
+            fs::canonicalize(&found.folder).unwrap(),
+            fs::canonicalize(root).unwrap()
+        );
+        #[cfg(target_os = "linux")]
+        assert_eq!(found.descriptors, Some(vec![0, 1, 2]));
+        remove_copy(&copy);
+    }
+
+    #[test]
+    fn the_new_copy_gets_the_environment_given() {
+        let _one = crate::one_test_child();
+        let dir = installation();
+        let root = dir.path();
+        let copy = launcher_copy_in(root);
+        let records = tempfile::tempdir().unwrap();
+        let record = records.path().join(RECORD);
+        // The environment the launcher was started with: this process's without a variable it
+        // holds now, as one set after the start is missing from it, and with one it lacks.
+        assert!(env::var_os(SET_LATER).is_some());
+        assert!(env::var_os(GIVEN).is_none());
+        let mut snapshot: Vec<(OsString, OsString)> = env::vars_os()
+            .filter(|(name, _)| {
+                !name
+                    .to_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(SET_LATER))
+            })
+            .collect();
+        snapshot.push((OsString::from(GIVEN), OsString::from(GIVEN_VALUE)));
+        let environment = StandInAsk::recording(&record).environment(snapshot);
+        let found = recorded_by(start_copy(root, &environment), &record);
+        // Exactly what it was given, and nothing of this process's own besides.
+        let given: BTreeMap<String, String> = environment
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.to_string_lossy().into_owned(),
+                    value.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(found.variables, given);
+        assert_eq!(found.variables[GIVEN], GIVEN_VALUE);
+        assert!(
+            !found
+                .variables
+                .keys()
+                .any(|name| name.eq_ignore_ascii_case(SET_LATER))
+        );
+        remove_copy(&copy);
+    }
+
+    /// Checks that `refused` refused a launcher copy reached through the link at `link`, before
+    /// anything started.
+    #[track_caller]
+    fn assert_refused_link(refused: io::Error, link: &Path) {
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{refused}");
+        match refused
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<FilesError>())
+        {
+            Some(FilesError::Link { path }) => assert_eq!(path, link),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_linked_copy_is_not_started() {
+        let platform = this_platform();
+        let dir = tempfile::tempdir().unwrap();
+        let records = tempfile::tempdir().unwrap();
+        let record = records.path().join(RECORD);
+        let environment = StandInAsk::recording(&record).environment(env::vars_os());
+        let start = |root: &Path| start_installed_launcher(root, platform, Some(&environment));
+
+        // A copy that is a file, in an installation reached through a link to its folder.
+        let installed = dir.path().join("Installed");
+        fs::create_dir_all(installed.join(STATE_DIR)).unwrap();
+        let copy = launcher_copy_in(&installed);
+        let linked = dir.path().join("Linked");
+        link_folder(&linked, &installed).unwrap();
+        assert_refused_link(start(&linked).unwrap_err(), &linked);
+
+        // A folder at the copy's name, and then nothing there.
+        let other = dir.path().join("Other");
+        fs::create_dir_all(other.join(STATE_DIR)).unwrap();
+        let name = other.join(installed_launcher_name(platform));
+        fs::create_dir(&name).unwrap();
+        let refused = start(&other).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput, "{refused}");
+        fs::remove_dir(&name).unwrap();
+        let refused = start(&other).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::NotFound, "{refused}");
+
+        // A link at the copy's name, to a copy that is a file, where this account may make one.
+        if symlink_file_where_allowed(&name, &copy) {
+            assert_refused_link(start(&other).unwrap_err(), &name);
+        } else {
+            eprintln!("skipped: this account may not make a symbolic link to a file");
+        }
+        // None of them started.
+        assert!(!record.exists());
+        remove_copy(&copy);
     }
 
     #[cfg(windows)]
@@ -2531,7 +2769,7 @@ mod tests {
         let held = tempfile::tempfile().unwrap();
         let leaked = crate::platform::leak_descriptor(&held).unwrap();
         let args = ["--exact", REPORTER, "--test-threads", "1"].map(OsString::from);
-        let command = handover_command(&env::current_exe().unwrap(), root, &args).unwrap();
+        let command = handover_command(&env::current_exe().unwrap(), root, &args, None).unwrap();
         let mut child = Started::spawn(command);
         let descriptors = child.line_starting(DESCRIPTORS);
         assert_eq!(

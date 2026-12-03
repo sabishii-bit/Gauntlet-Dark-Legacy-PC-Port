@@ -1,8 +1,8 @@
 //! The install folder: its receipt, payload policy, embedded sections, lock and probes; installing
 //! the game, updating it and the launcher, the hand-over to the launcher copy an update put in
-//! place, recovering interrupted work, the expansions and where the game finds their maps, the
-//! disc icon and launching; and the proxy the system's settings name. Only its `platform` module
-//! may call the OS directly.
+//! place and starting that copy on its own, recovering interrupted work, the expansions and where
+//! the game finds their maps, the disc icon and launching; and the proxy the system's settings
+//! name. Only its `platform` module may call the OS directly.
 #![deny(unsafe_code)]
 
 mod awake;
@@ -54,7 +54,7 @@ pub use folder::{
 pub use handover::{
     AFTER_UPDATE_OPTION, ENDED_WAIT_LIMIT, Linger, PREVIOUS_WAIT_LIMIT, Previous,
     RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RetiredSweep, hand_over, hand_over_needed,
-    is_installed_copy, sweep_retired, wait_for_previous,
+    is_installed_copy, start_installed_launcher, sweep_retired, wait_for_previous,
 };
 pub use hold::HOLD_POLL;
 pub use host::{Unsupported, host_supported};

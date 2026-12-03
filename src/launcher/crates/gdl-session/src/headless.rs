@@ -1310,15 +1310,16 @@ fn was_installed_copy<E>(
 }
 
 /// Starts the launcher copy of the installation at `root`, for a launcher built for `platform`, to
-/// wait for this program to exit and finish the hand-over, as [`hand_over`] does, and gives back
-/// the line that tells it: `handedOver: <pid>`. A copy that cannot be started is refused as
-/// `refused` makes a refusal of the copy's path and what the system answered.
+/// wait for this program to exit and finish the hand-over, as [`hand_over`] does, with this
+/// program's own environment, and gives back the line that tells it: `handedOver: <pid>`. A copy
+/// that cannot be started is refused as `refused` makes a refusal of the copy's path and what the
+/// system answered.
 fn handed_over<E>(
     root: &Path,
     platform: Platform,
     refused: impl FnOnce(PathBuf, io::Error) -> E,
 ) -> Result<String, E> {
-    match hand_over(root, platform) {
+    match hand_over(root, platform, None) {
         Ok(pid) => Ok(format!("handedOver: {pid}\n")),
         Err(source) => Err(refused(
             root.join(installed_launcher_name(platform)),
