@@ -665,9 +665,24 @@ impl Session {
         let view = self
             .shared
             .folder_view(folder.as_path(), Purpose::Installation);
+        let refused = if self.jobs.running().is_none() && view.mode != Mode::Recover {
+            lock(&self.shared.recovered)
+                .get(Path::new(&view.path))
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Ok(Expansion::ALL.map(|expansion| {
-            self.shared
-                .expansion_card(folder.as_path(), expansion, &view)
+            let mut card = self
+                .shared
+                .expansion_card(folder.as_path(), expansion, &view);
+            if refused.contains(&expansion) {
+                // A completed refusal stays visible, but cannot reopen recovery this session.
+                card.actions
+                    .retain(|action| *action != expansion_cards::CardAction::OpenTask);
+            }
+            card
         }))
     }
 
@@ -6062,6 +6077,10 @@ pub(crate) mod tests {
             assert_eq!(opened.mode, Mode::Recover);
             assert_eq!(opened.inspection.state, "installed");
             assert_eq!(opened.inspection.expansion_jobs, [Expansion::N64.as_str()]);
+            assert_eq!(
+                session.expansions_status(&folder).unwrap()[0].actions,
+                [expansion_cards::CardAction::OpenTask]
+            );
 
             let plan = session.plan_recover(&folder).unwrap();
             let events = run(&session, &plan.plan_id);
@@ -6081,6 +6100,7 @@ pub(crate) mod tests {
             assert_eq!(home.cleanup_pending, opened.cleanup_pending);
             let [card, _] = session.expansions_status(&folder).unwrap();
             assert_eq!(card.state, "installing");
+            assert_eq!(card.reason, Some("jobLeft"));
             assert!(card.actions.is_empty());
             assert_eq!(
                 session.plan_recover(&folder).unwrap_err().rule,
@@ -6100,6 +6120,40 @@ pub(crate) mod tests {
             );
             let next = super::session(&dir.path().join("next-session"), &folder);
             assert_eq!(next.open().unwrap().start.mode, Mode::Recover);
+            assert_eq!(
+                next.expansions_status(&folder).unwrap()[0].actions,
+                [expansion_cards::CardAction::OpenTask]
+            );
+
+            let (release, held) = std::sync::mpsc::sync_channel(1);
+            session
+                .jobs
+                .start(
+                    JobStart {
+                        kind: JobKind::Recover,
+                        phases: recovery_phases(),
+                        progress: ProgressScope::Phase,
+                        work: Box::new(move |_| {
+                            let _ = held.recv_timeout(WAIT);
+                            cancelled(ChangesView::None)
+                        }),
+                    },
+                    Arc::new(Heard::default()),
+                    session.shared.log.clone(),
+                )
+                .unwrap();
+            let while_running = session.expansions_status(&folder);
+            let _ = release.send(());
+            assert!(session.wait_idle(WAIT));
+            assert_eq!(
+                while_running.unwrap()[0].actions,
+                [expansion_cards::CardAction::OpenTask]
+            );
+            assert!(
+                session.expansions_status(&folder).unwrap()[0]
+                    .actions
+                    .is_empty()
+            );
         }
 
         #[test]
