@@ -11,14 +11,17 @@ use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use protocol::{
-    STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_OUTPUT,
-    STAND_IN_RECORD, STAND_IN_SLEEP,
+    STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_HOLD,
+    STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT, STAND_IN_RECORD, STAND_IN_SLEEP,
 };
+
+/// How often a held fixture checks for its test's release.
+const HOLD_POLL: Duration = Duration::from_millis(10);
 
 /// Where Linux lists this process's open descriptors.
 #[cfg(target_os = "linux")]
@@ -51,6 +54,7 @@ fn run(error_mode: Option<u32>) -> io::Result<i32> {
     }
     let sleep = Duration::from_millis(asked_number(STAND_IN_SLEEP)?.unwrap_or(0));
     let exit = asked_number(STAND_IN_EXIT)?.unwrap_or(0);
+    let hold = asked_hold()?;
     let mut fields = vec![
         format!("\"folder\":{}", os_text(env::current_dir()?.as_os_str())),
         format!(
@@ -78,7 +82,51 @@ fn run(error_mode: Option<u32>) -> io::Result<i32> {
     writeln!(io::stdout().lock(), "{STAND_IN_OUTPUT}")?;
     writeln!(io::stderr().lock(), "{STAND_IN_ERRORS}")?;
     std::thread::sleep(sleep);
+    if let Some((marker, wait)) = hold {
+        wait_for_release(&marker, wait)?;
+    }
     Ok(exit)
+}
+
+/// Reads the optional test hold as a pair so an incomplete instruction cannot wait forever.
+fn asked_hold() -> io::Result<Option<(PathBuf, Duration)>> {
+    let marker = env::var_os(STAND_IN_HOLD);
+    let wait = asked_number::<u64>(STAND_IN_HOLD_WAIT)?;
+    match (marker, wait) {
+        (None, None) => Ok(None),
+        (Some(marker), Some(wait)) => {
+            let marker = PathBuf::from(marker);
+            let wait = Duration::from_millis(wait);
+            if marker.is_absolute() && wait <= STAND_IN_HOLD_LIMIT {
+                Ok(Some((marker, wait)))
+            } else {
+                Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid hold"))
+            }
+        }
+        _ => Err(io::Error::new(io::ErrorKind::InvalidInput, "incomplete hold")),
+    }
+}
+
+/// A missed release is a fixture failure, never a successful exit that could hide a race.
+fn wait_for_release(marker: &Path, wait: Duration) -> io::Result<()> {
+    let begun = Instant::now();
+    loop {
+        match fs::symlink_metadata(marker) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "hold marker is not a regular file",
+                ));
+            }
+        }
+        if begun.elapsed() >= wait {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, "hold was not released"));
+        }
+        std::thread::sleep(HOLD_POLL.min(wait.saturating_sub(begun.elapsed())));
+    }
 }
 
 /// All environment entries as a stable JSON object, with the same lossy UTF-8 as test records.

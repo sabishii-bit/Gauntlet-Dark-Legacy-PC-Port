@@ -23,12 +23,18 @@ use crate::runtime::hex;
 use crate::zip::{put_u16, put_u32, put_u64};
 
 pub use crate::stand_in_protocol::{
-    STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_OUTPUT,
-    STAND_IN_RECORD, STAND_IN_SLEEP,
+    STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_HOLD,
+    STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT, STAND_IN_RECORD, STAND_IN_SLEEP,
 };
 
 /// The variables that ask the stand-in for its part.
-const STAND_IN_VARIABLES: [&str; 3] = [STAND_IN_RECORD, STAND_IN_SLEEP, STAND_IN_EXIT];
+const STAND_IN_VARIABLES: [&str; 5] = [
+    STAND_IN_RECORD,
+    STAND_IN_SLEEP,
+    STAND_IN_EXIT,
+    STAND_IN_HOLD,
+    STAND_IN_HOLD_WAIT,
+];
 
 /// The runnable fixture, compiled for the same target as this library.
 const STAND_IN_PROGRAM: &[u8] = include_bytes!(env!("GDL_STAND_IN_PROGRAM"));
@@ -593,6 +599,76 @@ impl StandInAsk {
     }
 }
 
+/// An exclusive test marker that releases a waiting stand-in on demand or during unwinding.
+#[derive(Debug)]
+pub struct StandInHold {
+    marker: PathBuf,
+    wait: Duration,
+    held: bool,
+}
+
+impl StandInHold {
+    /// Creates a marker in the test's temporary folder with the ordinary bounded wait.
+    pub fn new(marker: &Path) -> io::Result<Self> {
+        Self::with_timeout(marker, STAND_IN_HOLD_LIMIT)
+    }
+
+    /// Creates a marker with a shorter deadline; an existing marker is never replaced.
+    pub fn with_timeout(marker: &Path, wait: Duration) -> io::Result<Self> {
+        if !marker.is_absolute() || wait > STAND_IN_HOLD_LIMIT {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a stand-in hold needs an absolute marker and a bounded wait",
+            ));
+        }
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(marker)?;
+        Ok(Self {
+            marker: marker.to_path_buf(),
+            wait,
+            held: true,
+        })
+    }
+
+    /// Adds this hold to the ask's isolated environment without changing its public fields.
+    pub fn environment(
+        &self,
+        ask: &StandInAsk,
+        base: impl IntoIterator<Item = (OsString, OsString)>,
+    ) -> Vec<(OsString, OsString)> {
+        let mut environment = ask.environment(base);
+        environment.extend([
+            (OsString::from(STAND_IN_HOLD), self.marker.clone().into()),
+            (
+                OsString::from(STAND_IN_HOLD_WAIT),
+                OsString::from(self.wait.as_millis().to_string()),
+            ),
+        ]);
+        environment
+    }
+
+    /// Releases the fixture before a test waits for its child or joins its watcher.
+    pub fn release(&mut self) -> io::Result<()> {
+        if self.held {
+            match fs::remove_file(&self.marker) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+            self.held = false;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for StandInHold {
+    fn drop(&mut self) {
+        let _ = self.release();
+    }
+}
+
 /// What the game's stand-in found where it ran, as it recorded it: each text as its lossy UTF-8.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StandInRecord {
@@ -700,9 +776,10 @@ mod tests {
 
     use super::{
         FAKE_CERTIFICATE_LEN, STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT,
-        STAND_IN_FAILED, STAND_IN_OUTPUT, STAND_IN_RECORD, STAND_IN_SLEEP, SparseFile, StandInAsk,
-        StandInRecord, TRAILER_MAGIC, append_sections, append_sections_at, fake_sign,
-        place_stand_in, table_and_trailer, tiny_elf, tiny_pe,
+        STAND_IN_FAILED, STAND_IN_HOLD, STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT,
+        STAND_IN_RECORD, STAND_IN_SLEEP, SparseFile, StandInAsk, StandInHold, StandInRecord,
+        TRAILER_MAGIC, append_sections, append_sections_at, fake_sign, place_stand_in,
+        table_and_trailer, tiny_elf, tiny_pe,
     };
     use crate::runtime::hex;
 
@@ -743,6 +820,19 @@ mod tests {
         environment: &[(OsString, OsString)],
         args: &[&str],
     ) -> Output {
+        crate::TestChild::spawn(&mut stand_in_command(program, folder, environment, args))
+            .unwrap_or_else(|error| panic!("{}: {error}", program.display()))
+            .wait_with_output()
+            .unwrap()
+    }
+
+    /// Prepares only a temporary fixture, with captured streams and no Windows console.
+    fn stand_in_command(
+        program: &Path,
+        folder: &Path,
+        environment: &[(OsString, OsString)],
+        args: &[&str],
+    ) -> Command {
         let mut command = Command::new(program);
         command
             .args(args)
@@ -758,10 +848,7 @@ mod tests {
 
             command.creation_flags(crate::folder::CREATE_NO_WINDOW);
         }
-        crate::TestChild::spawn(&mut command)
-            .unwrap_or_else(|error| panic!("{}: {error}", program.display()))
-            .wait_with_output()
-            .unwrap()
+        command
     }
     /// A standalone game fixture in a folder of the test's own, and that folder.
     fn stand_in() -> (tempfile::TempDir, PathBuf) {
@@ -926,6 +1013,156 @@ mod tests {
         remove_stand_in(&program);
     }
 
+    /// Waits for a held fixture to reach its recording before testing its release.
+    fn wait_for_record(child: &mut crate::TestChild, record: &Path) {
+        let begun = Instant::now();
+        while !record.is_file() {
+            assert!(
+                child.try_wait().unwrap().is_none(),
+                "the fixture exited early"
+            );
+            assert!(begun.elapsed() < ENDS_WITHIN, "the fixture did not record");
+            thread::sleep(RETRY_INTERVAL);
+        }
+    }
+
+    #[test]
+    fn a_held_stand_in_waits_for_an_explicit_release() {
+        let (dir, program) = stand_in();
+        let record = dir.path().join("record.json");
+        let marker = dir.path().join("hold");
+        let mut hold = StandInHold::new(&marker).unwrap();
+        let ask = StandInAsk {
+            record: record.clone(),
+            sleep: Duration::ZERO,
+            exit: EXIT,
+        };
+        let environment = hold.environment(&ask, env::vars_os());
+        let mut child = crate::TestChild::spawn(&mut stand_in_command(
+            &program,
+            dir.path(),
+            &environment,
+            &[],
+        ))
+        .unwrap();
+        wait_for_record(&mut child, &record);
+        assert!(child.try_wait().unwrap().is_none());
+        assert!(marker.is_file());
+        hold.release().unwrap();
+        hold.release().unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(EXIT), "{output:?}");
+        assert!(!marker.exists());
+        assert_eq!(
+            StandInRecord::read(&record).unwrap().variables[STAND_IN_HOLD],
+            marker.to_string_lossy(),
+        );
+        remove_stand_in(&program);
+    }
+
+    #[test]
+    fn unwinding_releases_the_held_stand_in_before_it_is_reaped() {
+        let (dir, program) = stand_in();
+        let record = dir.path().join("record.json");
+        let marker = dir.path().join("hold");
+        let hold = StandInHold::new(&marker).unwrap();
+        let environment = hold.environment(&StandInAsk::recording(&record), env::vars_os());
+        let mut child = crate::TestChild::spawn(&mut stand_in_command(
+            &program,
+            dir.path(),
+            &environment,
+            &[],
+        ))
+        .unwrap();
+        wait_for_record(&mut child, &record);
+        let failed = panic::catch_unwind(move || {
+            let _held = hold;
+            panic!("a test assertion failed while its fixture was held");
+        });
+        assert!(failed.is_err());
+        assert!(!marker.exists());
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        remove_stand_in(&program);
+    }
+
+    #[test]
+    fn an_unreleased_stand_in_fails_at_its_deadline() {
+        let (dir, program) = stand_in();
+        let record = dir.path().join("record.json");
+        let marker = dir.path().join("hold");
+        let hold = StandInHold::with_timeout(&marker, Duration::ZERO).unwrap();
+        let environment = hold.environment(&StandInAsk::recording(&record), env::vars_os());
+        let output = run_stand_in(&program, dir.path(), &environment);
+        assert_eq!(output.status.code(), Some(STAND_IN_FAILED), "{output:?}");
+        assert!(record.is_file());
+        assert!(marker.is_file());
+        drop(hold);
+        assert!(!marker.exists());
+        remove_stand_in(&program);
+    }
+
+    #[test]
+    fn a_hold_refuses_existing_files_relative_paths_and_excessive_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("hold");
+        fs::write(&marker, "kept").unwrap();
+        assert_eq!(
+            StandInHold::new(&marker).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists,
+        );
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "kept");
+        assert_eq!(
+            StandInHold::new(Path::new("relative")).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput,
+        );
+        let absent = dir.path().join("absent");
+        assert_eq!(
+            StandInHold::with_timeout(&absent, STAND_IN_HOLD_LIMIT + SLEEP)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput,
+        );
+        assert!(!absent.exists());
+    }
+
+    #[test]
+    fn malformed_hold_instructions_fail_before_recording() {
+        let (dir, program) = stand_in();
+        let record = dir.path().join("record.json");
+        let marker = dir.path().join("hold").into_os_string();
+        for instructions in [
+            vec![(STAND_IN_HOLD, marker.clone())],
+            vec![(STAND_IN_HOLD_WAIT, "0".into())],
+            vec![
+                (STAND_IN_HOLD, "relative".into()),
+                (STAND_IN_HOLD_WAIT, "0".into()),
+            ],
+            vec![
+                (STAND_IN_HOLD, marker.clone()),
+                (STAND_IN_HOLD_WAIT, "soon".into()),
+            ],
+            vec![
+                (STAND_IN_HOLD, marker),
+                (
+                    STAND_IN_HOLD_WAIT,
+                    (STAND_IN_HOLD_LIMIT + SLEEP).as_millis().to_string().into(),
+                ),
+            ],
+        ] {
+            let mut environment = StandInAsk::recording(&record).environment(env::vars_os());
+            environment.extend(
+                instructions
+                    .into_iter()
+                    .map(|(name, value)| (name.into(), value)),
+            );
+            let output = run_stand_in(&program, dir.path(), &environment);
+            assert_eq!(output.status.code(), Some(STAND_IN_FAILED), "{output:?}");
+            assert!(!record.exists());
+        }
+        remove_stand_in(&program);
+    }
+
     #[test]
     fn a_stand_in_asked_amiss_fails_and_runs_no_other_test() {
         let (dir, program) = stand_in();
@@ -968,6 +1205,8 @@ mod tests {
             ("RUST_TEST_SHUFFLE_SEED", "12"),
             (STAND_IN_RECORD, "elsewhere.json"),
             ("gdl_stand_in_exit", "9"),
+            (STAND_IN_HOLD, "elsewhere"),
+            ("gdl_stand_in_hold_wait", "9"),
         ]
         .map(|(name, value)| (OsString::from(name), OsString::from(value)));
         let environment = ask.environment(base);

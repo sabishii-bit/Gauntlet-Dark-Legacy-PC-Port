@@ -2750,7 +2750,8 @@ pub(crate) mod tests {
         use std::sync::{Weak, mpsc};
 
         use gdl_fixtures::{
-            STAND_IN_ERRORS, STAND_IN_OUTPUT, StandInAsk, StandInRecord, place_stand_in,
+            STAND_IN_ERRORS, STAND_IN_OUTPUT, StandInAsk, StandInHold, StandInRecord,
+            place_stand_in,
         };
         use gdl_install::{GAME_LOGS_KEPT, LOGS_DIR};
 
@@ -2782,6 +2783,7 @@ pub(crate) mod tests {
             record: PathBuf,
             session: Arc<Session>,
             ended: Arc<Ended>,
+            hold: Option<StandInHold>,
         }
 
         impl Case {
@@ -2794,17 +2796,34 @@ pub(crate) mod tests {
                 exit: i32,
                 base: Vec<(OsString, OsString)>,
             ) -> Self {
+                Self::with_hold(sleep, exit, base, false)
+            }
+
+            fn held() -> Self {
+                Self::with_hold(Duration::ZERO, 0, std::env::vars_os().collect(), true)
+            }
+
+            fn with_hold(
+                sleep: Duration,
+                exit: i32,
+                base: Vec<(OsString, OsString)>,
+                held: bool,
+            ) -> Self {
                 let dir = tempfile::tempdir().unwrap();
                 let fixture = installed(&dir.path().join("game"));
                 place_stand_in(&fixture.root.join(platform().executable())).unwrap();
                 let record = dir.path().join("record.json");
                 let mut environment = env(dir.path());
-                environment.environment = StandInAsk {
+                let hold = held.then(|| StandInHold::new(&dir.path().join("game-held")).unwrap());
+                let ask = StandInAsk {
                     record: record.clone(),
                     sleep,
                     exit,
-                }
-                .environment(base);
+                };
+                environment.environment = match &hold {
+                    Some(hold) => hold.environment(&ask, base),
+                    None => ask.environment(base),
+                };
                 let session = Arc::new(Session::new(
                     environment,
                     &WindowArgs {
@@ -2821,6 +2840,7 @@ pub(crate) mod tests {
                     record,
                     session,
                     ended,
+                    hold,
                 };
                 assert_eq!(case.session.open().unwrap().game, GameState::default());
                 case
@@ -2850,12 +2870,21 @@ pub(crate) mod tests {
             fn logs(&self) -> PathBuf {
                 self.fixture.root.join(STATE_DIR).join(LOGS_DIR)
             }
+
+            fn release(&mut self) {
+                if let Some(hold) = &mut self.hold {
+                    hold.release().unwrap();
+                }
+            }
         }
 
         impl Drop for Case {
             fn drop(&mut self) {
-                // Every fixture has a finite sleep; reap it before its temporary files disappear,
-                // including when an assertion unwinds. Never look up or stop another process.
+                // Release before joining, including on assertion unwinding. The fixture also
+                // has its own deadline if release fails; never look up or stop another process.
+                if let Some(hold) = &mut self.hold {
+                    let _ = hold.release();
+                }
                 let workers = lock(&self.session.game).take_workers();
                 for worker in workers {
                     let _ = worker.join();
@@ -2866,7 +2895,7 @@ pub(crate) mod tests {
 
         #[test]
         fn play_starts_the_game_in_its_folder_with_no_arguments() {
-            let case = Case::new(Duration::from_secs(2), 0);
+            let mut case = Case::held();
             let first = case.launch();
             assert_eq!(first.state, "running");
             assert_eq!(first.folder, Some(shown(&case.fixture.root)));
@@ -2874,6 +2903,7 @@ pub(crate) mod tests {
             assert!(first.started_at.is_some());
             assert!(first.exit.is_none());
             assert_eq!(case.session.open().unwrap().game, first);
+            case.release();
             let ended = case.wait(1);
             let record = StandInRecord::read(&case.record).unwrap();
             assert_eq!(record.folder, case.fixture.root);
@@ -3110,13 +3140,15 @@ pub(crate) mod tests {
 
         #[test]
         fn simultaneous_play_returns_the_same_running_game() {
-            let case = Case::new(Duration::from_secs(1), 0);
+            let mut case = Case::held();
             let states = std::thread::scope(|scope| {
                 let a = scope.spawn(|| case.launch());
                 let b = scope.spawn(|| case.launch());
                 (a.join().unwrap(), b.join().unwrap())
             });
             assert_eq!(states.0, states.1);
+            assert_eq!(case.session.game_status(), states.0);
+            case.release();
             case.wait(1);
             assert_eq!(lock(&case.ended.states).len(), 1);
         }
