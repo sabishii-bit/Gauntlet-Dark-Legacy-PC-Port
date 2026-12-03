@@ -694,7 +694,17 @@ pub fn hand_over(
         OsString::from(AFTER_UPDATE_OPTION),
         OsString::from(process::id().to_string()),
     ];
-    let started = handover_command(&program, &root, &args, env)?.spawn()?;
+    let command = handover_command(&program, &root, &args, env)?;
+    start_handover(command)
+}
+
+/// Starts a prepared hand-over command; tests retain the child through a thread-local starter.
+fn start_handover(mut command: Command) -> io::Result<u32> {
+    #[cfg(test)]
+    if let Some(start) = tests::take_handover_starter() {
+        return start(command);
+    }
+    let started = command.spawn()?;
     Ok(started.id())
 }
 
@@ -809,6 +819,7 @@ pub(crate) fn handover_flags(has_console: bool) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
     use std::collections::BTreeMap;
     use std::env;
     use std::ffi::OsString;
@@ -816,6 +827,7 @@ mod tests {
     use std::io::{self, BufRead, BufReader, Read, Write};
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, ExitStatus, Stdio};
+    use std::rc::Rc;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -832,9 +844,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AFTER_UPDATE_OPTION, Linger, Previous, RetiredSweep, at_the_limit, hand_over_needed,
-        handover_command, installed_launcher_command, is_installed_copy, is_launcher_image,
-        start_installed_launcher, started_before, sweep_retired, wait_for_previous,
+        AFTER_UPDATE_OPTION, Linger, Previous, RetiredSweep, at_the_limit, hand_over,
+        hand_over_needed, handover_command, installed_launcher_command, is_installed_copy,
+        is_launcher_image, start_installed_launcher, started_before, sweep_retired,
+        wait_for_previous,
     };
     use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE, STATE_DIR};
@@ -1060,6 +1073,26 @@ mod tests {
     /// A variable this process holds, which the environment a test gives a launcher copy leaves
     /// out, as the environment taken at a launcher's start leaves out one set after it.
     const SET_LATER: &str = "PATH";
+
+    /// A test's one hand-over start, which retains its child instead of dropping the handle.
+    type HandoverStarter = Box<dyn FnOnce(Command) -> io::Result<u32>>;
+
+    thread_local! {
+        static HANDOVER_STARTER: RefCell<Option<HandoverStarter>> = RefCell::new(None);
+    }
+
+    pub(super) fn take_handover_starter() -> Option<HandoverStarter> {
+        HANDOVER_STARTER.with(|slot| slot.borrow_mut().take())
+    }
+
+    /// Clears a starter even when a hand-over is refused before reaching it.
+    struct HandoverStartGuard;
+
+    impl Drop for HandoverStartGuard {
+        fn drop(&mut self) {
+            drop(take_handover_starter());
+        }
+    }
 
     /// Writes `line` on a line of its own, past the test harness's capture of what a test prints
     /// and after the test's name the harness has begun a line with.
@@ -2519,6 +2552,85 @@ mod tests {
                 .any(|name| name.eq_ignore_ascii_case(SET_LATER))
         );
         remove_copy(&copy);
+    }
+
+    #[test]
+    fn a_hand_over_forwards_the_snapshot_to_its_new_copy() {
+        let _one = crate::one_test_child();
+        let dir = installation();
+        let root = dir.path();
+        let program = root.join(installed_launcher_name(this_platform()));
+        place_stand_in(&program).unwrap();
+        let records = tempfile::tempdir().unwrap();
+        let record = records.path().join(RECORD);
+        let mut snapshot: Vec<_> = env::vars_os()
+            .filter(|(name, _)| {
+                !name
+                    .to_str()
+                    .is_some_and(|name| name.eq_ignore_ascii_case(SET_LATER))
+            })
+            .collect();
+        snapshot.push((OsString::from(GIVEN), OsString::from(GIVEN_VALUE)));
+        let environment = StandInAsk::recording(&record).environment(snapshot);
+        let held = Rc::new(RefCell::new(None));
+        let child_slot = Rc::clone(&held);
+        HANDOVER_STARTER.with(|slot| {
+            assert!(slot.borrow().is_none());
+            *slot.borrow_mut() = Some(Box::new(move |command| {
+                #[cfg(windows)]
+                let command = {
+                    use std::os::windows::process::CommandExt;
+                    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+                    let mut command = command;
+                    command.creation_flags(CREATE_NO_WINDOW);
+                    command
+                };
+                let child = Started::spawn(command);
+                let pid = child.pid();
+                *child_slot.borrow_mut() = Some(child);
+                Ok(pid)
+            }));
+        });
+        let _starter = HandoverStartGuard;
+        let pid = hand_over(root, this_platform(), Some(&environment)).unwrap();
+        let child = held
+            .borrow_mut()
+            .take()
+            .expect("the hand-over starts its copy");
+        assert_eq!(pid, child.pid());
+        let found = recorded_by(child, &record);
+        assert_eq!(
+            fs::canonicalize(&found.args[0]).unwrap(),
+            fs::canonicalize(&program).unwrap()
+        );
+        assert_eq!(
+            &found.args[1..],
+            &[
+                AFTER_UPDATE_OPTION.to_owned(),
+                std::process::id().to_string()
+            ]
+        );
+        assert_eq!(
+            fs::canonicalize(&found.folder).unwrap(),
+            fs::canonicalize(root).unwrap()
+        );
+        let expected: BTreeMap<_, _> = environment
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(found.variables, expected);
+        assert!(
+            found
+                .variables
+                .keys()
+                .all(|name| !name.eq_ignore_ascii_case(SET_LATER))
+        );
+        remove_copy(&program);
     }
 
     /// Checks that `refused` refused a launcher copy reached through the link at `link`, before
