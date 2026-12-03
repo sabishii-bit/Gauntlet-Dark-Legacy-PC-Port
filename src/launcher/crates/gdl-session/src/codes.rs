@@ -19,6 +19,7 @@ use gdl_release::ReleaseError;
 
 use crate::error::{Action, SessionError};
 use crate::extraction::ExtractionError;
+use crate::game::GameExit;
 use crate::prefs::PrefsError;
 use crate::privilege::Refusal;
 use crate::window_start::StartRefusal;
@@ -125,6 +126,9 @@ const GAME_PROBE_FAILED: &str = "game.probeFailed";
 
 /// The system refused to start the game's program when Play asked for it.
 const GAME_START_FAILED: &str = "game.startFailed";
+
+/// The game stopped before ten seconds, with an error status, or after a signal.
+const GAME_EXITED_UNEXPECTEDLY: &str = "game.exitedUnexpectedly";
 
 /// The launcher's receipt cannot be read, or disagrees with the files it pins, or the release
 /// record it pins names a file no runtime holds.
@@ -332,7 +336,7 @@ const EXPANSION_ABSENT: &str = "expansion.absent";
 
 /// Every code this module's functions give, each once: the codes the page's string table holds
 /// words for.
-pub const CODES: [&str; 65] = [
+pub const CODES: [&str; 66] = [
     PAYLOAD_DAMAGED,
     IO_FAILED,
     INTERNAL,
@@ -355,6 +359,7 @@ pub const CODES: [&str; 65] = [
     GAME_MISSING,
     GAME_PROBE_FAILED,
     GAME_START_FAILED,
+    GAME_EXITED_UNEXPECTEDLY,
     INSTALL_RECEIPT_INVALID,
     INSTALL_OTHER_PLATFORM,
     STATE_NEWER_LAUNCHER,
@@ -511,6 +516,7 @@ pub fn actions(code: &str, rule: &str, context: ActionContext) -> &'static [Acti
         ) => &[CopyDetails],
         (EXPANSION_SPACE_FOR_REPAIR, _, _) => &[RemoveThenAdd, CopyDetails],
         (GAME_START_FAILED, _, _) => &[Retry, OpenLog, CopyDetails],
+        (GAME_EXITED_UNEXPECTEDLY, _, _) => &[Play, OpenLog, CopyDetails],
         (
             NET_RATE_LIMITED
             | SYSTEM_UNSUPPORTED
@@ -721,6 +727,11 @@ pub fn launch(error: &LaunchError) -> &'static str {
     }
 }
 
+/// Only an unexpected end needs a problem; an ordinary exit returns to the installation.
+pub fn game_exit(exit: &GameExit) -> Option<&'static str> {
+    exit.unexpected.then_some(GAME_EXITED_UNEXPECTEDLY)
+}
+
 /// Invalid requests are internal problems; bundled runtime and preferences refusals keep their codes.
 pub fn session(error: &SessionError) -> Report {
     match error {
@@ -730,6 +741,7 @@ pub fn session(error: &SessionError) -> Report {
         | SessionError::NotRecoverable { .. }
         | SessionError::PathRefused { .. }
         | SessionError::PathNotGiven { .. }
+        | SessionError::NoGameLog { .. }
         | SessionError::NotOffered
         | SessionError::NoUpdate
         | SessionError::NotesUnavailable { .. }
@@ -1425,6 +1437,7 @@ mod tests {
     use std::fs::File;
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::time::Duration;
 
     use gdl_extract::{
         Expansion, ExtractError, FingerprintRule, NativeRule, TreeRule, VerifyError, verify_tree,
@@ -1465,8 +1478,9 @@ mod tests {
     };
     use serde_json::json;
 
-    use super::{ActionContext, actions, launch, session, start_refusal};
+    use super::{ActionContext, actions, game_exit, launch, session, start_refusal};
     use crate::error::{Action, ChangesView, LauncherError, SessionError};
+    use crate::game::GameExit;
     use crate::window_start::{StartRefusal, WebviewVersion};
     use gdl_install::LaunchError;
 
@@ -2031,6 +2045,7 @@ mod tests {
             (SessionError::NoRuntime, DAMAGED),
             (SessionError::NotOffered, internal),
             (SessionError::NoUpdate, internal),
+            (SessionError::NoGameLog { folder: path() }, internal),
             (
                 SessionError::NotesUnavailable {
                     version: "1.0.0-beta".into(),
@@ -2085,11 +2100,41 @@ mod tests {
     fn every_launch_error_has_its_code() {
         for (error, expected) in launch_errors() {
             assert_eq!(launch(&error), expected, "{error:?}");
+            let rule = match &error {
+                LaunchError::Receipt(error) => error.rule(),
+                LaunchError::Missing { .. } => "gameMissing",
+                LaunchError::Start(_) => "start",
+            };
+            assert_problem(
+                &LauncherError::launch(&error),
+                expected,
+                rule,
+                error.to_string(),
+                ActionContext::Installation,
+                None,
+            );
         }
         assert_ne!(
             Report::Error(launch(&LaunchError::Start(denied()))),
             game_start(&GameStartError::Start(denied()))
         );
+    }
+
+    #[test]
+    fn only_unexpected_game_exits_have_a_problem_code() {
+        for unexpected in [false, true] {
+            let exit = GameExit {
+                code: Some(0),
+                signal: None,
+                duration: Duration::from_secs(10),
+                unexpected,
+                tail: Vec::new(),
+            };
+            assert_eq!(
+                game_exit(&exit),
+                unexpected.then_some("game.exitedUnexpectedly")
+            );
+        }
     }
 
     #[test]
@@ -2317,6 +2362,7 @@ mod tests {
             ),
             (&["expansion.spaceForRepair"], &[RemoveThenAdd, CopyDetails]),
             (&["game.startFailed"], &[Retry, OpenLog, CopyDetails]),
+            (&["game.exitedUnexpectedly"], &[Play, OpenLog, CopyDetails]),
             (
                 &[
                     "net.rateLimited",
@@ -4653,6 +4699,13 @@ mod tests {
         returned.extend(lock_refusals().iter().map(|(error, _)| lock(error)));
         returned.extend(game_use_refusals().iter().map(|(error, _)| game_use(error)));
         returned.extend(launch_errors().iter().map(|(error, _)| launch(error)));
+        returned.extend(game_exit(&GameExit {
+            code: Some(3),
+            signal: None,
+            duration: Duration::from_secs(12),
+            unexpected: true,
+            tail: Vec::new(),
+        }));
         returned.extend(
             session_errors()
                 .iter()

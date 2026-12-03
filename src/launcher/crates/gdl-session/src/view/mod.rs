@@ -2,6 +2,7 @@
 
 pub mod expansion;
 pub mod folder;
+pub mod game;
 pub mod input;
 pub mod install;
 pub mod recovery;
@@ -173,6 +174,8 @@ pub(crate) mod tests {
                 {"command": "job_start", "args": {"planId": "p-1", "events": "__CHANNEL__:1"}},
                 {"command": "job_cancel", "args": {"jobId": "j-1"}},
                 {"command": "job_attach", "args": {"jobId": "j-1", "events": "__CHANNEL__:2"}},
+                {"command": "game_launch", "args": {"folder": FOLDER}},
+                {"command": "game_status", "args": {}},
             ],
         });
         for views in [
@@ -180,6 +183,7 @@ pub(crate) mod tests {
             super::recovery::tests::shapes(),
             super::update::tests::shapes(),
             super::expansion::tests::shapes(),
+            super::game::tests::shapes(),
             crate::session::tests::shapes(),
         ] {
             for (name, view) in views.as_object().unwrap() {
@@ -243,7 +247,7 @@ pub(crate) mod tests {
             let args = call["args"].as_object().unwrap();
             let keys: Vec<_> = args.keys().map(String::as_str).collect();
             match call["command"].as_str().unwrap() {
-                "session_open" => assert!(keys.is_empty()),
+                "session_open" | "game_status" => assert!(keys.is_empty()),
                 "folder_open" => {
                     assert_eq!(keys, ["path", "purpose"]);
                     assert!(args["path"].is_string());
@@ -266,7 +270,7 @@ pub(crate) mod tests {
                         let _: String = serde_json::from_value(args[key].clone()).unwrap();
                     }
                 }
-                "plan_recover" | "expansions_status" => {
+                "plan_recover" | "expansions_status" | "game_launch" => {
                     assert_eq!(keys, ["folder"]);
                     let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
                 }

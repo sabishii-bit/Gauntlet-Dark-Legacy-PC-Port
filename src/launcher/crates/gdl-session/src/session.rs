@@ -24,6 +24,7 @@ use serde::Serialize;
 
 use crate::error::{ChangesView, LauncherError, SessionError};
 use crate::expansion_cards;
+use crate::game::GameWatch;
 use crate::handing_over::{self, AfterUpdate};
 use crate::headless::{OwnFile, shown};
 use crate::job::{
@@ -41,6 +42,7 @@ use crate::startup::{self, StartInputs, StartedBy};
 use crate::updating::{self, SourceChoice};
 use crate::view::expansion::{ChangePlanView, ExpansionCard, ExpansionPlanView};
 use crate::view::folder::{FolderView, FoldersView};
+use crate::view::game::GameState;
 use crate::view::input::{ChangeRequestView, ExpansionId, Purpose, UpdateFrom};
 use crate::view::install::InstallPlanView;
 use crate::view::recovery::{RecoverPlanView, RecoveredView};
@@ -69,6 +71,11 @@ pub enum StartHint {
     None,
     AfterUpdate(AfterUpdate),
     GameStopped,
+}
+
+/// Receives the final state of a game started by this session, outside the session's locks.
+pub trait GameWatcher: Send + Sync {
+    fn ended(&self, game: &GameState);
 }
 
 type Planner =
@@ -112,6 +119,8 @@ pub struct Session {
     plans: Mutex<Plans>,
     jobs: JobSlot,
     offered: Mutex<Option<(PathBuf, Version)>>,
+    environment: Vec<(OsString, OsString)>,
+    game: Mutex<GameWatch>,
 }
 
 impl Session {
@@ -164,6 +173,8 @@ impl Session {
             plans: Mutex::new(Plans::default()),
             jobs: JobSlot::default(),
             offered: Mutex::new(None),
+            environment: env.environment,
+            game: Mutex::new(GameWatch::default()),
         }
     }
 
@@ -251,7 +262,7 @@ impl Session {
             after_update,
             paths: self.args.paths.iter().map(|path| shown(path)).collect(),
             expansions_shown,
-            game: IdleGameView::default(),
+            game: self.game_status(),
             job: self.jobs.running(),
             offered: lock(&self.offered)
                 .as_ref()
@@ -630,6 +641,72 @@ impl Session {
                 self.shared.log.clone(),
             )
             .map_err(problem)
+    }
+
+    /// Starts Play with the environment captured before the window opened.
+    pub fn game_launch(
+        &self,
+        folder: &Path,
+        watcher: Arc<dyn GameWatcher>,
+    ) -> Result<GameState, LauncherError> {
+        let folder = checked(folder)?;
+        self.check_given(folder.as_path())?;
+        // Use the same gate as job starts so a worker cannot reserve its slot during Play.
+        let _plans = lock(&self.plans);
+        if self.jobs.running().is_some() {
+            return Err(problem(SessionError::JobRunning));
+        }
+        let mut game = lock(&self.game);
+        let current = game.status();
+        if current.state == "running" {
+            return Ok(current);
+        }
+        let folder =
+            InstallFolder::at(folder.as_path()).map_err(|error| LauncherError::folder(&error))?;
+        // A newer receipt may have made the former log's installation read-only since open.
+        self.shared.log.per_user();
+        let shared = self.shared.clone();
+        let used = folder.root().to_path_buf();
+        game.launch(
+            folder.root(),
+            || {
+                gdl_install::launch(
+                    &folder,
+                    &self.shared.running,
+                    &gdl_install::LaunchOptions { capture: true },
+                    &self.environment,
+                )
+            },
+            self.shared.log.clone(),
+            move |state| {
+                if let Err(error) = PrefsRecord::new(&shared.prefs, &shared.now).installed(&used) {
+                    shared
+                        .log
+                        .line(Level::Warn, &format!("Recording game use: {error}"));
+                }
+                watcher.ended(state);
+            },
+        )
+        .map_err(|error| LauncherError::launch(&error))
+    }
+
+    /// The state of the last game this session started, including its final result.
+    pub fn game_status(&self) -> GameState {
+        lock(&self.game).status()
+    }
+
+    /// Only the log this session captured for this folder can be offered to the file manager.
+    pub fn game_log(&self, folder: &Path) -> Result<PathBuf, LauncherError> {
+        let folder = checked(folder)?;
+        let missing = || {
+            problem(SessionError::NoGameLog {
+                folder: folder.as_path().into(),
+            })
+        };
+        let installed = InstallFolder::at(folder.as_path()).map_err(|_| missing())?;
+        lock(&self.game)
+            .log_for(installed.root())
+            .ok_or_else(missing)
     }
 
     /// Asks only this session's current worker to stop at a permitted phase or hold.
@@ -1409,7 +1486,7 @@ pub struct SessionView {
     pub after_update: Option<AfterUpdateView>,
     pub paths: Vec<String>,
     pub expansions_shown: bool,
-    pub game: IdleGameView,
+    pub game: GameState,
     pub job: Option<JobView>,
     pub offered: Option<OfferedLauncher>,
 }
@@ -1448,30 +1525,6 @@ pub struct KnownInstallationView {
 pub struct OfferedLauncher {
     pub path: String,
     pub version: String,
-}
-
-/// Before this session starts any game, every process field is absent.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct IdleGameView {
-    state: &'static str,
-    folder: Option<String>,
-    pid: Option<u32>,
-    started_at: Option<String>,
-    log: Option<String>,
-    exit: Option<()>,
-}
-impl Default for IdleGameView {
-    fn default() -> Self {
-        Self {
-            state: "idle",
-            folder: None,
-            pid: None,
-            started_at: None,
-            log: None,
-            exit: None,
-        }
-    }
 }
 
 /// The previous launcher's outcome, without process handles or its internal timing state.
@@ -1657,6 +1710,441 @@ pub(crate) mod tests {
         }
         drop(folder_lock);
         assert_eq!(snapshot(&fixture.root).unwrap(), before);
+    }
+
+    mod game {
+        use std::sync::{Weak, mpsc};
+
+        use gdl_fixtures::{
+            STAND_IN_ERRORS, STAND_IN_OUTPUT, StandInAsk, StandInRecord, place_stand_in,
+        };
+        use gdl_install::{GAME_LOGS_KEPT, LOGS_DIR};
+
+        use super::*;
+
+        #[derive(Default)]
+        struct Ended {
+            states: Mutex<Vec<GameState>>,
+            threads: Mutex<Vec<String>>,
+            session: Mutex<Weak<Session>>,
+            changed: Condvar,
+        }
+
+        impl GameWatcher for Ended {
+            fn ended(&self, game: &GameState) {
+                // Window callbacks may read the session again while presenting the exit.
+                if let Some(session) = lock(&self.session).upgrade() {
+                    assert_eq!(session.game_status(), *game);
+                }
+                lock(&self.threads).push(std::thread::current().name().unwrap().into());
+                lock(&self.states).push(game.clone());
+                self.changed.notify_all();
+            }
+        }
+
+        struct Case {
+            dir: tempfile::TempDir,
+            fixture: InstallFixture,
+            record: PathBuf,
+            session: Arc<Session>,
+            ended: Arc<Ended>,
+        }
+
+        impl Case {
+            fn new(sleep: Duration, exit: i32) -> Self {
+                Self::with_environment(sleep, exit, std::env::vars_os().collect())
+            }
+
+            fn with_environment(
+                sleep: Duration,
+                exit: i32,
+                base: Vec<(OsString, OsString)>,
+            ) -> Self {
+                let dir = tempfile::tempdir().unwrap();
+                let fixture = installed(&dir.path().join("game"));
+                place_stand_in(&fixture.root.join(platform().executable())).unwrap();
+                let record = dir.path().join("record.json");
+                let mut environment = env(dir.path());
+                environment.environment = StandInAsk {
+                    record: record.clone(),
+                    sleep,
+                    exit,
+                }
+                .environment(base);
+                let session = Arc::new(Session::new(
+                    environment,
+                    &WindowArgs {
+                        directory: Some(fixture.root.clone()),
+                        ..WindowArgs::default()
+                    },
+                    StartHint::None,
+                ));
+                let ended = Arc::new(Ended::default());
+                *lock(&ended.session) = Arc::downgrade(&session);
+                let case = Self {
+                    dir,
+                    fixture,
+                    record,
+                    session,
+                    ended,
+                };
+                assert_eq!(case.session.open().unwrap().game, GameState::default());
+                case
+            }
+
+            fn launch(&self) -> GameState {
+                self.session
+                    .game_launch(&self.fixture.root, self.ended.clone())
+                    .unwrap()
+            }
+
+            fn wait(&self, count: usize) -> GameState {
+                let (states, timeout) = self
+                    .ended
+                    .changed
+                    .wait_timeout_while(lock(&self.ended.states), WAIT, |states| {
+                        states.len() < count
+                    })
+                    .unwrap();
+                assert!(
+                    !timeout.timed_out() || states.len() >= count,
+                    "game watcher did not finish"
+                );
+                states[count - 1].clone()
+            }
+
+            fn logs(&self) -> PathBuf {
+                self.fixture.root.join(STATE_DIR).join(LOGS_DIR)
+            }
+        }
+
+        impl Drop for Case {
+            fn drop(&mut self) {
+                // Every fixture has a finite sleep; reap it before its temporary files disappear,
+                // including when an assertion unwinds. Never look up or stop another process.
+                let workers = lock(&self.session.game).take_workers();
+                for worker in workers {
+                    let _ = worker.join();
+                }
+                assert!(self.session.wait_idle(WAIT));
+            }
+        }
+
+        #[test]
+        fn play_starts_the_game_in_its_folder_with_no_arguments() {
+            let case = Case::new(Duration::from_secs(2), 0);
+            let first = case.launch();
+            assert_eq!(first.state, "running");
+            assert_eq!(first.folder, Some(shown(&case.fixture.root)));
+            assert!(first.pid.is_some_and(|pid| pid != 0));
+            assert!(first.started_at.is_some());
+            assert!(first.exit.is_none());
+            assert_eq!(case.session.open().unwrap().game, first);
+            let ended = case.wait(1);
+            let record = StandInRecord::read(&case.record).unwrap();
+            assert_eq!(record.folder, case.fixture.root);
+            assert_eq!(record.args.len(), 1);
+            assert_eq!(
+                Path::new(&record.args[0]),
+                case.fixture.root.join(platform().executable())
+            );
+            assert_eq!(ended.state, "exited");
+            assert_eq!(ended.pid, first.pid);
+            assert_eq!(case.session.open().unwrap().game, ended);
+            assert_eq!(*lock(&case.ended.threads), ["game-watch"]);
+            let prefs = case.session.shared.prefs.read();
+            let used = prefs
+                .installations
+                .iter()
+                .find(|entry| entry.path == shown(&case.fixture.root))
+                .unwrap();
+            assert_eq!(
+                used.last_used.as_deref(),
+                Some(gdl_install::utc_text(now()).as_str())
+            );
+            assert_eq!(used.state, KnownState::Installed);
+        }
+
+        #[test]
+        fn the_game_s_output_goes_to_its_log() {
+            let case = Case::new(Duration::ZERO, 0);
+            let running = case.launch();
+            case.wait(1);
+            let log = case.session.game_log(&case.fixture.root).unwrap();
+            assert_eq!(running.log, Some(shown(&log)));
+            assert_eq!(log.parent(), Some(case.logs().as_path()));
+            assert!(gdl_install::is_game_log(log.file_name().unwrap()));
+            let text = fs::read_to_string(log).unwrap();
+            assert!(text.contains(STAND_IN_OUTPUT));
+            assert!(text.contains(STAND_IN_ERRORS));
+        }
+
+        #[test]
+        fn only_ten_game_logs_are_kept() {
+            let case = Case::new(Duration::ZERO, 0);
+            fs::create_dir_all(case.logs()).unwrap();
+            for day in 1..=GAME_LOGS_KEPT {
+                fs::write(
+                    case.logs().join(format!("game-202001{day:02}T000000Z.log")),
+                    "old",
+                )
+                .unwrap();
+            }
+            let other = case.logs().join("game-not-a-time.log");
+            fs::write(&other, "kept").unwrap();
+            case.launch();
+            case.wait(1);
+            let logs: Vec<_> = fs::read_dir(case.logs())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.file_name().is_some_and(gdl_install::is_game_log))
+                .collect();
+            assert_eq!(logs.len(), GAME_LOGS_KEPT);
+            assert!(logs.contains(&case.session.game_log(&case.fixture.root).unwrap()));
+            assert!(!case.logs().join("game-20200101T000000Z.log").exists());
+            assert_eq!(fs::read_to_string(other).unwrap(), "kept");
+        }
+
+        #[test]
+        fn the_game_log_opened_is_the_one_the_session_wrote() {
+            let case = Case::new(Duration::ZERO, 0);
+            assert_eq!(
+                case.session.game_log(&case.fixture.root).unwrap_err().rule,
+                "noGameLog"
+            );
+            let first = case.launch();
+            case.wait(1);
+            assert_eq!(
+                Some(shown(&case.session.game_log(&case.fixture.root).unwrap())),
+                first.log
+            );
+            let other = installed(&case.dir.path().join("other-game"));
+            assert_eq!(
+                case.session.game_log(&other.root).unwrap_err().rule,
+                "noGameLog"
+            );
+            let second = case.launch();
+            case.wait(2);
+            assert_ne!(second.log, first.log);
+            assert_eq!(
+                Some(shown(&case.session.game_log(&case.fixture.root).unwrap())),
+                second.log
+            );
+        }
+
+        #[test]
+        fn a_file_planted_in_the_logs_folder_is_not_opened() {
+            let case = Case::new(Duration::ZERO, 0);
+            fs::create_dir_all(case.logs()).unwrap();
+            let planted = case.logs().join("game-29991231T235959Z.log");
+            fs::write(&planted, "not this session's log").unwrap();
+            assert_eq!(
+                case.session.game_log(&case.fixture.root).unwrap_err().rule,
+                "noGameLog"
+            );
+            case.launch();
+            case.wait(1);
+            let own = case.session.game_log(&case.fixture.root).unwrap();
+            assert_ne!(own, planted);
+            fs::remove_file(&own).unwrap();
+            assert_eq!(
+                case.session.game_log(&case.fixture.root).unwrap_err().rule,
+                "noGameLog"
+            );
+            fs::create_dir(&own).unwrap();
+            assert_eq!(
+                case.session.game_log(&case.fixture.root).unwrap_err().rule,
+                "noGameLog"
+            );
+            fs::remove_dir(&own).unwrap();
+            let saved = case.dir.path().join("former-logs");
+            fs::rename(case.logs(), &saved).unwrap();
+            fs::write(saved.join(own.file_name().unwrap()), "substituted").unwrap();
+            link_folder(&case.logs(), &saved).unwrap();
+            assert_eq!(
+                case.session.game_log(&case.fixture.root).unwrap_err().rule,
+                "noGameLog"
+            );
+        }
+
+        #[test]
+        fn a_quick_or_failing_exit_is_unexpected_and_names_its_tail() {
+            for code in [0, 7] {
+                let case = Case::new(Duration::ZERO, code);
+                let running = case.launch();
+                let ended = case.wait(1);
+                let exit = ended.exit.unwrap();
+                assert_eq!(exit.code, Some(code));
+                assert_eq!(exit.signal, None);
+                assert!(exit.unexpected);
+                assert_eq!(exit.error.unwrap().code, "game.exitedUnexpectedly");
+                let text = fs::read_to_string(running.log.unwrap()).unwrap();
+                assert_eq!(
+                    exit.tail,
+                    text.lines().map(str::to_owned).collect::<Vec<_>>()
+                );
+                assert!(exit.tail.join("\n").contains(STAND_IN_OUTPUT.trim_end()));
+                assert!(exit.tail.join("\n").contains(STAND_IN_ERRORS.trim_end()));
+            }
+        }
+
+        #[test]
+        fn a_clean_long_exit_is_expected() {
+            let case = Case::new(Duration::from_millis(150), 0);
+            lock(&case.session.game).set_quick_exit(Duration::from_millis(50));
+            case.launch();
+            let exit = case.wait(1).exit.unwrap();
+            assert_eq!(exit.code, Some(0));
+            assert!(exit.duration_ms >= 50);
+            assert!(!exit.unexpected);
+            assert!(exit.error.is_none());
+        }
+
+        #[test]
+        fn play_while_a_job_runs_is_refused() {
+            let case = Case::new(Duration::ZERO, 0);
+            let (release, held) = mpsc::sync_channel(1);
+            case.session
+                .jobs
+                .start(
+                    JobStart {
+                        kind: JobKind::Recover,
+                        phases: recovery_phases(),
+                        progress: ProgressScope::Phase,
+                        work: Box::new(move |_| {
+                            let _ = held.recv_timeout(WAIT);
+                            JobEnd {
+                                outcome: Outcome::Succeeded,
+                                changes: ChangesView::None,
+                                result: None,
+                                error: None,
+                            }
+                        }),
+                    },
+                    Arc::new(Heard::default()),
+                    case.session.shared.log.clone(),
+                )
+                .unwrap();
+            let result = case
+                .session
+                .game_launch(&case.fixture.root, case.ended.clone());
+            release.send(()).unwrap();
+            assert!(case.session.wait_idle(WAIT));
+            assert_eq!(result.unwrap_err().rule, "jobRunning");
+            assert!(!case.record.exists());
+            assert_eq!(case.session.game_status(), GameState::default());
+        }
+
+        #[test]
+        fn the_game_gets_the_start_up_environment() {
+            let mut captured: Vec<_> = std::env::vars_os()
+                .filter(|(key, _)| !key.eq_ignore_ascii_case("PATH"))
+                .collect();
+            captured.push(("GDL_SESSION_SNAPSHOT".into(), "captured value".into()));
+            let case = Case::with_environment(Duration::ZERO, 0, captured.clone());
+            let snapshot = case.session.environment.clone();
+            // Change the caller's environment after capture without mutating this test process.
+            captured.push(("GDL_AFTER_SNAPSHOT".into(), "later value".into()));
+            assert!(std::env::var_os("PATH").is_some());
+            case.launch();
+            case.wait(1);
+            let record = StandInRecord::read(&case.record).unwrap();
+            let expected: std::collections::BTreeMap<_, _> = snapshot
+                .iter()
+                .map(|(name, value)| {
+                    (
+                        name.to_string_lossy().into_owned(),
+                        value.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect();
+            assert_eq!(record.variables, expected);
+            assert_eq!(record.variables["GDL_SESSION_SNAPSHOT"], "captured value");
+            assert!(!record.variables.contains_key("GDL_AFTER_SNAPSHOT"));
+            assert!(
+                !record
+                    .variables
+                    .keys()
+                    .any(|name| name.eq_ignore_ascii_case("PATH"))
+            );
+            assert!(
+                captured
+                    .iter()
+                    .any(|(name, _)| name == "GDL_AFTER_SNAPSHOT")
+            );
+        }
+
+        #[test]
+        fn simultaneous_play_returns_the_same_running_game() {
+            let case = Case::new(Duration::from_secs(1), 0);
+            let states = std::thread::scope(|scope| {
+                let a = scope.spawn(|| case.launch());
+                let b = scope.spawn(|| case.launch());
+                (a.join().unwrap(), b.join().unwrap())
+            });
+            assert_eq!(states.0, states.1);
+            case.wait(1);
+            assert_eq!(lock(&case.ended.states).len(), 1);
+        }
+
+        #[test]
+        fn invalid_or_ungiven_paths_and_missing_games_start_nothing() {
+            let case = Case::new(Duration::ZERO, 0);
+            for folder in ["relative", "", r"\\?\C:\game"] {
+                assert_eq!(
+                    case.session
+                        .game_launch(Path::new(folder), case.ended.clone())
+                        .unwrap_err()
+                        .rule,
+                    "pathRefused"
+                );
+                assert_eq!(
+                    case.session.game_log(Path::new(folder)).unwrap_err().rule,
+                    "pathRefused"
+                );
+            }
+            let other = installed(&case.dir.path().join("not-given"));
+            assert_eq!(
+                case.session
+                    .game_launch(&other.root, case.ended.clone())
+                    .unwrap_err()
+                    .rule,
+                "pathNotGiven"
+            );
+            let executable = case.fixture.root.join(platform().executable());
+            fs::remove_file(&executable).unwrap();
+            let error = case
+                .session
+                .game_launch(&case.fixture.root, case.ended.clone())
+                .unwrap_err();
+            assert_eq!(error.code, "game.missing");
+            assert_eq!(error.rule, "gameMissing");
+            assert!(!case.record.exists());
+            assert_eq!(case.session.game_status(), GameState::default());
+            assert!(lock(&case.ended.states).is_empty());
+        }
+
+        #[test]
+        fn play_keeps_a_newer_receipts_installation_unchanged() {
+            let case = Case::new(Duration::ZERO, 0);
+            // Open already placed the launcher log here; Play must stop writing it as well.
+            fs::write(
+                case.fixture.root.join(STATE_DIR).join(RECEIPT_FILE),
+                serde_json::to_vec(&json!({"schema": 2, "minLauncher": MIN_LAUNCHER})).unwrap(),
+            )
+            .unwrap();
+            let before = snapshot(&case.fixture.root).unwrap();
+            let running = case.launch();
+            let ended = case.wait(1);
+            assert_eq!(running.log, None);
+            assert_eq!(ended.exit.unwrap().tail, Vec::<String>::new());
+            assert_eq!(
+                case.session.game_log(&case.fixture.root).unwrap_err().rule,
+                "noGameLog"
+            );
+            assert_eq!(snapshot(&case.fixture.root).unwrap(), before);
+            assert!(case.record.exists());
+        }
     }
 
     #[cfg(feature = "test-hooks")]
@@ -3852,7 +4340,7 @@ pub(crate) mod tests {
             after_update: Some(after.clone()),
             paths: vec![r"C:\Dumps\synthetic.iso".into()],
             expansions_shown: false,
-            game: IdleGameView::default(),
+            game: GameState::default(),
             job: None,
             offered: None,
         };

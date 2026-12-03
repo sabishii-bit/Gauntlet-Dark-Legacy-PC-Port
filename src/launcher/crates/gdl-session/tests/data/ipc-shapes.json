@@ -1943,6 +1943,96 @@
       "rule": "unsupported"
     }
   },
+  "GameStateExited": {
+    "exit": {
+      "code": 0,
+      "durationMs": 12345,
+      "error": null,
+      "signal": null,
+      "tail": [
+        "synthetic output",
+        "synthetic final line"
+      ],
+      "unexpected": false
+    },
+    "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "log": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\.gdl-launcher\\logs\\game-20261201T120000Z.log",
+    "pid": 1234,
+    "startedAt": "2026-12-01T12:00:00Z",
+    "state": "exited"
+  },
+  "GameStateIdle": {
+    "exit": null,
+    "folder": null,
+    "log": null,
+    "pid": null,
+    "startedAt": null,
+    "state": "idle"
+  },
+  "GameStateRunning": {
+    "exit": null,
+    "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "log": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\.gdl-launcher\\logs\\game-20261201T120000Z.log",
+    "pid": 1234,
+    "startedAt": "2026-12-01T12:00:00Z",
+    "state": "running"
+  },
+  "GameStateSignalled": {
+    "exit": {
+      "code": null,
+      "durationMs": 12345,
+      "error": {
+        "actions": [
+          "play",
+          "openLog",
+          "copyDetails"
+        ],
+        "args": {},
+        "code": "game.exitedUnexpectedly",
+        "detail": "Game stopped after 12345 ms; exit code None, signal Some(15)",
+        "rule": "unexpected"
+      },
+      "signal": 15,
+      "tail": [
+        "synthetic output",
+        "synthetic final line"
+      ],
+      "unexpected": true
+    },
+    "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "log": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\.gdl-launcher\\logs\\game-20261201T120000Z.log",
+    "pid": 1234,
+    "startedAt": "2026-12-01T12:00:00Z",
+    "state": "exited"
+  },
+  "GameStateUnexpected": {
+    "exit": {
+      "code": 3,
+      "durationMs": 12345,
+      "error": {
+        "actions": [
+          "play",
+          "openLog",
+          "copyDetails"
+        ],
+        "args": {},
+        "code": "game.exitedUnexpectedly",
+        "detail": "Game stopped after 12345 ms; exit code Some(3), signal None",
+        "rule": "unexpected"
+      },
+      "signal": null,
+      "tail": [
+        "synthetic output",
+        "synthetic final line"
+      ],
+      "unexpected": true
+    },
+    "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "log": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\.gdl-launcher\\logs\\game-20261201T120000Z.log",
+    "pid": 1234,
+    "startedAt": "2026-12-01T12:00:00Z",
+    "state": "exited"
+  },
   "InspectionView": {
     "alphaMarkers": [
       "installation.json"
@@ -3392,6 +3482,16 @@
         "jobId": "j-1"
       },
       "command": "job_attach"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "command": "game_launch"
+    },
+    {
+      "args": {},
+      "command": "game_status"
     }
   ]
 }

@@ -7,9 +7,9 @@ use gdl_extract::{Expansion, ExtractError, VerifyError};
 use gdl_files::{FilesError, Hold, MAX_INSTALL_ROOT_UTF16};
 use gdl_install::expansions::{ExpansionError, ExpansionFailure};
 use gdl_install::{
-    Blocker, Changes, DestinationError, GameUseError, IconError, InstallError, InstallFailure,
-    LockError, PayloadError, RecoverError, RecoveryError, SectionsError, UpdateError,
-    UpdateFailure, Warning,
+    Blocker, Changes, DestinationError, FolderError, GameUseError, IconError, InstallError,
+    InstallFailure, LaunchError, LockError, PayloadError, RecoverError, RecoveryError,
+    SectionsError, UpdateError, UpdateFailure, Warning,
 };
 use gdl_media::MediaError;
 use gdl_release::ReleaseError;
@@ -46,6 +46,8 @@ pub enum SessionError {
     NoUpdate,
     #[error("No release notes are available for {version}")]
     NotesUnavailable { version: String },
+    #[error("No game log is available for {}", .folder.display())]
+    NoGameLog { folder: PathBuf },
     #[error(transparent)]
     Prefs(#[from] PrefsError),
     #[error(transparent)]
@@ -67,6 +69,7 @@ impl SessionError {
             Self::NotOffered => "notOffered",
             Self::NoUpdate => "noUpdate",
             Self::NotesUnavailable { .. } => "notesUnavailable",
+            Self::NoGameLog { .. } => "noGameLog",
             Self::Prefs(error) => error.rule(),
             Self::DefaultFolderUnavailable(error) => error.rule(),
         }
@@ -121,6 +124,7 @@ impl LauncherError {
             }
             SessionError::PathRefused { given } => text_arg("given", given),
             SessionError::NotesUnavailable { version } => text_arg("version", version),
+            SessionError::NoGameLog { folder } => text_arg("folder", &shown(folder)),
             SessionError::Prefs(PrefsError::Files(error)) => files_args(error),
             SessionError::JobRunning
             | SessionError::Panicked { .. }
@@ -139,6 +143,44 @@ impl LauncherError {
                 .to_vec(),
             detail: error.to_string(),
         }
+    }
+
+    /// Play keeps the receipt's refusal or the system's complete reason for refusing to start.
+    pub(crate) fn launch(error: &LaunchError) -> Self {
+        if let LaunchError::Receipt(error) = error {
+            return Self::receipt(error, codes::ActionContext::Installation);
+        }
+        let (rule, args) = match error {
+            LaunchError::Missing { executable } => {
+                ("gameMissing", text_arg("executable", &shown(executable)))
+            }
+            LaunchError::Start(_) => ("start", BTreeMap::new()),
+            LaunchError::Receipt(_) => unreachable!("receipt refusals use their own builder"),
+        };
+        Self::from_report(
+            codes::Report::Error(codes::launch(error)),
+            rule,
+            args,
+            error.to_string(),
+            codes::ActionContext::Installation,
+        )
+    }
+
+    /// A folder refused before Play still keeps the path the library actually inspected.
+    pub(crate) fn folder(error: &FolderError) -> Self {
+        let (rule, path) = match error {
+            FolderError::Links { path } => ("links", path),
+            FolderError::NotDirectory { path } => ("notDirectory", path),
+            FolderError::Absent { path } => ("absent", path),
+            FolderError::Io { path, .. } => ("io", path),
+        };
+        Self::from_report(
+            codes::Report::Error(codes::folder(error)),
+            rule,
+            path_args(path),
+            error.to_string(),
+            codes::ActionContext::Installation,
+        )
     }
 
     /// An install's planning refusal carries every value its nested error makes available.
@@ -804,9 +846,9 @@ pub(crate) mod tests {
         ExpansionError, ExpansionFailure, ExpansionRefusal, PlayerFiles,
     };
     use gdl_install::{
-        Blocker, Changes, DestinationError, GameUseError, IconError, InstallError, InstallFailure,
-        KnownFolder, LockError, PayloadError, ReceiptError, RecoverError, RecoveryError,
-        SectionsError, UpdateError, UpdateFailure, Warning,
+        Blocker, Changes, DestinationError, FolderError, GameUseError, IconError, InstallError,
+        InstallFailure, KnownFolder, LaunchError, LockError, PayloadError, ReceiptError,
+        RecoverError, RecoveryError, SectionsError, UpdateError, UpdateFailure, Warning,
     };
     use gdl_media::{Console, DumpRefusal, GameCubeRule, MediaError};
     use gdl_release::{Platform, ReleaseError};
@@ -874,6 +916,14 @@ pub(crate) mod tests {
                 json!({"version": "1.0.1"}),
             ),
             (
+                SessionError::NoGameLog {
+                    folder: path.clone(),
+                },
+                "internal",
+                "noGameLog",
+                json!({"folder": "/synthetic/game"}),
+            ),
+            (
                 SessionError::Prefs(PrefsError::Busy),
                 "io.failed",
                 "prefsBusy",
@@ -899,6 +949,90 @@ pub(crate) mod tests {
             assert_eq!(problem.changes, None);
         }
         assert!(size_of::<SessionError>() <= MOST_ERROR_BYTES);
+    }
+
+    #[test]
+    fn play_refusals_keep_missing_programs_receipt_values_and_full_system_details() {
+        let executable = PathBuf::from("/synthetic/game/gauntlet");
+        for error in [
+            LaunchError::Missing {
+                executable: executable.clone(),
+            },
+            LaunchError::Receipt(ReceiptError::GameMissing { executable }),
+        ] {
+            let problem = LauncherError::launch(&error);
+            assert_eq!(
+                (problem.code, problem.rule),
+                ("game.missing", "gameMissing")
+            );
+            assert_eq!(
+                serde_json::to_value(problem.args).unwrap(),
+                json!({"executable": "/synthetic/game/gauntlet"})
+            );
+            assert_eq!(problem.actions, [Action::ChooseFolder, Action::CopyDetails]);
+            assert_eq!(problem.detail, error.to_string());
+        }
+        let error = LaunchError::Receipt(ReceiptError::OtherPlatform {
+            platform: Platform::WindowsX64,
+        });
+        let problem = LauncherError::launch(&error);
+        assert_eq!(
+            serde_json::to_value(problem.args).unwrap(),
+            json!({"platform": "windows-x64"})
+        );
+        assert_eq!(problem.detail, error.to_string());
+
+        let detail = "synthetic system refused the start; ".repeat(20);
+        let error = LaunchError::Start(io::Error::other(detail.clone()));
+        let problem = LauncherError::launch(&error);
+        assert_eq!((problem.code, problem.rule), ("game.startFailed", "start"));
+        assert!(problem.args.is_empty());
+        assert_eq!(
+            problem.actions,
+            [Action::Retry, Action::OpenLog, Action::CopyDetails]
+        );
+        assert_eq!(problem.changes, None);
+        assert_eq!(problem.detail, error.to_string());
+        assert!(problem.detail.contains(&detail));
+    }
+
+    #[test]
+    fn folders_refused_before_play_keep_their_path_rule_and_diagnostic() {
+        let path = PathBuf::from("/synthetic/refused");
+        for (error, code, rule) in [
+            (
+                FolderError::Links { path: path.clone() },
+                "folder.links",
+                "links",
+            ),
+            (
+                FolderError::NotDirectory { path: path.clone() },
+                "folder.notDirectory",
+                "notDirectory",
+            ),
+            (
+                FolderError::Absent { path: path.clone() },
+                "folder.notDirectory",
+                "absent",
+            ),
+            (
+                FolderError::Io {
+                    path,
+                    source: io::Error::other("synthetic refused look"),
+                },
+                "io.failed",
+                "io",
+            ),
+        ] {
+            let problem = LauncherError::folder(&error);
+            assert_eq!((problem.code, problem.rule), (code, rule));
+            assert_eq!(
+                serde_json::to_value(problem.args).unwrap(),
+                json!({"path": "/synthetic/refused"})
+            );
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(problem.changes, None);
+        }
     }
 
     #[test]

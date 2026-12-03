@@ -10,6 +10,7 @@ pub mod error;
 pub mod expansion_cards;
 pub mod expansion_report;
 pub mod extraction;
+pub mod game;
 pub mod handing_over;
 pub mod headless;
 pub mod job;
