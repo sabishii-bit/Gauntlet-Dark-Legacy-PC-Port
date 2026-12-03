@@ -45,11 +45,14 @@ pub const PORTABLE_FLAG: &str = "portable.flag";
 /// The game's settings defaults, which every runtime has.
 pub const DEFAULT_CONFIG: &str = "data/config.json";
 
+/// The runtime folder that holds its bundled licence notices.
+pub const LICENCE_FOLDER: &str = "licenses";
+
 /// The files a runtime may have at its top, beside its platform's executable.
 pub const ROOT_FILES: [&str; 3] = [VERSION_FILE, BUILD_INFO, PORTABLE_FLAG];
 
 /// The folders a runtime may have at its top. Only a Linux runtime has `lib`.
-pub const ROOT_FOLDERS: [&str; 4] = ["shaders", DATA_FOLDER, "licenses", LIB_FOLDER];
+pub const ROOT_FOLDERS: [&str; 4] = ["shaders", DATA_FOLDER, LICENCE_FOLDER, LIB_FOLDER];
 
 /// The suffix, in any ASCII letter case, of the libraries a Windows runtime has at its top.
 pub const LIBRARY_SUFFIX: &str = ".dll";

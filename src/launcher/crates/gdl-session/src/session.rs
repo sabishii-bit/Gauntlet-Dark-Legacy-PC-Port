@@ -501,7 +501,12 @@ impl Session {
             .entries()
             .iter()
             .filter(|entry| {
-                entry.name.as_str().starts_with("licenses/") && entry.size <= MAX_LICENCE_LEN
+                entry
+                    .name
+                    .as_str()
+                    .split_once('/')
+                    .is_some_and(|(folder, _)| folder == gdl_install::LICENCE_FOLDER)
+                    && entry.size <= MAX_LICENCE_LEN
             })
             .take(MAX_LICENCES)
             .map(|entry| (entry.index, entry.name.as_str().to_owned()))
