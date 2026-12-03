@@ -272,6 +272,12 @@ pub fn open_own_file() -> OwnFile {
     Sections::of_running_launcher()
 }
 
+/// Whether any argument selects a headless mode, even when its arguments are misused, so the
+/// caller can attach a console before dispatch without starting the mode.
+pub fn is_headless(args: &[OsString]) -> bool {
+    mode_of(args).is_some()
+}
+
 /// Runs the headless mode that `args`, the program's arguments after its own name, ask for, and
 /// gives back its exit code; or `None` when no argument is `--check-payload`, `--inspect`,
 /// `--check-folder`, `--extract`, `--check-feed`, `--update`, `--recover`, `--after-update`,
@@ -3133,9 +3139,9 @@ mod tests {
     use super::{
         Build, EXIT_OK, EXIT_REFUSED, EXIT_USAGE, FolderView, Mode, OwnFile, Picked, SPACE_MARGIN,
         Source, SourceKind, USAGE, Updating, after_update, chosen, feed_checked, hands_over,
-        install_names, json_report, mode_of, print_plan, print_previous, print_recovered,
-        print_retired, print_scan, print_updated, printing, recovery_io, refuse, refuse_update,
-        run, text_value, usage, was_installed_copy,
+        install_names, is_headless, json_report, mode_of, print_plan, print_previous,
+        print_recovered, print_retired, print_scan, print_updated, printing, recovery_io, refuse,
+        refuse_update, run, text_value, usage, was_installed_copy,
     };
     use crate::codes::Report;
     use crate::extraction::vectors::{
@@ -4593,12 +4599,40 @@ mod tests {
             &["1234"],
         ];
         for &args in cases {
+            let native: Vec<_> = args.iter().map(OsString::from).collect();
+            assert!(!is_headless(&native), "{args:?}");
             let ran = run_release(args);
             assert_eq!(ran.code, None, "{args:?}: {ran:?}");
             assert_eq!((ran.out.as_str(), ran.err.as_str()), ("", ""), "{args:?}");
         }
         let ran = run_release(&[not_unicode()]);
         assert_eq!(ran.code, None, "{ran:?}");
+    }
+
+    #[test]
+    fn headless_detection_includes_misused_and_mixed_modes() {
+        for option in super::MODE_OPTIONS
+            .iter()
+            .chain(super::TEST_HOOK_MODE_OPTIONS)
+        {
+            for args in [
+                vec![OsString::from(option)],
+                vec![OsString::from(option), OsString::from(option)],
+                vec![
+                    "--directory".into(),
+                    "folder".into(),
+                    OsString::from(option),
+                ],
+                vec![OsString::from(option), "--check-window".into()],
+                vec![not_unicode(), OsString::from(option)],
+            ] {
+                assert!(is_headless(&args), "{args:?}");
+            }
+        }
+        for option in ["--install", "--sign-test"] {
+            assert_eq!(is_headless(&[option.into()]), super::TEST_HOOKS, "{option}");
+        }
+        assert!(!is_headless(&[not_unicode()]));
     }
 
     #[test]

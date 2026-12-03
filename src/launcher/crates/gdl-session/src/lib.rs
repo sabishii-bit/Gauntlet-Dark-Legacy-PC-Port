@@ -16,4 +16,5 @@ pub mod privilege;
 pub mod startup;
 pub mod updating;
 pub mod view;
+pub mod window_args;
 pub mod window_start;
