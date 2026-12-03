@@ -244,23 +244,33 @@ fn state_problem(
     facts: &FolderFacts,
     context: ActionContext,
 ) -> LauncherError {
+    if matches!(
+        inspection.state,
+        FolderState::ReceiptInvalid | FolderState::OtherPlatform | FolderState::GameMissing
+    ) {
+        // These states come only from the receipt. Its unlocked reread can change the
+        // refusal, so keep that refusal's code and values together without granting access.
+        return match &facts.receipt_error {
+            Some(error) => LauncherError::receipt(error, context),
+            None => problem(
+                codes::state(FolderState::ReceiptInvalid).expect("invalid receipt has a code"),
+                FolderState::ReceiptInvalid.as_str(),
+                BTreeMap::new(),
+                "Receipt refusal is unavailable after folder inspection".into(),
+                context,
+            ),
+        };
+    }
     let code = codes::state(inspection.state).expect("refused state has a code");
     if matches!(
         inspection.state,
-        FolderState::ReceiptInvalid
-            | FolderState::OtherPlatform
-            | FolderState::GameMissing
-            | FolderState::Links
-            | FolderState::Unreadable
+        FolderState::Links | FolderState::Unreadable
     ) {
         // A link or an I/O refusal can belong to a journal instead of the receipt. Keep the
         // inspection's refusal unless the receipt read identifies that same failure.
         if let Some(error) = &facts.receipt_error
             && codes::receipt(error) == code
-            && (!matches!(
-                inspection.state,
-                FolderState::Links | FolderState::Unreadable
-            ) || inspection.detail.as_deref() == Some(error.to_string().as_str()))
+            && inspection.detail.as_deref() == Some(error.to_string().as_str())
         {
             return LauncherError::receipt(error, context);
         }
@@ -329,6 +339,21 @@ mod tests {
             .into(),
             relation,
             access: Access::Writable,
+        }
+    }
+
+    fn receipt_error(state: FolderState) -> Option<ReceiptError> {
+        match state {
+            FolderState::ReceiptInvalid => Some(ReceiptError::Unreadable {
+                detail: "synthetic damaged receipt".into(),
+            }),
+            FolderState::OtherPlatform => Some(ReceiptError::OtherPlatform {
+                platform: Platform::LinuxX64,
+            }),
+            FolderState::GameMissing => Some(ReceiptError::GameMissing {
+                executable: PathBuf::from("/synthetic/gauntlet"),
+            }),
+            _ => None,
         }
     }
 
@@ -408,6 +433,7 @@ mod tests {
                 let inspection = inspection(state);
                 let facts = FolderFacts {
                     game_present: true,
+                    receipt_error: receipt_error(state),
                     ..FolderFacts::default()
                 };
                 let view = folder_view(&inspection, &facts, purpose);
@@ -751,6 +777,7 @@ mod tests {
                     let facts = FolderFacts {
                         recovered,
                         game_present: true,
+                        receipt_error: receipt_error(state),
                         ..FolderFacts::default()
                     };
                     let view = folder_view(&inspection, &facts, purpose);
@@ -759,7 +786,13 @@ mod tests {
                     assert_eq!(view.can_play, state == FolderState::NewerLauncher);
                     let problem = view.problem.unwrap();
                     assert_eq!(Some(problem.code), codes::state(state));
-                    assert_eq!(problem.detail, "Synthetic folder refusal");
+                    assert_eq!(
+                        problem.detail,
+                        facts
+                            .receipt_error
+                            .as_ref()
+                            .map_or_else(|| "Synthetic folder refusal".into(), ToString::to_string)
+                    );
                 }
             }
         }
@@ -834,9 +867,141 @@ mod tests {
     }
 
     #[test]
+    fn a_changed_receipt_refusal_keeps_its_complete_problem() {
+        for state in [
+            FolderState::ReceiptInvalid,
+            FolderState::OtherPlatform,
+            FolderState::GameMissing,
+        ] {
+            for purpose in PURPOSES {
+                for (error, code, rule, args, actions) in [
+                    (
+                        ReceiptError::Unreadable {
+                            detail: "synthetic damaged receipt".into(),
+                        },
+                        "install.receiptInvalid",
+                        "unreadable",
+                        json!({}),
+                        json!(["chooseFolder", "copyDetails"]),
+                    ),
+                    (
+                        ReceiptError::Disagrees { field: "VERSION" },
+                        "install.receiptInvalid",
+                        "disagrees",
+                        json!({"field": "VERSION"}),
+                        json!(["chooseFolder", "copyDetails"]),
+                    ),
+                    (
+                        ReceiptError::OtherPlatform {
+                            platform: Platform::LinuxX64,
+                        },
+                        "install.otherPlatform",
+                        "otherPlatform",
+                        json!({"platform": "linux-x64"}),
+                        json!(["chooseFolder", "copyDetails"]),
+                    ),
+                    (
+                        ReceiptError::GameMissing {
+                            executable: PathBuf::from("/synthetic/gauntlet"),
+                        },
+                        "game.missing",
+                        "gameMissing",
+                        json!({"executable": "/synthetic/gauntlet"}),
+                        json!(["chooseFolder", "copyDetails"]),
+                    ),
+                    (
+                        ReceiptError::Links {
+                            path: PathBuf::from("/synthetic/receipt.json"),
+                        },
+                        "folder.links",
+                        "links",
+                        json!({"path": "/synthetic/receipt.json"}),
+                        match purpose {
+                            Purpose::Installation => json!(["retry", "copyDetails"]),
+                            Purpose::InstallDestination => {
+                                json!(["chooseFolder", "useDefaultFolder"])
+                            }
+                        },
+                    ),
+                    (
+                        ReceiptError::Io {
+                            path: PathBuf::from("/synthetic/receipt.json"),
+                            source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+                        },
+                        "io.failed",
+                        "io",
+                        json!({"path": "/synthetic/receipt.json"}),
+                        json!(["retry", "copyDetails"]),
+                    ),
+                ] {
+                    let mut inspection = inspection(state);
+                    inspection.detail = Some("Earlier inspection refusal".into());
+                    let detail = error.to_string();
+                    let facts = FolderFacts {
+                        receipt_error: Some(error),
+                        game_present: true,
+                        launcher_copy: true,
+                        ..FolderFacts::default()
+                    };
+                    let view = folder_view(&inspection, &facts, purpose);
+                    assert_eq!(view.mode, Mode::Invalid);
+                    assert!(!view.can_play && !view.can_change);
+                    assert_eq!(
+                        serde_json::to_value(view.problem.unwrap()).unwrap(),
+                        json!({
+                            "code": code,
+                            "rule": rule,
+                            "args": args,
+                            "actions": actions,
+                            "detail": detail,
+                        }),
+                        "{state:?}, {purpose:?}, {rule}"
+                    );
+                    assert_eq!(view.inspection, InspectionView::from(&inspection));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_receipt_refusal_without_reread_evidence_stays_complete_and_refused() {
+        for state in [
+            FolderState::ReceiptInvalid,
+            FolderState::OtherPlatform,
+            FolderState::GameMissing,
+        ] {
+            for purpose in PURPOSES {
+                let mut inspection = inspection(state);
+                inspection.detail = Some("Earlier inspection refusal".into());
+                let facts = FolderFacts {
+                    game_present: true,
+                    launcher_copy: true,
+                    ..FolderFacts::default()
+                };
+                let view = folder_view(&inspection, &facts, purpose);
+                assert_eq!(view.mode, Mode::Invalid);
+                assert!(!view.can_play && !view.can_change);
+                assert_eq!(
+                    serde_json::to_value(view.problem.unwrap()).unwrap(),
+                    json!({
+                        "code": "install.receiptInvalid",
+                        "rule": "receiptInvalid",
+                        "args": {},
+                        "actions": ["chooseFolder", "copyDetails"],
+                        "detail": "Receipt refusal is unavailable after folder inspection",
+                    }),
+                    "{state:?}, {purpose:?}"
+                );
+                assert_eq!(view.inspection, InspectionView::from(&inspection));
+            }
+        }
+    }
+
+    #[test]
     fn a_receipt_reread_never_hides_a_different_refusal() {
         for state in [
             FolderState::Links,
+            FolderState::Unreadable,
             FolderState::JournalUnreadable,
             FolderState::NewerLauncher,
         ] {
