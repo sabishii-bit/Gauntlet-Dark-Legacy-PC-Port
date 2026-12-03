@@ -43,6 +43,13 @@ pub fn pending_path(path: &Path) -> PathBuf {
 /// must tell such an entry from a refusal to read it looks at what is at `path`.
 pub fn read_bounded(path: &Path, limit: u64) -> Result<Vec<u8>, FilesError> {
     no_links(path)?;
+    read_unlinked(path, limit)
+}
+
+/// Reads the whole file at `path` as [`read_bounded`] reads it, never following a link at its
+/// name, for a caller that has held the folders above it to a rule of its own: a per-user file is
+/// refused a link at its folder and itself alone.
+pub(crate) fn read_unlinked(path: &Path, limit: u64) -> Result<Vec<u8>, FilesError> {
     read_regular(path, limit, Links::Refused)
 }
 
@@ -157,6 +164,14 @@ pub fn write_json_atomic(
     }
     let json = state_json(value, limit, path)?;
     no_links(folder_of(path))?;
+    write_replacing(path, &json)
+}
+
+/// Writes `json`, a state file's whole bytes, as the file `path`, as [`write_json_atomic`] writes
+/// them: into the file [`pending_path`] names, a stale one removed first, made new, synced and
+/// closed, which then replaces `path`. The caller has refused a path that names no file, and held
+/// the folders above it to its rule.
+pub(crate) fn write_replacing(path: &Path, json: &[u8]) -> Result<(), FilesError> {
     let pending = pending_path(path);
     remove_stale(&pending)?;
     let file = OpenOptions::new()
@@ -164,7 +179,7 @@ pub fn write_json_atomic(
         .create_new(true)
         .open(&pending)
         .map_err(|source| FilesError::io(&pending, source))?;
-    let written = write_synced(file, &json, &pending)
+    let written = write_synced(file, json, &pending)
         .and_then(|()| replace(&pending, path).map_err(|source| FilesError::io(path, source)));
     if written.is_err() {
         // What failed is what is reported. A pending file that cannot be removed now is removed

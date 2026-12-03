@@ -10,8 +10,10 @@ pub enum FilesError {
     /// An operation on `path` failed: the system refused it, or the launcher refused what it found
     /// or was given there, as an error of the kind the system would give. The launcher's own
     /// refusals are those its operations name: an entry that is no regular file where a state file
-    /// is read, a name already taken where a file is made, a file where a folder is to be, a
-    /// staging prefix that is no single name, and a state file's path that names no file.
+    /// is read or a lock file locked, a name already taken where a file is made or renamed to, a
+    /// file where a folder is to be, a staging prefix that is no single name, a state file's path
+    /// that names no file, a per-user folder named by a relative path, and a name in such a folder
+    /// that is not one plain name.
     #[error("{}: {source}", .path.display())]
     Io {
         /// The path the operation was on.
