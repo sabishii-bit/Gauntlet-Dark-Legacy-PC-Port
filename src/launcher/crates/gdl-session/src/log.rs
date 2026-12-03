@@ -277,6 +277,16 @@ impl LogFolder {
     /// Keeps the current file even after a backwards clock change, plus the newest other names.
     /// The callback lets tests replace a listed path before its deletion is attempted.
     fn prune(&self, current: &Path, listed: &dyn Fn()) {
+        self.prune_with(current, listed, &|path| fs::remove_file(path));
+    }
+
+    /// Checks each listed path before passing it to the deletion operation.
+    fn prune_with(
+        &self,
+        current: &Path,
+        listed: &dyn Fn(),
+        remove: &dyn Fn(&Path) -> io::Result<()>,
+    ) {
         let files = self.files();
         listed();
         for path in files
@@ -286,7 +296,7 @@ impl LogFolder {
             .skip(LAUNCHER_LOGS_KEPT - 1)
         {
             if self.regular(&path) {
-                let _ = fs::remove_file(path);
+                let _ = remove(&path);
             }
         }
     }
@@ -448,6 +458,7 @@ fn tail_text(bytes: &mut VecDeque<u8>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::fs;
     use std::io::{self, Cursor, Read, Seek, SeekFrom};
@@ -1065,16 +1076,34 @@ mod tests {
                     _ => unreachable!(),
                 };
                 let moved = dir.path().join("moved");
-                folder.prune(&named(&logs, 6), &|| {
-                    fs::rename(&replaced, &moved).unwrap();
-                    // The replacement leads to the original candidates: deleting through it
-                    // would alter the moved tree and make the assertion below fail.
-                    if component == "file" {
-                        fs::create_dir(&replaced).unwrap();
-                    } else {
-                        link_folder(&replaced, &moved).unwrap();
-                    }
-                });
+                let file_link = Cell::new(false);
+                let attempts = Cell::new(0);
+                folder.prune_with(
+                    &named(&logs, 6),
+                    &|| {
+                        fs::rename(&replaced, &moved).unwrap();
+                        // Linked ancestors lead back to the original candidates; a file link
+                        // must itself survive, even though deleting it would leave its target.
+                        if component == "file" {
+                            file_link.set(symlink_file_where_allowed(&replaced, &moved));
+                            if !file_link.get() {
+                                // Without link privileges, count attempts on a non-regular
+                                // replacement that remove_file would fail to delete anyway.
+                                fs::create_dir(&replaced).unwrap();
+                            }
+                        } else {
+                            link_folder(&replaced, &moved).unwrap();
+                        }
+                    },
+                    &|path| {
+                        attempts.set(attempts.get() + 1);
+                        fs::remove_file(path)
+                    },
+                );
+                assert_eq!(attempts.get(), 0, "{installed} {component}");
+                if file_link.get() {
+                    assert!(fs::symlink_metadata(&replaced).unwrap().is_symlink());
+                }
                 let original = match component {
                     "root" if installed => named(&moved.join(STATE_DIR).join(LOGS_DIR), 1),
                     "root" => named(&moved.join(LOGS_DIR), 1),
