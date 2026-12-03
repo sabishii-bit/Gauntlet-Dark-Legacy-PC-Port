@@ -22,6 +22,9 @@ pub const GAME_LOG_TAIL_LINES: usize = 20;
 /// The maximum suffix read from a game's log for its diagnostic lines.
 pub const GAME_LOG_TAIL_BYTES: u64 = 64 << 10;
 
+/// The worker that waits for the session's game and reports its final state.
+const GAME_WATCH_THREAD: &str = "game-watch";
+
 /// How a watched game ended, independent of the window's serialized view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameExit {
@@ -116,7 +119,7 @@ impl GameWatch {
         let (send, receive) = mpsc::sync_channel::<WatchTask>(1);
         let state = self.state.clone();
         let worker = thread::Builder::new()
-            .name("game-watch".into())
+            .name(GAME_WATCH_THREAD.into())
             .spawn(move || {
                 if let Ok(task) = receive.recv() {
                     complete(task, &state, ended);
