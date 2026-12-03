@@ -515,27 +515,37 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
 
             let held = root.join("0.9.0/cache");
+            let probe = held.join("deletion-probe");
+            fs::write(&probe, b"permission check").unwrap();
             let original = fs::metadata(&held).unwrap().permissions();
             let mut blocked = original.clone();
             blocked.set_mode(0o500);
+            fs::set_permissions(&held, blocked.clone()).unwrap();
+            let denied = fs::remove_file(&probe);
+            fs::set_permissions(&held, original.clone()).unwrap();
+            if denied.is_ok() {
+                eprintln!("permission fixture cannot refuse deletion for this account");
+                return;
+            }
+            assert_eq!(
+                denied.unwrap_err().kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+            fs::remove_file(&probe).unwrap();
             fs::set_permissions(&held, blocked).unwrap();
             let swept = sweep_profiles(&root, &running());
             // Restore before any assertion, so an unexpected result cannot strand the fixture.
             let restored = fs::set_permissions(&held, original);
-            let swept = swept.unwrap();
-            if matches!(
-                swept.as_slice(),
-                [ProfileSwept::Removed(_), ProfileSwept::Removed(_)]
-            ) {
-                eprintln!("permission fixture cannot refuse deletion for this account");
-                return;
-            }
             restored.unwrap();
-            swept
+            swept.unwrap()
         };
         assert!(
             matches!(swept.as_slice(), [ProfileSwept::Removed(name), ProfileSwept::Left { name: left, why }]
             if name == "0.8.0" && left == "0.9.0" && !why.is_empty())
+        );
+        assert_eq!(
+            fs::read(root.join("0.9.0/cache/data")).unwrap(),
+            b"synthetic profile"
         );
         assert_eq!(
             sweep_profiles(&root, &running()).unwrap(),
