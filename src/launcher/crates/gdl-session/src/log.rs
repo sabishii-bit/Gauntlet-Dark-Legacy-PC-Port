@@ -26,6 +26,8 @@ pub const DIAGNOSTIC_TAIL_LINES: usize = 50;
 const LOG_SUFFIX: &str = ".log";
 /// How many bytes of a log are read at once when looking backwards for its last lines.
 const TAIL_BLOCK_BYTES: usize = 4_096;
+/// The total read budget across daily logs, with room to find the first requested line's start.
+const MAX_TAIL_READ_BYTES: usize = (DIAGNOSTIC_TAIL_LINES + 1) * MAX_LOG_LINE_BYTES;
 /// The digits in the three fields of a daily log's date.
 const DATE_DIGITS: [usize; 3] = [4, 2, 2];
 /// The days in each month of a year without a leap day.
@@ -132,19 +134,30 @@ impl LauncherLog {
 
     /// Reads up to `lines` recent lines from the selected folder's daily logs, oldest first.
     /// Reads cross daily boundaries, create nothing, and omit files that cannot be safely read.
+    /// A fixed byte budget bounds the reads; a leading line cut by that budget is omitted.
     pub fn tail(&self, lines: usize) -> Vec<String> {
+        self.tail_with(lines, tail_file)
+    }
+
+    /// Snapshots the destination before reading so a slow diagnostic reader cannot hold writers.
+    fn tail_with(
+        &self,
+        lines: usize,
+        mut read: impl FnMut(&Path, usize, &mut usize, &dyn Fn() -> bool) -> io::Result<Vec<String>>,
+    ) -> Vec<String> {
         if lines == 0 {
             return Vec::new();
         }
-        let state = self.lock();
+        let folder = self.lock().folder.clone();
+        let mut remaining = MAX_TAIL_READ_BYTES;
         let mut recent = Vec::new();
-        for path in state.folder.files().into_iter().rev() {
-            if recent.len() == lines {
+        for path in folder.files().into_iter().rev() {
+            if recent.len() == lines || remaining == 0 {
                 break;
             }
-            if let Ok(mut found) =
-                tail_file(&path, lines - recent.len(), &|| state.folder.regular(&path))
-            {
+            if let Ok(mut found) = read(&path, lines - recent.len(), &mut remaining, &|| {
+                folder.regular(&path)
+            }) {
                 recent.append(&mut found);
             }
         }
@@ -363,9 +376,13 @@ fn is_log_name(name: &str) -> bool {
     fields.next().is_none() && day != 0 && day <= days + u32::from(leap)
 }
 
-/// Reads from the end, keeping only a bounded prefix of each line even if a file was edited to
-/// hold an enormous line. Returned lines are newest first; no file handle survives this call.
-fn tail_file(path: &Path, lines: usize, permitted: &dyn Fn() -> bool) -> io::Result<Vec<String>> {
+/// Reads a guarded file's suffix within the budget shared by all files in this diagnostic tail.
+fn tail_file(
+    path: &Path,
+    lines: usize,
+    remaining: &mut usize,
+    permitted: &dyn Fn() -> bool,
+) -> io::Result<Vec<String>> {
     if !permitted() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
@@ -373,16 +390,28 @@ fn tail_file(path: &Path, lines: usize, permitted: &dyn Fn() -> bool) -> io::Res
     if !permitted() || !file.metadata()?.is_file() {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let mut position = file.metadata()?.len();
+    tail_reader(&mut file, lines, remaining)
+}
+
+/// Returns complete lines newest first, keeping only a bounded prefix of each. A leading
+/// fragment whose start is beyond the read budget is discarded, even if it contains no newline.
+fn tail_reader(
+    reader: &mut (impl Read + Seek),
+    lines: usize,
+    remaining: &mut usize,
+) -> io::Result<Vec<String>> {
+    let mut position = reader.seek(SeekFrom::End(0))?;
     let mut block = [0; TAIL_BLOCK_BYTES];
     let mut pending = VecDeque::new();
     let mut found = Vec::new();
     let mut at_end = true;
-    while position != 0 && found.len() < lines {
-        let count = position.min(TAIL_BLOCK_BYTES as u64) as usize;
+    while position != 0 && found.len() < lines && *remaining != 0 {
+        let count = position.min(TAIL_BLOCK_BYTES as u64).min(*remaining as u64) as usize;
         position -= count as u64;
-        file.seek(SeekFrom::Start(position))?;
-        file.read_exact(&mut block[..count])?;
+        // Charge the entire request even if a short read or an error ends this file early.
+        *remaining -= count;
+        reader.seek(SeekFrom::Start(position))?;
+        reader.read_exact(&mut block[..count])?;
         for &byte in block[..count].iter().rev() {
             if byte == b'\n' {
                 if !at_end {
@@ -421,8 +450,9 @@ fn tail_text(bytes: &mut VecDeque<u8>) -> String {
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
+    use std::io::{self, Cursor, Read, Seek, SeekFrom};
     use std::path::{Path, PathBuf};
-    use std::sync::Arc;
+    use std::sync::{Arc, mpsc};
     use std::thread;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -436,7 +466,8 @@ mod tests {
 
     use super::{
         DIAGNOSTIC_TAIL_LINES, LAUNCHER_LOGS_KEPT, LauncherLog, Level, LogFolder,
-        MAX_LOG_LINE_BYTES, TAIL_BLOCK_BYTES, is_log_name,
+        MAX_LOG_LINE_BYTES, MAX_TAIL_READ_BYTES, TAIL_BLOCK_BYTES, is_log_name, tail_file,
+        tail_reader,
     };
     use crate::error::{ChangesView, LauncherError, SessionError};
     use crate::job::{JobEvent, Notice, NoticeSource, Outcome};
@@ -444,6 +475,26 @@ mod tests {
     /// The first second of December 2026, for repeatable daily logs on either system.
     const DECEMBER: u64 = 1_796_083_200;
     const DAY_SECONDS: u64 = 86_400;
+    const THREAD_WAIT: Duration = Duration::from_secs(5);
+
+    struct Counted<R> {
+        reader: R,
+        bytes: usize,
+    }
+
+    impl<R: Read> Read for Counted<R> {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            let count = self.reader.read(bytes)?;
+            self.bytes += count;
+            Ok(count)
+        }
+    }
+
+    impl<R: Seek> Seek for Counted<R> {
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.reader.seek(position)
+        }
+    }
 
     fn day(day: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(DECEMBER + (day - 1) * DAY_SECONDS)
@@ -786,6 +837,99 @@ mod tests {
         let before = snapshot(&logs).unwrap();
         let _ = log.tail(DIAGNOSTIC_TAIL_LINES);
         assert_eq!(snapshot(&logs).unwrap(), before);
+    }
+
+    #[test]
+    fn tail_bounds_reads_and_omits_a_truncated_leading_line() {
+        for (text, expected) in [
+            (
+                "x".repeat(MAX_TAIL_READ_BYTES),
+                vec!["x".repeat(MAX_LOG_LINE_BYTES)],
+            ),
+            ("x".repeat(MAX_TAIL_READ_BYTES * 3), vec![]),
+            (
+                format!("{}\n\nlast \u{e9}", "\u{e9}".repeat(MAX_TAIL_READ_BYTES)),
+                vec!["last \u{e9}".into(), String::new()],
+            ),
+        ] {
+            let mut reader = Counted {
+                reader: Cursor::new(text.into_bytes()),
+                bytes: 0,
+            };
+            let mut remaining = MAX_TAIL_READ_BYTES;
+            assert_eq!(
+                tail_reader(&mut reader, DIAGNOSTIC_TAIL_LINES, &mut remaining).unwrap(),
+                expected
+            );
+            assert_eq!(reader.bytes, MAX_TAIL_READ_BYTES);
+            assert_eq!(remaining, 0);
+        }
+    }
+
+    #[test]
+    fn tail_shares_one_read_budget_across_daily_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = at_user(dir.path());
+        let logs = dir.path().join("local-data").join(LOGS_DIR);
+        fs::create_dir_all(&logs).unwrap();
+        fs::write(named(&logs, 1), b"older\n").unwrap();
+        fs::write(named(&logs, 2), "x".repeat(MAX_TAIL_READ_BYTES)).unwrap();
+        fs::write(named(&logs, 3), "y".repeat(MAX_TAIL_READ_BYTES / 2)).unwrap();
+        let mut bytes = 0;
+        let mut read = Vec::new();
+        let tail = log.tail_with(
+            DIAGNOSTIC_TAIL_LINES,
+            |path, lines, remaining, permitted| {
+                assert!(permitted());
+                read.push(path.to_path_buf());
+                let mut reader = Counted {
+                    reader: fs::File::open(path)?,
+                    bytes: 0,
+                };
+                let found = tail_reader(&mut reader, lines, remaining);
+                bytes += reader.bytes;
+                found
+            },
+        );
+        assert_eq!(bytes, MAX_TAIL_READ_BYTES);
+        assert_eq!(read, [named(&logs, 3), named(&logs, 2)]);
+        assert_eq!(tail, ["y".repeat(MAX_LOG_LINE_BYTES)]);
+    }
+
+    #[test]
+    fn a_waiting_tail_reader_does_not_hold_up_logging() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = at_user(dir.path());
+        log.line_at(day(1), Level::Info, "before");
+        let (reading, ready) = mpsc::channel();
+        let (resume, continued) = mpsc::channel();
+        let (written, logged) = mpsc::channel();
+        let (reader_ready, writer_done, tail) = thread::scope(|scope| {
+            let log_ref = &log;
+            let reader = scope.spawn(move || {
+                log_ref.tail_with(1, |path, lines, remaining, permitted| {
+                    reading.send(()).unwrap();
+                    continued.recv_timeout(THREAD_WAIT * 3).unwrap();
+                    tail_file(path, lines, remaining, permitted)
+                })
+            });
+            let reader_ready = ready.recv_timeout(THREAD_WAIT);
+            let writer = scope.spawn(|| {
+                log.line_at(day(1), Level::Info, "during read");
+                written.send(()).unwrap();
+            });
+            let writer_done = logged.recv_timeout(THREAD_WAIT);
+            // Release and join both workers before asserting, including on a blocked writer.
+            let _ = resume.send(());
+            writer.join().unwrap();
+            (reader_ready, writer_done, reader.join().unwrap())
+        });
+        assert!(reader_ready.is_ok());
+        assert!(
+            writer_done.is_ok(),
+            "the tail held the logger while reading"
+        );
+        assert_eq!(tail, ["2026-12-01T00:00:00Z info during read"]);
     }
 
     #[test]
