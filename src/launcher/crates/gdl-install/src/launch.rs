@@ -121,6 +121,18 @@ pub fn launch(
     options: &LaunchOptions,
     env: &[(OsString, OsString)],
 ) -> Result<GameProcess, LaunchError> {
+    launch_with(folder, running, options, env, &start_game)
+}
+
+/// Starts a game through `start`, after preparing its command and output, so that cleanup after
+/// a failed start follows the same path as a real system refusal.
+fn launch_with(
+    folder: &InstallFolder,
+    running: &Version,
+    options: &LaunchOptions,
+    env: &[(OsString, OsString)],
+    start: &dyn Fn(&mut Command, bool) -> io::Result<(Child, bool)>,
+) -> Result<GameProcess, LaunchError> {
     let game = folder.installed(running).map_err(|error| match error {
         ReceiptError::GameMissing { executable } => LaunchError::Missing { executable },
         other => LaunchError::Receipt(other),
@@ -170,10 +182,7 @@ pub fn launch(
             .envs(env.iter().map(|(name, value)| (name, value)));
         Ok(())
     };
-    #[cfg(windows)]
-    let started = prepared.and_then(|()| start_out_of_job(&mut command, options.capture));
-    #[cfg(not(windows))]
-    let started = prepared.and_then(|()| spawn(&mut command).map(|child| (child, false)));
+    let started = prepared.and_then(|()| start(&mut command, options.capture));
     // The command holds the log open until it goes; the game holds its own handles on it.
     drop(command);
     let (child, kept_in_job) = match started {
@@ -181,7 +190,7 @@ pub fn launch(
         Err(error) => {
             if let Some(path) = &log_path {
                 // The log of a game that never started holds nothing to keep.
-                let _ = fs::remove_file(path);
+                remove_log(path);
             }
             return Err(LaunchError::Start(error));
         }
@@ -196,6 +205,19 @@ pub fn launch(
         log: log_path,
         kept_in_job,
     })
+}
+
+/// Starts the prepared command with the platform's process isolation.
+fn start_game(command: &mut Command, capture: bool) -> io::Result<(Child, bool)> {
+    #[cfg(windows)]
+    {
+        start_out_of_job(command, capture)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = capture;
+        spawn(command).map(|child| (child, false))
+    }
 }
 
 /// Starts `command`, and gives the game and whether it was kept in the launcher's job: first out
@@ -281,11 +303,12 @@ fn begin_log(folder: &InstallFolder, now: SystemTime) -> Option<GameLog> {
     let stamp = log_stamp(now);
     for count in 0..MAX_LOGS_PER_SECOND {
         let path = logs.join(game_log_name(&stamp, count));
+        no_links(&path).ok()?;
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(output) => {
                 let Ok(errors) = output.try_clone() else {
                     drop(output);
-                    let _ = fs::remove_file(&path);
+                    remove_log(&path);
                     return None;
                 };
                 return Some(GameLog {
@@ -306,9 +329,18 @@ fn begin_log(folder: &InstallFolder, now: SystemTime) -> Option<GameLog> {
 /// files named as game logs are counted or removed; one the system will not remove, as Windows
 /// will not while a game still writes it, is left.
 fn prune_logs(kept: &Path) {
+    prune_logs_with(kept, &|| {});
+}
+
+/// Prunes logs, calling `listed` after the candidates are collected. Every removal checks its
+/// path again because another process may have replaced a folder since the listing.
+fn prune_logs_with(kept: &Path, listed: &dyn Fn()) {
     let (Some(logs), Some(kept_name)) = (kept.parent(), kept.file_name()) else {
         return;
     };
+    if no_links(logs).is_err() {
+        return;
+    }
     let Ok(entries) = fs::read_dir(logs) else {
         return;
     };
@@ -325,7 +357,17 @@ fn prune_logs(kept: &Path) {
         .collect();
     // Newest first.
     others.sort_unstable_by(|one, other| other.0.cmp(&one.0));
+    listed();
     for (_, path) in others.into_iter().skip(GAME_LOGS_KEPT - 1) {
+        remove_log(&path);
+    }
+}
+
+/// Removes a regular log only while its whole path is still free of links. A link that took a
+/// folder's name after the log was made must never redirect cleanup into another tree.
+fn remove_log(path: &Path) {
+    if no_links(path).is_ok() && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+    {
         let _ = fs::remove_file(path);
     }
 }
@@ -427,6 +469,7 @@ mod tests {
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::process::Stdio;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use gdl_files::retry_locked;
@@ -440,8 +483,8 @@ mod tests {
 
     use super::{
         GAME_LOG_PREFIX, GAME_LOGS_KEPT, GameProcess, LOGS_DIR, LaunchError, LaunchOptions,
-        MAX_LOGS_PER_SECOND, game_log_name, game_log_order, is_game_log, launch, log_stamp,
-        utc_text_of_stamp,
+        MAX_LOGS_PER_SECOND, game_log_name, game_log_order, is_game_log, launch, launch_with,
+        log_stamp, prune_logs_with, utc_text_of_stamp,
     };
     use crate::compat::MIN_LAUNCHER;
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE};
@@ -869,6 +912,99 @@ mod tests {
         ended_well(game);
         assert!(linked.record.exists());
         assert!(folder_names(&elsewhere).unwrap().is_empty());
+    }
+
+    /// Fills `logs` with enough old game logs that another log would prune one.
+    fn old_logs(logs: &Path) {
+        fs::create_dir_all(logs).unwrap();
+        for day in 1..=GAME_LOGS_KEPT {
+            let name = format!("game-202001{day:02}T000000Z.log");
+            fs::write(logs.join(&name), name).unwrap();
+        }
+    }
+
+    #[test]
+    fn pruning_never_follows_a_replaced_folder() {
+        for ancestor in [false, true] {
+            for after_listing in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let state = dir.path().join("state");
+                let logs = state.join(LOGS_DIR);
+                old_logs(&logs);
+                let kept = logs.join("game-20261202T153045Z.log");
+                fs::write(&kept, b"kept").unwrap();
+                let elsewhere = dir.path().join("elsewhere");
+                let outside_logs = if ancestor {
+                    elsewhere.join(LOGS_DIR)
+                } else {
+                    elsewhere.clone()
+                };
+                old_logs(&outside_logs);
+                let before = snapshot(&elsewhere).unwrap();
+                let replace = || {
+                    let replaced = if ancestor { &state } else { &logs };
+                    fs::rename(replaced, dir.path().join("moved")).unwrap();
+                    link_folder(replaced, &elsewhere).unwrap();
+                };
+                if after_listing {
+                    prune_logs_with(&kept, &replace);
+                } else {
+                    replace();
+                    prune_logs_with(&kept, &|| panic!("a linked logs path was listed"));
+                }
+                assert_eq!(
+                    snapshot(&elsewhere).unwrap(),
+                    before,
+                    "ancestor: {ancestor}, after listing: {after_listing}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_start_never_removes_a_log_through_a_replaced_folder() {
+        for ancestor in [false, true] {
+            let installed = Installed::new();
+            let elsewhere = installed.dir.path().join("elsewhere");
+            let outside_logs = if ancestor {
+                elsewhere.join(LOGS_DIR)
+            } else {
+                elsewhere.clone()
+            };
+            fs::create_dir_all(&outside_logs).unwrap();
+            let failed = launch_with(
+                &installed.folder,
+                &running(),
+                &CAPTURED,
+                &[],
+                &|command, _| {
+                    let names = folder_names(&installed.logs()).unwrap();
+                    assert_eq!(names.len(), 1);
+                    let name = &names[0];
+                    assert!(is_game_log(OsStr::new(name)));
+                    fs::write(outside_logs.join(name), b"belongs elsewhere").unwrap();
+                    // Release the prepared stream handles before moving the folder on Windows.
+                    command.stdout(Stdio::null()).stderr(Stdio::null());
+                    let replaced = if ancestor {
+                        installed.folder.state_dir()
+                    } else {
+                        installed.logs()
+                    };
+                    fs::rename(&replaced, installed.dir.path().join("moved")).unwrap();
+                    link_folder(&replaced, &elsewhere).unwrap();
+                    Err(io::Error::other("synthetic start refusal"))
+                },
+            );
+            assert!(matches!(failed, Err(LaunchError::Start(_))));
+            let names = folder_names(&outside_logs).unwrap();
+            assert_eq!(names.len(), 1, "ancestor: {ancestor}");
+            assert_eq!(
+                fs::read(outside_logs.join(&names[0])).unwrap(),
+                b"belongs elsewhere",
+                "ancestor: {ancestor}"
+            );
+            assert!(!installed.record.exists());
+        }
     }
 
     #[cfg(target_os = "linux")]
