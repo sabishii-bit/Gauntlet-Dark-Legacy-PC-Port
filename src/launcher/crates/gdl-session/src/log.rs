@@ -328,19 +328,32 @@ fn folder_path(path: &Path) -> PathBuf {
     path
 }
 
-/// Case aliases can revoke a Windows log destination; this comparison grants no path access.
+/// Aliases can revoke a Windows log destination; resolved names never grant path access.
 fn same_log_root(selected: &Path, inspected: &Path) -> bool {
     if selected == inspected {
         return true;
     }
     #[cfg(windows)]
     {
-        let selected = selected.to_string_lossy().to_uppercase();
-        let inspected = inspected.to_string_lossy().to_uppercase();
-        Path::new(&selected) == Path::new(&inspected)
+        if same_windows_spelling(selected, inspected) {
+            return true;
+        }
+        // An inspection retains its spelling, including an 8.3 alias. Resolve only for
+        // revocation; all log writes still use and recheck the originally selected path.
+        fs::canonicalize(selected)
+            .ok()
+            .zip(fs::canonicalize(inspected).ok())
+            .is_some_and(|(selected, inspected)| same_windows_spelling(&selected, &inspected))
     }
     #[cfg(not(windows))]
     false
+}
+
+#[cfg(windows)]
+fn same_windows_spelling(selected: &Path, inspected: &Path) -> bool {
+    let selected = selected.to_string_lossy().to_uppercase();
+    let inspected = inspected.to_string_lossy().to_uppercase();
+    Path::new(&selected) == Path::new(&inspected)
 }
 
 fn real_folder(path: &Path) -> bool {
@@ -588,6 +601,30 @@ mod tests {
             fs::read_to_string(named(&user_logs, 1))
                 .unwrap()
                 .contains("the selected installation was refused")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_resolved_windows_alias_can_revoke_the_selected_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("selected-installation");
+        installation(&root);
+        let alias = dir.path().join("another-spelling");
+        // A native junction exercises identity matching without relying on 8.3 names
+        // being enabled on the test volume. It can revoke logging but never authorize it.
+        gdl_fixtures::link_folder(&alias, &root).unwrap();
+        let log = at_user(dir.path());
+        log.move_beside(&root);
+        log.line_at(day(1), Level::Info, "before the alias refusal");
+        let before = snapshot(&root).unwrap();
+        log.leave_beside(&alias);
+        log.line_at(day(1), Level::Info, "after the alias refusal");
+        assert_eq!(snapshot(&root).unwrap(), before);
+        assert!(
+            fs::read_to_string(named(&dir.path().join("local-data").join(LOGS_DIR), 1))
+                .unwrap()
+                .contains("after the alias refusal")
         );
     }
 
