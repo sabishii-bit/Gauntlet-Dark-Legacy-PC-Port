@@ -202,6 +202,23 @@ pub enum JobResult {
         recovered: Box<crate::view::recovery::RecoveredView>,
         hand_over: bool,
     },
+    Updated {
+        folder: String,
+        from: String,
+        to: String,
+        changes: crate::view::update::FileChangesView,
+        retired: crate::view::update::RetiredCopyView,
+        probed: bool,
+        recovered: Box<crate::view::recovery::RecoveredView>,
+        notices: Vec<Notice>,
+        hand_over: bool,
+    },
+    AlreadyCurrent {
+        folder: String,
+        version: String,
+        recovered: Box<crate::view::recovery::RecoveredView>,
+        hand_over: bool,
+    },
 }
 
 /// The terminal state of a worker.
@@ -686,7 +703,9 @@ impl EventProgress {
         self.change(|run, events| {
             run.flush(events);
             run.finished = true;
-            if let Some(JobResult::Installed { notices, .. }) = &end.result {
+            if let Some(JobResult::Installed { notices, .. } | JobResult::Updated { notices, .. }) =
+                &end.result
+            {
                 for notice in notices {
                     events.push(run.delivery(
                         JobEvent::Notice {
@@ -1096,6 +1115,44 @@ pub(crate) mod tests {
         progress.advance_at(101, 100, None, began + PROGRESS_INTERVAL);
         progress.finish(succeeded());
         assert_eq!(fixture.sink.events(), events);
+    }
+
+    #[test]
+    fn an_update_sends_its_notices_before_its_terminal_result() {
+        let fixture = Fixture::new();
+        let result = crate::view::update::tests::updated();
+        let JobResult::Updated { notices, .. } = &result else {
+            unreachable!()
+        };
+        let notices = notices.clone();
+        let expected = result.clone();
+        fixture.start(move |job| {
+            job.progress.phase(PhaseId("swap"));
+            JobEnd {
+                outcome: Outcome::Succeeded,
+                changes: ChangesView::Committed,
+                result: Some(result),
+                error: None,
+            }
+        });
+        let events = fixture.end();
+        assert_eq!(
+            &events[events.len() - 3..],
+            &[
+                JobEvent::Notice {
+                    notice: notices[0].clone()
+                },
+                JobEvent::Notice {
+                    notice: notices[1].clone()
+                },
+                JobEvent::Finished {
+                    outcome: Outcome::Succeeded,
+                    changes: ChangesView::Committed,
+                    result: Some(expected),
+                    error: None,
+                },
+            ],
+        );
     }
 
     #[test]
@@ -1784,6 +1841,8 @@ pub(crate) mod tests {
             "finished": JobEvent::Finished { outcome: Outcome::Failed, changes: ChangesView::Kept, result: None, error: Some(failure) },
             "finishedInstalled": JobEvent::Finished { outcome: Outcome::Succeeded, changes: ChangesView::Committed, result: Some(installed()), error: None },
             "finishedRecovered": JobEvent::Finished { outcome: Outcome::Succeeded, changes: ChangesView::Committed, result: Some(recovered()), error: None },
+            "finishedUpdated": JobEvent::Finished { outcome: Outcome::Succeeded, changes: ChangesView::Committed, result: Some(crate::view::update::tests::updated()), error: None },
+            "finishedAlreadyCurrent": JobEvent::Finished { outcome: Outcome::Succeeded, changes: ChangesView::None, result: Some(crate::view::update::tests::already_current()), error: None },
         })
     }
 

@@ -134,18 +134,18 @@ impl Update<'_> {
     pub(super) fn stage(&self, source: LauncherFile<'_>) -> Result<Staged, UpdateFailure> {
         self.begin(VERIFY_DOWNLOAD).map_err(unchanged)?;
         let mut opened;
-        let (sections, download) = match source {
-            LauncherFile::Own(sections) => (sections, None),
+        let (sections, selected, download) = match source {
+            LauncherFile::Own(sections) => (sections, None, None),
+            LauncherFile::Offered { sections, version } => (sections, Some(version), None),
             LauncherFile::Downloaded(download) => {
                 opened = download.sections().map_err(unchanged)?;
-                (&mut opened, Some(download))
+                (&mut opened, Some(&download.release.version), Some(download))
             }
         };
         let file_len = sections.file_len();
-        let release = download.map(|download| download.release);
         let download = download.map(|download| download.folder.name());
         let mut payload = self
-            .verified_runtime(sections, release)
+            .verified_runtime(sections, selected)
             .map_err(unchanged)?;
         let judged = self.judge(&payload).map_err(unchanged)?;
         self.pass(FaultPoint::UpdateStage, self.folder.root())

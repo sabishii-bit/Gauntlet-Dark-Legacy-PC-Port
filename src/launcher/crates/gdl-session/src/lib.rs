@@ -18,6 +18,7 @@ pub mod path_arg;
 pub mod plans;
 pub mod prefs;
 pub mod privilege;
+mod release_notes;
 pub mod session;
 pub mod startup;
 pub mod updating;
@@ -42,7 +43,7 @@ mod platform {
     #[cfg(windows)]
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
-    /// Opens a regular log without following a link at its name. Appends never truncate, and
+    /// Opens a regular file without following a link at its name. Appends never truncate, and
     /// creation is exclusive; an unsupported system is refused before the path is opened.
     pub(crate) fn open_log(path: &Path, append: bool, create: bool) -> io::Result<File> {
         let mut options = OpenOptions::new();

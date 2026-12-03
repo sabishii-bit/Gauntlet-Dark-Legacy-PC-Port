@@ -7458,6 +7458,7 @@ mod tests {
             ),
             signature,
             notes: Some("Added\n\n- A line of notes".to_owned()),
+            published: None,
             version,
         }
     }

@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gdl_install::InstallPlan;
 use gdl_media::GameCubeImage;
+use gdl_release::{Release, Version};
 use serde::Serialize;
 
 use crate::error::SessionError;
@@ -36,6 +37,18 @@ pub(crate) enum StoredPlan {
     Recover {
         folder: PathBuf,
     },
+    Update {
+        folder: PathBuf,
+        source: StoredSource,
+        phases: Vec<PhaseSpec>,
+    },
+}
+
+/// The source chosen during planning, with an offered file's version pinned until its job.
+pub(crate) enum StoredSource {
+    Bundled,
+    Offered { path: PathBuf, version: Version },
+    Release(Box<Release>),
 }
 
 #[derive(Default)]
@@ -120,6 +133,40 @@ fn byte_phase(id: gdl_files::PhaseId) -> PhaseSpec {
     }
 }
 
+/// The update takes its lock before recovery, then becomes non-cancellable at the swap.
+pub(crate) fn update_phases(release: bool) -> Vec<PhaseSpec> {
+    let mut phases = vec![PhaseSpec {
+        id: gdl_install::CHECK_INSTALLED.0,
+        unit: Unit::None,
+        cancellable: true,
+        bytes: None,
+    }];
+    phases.extend(recovery_phases());
+    if release {
+        phases.push(byte_phase(gdl_install::DOWNLOAD));
+    }
+    phases.extend(
+        [gdl_install::VERIFY_DOWNLOAD, gdl_install::STAGE]
+            .into_iter()
+            .map(byte_phase),
+    );
+    phases.extend(
+        [
+            (gdl_install::CHECK_GAME, true),
+            (gdl_install::SWAP, false),
+            (gdl_install::CLEANUP, false),
+        ]
+        .into_iter()
+        .map(|(id, cancellable)| PhaseSpec {
+            id: id.0,
+            unit: Unit::None,
+            cancellable,
+            bytes: None,
+        }),
+    );
+    phases
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,5 +200,45 @@ mod tests {
             "planUnknown"
         );
         assert!(last.as_str().starts_with("p-"));
+    }
+
+    #[test]
+    fn updates_keep_recovery_after_the_lock_and_cancel_only_before_the_swap() {
+        for release in [false, true] {
+            let phases = update_phases(release);
+            let ids: Vec<_> = phases.iter().map(|phase| phase.id).collect();
+            let mut expected = vec!["checkInstalled"];
+            expected.extend(recovery_phases().iter().map(|phase| phase.id));
+            if release {
+                expected.push("download");
+            }
+            expected.extend(["verifyDownload", "stage", "checkGame", "swap", "cleanup"]);
+            assert_eq!(ids, expected);
+            assert_eq!(
+                ids.iter().collect::<std::collections::BTreeSet<_>>().len(),
+                ids.len()
+            );
+            for phase in phases {
+                assert_eq!(
+                    phase.cancellable,
+                    matches!(
+                        phase.id,
+                        "checkInstalled" | "download" | "verifyDownload" | "stage" | "checkGame"
+                    ),
+                    "{}",
+                    phase.id,
+                );
+                assert_eq!(
+                    phase.unit,
+                    if matches!(phase.id, "download" | "verifyDownload" | "stage") {
+                        Unit::Bytes
+                    } else {
+                        Unit::None
+                    },
+                    "{}",
+                    phase.id,
+                );
+            }
+        }
     }
 }

@@ -3,7 +3,42 @@
 //! the two wins, and this file a tie, since its update needs no download; a feed that cannot be
 //! read still leaves this file's update, so that a player offline updates from the file in hand.
 
-use gdl_release::{ProxySettings, Release, ReleaseError, Version};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use gdl_release::{
+    Answer, MAX_NOTES_LEN, Platform, ProxySettings, Release, ReleaseError, UpdateCheck, Version,
+};
+
+/// Four-digit UTC years keep feed times within the date format used by the page.
+const MAX_UTC_SECONDS: u64 = 253_402_300_799;
+
+/// Seconds used by the feed's cache, before the epoch treated as its beginning.
+pub(crate) fn seconds(now: SystemTime) -> u64 {
+    now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs()
+}
+
+/// Bounded UTC text even for an unreasonable server-provided reset time.
+pub(crate) fn time_text(seconds: u64) -> String {
+    gdl_install::utc_text(UNIX_EPOCH + Duration::from_secs(seconds.min(MAX_UTC_SECONDS)))
+}
+
+/// Cached notes have the same bound as notes read from the feed.
+pub(crate) fn fresh(check: &UpdateCheck, now: u64, running: &Version, platform: Platform) -> bool {
+    check.fresh(now, running, platform).is_some()
+        && !matches!(&check.answer, Answer::Available { release }
+            if release.notes.as_ref().is_some_and(|notes| notes.len() > MAX_NOTES_LEN))
+}
+
+/// Recreates a feed answer without accepting any cached metadata before its validation.
+pub(crate) fn answer(check: &UpdateCheck) -> Result<Option<Release>, ReleaseError> {
+    match &check.answer {
+        Answer::UpToDate => Ok(None),
+        Answer::Available { release } => Ok(Some((**release).clone())),
+        Answer::RateLimited { until } => Err(ReleaseError::RateLimited {
+            reset_at: Some(*until),
+        }),
+    }
+}
 
 /// Where a run's update comes from, or why it has none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,13 +115,19 @@ pub fn system_proxies() -> ProxySettings {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, UNIX_EPOCH};
+
     use gdl_media::Sha256Digest;
     use gdl_release::{
-        Asset, Platform, REPOSITORY, Release, ReleaseError, Version, checksums_asset,
-        launcher_asset,
+        Answer, Asset, MAX_NOTES_LEN, Platform, REPOSITORY, Release, ReleaseError,
+        SECONDARY_LIMIT_WAIT, UPDATE_CHECK_LIFETIME, UpdateCheck, Version, checksums_asset,
+        launcher_asset, signature_asset,
     };
 
-    use super::{SourceChoice, choose_source};
+    use super::{SourceChoice, answer, choose_source, fresh, seconds, time_text};
+
+    /// The fixed instant every cached answer in these tests was checked.
+    const CHECKED_AT: u64 = 1_700_000_000;
 
     /// A release before the installed one.
     const OLDER: &str = "1.0.0-beta";
@@ -129,6 +170,7 @@ mod tests {
             checksums: asset(&release, checksums_asset(&release, platform)),
             signature: None,
             notes: None,
+            published: None,
             version: release,
         }
     }
@@ -201,6 +243,120 @@ mod tests {
         SourceChoice::UpToDate {
             version: version(INSTALLED),
         }
+    }
+
+    fn check(answer: Answer) -> UpdateCheck {
+        UpdateCheck::new(
+            CHECKED_AT,
+            &version(INSTALLED),
+            Platform::WindowsX64,
+            answer,
+        )
+    }
+
+    fn available(release: Release) -> UpdateCheck {
+        check(Answer::Available {
+            release: Box::new(release),
+        })
+    }
+
+    fn fresh_at(check: &UpdateCheck, now: u64) -> bool {
+        fresh(check, now, &version(INSTALLED), Platform::WindowsX64)
+    }
+
+    #[test]
+    fn a_cached_answer_expires_at_exactly_one_hour() {
+        for check in [check(Answer::UpToDate), available(release(NEWER))] {
+            assert!(fresh_at(&check, CHECKED_AT));
+            assert!(fresh_at(&check, CHECKED_AT + UPDATE_CHECK_LIFETIME - 1));
+            assert!(!fresh_at(&check, CHECKED_AT + UPDATE_CHECK_LIFETIME));
+            assert!(!fresh_at(&check, CHECKED_AT + UPDATE_CHECK_LIFETIME + 1));
+        }
+    }
+
+    #[test]
+    fn cached_release_files_must_still_name_their_exact_github_origin() {
+        let mut offered = release(NEWER);
+        offered.signature = Some(asset(
+            &offered.version,
+            signature_asset(&offered.version, offered.platform),
+        ));
+        let sound = available(offered);
+        assert!(fresh_at(&sound, CHECKED_AT));
+        let value = serde_json::to_value(sound).unwrap();
+        for file in ["launcher", "checksums", "signature"] {
+            let valid_url = value["answer"]["release"][file]["url"].as_str().unwrap();
+            for url in [
+                valid_url.replace("https://", "http://"),
+                valid_url.replace("github.com", "github.com.refused.invalid"),
+                valid_url.replace("github.com", "github.com@refused.invalid"),
+                valid_url.replace("github.com", "github.com:444"),
+                valid_url.replace("github.com", "user@github.com"),
+                valid_url.replace(REPOSITORY, "another/repository"),
+                valid_url.replace(NEWER, NEWEST),
+                format!("{valid_url}?other=file"),
+                format!("{valid_url}#other"),
+                "http://127.0.0.1:12345/cached-launcher".into(),
+            ] {
+                let mut changed = value.clone();
+                changed["answer"]["release"][file]["url"] = url.clone().into();
+                let check = UpdateCheck::from_value(&changed).unwrap();
+                assert!(!fresh_at(&check, CHECKED_AT), "{file}: {url}");
+            }
+        }
+    }
+
+    #[test]
+    fn notes_past_their_byte_bound_make_a_kept_answer_stale() {
+        let mut offered = release(NEWER);
+        offered.notes = Some("é".repeat(MAX_NOTES_LEN / "é".len()));
+        let boundary = available(offered.clone());
+        assert!(fresh_at(&boundary, CHECKED_AT));
+        offered.notes.as_mut().unwrap().push('x');
+        let oversized = available(offered);
+        assert!(
+            oversized
+                .fresh(CHECKED_AT, &version(INSTALLED), Platform::WindowsX64)
+                .is_some(),
+            "the session must enforce the notes bound in addition to cache freshness"
+        );
+        assert!(!fresh_at(&oversized, CHECKED_AT));
+    }
+
+    #[test]
+    fn a_kept_rate_limit_expires_when_its_minute_ends() {
+        let until = CHECKED_AT + SECONDARY_LIMIT_WAIT;
+        let check = check(Answer::RateLimited { until });
+        assert!(fresh_at(&check, until - 1));
+        assert!(!fresh_at(&check, until));
+        assert!(!fresh_at(&check, until + 1));
+        assert!(matches!(
+            answer(&check),
+            Err(ReleaseError::RateLimited { reset_at: Some(at) }) if at == until
+        ));
+    }
+
+    #[test]
+    fn a_validated_answer_keeps_its_release_metadata() {
+        assert_eq!(answer(&check(Answer::UpToDate)).unwrap(), None);
+        let mut offered = release(NEWER);
+        offered.notes = Some("## Added\n- A synthetic release note.\n".into());
+        offered.published = Some("2026-12-01T12:00:00Z".into());
+        let check = available(offered.clone());
+        assert!(fresh_at(&check, CHECKED_AT));
+        assert_eq!(answer(&check).unwrap(), Some(offered));
+    }
+
+    #[test]
+    fn feed_times_cannot_overflow_the_utc_conversion() {
+        assert_eq!(time_text(u64::MAX), "9999-12-31T23:59:59Z");
+        assert_eq!(time_text(0), "1970-01-01T00:00:00Z");
+        assert_eq!(time_text(CHECKED_AT), "2023-11-14T22:13:20Z");
+        assert_eq!(seconds(UNIX_EPOCH - Duration::from_secs(1)), 0);
+        assert_eq!(
+            seconds(UNIX_EPOCH + Duration::from_secs(CHECKED_AT)),
+            CHECKED_AT
+        );
     }
 
     #[test]

@@ -71,6 +71,9 @@ const ASSETS: &str = "assets";
 /// A release row's notes.
 const BODY: &str = "body";
 
+/// When the release was published, as the feed gives it.
+const PUBLISHED_AT: &str = "published_at";
+
 /// An asset's file name.
 const NAME: &str = "name";
 
@@ -194,7 +197,7 @@ pub struct Asset {
 
 /// A release of the launcher's new line for one platform: its launcher file, with the game inside,
 /// its checksum list and, when it carries one, the list's signature. Its JSON form, which an
-/// update check's kept answer holds, leaves out the signature and the notes when there are none.
+/// update check's kept answer holds, leaves out optional metadata when there is none.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Release {
@@ -214,6 +217,9 @@ pub struct Release {
     /// The release's notes, when they are text within [`MAX_NOTES_LEN`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// When the release was published, in the feed's RFC 3339 UTC text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published: Option<String>,
 }
 
 impl Release {
@@ -504,6 +510,10 @@ impl Feed {
             checksums,
             signature,
             notes,
+            published: row
+                .get(PUBLISHED_AT)
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         };
         let newest = scan
             .candidate
@@ -1409,6 +1419,31 @@ mod tests {
             let found = scan(&feed, Some(RUNNING), Platform::WindowsX64).unwrap();
             let release = found.candidate.expect("the release");
             assert_eq!(release.notes.as_deref(), kept);
+        }
+    }
+
+    #[test]
+    fn the_publication_date_is_optional_feed_metadata() {
+        let server = LoopbackServer::start().unwrap();
+        let feed = feed(&server);
+        let date = "2026-12-01T12:00:00Z";
+        for (value, expected) in [
+            (None, None),
+            (Some(json!(date)), Some(date)),
+            (Some(Value::Null), None),
+            (Some(json!(7)), None),
+            (Some(json!([date])), None),
+        ] {
+            let mut release = row(&server, RELEASE, WINDOWS).to_json();
+            if let Some(value) = value {
+                release["published_at"] = value;
+            }
+            serve(&server, 1, vec![release]);
+            let release = scan(&feed, Some(RUNNING), Platform::WindowsX64)
+                .unwrap()
+                .candidate
+                .expect("the release");
+            assert_eq!(release.published.as_deref(), expected);
         }
     }
 

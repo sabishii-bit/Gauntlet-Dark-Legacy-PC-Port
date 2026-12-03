@@ -9,6 +9,54 @@
     },
     "waitedMs": 250
   },
+  "AlreadyCurrent": {
+    "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "handOver": false,
+    "kind": "alreadyCurrent",
+    "recovered": {
+      "dreamcast": {
+        "kind": "nothing"
+      },
+      "install": {
+        "kind": "nothing"
+      },
+      "left": [],
+      "n64": {
+        "kind": "nothing"
+      },
+      "swept": [],
+      "update": {
+        "kind": "nothing"
+      },
+      "worthTelling": false
+    },
+    "version": "1.0.1"
+  },
+  "AlreadyCurrentRestored": {
+    "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "handOver": true,
+    "kind": "alreadyCurrent",
+    "recovered": {
+      "dreamcast": {
+        "kind": "nothing"
+      },
+      "install": {
+        "kind": "nothing"
+      },
+      "left": [],
+      "n64": {
+        "kind": "nothing"
+      },
+      "swept": [],
+      "update": {
+        "kept": [],
+        "kind": "rolledBack",
+        "launcherRestored": true
+      },
+      "worthTelling": true
+    },
+    "version": "1.0.1"
+  },
   "ExpansionRecoveryView": [
     {
       "kind": "nothing"
@@ -649,6 +697,34 @@
       "kind": "finished",
       "outcome": "failed"
     },
+    "finishedAlreadyCurrent": {
+      "changes": "none",
+      "kind": "finished",
+      "outcome": "succeeded",
+      "result": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "handOver": false,
+        "kind": "alreadyCurrent",
+        "recovered": {
+          "dreamcast": {
+            "kind": "nothing"
+          },
+          "install": {
+            "kind": "nothing"
+          },
+          "left": [],
+          "n64": {
+            "kind": "nothing"
+          },
+          "swept": [],
+          "update": {
+            "kind": "nothing"
+          },
+          "worthTelling": false
+        },
+        "version": "1.0.1"
+      }
+    },
     "finishedInstalled": {
       "changes": "committed",
       "kind": "finished",
@@ -708,6 +784,63 @@
           },
           "worthTelling": true
         }
+      }
+    },
+    "finishedUpdated": {
+      "changes": "committed",
+      "kind": "finished",
+      "outcome": "succeeded",
+      "result": {
+        "changes": {
+          "added": 1,
+          "removed": 1,
+          "replaced": 2,
+          "unchanged": 4
+        },
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "from": "1.0.0-beta",
+        "handOver": true,
+        "kind": "updated",
+        "notices": [
+          {
+            "args": {
+              "firstLine": "synthetic game",
+              "startError": "synthetic start refusal",
+              "status": 3,
+              "stderrTail": "synthetic probe output"
+            },
+            "code": "game.probeFailed",
+            "rule": "probeFailed",
+            "source": "update"
+          },
+          {
+            "args": {},
+            "code": "io.failed",
+            "detail": "synthetic cleanup refused",
+            "rule": "cleanupLeft",
+            "source": "update"
+          }
+        ],
+        "probed": true,
+        "recovered": {
+          "dreamcast": {
+            "kind": "nothing"
+          },
+          "install": {
+            "kind": "nothing"
+          },
+          "left": [],
+          "n64": {
+            "kind": "nothing"
+          },
+          "swept": [],
+          "update": {
+            "kind": "nothing"
+          },
+          "worthTelling": false
+        },
+        "retired": "left",
+        "to": "1.0.1"
       }
     },
     "hold": {
@@ -850,6 +983,21 @@
     },
     "worthTelling": true
   },
+  "ReleaseNotes": {
+    "added": [
+      "A synthetic addition"
+    ],
+    "date": "2026-12-01T12:00:00Z",
+    "fixed": [
+      "A synthetic fix"
+    ],
+    "version": "1.0.1"
+  },
+  "RetiredCopyView": [
+    "notMoved",
+    "removed",
+    "left"
+  ],
   "SessionView": {
     "afterUpdate": {
       "lingering": null,
@@ -961,6 +1109,272 @@
     "n64",
     "dreamcast"
   ],
+  "UpdateFrom": [
+    "auto",
+    "offered"
+  ],
+  "UpdateNotice": [
+    {
+      "args": {
+        "firstLine": "synthetic game",
+        "startError": "synthetic start refusal",
+        "status": 3,
+        "stderrTail": "synthetic probe output"
+      },
+      "code": "game.probeFailed",
+      "rule": "probeFailed",
+      "source": "update"
+    },
+    {
+      "args": {},
+      "code": "io.failed",
+      "detail": "synthetic cleanup refused",
+      "rule": "cleanupLeft",
+      "source": "update"
+    }
+  ],
+  "UpdateOffer": [
+    {
+      "kind": "none"
+    },
+    {
+      "kind": "bundled",
+      "version": "1.0.1"
+    },
+    {
+      "date": "2026-12-01T12:00:00Z",
+      "downloadBytes": 2048,
+      "kind": "release",
+      "tag": "v1.0.1",
+      "version": "1.0.1"
+    },
+    {
+      "kind": "offered",
+      "path": "C:\\Downloads\\GauntletDarkLegacy-new-launcher.exe",
+      "version": "1.0.1"
+    },
+    {
+      "installed": "1.0.1",
+      "kind": "olderLauncher"
+    }
+  ],
+  "UpdatePlanView": [
+    {
+      "changes": {
+        "added": 1,
+        "removed": 1,
+        "replaced": 2,
+        "unchanged": 4
+      },
+      "cleanupPending": false,
+      "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "from": "1.0.0-beta",
+      "neededBytes": 4096,
+      "phases": [
+        {
+          "cancellable": true,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "verifyDownload",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "stage",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "checkGame",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "swap",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "cleanup",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-3",
+      "recoveryPending": false,
+      "source": {
+        "fileBytes": 1024,
+        "kind": "bundled"
+      },
+      "to": "1.0.1"
+    },
+    {
+      "changes": null,
+      "cleanupPending": true,
+      "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "from": "1.0.0-beta",
+      "neededBytes": null,
+      "phases": [
+        {
+          "cancellable": true,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "download",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "verifyDownload",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "stage",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "checkGame",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "swap",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "cleanup",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-4",
+      "recoveryPending": true,
+      "source": {
+        "downloadBytes": 2048,
+        "kind": "release",
+        "tag": "v1.0.1"
+      },
+      "to": "1.0.1"
+    },
+    {
+      "changes": {
+        "added": 1,
+        "removed": 1,
+        "replaced": 2,
+        "unchanged": 4
+      },
+      "cleanupPending": false,
+      "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "from": "1.0.0-beta",
+      "neededBytes": 4096,
+      "phases": [
+        {
+          "cancellable": true,
+          "id": "checkInstalled",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverInstall",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverUpdate",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "recoverExpansion",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "finishCleanup",
+          "unit": "none"
+        },
+        {
+          "cancellable": true,
+          "id": "verifyDownload",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "stage",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": true,
+          "id": "checkGame",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "swap",
+          "unit": "none"
+        },
+        {
+          "cancellable": false,
+          "id": "cleanup",
+          "unit": "none"
+        }
+      ],
+      "planId": "p-5",
+      "recoveryPending": false,
+      "source": {
+        "fileBytes": 1024,
+        "kind": "offered",
+        "path": "C:\\Downloads\\GauntletDarkLegacy-new-launcher.exe"
+      },
+      "to": "1.0.1"
+    }
+  ],
   "UpdateRecoveryView": [
     {
       "kind": "nothing"
@@ -983,6 +1397,74 @@
       "kind": "cleanupLeft"
     }
   ],
+  "UpdateStatus": {
+    "checkedAt": "2026-12-01T12:00:00Z",
+    "error": null,
+    "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "installed": "1.0.0-beta",
+    "kept": true,
+    "offer": {
+      "date": "2026-12-01T12:00:00Z",
+      "downloadBytes": 2048,
+      "kind": "release",
+      "tag": "v1.0.1",
+      "version": "1.0.1"
+    },
+    "rateLimitedUntil": null,
+    "running": "1.0.0-beta"
+  },
+  "Updated": {
+    "changes": {
+      "added": 1,
+      "removed": 1,
+      "replaced": 2,
+      "unchanged": 4
+    },
+    "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+    "from": "1.0.0-beta",
+    "handOver": true,
+    "kind": "updated",
+    "notices": [
+      {
+        "args": {
+          "firstLine": "synthetic game",
+          "startError": "synthetic start refusal",
+          "status": 3,
+          "stderrTail": "synthetic probe output"
+        },
+        "code": "game.probeFailed",
+        "rule": "probeFailed",
+        "source": "update"
+      },
+      {
+        "args": {},
+        "code": "io.failed",
+        "detail": "synthetic cleanup refused",
+        "rule": "cleanupLeft",
+        "source": "update"
+      }
+    ],
+    "probed": true,
+    "recovered": {
+      "dreamcast": {
+        "kind": "nothing"
+      },
+      "install": {
+        "kind": "nothing"
+      },
+      "left": [],
+      "n64": {
+        "kind": "nothing"
+      },
+      "swept": [],
+      "update": {
+        "kind": "nothing"
+      },
+      "worthTelling": false
+    },
+    "retired": "left",
+    "to": "1.0.1"
+  },
   "arguments": [
     {
       "args": {},
@@ -1039,6 +1521,40 @@
         "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
       },
       "command": "plan_recover"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "force": false
+      },
+      "command": "update_check"
+    },
+    {
+      "args": {
+        "folder": null,
+        "force": true
+      },
+      "command": "update_check"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "from": "auto"
+      },
+      "command": "plan_update"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "from": "offered"
+      },
+      "command": "plan_update"
+    },
+    {
+      "args": {
+        "version": "1.0.1"
+      },
+      "command": "release_notes"
     },
     {
       "args": {

@@ -8,13 +8,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use gdl_extract::Expansion;
-use gdl_files::{Job, no_links};
+use gdl_files::{Cancel, Job, no_links};
 use gdl_install::{
     ExpansionRecovery, FolderRecord, InstallError, InstallFailure, InstallFolder, InstallPlan,
-    Installed, RecoverError, Recovered, RecoveryOutcome, Sections, UpdateRecovery,
+    Installed, PlanSource, Probed, RecoverError, Recovered, RecoveryOutcome, Sections, UpdateError,
+    UpdateFailure, UpdateOutcome, UpdateRecovery, UpdateRequest, UpdateSource,
 };
 use gdl_media::GameCubeImage;
-use gdl_release::{FeedConfig, Platform, Version};
+use gdl_release::{
+    Answer, Feed, FeedConfig, Platform, ReleaseError, SECONDARY_LIMIT_WAIT, UpdateCheck, Version,
+};
 use serde::Serialize;
 
 use crate::error::{ChangesView, LauncherError, SessionError};
@@ -26,13 +29,17 @@ use crate::job::{
 use crate::log::{LauncherLog, Level};
 use crate::mode::{self, FolderFacts, Mode};
 use crate::path_arg::{GivenPaths, PathArg};
-use crate::plans::{Plans, StoredPlan, install_phases, recovery_phases};
+use crate::plans::{
+    Plans, StoredPlan, StoredSource, install_phases, recovery_phases, update_phases,
+};
 use crate::prefs::{KnownState, PrefsRecord, PrefsStore, TEXT_SIZES};
 use crate::startup::{self, StartInputs, StartedBy};
+use crate::updating::{self, SourceChoice};
 use crate::view::folder::{FolderView, FoldersView};
-use crate::view::input::Purpose;
+use crate::view::input::{Purpose, UpdateFrom};
 use crate::view::install::InstallPlanView;
 use crate::view::recovery::{RecoverPlanView, RecoveredView};
+use crate::view::update::{ReleaseNotes, UpdateOffer, UpdatePlanView, UpdateStatus};
 use crate::window_args::WindowArgs;
 
 /// Inputs captured by the program before opening its window. Tests supply temporary roots.
@@ -68,6 +75,7 @@ type Installer = fn(
     &mut dyn FolderRecord,
     &Job<'_>,
 ) -> Result<Installed, InstallFailure>;
+type Updater = fn(UpdateRequest<'_>, &Job<'_>) -> Result<UpdateOutcome, UpdateFailure>;
 
 struct Shared {
     running: Version,
@@ -79,6 +87,10 @@ struct Shared {
     now: fn() -> SystemTime,
     planner: Planner,
     installer: Installer,
+    updater: Updater,
+    feed: FeedConfig,
+    check: Mutex<Option<UpdateCheck>>,
+    notes: Mutex<Option<(u64, Box<gdl_release::Release>)>>,
 }
 
 /// Blocking operations used by the window, independent of any window runtime.
@@ -94,6 +106,7 @@ pub struct Session {
     given: Mutex<GivenPaths>,
     plans: Mutex<Plans>,
     jobs: JobSlot,
+    offered: Mutex<Option<(PathBuf, Version)>>,
 }
 
 impl Session {
@@ -114,6 +127,11 @@ impl Session {
             web_engine: env.web_engine,
             features: env.features,
         };
+        let check = prefs
+            .read()
+            .update_check
+            .as_ref()
+            .and_then(UpdateCheck::from_value);
         Self {
             shared: Arc::new(Shared {
                 running: env.running,
@@ -125,6 +143,10 @@ impl Session {
                 now: env.now,
                 planner: gdl_install::plan_install,
                 installer: gdl_install::install_game,
+                updater: gdl_install::update,
+                feed: env.feed,
+                check: Mutex::new(check),
+                notes: Mutex::new(None),
             }),
             launcher,
             home: env.home,
@@ -136,6 +158,7 @@ impl Session {
             given: Mutex::new(GivenPaths::default()),
             plans: Mutex::new(Plans::default()),
             jobs: JobSlot::default(),
+            offered: Mutex::new(None),
         }
     }
 
@@ -225,7 +248,12 @@ impl Session {
             expansions_shown,
             game: IdleGameView::default(),
             job: self.jobs.running(),
-            offered: None,
+            offered: lock(&self.offered)
+                .as_ref()
+                .map(|(path, version)| OfferedLauncher {
+                    path: shown(path),
+                    version: version.to_string(),
+                }),
         })
     }
 
@@ -244,6 +272,173 @@ impl Session {
 
     fn check_given(&self, path: &Path) -> Result<(), LauncherError> {
         lock(&self.given).check(path).map_err(problem)
+    }
+
+    /// Checks only the installation record and release feed; no disc or game is opened.
+    pub fn update_check(&self, folder: Option<&Path>, force: bool) -> UpdateStatus {
+        let mut status = self.shared.check_update(folder, force).0;
+        // A local offer never overrides a folder refusal or the older-launcher rule.
+        if (folder.is_none() || status.installed.is_some())
+            && !matches!(status.offer, UpdateOffer::OlderLauncher { .. })
+            && let Some((path, version)) = lock(&self.offered).as_ref()
+        {
+            status.offer = UpdateOffer::Offered {
+                path: shown(path),
+                version: version.to_string(),
+            };
+        }
+        status
+    }
+
+    /// Returns bounded plain text from a release answer this launcher can validate.
+    pub fn release_notes(&self, version: &str) -> Result<ReleaseNotes, LauncherError> {
+        let requested = Version::parse(version).map_err(|_| {
+            problem(SessionError::NotesUnavailable {
+                version: version.into(),
+            })
+        })?;
+        let find = || {
+            let now = updating::seconds((self.shared.now)());
+            lock(&self.shared.notes)
+                .as_ref()
+                .filter(|(checked, release)| {
+                    release.version.to_string() == requested.to_string()
+                        && *checked <= now.saturating_add(gdl_release::MAX_CLOCK_SKEW)
+                        && now < checked.saturating_add(gdl_release::UPDATE_CHECK_LIFETIME)
+                })
+                .map(|(_, release)| release.clone())
+        };
+        let release = match find() {
+            Some(release) => release,
+            None => {
+                let status = self.update_check(None, false);
+                find().ok_or_else(|| {
+                    status.error.unwrap_or_else(|| {
+                        problem(SessionError::NotesUnavailable {
+                            version: version.into(),
+                        })
+                    })
+                })?
+            }
+        };
+        let notes = crate::release_notes::parse(release.notes.as_deref().unwrap_or_default());
+        Ok(ReleaseNotes {
+            version: release.version.to_string(),
+            date: release.published,
+            added: notes.added,
+            fixed: notes.fixed,
+        })
+    }
+
+    /// Remembers a forwarded Windows launcher only after checking its complete runtime.
+    pub fn offer_launcher(&self, path: &Path) -> Option<OfferedLauncher> {
+        #[cfg(windows)]
+        {
+            let text = path.as_os_str().to_string_lossy();
+            if !text.contains(['/', '\\']) {
+                return None;
+            }
+            let path = checked(path).ok()?;
+            let mut source = offered_sections(path.as_path()).ok()?;
+            let payload = source.runtime().ok()?;
+            let version = payload.build_info().version();
+            payload.for_launcher(&version.to_string()).ok()?;
+            if version <= self.shared.running {
+                return None;
+            }
+            let view = OfferedLauncher {
+                path: shown(path.as_path()),
+                version: version.to_string(),
+            };
+            let mut offered = lock(&self.offered);
+            if offered.as_ref().is_some_and(|(known, found)| {
+                known == path.as_path() && found.to_string() == version.to_string()
+            }) {
+                return None;
+            }
+            *offered = Some((path.as_path().into(), version));
+            Some(view)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = path;
+            None
+        }
+    }
+
+    /// Holds the selected source, leaving the worker to judge the folder again under its lock.
+    pub fn plan_update(
+        &self,
+        folder: &Path,
+        from: UpdateFrom,
+    ) -> Result<UpdatePlanView, LauncherError> {
+        let folder = checked(folder)?;
+        self.check_given(folder.as_path())?;
+        let source = match from {
+            UpdateFrom::Auto => {
+                let (status, source) = self.shared.check_update(Some(folder.as_path()), false);
+                source.ok_or_else(|| {
+                    status.error.unwrap_or_else(|| match status.offer {
+                        UpdateOffer::OlderLauncher { installed } => {
+                            LauncherError::update_plan(&UpdateError::OlderLauncher {
+                                running: self.shared.running.to_string().into(),
+                                installed: installed.into(),
+                            })
+                        }
+                        _ => problem(SessionError::NoUpdate),
+                    })
+                })?
+            }
+            UpdateFrom::Offered => {
+                let (path, version) = lock(&self.offered)
+                    .clone()
+                    .ok_or_else(|| problem(SessionError::NotOffered))?;
+                StoredSource::Offered { path, version }
+            }
+        };
+        let phases = update_phases(matches!(source, StoredSource::Release(_)));
+        let plan = match &source {
+            StoredSource::Bundled => {
+                let mut own = lock(&self.shared.own);
+                gdl_install::plan_update(
+                    folder.as_path(),
+                    &self.shared.running,
+                    PlanSource::Bundled(sections(&mut own)?),
+                )
+            }
+            StoredSource::Offered { path, version } => {
+                let mut sections = offered_sections(path)?;
+                gdl_install::plan_update(
+                    folder.as_path(),
+                    &self.shared.running,
+                    PlanSource::Offered {
+                        sections: &mut sections,
+                        version,
+                    },
+                )
+            }
+            StoredSource::Release(release) => gdl_install::plan_update(
+                folder.as_path(),
+                &self.shared.running,
+                PlanSource::Release(release),
+            ),
+        }
+        .map_err(|error| LauncherError::update_plan(&error))?;
+        let offered = match &source {
+            StoredSource::Offered { path, .. } => Some(path.as_path()),
+            _ => None,
+        };
+        let mut view = UpdatePlanView::from_plan(String::new(), &plan, offered, phases.clone());
+        self.given(&plan.root);
+        view.plan_id = lock(&self.plans)
+            .insert(StoredPlan::Update {
+                folder: plan.root,
+                source,
+                phases,
+            })
+            .as_str()
+            .into();
+        Ok(view)
     }
 
     /// Checks the source and destination and keeps the actual library plan behind a one-use id.
@@ -320,6 +515,9 @@ impl Session {
             StoredPlan::Recover { .. } => {
                 (JobKind::Recover, recovery_phases(), ProgressScope::Phase)
             }
+            StoredPlan::Update { phases, .. } => {
+                (JobKind::Update, phases.clone(), ProgressScope::Phase)
+            }
         };
         self.jobs
             .start(
@@ -354,6 +552,162 @@ impl Session {
 }
 
 impl Shared {
+    fn check_update(
+        &self,
+        folder: Option<&Path>,
+        force: bool,
+    ) -> (UpdateStatus, Option<StoredSource>) {
+        let mut status = UpdateStatus {
+            folder: folder.map(shown),
+            installed: None,
+            running: self.running.to_string(),
+            offer: UpdateOffer::None,
+            checked_at: None,
+            kept: false,
+            rate_limited_until: None,
+            error: None,
+        };
+        let installed = match folder {
+            Some(folder) => match checked(folder).and_then(|folder| {
+                status.folder = Some(shown(folder.as_path()));
+                gdl_install::installed_release(folder.as_path(), &self.running)
+                    .map_err(|error| LauncherError::update_plan(&error))
+            }) {
+                Ok(installed) => {
+                    status.installed = Some(installed.to_string());
+                    installed
+                }
+                Err(error) => {
+                    status.error = Some(error);
+                    return (status, None);
+                }
+            },
+            None => self.running.clone(),
+        };
+        if self.running < installed {
+            status.offer = UpdateOffer::OlderLauncher {
+                installed: installed.to_string(),
+            };
+            return (status, None);
+        }
+        let Some(platform) = self.platform else {
+            status.error = Some(problem(SessionError::NoRuntime));
+            return (status, None);
+        };
+        let own = lock(&self.own)
+            .as_mut()
+            .ok()
+            .and_then(Option::as_mut)
+            .and_then(|sections| sections.runtime().ok())
+            .filter(|payload| payload.for_launcher(&self.running.to_string()).is_ok())
+            .map(|payload| payload.build_info().version());
+        // Serializing checks also prevents two page requests spending the same hourly budget.
+        let mut cache = lock(&self.check);
+        let now = updating::seconds((self.now)());
+        let kept = !force
+            && cache.as_ref().is_some_and(|check| {
+                updating::fresh(check, now, &self.running, platform)
+                    && !(own.is_none()
+                        && installed < self.running
+                        && matches!(check.answer, Answer::UpToDate))
+            });
+        let answer = if kept {
+            updating::answer(cache.as_ref().expect("fresh check"))
+        } else {
+            // An unsectioned launcher may download its own release to update an older game.
+            // With a valid bundled runtime, only a release above it can change the choice.
+            let floor = if own.is_some() {
+                &self.running
+            } else {
+                &installed
+            };
+            let answer = Feed::new(self.feed.clone())
+                .newest(floor, platform, &Cancel::default())
+                .map_err(|error| match error {
+                    ReleaseError::RateLimited { reset_at } => ReleaseError::RateLimited {
+                        reset_at: Some(
+                            reset_at.unwrap_or_else(|| now.saturating_add(SECONDARY_LIMIT_WAIT)),
+                        ),
+                    },
+                    error => error,
+                });
+            let saved = match &answer {
+                Ok(Some(release)) if release.version > self.running => Some(Answer::Available {
+                    release: Box::new(release.clone()),
+                }),
+                // The shared cache accepts releases above the running launcher only. Keep that
+                // origin/version guard; a downloadable older runtime must be checked again.
+                Ok(Some(_)) => None,
+                Ok(None) => Some(Answer::UpToDate),
+                Err(ReleaseError::RateLimited {
+                    reset_at: Some(until),
+                }) => Some(Answer::RateLimited { until: *until }),
+                Err(_) => None,
+            };
+            *cache = saved.map(|answer| UpdateCheck::new(now, &self.running, platform, answer));
+            let value = cache
+                .as_ref()
+                .map(|check| serde_json::to_value(check).expect("update check is JSON"));
+            if let Err(error) = self.prefs.update(|prefs| prefs.update_check = value) {
+                self.log
+                    .line(Level::Warn, &problem(SessionError::Prefs(error)).detail);
+            }
+            answer
+        };
+        // Keep only validated feed answers here; persisted answers first pass the cache's
+        // origin and size checks. A page can then read the selected release without a new scan.
+        *lock(&self.notes) = answer
+            .as_ref()
+            .ok()
+            .and_then(|release| release.clone())
+            .map(|release| {
+                (
+                    cache.as_ref().map_or(now, |check| check.checked_at),
+                    Box::new(release),
+                )
+            });
+        status.kept = kept;
+        status.checked_at = Some(updating::time_text(
+            cache.as_ref().map_or(now, |check| check.checked_at),
+        ));
+        if let Err(error) = &answer {
+            if let ReleaseError::RateLimited {
+                reset_at: Some(until),
+            } = error
+            {
+                status.rate_limited_until = Some(updating::time_text(*until));
+            }
+            status.error = Some(LauncherError::release(error));
+        }
+        let choice =
+            updating::choose_source(&self.running, own.as_ref(), &installed, Some(|| answer));
+        let source = match choice {
+            Ok(SourceChoice::Bundled { version }) => {
+                status.offer = UpdateOffer::Bundled {
+                    version: version.to_string(),
+                };
+                Some(StoredSource::Bundled)
+            }
+            Ok(SourceChoice::Release(release)) => {
+                status.offer = UpdateOffer::Release {
+                    version: release.version.to_string(),
+                    tag: release.tag.clone(),
+                    download_bytes: release.launcher.size,
+                    date: release.published.clone(),
+                };
+                Some(StoredSource::Release(release))
+            }
+            Ok(SourceChoice::OlderLauncher { installed }) => {
+                status.offer = UpdateOffer::OlderLauncher {
+                    installed: installed.to_string(),
+                };
+                None
+            }
+            Ok(SourceChoice::UpToDate { .. }) | Err(_) => None,
+        };
+        (status, source)
+    }
+
     fn folder_view(&self, path: &Path, purpose: Purpose) -> FolderView {
         let inspection = InstallFolder::inspect(path, &self.running);
         let installed = InstallFolder::at(path)
@@ -491,6 +845,139 @@ impl Shared {
                     Err(error) => failed(LauncherError::recover(&error), ChangesView::Kept),
                 }
             }
+            StoredPlan::Update { folder, source, .. } => {
+                let was = match handing_over::was_installed_copy(
+                    &lock(&self.own),
+                    &folder,
+                    self.platform,
+                    |path, source| UpdateError::Io { path, source },
+                ) {
+                    Ok(was) => was,
+                    Err(error) => {
+                        return failed(LauncherError::update_plan(&error), ChangesView::None);
+                    }
+                };
+                let result = match source {
+                    StoredSource::Bundled => {
+                        let mut own = lock(&self.own);
+                        let sections = match sections(&mut own) {
+                            Ok(sections) => sections,
+                            Err(error) => return failed(error, ChangesView::None),
+                        };
+                        (self.updater)(
+                            UpdateRequest {
+                                root: &folder,
+                                running: &self.running,
+                                source: UpdateSource::Bundled(sections),
+                            },
+                            job,
+                        )
+                    }
+                    StoredSource::Offered { path, version } => {
+                        let mut sections = match offered_sections(&path) {
+                            Ok(sections) => sections,
+                            Err(error) => return failed(error, ChangesView::None),
+                        };
+                        (self.updater)(
+                            UpdateRequest {
+                                root: &folder,
+                                running: &self.running,
+                                source: UpdateSource::Offered {
+                                    sections: &mut sections,
+                                    version: &version,
+                                },
+                            },
+                            job,
+                        )
+                    }
+                    StoredSource::Release(release) => {
+                        let feed = Feed::new(self.feed.clone());
+                        (self.updater)(
+                            UpdateRequest {
+                                root: &folder,
+                                running: &self.running,
+                                source: UpdateSource::Release {
+                                    files: &feed,
+                                    release: &release,
+                                },
+                            },
+                            job,
+                        )
+                    }
+                };
+                match result {
+                    Ok(outcome) => {
+                        lock(&self.recovered).insert(folder.clone());
+                        let view = self.folder_view(&folder, Purpose::Installation);
+                        if let Err(error) = record.installed(&folder) {
+                            self.log.line(
+                                Level::Warn,
+                                &format!("Recording updated installation: {error}"),
+                            );
+                        }
+                        self.move_log(&view);
+                        match outcome {
+                            UpdateOutcome::Updated(updated) => succeeded(
+                                JobResult::Updated {
+                                    folder: shown(&folder),
+                                    from: updated.from.to_string(),
+                                    to: updated.to.to_string(),
+                                    changes: (&updated.changes).into(),
+                                    retired: (&updated.retired).into(),
+                                    probed: matches!(updated.probed, Probed::Staged),
+                                    recovered: Box::new((&updated.recovered).into()),
+                                    notices: updated.notices.iter().map(Into::into).collect(),
+                                    hand_over: gdl_install::hand_over_needed(
+                                        was,
+                                        &self.running,
+                                        &updated.to,
+                                    ),
+                                },
+                                ChangesView::Committed,
+                            ),
+                            UpdateOutcome::AlreadyCurrent { version, recovered } => {
+                                let changes = recovery_changes(&recovered);
+                                let hand_over = handing_over::hands_over(was, &recovered);
+                                succeeded(
+                                    JobResult::AlreadyCurrent {
+                                        folder: shown(&folder),
+                                        version: version.to_string(),
+                                        recovered: Box::new((&recovered).into()),
+                                        hand_over,
+                                    },
+                                    changes,
+                                )
+                            }
+                        }
+                    }
+                    Err(failure) => {
+                        let mut changes = failure.changes.into();
+                        let result = failure.recovered.as_deref().map(|recovered| {
+                            lock(&self.recovered).insert(folder.clone());
+                            if changes != ChangesView::Kept
+                                && recovery_changes(recovered) == ChangesView::Committed
+                            {
+                                changes = ChangesView::Committed;
+                            }
+                            JobResult::Recovered {
+                                folder: shown(&folder),
+                                recovered: Box::new(recovered.into()),
+                                hand_over: failure.changes != gdl_install::Changes::Kept
+                                    && handing_over::hands_over(was, recovered),
+                            }
+                        });
+                        let mut end = if matches!(failure.error, UpdateError::Cancelled) {
+                            cancelled(changes)
+                        } else {
+                            let mut error = LauncherError::update(&failure);
+                            error.changes = Some(changes);
+                            failed(error, changes)
+                        };
+                        end.result = result;
+                        end
+                    }
+                }
+            }
         }
     }
 }
@@ -516,6 +1003,15 @@ fn regular(path: &Path) -> bool {
         && path
             .symlink_metadata()
             .is_ok_and(|metadata| metadata.is_file() && !metadata.is_symlink())
+}
+fn offered_sections(path: &Path) -> Result<Sections<File>, LauncherError> {
+    let refused = || problem(SessionError::NotOffered);
+    if !regular(path) {
+        return Err(refused());
+    }
+    let file = crate::platform::open_log(path, false, false).map_err(|_| refused())?;
+    no_links(path).map_err(|_| refused())?;
+    Sections::of_file(file).map_err(|error| LauncherError::sections(&error))
 }
 fn failed(error: LauncherError, changes: ChangesView) -> JobEnd {
     JobEnd {
@@ -774,6 +1270,549 @@ pub(crate) mod tests {
 
     fn journal_path(root: &Path, name: &str) -> PathBuf {
         root.join(STATE_DIR).join(JOURNAL_DIR).join(name)
+    }
+
+    #[cfg(feature = "test-hooks")]
+    mod update_jobs {
+        use super::*;
+        use gdl_fixtures::LoopbackServer;
+        use gdl_install::{Changes, FileChanges, RetiredCopy, Updated};
+        use gdl_media::Sha256Digest;
+        use gdl_release::{Asset, REPOSITORY, Release, checksums_asset, launcher_asset};
+
+        const NEWER: &str = "1.0.1";
+
+        fn nothing() -> Recovered {
+            Recovered {
+                install: RecoveryOutcome::Nothing,
+                update: UpdateRecovery::Nothing,
+                n64: ExpansionRecovery::Nothing,
+                dreamcast: ExpansionRecovery::Nothing,
+                swept: Vec::new(),
+                left: Vec::new(),
+            }
+        }
+
+        /// The session owns scheduling and reporting; this operation keeps publication synthetic
+        /// so these tests cannot run the game's probe or notify the desktop shell.
+        fn complete(
+            request: UpdateRequest<'_>,
+            job: &Job<'_>,
+        ) -> Result<UpdateOutcome, UpdateFailure> {
+            let release = matches!(request.source, UpdateSource::Release { .. });
+            let source = match request.source {
+                UpdateSource::Bundled(sections) => PlanSource::Bundled(sections),
+                UpdateSource::Offered { sections, version } => {
+                    PlanSource::Offered { sections, version }
+                }
+                UpdateSource::Release { release, .. } => PlanSource::Release(release),
+            };
+            let plan = gdl_install::plan_update(request.root, request.running, source).map_err(
+                |error| UpdateFailure {
+                    error,
+                    changes: Changes::None,
+                    recovered: None,
+                },
+            )?;
+            job.progress.phase(gdl_install::CHECK_INSTALLED);
+            if plan.to <= plan.from {
+                return Ok(UpdateOutcome::AlreadyCurrent {
+                    version: plan.from,
+                    recovered: nothing(),
+                });
+            }
+            if release {
+                job.progress.phase(gdl_install::DOWNLOAD);
+                job.progress.advance(1, 1, None);
+            }
+            for (phase, bytes) in [
+                (gdl_install::VERIFY_DOWNLOAD, true),
+                (gdl_install::STAGE, true),
+                (gdl_install::CHECK_GAME, false),
+                (gdl_install::SWAP, false),
+                (gdl_install::CLEANUP, false),
+            ] {
+                job.progress.phase(phase);
+                if bytes {
+                    job.progress.advance(1, 1, None);
+                }
+            }
+            let folder = InstallFolder::at(request.root).unwrap();
+            let receipt = folder.installed(request.running).unwrap().receipt.unwrap();
+            Ok(UpdateOutcome::Updated(Box::new(Updated {
+                folder,
+                from: plan.from,
+                to: plan.to,
+                receipt,
+                changes: plan.changes.unwrap_or(FileChanges {
+                    added: vec![],
+                    replaced: vec![],
+                    removed: vec![],
+                    unchanged: 0,
+                }),
+                recovered: nothing(),
+                retired: RetiredCopy::Left {
+                    name: retired(VERSION),
+                },
+                probed: Probed::NotStaged,
+                notices: vec![gdl_install::UpdateNotice::CleanupLeft {
+                    detail: "synthetic retained copy".into(),
+                }],
+            })))
+        }
+
+        /// These locations are cache metadata only: the synthetic operation never downloads them.
+        fn newer_release() -> Release {
+            let version = Version::parse(NEWER).unwrap();
+            let asset = |name: String| Asset {
+                url: format!("https://github.com/{REPOSITORY}/releases/download/v{NEWER}/{name}"),
+                name,
+                size: 32,
+                sha256: Sha256Digest::of(b"synthetic release asset"),
+            };
+            Release {
+                version: version.clone(),
+                tag: format!("v{NEWER}"),
+                platform: platform(),
+                launcher: asset(launcher_asset(&version, platform())),
+                checksums: asset(checksums_asset(&version, platform())),
+                signature: None,
+                notes: None,
+                published: None,
+            }
+        }
+
+        fn prepared(root: &Path, folder: &Path, installed_copy: bool) -> Session {
+            let mut inputs = env(root);
+            let server = LoopbackServer::start().unwrap();
+            inputs.feed = FeedConfig::loopback(&server.base(), VERSION).unwrap();
+            drop(server);
+            let (file, answer) = if installed_copy {
+                let launcher = launcher_bytes(VERSION);
+                InstallFixture::write_with(
+                    folder,
+                    runtime(VERSION),
+                    FixtureParts {
+                        launcher: Some(&launcher),
+                        ..FixtureParts::default()
+                    },
+                )
+                .unwrap();
+                (
+                    folder.join(gdl_install::installed_launcher_name(platform())),
+                    Answer::Available {
+                        release: Box::new(newer_release()),
+                    },
+                )
+            } else {
+                installed(folder);
+                let file = root.join("downloaded-launcher");
+                fs::write(&file, launcher_bytes(NEWER)).unwrap();
+                inputs.running = Version::parse(NEWER).unwrap();
+                (file, Answer::UpToDate)
+            };
+            inputs.own = Sections::of_path(&file);
+            inputs.own_path = Some(file);
+            let mut session = Session::new(inputs, &WindowArgs::default(), StartHint::None);
+            let shared = Arc::get_mut(&mut session.shared).unwrap();
+            shared.updater = complete;
+            let check = UpdateCheck::new(
+                updating::seconds(now()),
+                &shared.running,
+                platform(),
+                answer,
+            );
+            assert!(
+                check
+                    .fresh(updating::seconds(now()), &shared.running, platform())
+                    .is_some()
+            );
+            *lock(&shared.check) = Some(check);
+            session.given(folder);
+            session
+        }
+
+        fn updated(events: &[JobEvent]) -> bool {
+            match events.last().unwrap() {
+                JobEvent::Finished {
+                    outcome: Outcome::Succeeded,
+                    result:
+                        Some(JobResult::Updated {
+                            from,
+                            to,
+                            notices,
+                            hand_over,
+                            ..
+                        }),
+                    error: None,
+                    ..
+                } => {
+                    assert_eq!(from, VERSION);
+                    assert_eq!(to, NEWER);
+                    assert_eq!(notices.len(), 1);
+                    *hand_over
+                }
+                other => panic!("update failed: {other:?}"),
+            }
+        }
+
+        #[test]
+        fn an_update_of_the_installed_copy_hands_over() {
+            for inside in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let folder = dir.path().join("install");
+                let session = prepared(dir.path(), &folder, inside);
+                let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+                assert_eq!(
+                    matches!(
+                        plan.source,
+                        crate::view::update::UpdatePlanSource::Release { .. }
+                    ),
+                    inside
+                );
+                let events = run(&session, &plan.plan_id);
+                assert_eq!(updated(&events), inside);
+                let phases: Vec<_> = events
+                    .iter()
+                    .filter_map(|event| match event {
+                        JobEvent::Phase { id, .. } => Some(*id),
+                        _ => None,
+                    })
+                    .collect();
+                let expected: &[&str] = if inside {
+                    &[
+                        "checkInstalled",
+                        "download",
+                        "verifyDownload",
+                        "stage",
+                        "checkGame",
+                        "swap",
+                        "cleanup",
+                    ]
+                } else {
+                    &[
+                        "checkInstalled",
+                        "verifyDownload",
+                        "stage",
+                        "checkGame",
+                        "swap",
+                        "cleanup",
+                    ]
+                };
+                assert_eq!(phases, expected);
+                assert!(
+                    phases
+                        .iter()
+                        .all(|id| plan.phases.iter().any(|phase| phase.id == *id))
+                );
+                let mut phase = None;
+                for event in &events {
+                    match event {
+                        JobEvent::Phase { id, .. } => phase = Some(*id),
+                        JobEvent::Progress {
+                            unit, done, total, ..
+                        } => {
+                            assert!(matches!(
+                                phase,
+                                Some("download" | "verifyDownload" | "stage")
+                            ));
+                            assert_eq!(*unit, crate::job::Unit::Bytes);
+                            assert_eq!((*done, *total), (1, 1));
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(matches!(events[events.len() - 2], JobEvent::Notice { .. }));
+                assert_eq!(
+                    session
+                        .start(&plan.plan_id, Arc::new(Heard::default()))
+                        .unwrap_err()
+                        .rule,
+                    "planUnknown"
+                );
+            }
+        }
+
+        #[test]
+        fn an_update_another_launcher_made_first_is_already_current() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let session = prepared(dir.path(), &folder, false);
+            let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+            let other =
+                InstallFixture::write(&dir.path().join("other-update"), runtime(NEWER)).unwrap();
+            for (name, _) in &other.runtime.files {
+                fs::copy(other.root.join(name), folder.join(name)).unwrap();
+            }
+            fs::copy(
+                other.root.join("build-info.json"),
+                folder.join("build-info.json"),
+            )
+            .unwrap();
+            fs::copy(
+                other
+                    .root
+                    .join(gdl_install::installed_launcher_name(platform())),
+                folder.join(gdl_install::installed_launcher_name(platform())),
+            )
+            .unwrap();
+            fs::write(
+                folder.join(STATE_DIR).join(RECEIPT_FILE),
+                pretty_json(&other.receipt()),
+            )
+            .unwrap();
+            let events = run(&session, &plan.plan_id);
+            assert!(matches!(events.last(), Some(JobEvent::Finished {
+                outcome: Outcome::Succeeded, changes: ChangesView::None,
+                result: Some(JobResult::AlreadyCurrent { version, hand_over: false, .. }), ..
+            }) if version == NEWER));
+            let phases: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    JobEvent::Phase { id, .. } => Some(*id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(phases, ["checkInstalled"]);
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, JobEvent::Progress { .. }))
+            );
+        }
+
+        #[test]
+        fn a_later_receipt_refuses_the_stored_update_before_work() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let session = prepared(dir.path(), &folder, false);
+            let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+            let path = folder.join(STATE_DIR).join(RECEIPT_FILE);
+            let mut receipt: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            receipt["minLauncher"] = json!("99.0.0");
+            fs::write(&path, pretty_json(&receipt)).unwrap();
+            let before = snapshot(&folder).unwrap();
+            let events = run(&session, &plan.plan_id);
+            assert!(
+                matches!(events.last(), Some(JobEvent::Finished { outcome: Outcome::Failed, changes: ChangesView::None, error: Some(error), .. }) if error.rule == "newerLauncher")
+            );
+            assert_eq!(snapshot(&folder).unwrap(), before);
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn the_forwarded_newer_file_is_offered_and_updates() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let session = prepared(dir.path(), &folder, true);
+            let offered = dir.path().join("offered-launcher.exe");
+            fs::write(&offered, launcher_bytes(NEWER)).unwrap();
+            assert!(session.offer_launcher(&offered).is_some());
+            let plan = session.plan_update(&folder, UpdateFrom::Offered).unwrap();
+            assert!(
+                matches!(&plan.source, crate::view::update::UpdatePlanSource::Offered { path, .. } if path == &shown(&offered))
+            );
+            let events = run(&session, &plan.plan_id);
+            assert!(updated(&events));
+            let phases: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    JobEvent::Phase { id, .. } => Some(*id),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                phases,
+                [
+                    "checkInstalled",
+                    "verifyDownload",
+                    "stage",
+                    "checkGame",
+                    "swap",
+                    "cleanup"
+                ]
+            );
+            assert!(
+                phases
+                    .iter()
+                    .all(|id| plan.phases.iter().any(|phase| phase.id == *id))
+            );
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn a_changed_offered_file_is_refused_when_the_job_reopens_it() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let session = prepared(dir.path(), &folder, true);
+            let offered = dir.path().join("offered-launcher.exe");
+            fs::write(&offered, launcher_bytes(NEWER)).unwrap();
+            assert!(session.offer_launcher(&offered).is_some());
+            let plan = session.plan_update(&folder, UpdateFrom::Offered).unwrap();
+            fs::write(&offered, launcher_bytes("1.0.2")).unwrap();
+            let before = snapshot(&folder).unwrap();
+            let events = run(&session, &plan.plan_id);
+            assert!(matches!(events.last(), Some(JobEvent::Finished {
+                outcome: Outcome::Failed, changes: ChangesView::None,
+                result: None, error: Some(error),
+            }) if error.rule == "sourceMismatch"));
+            assert_eq!(snapshot(&folder).unwrap(), before);
+            assert!(
+                !events
+                    .iter()
+                    .any(|event| matches!(event, JobEvent::Phase { .. }))
+            );
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn an_offered_parent_replaced_by_a_link_is_refused_at_start() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let session = prepared(dir.path(), &folder, true);
+            let parent = dir.path().join("download");
+            fs::create_dir(&parent).unwrap();
+            let offered = parent.join("launcher.exe");
+            fs::write(&offered, launcher_bytes(NEWER)).unwrap();
+            assert!(session.offer_launcher(&offered).is_some());
+            let plan = session.plan_update(&folder, UpdateFrom::Offered).unwrap();
+            let moved = dir.path().join("moved-download");
+            fs::rename(&parent, &moved).unwrap();
+            link_folder(&parent, &moved).unwrap();
+            let before = snapshot(&folder).unwrap();
+            let target_before = snapshot(&moved).unwrap();
+            let events = run(&session, &plan.plan_id);
+            assert!(matches!(events.last(), Some(JobEvent::Finished {
+                outcome: Outcome::Failed, changes: ChangesView::None,
+                result: None, error: Some(error),
+            }) if error.rule == "notOffered"));
+            assert_eq!(snapshot(&folder).unwrap(), before);
+            assert_eq!(snapshot(&moved).unwrap(), target_before);
+        }
+
+        fn restored() -> Recovered {
+            Recovered {
+                update: UpdateRecovery::RolledBack {
+                    kept: Vec::new(),
+                    launcher_restored: true,
+                },
+                ..nothing()
+            }
+        }
+
+        fn current_after_recovery(
+            _: UpdateRequest<'_>,
+            _: &Job<'_>,
+        ) -> Result<UpdateOutcome, UpdateFailure> {
+            Ok(UpdateOutcome::AlreadyCurrent {
+                version: Version::parse(VERSION).unwrap(),
+                recovered: restored(),
+            })
+        }
+        fn refused_after_recovery(
+            _: UpdateRequest<'_>,
+            _: &Job<'_>,
+        ) -> Result<UpdateOutcome, UpdateFailure> {
+            Err(UpdateFailure {
+                error: UpdateError::NewerLauncher,
+                changes: Changes::None,
+                recovered: Some(Box::new(restored())),
+            })
+        }
+        fn stopped_after_recovery(
+            _: UpdateRequest<'_>,
+            _: &Job<'_>,
+        ) -> Result<UpdateOutcome, UpdateFailure> {
+            Err(UpdateFailure {
+                error: UpdateError::Cancelled,
+                changes: Changes::None,
+                recovered: Some(Box::new(restored())),
+            })
+        }
+        fn kept_after_recovery(
+            _: UpdateRequest<'_>,
+            _: &Job<'_>,
+        ) -> Result<UpdateOutcome, UpdateFailure> {
+            Err(UpdateFailure {
+                error: UpdateError::NewerLauncher,
+                changes: Changes::Kept,
+                recovered: Some(Box::new(restored())),
+            })
+        }
+        fn rolled_back_after_recovery(
+            _: UpdateRequest<'_>,
+            _: &Job<'_>,
+        ) -> Result<UpdateOutcome, UpdateFailure> {
+            Err(UpdateFailure {
+                error: UpdateError::Cancelled,
+                changes: Changes::RolledBack,
+                recovered: Some(Box::new(restored())),
+            })
+        }
+
+        #[test]
+        fn recovery_is_reported_even_when_the_update_stops_or_is_current() {
+            for (updater, outcome, hands, changes) in [
+                (
+                    current_after_recovery as Updater,
+                    Outcome::Succeeded,
+                    true,
+                    ChangesView::Committed,
+                ),
+                (
+                    refused_after_recovery,
+                    Outcome::Failed,
+                    true,
+                    ChangesView::Committed,
+                ),
+                (
+                    stopped_after_recovery,
+                    Outcome::Cancelled,
+                    true,
+                    ChangesView::Committed,
+                ),
+                (
+                    rolled_back_after_recovery,
+                    Outcome::Cancelled,
+                    true,
+                    ChangesView::Committed,
+                ),
+                (
+                    kept_after_recovery,
+                    Outcome::Failed,
+                    false,
+                    ChangesView::Kept,
+                ),
+            ] {
+                let dir = tempfile::tempdir().unwrap();
+                let folder = dir.path().join("install");
+                let mut session = prepared(dir.path(), &folder, true);
+                Arc::get_mut(&mut session.shared).unwrap().updater = updater;
+                let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+                let events = run(&session, &plan.plan_id);
+                let JobEvent::Finished {
+                    outcome: actual,
+                    changes: actual_changes,
+                    result: Some(result),
+                    error,
+                    ..
+                } = events.last().unwrap()
+                else {
+                    panic!("missing result")
+                };
+                assert_eq!(*actual, outcome);
+                assert_eq!(*actual_changes, changes);
+                if outcome == Outcome::Cancelled {
+                    assert!(error.is_none());
+                }
+                let hand_over = match result {
+                    JobResult::AlreadyCurrent { hand_over, .. }
+                    | JobResult::Recovered { hand_over, .. } => *hand_over,
+                    _ => panic!("wrong result"),
+                };
+                assert_eq!(hand_over, hands);
+            }
+        }
     }
 
     fn write_journal(root: &Path, name: &str, value: &Value) {
@@ -1280,6 +2319,570 @@ pub(crate) mod tests {
         assert!(opened.retry_after_ms.is_some());
         assert_eq!(opened.problem.unwrap().rule, "unreachable");
         assert!(!folder.exists());
+    }
+
+    #[cfg(feature = "test-hooks")]
+    mod updates {
+        use gdl_fixtures::{LoopbackServer, ReleaseRow, Reply};
+        use gdl_media::Sha256Digest;
+        use gdl_release::{
+            Asset, MAX_NOTES_LEN, REPOSITORY, Release, checksums_asset, launcher_asset,
+        };
+
+        use super::*;
+
+        const NEXT: &str = "1.0.1";
+        const DATE: &str = "2026-12-01T12:00:00Z";
+
+        fn target() -> String {
+            format!("/repos/{REPOSITORY}/releases?per_page=100&page=1")
+        }
+
+        fn feed_env(root: &Path, server: &LoopbackServer) -> SessionEnv {
+            SessionEnv {
+                feed: FeedConfig::loopback(&server.base(), VERSION).unwrap(),
+                ..env(root)
+            }
+        }
+
+        fn with_feed(root: &Path, server: &LoopbackServer) -> Session {
+            Session::new(
+                feed_env(root, server),
+                &WindowArgs::default(),
+                StartHint::None,
+            )
+        }
+
+        fn before_hour() -> SystemTime {
+            now() + Duration::from_secs(3_599)
+        }
+
+        fn after_hour() -> SystemTime {
+            now() + Duration::from_secs(3_600)
+        }
+
+        fn before_minute() -> SystemTime {
+            now() + Duration::from_secs(59)
+        }
+
+        fn after_minute() -> SystemTime {
+            now() + Duration::from_secs(60)
+        }
+
+        fn at(session: &mut Session, clock: fn() -> SystemTime) {
+            Arc::get_mut(&mut session.shared).unwrap().now = clock;
+        }
+
+        fn page(server: &LoopbackServer, body: &str) {
+            let mut row = ReleaseRow::new_line(
+                &server.base(),
+                NEXT,
+                platform().as_str(),
+                b"synthetic launcher",
+                Some(b"synthetic signature"),
+            );
+            row.body = Some(body.into());
+            let mut value = row.to_json();
+            value["published_at"] = json!(DATE);
+            server.route(
+                &target(),
+                Reply::ok(serde_json::to_vec(&json!([value])).unwrap()),
+            );
+        }
+
+        /// Cached release locations are validated as metadata; refreshes use only the loopback feed.
+        fn cached_release(notes: &str) -> Release {
+            let version = Version::parse(NEXT).unwrap();
+            let asset = |name: String| Asset {
+                url: format!("https://github.com/{REPOSITORY}/releases/download/v{NEXT}/{name}"),
+                name,
+                size: 32,
+                sha256: Sha256Digest::of(b"synthetic asset"),
+            };
+            Release {
+                version: version.clone(),
+                tag: format!("v{NEXT}"),
+                platform: platform(),
+                launcher: asset(launcher_asset(&version, platform())),
+                checksums: asset(checksums_asset(&version, platform())),
+                signature: None,
+                notes: Some(notes.into()),
+                published: Some(DATE.into()),
+            }
+        }
+
+        fn keep(session: &Session, release: Release) {
+            let check = UpdateCheck::new(
+                updating::seconds(now()),
+                &session.shared.running,
+                platform(),
+                Answer::Available {
+                    release: Box::new(release),
+                },
+            );
+            let value = serde_json::to_value(&check).unwrap();
+            session
+                .shared
+                .prefs
+                .update(|prefs| prefs.update_check = Some(value))
+                .unwrap();
+            *lock(&session.shared.check) = Some(check);
+        }
+
+        #[test]
+        fn a_check_is_kept_an_hour_and_force_asks_again() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            server.route(&target(), Reply::ok(b"[]".to_vec()));
+            let mut session = with_feed(dir.path(), &server);
+            let first = session.update_check(None, false);
+            assert_eq!(first.folder, None);
+            assert_eq!(first.installed, None);
+            assert_eq!(first.running, VERSION);
+            assert_eq!(first.offer, UpdateOffer::None);
+            assert!(!first.kept && first.error.is_none());
+            assert_eq!(first.checked_at.as_deref(), Some("2023-11-14T22:13:20Z"));
+            assert_eq!(server.requests().len(), 1);
+
+            at(&mut session, before_hour);
+            let held = session.update_check(None, false);
+            assert!(held.kept);
+            assert_eq!(held.checked_at, first.checked_at);
+            assert_eq!(server.requests().len(), 1);
+
+            at(&mut session, after_hour);
+            assert!(!session.update_check(None, false).kept);
+            assert_eq!(server.requests().len(), 2);
+            assert!(!session.update_check(None, true).kept);
+            assert_eq!(server.requests().len(), 3);
+            let mut next_env = feed_env(dir.path(), &server);
+            next_env.now = after_hour;
+            let next_start = Session::new(next_env, &WindowArgs::default(), StartHint::None);
+            assert!(next_start.update_check(None, false).kept);
+            assert_eq!(server.requests().len(), 3);
+            assert!(
+                server
+                    .requests()
+                    .iter()
+                    .all(|request| request.target == target())
+            );
+        }
+
+        #[test]
+        fn a_rate_limit_without_a_reset_is_kept_a_minute() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            server.route(
+                &target(),
+                Reply::status(403).with_header("x-ratelimit-remaining", "0"),
+            );
+            server.route(&target(), Reply::ok(b"[]".to_vec()));
+            let mut session = with_feed(dir.path(), &server);
+            let first = session.update_check(None, false);
+            assert_eq!(first.error.as_ref().unwrap().code, "net.rateLimited");
+            assert_eq!(
+                first.rate_limited_until.as_deref(),
+                Some("2023-11-14T22:14:20Z")
+            );
+            assert!(!first.kept);
+            at(&mut session, before_minute);
+            let held = session.update_check(None, false);
+            assert!(held.kept);
+            assert_eq!(held.rate_limited_until, first.rate_limited_until);
+            assert_eq!(held.error.as_ref().unwrap().code, "net.rateLimited");
+            assert_eq!(server.requests().len(), 1);
+            at(&mut session, after_minute);
+            let retried = session.update_check(None, false);
+            assert!(!retried.kept);
+            assert!(retried.error.is_none() && retried.rate_limited_until.is_none());
+            assert_eq!(server.requests().len(), 2);
+        }
+
+        #[test]
+        fn an_offline_check_still_offers_this_files_update() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            installed(&folder);
+            let before = snapshot(&folder).unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let mut environment = feed_env(dir.path(), &server);
+            drop(server);
+            environment.running = Version::parse(NEXT).unwrap();
+            let path = dir.path().join("new-launcher");
+            fs::write(&path, launcher_bytes(NEXT)).unwrap();
+            environment.own = Sections::of_path(&path);
+            let session = Session::new(environment, &WindowArgs::default(), StartHint::None);
+            let status = session.update_check(Some(&folder), false);
+            assert_eq!(
+                status.offer,
+                UpdateOffer::Bundled {
+                    version: NEXT.into()
+                }
+            );
+            assert_eq!(status.installed.as_deref(), Some(VERSION));
+            assert_eq!(status.error.as_ref().unwrap().code, "net.offline");
+            assert!(!status.kept);
+            assert!(lock(&session.shared.check).is_none());
+            assert!(session.shared.prefs.read().update_check.is_none());
+            assert_eq!(snapshot(&folder).unwrap(), before);
+        }
+
+        #[test]
+        fn an_older_launcher_and_invalid_receipts_never_read_the_feed() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            server.route(&target(), Reply::ok(b"[]".to_vec()));
+            let session = with_feed(dir.path(), &server);
+            let folder = dir.path().join("newer-install");
+            InstallFixture::write(&folder, runtime(NEXT)).unwrap();
+            let before = snapshot(&folder).unwrap();
+            let status = session.update_check(Some(&folder), true);
+            assert_eq!(status.offer, UpdateOffer::None);
+            let error = status.error.as_ref().unwrap();
+            assert_eq!(error.code, "launcher.older");
+            assert_eq!(error.rule, "olderLauncher");
+            assert_eq!(
+                serde_json::to_value(&error.args).unwrap(),
+                json!({"installed": NEXT, "running": VERSION})
+            );
+            assert!(status.checked_at.is_none());
+            assert_eq!(snapshot(&folder).unwrap(), before);
+
+            let invalid = dir.path().join("invalid-install");
+            let fixture = installed(&invalid);
+            for receipt in [
+                json!({"broken":true}),
+                json!({"schema":2,"minLauncher":VERSION}),
+            ] {
+                fixture.write_receipt(&receipt).unwrap();
+                let before = snapshot(&invalid).unwrap();
+                let status = session.update_check(Some(&invalid), true);
+                assert_eq!(status.offer, UpdateOffer::None);
+                assert!(status.error.is_some() && status.checked_at.is_none());
+                assert_eq!(snapshot(&invalid).unwrap(), before);
+            }
+            assert!(server.requests().is_empty());
+        }
+
+        #[test]
+        fn an_auto_plan_for_a_newer_installation_keeps_the_typed_refusal() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let session = with_feed(dir.path(), &server);
+            let folder = dir.path().join("newer-install");
+            InstallFixture::write(&folder, runtime(NEXT)).unwrap();
+            session.given(&folder);
+            let before = snapshot(&folder).unwrap();
+            let error = session.plan_update(&folder, UpdateFrom::Auto).unwrap_err();
+            assert_eq!(error.code, "launcher.older");
+            assert_eq!(error.rule, "olderLauncher");
+            assert_eq!(
+                serde_json::to_value(&error.args).unwrap(),
+                json!({"installed": NEXT, "running": VERSION})
+            );
+            assert!(
+                error
+                    .actions
+                    .contains(&crate::error::Action::OpenInstalledLauncher)
+            );
+            assert_eq!(snapshot(&folder).unwrap(), before);
+            assert!(server.requests().is_empty());
+        }
+
+        #[test]
+        fn an_unsectioned_launcher_finds_its_release_for_an_older_installation() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            page(&server, "## Added\n- Downloadable runtime\n");
+            let mut inputs = feed_env(dir.path(), &server);
+            inputs.running = Version::parse(NEXT).unwrap();
+            let session = Session::new(inputs, &WindowArgs::default(), StartHint::None);
+            let folder = dir.path().join("install");
+            installed(&folder);
+            session.given(&folder);
+            let check = UpdateCheck::new(
+                updating::seconds(now()),
+                &session.shared.running,
+                platform(),
+                Answer::UpToDate,
+            );
+            assert!(
+                check
+                    .fresh(
+                        updating::seconds(now()),
+                        &session.shared.running,
+                        platform()
+                    )
+                    .is_some()
+            );
+            let value = serde_json::to_value(&check).unwrap();
+            session
+                .shared
+                .prefs
+                .update(|prefs| prefs.update_check = Some(value))
+                .unwrap();
+            *lock(&session.shared.check) = Some(check);
+            let before = snapshot(&folder).unwrap();
+            let status = session.update_check(Some(&folder), false);
+            assert!(!status.kept && status.error.is_none());
+            assert!(
+                matches!(status.offer, UpdateOffer::Release { version, tag, .. }
+                if version == NEXT && tag == format!("v{NEXT}"))
+            );
+            assert!(lock(&session.shared.check).is_none());
+            assert!(session.shared.prefs.read().update_check.is_none());
+            assert_eq!(server.requests().len(), 1);
+            let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+            assert_eq!(plan.from, VERSION);
+            assert_eq!(plan.to, NEXT);
+            assert!(
+                matches!(&plan.source, crate::view::update::UpdatePlanSource::Release { tag, .. }
+                if tag == &format!("v{NEXT}"))
+            );
+            assert!(matches!(lock(&session.plans).take(&plan.plan_id).unwrap(),
+                StoredPlan::Update { source: StoredSource::Release(release), .. }
+                    if release.version.to_string() == NEXT));
+            assert!(lock(&session.shared.check).is_none());
+            assert!(session.shared.prefs.read().update_check.is_none());
+            assert_eq!(server.requests().len(), 2);
+            assert_eq!(snapshot(&folder).unwrap(), before);
+        }
+
+        #[test]
+        fn a_kept_release_and_its_date_survive_the_next_start() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let session = with_feed(dir.path(), &server);
+            keep(&session, cached_release("## Added\n- Kept addition\n"));
+            let next_start = with_feed(dir.path(), &server);
+            let status = next_start.update_check(None, false);
+            assert!(status.kept && status.error.is_none());
+            assert_eq!(
+                status.offer,
+                UpdateOffer::Release {
+                    version: NEXT.into(),
+                    tag: format!("v{NEXT}"),
+                    download_bytes: 32,
+                    date: Some(DATE.into()),
+                }
+            );
+            let notes = next_start.release_notes(NEXT).unwrap();
+            assert_eq!(notes.date.as_deref(), Some(DATE));
+            assert_eq!(notes.added, ["Kept addition"]);
+            assert!(server.requests().is_empty());
+        }
+
+        #[test]
+        fn notes_past_their_bound_make_the_kept_answer_stale() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            page(&server, "## Added\n- Fresh addition\n");
+            let session = with_feed(dir.path(), &server);
+            keep(&session, cached_release(&"x".repeat(MAX_NOTES_LEN + 1)));
+            assert!(
+                lock(&session.shared.check)
+                    .as_ref()
+                    .unwrap()
+                    .fresh(
+                        updating::seconds(now()),
+                        &session.shared.running,
+                        platform()
+                    )
+                    .is_some()
+            );
+            let status = session.update_check(None, false);
+            assert!(!status.kept && status.error.is_none());
+            assert_eq!(server.requests().len(), 1);
+            assert_eq!(
+                session.release_notes(NEXT).unwrap().added,
+                ["Fresh addition"]
+            );
+            assert_eq!(server.requests().len(), 1);
+        }
+
+        #[test]
+        fn release_notes_read_the_loopback_date_and_plain_lists() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            page(
+                &server,
+                "# Release\nignored\n## Added\n- A synthetic addition\n  on two lines\n## Fixed\n- A synthetic fix\n## Other\n- Ignored\n",
+            );
+            let session = with_feed(dir.path(), &server);
+            let notes = session.release_notes(NEXT).unwrap();
+            assert_eq!(notes.version, NEXT);
+            assert_eq!(notes.date.as_deref(), Some(DATE));
+            assert_eq!(notes.added, ["A synthetic addition on two lines"]);
+            assert_eq!(notes.fixed, ["A synthetic fix"]);
+            assert_eq!(session.release_notes(NEXT).unwrap(), notes);
+            assert_eq!(server.requests().len(), 1);
+            assert_eq!(
+                session.release_notes("not a version").unwrap_err().rule,
+                "notesUnavailable"
+            );
+            assert_eq!(server.requests().len(), 1);
+        }
+
+        #[test]
+        fn release_notes_are_asked_for_again_when_the_hour_expires() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            page(&server, "## Fixed\n- First answer\n");
+            page(&server, "## Fixed\n- Refreshed answer\n");
+            let mut session = with_feed(dir.path(), &server);
+            assert_eq!(session.release_notes(NEXT).unwrap().fixed, ["First answer"]);
+            at(&mut session, before_hour);
+            assert_eq!(session.release_notes(NEXT).unwrap().fixed, ["First answer"]);
+            assert_eq!(server.requests().len(), 1);
+            at(&mut session, after_hour);
+            assert_eq!(
+                session.release_notes(NEXT).unwrap().fixed,
+                ["Refreshed answer"]
+            );
+            assert_eq!(server.requests().len(), 2);
+        }
+
+        #[test]
+        fn release_notes_match_the_requested_build_metadata_exactly() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            for (version, note) in [("1.0.1+build.a", "Build A"), ("1.0.1+build.b", "Build B")] {
+                let mut row = ReleaseRow::new_line(
+                    &server.base(),
+                    version,
+                    platform().as_str(),
+                    b"synthetic launcher",
+                    Some(b"synthetic signature"),
+                );
+                row.body = Some(format!("## Fixed\n- {note}\n"));
+                server.route(&target(), Reply::ok(gdl_fixtures::page(&[row])));
+            }
+            let session = with_feed(dir.path(), &server);
+            let first = session.release_notes("1.0.1+build.a").unwrap();
+            assert_eq!(first.version, "1.0.1+build.a");
+            assert_eq!(first.fixed, ["Build A"]);
+            let second = session.release_notes("1.0.1+build.b").unwrap();
+            assert_eq!(second.version, "1.0.1+build.b");
+            assert_eq!(second.fixed, ["Build B"]);
+            assert_eq!(session.release_notes("1.0.1+build.b").unwrap(), second);
+            assert_eq!(server.requests().len(), 2);
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn the_forwarded_newer_file_is_offered_and_planned() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            server.route(&target(), Reply::ok(b"[]".to_vec()));
+            let session = with_feed(dir.path(), &server);
+            let folder = dir.path().join("install");
+            installed(&folder);
+            session.given(&folder);
+            let offered = dir.path().join("new-launcher.exe");
+            fs::write(&offered, launcher_bytes(NEXT)).unwrap();
+            let view = session.offer_launcher(&offered).unwrap();
+            assert_eq!(view.path, shown(&offered));
+            assert_eq!(view.version, NEXT);
+            assert!(session.offer_launcher(&offered).is_none());
+            assert_eq!(
+                lock(&session.offered).as_ref(),
+                Some(&(offered.clone(), Version::parse(NEXT).unwrap()))
+            );
+            assert_eq!(
+                session.update_check(Some(&folder), false).offer,
+                UpdateOffer::Offered {
+                    path: shown(&offered),
+                    version: NEXT.into(),
+                }
+            );
+            let plan = session.plan_update(&folder, UpdateFrom::Offered).unwrap();
+            assert_eq!(plan.from, VERSION);
+            assert_eq!(plan.to, NEXT);
+            assert!(
+                matches!(plan.source, crate::view::update::UpdatePlanSource::Offered { path, .. } if path == shown(&offered))
+            );
+            assert!(matches!(lock(&session.plans).take(&plan.plan_id).unwrap(),
+                StoredPlan::Update { source: StoredSource::Offered { path, version }, .. }
+                    if path == offered && version.to_string() == NEXT));
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn a_bare_argv0_and_linked_offered_path_are_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let session = with_feed(dir.path(), &server);
+            for path in ["launcher.exe", "./launcher.exe", r"sub\launcher.exe"] {
+                assert!(session.offer_launcher(Path::new(path)).is_none());
+            }
+            let target = dir.path().join("real");
+            fs::create_dir(&target).unwrap();
+            fs::write(target.join("launcher.exe"), launcher_bytes(NEXT)).unwrap();
+            let before = snapshot(&target).unwrap();
+            let link = dir.path().join("linked");
+            link_folder(&link, &target).unwrap();
+            assert!(session.offer_launcher(&link.join("launcher.exe")).is_none());
+            assert!(lock(&session.offered).is_none());
+            assert_eq!(snapshot(&target).unwrap(), before);
+            assert!(server.requests().is_empty());
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn a_forwarded_file_with_different_build_metadata_is_a_new_offer() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let session = with_feed(dir.path(), &server);
+            let path = dir.path().join("forwarded-launcher.exe");
+            for version in ["1.0.1+build.a", "1.0.1+build.b"] {
+                fs::write(&path, launcher_bytes(version)).unwrap();
+                let offer = session.offer_launcher(&path).unwrap();
+                assert_eq!(offer.version, version);
+                assert_eq!(offer.path, shown(&path));
+                assert!(session.offer_launcher(&path).is_none());
+                assert_eq!(
+                    lock(&session.offered).as_ref().unwrap().1.to_string(),
+                    version
+                );
+            }
+            assert!(server.requests().is_empty());
+        }
+
+        #[cfg(not(windows))]
+        #[test]
+        fn nothing_is_offered_on_linux() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let session = with_feed(dir.path(), &server);
+            let path = dir.path().join("new-launcher");
+            fs::write(&path, launcher_bytes(NEXT)).unwrap();
+            let before = fs::read(&path).unwrap();
+            assert!(session.offer_launcher(&path).is_none());
+            assert!(session.offer_launcher(Path::new("new-launcher")).is_none());
+            assert!(lock(&session.offered).is_none());
+            assert_eq!(fs::read(path).unwrap(), before);
+            assert!(server.requests().is_empty());
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn a_linked_offered_file_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let session = with_feed(dir.path(), &server);
+            let target = dir.path().join("real-launcher.exe");
+            fs::write(&target, launcher_bytes(NEXT)).unwrap();
+            let before = fs::read(&target).unwrap();
+            let link = dir.path().join("linked-launcher.exe");
+            if !gdl_fixtures::symlink_file_where_allowed(&link, &target) {
+                return;
+            }
+            assert!(session.offer_launcher(&link).is_none());
+            assert!(lock(&session.offered).is_none());
+            assert_eq!(fs::read(&target).unwrap(), before);
+            assert!(fs::symlink_metadata(link).unwrap().file_type().is_symlink());
+            assert!(server.requests().is_empty());
+        }
     }
 
     pub(crate) fn shapes() -> Value {

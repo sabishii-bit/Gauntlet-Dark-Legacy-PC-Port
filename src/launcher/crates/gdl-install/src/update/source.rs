@@ -1,8 +1,9 @@
 //! Where an update takes the new release from: the launcher file that runs, which carries the
-//! release it was built with, or a release the feed found, whose checksum list and launcher file
-//! are downloaded into a folder of the state folder's and checked before anything else of it is
-//! read. Either launcher file's sections are read against their table before anything of the
-//! runtime is trusted, its runtime is held to the release it is said to carry, and the whole file
+//! release it was built with, another launcher file offered to it, or a release the feed found,
+//! whose checksum list and launcher file are downloaded into a folder of the state folder's and
+//! checked before anything else of it is read. Each launcher file's sections are read against
+//! their table before anything of the runtime is trusted, its runtime is held to the release it
+//! is said to carry, and the whole file
 //! is copied as the new launcher copy. A release's Linux launcher file is an archive of the program
 //! alone, whose one member is read out beside it and held to the rules the alpha's updater held its
 //! own archive to.
@@ -67,6 +68,13 @@ pub enum UpdateSource<'a> {
     /// This launcher file, through the handle it opened as it started, which reads the file that
     /// started even once another has taken its path.
     Bundled(&'a mut Sections<File>),
+    /// Another launcher file offered to this launcher, held to the version selected from it.
+    Offered {
+        /// The opened file, retained from the choice through the update.
+        sections: &'a mut Sections<File>,
+        /// The selected version, independent of the launcher that runs the update.
+        version: &'a Version,
+    },
     /// A release the feed found, whose checksum list and launcher file the update fetches through
     /// `files`: the feed, or a test's stand-in that holds the files itself.
     Release {
@@ -79,11 +87,12 @@ pub enum UpdateSource<'a> {
 
 impl UpdateSource<'_> {
     /// The version of the release the source brings, for the launcher of version `running`: the
-    /// launcher file that runs carries the runtime of its own version alone, and a release's
-    /// launcher file must carry the release's own.
+    /// launcher file that runs carries the runtime of its own version alone, and an offered or
+    /// downloaded launcher file must carry its selected release.
     pub(super) fn version<'v>(&'v self, running: &'v Version) -> &'v Version {
         match self {
             UpdateSource::Bundled(_) => running,
+            UpdateSource::Offered { version, .. } => version,
             UpdateSource::Release { release, .. } => &release.version,
         }
     }
@@ -93,6 +102,13 @@ impl UpdateSource<'_> {
 pub(super) enum LauncherFile<'s> {
     /// The launcher file that runs, whose runtime is of the running launcher's version.
     Own(&'s mut Sections<File>),
+    /// An offered launcher file, held to its selected version.
+    Offered {
+        /// The file retained from the choice through the update.
+        sections: &'s mut Sections<File>,
+        /// The selected version, independent of the launcher running the update.
+        version: &'s Version,
+    },
     /// A release's launcher file, downloaded and checked.
     Downloaded(&'s Download<'s>),
 }
@@ -244,38 +260,51 @@ impl Update<'_> {
     /// table, at most a block at a time, with the job's cancel looked at before each and its
     /// progress told after; held, as a plan holds it, to the one it is said to carry: of this
     /// program's platform, and of the running launcher's version as text for the launcher file
-    /// that runs, or of `release`'s for a release's, whose game must be the installed one's too. A
-    /// release's launcher file that carries another release is [`UpdateError::SourceMismatch`].
+    /// that runs, or of `selected` for an offered or downloaded file, whose game must be the
+    /// installed one's too. A selected file that carries another release is
+    /// [`UpdateError::SourceMismatch`].
     pub(super) fn verified_runtime<'s>(
         &self,
         sections: &'s mut Sections<File>,
-        release: Option<&Release>,
+        selected: Option<&Version>,
     ) -> Result<Payload<SectionView<'s, File>>, UpdateError> {
         sections.verify(&self.job).map_err(sections_error)?;
         let payload = sections.runtime().map_err(payload_error)?;
-        let Some(release) = release else {
+        let Some(selected) = selected else {
             payload
                 .for_launcher(&self.running.to_string())
                 .map_err(payload_error)?;
             return Ok(payload);
         };
-        payload
-            .for_launcher(&release.version.to_string())
-            .map_err(|error| match error {
-                PayloadError::OtherPlatform { .. } | PayloadError::OtherVersion { .. } => {
-                    mismatch(&error)
-                }
-                other => payload_error(other),
-            })?;
-        let carried = &payload.build_info().executable;
-        if *carried != self.installed.executable {
-            return Err(mismatch(&format_args!(
-                "its game is {carried}, not {}",
-                self.installed.executable
-            )));
-        }
+        selected_runtime(&payload, selected, Some(&self.installed.executable))?;
         Ok(payload)
     }
+}
+
+/// Holds an offered or downloaded runtime to its selected version and this program's platform,
+/// and to the installed game's name when the installation's record can be read.
+pub(super) fn selected_runtime<R: Read + Seek>(
+    payload: &Payload<R>,
+    selected: &Version,
+    executable: Option<&str>,
+) -> Result<(), UpdateError> {
+    payload
+        .for_launcher(&selected.to_string())
+        .map_err(|error| match error {
+            PayloadError::OtherPlatform { .. } | PayloadError::OtherVersion { .. } => {
+                mismatch(&error)
+            }
+            other => payload_error(other),
+        })?;
+    let carried = &payload.build_info().executable;
+    if let Some(executable) = executable
+        && carried.as_str() != executable
+    {
+        return Err(mismatch(&format_args!(
+            "its game is {carried}, not {executable}"
+        )));
+    }
+    Ok(())
 }
 
 /// The refusal of a release whose files are not the ones the update asked for, for `detail`.

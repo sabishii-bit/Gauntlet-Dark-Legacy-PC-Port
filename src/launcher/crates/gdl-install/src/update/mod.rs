@@ -120,8 +120,8 @@ pub struct UpdatePlan {
 /// Where an update would take the new release from, as a plan tells it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SourceSummary {
-    /// The launcher file that runs, which carries the release and is copied whole as the new
-    /// launcher copy.
+    /// An opened local launcher file, running or offered, which carries the release and is
+    /// copied whole as the new launcher copy.
     Bundled {
         /// How many bytes the launcher file holds.
         file_len: u64,
@@ -139,6 +139,13 @@ pub enum SourceSummary {
 pub enum PlanSource<'a> {
     /// The launcher file that runs, through the handle it opened as it started.
     Bundled(&'a mut Sections<File>),
+    /// Another launcher file offered to this launcher, held to the version selected from it.
+    Offered {
+        /// The opened file, retained from the choice through the update.
+        sections: &'a mut Sections<File>,
+        /// The selected version, independent of the launcher that plans the update.
+        version: &'a Version,
+    },
     /// A release the feed found.
     Release(&'a Release),
 }
@@ -168,6 +175,9 @@ pub enum PlanSource<'a> {
 /// receipt records no disc icon has its executable staged whatever its bytes, so that the update
 /// sets the icon. The room it needs counts what the update stages for the game's probe beside
 /// what it moves. From a release, nothing of the runtime is known before its download.
+/// An offered local launcher file is measured as the running file is, but held to its selected
+/// version and the installed game's name; the running launcher's version still governs every
+/// refusal of installed state.
 pub fn plan_update(
     root: &Path,
     running: &Version,
@@ -186,13 +196,29 @@ pub fn plan_update(
             installed: from.to_string().into(),
         });
     }
+    let offered = match &source {
+        PlanSource::Offered { version, .. } => Some(*version),
+        _ => None,
+    };
     let (to, source, changes, needed_bytes) = match source {
-        PlanSource::Bundled(launcher) => {
+        PlanSource::Bundled(launcher)
+        | PlanSource::Offered {
+            sections: launcher, ..
+        } => {
             let file_len = launcher.file_len();
             let payload = launcher.runtime().map_err(UpdateError::Runtime)?;
-            payload
-                .for_launcher(&running.to_string())
-                .map_err(UpdateError::Runtime)?;
+            match offered {
+                Some(selected) => source::selected_runtime(
+                    &payload,
+                    selected,
+                    installed
+                        .as_ref()
+                        .map(|(record, _)| record.executable.as_str()),
+                )?,
+                None => payload
+                    .for_launcher(&running.to_string())
+                    .map_err(UpdateError::Runtime)?,
+            }
             let to = payload.build_info().version();
             let summary = SourceSummary::Bundled { file_len };
             match &installed {
@@ -627,6 +653,9 @@ pub(crate) fn update_with(
         UpdateSource::Bundled(sections) => update
             .stage(LauncherFile::Own(sections))
             .and_then(|staged| update.swap(staged, lock, recovered)),
+        UpdateSource::Offered { sections, version } => update
+            .stage(LauncherFile::Offered { sections, version })
+            .and_then(|staged| update.swap(staged, lock, recovered)),
         UpdateSource::Release { files, release } => {
             update.apply_release(files, release, lock, recovered)
         }
@@ -777,9 +806,9 @@ pub enum UpdateError {
     /// published for it.
     #[error(transparent)]
     Release(ReleaseError),
-    /// A release's launcher file carries another release than its own: another version, another
-    /// platform or another game.
-    #[error("Downloaded runtime does not match the selected version and platform: {detail}")]
+    /// An offered or downloaded launcher file carries another release than the one selected:
+    /// another version, another platform or another game.
+    #[error("Runtime does not match the selected version and platform: {detail}")]
     SourceMismatch {
         /// What it carries instead.
         detail: Box<str>,
@@ -1147,6 +1176,7 @@ mod tests {
             checksums: asset(checksums_asset(&to, platform), 300),
             signature: None,
             notes: None,
+            published: None,
         };
         let plan = plan_update(
             &fixture.root,
@@ -1433,7 +1463,7 @@ mod tests {
                     detail: "the release is for linux-x64, not windows-x64".into(),
                 },
                 "sourceMismatch",
-                "Downloaded runtime does not match the selected version and platform: the \
+                "Runtime does not match the selected version and platform: the \
                  release is for linux-x64, not windows-x64"
                     .to_owned(),
             ),
@@ -1920,6 +1950,25 @@ mod tests {
         update_by(fixture, source, running, &job, settings)
     }
 
+    /// Updates from a selected local file with synthetic probes and shell notification.
+    fn update_offered(
+        fixture: &InstallFixture,
+        sections: &mut Sections<File>,
+        selected: &Version,
+        running: &Version,
+        job: &Job<'_>,
+    ) -> Result<UpdateOutcome, UpdateFailure> {
+        let request = UpdateRequest {
+            root: &fixture.root,
+            running,
+            source: UpdateSource::Offered {
+                sections,
+                version: selected,
+            },
+        };
+        update_with(request, job, &standing_in(&NoFaults, &answering))
+    }
+
     /// The update that `result` says stands.
     #[track_caller]
     pub(super) fn updated(result: Result<UpdateOutcome, UpdateFailure>) -> Updated {
@@ -2348,6 +2397,212 @@ mod tests {
         );
     }
 
+    #[test]
+    fn an_offered_file_plans_and_installs_its_selected_release_without_downloading() {
+        let (dir, fixture) = players_installation();
+        let (source_path, mut source) =
+            bundled_as(dir.path(), "offered-launcher", &fixture.runtime.next(NEXT));
+        let source_bytes = fs::read(&source_path).unwrap();
+        let selected = version(NEXT);
+        let running = version(INSTALLED);
+        let before = snapshot(dir.path()).unwrap();
+        let plan = plan_update(
+            &fixture.root,
+            &running,
+            PlanSource::Offered {
+                sections: &mut source,
+                version: &selected,
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.from, running);
+        assert_eq!(plan.to, selected);
+        assert_eq!(
+            plan.source,
+            SourceSummary::Bundled {
+                file_len: source.file_len()
+            }
+        );
+        assert!(plan.changes.is_some());
+        assert!(plan.needed_bytes.is_some());
+        assert_eq!(snapshot(dir.path()).unwrap(), before);
+
+        let heard = Heard::new(&|_| {});
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &heard,
+        };
+        let done = updated(update_offered(
+            &fixture,
+            &mut source,
+            &selected,
+            &running,
+            &job,
+        ));
+        assert_eq!((done.from, done.to), (running, selected));
+        assert_eq!(done.retired, RetiredCopy::Removed);
+        assert_eq!(
+            fs::read(fixture.root.join(launcher_copy())).unwrap(),
+            source_bytes
+        );
+        assert_eq!(fs::read(&source_path).unwrap(), source_bytes);
+        assert_eq!(
+            done.receipt.launcher.sha256,
+            Sha256Digest::of(&source_bytes).hex()
+        );
+        assert_eq!(done.receipt.min_launcher, crate::compat::MIN_LAUNCHER);
+        assert!(downloads(&fixture.root).is_empty());
+        let told = heard.told();
+        assert!(!told.contains(&Told::Phase(super::DOWNLOAD.0)), "{told:?}");
+        for phase in [super::VERIFY_DOWNLOAD, super::STAGE, SWAP, CLEANUP] {
+            assert!(told.contains(&Told::Phase(phase.0)), "{told:?}");
+        }
+    }
+
+    #[test]
+    fn an_offered_file_must_match_its_selected_version_and_platform() {
+        let (dir, fixture) = players_installation();
+        let running = version(INSTALLED);
+        let selected = version(NEXT);
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        for (name, runtime) in [
+            ("other-version", fixture.runtime.next(LATER)),
+            (
+                "other-platform",
+                RuntimeFiles::standard(other_platform().as_str(), NEXT),
+            ),
+        ] {
+            let (_, mut source) = bundled_as(dir.path(), name, &runtime);
+            let before = as_it_is(&fixture.root);
+            let plan = plan_update(
+                &fixture.root,
+                &running,
+                PlanSource::Offered {
+                    sections: &mut source,
+                    version: &selected,
+                },
+            );
+            assert!(
+                matches!(plan, Err(UpdateError::SourceMismatch { .. })),
+                "{plan:?}"
+            );
+            let failure = failed(update_offered(
+                &fixture,
+                &mut source,
+                &selected,
+                &running,
+                &job,
+            ));
+            assert!(
+                matches!(failure.error, UpdateError::SourceMismatch { .. }),
+                "{failure:?}"
+            );
+            assert_eq!(failure.changes, Changes::None);
+            assert_eq!(as_it_is(&fixture.root), before);
+        }
+    }
+
+    #[test]
+    fn an_offered_version_does_not_authorise_an_older_running_launcher() {
+        let (dir, fixture) = installation_of(NEXT);
+        let mut source = bundled(dir.path(), &fixture.runtime.next(LATER));
+        let running = version(INSTALLED);
+        let selected = version(LATER);
+        let before = as_it_is(&fixture.root);
+        let plan = plan_update(
+            &fixture.root,
+            &running,
+            PlanSource::Offered {
+                sections: &mut source,
+                version: &selected,
+            },
+        );
+        assert!(
+            matches!(plan, Err(UpdateError::OlderLauncher { .. })),
+            "{plan:?}"
+        );
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        let failure = failed(update_offered(
+            &fixture,
+            &mut source,
+            &selected,
+            &running,
+            &job,
+        ));
+        match &failure.error {
+            UpdateError::OlderLauncher { running, installed } => {
+                assert_eq!((&**running, &**installed), (INSTALLED, NEXT));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(failure.changes, Changes::None);
+        assert_eq!(as_it_is(&fixture.root), before);
+    }
+
+    #[test]
+    fn an_offered_version_does_not_authorise_a_later_launchers_state() {
+        for receipt in [true, false] {
+            let (dir, fixture) = installation_of(INSTALLED);
+            let mut source = bundled(dir.path(), &fixture.runtime.next(LATER));
+            let running = version(INSTALLED);
+            let selected = version(LATER);
+            if receipt {
+                let mut later = fixture.receipt();
+                later["minLauncher"] = json!(NEXT);
+                fixture.write_receipt(&later).unwrap();
+            } else {
+                let journals = fixture.root.join(STATE_DIR).join(JOURNAL_DIR);
+                fs::create_dir_all(&journals).unwrap();
+                let later = json!({"schema": 1, "minLauncher": NEXT});
+                fs::write(journals.join(INSTALL_JOURNAL), later.to_string()).unwrap();
+            }
+            let before = as_it_is(&fixture.root);
+            let journal = fixture
+                .root
+                .join(STATE_DIR)
+                .join(JOURNAL_DIR)
+                .join(INSTALL_JOURNAL);
+            let journal_before = fs::read(&journal).ok();
+            let plan = plan_update(
+                &fixture.root,
+                &running,
+                PlanSource::Offered {
+                    sections: &mut source,
+                    version: &selected,
+                },
+            );
+            assert!(matches!(plan, Err(UpdateError::NewerLauncher)), "{plan:?}");
+            let cancel = Cancel::default();
+            let job = Job {
+                cancel: &cancel,
+                progress: &NoProgress,
+            };
+            let failure = failed(update_offered(
+                &fixture,
+                &mut source,
+                &selected,
+                &running,
+                &job,
+            ));
+            assert!(
+                matches!(failure.error, UpdateError::NewerLauncher),
+                "{failure:?}"
+            );
+            assert_eq!(failure.changes, Changes::None);
+            assert_eq!(as_it_is(&fixture.root), before);
+            assert_eq!(fs::read(&journal).ok(), journal_before);
+        }
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_zone_identifier_does_not_follow_the_updated_launcher_copy() {
@@ -2449,6 +2704,7 @@ mod tests {
             checksums: asset_of(&to, checksums_asset(&to, platform), &list),
             signature: None,
             notes: None,
+            published: None,
         };
         let held = HeldRelease {
             list,

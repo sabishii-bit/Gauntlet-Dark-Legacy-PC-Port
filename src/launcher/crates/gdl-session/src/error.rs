@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use gdl_files::{FilesError, Hold, MAX_INSTALL_ROOT_UTF16};
 use gdl_install::{
     Blocker, Changes, DestinationError, GameUseError, IconError, InstallError, InstallFailure,
-    LockError, PayloadError, RecoverError, RecoveryError, SectionsError, Warning,
+    LockError, PayloadError, RecoverError, RecoveryError, SectionsError, UpdateError,
+    UpdateFailure, Warning,
 };
 use gdl_media::MediaError;
+use gdl_release::ReleaseError;
 use serde::Serialize;
 
 use crate::codes;
@@ -36,6 +38,12 @@ pub enum SessionError {
     PathNotGiven { path: PathBuf },
     #[error("The launcher file carries no runtime")]
     NoRuntime,
+    #[error("No forwarded launcher file is available")]
+    NotOffered,
+    #[error("No newer update source is available")]
+    NoUpdate,
+    #[error("No release notes are available for {version}")]
+    NotesUnavailable { version: String },
     #[error(transparent)]
     Prefs(#[from] PrefsError),
     #[error(transparent)]
@@ -54,6 +62,9 @@ impl SessionError {
             Self::PathRefused { .. } => "pathRefused",
             Self::PathNotGiven { .. } => "pathNotGiven",
             Self::NoRuntime => "noRuntime",
+            Self::NotOffered => "notOffered",
+            Self::NoUpdate => "noUpdate",
+            Self::NotesUnavailable { .. } => "notesUnavailable",
             Self::Prefs(error) => error.rule(),
             Self::DefaultFolderUnavailable(error) => error.rule(),
         }
@@ -107,10 +118,13 @@ impl LauncherError {
                 path_args(path)
             }
             SessionError::PathRefused { given } => text_arg("given", given),
+            SessionError::NotesUnavailable { version } => text_arg("version", version),
             SessionError::Prefs(PrefsError::Files(error)) => files_args(error),
             SessionError::JobRunning
             | SessionError::Panicked { .. }
             | SessionError::NoRuntime
+            | SessionError::NotOffered
+            | SessionError::NoUpdate
             | SessionError::Prefs(PrefsError::Busy)
             | SessionError::DefaultFolderUnavailable(_) => BTreeMap::new(),
         };
@@ -141,6 +155,48 @@ impl LauncherError {
         let mut error = Self::install_plan(&failure.error);
         error.changes = Some(failure.changes.into());
         error
+    }
+
+    /// A release refusal preserves the feed's values without treating its detail as words.
+    pub(crate) fn release(error: &ReleaseError) -> Self {
+        Self::from_report(
+            codes::release(error),
+            error.rule(),
+            release_args(error),
+            error.to_string(),
+            codes::ActionContext::Installation,
+        )
+    }
+
+    /// An update's plan keeps the nested refusal and the actions for an existing installation.
+    pub(crate) fn update_plan(error: &UpdateError) -> Self {
+        if let UpdateError::Receipt(error) = error {
+            return Self::receipt(error, codes::ActionContext::Installation);
+        }
+        if let UpdateError::Recover(error) = error {
+            let mut problem = Self::recover(error);
+            problem.changes = None;
+            return problem;
+        }
+        let rule = if matches!(error, UpdateError::Game(GameUseError::NotWritable { .. })) {
+            "executableNotWritable"
+        } else {
+            error.rule()
+        };
+        Self::from_report(
+            codes::update(error),
+            rule,
+            update_args(error),
+            error.to_string(),
+            codes::ActionContext::Installation,
+        )
+    }
+
+    /// A failed update keeps the library's account of what it changed or left for recovery.
+    pub(crate) fn update(failure: &UpdateFailure) -> Self {
+        let mut problem = Self::update_plan(&failure.error);
+        problem.changes = Some(failure.changes.into());
+        problem
     }
 
     /// A failed recovery keeps the journals it could not finish for another attempt.
@@ -464,6 +520,94 @@ fn install_args(error: &InstallError) -> BTreeMap<&'static str, ArgValue> {
     }
 }
 
+fn release_args(error: &ReleaseError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        ReleaseError::Status { status, url } => BTreeMap::from([
+            ("status", ArgValue::Number(i64::from(*status))),
+            ("url", ArgValue::Text(url.to_string())),
+        ]),
+        ReleaseError::RateLimited { reset_at } => {
+            let until = reset_at.unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| elapsed.as_secs())
+                    .saturating_add(gdl_release::SECONDARY_LIMIT_WAIT)
+            });
+            let mut args = text_arg("until", &crate::updating::time_text(until));
+            if let Some(reset_at) = reset_at {
+                args.insert("resetAt", ArgValue::from(*reset_at));
+            }
+            args
+        }
+        ReleaseError::UntrustedHost { url } | ReleaseError::Redirects { url } => {
+            text_arg("url", url)
+        }
+        ReleaseError::AssetList { tag } => text_arg("tag", tag),
+        ReleaseError::Incomplete { asset }
+        | ReleaseError::Ambiguous { asset }
+        | ReleaseError::Oversize { asset }
+        | ReleaseError::Corrupt { asset }
+        | ReleaseError::ChecksumMismatch { asset } => text_arg("asset", asset),
+        ReleaseError::Io { path, .. } => path_args(path),
+        ReleaseError::Offline { .. }
+        | ReleaseError::Failed { .. }
+        | ReleaseError::ResponseTooLarge
+        | ReleaseError::InvalidResponse { .. }
+        | ReleaseError::TooManyReleases
+        | ReleaseError::ChecksumList { .. }
+        | ReleaseError::Signature { .. }
+        | ReleaseError::Proxy { .. }
+        | ReleaseError::Cancelled => BTreeMap::new(),
+    }
+}
+
+fn update_args(error: &UpdateError) -> BTreeMap<&'static str, ArgValue> {
+    match error {
+        UpdateError::Lock(error) => lock_args(error),
+        UpdateError::Recover(error) => recover_args(error),
+        UpdateError::Receipt(error) => {
+            LauncherError::receipt(error, codes::ActionContext::Installation).args
+        }
+        UpdateError::OlderLauncher { running, installed } => BTreeMap::from([
+            ("running", ArgValue::Text(running.to_string())),
+            ("installed", ArgValue::Text(installed.to_string())),
+        ]),
+        UpdateError::Source(error) => sections_args(error),
+        UpdateError::Runtime(error) => payload_args(error),
+        UpdateError::Release(error) => release_args(error),
+        UpdateError::InstalledNames { name }
+        | UpdateError::Unowned { name }
+        | UpdateError::OwnedFileChanged { name }
+        | UpdateError::Changed { name } => text_arg("name", name),
+        UpdateError::CaseChange { old, new } => BTreeMap::from([
+            ("old", ArgValue::Text(old.to_string())),
+            ("new", ArgValue::Text(new.to_string())),
+        ]),
+        UpdateError::Links { path }
+        | UpdateError::Game(GameUseError::NotWritable { path } | GameUseError::Io { path, .. })
+        | UpdateError::Icon(IconError::Embed { path, .. } | IconError::Rehash { path, .. })
+        | UpdateError::Io { path, .. } => path_args(path),
+        UpdateError::Space { needed, available } => BTreeMap::from([
+            ("needed", ArgValue::from(*needed)),
+            ("available", ArgValue::from(*available)),
+        ]),
+        UpdateError::Icon(IconError::Tpl(error)) => media_args(error),
+        UpdateError::JournalTooLarge { limit } => {
+            BTreeMap::from([("limit", ArgValue::from(*limit))])
+        }
+        UpdateError::Files(error) => files_args(error),
+        UpdateError::NewerLauncher
+        | UpdateError::CleanupPending
+        | UpdateError::SourceMismatch { .. }
+        | UpdateError::Archive { .. }
+        | UpdateError::Game(GameUseError::Running | GameUseError::Missing)
+        | UpdateError::ProbeRefused { .. }
+        | UpdateError::Icon(IconError::Decoded)
+        | UpdateError::Inconsistent { .. }
+        | UpdateError::Cancelled => BTreeMap::new(),
+    }
+}
+
 fn recover_args(error: &RecoverError) -> BTreeMap<&'static str, ArgValue> {
     match error {
         RecoverError::Lock(error) | RecoverError::Install(RecoveryError::Lock(error)) => {
@@ -523,10 +667,11 @@ pub(crate) mod tests {
     use gdl_files::{DISC_NAMES, FilesError, Hold, RelPath};
     use gdl_install::{
         Blocker, Changes, DestinationError, GameUseError, IconError, InstallError, InstallFailure,
-        KnownFolder, LockError, PayloadError, RecoverError, RecoveryError, SectionsError, Warning,
+        KnownFolder, LockError, PayloadError, ReceiptError, RecoverError, RecoveryError,
+        SectionsError, UpdateError, UpdateFailure, Warning,
     };
     use gdl_media::{GameCubeRule, MediaError};
-    use gdl_release::Platform;
+    use gdl_release::{Platform, ReleaseError};
     use serde_json::{Value, json};
 
     use crate::prefs::PrefsError;
@@ -574,6 +719,21 @@ pub(crate) mod tests {
                 "payload.damaged",
                 "noRuntime",
                 json!({}),
+            ),
+            (
+                SessionError::NotOffered,
+                "internal",
+                "notOffered",
+                json!({}),
+            ),
+            (SessionError::NoUpdate, "internal", "noUpdate", json!({})),
+            (
+                SessionError::NotesUnavailable {
+                    version: "1.0.1".into(),
+                },
+                "internal",
+                "notesUnavailable",
+                json!({"version": "1.0.1"}),
             ),
             (
                 SessionError::Prefs(PrefsError::Busy),
@@ -859,6 +1019,228 @@ pub(crate) mod tests {
             serde_json::to_value(problem.args).unwrap(),
             json!({"running": "1.0.0-beta", "installed": "1.0.1"})
         );
+    }
+
+    #[test]
+    fn release_refusals_keep_the_feed_values_and_time_as_utc() {
+        for (error, args) in [
+            (
+                ReleaseError::Status {
+                    status: 503,
+                    url: "https://api.github.com/releases".into(),
+                },
+                json!({"status": 503, "url": "https://api.github.com/releases"}),
+            ),
+            (
+                ReleaseError::RateLimited { reset_at: Some(60) },
+                json!({"resetAt": 60, "until": "1970-01-01T00:01:00Z"}),
+            ),
+            (
+                ReleaseError::UntrustedHost {
+                    url: "http://refused.invalid".into(),
+                },
+                json!({"url": "http://refused.invalid"}),
+            ),
+            (
+                ReleaseError::Redirects {
+                    url: "https://api.github.com/releases".into(),
+                },
+                json!({"url": "https://api.github.com/releases"}),
+            ),
+            (
+                ReleaseError::AssetList {
+                    tag: "v1.0.1".into(),
+                },
+                json!({"tag": "v1.0.1"}),
+            ),
+            (
+                ReleaseError::Incomplete {
+                    asset: "launcher.zip".into(),
+                },
+                json!({"asset": "launcher.zip"}),
+            ),
+            (
+                ReleaseError::Ambiguous {
+                    asset: "launcher.zip".into(),
+                },
+                json!({"asset": "launcher.zip"}),
+            ),
+            (
+                ReleaseError::Oversize {
+                    asset: "launcher.zip".into(),
+                },
+                json!({"asset": "launcher.zip"}),
+            ),
+            (
+                ReleaseError::Corrupt {
+                    asset: "launcher.zip".into(),
+                },
+                json!({"asset": "launcher.zip"}),
+            ),
+            (
+                ReleaseError::ChecksumMismatch {
+                    asset: "launcher.zip".into(),
+                },
+                json!({"asset": "launcher.zip"}),
+            ),
+            (
+                ReleaseError::Io {
+                    path: "/synthetic/download".into(),
+                    source: io::ErrorKind::StorageFull.into(),
+                },
+                json!({"path": "/synthetic/download"}),
+            ),
+        ] {
+            let problem = LauncherError::release(&error);
+            assert_eq!(
+                serde_json::to_value(problem.args).unwrap(),
+                args,
+                "{error:?}"
+            );
+            assert_eq!(problem.rule, error.rule());
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(problem.changes, None);
+        }
+        let error = ReleaseError::Failed {
+            detail: "technical diagnostic 🙂".repeat(200).into(),
+        };
+        let problem = LauncherError::release(&error);
+        assert_eq!(problem.detail, error.to_string());
+        assert!(problem.args.is_empty());
+        assert_eq!(problem.actions, [Action::Retry]);
+    }
+
+    #[test]
+    fn update_refusals_keep_their_values_and_installation_actions() {
+        for (error, args) in [
+            (
+                UpdateError::OlderLauncher {
+                    running: "1.0.0-beta".into(),
+                    installed: "1.0.1".into(),
+                },
+                json!({"running": "1.0.0-beta", "installed": "1.0.1"}),
+            ),
+            (
+                UpdateError::InstalledNames {
+                    name: "player-file".into(),
+                },
+                json!({"name": "player-file"}),
+            ),
+            (
+                UpdateError::Unowned {
+                    name: "player-file".into(),
+                },
+                json!({"name": "player-file"}),
+            ),
+            (
+                UpdateError::OwnedFileChanged {
+                    name: "runtime-file".into(),
+                },
+                json!({"name": "runtime-file"}),
+            ),
+            (
+                UpdateError::Changed {
+                    name: "runtime-file".into(),
+                },
+                json!({"name": "runtime-file"}),
+            ),
+            (
+                UpdateError::CaseChange {
+                    old: "data/a.json".into(),
+                    new: "data/A.json".into(),
+                },
+                json!({"old": "data/a.json", "new": "data/A.json"}),
+            ),
+            (
+                UpdateError::Space {
+                    needed: u64::MAX,
+                    available: 2,
+                },
+                json!({"needed": u64::MAX, "available": 2}),
+            ),
+            (
+                UpdateError::JournalTooLarge { limit: 99 },
+                json!({"limit": 99}),
+            ),
+            (
+                UpdateError::Receipt(ReceiptError::OtherPlatform {
+                    platform: Platform::LinuxX64,
+                }),
+                json!({"platform": "linux-x64"}),
+            ),
+            (
+                UpdateError::Source(SectionsError::ProgramLength {
+                    recorded: 20,
+                    actual: 10,
+                }),
+                json!({"recorded": 20, "actual": 10}),
+            ),
+            (
+                UpdateError::Runtime(PayloadError::Missing {
+                    name: "VERSION".into(),
+                }),
+                json!({"name": "VERSION"}),
+            ),
+            (
+                UpdateError::Release(ReleaseError::Incomplete {
+                    asset: "launcher.zip".into(),
+                }),
+                json!({"asset": "launcher.zip"}),
+            ),
+            (
+                UpdateError::Files(FilesError::TooLarge {
+                    path: "/synthetic/file".into(),
+                    limit: 99,
+                }),
+                json!({"path": "/synthetic/file", "limit": 99}),
+            ),
+        ] {
+            let problem = LauncherError::update_plan(&error);
+            assert_eq!(
+                serde_json::to_value(problem.args).unwrap(),
+                args,
+                "{error:?}"
+            );
+            assert_eq!(problem.rule, error.rule());
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(problem.changes, None);
+            assert!(!problem.actions.contains(&Action::UseDefaultFolder));
+        }
+        for error in [
+            UpdateError::Game(GameUseError::NotWritable {
+                path: "/synthetic/game".into(),
+            }),
+            UpdateError::Recover(RecoverError::Game(GameUseError::NotWritable {
+                path: "/synthetic/game".into(),
+            })),
+        ] {
+            let problem = LauncherError::update_plan(&error);
+            assert_eq!(problem.rule, "executableNotWritable");
+            assert_eq!(
+                serde_json::to_value(problem.args).unwrap(),
+                json!({"path": "/synthetic/game"})
+            );
+            assert_eq!(problem.actions, [Action::Retry, Action::CopyDetails]);
+            assert_eq!(problem.changes, None);
+        }
+        for (changes, expected) in [
+            (Changes::None, ChangesView::None),
+            (Changes::RolledBack, ChangesView::RolledBack),
+            (Changes::Kept, ChangesView::Kept),
+        ] {
+            let failure = UpdateFailure {
+                error: UpdateError::Space {
+                    needed: 8,
+                    available: 4,
+                },
+                changes,
+                recovered: None,
+            };
+            let problem = LauncherError::update(&failure);
+            assert_eq!(problem.code, "space.insufficient");
+            assert_eq!(problem.actions, [Action::Retry, Action::CopyDetails]);
+            assert_eq!(problem.changes, Some(expected));
+        }
     }
 
     #[test]

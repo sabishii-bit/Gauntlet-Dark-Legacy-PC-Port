@@ -4,6 +4,7 @@ pub mod folder;
 pub mod input;
 pub mod install;
 pub mod recovery;
+pub mod update;
 
 use std::collections::BTreeMap;
 
@@ -36,7 +37,7 @@ pub(crate) mod tests {
     use crate::error::{Action, ArgValue, ChangesView, LauncherError};
 
     use super::folder::{InspectionView, InstallationView};
-    use super::input::{Purpose, Slot};
+    use super::input::{Purpose, Slot, UpdateFrom};
     use super::install::InstallStatus;
 
     /// A display path only; no test opens it.
@@ -124,6 +125,7 @@ pub(crate) mod tests {
             "InstallStatus": InstallStatus::from_reports(&inspection, &destination),
             "Purpose": [Purpose::Installation, Purpose::InstallDestination],
             "Slot": [Slot::Gamecube, Slot::N64, Slot::Dreamcast],
+            "UpdateFrom": [UpdateFrom::Auto, UpdateFrom::Offered],
             "JobEvent": crate::job::tests::event_shapes(),
             "arguments": [
                 {"command": "session_open", "args": {}},
@@ -135,6 +137,11 @@ pub(crate) mod tests {
                 {"command": "source_identify", "args": {"path": r"C:\Dumps\synthetic.iso", "slot": Slot::Gamecube}},
                 {"command": "plan_install", "args": {"source": r"C:\Dumps\synthetic.iso", "folder": FOLDER}},
                 {"command": "plan_recover", "args": {"folder": FOLDER}},
+                {"command": "update_check", "args": {"folder": FOLDER, "force": false}},
+                {"command": "update_check", "args": {"folder": null, "force": true}},
+                {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Auto}},
+                {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Offered}},
+                {"command": "release_notes", "args": {"version": "1.0.1"}},
                 {"command": "job_start", "args": {"planId": "p-1", "events": "__CHANNEL__:1"}},
                 {"command": "job_cancel", "args": {"jobId": "j-1"}},
                 {"command": "job_attach", "args": {"jobId": "j-1", "events": "__CHANNEL__:2"}},
@@ -143,6 +150,7 @@ pub(crate) mod tests {
         for views in [
             super::install::tests::plan_shapes(),
             super::recovery::tests::shapes(),
+            super::update::tests::shapes(),
             crate::session::tests::shapes(),
         ] {
             for (name, view) in views.as_object().unwrap() {
@@ -186,6 +194,10 @@ pub(crate) mod tests {
             let read: Slot = serde_json::from_value(value.clone()).unwrap();
             assert_eq!(serde_json::to_value(read).unwrap(), *value);
         }
+        for value in golden["UpdateFrom"].as_array().unwrap() {
+            let read: UpdateFrom = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(read).unwrap(), *value);
+        }
         for call in golden["arguments"].as_array().unwrap() {
             let args = call["args"].as_object().unwrap();
             let keys: Vec<_> = args.keys().map(String::as_str).collect();
@@ -216,6 +228,21 @@ pub(crate) mod tests {
                 "plan_recover" => {
                     assert_eq!(keys, ["folder"]);
                     let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
+                }
+                "update_check" => {
+                    assert_eq!(keys, ["folder", "force"]);
+                    let _: Option<String> = serde_json::from_value(args["folder"].clone()).unwrap();
+                    let _: bool = serde_json::from_value(args["force"].clone()).unwrap();
+                }
+                "plan_update" => {
+                    assert_eq!(keys, ["folder", "from"]);
+                    let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
+                    let read: UpdateFrom = serde_json::from_value(args["from"].clone()).unwrap();
+                    assert_eq!(serde_json::to_value(read).unwrap(), args["from"]);
+                }
+                "release_notes" => {
+                    assert_eq!(keys, ["version"]);
+                    let _: String = serde_json::from_value(args["version"].clone()).unwrap();
                 }
                 "job_cancel" => {
                     assert_eq!(keys, ["jobId"]);

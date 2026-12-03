@@ -272,6 +272,7 @@ mod tests {
                 asset(&release, name, SIGNATURE_FILE)
             }),
             notes: whole.then(|| "## Added\n- A new realm\n\n## Fixed\n- A crash\n".to_owned()),
+            published: None,
             version: release,
         }
     }
@@ -321,6 +322,36 @@ mod tests {
     }
 
     #[test]
+    fn a_publication_date_round_trips_and_older_answers_need_none() {
+        let old = check(available(false));
+        let old_value = json_of(&old);
+        assert!(old_value["answer"]["release"].get("published").is_none());
+        assert_eq!(UpdateCheck::from_value(&old_value), Some(old.clone()));
+
+        let date = "2026-12-01T12:00:00Z";
+        let mut dated = old.clone();
+        let Answer::Available { release } = &mut dated.answer else {
+            unreachable!("the fixture is an available release");
+        };
+        release.published = Some(date.to_owned());
+        let value = json_of(&dated);
+        assert_eq!(value["answer"]["release"]["published"], date);
+        assert_eq!(UpdateCheck::from_value(&value), Some(dated));
+        assert_eq!(
+            UpdateCheck::from_value(&edited(&value, "/answer/release/published", None)),
+            Some(old.clone())
+        );
+        assert_eq!(
+            UpdateCheck::from_value(&edited(
+                &value,
+                "/answer/release/published",
+                Some(Value::Null),
+            )),
+            Some(old)
+        );
+    }
+
+    #[test]
     fn a_release_round_trips_through_its_json() {
         for whole in [true, false] {
             let made = check(available(whole));
@@ -367,6 +398,7 @@ mod tests {
             ("/answer/release/launcher/size", json!("241")),
             ("/answer/release/signature", json!({})),
             ("/answer/release/notes", json!(["## Fixed"])),
+            ("/answer/release/published", json!(["2026-12-01T12:00:00Z"])),
             ("/answer/release", json!(null)),
             ("/answer/kind", json!("downgrade")),
             ("/answer/kind", json!("UpToDate")),

@@ -730,6 +730,9 @@ pub fn session(error: &SessionError) -> Report {
         | SessionError::NotRecoverable { .. }
         | SessionError::PathRefused { .. }
         | SessionError::PathNotGiven { .. }
+        | SessionError::NotOffered
+        | SessionError::NoUpdate
+        | SessionError::NotesUnavailable { .. }
         | SessionError::DefaultFolderUnavailable(_)
         | SessionError::Panicked { .. } => Report::Error(INTERNAL),
         SessionError::NoRuntime => Report::Error(PAYLOAD_DAMAGED),
@@ -2026,6 +2029,14 @@ mod tests {
             ),
             (SessionError::PathNotGiven { path: path() }, internal),
             (SessionError::NoRuntime, DAMAGED),
+            (SessionError::NotOffered, internal),
+            (SessionError::NoUpdate, internal),
+            (
+                SessionError::NotesUnavailable {
+                    version: "1.0.0-beta".into(),
+                },
+                internal,
+            ),
             (
                 SessionError::DefaultFolderUnavailable(crate::startup::DefaultFolderUnavailable),
                 internal,
@@ -4370,6 +4381,12 @@ mod tests {
     fn every_update_failure_has_its_code() {
         for (error, expected) in update_failures() {
             assert_eq!(update(&error), expected, "{}: {error}", error.rule());
+            if let Report::Error(code) = expected {
+                let problem = LauncherError::update_plan(&error);
+                assert_eq!(problem.code, code, "{error:?}");
+                assert_eq!(problem.detail, error.to_string(), "{error:?}");
+                assert_eq!(problem.changes, None, "{error:?}");
+            }
         }
         // What the update refuses for itself when the recovery it makes first meets it, a lock
         // refused, a look at the game that failed, a later or an older launcher and a cancel
@@ -4525,6 +4542,13 @@ mod tests {
     fn every_release_failure_has_its_code() {
         for (error, expected) in release_failures() {
             assert_eq!(release(&error), expected, "{}: {error}", error.rule());
+            if let Report::Error(code) = expected {
+                let problem = LauncherError::release(&error);
+                assert_eq!(problem.code, code, "{error:?}");
+                assert_eq!(problem.rule, error.rule(), "{error:?}");
+                assert_eq!(problem.detail, error.to_string(), "{error:?}");
+                assert_eq!(problem.changes, None, "{error:?}");
+            }
         }
         // What reading a checksum list, checking its signature and choosing a request's proxy
         // refuse as they run reports so: a list in no form the release scripts write, a list

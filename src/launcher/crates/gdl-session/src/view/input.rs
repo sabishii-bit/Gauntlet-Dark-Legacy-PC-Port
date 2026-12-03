@@ -44,11 +44,62 @@ impl TryFrom<String> for Slot {
     }
 }
 
+/// Whether an update chooses its newest source or uses the newer file offered by another start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, try_from = "String")]
+pub enum UpdateFrom {
+    Auto,
+    Offered,
+}
+
+impl TryFrom<String> for UpdateFrom {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "auto" => Ok(Self::Auto),
+            "offered" => Ok(Self::Offered),
+            _ => Err(format!("Unknown update source {value:?}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{Purpose, Slot};
+    use super::{Purpose, Slot, UpdateFrom};
+
+    #[test]
+    fn update_sources_take_only_the_documented_strings() {
+        for (value, name) in [(UpdateFrom::Auto, "auto"), (UpdateFrom::Offered, "offered")] {
+            assert_eq!(serde_json::to_value(value).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<UpdateFrom>(json!(name)).unwrap(),
+                value
+            );
+        }
+        for value in [
+            json!(""),
+            json!("Auto"),
+            json!("release"),
+            json!("bundled"),
+            json!(" auto"),
+            json!("auto "),
+            json!("offered\u{0}"),
+            json!(0),
+            json!(null),
+            json!(true),
+            json!(["auto"]),
+            json!({"auto": null}),
+            json!({"offered": {"extra": true}}),
+        ] {
+            assert!(
+                serde_json::from_value::<UpdateFrom>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
 
     #[test]
     fn purpose_and_slot_take_only_the_documented_strings() {
