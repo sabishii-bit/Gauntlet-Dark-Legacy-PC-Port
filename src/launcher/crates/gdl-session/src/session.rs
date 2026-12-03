@@ -2209,6 +2209,32 @@ pub(crate) mod tests {
         }
 
         #[test]
+        #[cfg(target_os = "linux")]
+        fn arbitrary_inspection_leaves_old_probes_and_missing_descendants_untouched() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("ungranted");
+            fs::create_dir(&root).unwrap();
+            fs::write(
+                root.join(format!("{}Abcd1234", gdl_files::PROBE_PREFIX)),
+                [],
+            )
+            .unwrap();
+            fs::create_dir(root.join(format!("{}Efgh5678", gdl_files::PROBE_PREFIX))).unwrap();
+            fs::write(root.join("kept.txt"), b"unchanged").unwrap();
+            gdl_fixtures::backdate(&root).unwrap();
+            let before = snapshot(&root).unwrap();
+            let session = session(dir.path(), &dir.path().join("elsewhere"));
+            // Linux has no account-folder queries; Windows uses the library's controlled
+            // system checks to verify the same read-only boundary.
+            for path in [&root, &root.join("new").join("game")] {
+                let report = session.install_inspect(path).unwrap();
+                assert!(report.ready, "{report:?}");
+                assert_eq!(session.check_given(path).unwrap_err().rule, "pathNotGiven");
+                assert_eq!(snapshot(&root).unwrap(), before);
+            }
+        }
+
+        #[test]
         fn destination_judgment_gets_all_platform_names_and_no_space_requirement() {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().join("destination");
