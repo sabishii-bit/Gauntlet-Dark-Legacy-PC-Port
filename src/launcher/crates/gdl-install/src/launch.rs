@@ -475,7 +475,7 @@ mod tests {
     use gdl_files::retry_locked;
     use gdl_fixtures::{
         InstallFixture, RuntimeFiles, STAND_IN_ERRORS, STAND_IN_OUTPUT, StandInAsk, StandInRecord,
-        first_test, folder_names, link_folder, place_stand_in, snapshot,
+        folder_names, link_folder, place_stand_in, snapshot,
     };
     use gdl_release::Version;
     use serde_json::json;
@@ -492,9 +492,6 @@ mod tests {
     use crate::receipt::ReceiptError;
     use crate::test_platform::this_platform;
     use crate::utc::utc_text;
-
-    /// The test of this program that plays the game's stand-in, which must run first.
-    const STAND_IN_TEST: &str = "a_game_stand_in";
 
     /// A variable a test gives the game, which nothing else sets.
     const GIVEN: &str = "GDL_LAUNCH_TEST_GIVEN";
@@ -529,7 +526,7 @@ mod tests {
         dir: TempDir,
         /// The installation.
         folder: InstallFolder,
-        /// The game's executable: a copy of this test program.
+        /// The game's executable: the standalone fixture program.
         executable: PathBuf,
         /// Where the stand-in records what it found.
         record: PathBuf,
@@ -628,14 +625,6 @@ mod tests {
             .filter(|name| is_game_log(OsStr::new(name)))
             .filter(|name| fs::symlink_metadata(logs.join(name)).unwrap().is_file())
             .collect()
-    }
-
-    #[test]
-    fn the_stand_in_is_the_first_test_this_program_runs() {
-        // A copy of this program started without arguments, as the game is, plays the stand-in
-        // only when that test comes first.
-        let program = env::current_exe().unwrap();
-        assert_eq!(first_test(&program).unwrap(), STAND_IN_TEST);
     }
 
     #[test]

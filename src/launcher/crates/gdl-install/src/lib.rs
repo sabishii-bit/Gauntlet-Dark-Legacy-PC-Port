@@ -123,29 +123,6 @@ pub fn windows_build() -> Option<u32> {
 #[cfg(all(test, windows))]
 const STAND_IN_ERROR_MODE: &str = "errorMode";
 
-/// The game's stand-in, played by a copy of this test program the tests start as the game, without
-/// arguments: named to come first among the tests, so that it runs before any other and ends the
-/// program. On Windows it also records the error mode it started in, then refuses fault dialogs,
-/// since a game starts in the system's default mode, which shows them. Nothing in a run of the
-/// tests.
-#[test]
-fn a_game_stand_in() {
-    gdl_fixtures::play_stand_in(|| {
-        #[cfg(windows)]
-        {
-            let started = platform::error_mode();
-            platform::refuse_fault_dialogs();
-            let mut extra = serde_json::Map::new();
-            extra.insert(STAND_IN_ERROR_MODE.to_owned(), started.into());
-            extra
-        }
-        #[cfg(not(windows))]
-        {
-            serde_json::Map::new()
-        }
-    });
-}
-
 /// Held while children of this test program run that must not run beside one another: a job a kill
 /// may end, an install's or an update's, and a hand-over test's children.
 #[cfg(test)]

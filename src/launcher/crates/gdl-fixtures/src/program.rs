@@ -6,22 +6,14 @@
 //! for a signature, the writer of sections and their table, and a file far larger than memory that
 //! holds a few chunks and zeros elsewhere.
 //!
-//! And the game's stand-in, for the tests that start the game: a copy of the test program itself,
-//! the one program a test can always run, placed where the game's executable lies. Started without
-//! arguments, as the game is, a test program runs all its tests; but one at a time it runs them in
-//! the order of their names, so a crate whose tests start the stand-in holds a test named to come
-//! first, which plays the stand-in's part through [`play_stand_in`] when its environment asks for
-//! it and ends the program before any other test runs.
+//! The game's stand-in is a separately built program embedded here, ready to place in a test's
+//! temporary installation. It has no test harness or dependency on test ordering.
 
 use std::collections::BTreeMap;
-use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::panic::{self, AssertUnwindSafe};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
-use std::thread;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -30,49 +22,16 @@ use sha2::{Digest, Sha256};
 use crate::runtime::hex;
 use crate::zip::{put_u16, put_u32, put_u64};
 
-/// The variable that has a copy of a test program play the game's stand-in, naming the file the
-/// stand-in records what it found in.
-pub const STAND_IN_RECORD: &str = "GDL_STAND_IN_RECORD";
-
-/// The variable that gives how many milliseconds the stand-in waits before it exits; unset, it
-/// waits none.
-pub const STAND_IN_SLEEP: &str = "GDL_STAND_IN_SLEEP";
-
-/// The variable that gives the code the stand-in exits with; unset, 0.
-pub const STAND_IN_EXIT: &str = "GDL_STAND_IN_EXIT";
-
-/// The line the stand-in writes to its standard output, on a line of its own.
-pub const STAND_IN_OUTPUT: &str = "the game's stand-in writes to its output";
-
-/// The line the stand-in writes to its standard error, on a line of its own.
-pub const STAND_IN_ERRORS: &str = "the game's stand-in writes to its errors";
-
-/// The code the stand-in exits with when it could not play its part: a variable it reads holds no
-/// number, or its record could not be written.
-pub const STAND_IN_FAILED: i32 = 86;
-
-/// The variable that tells the test harness how many tests to run at once.
-const TEST_THREADS: &str = "RUST_TEST_THREADS";
-
-/// The one test at a time a stand-in's harness runs, so that the first test by name runs alone.
-const ONE_TEST: &str = "1";
-
-/// The variables that have the test harness run its tests in another order than by their names.
-const TEST_SHUFFLE: [&str; 2] = ["RUST_TEST_SHUFFLE", "RUST_TEST_SHUFFLE_SEED"];
+pub use crate::stand_in_protocol::{
+    STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_OUTPUT,
+    STAND_IN_RECORD, STAND_IN_SLEEP,
+};
 
 /// The variables that ask the stand-in for its part.
 const STAND_IN_VARIABLES: [&str; 3] = [STAND_IN_RECORD, STAND_IN_SLEEP, STAND_IN_EXIT];
 
-/// The argument that has the test harness list its tests, in the order it runs them, rather than
-/// run them.
-const LIST_ARGUMENT: &str = "--list";
-
-/// What ends the line the test harness lists a test on, after the test's name.
-const LISTED_TEST: &str = ": test";
-
-/// Where Linux lists the descriptors a process has open, as links to what each is open on.
-#[cfg(target_os = "linux")]
-const OWN_DESCRIPTORS: &str = "/proc/self/fd";
+/// The runnable fixture, compiled for the same target as this library.
+const STAND_IN_PROGRAM: &[u8] = include_bytes!(env!("GDL_STAND_IN_PROGRAM"));
 
 /// The last 8 bytes of a trailer, by which a reader knows that a file carries sections.
 pub const TRAILER_MAGIC: [u8; 8] = *b"GDLSECT1";
@@ -606,21 +565,16 @@ impl StandInAsk {
         }
     }
 
-    /// `base`, an environment, as a copy of a test program is to be started with to play the
-    /// stand-in as this asks: without the variables that would have its test harness run its tests
-    /// in another order than by their names, or run more than one at a time, and without any
-    /// stand-in variable `base` holds; with one test at a time, and the stand-in's variables for
-    /// this ask. Names are told apart without regard to letter case, as Windows tells them.
+    /// `base` with this ask's stand-in variables replacing any previous ones. All other variables
+    /// are preserved. Names are told apart without regard to letter case, as Windows tells them.
     pub fn environment(
         &self,
         base: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> Vec<(OsString, OsString)> {
         let replaced = |name: &OsStr| {
             name.to_str().is_some_and(|name| {
-                [TEST_THREADS]
+                STAND_IN_VARIABLES
                     .iter()
-                    .chain(&TEST_SHUFFLE)
-                    .chain(&STAND_IN_VARIABLES)
                     .any(|variable| name.eq_ignore_ascii_case(variable))
             })
         };
@@ -631,7 +585,6 @@ impl StandInAsk {
         let millis = self.sleep.as_millis().to_string();
         let exit = self.exit.to_string();
         environment.extend([
-            (OsString::from(TEST_THREADS), OsString::from(ONE_TEST)),
             (OsString::from(STAND_IN_RECORD), self.record.clone().into()),
             (OsString::from(STAND_IN_SLEEP), OsString::from(millis)),
             (OsString::from(STAND_IN_EXIT), OsString::from(exit)),
@@ -651,7 +604,7 @@ pub struct StandInRecord {
     pub variables: BTreeMap<String, String>,
     /// The descriptors it had open, its listing's own left out, in order: Linux alone records them.
     pub descriptors: Option<Vec<u32>>,
-    /// What the test program's own stand-in test added.
+    /// Platform observations, such as the initial Windows error mode.
     pub extra: Map<String, Value>,
 }
 
@@ -718,126 +671,18 @@ impl StandInRecord {
     }
 }
 
-/// Places a copy of this test program at `program`, replacing what is there, as the game's
-/// stand-in. On Unix the copy keeps the program's mode, and so may be run.
+/// Places the standalone test program at `program`, replacing what is there. On Unix it gets
+/// owner-only executable permissions, independent of the executable it replaces.
 pub fn place_stand_in(program: &Path) -> io::Result<()> {
-    fs::copy(env::current_exe()?, program).map(drop)
-}
-
-/// The name of the first test the test program at `program` runs, as its harness lists them in
-/// the order it runs them: which must be the stand-in's for a copy of the program to play it.
-pub fn first_test(program: &Path) -> io::Result<String> {
-    let mut command = Command::new(program);
-    command.arg(LIST_ARGUMENT).stdin(Stdio::null());
-    #[cfg(windows)]
+    fs::write(program, STAND_IN_PROGRAM)?;
+    #[cfg(unix)]
     {
-        use std::os::windows::process::CommandExt;
-
-        command.creation_flags(crate::folder::CREATE_NO_WINDOW);
+        use std::os::unix::fs::PermissionsExt;
+        const OWNER_EXECUTABLE: u32 = 0o700;
+        fs::set_permissions(program, fs::Permissions::from_mode(OWNER_EXECUTABLE))?;
     }
-    let output = command.output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "{} {LIST_ARGUMENT} ended with {}",
-            program.display(),
-            output.status
-        )));
-    }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .find_map(|line| line.strip_suffix(LISTED_TEST).map(str::to_owned))
-        .ok_or_else(|| io::Error::other(format!("{} lists no test", program.display())))
+    Ok(())
 }
-
-/// Plays the game's stand-in when this test program was started as one, as the stand-in's
-/// variables ask, and returns at once otherwise, as in a run of the tests. Playing, it records in
-/// the file [`STAND_IN_RECORD`] names, as JSON, the folder it runs in, its arguments, its whole
-/// environment, on Linux the descriptors it has open, and what `extra` gives; writes
-/// [`STAND_IN_OUTPUT`] and [`STAND_IN_ERRORS`] on lines of their own, past the test harness's
-/// capture of what a test prints; waits as [`STAND_IN_SLEEP`] says; and exits with the code
-/// [`STAND_IN_EXIT`] gives. It never returns, and never unwinds into the test harness, which would
-/// go on to run the program's other tests: anything that fails, a panic included, ends the program
-/// with [`STAND_IN_FAILED`].
-pub fn play_stand_in(extra: impl FnOnce() -> Map<String, Value>) {
-    let Some(record) = env::var_os(STAND_IN_RECORD) else {
-        return;
-    };
-    let played = panic::catch_unwind(AssertUnwindSafe(|| play(Path::new(&record), extra)));
-    process::exit(match played {
-        Ok(Ok(code)) => code,
-        Ok(Err(_)) | Err(_) => STAND_IN_FAILED,
-    });
-}
-
-/// Plays the stand-in's part, recording into `record`, and gives the code to exit with.
-fn play(record: &Path, extra: impl FnOnce() -> Map<String, Value>) -> io::Result<i32> {
-    let sleep = Duration::from_millis(asked_number(STAND_IN_SLEEP)?.unwrap_or(0));
-    let exit = asked_number(STAND_IN_EXIT)?.unwrap_or(0);
-    let mut object = extra();
-    let lossy = |text: &OsStr| Value::from(text.to_string_lossy().into_owned());
-    object.insert("folder".to_owned(), lossy(env::current_dir()?.as_os_str()));
-    let args: Vec<Value> = env::args_os().map(|arg| lossy(&arg)).collect();
-    object.insert("args".to_owned(), Value::from(args));
-    let variables: Map<String, Value> = env::vars_os()
-        .map(|(name, value)| (name.to_string_lossy().into_owned(), lossy(&value)))
-        .collect();
-    object.insert("variables".to_owned(), Value::Object(variables));
-    #[cfg(target_os = "linux")]
-    object.insert("descriptors".to_owned(), json!(open_descriptors()?));
-    fs::write(record, serde_json::to_vec(&object)?)?;
-    write_line(&mut io::stdout().lock(), STAND_IN_OUTPUT)?;
-    write_line(&mut io::stderr().lock(), STAND_IN_ERRORS)?;
-    thread::sleep(sleep);
-    Ok(exit)
-}
-
-/// The number the variable `variable` holds, `None` when it is unset, refused when it holds
-/// anything but a number of `T`.
-fn asked_number<T: std::str::FromStr>(variable: &str) -> io::Result<Option<T>> {
-    let Some(value) = env::var_os(variable) else {
-        return Ok(None);
-    };
-    value
-        .to_str()
-        .and_then(|value| value.parse().ok())
-        .map(Some)
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!("{variable} holds no number"),
-            )
-        })
-}
-
-/// Writes `line` on a line of its own to `stream`, after whatever the test harness has begun a
-/// line with, and flushes it.
-fn write_line(stream: &mut impl Write, line: &str) -> io::Result<()> {
-    writeln!(stream, "\n{line}")?;
-    stream.flush()
-}
-
-/// The descriptors this process has open, the one its listing reads through left out, in order.
-#[cfg(target_os = "linux")]
-fn open_descriptors() -> io::Result<Vec<u32>> {
-    let listing = Path::new(OWN_DESCRIPTORS);
-    // The descriptor the listing reads through is open on the listed folder itself.
-    let listed = fs::canonicalize(listing)?;
-    let mut descriptors = Vec::new();
-    for entry in fs::read_dir(listing)? {
-        let name = entry?.file_name();
-        if fs::read_link(listing.join(&name)).is_ok_and(|target| target == listed) {
-            continue;
-        }
-        let descriptor = name
-            .to_str()
-            .and_then(|name| name.parse().ok())
-            .ok_or_else(|| io::Error::other("a descriptor's name is no number"))?;
-        descriptors.push(descriptor);
-    }
-    descriptors.sort_unstable();
-    Ok(descriptors)
-}
-
 #[cfg(test)]
 mod tests {
     use std::env;
@@ -854,17 +699,14 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     use super::{
-        FAKE_CERTIFICATE_LEN, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_OUTPUT,
-        STAND_IN_RECORD, STAND_IN_SLEEP, SparseFile, StandInAsk, StandInRecord, TRAILER_MAGIC,
-        append_sections, append_sections_at, fake_sign, first_test, place_stand_in,
-        table_and_trailer, tiny_elf, tiny_pe,
+        FAKE_CERTIFICATE_LEN, STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT,
+        STAND_IN_FAILED, STAND_IN_OUTPUT, STAND_IN_RECORD, STAND_IN_SLEEP, SparseFile, StandInAsk,
+        StandInRecord, TRAILER_MAGIC, append_sections, append_sections_at, fake_sign,
+        place_stand_in, table_and_trailer, tiny_elf, tiny_pe,
     };
     use crate::runtime::hex;
 
-    /// The test of this program that plays the game's stand-in, which runs first.
-    const STAND_IN_TEST: &str = "a_game_stand_in";
-
-    /// The name the tests give a copy of this program that stands in for the game.
+    /// The name the tests give the standalone game fixture.
     const STAND_IN: &str = if cfg!(windows) {
         "stand-in.exe"
     } else {
@@ -904,8 +746,19 @@ mod tests {
     /// what it wrote and how it ended once it has; tried again while Linux refuses a copy just
     /// written.
     fn run_stand_in(program: &Path, folder: &Path, environment: &[(OsString, OsString)]) -> Output {
+        run_stand_in_with_args(program, folder, environment, &[])
+    }
+
+    /// Starts a stand-in with explicit arguments as well as its supplied environment.
+    fn run_stand_in_with_args(
+        program: &Path,
+        folder: &Path,
+        environment: &[(OsString, OsString)],
+        args: &[&str],
+    ) -> Output {
         let mut command = Command::new(program);
         command
+            .args(args)
             .current_dir(folder)
             .env_clear()
             .envs(environment.iter().map(|(name, value)| (name, value)))
@@ -931,7 +784,7 @@ mod tests {
         }
     }
 
-    /// A copy of this program as a stand-in in a folder of the test's own, and that folder.
+    /// A standalone game fixture in a folder of the test's own, and that folder.
     fn stand_in() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join(STAND_IN);
@@ -959,9 +812,68 @@ mod tests {
     }
 
     #[test]
-    fn the_stand_in_is_the_first_test_this_program_runs() {
-        let program = env::current_exe().unwrap();
-        assert_eq!(first_test(&program).unwrap(), STAND_IN_TEST);
+    fn a_stand_in_without_instructions_exits_without_running_tests() {
+        let (dir, program) = stand_in();
+        for environment in [
+            Vec::new(),
+            env::vars_os()
+                .filter(|(name, _)| !name.to_string_lossy().starts_with("GDL_STAND_IN_"))
+                .collect(),
+        ] {
+            let output = run_stand_in(&program, dir.path(), &environment);
+            assert_eq!(output.status.code(), Some(STAND_IN_FAILED), "{output:?}");
+            assert!(output.stdout.is_empty(), "{output:?}");
+            assert!(output.stderr.is_empty(), "{output:?}");
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        }
+        remove_stand_in(&program);
+    }
+
+    #[test]
+    fn a_stand_in_records_handover_arguments_and_json_text() {
+        let (dir, program) = stand_in();
+        let record = dir.path().join("record.json");
+        let value = "quoted \"text\", a backslash \\, and \n\t\u{1}ä";
+        let environment =
+            StandInAsk::recording(&record).environment([(GIVEN.into(), value.into())]);
+        let output = run_stand_in_with_args(
+            &program,
+            dir.path(),
+            &environment,
+            &["--after-update", "123", value],
+        );
+        assert!(output.status.success(), "{output:?}");
+        let found = StandInRecord::read(&record).unwrap();
+        assert_eq!(&found.args[1..], &["--after-update", "123", value]);
+        assert_eq!(found.variables[GIVEN], value);
+        remove_stand_in(&program);
+    }
+
+    #[test]
+    fn a_stand_in_can_report_even_an_empty_environment() {
+        let (dir, program) = stand_in();
+        for environment in [
+            vec![],
+            vec![(OsString::from(GIVEN), OsString::from("a\n\"ä"))],
+        ] {
+            let output =
+                run_stand_in_with_args(&program, dir.path(), &environment, &[STAND_IN_ENVIRONMENT]);
+            assert!(output.status.success(), "{output:?}");
+            let found: std::collections::BTreeMap<String, String> =
+                serde_json::from_slice(&output.stdout).unwrap();
+            let expected = environment
+                .iter()
+                .map(|(key, value)| {
+                    (
+                        key.to_string_lossy().into_owned(),
+                        value.to_string_lossy().into_owned(),
+                    )
+                })
+                .collect();
+            assert_eq!(found, expected);
+            assert!(output.stderr.is_empty());
+        }
+        remove_stand_in(&program);
     }
 
     #[test]
@@ -981,7 +893,7 @@ mod tests {
         let took = begun.elapsed();
         assert_eq!(output.status.code(), Some(EXIT), "{output:?}");
         assert!(took >= SLEEP, "{took:?}");
-        // Its lines, each on a line of its own among what the test harness wrote.
+        // Both streams come directly from the fixture, with no harness output.
         let out = text(&output.stdout);
         assert!(out.lines().any(|line| line == STAND_IN_OUTPUT), "{out}");
         let errors = text(&output.stderr);
@@ -1012,6 +924,17 @@ mod tests {
             .collect();
         assert_eq!(found.variables, given);
         assert_eq!(found.variables[GIVEN], "given");
+        #[cfg(windows)]
+        assert!(
+            found
+                .extra
+                .get("errorMode")
+                .and_then(Value::as_u64)
+                .is_some(),
+            "{:?}",
+            found.extra
+        );
+        #[cfg(not(windows))]
         assert!(found.extra.is_empty(), "{:?}", found.extra);
         // Linux alone lists the descriptors: its standard streams first, then whatever this
         // process was given and std's start passes on.
@@ -1037,8 +960,7 @@ mod tests {
                 }
             }
             let output = run_stand_in(&program, dir.path(), &environment);
-            // The stand-in's own code, which only it exits with: the harness neither went on to
-            // the next test nor ended as a failed run does.
+            // Malformed instructions end only the fixture, with its own failure code.
             assert_eq!(output.status.code(), Some(STAND_IN_FAILED), "{output:?}");
             assert!(!record.exists(), "{variable}");
         }
@@ -1054,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stand_in_environment_runs_one_test_at_a_time_in_order() {
+    fn a_stand_in_environment_replaces_only_its_own_instructions() {
         let ask = StandInAsk {
             record: PathBuf::from("record.json"),
             sleep: Duration::from_millis(1500),
@@ -1078,7 +1000,9 @@ mod tests {
             shown,
             [
                 ("KEPT", "kept"),
-                ("RUST_TEST_THREADS", "1"),
+                ("RUST_TEST_THREADS", "8"),
+                ("rust_test_shuffle", "1"),
+                ("RUST_TEST_SHUFFLE_SEED", "12"),
                 (STAND_IN_RECORD, "record.json"),
                 (STAND_IN_SLEEP, "1500"),
                 (STAND_IN_EXIT, "-2"),

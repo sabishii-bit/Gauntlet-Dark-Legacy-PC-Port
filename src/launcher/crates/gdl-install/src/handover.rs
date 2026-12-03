@@ -825,7 +825,7 @@ mod tests {
     use gdl_files::{FilesError, RETRY_INTERVAL, RETRY_WINDOW, retry_locked};
     use gdl_fixtures::{
         InstallFixture, RuntimeFiles, StandInAsk, StandInRecord, append_sections, link_folder,
-        pretty_json, symlink_file_where_allowed, tiny_elf, tiny_pe,
+        place_stand_in, pretty_json, symlink_file_where_allowed, tiny_elf, tiny_pe,
     };
     use gdl_release::{Platform, Version, launcher_asset, linux_member};
     use serde_json::{Value, json};
@@ -2454,7 +2454,8 @@ mod tests {
         let _one = crate::one_test_child();
         let dir = installation();
         let root = dir.path();
-        let copy = launcher_copy_in(root);
+        let copy = root.join(installed_launcher_name(this_platform()));
+        place_stand_in(&copy).unwrap();
         let records = tempfile::tempdir().unwrap();
         let record = records.path().join(RECORD);
         let environment = StandInAsk::recording(&record).environment(env::vars_os());
@@ -2481,7 +2482,8 @@ mod tests {
         let _one = crate::one_test_child();
         let dir = installation();
         let root = dir.path();
-        let copy = launcher_copy_in(root);
+        let copy = root.join(installed_launcher_name(this_platform()));
+        place_stand_in(&copy).unwrap();
         let records = tempfile::tempdir().unwrap();
         let record = records.path().join(RECORD);
         // The environment the launcher was started with: this process's without a variable it

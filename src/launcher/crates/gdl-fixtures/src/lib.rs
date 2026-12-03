@@ -19,6 +19,8 @@ mod platform;
 mod players;
 mod program;
 mod runtime;
+#[path = "stand_in/protocol.rs"]
+mod stand_in_protocol;
 mod ustar;
 mod zip;
 
@@ -59,19 +61,11 @@ pub use players::{
     players_n64_rom, players_n64_tree, repository_root,
 };
 pub use program::{
-    FAKE_CERTIFICATE_LEN, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_OUTPUT,
-    STAND_IN_RECORD, STAND_IN_SLEEP, SparseFile, StandInAsk, StandInRecord, TRAILER_MAGIC,
-    append_sections, append_sections_at, fake_sign, first_test, place_stand_in, play_stand_in,
+    FAKE_CERTIFICATE_LEN, STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED,
+    STAND_IN_OUTPUT, STAND_IN_RECORD, STAND_IN_SLEEP, SparseFile, StandInAsk, StandInRecord,
+    TRAILER_MAGIC, append_sections, append_sections_at, fake_sign, place_stand_in,
     table_and_trailer, tiny_elf, tiny_pe,
 };
 pub use runtime::{RuntimeFiles, pretty_json, sha256_hex, unhex};
 pub use ustar::{TarEntry, tar_gz};
 pub use zip::{RawEntry, RawZip, crc32};
-
-/// The game's stand-in, played by a copy of this test program its tests start without arguments:
-/// named to come first among them, so that it runs before any other and ends the program. Nothing
-/// in a run of the tests.
-#[test]
-fn a_game_stand_in() {
-    play_stand_in(serde_json::Map::new);
-}
