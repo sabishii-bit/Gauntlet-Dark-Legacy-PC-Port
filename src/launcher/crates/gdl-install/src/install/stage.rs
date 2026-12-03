@@ -783,12 +783,14 @@ impl<'a> Install<'a> {
                 status: probe.status.code(),
                 first_line: probe.first_line,
                 stderr_tail: probe.stderr_tail,
+                start_error: None,
             }),
             Err(GameStartError::Cancelled) => return Err(InstallError::Cancelled),
-            Err(_) => notices.push(InstallNotice::ProbeFailed {
+            Err(error) => notices.push(InstallNotice::ProbeFailed {
                 status: None,
                 first_line: None,
                 stderr_tail: String::new(),
+                start_error: Some(error.to_string().into_boxed_str()),
             }),
         }
         self.pass(FaultPoint::Stage, &executable)

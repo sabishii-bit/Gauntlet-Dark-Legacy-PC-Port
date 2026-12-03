@@ -295,6 +295,10 @@ pub enum InstallNotice {
         first_line: Option<String>,
         /// The end of what it wrote to its standard error.
         stderr_tail: String,
+        /// Why the probe got no status from the game, when it did not: the game did not start,
+        /// such as when a library it loads is missing, did not end in time, or could not be
+        /// followed. `None` when the game ran and ended.
+        start_error: Option<Box<str>>,
     },
     /// The record of installations would not take the installation.
     NotRecorded {
@@ -1290,6 +1294,7 @@ pub(crate) mod tests {
                     status: Some(2),
                     first_line: None,
                     stderr_tail: String::new(),
+                    start_error: None,
                 },
                 "probeFailed",
             ),
@@ -2608,7 +2613,9 @@ pub(crate) mod tests {
     fn a_probe_failure_is_a_notice_and_the_install_completes() {
         let inputs = Inputs::of(&icon_iso());
         // A game that answers with another status than 0, and the runtime's executable, which is
-        // no program, probed as the launcher probes it.
+        // no program, probed as the launcher probes it: the system does not start it, and the
+        // notice keeps what it answered after the probe's own words, which alone are the same on
+        // every system.
         let probes: [(&'static ProbeFn, InstallNotice); 2] = [
             (
                 &failing,
@@ -2616,6 +2623,7 @@ pub(crate) mod tests {
                     status: Some(3),
                     first_line: Some("no".to_owned()),
                     stderr_tail: "the game is broken".to_owned(),
+                    start_error: None,
                 },
             ),
             (
@@ -2624,6 +2632,7 @@ pub(crate) mod tests {
                     status: None,
                     first_line: None,
                     stderr_tail: String::new(),
+                    start_error: Some("The game did not start: ".into()),
                 },
             ),
         ];
@@ -2657,7 +2666,97 @@ pub(crate) mod tests {
                 .unwrap();
             let took = took.lock().unwrap().expect("the staged game was probed");
             assert!(took < PROBE_FAILS_WITHIN, "{took:?}");
-            assert_eq!(installed.notices, [notice]);
+            assert_eq!(cut_to_probe_words(installed.notices), [notice]);
+            let receipt = destination.join(STATE_DIR).join(RECEIPT_FILE);
+            assert!(fs::symlink_metadata(receipt).unwrap().is_file());
+        }
+    }
+
+    /// `notices` with each start error cut to the probe's own words, up to and with the `": "`
+    /// before what the system answered, which differs by system; a start error with nothing after
+    /// those words fails.
+    fn cut_to_probe_words(notices: Vec<InstallNotice>) -> Vec<InstallNotice> {
+        const BEFORE_THE_SYSTEM: &str = ": ";
+        notices
+            .into_iter()
+            .map(|notice| match notice {
+                InstallNotice::ProbeFailed {
+                    status,
+                    first_line,
+                    stderr_tail,
+                    start_error: Some(why),
+                } => {
+                    let (words, answer) = why.split_once(BEFORE_THE_SYSTEM).unwrap();
+                    assert!(!answer.is_empty(), "{why}");
+                    InstallNotice::ProbeFailed {
+                        status,
+                        first_line,
+                        stderr_tail,
+                        start_error: Some(format!("{words}{BEFORE_THE_SYSTEM}").into()),
+                    }
+                }
+                other => other,
+            })
+            .collect()
+    }
+
+    /// A way a probe ends with no status from the game, made anew for each probe as an
+    /// [`io::Error`] cannot be cloned, and the text a notice keeps of it.
+    pub(crate) type StartRefusal = (fn() -> GameStartError, &'static str);
+
+    /// Every way a probe ends with no status from the game, the system's answer where it gives
+    /// one, with the text a notice keeps of each. A cancel is not among them: it stops the job.
+    pub(crate) fn start_refusals() -> [StartRefusal; 4] {
+        [
+            (
+                || GameStartError::Start(io::Error::new(io::ErrorKind::NotFound, "no library")),
+                "The game did not start: no library",
+            ),
+            (
+                || GameStartError::TimedOut,
+                "The game did not answer in time and was stopped",
+            ),
+            (
+                || GameStartError::Io(io::Error::other("the wait failed")),
+                "The game's run could not be followed: the wait failed",
+            ),
+            (
+                || GameStartError::NotAbsolute,
+                "The game's executable path is not absolute",
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_probe_that_did_not_start_keeps_why() {
+        let inputs = Inputs::of(&icon_iso());
+        for (refusal, why) in start_refusals() {
+            let top = tempfile::tempdir().unwrap();
+            let destination = top.path().join("game");
+            let plan = inputs.plan(&destination);
+            let cancel = Cancel::default();
+            let job = Job {
+                cancel: &cancel,
+                progress: &NoProgress,
+            };
+            let probe = move |_: &Path, _: &Cancel| Err(refusal());
+            let installed = inputs
+                .install(
+                    &plan,
+                    &mut Unrecorded,
+                    &job,
+                    &standing_in(&NoFaults, &probe),
+                )
+                .unwrap();
+            assert_eq!(
+                installed.notices,
+                [InstallNotice::ProbeFailed {
+                    status: None,
+                    first_line: None,
+                    stderr_tail: String::new(),
+                    start_error: Some(why.into()),
+                }]
+            );
             let receipt = destination.join(STATE_DIR).join(RECEIPT_FILE);
             assert!(fs::symlink_metadata(receipt).unwrap().is_file());
         }

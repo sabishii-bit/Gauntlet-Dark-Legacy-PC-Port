@@ -431,6 +431,10 @@ pub enum UpdateNotice {
         first_line: Option<String>,
         /// The end of what it wrote to its standard error.
         stderr_tail: String,
+        /// Why the probe got no status from the staged game, when it did not: the game did not
+        /// start, such as when a library it loads is missing, did not end in time, or could not
+        /// be followed. `None` when the game ran and ended.
+        start_error: Option<Box<str>>,
     },
     /// Cleaning up after the receipt was written stopped part-way: the journal it leaves has the
     /// next start finish it.
@@ -976,7 +980,7 @@ mod tests {
     #[cfg(windows)]
     use crate::icon::tests::{PE_OFFSET_AT, assert_carries_the_golden_icon, built};
     use crate::inspect::FolderState;
-    use crate::install::tests::{AlphaWatch, assert_no_alpha_name};
+    use crate::install::tests::{AlphaWatch, assert_no_alpha_name, start_refusals};
     use crate::install::{Changes, INSTALL_JOURNAL, RecoveryOutcome, SPACE_MARGIN, Unrecorded};
     use crate::payload::{BUILD_INFO, PayloadError};
     #[cfg(windows)]
@@ -1370,6 +1374,7 @@ mod tests {
                     status: Some(2),
                     first_line: None,
                     stderr_tail: String::new(),
+                    start_error: None,
                 },
                 "probeFailed",
             ),
@@ -3986,9 +3991,45 @@ mod tests {
                 status: Some(3),
                 first_line: Some("no".to_owned()),
                 stderr_tail: "the game is broken".to_owned(),
+                start_error: None,
             }]
         );
         assert_eq!(receipt_at(&fixture.root)["version"], json!(NEXT));
+    }
+
+    #[test]
+    fn a_probe_that_did_not_start_keeps_why() {
+        // Each way a probe of the staged game ends with no status from it, while the installed
+        // game fails too, so that the update goes on.
+        for (refusal, why) in start_refusals() {
+            let (dir, fixture) = players_installation();
+            let mut source = bundled(dir.path(), &fixture.runtime.newer(NEXT));
+            let staged = fixture.root.join(STATE_DIR);
+            let probe = |path: &Path, _: &Cancel| {
+                if path.starts_with(&staged) {
+                    Err(refusal())
+                } else {
+                    answered(3)
+                }
+            };
+            let done = updated(update_simply(
+                &fixture,
+                &mut source,
+                NEXT,
+                &standing_in(&NoFaults, &probe),
+            ));
+            assert_eq!(done.probed, Probed::Staged, "{why}");
+            assert_eq!(
+                done.notices,
+                [UpdateNotice::ProbeFailed {
+                    status: None,
+                    first_line: None,
+                    stderr_tail: String::new(),
+                    start_error: Some(why.into()),
+                }]
+            );
+            assert_eq!(receipt_at(&fixture.root)["version"], json!(NEXT), "{why}");
+        }
     }
 
     #[test]

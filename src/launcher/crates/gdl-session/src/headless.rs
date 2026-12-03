@@ -1972,15 +1972,21 @@ fn print_updated(updated: &Updated, kind: SourceKind, out: &mut dyn Write) -> io
 
 /// A notice of an update that stands as its report's line gives it: `<code> (<rule>): <detail>`,
 /// the code as [`codes::update_notice`] gives it and the rule as the notice names it. A failed
-/// probe's detail is the staged game's exit status, the first line it wrote and the end of its
-/// error stream, each `none` when there is none; a cleanup that stopped has what stopped it.
+/// probe's detail is what [`probe_failed`] tells of the staged game; a cleanup that stopped has
+/// what stopped it.
 fn notice_line(notice: &UpdateNotice) -> String {
     let detail = match notice {
         UpdateNotice::ProbeFailed {
             status,
             first_line,
             stderr_tail,
-        } => probe_failed(*status, first_line.as_deref(), stderr_tail),
+            start_error,
+        } => probe_failed(
+            *status,
+            first_line.as_deref(),
+            stderr_tail,
+            start_error.as_deref(),
+        ),
         UpdateNotice::CleanupLeft { detail } => detail.to_string(),
     };
     format!(
@@ -1991,8 +1997,14 @@ fn notice_line(notice: &UpdateNotice) -> String {
 }
 
 /// What a notice of a game that failed its version probe tells: its exit status, the first line it
-/// wrote and the end of its error stream, each `none` when there is none.
-fn probe_failed(status: Option<i32>, first_line: Option<&str>, stderr_tail: &str) -> String {
+/// wrote and the end of its error stream, each `none` when there is none, then `; start <why>`
+/// when the probe got no status from it, `start_error` saying why.
+fn probe_failed(
+    status: Option<i32>,
+    first_line: Option<&str>,
+    stderr_tail: &str,
+    start_error: Option<&str>,
+) -> String {
     let status = status.map_or_else(|| NOWHERE.to_owned(), |status| status.to_string());
     let first_line = first_line.unwrap_or(NOWHERE);
     let stderr = if stderr_tail.is_empty() {
@@ -2000,7 +2012,11 @@ fn probe_failed(status: Option<i32>, first_line: Option<&str>, stderr_tail: &str
     } else {
         stderr_tail
     };
-    format!("status {status}; first line {first_line}; stderr {stderr}")
+    let told = format!("status {status}; first line {first_line}; stderr {stderr}");
+    match start_error {
+        Some(why) => format!("{told}; start {why}"),
+        None => told,
+    }
 }
 
 /// `--after-update`: finishes the hand-over of the installation the program runs in, the folder of
@@ -2461,7 +2477,13 @@ fn install_notice_line(notice: &InstallNotice) -> String {
             status,
             first_line,
             stderr_tail,
-        } => probe_failed(*status, first_line.as_deref(), stderr_tail),
+            start_error,
+        } => probe_failed(
+            *status,
+            first_line.as_deref(),
+            stderr_tail,
+            start_error.as_deref(),
+        ),
         InstallNotice::NotRecorded { detail } | InstallNotice::CleanupLeft { detail } => {
             detail.to_string()
         }
@@ -4117,12 +4139,14 @@ mod tests {
             format!("installed: 1.0.0-beta into {}\n", root.display())
         );
 
-        // Each notice in turn, a value that would begin a line of its own escaped.
+        // Each notice in turn, a value that would begin a line of its own escaped: a game that
+        // ended with a status, one that ended with none, and one that did not start, with why.
         let notices = [
             InstallNotice::ProbeFailed {
                 status: Some(3),
                 first_line: Some("Gauntlet 1.0.0-beta".to_owned()),
                 stderr_tail: "failed\ninstalled: 1.0.0-beta".to_owned(),
+                start_error: None,
             },
             InstallNotice::NotRecorded {
                 detail: "the record is full".into(),
@@ -4134,6 +4158,15 @@ mod tests {
                 status: None,
                 first_line: None,
                 stderr_tail: String::new(),
+                start_error: None,
+            },
+            InstallNotice::ProbeFailed {
+                status: None,
+                first_line: None,
+                stderr_tail: String::new(),
+                start_error: Some(
+                    "The game did not start: no library\ninstalled: 1.0.0-beta".into(),
+                ),
             },
         ];
         assert_eq!(
@@ -4145,7 +4178,9 @@ mod tests {
                  notice: io.failed (notRecorded): the record is full\n\
                  notice: io.failed (cleanupLeft): install-AbC123xy: in use\n\
                  notice: game.probeFailed (probeFailed): status none; first line none; stderr \
-                 none\n",
+                 none\n\
+                 notice: game.probeFailed (probeFailed): status none; first line none; stderr \
+                 none; start The game did not start: no library\\ninstalled: 1.0.0-beta\n",
                 root.display()
             )
         );
@@ -7840,6 +7875,7 @@ mod tests {
                 status: Some(3),
                 first_line: Some("Gauntlet 0.9.0".to_owned()),
                 stderr_tail: "failed\nprobed: notStaged".to_owned(),
+                start_error: None,
             },
             UpdateNotice::CleanupLeft {
                 detail: "update-backup: in use".into(),
@@ -7864,17 +7900,20 @@ mod tests {
             )
         );
 
-        // A game that never answered, and an installation that held no launcher copy to retire.
+        // A game that never started, with why, and an installation that held no launcher copy to
+        // retire.
         let silent = vec![UpdateNotice::ProbeFailed {
             status: None,
             first_line: None,
             stderr_tail: String::new(),
+            start_error: Some("The game did not start: no library".into()),
         }];
         let unanswered = an_update(dir.path(), RetiredCopy::NotMoved, Probed::Staged, silent);
         assert_eq!(
             printed_update(&unanswered, SourceKind::Bundled),
             "updated: 0.9.0 -> 1.0.0-beta (bundled)\nprobed: staged\n\
-             notice: game.probeFailed (probeFailed): status none; first line none; stderr none\n\
+             notice: game.probeFailed (probeFailed): status none; first line none; stderr none; \
+             start The game did not start: no library\n\
              retired: none\n"
         );
         assert!(print_updated(&plain, SourceKind::Bundled, &mut Closed).is_err());

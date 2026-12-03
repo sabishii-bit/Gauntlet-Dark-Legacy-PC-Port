@@ -778,17 +778,22 @@ impl Update<'_> {
                     status: probe.status.code(),
                     first_line: probe.first_line,
                     stderr_tail: probe.stderr_tail,
+                    start_error: None,
                 },
             })),
             Err(GameStartError::Cancelled) => Err(UpdateError::Cancelled),
-            Err(error) => Ok(Some(Failed {
-                detail: error.to_string(),
-                notice: UpdateNotice::ProbeFailed {
-                    status: None,
-                    first_line: None,
-                    stderr_tail: String::new(),
-                },
-            })),
+            Err(error) => {
+                let detail = error.to_string();
+                Ok(Some(Failed {
+                    notice: UpdateNotice::ProbeFailed {
+                        status: None,
+                        first_line: None,
+                        stderr_tail: String::new(),
+                        start_error: Some(detail.as_str().into()),
+                    },
+                    detail,
+                }))
+            }
         }
     }
 }

@@ -2018,7 +2018,7 @@ mod tests {
     }
 
     /// Every kind of thing that goes wrong in an install that stands, with its code: a probe of a
-    /// game that ended with a status, and of one that gave none.
+    /// game that ended with a status, of one that ended with none, and of one that did not start.
     fn notices() -> Vec<(InstallNotice, &'static str)> {
         vec![
             (
@@ -2026,6 +2026,7 @@ mod tests {
                     status: Some(2),
                     first_line: Some("usage".into()),
                     stderr_tail: "unknown option".into(),
+                    start_error: None,
                 },
                 "game.probeFailed",
             ),
@@ -2034,6 +2035,16 @@ mod tests {
                     status: None,
                     first_line: None,
                     stderr_tail: String::new(),
+                    start_error: None,
+                },
+                "game.probeFailed",
+            ),
+            (
+                InstallNotice::ProbeFailed {
+                    status: None,
+                    first_line: None,
+                    stderr_tail: String::new(),
+                    start_error: Some(detail()),
                 },
                 "game.probeFailed",
             ),
@@ -2043,7 +2054,8 @@ mod tests {
     }
 
     /// Every kind of thing that goes wrong in an update that stands, with its code: a probe of a
-    /// staged game that ended with a status, and of one that gave none.
+    /// staged game that ended with a status, of one that ended with none, and of one that did not
+    /// start.
     fn update_notices() -> Vec<(UpdateNotice, &'static str)> {
         vec![
             (
@@ -2051,6 +2063,7 @@ mod tests {
                     status: Some(2),
                     first_line: Some("usage".into()),
                     stderr_tail: "unknown option".into(),
+                    start_error: None,
                 },
                 "game.probeFailed",
             ),
@@ -2059,6 +2072,16 @@ mod tests {
                     status: None,
                     first_line: None,
                     stderr_tail: String::new(),
+                    start_error: None,
+                },
+                "game.probeFailed",
+            ),
+            (
+                UpdateNotice::ProbeFailed {
+                    status: None,
+                    first_line: None,
+                    stderr_tail: String::new(),
+                    start_error: Some(detail()),
                 },
                 "game.probeFailed",
             ),
