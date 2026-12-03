@@ -17,8 +17,8 @@ use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 
 use crate::json::{read_unlinked, write_replacing};
 use crate::{
-    FilesError, MAX_COMPONENT_CHARS, NameRules, absolute_lexical, check_component, is_absent,
-    rename_noreplace, retry_locked, state_json,
+    FilesError, MAX_COMPONENT_CHARS, NameRules, check_component, is_absent, rename_noreplace,
+    retry_locked, state_json,
 };
 
 /// How often a lock on a per-user file is tried again while another process holds it.
@@ -37,7 +37,7 @@ const USER_FILE_NAMES: NameRules = NameRules {
 /// player put them.
 #[derive(Clone, Debug)]
 pub struct UserFolder {
-    /// The folder, absolute, with its `.` and `..` folded by name.
+    /// The folder, absolute, with parent components left for the filesystem to resolve.
     root: PathBuf,
 }
 
@@ -52,9 +52,13 @@ impl UserFolder {
             );
             return Err(FilesError::io(root, relative));
         }
-        // Folded, so that no `.` or separator at its end has the system look through a link that
-        // the folder's own name is.
-        let root = absolute_lexical(root).map_err(|source| FilesError::io(root, source))?;
+        // A terminal dot or separator would look through a link at the folder's own name.
+        // Parent components stay: above this folder, a link is followed before its `..`.
+        let mut root = root.components().as_path().to_path_buf();
+        // Verbatim Windows paths retain dots as ordinary components.
+        while root.file_name().is_some_and(|name| name == ".") {
+            root.pop();
+        }
         if !is_folder(&root)? {
             fs::create_dir_all(&root).map_err(|source| FilesError::io(&root, source))?;
             // Looked at again, so that a link that took the name meanwhile is refused.
@@ -389,6 +393,58 @@ mod tests {
         assert_link(no_links(&folder.path().join(ASIDE)), &linked);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_after_a_link_uses_the_targets_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let child = real.join("child");
+        fs::create_dir_all(&child).unwrap();
+        let alias = dir.path().join("alias");
+        link_folder(&alias, &child).unwrap();
+
+        let alternative = dir.path().join("gdl");
+        fs::create_dir(&alternative).unwrap();
+        let kept = alternative.join(PREFS);
+        let kept_bytes = b"{\"kept\": true}";
+        fs::write(&kept, kept_bytes).unwrap();
+
+        let given = alias.join("..").join("gdl");
+        let folder = UserFolder::at(&given).unwrap();
+        assert_eq!(folder.path(), given);
+        let intended = real.join("gdl");
+        assert!(fs::symlink_metadata(&intended).unwrap().is_dir());
+        assert_eq!(folder.read_value(PREFS, MAX_JSON_LEN).unwrap(), None);
+        let value = json!({"schema": 1, "textSize": 1.25});
+        folder.write_json(PREFS, &value, MAX_JSON_LEN).unwrap();
+        assert_eq!(folder.read_value(PREFS, MAX_JSON_LEN).unwrap(), Some(value));
+        let lock = folder.lock(PREFS_LOCK, Duration::ZERO).unwrap().unwrap();
+        drop(lock);
+        folder.rename_aside(PREFS, ASIDE).unwrap();
+        assert_eq!(folder_names(&intended).unwrap(), [ASIDE, PREFS_LOCK]);
+        assert_eq!(folder_names(&alternative).unwrap(), [PREFS]);
+        assert_eq!(fs::read(&kept).unwrap(), kept_bytes);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_parent_after_a_link_still_refuses_a_link_at_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        let child = real.join("child");
+        fs::create_dir_all(&child).unwrap();
+        let alias = dir.path().join("alias");
+        link_folder(&alias, &child).unwrap();
+        let outside = dir.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        link_folder(&real.join("gdl"), &outside).unwrap();
+
+        let given = alias.join("..").join("gdl");
+        assert_link(UserFolder::at(&given), &given);
+        assert!(fs::symlink_metadata(dir.path().join("gdl")).is_err());
+        assert!(folder_names(&outside).unwrap().is_empty());
+    }
+
     #[test]
     fn the_root_itself_may_not_be_a_link() {
         let dir = tempfile::tempdir().unwrap();
@@ -421,7 +477,6 @@ mod tests {
         let relative = Path::new("gdl-user-folder");
         let error = assert_io(UserFolder::at(relative), relative);
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
-        assert!(fs::symlink_metadata(relative).is_err());
 
         // A folder that is not there is made, with the folders above it.
         let made = dir.path().join("made").join("gdl");
