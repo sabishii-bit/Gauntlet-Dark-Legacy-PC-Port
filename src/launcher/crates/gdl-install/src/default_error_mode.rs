@@ -6,6 +6,7 @@
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 
+use gdl_fixtures::TestChild;
 use windows_sys::Win32::System::Diagnostics::Debug::SEM_FAILCRITICALERRORS;
 use windows_sys::Win32::System::Threading::{CREATE_DEFAULT_ERROR_MODE, CREATE_NO_WINDOW};
 
@@ -23,12 +24,19 @@ pub(crate) fn only_test(name: &str) -> [&str; 4] {
 /// error mode and without a window, with the variable `child` set so that the test plays its part,
 /// and checks that the child ended with [`ERROR_MODE_CHECKED`].
 pub(crate) fn run_in_default_error_mode(name: &str, child: &str) {
-    let output = Command::new(std::env::current_exe().unwrap())
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("error-mode-test.exe");
+    std::fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+    let mut command = Command::new(&program);
+    command
         .args(only_test(name))
         .env(child, "1")
         .creation_flags(CREATE_DEFAULT_ERROR_MODE | CREATE_NO_WINDOW)
         .stdin(Stdio::null())
-        .output()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = TestChild::new(command.spawn().unwrap())
+        .wait_with_output()
         .unwrap();
     assert_eq!(
         output.status.code(),

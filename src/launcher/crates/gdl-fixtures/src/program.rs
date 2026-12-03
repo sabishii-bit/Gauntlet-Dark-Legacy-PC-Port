@@ -725,19 +725,6 @@ mod tests {
     /// The code a test asks a stand-in to exit with.
     const EXIT: i32 = 7;
 
-    /// How long Linux may refuse to start a copy just written, which a program another thread of
-    /// the test process starts holds open to write for a moment.
-    const TEXT_BUSY_FOR: Duration = Duration::from_secs(8);
-
-    /// ETXTBSY: what Linux refuses to start a program with while its file is open to write.
-    const TEXT_BUSY: i32 = 26;
-
-    /// Whether Linux refused to start a program because its file is open to write, which only
-    /// Linux refuses a start for.
-    fn is_text_busy(error: &io::Error) -> bool {
-        cfg!(target_os = "linux") && error.raw_os_error() == Some(TEXT_BUSY)
-    }
-
     /// How long a test waits before it tries again what the system refused for a moment.
     const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -769,21 +756,11 @@ mod tests {
 
             command.creation_flags(crate::folder::CREATE_NO_WINDOW);
         }
-        let begun = Instant::now();
-        loop {
-            match command.output() {
-                Err(error) if is_text_busy(&error) && begun.elapsed() < TEXT_BUSY_FOR => {
-                    thread::sleep(RETRY_INTERVAL);
-                }
-                Err(error) => panic!("{}: {error}", program.display()),
-                Ok(output) => {
-                    assert!(begun.elapsed() < ENDS_WITHIN, "{output:?}");
-                    return output;
-                }
-            }
-        }
+        crate::TestChild::spawn(&mut command)
+            .unwrap_or_else(|error| panic!("{}: {error}", program.display()))
+            .wait_with_output()
+            .unwrap()
     }
-
     /// A standalone game fixture in a folder of the test's own, and that folder.
     fn stand_in() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();

@@ -5,6 +5,7 @@
 //! read them.
 #![deny(unsafe_code)]
 
+mod child;
 mod feed;
 mod folder;
 mod gamecube;
@@ -24,6 +25,7 @@ mod stand_in_protocol;
 mod ustar;
 mod zip;
 
+pub use child::TestChild;
 pub use feed::{AssetRow, ReleaseRow, page};
 #[cfg(unix)]
 pub use folder::DeniedAccess;

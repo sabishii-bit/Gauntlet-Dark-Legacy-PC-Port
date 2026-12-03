@@ -469,13 +469,13 @@ mod tests {
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
-    use std::process::Stdio;
+    use std::process::{ExitStatus, Stdio};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use gdl_files::retry_locked;
     use gdl_fixtures::{
         InstallFixture, RuntimeFiles, STAND_IN_ERRORS, STAND_IN_OUTPUT, StandInAsk, StandInRecord,
-        folder_names, link_folder, place_stand_in, snapshot,
+        TestChild, folder_names, link_folder, place_stand_in, snapshot,
     };
     use gdl_release::Version;
     use serde_json::json;
@@ -520,6 +520,41 @@ mod tests {
     /// The launch of a game whose output is captured.
     const CAPTURED: LaunchOptions = LaunchOptions { capture: true };
 
+    /// A game owned by a test: every wait has a deadline, and unwinding ends and reaps only this
+    /// child. The production process remains free to outlive its launcher.
+    #[derive(Debug)]
+    struct TestGame {
+        /// The held child, supervised until it has ended.
+        child: TestChild,
+        /// When the game started.
+        started: SystemTime,
+        /// Where the captured output goes, when a log could be made.
+        log: Option<PathBuf>,
+    }
+
+    impl From<GameProcess> for TestGame {
+        fn from(game: GameProcess) -> Self {
+            TestGame {
+                child: TestChild::new(game.child),
+                started: game.started,
+                log: game.log,
+            }
+        }
+    }
+
+    impl TestGame {
+        /// The process held by the test, never looked up again by its id for cleanup.
+        #[cfg(target_os = "linux")]
+        fn id(&self) -> u32 {
+            self.child.id()
+        }
+
+        /// Waits up to the fixture's deadline, killing and reaping the held child on timeout.
+        fn wait(mut self) -> io::Result<ExitStatus> {
+            self.child.wait()
+        }
+    }
+
     /// An installation of the test's own, its executable the game's stand-in.
     struct Installed {
         /// The folder the installation and the stand-in's record lie in.
@@ -558,13 +593,15 @@ mod tests {
         }
 
         /// Starts the game with `environment`, as Play does.
-        fn launch(&self, environment: &[(OsString, OsString)]) -> GameProcess {
-            launch(&self.folder, &running(), &CAPTURED, environment).unwrap()
+        fn launch(&self, environment: &[(OsString, OsString)]) -> TestGame {
+            launch(&self.folder, &running(), &CAPTURED, environment)
+                .map(TestGame::from)
+                .unwrap()
         }
 
         /// Starts the game asked to record what it finds and end at once, with this process's
-        /// environment, and waits for it to end well.
-        fn play(&self) -> GameProcess {
+        /// environment, supervised until the test waits for it or drops it.
+        fn play(&self) -> TestGame {
             let environment = StandInAsk::recording(&self.record).environment(env::vars_os());
             self.launch(&environment)
         }
@@ -576,9 +613,8 @@ mod tests {
     }
 
     impl Drop for Installed {
-        /// Removes the stand-in once the game that ran it has ended, waiting out a moment in
-        /// which Windows, or a scanner, still holds the file of a program that ended, so that no
-        /// copy of this program outlives its test.
+        /// Removes the stand-in after its supervised child has ended, waiting out a moment in
+        /// which Windows, or a scanner, still holds the program's file.
         fn drop(&mut self) {
             let _ = retry_locked(|| fs::remove_file(&self.executable));
         }
@@ -586,7 +622,7 @@ mod tests {
 
     /// Waits for `game` to end, which it must do well.
     #[track_caller]
-    fn ended_well(game: GameProcess) {
+    fn ended_well(game: TestGame) {
         let status = game.wait().unwrap();
         assert!(status.success(), "{status}");
     }
@@ -675,7 +711,9 @@ mod tests {
         {
             let environment = StandInAsk::recording(&installed.record).environment(env::vars_os());
             let options = LaunchOptions { capture: false };
-            let game = launch(&installed.folder, &running(), &options, &environment).unwrap();
+            let game = launch(&installed.folder, &running(), &options, &environment)
+                .map(TestGame::from)
+                .unwrap();
             assert_eq!(game.log, None);
             ended_well(game);
             assert_eq!(game_logs(&installed.logs()), [log_name(&log)]);
@@ -859,7 +897,7 @@ mod tests {
         retry_locked(|| fs::remove_file(&installed.executable)).unwrap();
         fs::create_dir(&installed.executable).unwrap();
         for what in ["a folder", "nothing"] {
-            match launch(&installed.folder, &running(), &CAPTURED, &[]) {
+            match launch(&installed.folder, &running(), &CAPTURED, &[]).map(TestGame::from) {
                 Err(LaunchError::Missing { executable }) => {
                     assert_eq!(executable, installed.executable, "{what}");
                 }
@@ -869,7 +907,7 @@ mod tests {
         }
         // An installation that cannot be read: its receipt gone.
         fs::remove_file(installed.folder.state_dir().join(RECEIPT_FILE)).unwrap();
-        match launch(&installed.folder, &running(), &CAPTURED, &[]) {
+        match launch(&installed.folder, &running(), &CAPTURED, &[]).map(TestGame::from) {
             Err(error @ LaunchError::Receipt(ReceiptError::Unreadable { .. })) => {
                 assert_eq!(error.rule(), "unreadable");
             }
@@ -983,7 +1021,8 @@ mod tests {
                     link_folder(&replaced, &elsewhere).unwrap();
                     Err(io::Error::other("synthetic start refusal"))
                 },
-            );
+            )
+            .map(TestGame::from);
             assert!(matches!(failed, Err(LaunchError::Start(_))));
             let names = folder_names(&outside_logs).unwrap();
             assert_eq!(names.len(), 1, "ancestor: {ancestor}");
@@ -1077,16 +1116,19 @@ mod tests {
                 .unwrap()
         };
         // A program started as std starts one takes the launcher's mode.
-        let plain = Command::new(&installed.executable)
-            .current_dir(installed.folder.root())
-            .env_clear()
-            .envs(environment.iter().map(|(name, value)| (name, value)))
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .unwrap();
+        let plain = TestChild::spawn(
+            Command::new(&installed.executable)
+                .current_dir(installed.folder.root())
+                .env_clear()
+                .envs(environment.iter().map(|(name, value)| (name, value)))
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        )
+        .unwrap()
+        .wait()
+        .unwrap();
         assert!(plain.success(), "{plain}");
         assert_eq!(recorded_mode(&installed), u64::from(launcher));
         // The game takes the system's default, which this program started in before it refused
