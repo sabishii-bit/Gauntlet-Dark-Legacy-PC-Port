@@ -5856,13 +5856,194 @@ pub(crate) mod tests {
         use std::sync::Weak;
 
         use super::*;
+        use crate::job::{ProgressScope, Unit};
+
+        #[cfg(feature = "test-hooks")]
+        pub(super) const NEXT_VERSION: &str = "1.0.1";
+
+        #[cfg(feature = "test-hooks")]
+        fn next_launcher() -> Vec<u8> {
+            let old = runtime(VERSION);
+            let runtime = old.next(NEXT_VERSION);
+            assert_eq!(old.executable, runtime.executable);
+            assert_eq!(
+                old.files.iter().find(|(name, _)| *name == old.executable),
+                runtime
+                    .files
+                    .iter()
+                    .find(|(name, _)| *name == runtime.executable),
+                "a real update fixture must leave the executable unchanged",
+            );
+            let mut bytes = if cfg!(windows) { tiny_pe() } else { tiny_elf() };
+            append_sections(&mut bytes, &[(RUNTIME_SECTION, &runtime.zip())], 0);
+            bytes
+        }
+
+        /// Keeping the game's executable unchanged makes a real update skip its probe and shell
+        /// notification; every changed file and the installed launcher stays in the fixture.
+        #[cfg(feature = "test-hooks")]
+        pub(super) fn bundled_update(root: &Path, folder: &Path) -> Session {
+            use gdl_fixtures::LoopbackServer;
+
+            fs::create_dir_all(root).unwrap();
+            installed(folder);
+            let path = root.join("bundled-launcher");
+            fs::write(&path, next_launcher()).unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let mut inputs = env(root);
+            inputs.running = Version::parse(NEXT_VERSION).unwrap();
+            inputs.feed = FeedConfig::loopback(&server.base(), NEXT_VERSION).unwrap();
+            inputs.own = Sections::of_path(&path);
+            inputs.own_path = Some(path);
+            let session = Session::new(
+                inputs,
+                &WindowArgs {
+                    directory: Some(folder.to_owned()),
+                    ..WindowArgs::default()
+                },
+                StartHint::None,
+            );
+            *lock(&session.shared.check) = Some(UpdateCheck::new(
+                updating::seconds(now()),
+                &session.shared.running,
+                platform(),
+                Answer::UpToDate,
+            ));
+            session.given(folder);
+            session
+        }
+
+        /// These expectations describe the library's cancellation boundary independently of the
+        /// phase specifications that the session sends to the page.
+        fn phase_contract(kind: JobKind, id: &str) -> (Unit, bool) {
+            match id {
+                "recoverInstall" | "recoverUpdate" | "recoverExpansion" | "finishCleanup"
+                | "publish" | "swap" | "cleanup" | "remove" | "toggle" | "adopt" | "forget" => {
+                    (Unit::None, false)
+                }
+                "checkInstalled" => (
+                    Unit::None,
+                    matches!(
+                        kind,
+                        JobKind::Update | JobKind::ExpansionInstall | JobKind::Verify
+                    ),
+                ),
+                "checkGame" if kind == JobKind::Update => (Unit::None, true),
+                "checkDisc" | "prepare" | "getRuntime" | "copyDiscFiles" | "personalise"
+                | "copyLauncher" | "checkGame" | "download" | "verifyDownload" | "stage"
+                | "readCartridge" | "readDisc" | "unpack" | "check" | "verify" => {
+                    (Unit::Bytes, true)
+                }
+                other => panic!("unrecognised phase {other} for {kind:?}"),
+            }
+        }
+
+        fn announced(kind: JobKind, expected: &[&'static str]) -> Vec<&'static str> {
+            let recovery = [
+                "recoverInstall",
+                "recoverUpdate",
+                "recoverExpansion",
+                "finishCleanup",
+            ];
+            if kind == JobKind::Recover {
+                return recovery.to_vec();
+            }
+            if kind == JobKind::Install {
+                let mut all = recovery.to_vec();
+                all.extend(["checkDisc", "prepare", "getRuntime", "copyDiscFiles"]);
+                if cfg!(windows) {
+                    all.push("personalise");
+                }
+                all.extend(["copyLauncher", "checkGame", "publish"]);
+                return all;
+            }
+            let mut all = vec!["checkInstalled"];
+            all.extend(recovery);
+            all.extend(
+                expected
+                    .iter()
+                    .copied()
+                    .filter(|id| *id != "checkInstalled" && !recovery.contains(id)),
+            );
+            all
+        }
 
         /// Check the wire order separately from the list that the worker announced.
-        fn phases(events: &[JobEvent], kind: JobKind, expected: &[&str]) {
-            let JobEvent::Started { job, phases, .. } = events.first().unwrap() else {
+        fn phases(events: &[JobEvent], kind: JobKind, expected: &[&'static str]) {
+            let JobEvent::Started {
+                job,
+                phases,
+                progress,
+                ..
+            } = events.first().unwrap()
+            else {
                 panic!("a worker must announce its phase specifications first");
             };
             assert_eq!(*job, kind);
+            assert_eq!(
+                phases.iter().map(|phase| phase.id).collect::<Vec<_>>(),
+                announced(kind, expected)
+            );
+            assert_eq!(
+                *progress,
+                if kind == JobKind::Install {
+                    ProgressScope::Job
+                } else {
+                    ProgressScope::Phase
+                }
+            );
+            let mut seen = std::collections::HashSet::new();
+            for phase in phases {
+                assert!(seen.insert(phase.id), "duplicate phase specification");
+                assert_eq!(
+                    (phase.unit, phase.cancellable),
+                    phase_contract(kind, phase.id),
+                    "{kind:?}: {}",
+                    phase.id
+                );
+            }
+            let mut current_unit = None;
+            let mut held = false;
+            for event in events {
+                match event {
+                    JobEvent::Phase { unit, .. } => {
+                        assert!(!held, "a held worker must resume before another phase");
+                        current_unit = Some(*unit);
+                    }
+                    JobEvent::Progress {
+                        done, total, unit, ..
+                    } => {
+                        assert!(!held, "a held worker must resume before advancing");
+                        assert_eq!(current_unit, Some(*unit));
+                        assert!(*done <= *total);
+                    }
+                    JobEvent::Hold { .. } => {
+                        assert!(!held, "one hold cannot start twice");
+                        held = true;
+                    }
+                    JobEvent::Resumed => {
+                        assert!(held, "a worker cannot resume before holding");
+                        held = false;
+                    }
+                    JobEvent::Finished {
+                        outcome: Outcome::Cancelled,
+                        error,
+                        ..
+                    } => {
+                        assert!(error.is_none(), "cancellation is not a displayed error");
+                    }
+                    JobEvent::Finished {
+                        outcome: Outcome::Succeeded,
+                        ..
+                    } => {
+                        assert!(
+                            !held,
+                            "a held job cannot finish successfully without resuming"
+                        );
+                    }
+                    _ => {}
+                }
+            }
             let actual: Vec<_> = events
                 .iter()
                 .filter_map(|event| match event {
@@ -5897,6 +6078,78 @@ pub(crate) mod tests {
                 1
             );
             assert!(matches!(events.last(), Some(JobEvent::Finished { .. })));
+            let expected_notices = match events.last().unwrap() {
+                JobEvent::Finished {
+                    result:
+                        Some(
+                            JobResult::Installed { notices, .. }
+                            | JobResult::Updated { notices, .. }
+                            | JobResult::ExpansionInstalled { notices, .. }
+                            | JobResult::ExpansionRemoved { notices, .. }
+                            | JobResult::ExpansionSwitched { notices, .. }
+                            | JobResult::ExpansionChecked { notices, .. }
+                            | JobResult::ExpansionRecorded { notices, .. },
+                        ),
+                    ..
+                } => notices.as_slice(),
+                _ => &[],
+            };
+            let notices: Vec<_> = events
+                .iter()
+                .filter_map(|event| match event {
+                    JobEvent::Notice { notice } => Some(notice),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(notices, expected_notices.iter().collect::<Vec<_>>());
+            let notice_start = events.len() - expected_notices.len() - 1;
+            assert!(
+                events[notice_start..events.len() - 1]
+                    .iter()
+                    .all(|event| matches!(event, JobEvent::Notice { .. }))
+            );
+        }
+
+        fn succeeded(events: &[JobEvent], expected: ChangesView) -> &JobResult {
+            match events.last().unwrap() {
+                JobEvent::Finished {
+                    outcome: Outcome::Succeeded,
+                    changes,
+                    result: Some(result),
+                    error: None,
+                } => {
+                    assert_eq!(*changes, expected);
+                    result
+                }
+                other => panic!("job did not succeed: {other:?}"),
+            }
+        }
+
+        /// A committed removal still owns its retired tree and journal until recovery cleans it.
+        fn pending_expansion_cleanup(folder: &Path, expansion: Expansion) -> (PathBuf, PathBuf) {
+            use gdl_install::expansions::{EXTRACTED, journal_name, retired_prefix};
+
+            let name = format!("{}AbC123xy", retired_prefix(expansion));
+            let retired = folder.join(STATE_DIR).join(&name);
+            fs::create_dir_all(retired.join(EXTRACTED)).unwrap();
+            fs::write(retired.join(EXTRACTED).join("old.txt"), b"retired").unwrap();
+            let journal = journal_path(folder, journal_name(expansion));
+            write_journal(
+                folder,
+                journal_name(expansion),
+                &json!({
+                    "schema": JOURNAL_SCHEMA,
+                    "minLauncher": MIN_LAUNCHER,
+                    "phase": "committed",
+                    "change": "remove",
+                    "platform": expansion.as_str(),
+                    "retired": name,
+                    "retire": [EXTRACTED],
+                    "publish": [],
+                    "madeFolder": false
+                }),
+            );
+            (journal, retired)
         }
 
         #[test]
@@ -5915,6 +6168,10 @@ pub(crate) mod tests {
             }
             expected.extend(["copyLauncher", "checkGame", "publish"]);
             phases(&events, JobKind::Install, &expected);
+            assert!(matches!(
+                succeeded(&events, ChangesView::Committed),
+                JobResult::Installed { .. }
+            ));
         }
 
         struct StopBeforeJudging {
@@ -6047,10 +6304,886 @@ pub(crate) mod tests {
             ));
             assert_eq!(session.open().unwrap().start.mode, Mode::Launch);
         }
+
+        #[test]
+        fn recovery_reports_both_expansion_cleanups_before_its_final_cleanup() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let fixture = installed(&folder);
+            fs::create_dir(folder.join(STATE_DIR).join(UPDATE_STAGE)).unwrap();
+            let mut next = fixture.receipt();
+            next["version"] = json!("1.0.1");
+            next["launcher"]["sha256"] = json!("a".repeat(64));
+            update_journal(&fixture, "rollingBack", VERSION, "1.0.1", next);
+            let n64 = pending_expansion_cleanup(&folder, Expansion::N64);
+            let dreamcast = pending_expansion_cleanup(&folder, Expansion::Dreamcast);
+            let session = super::session(dir.path(), &folder);
+            session.open().unwrap();
+            let plan = session.plan_recover(&folder).unwrap();
+            let events = run(&session, &plan.plan_id);
+            phases(
+                &events,
+                JobKind::Recover,
+                &[
+                    "recoverUpdate",
+                    "recoverExpansion",
+                    "recoverExpansion",
+                    "finishCleanup",
+                ],
+            );
+            assert!(matches!(
+                succeeded(&events, ChangesView::Committed),
+                JobResult::Recovered { .. }
+            ));
+            let recovered = recovered(&events).0;
+            assert!(matches!(
+                recovered.update,
+                UpdateRecoveryView::RolledBack { .. }
+            ));
+            assert!(matches!(recovered.n64, ExpansionRecoveryView::CleanedUp));
+            assert!(matches!(
+                recovered.dreamcast,
+                ExpansionRecoveryView::CleanedUp
+            ));
+            for (journal, retired) in [n64, dreamcast] {
+                assert!(!journal.exists());
+                assert!(!retired.exists());
+            }
+        }
+
+        #[test]
+        fn a_recovery_hold_resumes_before_work_or_finishes_cancelled_without_an_error() {
+            for cancel in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let folder = dir.path().join("install");
+                installed(&folder);
+                let (journal, retired) = pending_expansion_cleanup(&folder, Expansion::N64);
+                let session = super::session(dir.path(), &folder);
+                session.open().unwrap();
+                let plan = session.plan_recover(&folder).unwrap();
+                let folder_lock = InstallFolder::at(&folder).unwrap().lock().unwrap();
+                let heard = Arc::new(Heard::default());
+                let job = session.start(&plan.plan_id, heard.clone()).unwrap();
+                let held = heard.held();
+                let cancelled = cancel.then(|| session.cancel(&job));
+                drop(folder_lock);
+                let idle = session.wait_idle(WAIT);
+                assert!(held && idle);
+                let events = heard.events();
+                assert_eq!(
+                    events
+                        .iter()
+                        .filter(|event| matches!(event, JobEvent::Hold { .. }))
+                        .count(),
+                    1
+                );
+                if let Some(cancelled) = cancelled {
+                    assert!(cancelled.unwrap());
+                    phases(&events, JobKind::Recover, &[]);
+                    assert!(matches!(
+                        events.last(),
+                        Some(JobEvent::Finished {
+                            outcome: Outcome::Cancelled,
+                            changes: ChangesView::Kept,
+                            result: None,
+                            error: None,
+                        })
+                    ));
+                    assert!(journal.exists() && retired.exists());
+                } else {
+                    phases(
+                        &events,
+                        JobKind::Recover,
+                        &["recoverExpansion", "finishCleanup"],
+                    );
+                    succeeded(&events, ChangesView::Committed);
+                    assert_eq!(
+                        events
+                            .iter()
+                            .filter(|event| matches!(event, JobEvent::Resumed))
+                            .count(),
+                        1
+                    );
+                    assert!(!journal.exists() && !retired.exists());
+                }
+            }
+        }
+
+        #[cfg(feature = "test-hooks")]
+        fn assert_updated(
+            events: &[JobEvent],
+            folder: &Path,
+            recovered_cleanup: bool,
+            executable: &[u8],
+        ) {
+            let JobResult::Updated {
+                from,
+                to,
+                probed,
+                recovered,
+                ..
+            } = succeeded(events, ChangesView::Committed)
+            else {
+                panic!("the update must publish its changed runtime files");
+            };
+            assert_eq!(from, VERSION);
+            assert_eq!(to, NEXT_VERSION);
+            assert!(!probed, "an unchanged executable must not start a process");
+            if recovered_cleanup {
+                assert!(matches!(recovered.n64, ExpansionRecoveryView::CleanedUp));
+            } else {
+                assert!(matches!(recovered.n64, ExpansionRecoveryView::Nothing));
+            }
+            let next = runtime(VERSION).next(NEXT_VERSION);
+            for (name, bytes) in &next.files {
+                let expected = if *name == next.executable {
+                    executable
+                } else {
+                    bytes
+                };
+                assert_eq!(fs::read(folder.join(name)).unwrap(), expected, "{name}");
+            }
+            assert!(!folder.join("shaders/test.spv").exists());
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn bundled_update_events_follow_the_real_library_with_and_without_recovery_work() {
+            for pending in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let folder = dir.path().join("install");
+                let session = bundled_update(dir.path(), &folder);
+                let executable = fs::read(folder.join(runtime(VERSION).executable)).unwrap();
+                let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+                let cleanup = pending.then(|| pending_expansion_cleanup(&folder, Expansion::N64));
+                let events = run(&session, &plan.plan_id);
+                // Updates carry recovered outcomes while the library suppresses recovery phases.
+                phases(
+                    &events,
+                    JobKind::Update,
+                    &[
+                        "checkInstalled",
+                        "verifyDownload",
+                        "stage",
+                        "checkGame",
+                        "swap",
+                        "cleanup",
+                    ],
+                );
+                assert_updated(&events, &folder, pending, &executable);
+                if let Some((journal, retired)) = cleanup {
+                    assert!(!journal.exists());
+                    assert!(!retired.exists());
+                }
+            }
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn signed_release_update_events_include_download_before_verification_and_staging() {
+            use gdl_fixtures::{
+                LoopbackServer, ReleaseRow, Reply, TarEntry, page, sign_with_test_key, tar_gz,
+            };
+            use gdl_release::{REPOSITORY, checksums_asset, linux_member};
+
+            for pending in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let folder = dir.path().join("install");
+                installed(&folder);
+                let executable = fs::read(folder.join(runtime(VERSION).executable)).unwrap();
+                let server = LoopbackServer::start().unwrap();
+                let version = Version::parse(NEXT_VERSION).unwrap();
+                let launcher = next_launcher();
+                let asset = if cfg!(windows) {
+                    launcher
+                } else {
+                    tar_gz(&[TarEntry::File {
+                        name: &linux_member(&version),
+                        data: &launcher,
+                    }])
+                };
+                let unsigned = ReleaseRow::new_line(
+                    &server.base(),
+                    NEXT_VERSION,
+                    platform().as_str(),
+                    &asset,
+                    None,
+                );
+                let checksums = unsigned.checksum_list();
+                let comment = format!(
+                    "timestamp:1764003600\tfile:{}\tversion:{NEXT_VERSION}",
+                    checksums_asset(&version, platform()),
+                );
+                let signature = sign_with_test_key(&checksums, &comment).into_bytes();
+                let row = ReleaseRow::new_line(
+                    &server.base(),
+                    NEXT_VERSION,
+                    platform().as_str(),
+                    &asset,
+                    Some(&signature),
+                );
+                let target = format!("/repos/{REPOSITORY}/releases?per_page=100&page=1");
+                server.route(&target, Reply::ok(page(std::slice::from_ref(&row))));
+                for (asset, bytes) in row.assets.iter().zip([asset, checksums, signature]) {
+                    let base = server.base();
+                    let target = asset
+                        .url
+                        .as_str()
+                        .unwrap()
+                        .strip_prefix(base.trim_end_matches('/'))
+                        .unwrap();
+                    server.route(target, Reply::ok(bytes));
+                }
+                let mut inputs = env(dir.path());
+                inputs.feed = FeedConfig::loopback(&server.base(), VERSION).unwrap();
+                let session = Session::new(inputs, &WindowArgs::default(), StartHint::None);
+                session.given(&folder);
+                let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+                let cleanup = pending.then(|| pending_expansion_cleanup(&folder, Expansion::N64));
+                let events = run(&session, &plan.plan_id);
+                phases(
+                    &events,
+                    JobKind::Update,
+                    &[
+                        "checkInstalled",
+                        "download",
+                        "verifyDownload",
+                        "stage",
+                        "checkGame",
+                        "swap",
+                        "cleanup",
+                    ],
+                );
+                assert_updated(&events, &folder, pending, &executable);
+                assert_eq!(server.requests().len(), 4);
+                if let Some((journal, retired)) = cleanup {
+                    assert!(!journal.exists());
+                    assert!(!retired.exists());
+                }
+            }
+        }
+
+        #[cfg(feature = "test-hooks")]
+        fn expansion_dump(root: &Path, expansion: ExpansionId) -> PathBuf {
+            use gdl_fixtures::{DiscSet, Edc, expansion_rom};
+
+            fs::create_dir_all(root).unwrap();
+            match expansion {
+                ExpansionId::N64 => {
+                    let path = root.join("synthetic.z64");
+                    fs::write(&path, expansion_rom().bytes).unwrap();
+                    path
+                }
+                ExpansionId::Dreamcast => DiscSet::full(Edc::Computed)
+                    .with_audio_files()
+                    .write(root)
+                    .unwrap(),
+            }
+        }
+
+        #[cfg(feature = "test-hooks")]
+        fn expansion_events(
+            session: &Session,
+            folder: &Path,
+            expansion: ExpansionId,
+            pending: bool,
+            plan: &str,
+            kind: JobKind,
+            work: &[&'static str],
+        ) -> Vec<JobEvent> {
+            let other = match expansion {
+                ExpansionId::N64 => Expansion::Dreamcast,
+                ExpansionId::Dreamcast => Expansion::N64,
+            };
+            let cleanup = pending.then(|| pending_expansion_cleanup(folder, other));
+            let events = run(session, plan);
+            // Expansion workers recover under checkInstalled without announcing recovery phases.
+            let mut expected = vec!["checkInstalled"];
+            expected.extend_from_slice(work);
+            phases(&events, kind, &expected);
+            succeeded(&events, ChangesView::Committed);
+            if let Some((journal, retired)) = cleanup {
+                assert!(!journal.exists());
+                assert!(!retired.exists());
+            }
+            events
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn every_expansion_job_follows_its_library_order_after_any_initial_recovery() {
+            use crate::view::input::TreeNameView;
+            use gdl_fixtures::{MapKind, map_at};
+            use gdl_install::catalog::{GAME_ASSETS, levels_of};
+            use gdl_install::expansions::{EXPANSION_RECEIPT, EXTRACTED, EXTRACTED_OFF};
+
+            for expansion in [ExpansionId::N64, ExpansionId::Dreamcast] {
+                for pending in [false, true] {
+                    let dir = tempfile::tempdir().unwrap();
+                    let folder = dir.path().join("install");
+                    installed(&folder);
+                    let session = super::session(dir.path(), &folder);
+                    session.given(&folder);
+                    let dump = expansion_dump(&dir.path().join("dump"), expansion);
+                    let map_kind = match expansion {
+                        ExpansionId::N64 => MapKind::N64,
+                        ExpansionId::Dreamcast => MapKind::Dreamcast,
+                    };
+                    let shadow = map_at(
+                        &folder.join(GAME_ASSETS).join(levels_of(expansion.into())),
+                        "stray",
+                        map_kind,
+                    )
+                    .unwrap();
+                    let plan = session.plan_expansion(&folder, expansion, &dump).unwrap();
+                    let read = match expansion {
+                        ExpansionId::N64 => "readCartridge",
+                        ExpansionId::Dreamcast => "readDisc",
+                    };
+                    let events = expansion_events(
+                        &session,
+                        &folder,
+                        expansion,
+                        pending,
+                        &plan.plan_id,
+                        JobKind::ExpansionInstall,
+                        &[read, "unpack", "check", "publish", "cleanup"],
+                    );
+                    assert!(
+                        matches!(succeeded(&events, ChangesView::Committed), JobResult::ExpansionInstalled { change: "add", notices, .. } if notices.len() == 1 && notices[0].rule == "shadowed")
+                    );
+                    assert!(
+                        events
+                            .iter()
+                            .any(|event| matches!(event, JobEvent::Progress { .. }))
+                    );
+                    fs::remove_file(shadow.join(map_kind.world_file())).unwrap();
+                    fs::remove_file(shadow.join(map_kind.objects_file())).unwrap();
+                    for (request, kind, work) in [
+                        (
+                            ChangeRequestView::Check { tree: None },
+                            JobKind::Verify,
+                            &["verify"][..],
+                        ),
+                        (
+                            ChangeRequestView::Forget,
+                            JobKind::ExpansionForget,
+                            &["forget"][..],
+                        ),
+                        (
+                            ChangeRequestView::Enable { enabled: false },
+                            JobKind::ExpansionToggle,
+                            &["toggle"][..],
+                        ),
+                    ] {
+                        let plan = session
+                            .plan_expansion_change(&folder, expansion, request)
+                            .unwrap();
+                        let events = expansion_events(
+                            &session,
+                            &folder,
+                            expansion,
+                            pending,
+                            &plan.plan_id,
+                            kind,
+                            work,
+                        );
+                        let result = succeeded(&events, ChangesView::Committed);
+                        match kind {
+                            JobKind::Verify => assert!(
+                                matches!(result, JobResult::ExpansionChecked { checked, .. } if checked.intact && checked.recorded)
+                            ),
+                            JobKind::ExpansionForget => assert!(
+                                matches!(result, JobResult::ExpansionRecorded { card, .. } if !card.receipt.as_ref().unwrap().remembers_dump)
+                            ),
+                            JobKind::ExpansionToggle => assert!(matches!(
+                                result,
+                                JobResult::ExpansionSwitched {
+                                    tree: TreeNameView::Off,
+                                    renamed: true,
+                                    ..
+                                }
+                            )),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let expansion_folder = folder.join(Expansion::from(expansion).as_str());
+                    fs::create_dir(expansion_folder.join(EXTRACTED)).unwrap();
+                    fs::write(expansion_folder.join(EXTRACTED).join("other.txt"), b"other")
+                        .unwrap();
+                    let keep = session
+                        .plan_expansion_change(
+                            &folder,
+                            expansion,
+                            ChangeRequestView::Keep {
+                                tree: TreeNameView::Off,
+                            },
+                        )
+                        .unwrap();
+                    let events = expansion_events(
+                        &session,
+                        &folder,
+                        expansion,
+                        pending,
+                        &keep.plan_id,
+                        JobKind::ExpansionRemove,
+                        &["verify", "remove", "cleanup"],
+                    );
+                    assert!(
+                        matches!(succeeded(&events, ChangesView::Committed), JobResult::ExpansionRemoved { retired, checked: Some(checked), .. } if retired == &[EXTRACTED] && checked.intact)
+                    );
+                    assert!(!expansion_folder.join(EXTRACTED).exists());
+                    assert!(expansion_folder.join(EXTRACTED_OFF).is_dir());
+                    fs::remove_file(expansion_folder.join(EXPANSION_RECEIPT)).unwrap();
+                    let adopt = session
+                        .plan_expansion_change(&folder, expansion, ChangeRequestView::Adopt)
+                        .unwrap();
+                    let events = expansion_events(
+                        &session,
+                        &folder,
+                        expansion,
+                        pending,
+                        &adopt.plan_id,
+                        JobKind::ExpansionAdopt,
+                        &["verify", "adopt"],
+                    );
+                    assert!(
+                        matches!(succeeded(&events, ChangesView::Committed), JobResult::ExpansionRecorded { card, .. } if card.state == "off")
+                    );
+                    let remove = session
+                        .plan_expansion_change(&folder, expansion, ChangeRequestView::Remove)
+                        .unwrap();
+                    let events = expansion_events(
+                        &session,
+                        &folder,
+                        expansion,
+                        pending,
+                        &remove.plan_id,
+                        JobKind::ExpansionRemove,
+                        &["remove", "cleanup"],
+                    );
+                    assert!(
+                        matches!(succeeded(&events, ChangesView::Committed), JobResult::ExpansionRemoved { card, .. } if card.state == "absent")
+                    );
+                }
+            }
+        }
     }
 
     mod flows {
         use super::*;
+
+        #[cfg(feature = "test-hooks")]
+        const INTERRUPTED_INSTALL_DEADLINE: Duration = Duration::from_secs(30);
+        #[cfg(feature = "test-hooks")]
+        const INTERRUPTED_INSTALL_JOIN: Duration = Duration::from_secs(40);
+        #[cfg(feature = "test-hooks")]
+        const CHILD_POLL: Duration = Duration::from_millis(10);
+
+        #[test]
+        fn a_first_start_opens_install_mode_on_the_default_folder() {
+            let dir = tempfile::tempdir().unwrap();
+            let environment = env(dir.path());
+            let expected = environment
+                .home
+                .join(startup::GAMES_FOLDER)
+                .join(startup::DEFAULT_FOLDER);
+            let session = Session::new(environment, &WindowArgs::default(), StartHint::None);
+            let opened = session.open().unwrap();
+            assert_eq!(opened.started_by, StartedBy::Default);
+            assert_eq!(opened.start.path, shown(&expected));
+            assert_eq!(opened.start.mode, Mode::Install);
+            assert!(!opened.start.can_play && !opened.start.can_change);
+            assert!(opened.start.problem.is_none());
+            assert!(!expected.exists());
+            assert!(session.shared.prefs.read().installations.is_empty());
+        }
+
+        #[cfg(feature = "test-hooks")]
+        fn with_feed(root: &Path, server: &gdl_fixtures::LoopbackServer) -> Session {
+            let mut environment = env(root);
+            environment.feed = FeedConfig::loopback(&server.base(), VERSION).unwrap();
+            Session::new(environment, &WindowArgs::default(), StartHint::None)
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn an_update_check_needs_no_installation_or_disc() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = gdl_fixtures::LoopbackServer::start().unwrap();
+            server.route(
+                &format!(
+                    "/repos/{}/releases?per_page=100&page=1",
+                    gdl_release::REPOSITORY
+                ),
+                gdl_fixtures::Reply::ok(b"[]".to_vec()),
+            );
+            let session = with_feed(dir.path(), &server);
+            let opened = session.open().unwrap().start;
+            let status = session.update_check(None, false);
+            assert_eq!(status.offer, UpdateOffer::None);
+            assert!(status.error.is_none() && status.checked_at.is_some());
+            assert!(status.folder.is_none() && status.installed.is_none());
+            assert_eq!(status.running, VERSION);
+            assert_eq!(server.requests().len(), 1);
+            assert_eq!(session.open().unwrap().start, opened);
+            assert!(!Path::new(&opened.path).exists());
+            assert!(lock(&session.shared.own).as_ref().unwrap().is_none());
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn an_offline_check_is_an_error_with_retry_and_keeps_the_mode() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = gdl_fixtures::LoopbackServer::start().unwrap();
+            let session = with_feed(dir.path(), &server);
+            drop(server);
+            let before = session.open().unwrap().start;
+            let failed = session.update_check(None, true);
+            assert_eq!(failed.offer, UpdateOffer::None);
+            let error = failed.error.unwrap();
+            assert_eq!(error.code, "net.offline");
+            assert!(error.actions.contains(&crate::error::Action::Retry));
+            assert_eq!(session.open().unwrap().start, before);
+            assert!(lock(&session.shared.check).is_none());
+            assert!(session.shared.prefs.read().update_check.is_none());
+        }
+
+        #[test]
+        fn every_command_acts_on_the_folder_it_is_given() {
+            let dir = tempfile::tempdir().unwrap();
+            let startup = dir.path().join("startup");
+            let selected = dir.path().join("selected");
+            installed(&startup);
+            staged_rollback(&selected);
+            let session = session(dir.path(), &startup);
+            assert_eq!(session.open().unwrap().start.mode, Mode::Launch);
+            session.log().per_user();
+            let before = snapshot(&startup).unwrap();
+            session.given(&selected);
+            let view = session
+                .folder_open(&selected, Purpose::Installation)
+                .unwrap();
+            assert_eq!(view.path, shown(&selected));
+            assert_eq!(view.mode, Mode::Recover);
+            assert!(!view.can_play);
+            let status = session.update_check(Some(&selected), false);
+            assert_eq!(status.folder.as_deref(), Some(shown(&selected).as_str()));
+            assert!(status.error.is_some());
+            assert!(session.plan_update(&selected, UpdateFrom::Auto).is_err());
+            assert!(
+                session
+                    .plan_expansion_change(&selected, ExpansionId::N64, ChangeRequestView::Forget)
+                    .is_err()
+            );
+            let plan = session.plan_recover(&selected).unwrap();
+            assert_eq!(plan.folder, shown(&selected));
+            let events = run(&session, &plan.plan_id);
+            assert_eq!(
+                recovered(&events).0.install,
+                InstallRecoveryView::RolledBack { kept: vec![] }
+            );
+            assert!(!selected.exists());
+            assert_eq!(snapshot(&startup).unwrap(), before);
+            let opened = session.open().unwrap().start;
+            assert_eq!(opened.path, shown(&startup));
+            assert_eq!(opened.mode, Mode::Launch);
+        }
+
+        #[test]
+        fn an_invalid_receipt_opens_w14_and_offers_no_install() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("invalid");
+            let fixture = installed(&folder);
+            fixture.write_receipt(&json!({"broken": true})).unwrap();
+            let before = snapshot(&folder).unwrap();
+            let session = session(dir.path(), &folder);
+            let opened = session.open().unwrap().start;
+            assert_eq!(opened.mode, Mode::Invalid);
+            assert!(!opened.can_play && !opened.can_change);
+            assert_eq!(opened.inspection.state, "receiptInvalid");
+            assert_eq!(opened.problem.unwrap().code, "install.receiptInvalid");
+            assert!(session.plan_update(&folder, UpdateFrom::Auto).is_err());
+            assert!(session.plan_recover(&folder).is_err());
+            assert_eq!(snapshot(&folder).unwrap(), before);
+        }
+
+        #[test]
+        fn an_older_launcher_offers_no_update_and_refuses_changes() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("newer");
+            InstallFixture::write(&folder, runtime("1.0.1")).unwrap();
+            let session = session(dir.path(), &folder);
+            let opened = session.open().unwrap().start;
+            assert_eq!(opened.mode, Mode::OlderLauncher);
+            assert!(opened.can_play && !opened.can_change && opened.installed_launcher);
+            let error = opened.problem.unwrap();
+            assert_eq!(error.code, "launcher.older");
+            assert!(
+                error
+                    .actions
+                    .contains(&crate::error::Action::OpenInstalledLauncher)
+            );
+            session.log().per_user();
+            let before = snapshot(&folder).unwrap();
+            let checked = session.update_check(Some(&folder), true);
+            assert_eq!(checked.offer, UpdateOffer::None);
+            assert_eq!(checked.error.unwrap().code, "launcher.older");
+            assert_eq!(
+                session
+                    .plan_update(&folder, UpdateFrom::Auto)
+                    .unwrap_err()
+                    .code,
+                "launcher.older"
+            );
+            assert!(session.plan_recover(&folder).is_err());
+            assert!(
+                session
+                    .plan_expansion_change(&folder, ExpansionId::N64, ChangeRequestView::Forget)
+                    .is_err()
+            );
+            assert_eq!(snapshot(&folder).unwrap(), before);
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn an_installation_updates_from_this_file_without_a_disc() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let session = events::bundled_update(dir.path(), &folder);
+            let view = session.folder_open(&folder, Purpose::Installation).unwrap();
+            assert_eq!(view.mode, Mode::Update);
+            assert!(view.can_play && view.can_change);
+            let status = session.update_check(Some(&folder), false);
+            assert_eq!(
+                status.offer,
+                UpdateOffer::Bundled {
+                    version: events::NEXT_VERSION.into()
+                }
+            );
+            let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+            let events = run(&session, &plan.plan_id);
+            assert!(matches!(events.last(), Some(JobEvent::Finished {
+                outcome: Outcome::Succeeded, changes: ChangesView::Committed,
+                result: Some(JobResult::Updated { to, hand_over: false, .. }), error: None
+            }) if to == events::NEXT_VERSION));
+            let opened = session.folder_open(&folder, Purpose::Installation).unwrap();
+            assert_eq!(opened.mode, Mode::Launch);
+            assert_eq!(
+                opened.inspection.installation.unwrap().version,
+                events::NEXT_VERSION
+            );
+            assert_eq!(
+                fs::read_to_string(folder.join("VERSION")).unwrap().trim(),
+                events::NEXT_VERSION
+            );
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn a_plan_is_judged_again_when_its_job_starts() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let session = events::bundled_update(dir.path(), &folder);
+            let plan = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+            // An existing lock file keeps the snapshot focused on the refused update's files.
+            drop(InstallFolder::at(&folder).unwrap().lock().unwrap());
+            let receipt = folder.join(STATE_DIR).join(RECEIPT_FILE);
+            fs::write(&receipt, pretty_json(&json!({"broken": true}))).unwrap();
+            let before = snapshot(&folder).unwrap();
+            let events = run(&session, &plan.plan_id);
+            assert!(matches!(events.last(), Some(JobEvent::Finished {
+                outcome: Outcome::Failed, changes: ChangesView::None,
+                result: Some(JobResult::Recovered { recovered, hand_over: false, .. }), error: Some(error)
+            }) if error.code == "install.receiptInvalid"
+                && recovered.install == InstallRecoveryView::Nothing
+                && recovered.update == UpdateRecoveryView::Nothing
+                && !recovered.worth_telling));
+            assert_eq!(snapshot(&folder).unwrap(), before);
+            assert_eq!(
+                session
+                    .folder_open(&folder, Purpose::Installation)
+                    .unwrap()
+                    .mode,
+                Mode::Invalid
+            );
+        }
+
+        #[test]
+        fn a_committed_journal_that_breaks_its_rules_opens_w14() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let fixture = installed(&folder);
+            update_journal(&fixture, "committed", "0.9.0", VERSION, fixture.receipt());
+            let path = journal_path(&folder, UPDATE_JOURNAL);
+            let mut journal: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            journal["publish"] = json!(["../player-file"]);
+            fs::write(&path, pretty_json(&journal)).unwrap();
+            let before = snapshot(&folder).unwrap();
+            let session = session(dir.path(), &folder);
+            let opened = session.open().unwrap().start;
+            assert_eq!(opened.mode, Mode::Invalid);
+            assert!(!opened.can_play && !opened.can_change);
+            assert_eq!(opened.inspection.state, "journalUnreadable");
+            assert_eq!(opened.problem.unwrap().code, "journal.unreadable");
+            assert!(session.plan_recover(&folder).is_err());
+            assert_eq!(snapshot(&folder).unwrap(), before);
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn a_cancelled_job_keeps_the_installation_and_frees_the_slot() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("install");
+            let session = events::bundled_update(dir.path(), &folder);
+            let first = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+            let second = session.plan_update(&folder, UpdateFrom::Auto).unwrap();
+            // Windows refuses to read a held lock file even from this process.
+            drop(InstallFolder::at(&folder).unwrap().lock().unwrap());
+            let before = snapshot(&folder).unwrap();
+            let folder_lock = InstallFolder::at(&folder).unwrap().lock().unwrap();
+            let heard = Arc::new(Heard::default());
+            let job = session.start(&first.plan_id, heard.clone()).unwrap();
+            let held = heard.held();
+            let cancelled = session.cancel(&job);
+            let idle = session.wait_idle(WAIT);
+            drop(folder_lock);
+            assert!(held && idle && cancelled.unwrap());
+            assert!(matches!(
+                heard.events().last(),
+                Some(JobEvent::Finished {
+                    outcome: Outcome::Cancelled,
+                    changes: ChangesView::None,
+                    result: None,
+                    error: None
+                })
+            ));
+            assert_eq!(snapshot(&folder).unwrap(), before);
+            let next = run(&session, &second.plan_id);
+            assert!(matches!(
+                next.last(),
+                Some(JobEvent::Finished {
+                    outcome: Outcome::Succeeded,
+                    result: Some(JobResult::Updated { .. }),
+                    ..
+                })
+            ));
+            assert_eq!(session.open().unwrap().start.mode, Mode::Launch);
+        }
+
+        #[cfg(feature = "test-hooks")]
+        /// The fixture stops during a rollback, before any receipt, so reopening exercises the
+        /// real recovery without publishing an executable or notifying the desktop shell.
+        fn leave_install_before_receipt(
+            plan: &InstallPlan,
+            _: &mut GameCubeImage,
+            _: &mut Sections<File>,
+            record: &mut dyn FolderRecord,
+            job: &Job<'_>,
+        ) -> Result<Installed, InstallFailure> {
+            record.pending(&plan.destination).unwrap();
+            staged_rollback(&plan.destination);
+            let _folder_lock = InstallFolder::at(&plan.destination)
+                .unwrap()
+                .lock()
+                .unwrap();
+            let path = journal_path(&plan.destination, INSTALL_JOURNAL);
+            let mut journal: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let name = journal["roots"][0].as_str().unwrap().to_owned();
+            fs::rename(
+                plan.destination
+                    .join(STATE_DIR)
+                    .join(INSTALL_STAGE)
+                    .join(&name),
+                plan.destination.join(&name),
+            )
+            .unwrap();
+            journal["published"] = json!([name]);
+            fs::write(&path, pretty_json(&journal)).unwrap();
+            job.progress.phase(gdl_install::PUBLISH);
+            fs::write(
+                plan.destination.parent().unwrap().join("published"),
+                b"ready",
+            )
+            .unwrap();
+            let deadline = Instant::now() + INTERRUPTED_INSTALL_DEADLINE;
+            while Instant::now() < deadline {
+                std::thread::sleep(CHILD_POLL);
+            }
+            panic!("the parent did not end the interrupted install child");
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn interrupted_install_child() {
+            let Some(root) = std::env::var_os("GDL_SESSION_INTERRUPTED_INSTALL_TEST") else {
+                return;
+            };
+            let root = PathBuf::from(root);
+            let folder = root.join("install");
+            let (mut session, source) = install_session(&root, &folder);
+            Arc::get_mut(&mut session.shared).unwrap().installer = leave_install_before_receipt;
+            session.open().unwrap();
+            let plan = session.plan_install(&source, &folder).unwrap();
+            session
+                .start(&plan.plan_id, Arc::new(Heard::default()))
+                .unwrap();
+            assert!(session.wait_idle(INTERRUPTED_INSTALL_JOIN));
+            panic!("the parent did not interrupt the install");
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn an_install_killed_before_its_receipt_recovers_at_the_next_open() {
+            let dir = tempfile::tempdir().unwrap();
+            let executable = dir
+                .path()
+                .join(if cfg!(windows) { "child.exe" } else { "child" });
+            fs::copy(std::env::current_exe().unwrap(), &executable).unwrap();
+            let mut command = std::process::Command::new(&executable);
+            command
+                .args([
+                    "--exact",
+                    "session::tests::flows::interrupted_install_child",
+                    "--nocapture",
+                ])
+                .env("GDL_SESSION_INTERRUPTED_INSTALL_TEST", dir.path())
+                .current_dir(dir.path())
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let mut child = gdl_fixtures::TestChild::spawn_hidden(&mut command).unwrap();
+            let marker = dir.path().join("published");
+            let deadline = Instant::now() + WAIT;
+            while !marker.exists() && Instant::now() < deadline {
+                assert!(
+                    child.try_wait().unwrap().is_none(),
+                    "install child ended before publication"
+                );
+                std::thread::sleep(CHILD_POLL);
+            }
+            assert!(marker.is_file(), "install child did not reach publication");
+            let folder = dir.path().join("install");
+            assert!(!folder.join(STATE_DIR).join(RECEIPT_FILE).exists());
+            // The guard ends and reaps only the process this test started.
+            drop(child);
+            let session = session(dir.path(), &folder);
+            assert_eq!(session.open().unwrap().start.mode, Mode::Recover);
+            let plan = session.plan_recover(&folder).unwrap();
+            let events = run(&session, &plan.plan_id);
+            assert_eq!(
+                recovered(&events).0.install,
+                InstallRecoveryView::RolledBack { kept: vec![] }
+            );
+            assert!(!folder.exists());
+            assert_eq!(session.open().unwrap().start.mode, Mode::Install);
+            assert!(session.shared.prefs.read().installations.is_empty());
+            assert!(!logs(&dir.path().join("local").join("logs")).is_empty());
+            assert_eq!(
+                session.plan_recover(&folder).unwrap_err().rule,
+                "notRecoverable"
+            );
+        }
 
         #[test]
         fn an_install_ends_in_launch_mode_and_consumes_its_plan() {
@@ -6245,8 +7378,28 @@ pub(crate) mod tests {
             );
             assert_eq!(snapshot(&target).unwrap(), before);
             assert!(journal_path(&folder, UPDATE_JOURNAL).is_file());
+            assert!(home.can_play && home.can_change);
+            assert_eq!(session.open().unwrap().start.mode, Mode::Launch);
+            assert_eq!(
+                session.plan_recover(&folder).unwrap_err().rule,
+                "notRecoverable"
+            );
             let next = super::session(&dir.path().join("next-session"), &folder);
             assert_eq!(next.open().unwrap().start.mode, Mode::Recover);
+            let retry = next.plan_recover(&folder).unwrap();
+            let retried = run(&next, &retry.plan_id);
+            let (recovery, _) = recovered(&retried);
+            assert!(!recovery.worth_telling);
+            assert!(matches!(
+                recovery.update,
+                UpdateRecoveryView::CleanupLeft { .. }
+            ));
+            assert_eq!(next.open().unwrap().start.mode, Mode::Launch);
+            assert_eq!(
+                next.plan_recover(&folder).unwrap_err().rule,
+                "notRecoverable"
+            );
+            assert_eq!(snapshot(&target).unwrap(), before);
         }
 
         #[test]
