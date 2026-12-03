@@ -4351,7 +4351,7 @@ pub(crate) mod tests {
                     launcher_restored: true,
                 },
                 n64: ExpansionRecovery::Refused {
-                    refusal: expansions::ExpansionRefusal::Inconsistent,
+                    refusal: gdl_install::expansions::ExpansionRefusal::Inconsistent,
                     detail: "synthetic expansion trees stand in both places".into(),
                 },
                 ..nothing()
