@@ -360,17 +360,17 @@ pub(crate) fn leak_descriptor(file: &std::fs::File) -> io::Result<OwnedFd> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::ffi::OsString;
     use std::io;
     use std::process::{Command, Stdio};
 
+    use gdl_fixtures::{STAND_IN_ENVIRONMENT, TestChild, place_stand_in};
+
     use super::{exec_directly, exec_directly_with_env};
 
-    /// A program of the system's own that does nothing and succeeds.
-    const DOES_NOTHING: &str = "/bin/true";
-
-    /// A program of the system's own that writes its environment, a variable a line, and ends.
-    const WRITES_ITS_ENVIRONMENT: &str = "/usr/bin/env";
+    /// An absolute program name used only when command preparation must refuse to start it.
+    const NOT_STARTED: &str = "/program-that-must-not-start";
 
     /// A variable the test changes for a command, which nothing reads.
     const VARIABLE: &str = "GDL_EXEC_DIRECTLY_TEST";
@@ -382,27 +382,40 @@ mod tests {
             .collect()
     }
 
-    /// What [`WRITES_ITS_ENVIRONMENT`] writes when started with `env` as its environment.
-    fn environment_written(env: &[(OsString, OsString)]) -> String {
-        let mut command = Command::new(WRITES_ITS_ENVIRONMENT);
-        command.stdin(Stdio::null());
+    /// The exact environment reported by a standalone program copied into this test's folder.
+    fn environment_written(env: &[(OsString, OsString)]) -> BTreeMap<String, String> {
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("environment");
+        place_stand_in(&program).unwrap();
+        let mut command = Command::new(&program);
+        command
+            .arg(STAND_IN_ENVIRONMENT)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         exec_directly_with_env(&mut command, env).unwrap();
-        let output = command.output().unwrap();
+        let output = TestChild::spawn(&mut command)
+            .unwrap()
+            .wait_with_output()
+            .unwrap();
         assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout).unwrap()
+        serde_json::from_slice(&output.stdout).unwrap()
     }
 
     #[test]
     fn a_given_environment_is_the_whole_environment() {
         // Whatever this process's own environment holds, the program gets exactly what is given,
-        // in its order.
+        // with neither inherited additions nor lost empty values.
         let env = given(&[(VARIABLE, "given value"), ("SECOND", "")]);
         assert_eq!(
             environment_written(&env),
-            format!("{VARIABLE}=given value\nSECOND=\n")
+            BTreeMap::from([
+                (VARIABLE.to_owned(), "given value".to_owned()),
+                ("SECOND".to_owned(), String::new())
+            ])
         );
         // An empty one is empty.
-        assert_eq!(environment_written(&[]), "");
+        assert!(environment_written(&[]).is_empty());
     }
 
     #[test]
@@ -413,12 +426,12 @@ mod tests {
             ("a NUL in a name", given(&[("A\0B", "value")])),
             ("a NUL in a value", given(&[(VARIABLE, "a\0b")])),
         ] {
-            let mut command = Command::new(DOES_NOTHING);
+            let mut command = Command::new(NOT_STARTED);
             let error = exec_directly_with_env(&mut command, &env).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{what}: {error}");
         }
         // A change to the command's own environment would not reach the program either.
-        let mut command = Command::new(DOES_NOTHING);
+        let mut command = Command::new(NOT_STARTED);
         command.env(VARIABLE, "1");
         let error = exec_directly_with_env(&mut command, &given(&[])).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
@@ -428,19 +441,26 @@ mod tests {
     fn a_changed_environment_is_refused() {
         // The program would run with this process's environment, not the one asked for, so a
         // command that sets or removes a variable is refused rather than started without it.
-        let mut set = Command::new(DOES_NOTHING);
+        let mut set = Command::new(NOT_STARTED);
         set.env(VARIABLE, "1");
-        let mut removed = Command::new(DOES_NOTHING);
+        let mut removed = Command::new(NOT_STARTED);
         removed.env_remove(VARIABLE);
         for (what, mut command) in [("set", set), ("removed", removed)] {
             let error = exec_directly(&mut command).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{what}: {error}");
         }
         // A command that leaves the environment alone is started.
-        let mut command = Command::new(DOES_NOTHING);
-        command.stdin(Stdio::null());
+        let dir = tempfile::tempdir().unwrap();
+        let program = dir.path().join("environment");
+        place_stand_in(&program).unwrap();
+        let mut command = Command::new(&program);
+        command
+            .arg(STAND_IN_ENVIRONMENT)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
         exec_directly(&mut command).unwrap();
-        let status = command.status().unwrap();
+        let status = TestChild::spawn(&mut command).unwrap().wait().unwrap();
         assert!(status.success(), "{status:?}");
     }
 }
