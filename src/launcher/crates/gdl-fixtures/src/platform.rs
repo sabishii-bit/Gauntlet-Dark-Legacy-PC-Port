@@ -100,7 +100,7 @@ fn junction_data(target: &Path) -> io::Result<Vec<u8>> {
         .chain(print.iter().copied())
         .collect();
     let substitute_bytes = substitute.len() * size_of::<u16>();
-    let print_bytes = print.len() * size_of::<u16>();
+    let print_bytes = size_of_val(print);
     let print_offset = substitute_bytes + size_of::<u16>();
     let data_bytes = MOUNT_POINT_FIELDS_BYTES + print_offset + print_bytes + size_of::<u16>();
     if data_bytes + REPARSE_HEADER_BYTES > MAX_REPARSE_BYTES {
