@@ -1076,6 +1076,17 @@ impl Shared {
         folder: Option<&Path>,
         force: bool,
     ) -> (UpdateStatus, Option<StoredSource>) {
+        self.check_update_with(folder, force, |floor, platform| {
+            Feed::new(self.feed.clone()).newest(floor, platform, &Cancel::default())
+        })
+    }
+
+    fn check_update_with(
+        &self,
+        folder: Option<&Path>,
+        force: bool,
+        newest: impl FnOnce(&Version, Platform) -> Result<Option<gdl_release::Release>, ReleaseError>,
+    ) -> (UpdateStatus, Option<StoredSource>) {
         let mut status = UpdateStatus {
             folder: folder.map(shown),
             installed: None,
@@ -1140,16 +1151,14 @@ impl Shared {
             } else {
                 &installed
             };
-            let answer = Feed::new(self.feed.clone())
-                .newest(floor, platform, &Cancel::default())
-                .map_err(|error| match error {
-                    ReleaseError::RateLimited { reset_at } => ReleaseError::RateLimited {
-                        reset_at: Some(
-                            reset_at.unwrap_or_else(|| now.saturating_add(SECONDARY_LIMIT_WAIT)),
-                        ),
-                    },
-                    error => error,
-                });
+            let answer = newest(floor, platform).map_err(|error| match error {
+                ReleaseError::RateLimited { reset_at } => ReleaseError::RateLimited {
+                    reset_at: Some(
+                        reset_at.unwrap_or_else(|| now.saturating_add(SECONDARY_LIMIT_WAIT)),
+                    ),
+                },
+                error => error,
+            });
             let saved = match &answer {
                 Ok(Some(release)) if release.version > self.running => Some(Answer::Available {
                     release: Box::new(release.clone()),
@@ -5046,11 +5055,63 @@ pub(crate) mod tests {
         }
 
         #[test]
-        fn a_kept_release_and_its_date_survive_the_next_start() {
+        fn an_available_loopback_answer_is_saved_with_its_notes_and_date() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let body = "## Added\n- Kept addition\n";
+            page(&server, body);
+            let session = with_feed(dir.path(), &server);
+            let status = session.update_check(None, false);
+            assert!(!status.kept && status.error.is_none());
+            let saved = session.shared.prefs.read().update_check.unwrap();
+            let check = UpdateCheck::from_value(&saved).unwrap();
+            let Answer::Available { release } = &check.answer else {
+                panic!("available answer was not persisted");
+            };
+            assert_eq!(release.version.to_string(), NEXT);
+            assert_eq!(release.notes.as_deref(), Some(body));
+            assert_eq!(release.published.as_deref(), Some(DATE));
+            assert_eq!(lock(&session.shared.check).as_ref(), Some(&check));
+            let next_start = with_feed(dir.path(), &server);
+            assert_eq!(lock(&next_start.shared.check).as_ref(), Some(&check));
+            // A loopback download URL is never trusted as a persisted production origin.
+            assert!(
+                check
+                    .fresh(
+                        updating::seconds(now()),
+                        &session.shared.running,
+                        platform()
+                    )
+                    .is_none()
+            );
+            assert_eq!(server.requests().len(), 1);
+        }
+
+        #[test]
+        fn a_fresh_release_is_kept_for_repeat_checks_and_the_next_start() {
             let dir = tempfile::tempdir().unwrap();
             let server = LoopbackServer::start().unwrap();
             let session = with_feed(dir.path(), &server);
-            keep(&session, cached_release("## Added\n- Kept addition\n"));
+            let release = cached_release("## Added\n- Kept addition\n");
+            let (first, _) = session
+                .shared
+                .check_update_with(None, false, |floor, target| {
+                    assert_eq!(floor.to_string(), VERSION);
+                    assert_eq!(target, platform());
+                    Ok(Some(release.clone()))
+                });
+            assert!(!first.kept && first.error.is_none());
+            let saved = UpdateCheck::from_value(&session.shared.prefs.read().update_check.unwrap())
+                .unwrap();
+            assert_eq!(
+                saved.answer,
+                Answer::Available {
+                    release: Box::new(release)
+                }
+            );
+            let repeated = session.update_check(None, false);
+            assert!(repeated.kept && repeated.error.is_none());
+            assert_eq!(repeated.offer, first.offer);
             let next_start = with_feed(dir.path(), &server);
             let status = next_start.update_check(None, false);
             assert!(status.kept && status.error.is_none());
