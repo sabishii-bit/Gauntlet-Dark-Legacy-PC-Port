@@ -586,6 +586,18 @@ impl Session {
             .ok_or_else(|| problem(SessionError::LinkUnknown { id: id.into() }))
     }
 
+    /// Starts the updated installation's launcher with the captured startup environment.
+    pub fn hand_over(&self, root: &Path) -> Result<u32, LauncherError> {
+        let root = checked(root)?;
+        self.check_given(root.as_path())?;
+        let platform = self
+            .shared
+            .platform
+            .ok_or_else(|| problem(SessionError::NoRuntime))?;
+        gdl_install::hand_over(root.as_path(), platform, Some(&self.environment))
+            .map_err(|error| LauncherError::installed_launcher(&error))
+    }
+
     /// Starts a known installation's copy only while the current actions still offer it.
     pub fn start_installed_launcher(&self, folder: &Path) -> Result<u32, LauncherError> {
         self.start_installed_launcher_with(folder, gdl_install::start_installed_launcher)
@@ -2037,6 +2049,77 @@ pub(crate) mod tests {
 
     mod reads {
         use super::*;
+
+        #[test]
+        fn a_hand_over_refuses_unparsed_and_ungiven_paths() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("chosen");
+            let session = session(dir.path(), &root);
+            for path in ["", "relative", r"\\?\C:\game"] {
+                assert_eq!(
+                    session.hand_over(Path::new(path)).unwrap_err().rule,
+                    "pathRefused"
+                );
+            }
+            assert_eq!(session.hand_over(&root).unwrap_err().rule, "pathNotGiven");
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn a_session_hand_over_prepares_the_real_command_without_starting_it() {
+            use gdl_install::{AFTER_UPDATE_OPTION, with_handover_starter};
+
+            const STARTED_PID: u32 = 123;
+            let dir = tempfile::tempdir().unwrap();
+            let root = installed(&dir.path().join("installed")).root;
+            let program = root.join(gdl_install::installed_launcher_name(platform()));
+            fs::write(&program, b"not an executable").unwrap();
+            let mut inputs = env(dir.path());
+            inputs.environment = vec![("ONLY_CAPTURED".into(), "yes".into())];
+            let mut session = Session::new(inputs, &WindowArgs::default(), StartHint::None);
+            session.given(&root);
+            let expected_root = root.clone();
+            let snapshot = session.environment.clone();
+            let pid = with_handover_starter(
+                move |command| {
+                    assert_eq!(command.get_program(), program.as_os_str());
+                    assert_eq!(command.get_current_dir(), Some(expected_root.as_path()));
+                    let args: Vec<_> = command.get_args().map(OsString::from).collect();
+                    assert_eq!(
+                        args,
+                        [
+                            OsString::from(AFTER_UPDATE_OPTION),
+                            std::process::id().to_string().into()
+                        ]
+                    );
+                    let environment: Vec<_> = command
+                        .get_envs()
+                        .map(|(key, value)| (key.to_os_string(), value.unwrap().to_os_string()))
+                        .collect();
+                    assert_eq!(environment, snapshot);
+                    Ok(STARTED_PID)
+                },
+                || session.hand_over(&root),
+            )
+            .unwrap();
+            assert_eq!(pid, STARTED_PID);
+            let error = with_handover_starter(
+                |_| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "synthetic missing copy",
+                    ))
+                },
+                || session.hand_over(&root),
+            )
+            .unwrap_err();
+            assert_eq!(error.rule, "launcherMissing");
+            Arc::get_mut(&mut session.shared).unwrap().platform = None;
+            with_handover_starter(
+                |_| panic!("a platformless session must not start a copy"),
+                || assert!(session.hand_over(&root).is_err()),
+            );
+        }
 
         fn later(folder: &Path) -> InstallFixture {
             let fixture = installed(folder);

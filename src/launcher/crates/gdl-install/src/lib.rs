@@ -52,6 +52,8 @@ pub use folder::{
     FolderError, InstallFolder, InstallLock, JOURNAL_DIR, LOCK_FILE, LockError, RECEIPT_FILE,
     STATE_DIR, alpha_markers, check_links,
 };
+#[cfg(feature = "test-hooks")]
+pub use handover::with_handover_starter;
 pub use handover::{
     AFTER_UPDATE_OPTION, ENDED_WAIT_LIMIT, Linger, PREVIOUS_WAIT_LIMIT, Previous,
     RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RetiredSweep, hand_over, hand_over_needed,

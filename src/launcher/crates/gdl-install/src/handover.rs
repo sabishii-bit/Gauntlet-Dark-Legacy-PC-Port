@@ -700,12 +700,82 @@ pub fn hand_over(
 
 /// Starts a prepared hand-over command; tests retain the child through a thread-local starter.
 fn start_handover(mut command: Command) -> io::Result<u32> {
-    #[cfg(test)]
-    if let Some(start) = tests::take_handover_starter() {
-        return start(command);
+    #[cfg(any(test, feature = "test-hooks"))]
+    if let Some(start) = handover_start::take() {
+        return start?(command);
     }
     let started = command.spawn()?;
     Ok(started.id())
+}
+
+/// Runs a test operation with one thread-local replacement for the actual hand-over spawn.
+/// The replacement is cleared on return or unwinding; nested scopes are refused.
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn with_handover_starter<T>(
+    start: impl FnOnce(Command) -> io::Result<u32> + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    handover_start::with(start, run)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+mod handover_start {
+    use std::cell::RefCell;
+    use std::io;
+    use std::process::Command;
+
+    type Starter = Box<dyn FnOnce(Command) -> io::Result<u32>>;
+
+    struct Slot {
+        active: bool,
+        start: Option<Starter>,
+    }
+
+    thread_local! {
+        static STARTER: RefCell<Slot> = const { RefCell::new(Slot {
+            active: false,
+            start: None,
+        }) };
+    }
+
+    /// Clears a starter even when the operation refuses or panics before using it.
+    struct Scope;
+
+    impl Drop for Scope {
+        fn drop(&mut self) {
+            let start = STARTER.with(|slot| {
+                let mut slot = slot.borrow_mut();
+                slot.active = false;
+                slot.start.take()
+            });
+            drop(start);
+        }
+    }
+
+    pub(super) fn with<T>(
+        start: impl FnOnce(Command) -> io::Result<u32> + 'static,
+        run: impl FnOnce() -> T,
+    ) -> T {
+        STARTER.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            assert!(!slot.active, "a hand-over starter is already active");
+            slot.active = true;
+            slot.start = Some(Box::new(start));
+        });
+        let _scope = Scope;
+        run()
+    }
+
+    pub(super) fn take() -> Option<io::Result<Starter>> {
+        STARTER.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            slot.active.then(|| {
+                slot.start
+                    .take()
+                    .ok_or_else(|| io::Error::other("the hand-over starter was already used"))
+            })
+        })
+    }
 }
 
 /// Starts the launcher copy installed in the installation at `root`, for a launcher built for
@@ -847,7 +917,7 @@ mod tests {
         AFTER_UPDATE_OPTION, Linger, Previous, RetiredSweep, at_the_limit, hand_over,
         hand_over_needed, handover_command, installed_launcher_command, is_installed_copy,
         is_launcher_image, start_installed_launcher, started_before, sweep_retired,
-        wait_for_previous,
+        wait_for_previous, with_handover_starter,
     };
     use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE, STATE_DIR};
@@ -1073,26 +1143,6 @@ mod tests {
     /// A variable this process holds, which the environment a test gives a launcher copy leaves
     /// out, as the environment taken at a launcher's start leaves out one set after it.
     const SET_LATER: &str = "PATH";
-
-    /// A test's one hand-over start, which retains its child instead of dropping the handle.
-    type HandoverStarter = Box<dyn FnOnce(Command) -> io::Result<u32>>;
-
-    thread_local! {
-        static HANDOVER_STARTER: RefCell<Option<HandoverStarter>> = RefCell::new(None);
-    }
-
-    pub(super) fn take_handover_starter() -> Option<HandoverStarter> {
-        HANDOVER_STARTER.with(|slot| slot.borrow_mut().take())
-    }
-
-    /// Clears a starter even when a hand-over is refused before reaching it.
-    struct HandoverStartGuard;
-
-    impl Drop for HandoverStartGuard {
-        fn drop(&mut self) {
-            drop(take_handover_starter());
-        }
-    }
 
     /// Writes `line` on a line of its own, past the test harness's capture of what a test prints
     /// and after the test's name the harness has begun a line with.
@@ -2555,6 +2605,48 @@ mod tests {
     }
 
     #[test]
+    fn a_hand_over_starter_refuses_nesting_and_a_second_start() {
+        const STARTED_PID: u32 = 123;
+        const NEXT_PID: u32 = 456;
+        let dir = tempfile::tempdir().unwrap();
+        let start = || hand_over(dir.path(), this_platform(), Some(&[]));
+        with_handover_starter(
+            |_| Ok(STARTED_PID),
+            || {
+                assert_eq!(start().unwrap(), STARTED_PID);
+                let nested = std::panic::catch_unwind(|| {
+                    with_handover_starter(|_| panic!("nested starter ran"), || ());
+                });
+                assert!(nested.is_err());
+                assert_eq!(start().unwrap_err().kind(), io::ErrorKind::Other);
+            },
+        );
+        assert_eq!(
+            with_handover_starter(|_| Ok(NEXT_PID), start).unwrap(),
+            NEXT_PID
+        );
+    }
+
+    #[test]
+    fn a_hand_over_starter_is_cleared_after_unwinding_before_use() {
+        const STARTED_PID: u32 = 123;
+        let unwound = std::panic::catch_unwind(|| {
+            with_handover_starter(
+                |_| panic!("unused starter ran"),
+                || panic!("operation ended before starting"),
+            );
+        });
+        assert!(unwound.is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let pid = with_handover_starter(
+            |_| Ok(STARTED_PID),
+            || hand_over(dir.path(), this_platform(), Some(&[])),
+        )
+        .unwrap();
+        assert_eq!(pid, STARTED_PID);
+    }
+
+    #[test]
     fn a_hand_over_forwards_the_snapshot_to_its_new_copy() {
         let _one = crate::one_test_child();
         let dir = installation();
@@ -2574,9 +2666,8 @@ mod tests {
         let environment = StandInAsk::recording(&record).environment(snapshot);
         let held = Rc::new(RefCell::new(None));
         let child_slot = Rc::clone(&held);
-        HANDOVER_STARTER.with(|slot| {
-            assert!(slot.borrow().is_none());
-            *slot.borrow_mut() = Some(Box::new(move |command| {
+        let pid = with_handover_starter(
+            move |command| {
                 #[cfg(windows)]
                 let command = {
                     use std::os::windows::process::CommandExt;
@@ -2589,10 +2680,9 @@ mod tests {
                 let pid = child.pid();
                 *child_slot.borrow_mut() = Some(child);
                 Ok(pid)
-            }));
-        });
-        let _starter = HandoverStartGuard;
-        let pid = hand_over(root, this_platform(), Some(&environment)).unwrap();
+            },
+            || hand_over(root, this_platform(), Some(&environment)).unwrap(),
+        );
         let child = held
             .borrow_mut()
             .take()
