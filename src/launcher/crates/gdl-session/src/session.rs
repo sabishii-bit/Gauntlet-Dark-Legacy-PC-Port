@@ -3060,6 +3060,7 @@ pub(crate) mod tests {
             );
             assert_eq!(ended.state, "exited");
             assert_eq!(ended.pid, first.pid);
+            assert_eq!(ended.exit.as_ref().unwrap().code, Some(0));
             assert_eq!(case.session.open().unwrap().game, ended);
             assert_eq!(*lock(&case.ended.threads), ["game-watch"]);
             let prefs = case.session.shared.prefs.read();
@@ -3295,7 +3296,7 @@ pub(crate) mod tests {
             assert_eq!(states.0, states.1);
             assert_eq!(case.session.game_status(), states.0);
             case.release();
-            case.wait(1);
+            assert_eq!(case.wait(1).exit.as_ref().unwrap().code, Some(0));
             assert_eq!(lock(&case.ended.states).len(), 1);
         }
 
