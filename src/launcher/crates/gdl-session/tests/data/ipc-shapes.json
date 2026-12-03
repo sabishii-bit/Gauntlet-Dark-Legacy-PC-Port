@@ -992,6 +992,20 @@
       "kind": "adopt"
     }
   ],
+  "DefaultFolder": {
+    "freeBytes": 10737418240,
+    "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+  },
+  "DiscIconView": {
+    "height": 1,
+    "rgba": [
+      12,
+      34,
+      56,
+      255
+    ],
+    "width": 1
+  },
   "ExpansionCard": [
     {
       "actions": [
@@ -2412,6 +2426,8 @@
     },
     "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
     "ready": false,
+    "suggested": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\Gauntlet Dark Legacy",
+    "volume": "C:",
     "warnings": [
       {
         "args": {
@@ -2701,6 +2717,35 @@
     "detail": "Not enough free disk space for the installation",
     "rule": "space"
   },
+  "LicenceText": {
+    "name": "licenses/example.txt",
+    "text": "Synthetic licence\n"
+  },
+  "LocationKind": [
+    "gameFolder",
+    "saves",
+    "settings",
+    "gameLog",
+    "launcherLogs"
+  ],
+  "PrefsPatch": [
+    {},
+    {
+      "textSize": 1.0
+    },
+    {
+      "textSize": 1.25
+    },
+    {
+      "textSize": 1.5
+    },
+    {
+      "textSize": 1.75
+    },
+    {
+      "textSize": 2.0
+    }
+  ],
   "Purpose": [
     "installation",
     "installDestination"
@@ -2883,6 +2928,20 @@
     "n64",
     "dreamcast"
   ],
+  "SourceReport": {
+    "console": "gamecube",
+    "container": "gameCubeIso",
+    "files": [],
+    "path": "C:\\Dumps\\synthetic.iso",
+    "problem": null,
+    "region": "northAmerica",
+    "revision": "0",
+    "serial": "GUNE5D",
+    "sizeBytes": 4096,
+    "slot": "gamecube",
+    "title": "Synthetic disc",
+    "verdict": "supported"
+  },
   "TreeNameView": [
     "extracted",
     "extracted.off"
@@ -3492,6 +3551,141 @@
     {
       "args": {},
       "command": "game_status"
+    },
+    {
+      "args": {},
+      "command": "install_default"
+    },
+    {
+      "args": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "command": "install_inspect"
+    },
+    {
+      "args": {},
+      "command": "install_locate"
+    },
+    {
+      "args": {},
+      "command": "pick_folder"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "command": "open_installed_launcher"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "kind": "gameFolder"
+      },
+      "command": "open_location"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "kind": "saves"
+      },
+      "command": "open_location"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "kind": "settings"
+      },
+      "command": "open_location"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "kind": "gameLog"
+      },
+      "command": "open_location"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "kind": "launcherLogs"
+      },
+      "command": "open_location"
+    },
+    {
+      "args": {
+        "id": "project"
+      },
+      "command": "open_link"
+    },
+    {
+      "args": {
+        "id": "releases"
+      },
+      "command": "open_link"
+    },
+    {
+      "args": {
+        "id": "source"
+      },
+      "command": "open_link"
+    },
+    {
+      "args": {
+        "id": "webview2"
+      },
+      "command": "open_link"
+    },
+    {
+      "args": {
+        "id": "webview2Standalone"
+      },
+      "command": "open_link"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "lastError": {
+          "actions": [
+            "copyDetails"
+          ],
+          "args": {},
+          "code": "io.failed",
+          "detail": "Synthetic read failure",
+          "rule": "io"
+        }
+      },
+      "command": "diagnostics_copy"
+    },
+    {
+      "args": {
+        "folder": null,
+        "lastError": null
+      },
+      "command": "diagnostics_copy"
+    },
+    {
+      "args": {},
+      "command": "license_texts"
+    },
+    {
+      "args": {
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "command": "disc_icon"
+    },
+    {
+      "args": {
+        "patch": {}
+      },
+      "command": "prefs_set"
+    },
+    {
+      "args": {
+        "patch": {
+          "textSize": 1.25
+        }
+      },
+      "command": "prefs_set"
     }
   ]
 }

@@ -31,6 +31,17 @@ pub enum Slot {
     Dreamcast,
 }
 
+impl Slot {
+    /// The console's wire name, used in a wrong-slot refusal's wording arguments.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Gamecube => "gamecube",
+            Self::N64 => "n64",
+            Self::Dreamcast => "dreamcast",
+        }
+    }
+}
+
 impl TryFrom<String> for Slot {
     type Error = String;
 
@@ -41,6 +52,84 @@ impl TryFrom<String> for Slot {
             "dreamcast" => Ok(Self::Dreamcast),
             _ => Err(format!("Unknown source slot {value:?}")),
         }
+    }
+}
+
+impl From<gdl_media::Console> for Slot {
+    fn from(console: gdl_media::Console) -> Self {
+        match console {
+            gdl_media::Console::GameCube => Self::Gamecube,
+            gdl_media::Console::Nintendo64 => Self::N64,
+            gdl_media::Console::Dreamcast => Self::Dreamcast,
+        }
+    }
+}
+
+/// A known folder or the session's own game log, never an arbitrary file to open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, try_from = "String")]
+pub enum LocationKind {
+    GameFolder,
+    Saves,
+    Settings,
+    GameLog,
+    LauncherLogs,
+}
+
+impl TryFrom<String> for LocationKind {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        match value.as_str() {
+            "gameFolder" => Ok(Self::GameFolder),
+            "saves" => Ok(Self::Saves),
+            "settings" => Ok(Self::Settings),
+            "gameLog" => Ok(Self::GameLog),
+            "launcherLogs" => Ok(Self::LauncherLogs),
+            _ => Err(format!("Unknown location kind {value:?}")),
+        }
+    }
+}
+
+/// The preferences the page may change; an omitted size leaves the existing choice alone.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefsPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_size: Option<f64>,
+}
+
+impl<'de> Deserialize<'de> for PrefsPatch {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PatchVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for PatchVisitor {
+            type Value = PrefsPatch;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an object with an optional numeric textSize")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                let mut text_size = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    if key != "textSize" {
+                        return Err(serde::de::Error::unknown_field(&key, &["textSize"]));
+                    }
+                    if text_size.is_some() {
+                        return Err(serde::de::Error::duplicate_field("textSize"));
+                    }
+                    text_size = Some(map.next_value::<f64>()?);
+                }
+                Ok(PrefsPatch { text_size })
+            }
+        }
+
+        // Only an object is a patch; positional arrays and a present null are not omissions.
+        deserializer.deserialize_map(PatchVisitor)
     }
 }
 
@@ -227,7 +316,84 @@ impl From<gdl_install::expansions::ChangeRequest> for ChangeRequestView {
 mod tests {
     use serde_json::json;
 
-    use super::{ChangeRequestView, ExpansionId, Purpose, Slot, TreeNameView, UpdateFrom};
+    use super::{
+        ChangeRequestView, ExpansionId, LocationKind, PrefsPatch, Purpose, Slot, TreeNameView,
+        UpdateFrom,
+    };
+
+    #[test]
+    fn location_names_take_only_the_documented_strings() {
+        for (value, name) in [
+            (LocationKind::GameFolder, "gameFolder"),
+            (LocationKind::Saves, "saves"),
+            (LocationKind::Settings, "settings"),
+            (LocationKind::GameLog, "gameLog"),
+            (LocationKind::LauncherLogs, "launcherLogs"),
+        ] {
+            assert_eq!(serde_json::to_value(value).unwrap(), name);
+            assert_eq!(
+                serde_json::from_value::<LocationKind>(json!(name)).unwrap(),
+                value
+            );
+        }
+        for value in [
+            json!(null),
+            json!(true),
+            json!(0),
+            json!([]),
+            json!({}),
+            json!(""),
+            json!("GameFolder"),
+            json!("game_folder"),
+            json!("gameLog "),
+            json!(" gameLog"),
+            json!("settings.json"),
+            json!("gameLog\0"),
+            json!({"gameLog": null}),
+        ] {
+            assert!(
+                serde_json::from_value::<LocationKind>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn preferences_patch_accepts_only_an_optional_number() {
+        let empty: PrefsPatch = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(empty.text_size, None);
+        assert_eq!(serde_json::to_value(empty).unwrap(), json!({}));
+        for size in crate::prefs::TEXT_SIZES {
+            let patch: PrefsPatch = serde_json::from_value(json!({"textSize":size})).unwrap();
+            assert_eq!(patch.text_size, Some(size));
+            assert_eq!(
+                serde_json::to_value(patch).unwrap(),
+                json!({"textSize":size})
+            );
+        }
+        // The session gives an out-of-range numeric size its typed refusal.
+        let patch: PrefsPatch = serde_json::from_value(json!({"textSize":1.1})).unwrap();
+        assert_eq!(patch.text_size, Some(1.1));
+        for value in [
+            json!(null),
+            json!([]),
+            json!([1.25]),
+            json!(1.25),
+            json!({"textSize":null}),
+            json!({"textSize":"1.25"}),
+            json!({"textSize":true}),
+            json!({"textSize":{}}),
+            json!({"textSize":1.25,"showExpansions":true}),
+            json!({"text_size":1.25}),
+            json!({"installation":"elsewhere"}),
+        ] {
+            assert!(
+                serde_json::from_value::<PrefsPatch>(value.clone()).is_err(),
+                "{value}"
+            );
+        }
+        assert!(serde_json::from_str::<PrefsPatch>(r#"{"textSize":1,"textSize":2}"#).is_err());
+    }
 
     #[test]
     fn expansion_names_take_only_the_documented_strings() {

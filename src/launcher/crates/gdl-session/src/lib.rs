@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod codes;
+pub mod diagnostics;
 pub mod error;
 pub mod expansion_cards;
 pub mod expansion_report;
@@ -14,6 +15,7 @@ pub mod game;
 pub mod handing_over;
 pub mod headless;
 pub mod job;
+pub mod links;
 pub mod log;
 pub mod mode;
 pub mod path_arg;

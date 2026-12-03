@@ -39,7 +39,10 @@ pub(crate) mod tests {
     use crate::error::{Action, ArgValue, ChangesView, LauncherError};
 
     use super::folder::{InspectionView, InstallationView};
-    use super::input::{ChangeRequestView, ExpansionId, Purpose, Slot, TreeNameView, UpdateFrom};
+    use super::input::{
+        ChangeRequestView, ExpansionId, LocationKind, PrefsPatch, Purpose, Slot, TreeNameView,
+        UpdateFrom,
+    };
     use super::install::InstallStatus;
 
     /// A display path only; no test opens it.
@@ -97,6 +100,10 @@ pub(crate) mod tests {
     fn shapes() -> Value {
         let inspection = inspection();
         let destination = destination();
+        let mut install = InstallStatus::from_reports(&inspection, &destination);
+        // The golden's display path is Windows text even when the test runs on Linux.
+        install.suggested = Some(format!(r"{FOLDER}\Gauntlet Dark Legacy"));
+        install.volume = Some("C:".into());
         let error = LauncherError {
             code: "space.insufficient",
             rule: "space",
@@ -124,9 +131,21 @@ pub(crate) mod tests {
             "Finding": findings,
             "InspectionView": InspectionView::from(&inspection),
             "InstallationView": InstallationView::from(inspection.installation.as_ref().unwrap()),
-            "InstallStatus": InstallStatus::from_reports(&inspection, &destination),
+            "InstallStatus": install,
             "Purpose": [Purpose::Installation, Purpose::InstallDestination],
             "Slot": [Slot::Gamecube, Slot::N64, Slot::Dreamcast],
+            "LocationKind": [
+                LocationKind::GameFolder, LocationKind::Saves, LocationKind::Settings,
+                LocationKind::GameLog, LocationKind::LauncherLogs,
+            ],
+            "PrefsPatch": [
+                PrefsPatch::default(),
+                PrefsPatch { text_size: Some(1.0) },
+                PrefsPatch { text_size: Some(1.25) },
+                PrefsPatch { text_size: Some(1.5) },
+                PrefsPatch { text_size: Some(1.75) },
+                PrefsPatch { text_size: Some(2.0) },
+            ],
             "UpdateFrom": [UpdateFrom::Auto, UpdateFrom::Offered],
             "ExpansionId": [ExpansionId::N64, ExpansionId::Dreamcast],
             "TreeNameView": [TreeNameView::On, TreeNameView::Off],
@@ -143,43 +162,15 @@ pub(crate) mod tests {
                 ChangeRequestView::Adopt,
             ],
             "JobEvent": crate::job::tests::event_shapes(),
-            "arguments": [
-                {"command": "session_open", "args": {}},
-                {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::Installation}},
-                {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::InstallDestination}},
-                {"command": "pick_source", "args": {"slot": Slot::Gamecube}},
-                {"command": "pick_source", "args": {"slot": Slot::N64}},
-                {"command": "pick_source", "args": {"slot": Slot::Dreamcast}},
-                {"command": "source_identify", "args": {"path": r"C:\Dumps\synthetic.iso", "slot": Slot::Gamecube}},
-                {"command": "plan_install", "args": {"source": r"C:\Dumps\synthetic.iso", "folder": FOLDER}},
-                {"command": "plan_recover", "args": {"folder": FOLDER}},
-                {"command": "update_check", "args": {"folder": FOLDER, "force": false}},
-                {"command": "update_check", "args": {"folder": null, "force": true}},
-                {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Auto}},
-                {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Offered}},
-                {"command": "release_notes", "args": {"version": "1.0.1"}},
-                {"command": "expansions_status", "args": {"folder": FOLDER}},
-                {"command": "plan_expansion", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "source": "/synthetic/dump.z64"}},
-                {"command": "plan_expansion", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "source": "/synthetic/disc.gdi"}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Remove}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "request": ChangeRequestView::Keep { tree: TreeNameView::On }}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "request": ChangeRequestView::Keep { tree: TreeNameView::Off }}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Enable { enabled: true }}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Enable { enabled: false }}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Check { tree: None }}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Check { tree: Some(TreeNameView::On) }}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Check { tree: Some(TreeNameView::Off) }}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Forget}},
-                {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "request": ChangeRequestView::Adopt}},
-                {"command": "job_start", "args": {"planId": "p-1", "events": "__CHANNEL__:1"}},
-                {"command": "job_cancel", "args": {"jobId": "j-1"}},
-                {"command": "job_attach", "args": {"jobId": "j-1", "events": "__CHANNEL__:2"}},
-                {"command": "game_launch", "args": {"folder": FOLDER}},
-                {"command": "game_status", "args": {}},
-            ],
+            "arguments": arguments(),
         });
+        shapes["arguments"]
+            .as_array_mut()
+            .unwrap()
+            .extend(read_arguments().as_array().unwrap().iter().cloned());
         for views in [
             super::install::tests::plan_shapes(),
+            super::install::tests::read_shapes(),
             super::recovery::tests::shapes(),
             super::update::tests::shapes(),
             super::expansion::tests::shapes(),
@@ -198,6 +189,72 @@ pub(crate) mod tests {
             }
         }
         shapes
+    }
+
+    fn arguments() -> Value {
+        json!([
+            {"command": "session_open", "args": {}},
+            {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::Installation}},
+            {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::InstallDestination}},
+            {"command": "pick_source", "args": {"slot": Slot::Gamecube}},
+            {"command": "pick_source", "args": {"slot": Slot::N64}},
+            {"command": "pick_source", "args": {"slot": Slot::Dreamcast}},
+            {"command": "source_identify", "args": {"path": r"C:\Dumps\synthetic.iso", "slot": Slot::Gamecube}},
+            {"command": "plan_install", "args": {"source": r"C:\Dumps\synthetic.iso", "folder": FOLDER}},
+            {"command": "plan_recover", "args": {"folder": FOLDER}},
+            {"command": "update_check", "args": {"folder": FOLDER, "force": false}},
+            {"command": "update_check", "args": {"folder": null, "force": true}},
+            {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Auto}},
+            {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Offered}},
+            {"command": "release_notes", "args": {"version": "1.0.1"}},
+            {"command": "expansions_status", "args": {"folder": FOLDER}},
+            {"command": "plan_expansion", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "source": "/synthetic/dump.z64"}},
+            {"command": "plan_expansion", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "source": "/synthetic/disc.gdi"}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Remove}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "request": ChangeRequestView::Keep { tree: TreeNameView::On }}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "request": ChangeRequestView::Keep { tree: TreeNameView::Off }}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Enable { enabled: true }}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Enable { enabled: false }}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Check { tree: None }}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Check { tree: Some(TreeNameView::On) }}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Check { tree: Some(TreeNameView::Off) }}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "request": ChangeRequestView::Forget}},
+            {"command": "plan_expansion_change", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "request": ChangeRequestView::Adopt}},
+            {"command": "job_start", "args": {"planId": "p-1", "events": "__CHANNEL__:1"}},
+            {"command": "job_cancel", "args": {"jobId": "j-1"}},
+            {"command": "job_attach", "args": {"jobId": "j-1", "events": "__CHANNEL__:2"}},
+            {"command": "game_launch", "args": {"folder": FOLDER}},
+            {"command": "game_status", "args": {}},
+        ])
+    }
+
+    fn read_arguments() -> Value {
+        json!([
+            {"command": "install_default", "args": {}},
+            {"command": "install_inspect", "args": {"path": FOLDER}},
+            {"command": "install_locate", "args": {}},
+            {"command": "pick_folder", "args": {}},
+            {"command": "open_installed_launcher", "args": {"folder": FOLDER}},
+            {"command": "open_location", "args": {"kind": LocationKind::GameFolder, "folder": FOLDER}},
+            {"command": "open_location", "args": {"kind": LocationKind::Saves, "folder": FOLDER}},
+            {"command": "open_location", "args": {"kind": LocationKind::Settings, "folder": FOLDER}},
+            {"command": "open_location", "args": {"kind": LocationKind::GameLog, "folder": FOLDER}},
+            {"command": "open_location", "args": {"kind": LocationKind::LauncherLogs, "folder": FOLDER}},
+            {"command": "open_link", "args": {"id": "project"}},
+            {"command": "open_link", "args": {"id": "releases"}},
+            {"command": "open_link", "args": {"id": "source"}},
+            {"command": "open_link", "args": {"id": "webview2"}},
+            {"command": "open_link", "args": {"id": "webview2Standalone"}},
+            {"command": "diagnostics_copy", "args": {"folder": FOLDER, "lastError": {
+                "code": "io.failed", "rule": "io", "args": {}, "actions": ["copyDetails"],
+                "detail": "Synthetic read failure",
+            }}},
+            {"command": "diagnostics_copy", "args": {"folder": null, "lastError": null}},
+            {"command": "license_texts", "args": {}},
+            {"command": "disc_icon", "args": {"folder": FOLDER}},
+            {"command": "prefs_set", "args": {"patch": PrefsPatch::default()}},
+            {"command": "prefs_set", "args": {"patch": PrefsPatch { text_size: Some(1.25) }}},
+        ])
     }
 
     #[test]
@@ -227,6 +284,14 @@ pub(crate) mod tests {
             let read: Slot = serde_json::from_value(value.clone()).unwrap();
             assert_eq!(serde_json::to_value(read).unwrap(), *value);
         }
+        for value in golden["LocationKind"].as_array().unwrap() {
+            let read: LocationKind = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(read).unwrap(), *value);
+        }
+        for value in golden["PrefsPatch"].as_array().unwrap() {
+            let read: PrefsPatch = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(serde_json::to_value(read).unwrap(), *value);
+        }
         for value in golden["UpdateFrom"].as_array().unwrap() {
             let read: UpdateFrom = serde_json::from_value(value.clone()).unwrap();
             assert_eq!(serde_json::to_value(read).unwrap(), *value);
@@ -247,7 +312,12 @@ pub(crate) mod tests {
             let args = call["args"].as_object().unwrap();
             let keys: Vec<_> = args.keys().map(String::as_str).collect();
             match call["command"].as_str().unwrap() {
-                "session_open" | "game_status" => assert!(keys.is_empty()),
+                "session_open" | "game_status" | "install_default" | "install_locate"
+                | "pick_folder" | "license_texts" => assert!(keys.is_empty()),
+                "install_inspect" => {
+                    assert_eq!(keys, ["path"]);
+                    let _: String = serde_json::from_value(args["path"].clone()).unwrap();
+                }
                 "folder_open" => {
                     assert_eq!(keys, ["path", "purpose"]);
                     assert!(args["path"].is_string());
@@ -270,9 +340,35 @@ pub(crate) mod tests {
                         let _: String = serde_json::from_value(args[key].clone()).unwrap();
                     }
                 }
-                "plan_recover" | "expansions_status" | "game_launch" => {
+                "plan_recover"
+                | "expansions_status"
+                | "game_launch"
+                | "open_installed_launcher"
+                | "disc_icon" => {
                     assert_eq!(keys, ["folder"]);
                     let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
+                }
+                "open_location" => {
+                    assert_eq!(keys, ["folder", "kind"]);
+                    let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
+                    let read: LocationKind = serde_json::from_value(args["kind"].clone()).unwrap();
+                    assert_eq!(serde_json::to_value(read).unwrap(), args["kind"]);
+                }
+                "open_link" => {
+                    assert_eq!(keys, ["id"]);
+                    let id: String = serde_json::from_value(args["id"].clone()).unwrap();
+                    assert!(crate::links::link_url(&id, None).is_some());
+                }
+                "diagnostics_copy" => {
+                    assert_eq!(keys, ["folder", "lastError"]);
+                    let _: Option<String> = serde_json::from_value(args["folder"].clone()).unwrap();
+                    let _: Option<Value> =
+                        serde_json::from_value(args["lastError"].clone()).unwrap();
+                }
+                "prefs_set" => {
+                    assert_eq!(keys, ["patch"]);
+                    let read: PrefsPatch = serde_json::from_value(args["patch"].clone()).unwrap();
+                    assert_eq!(serde_json::to_value(read).unwrap(), args["patch"]);
                 }
                 command @ ("plan_expansion" | "plan_expansion_change") => {
                     let extra = if command == "plan_expansion" {

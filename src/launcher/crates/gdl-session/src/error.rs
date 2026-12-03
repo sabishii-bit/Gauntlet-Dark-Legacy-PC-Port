@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 
 use gdl_extract::{Expansion, ExtractError, VerifyError};
 use gdl_files::{FilesError, Hold, MAX_INSTALL_ROOT_UTF16};
-use gdl_install::expansions::{ExpansionError, ExpansionFailure};
+use gdl_install::expansions::{ExpansionError, ExpansionFailure, IdentifyError};
 use gdl_install::{
     Blocker, Changes, DestinationError, FolderError, GameUseError, IconError, InstallError,
     InstallFailure, LaunchError, LockError, PayloadError, RecoverError, RecoveryError,
     SectionsError, UpdateError, UpdateFailure, Warning,
 };
-use gdl_media::MediaError;
+use gdl_media::{DumpRefusal, MediaError};
 use gdl_release::ReleaseError;
 use serde::Serialize;
 
@@ -20,6 +20,7 @@ use crate::headless::shown;
 use crate::prefs::PrefsError;
 use crate::startup::DefaultFolderUnavailable;
 use crate::view::Finding;
+use crate::view::input::Slot;
 
 /// A request the session cannot carry out, or a worker that stopped unexpectedly.
 #[derive(Debug, thiserror::Error)]
@@ -48,6 +49,12 @@ pub enum SessionError {
     NotesUnavailable { version: String },
     #[error("No game log is available for {}", .folder.display())]
     NoGameLog { folder: PathBuf },
+    #[error("The page requested an unknown link: {id:?}")]
+    LinkUnknown { id: String },
+    #[error("The page requested an unsupported text size: {given}")]
+    TextSize { given: f64 },
+    #[error("The dump is for {}, not {}", .found.map_or("unknown", Slot::as_str), .wanted.as_str())]
+    WrongSlot { found: Option<Slot>, wanted: Slot },
     #[error(transparent)]
     Prefs(#[from] PrefsError),
     #[error(transparent)]
@@ -70,6 +77,10 @@ impl SessionError {
             Self::NoUpdate => "noUpdate",
             Self::NotesUnavailable { .. } => "notesUnavailable",
             Self::NoGameLog { .. } => "noGameLog",
+            Self::LinkUnknown { .. } => "linkUnknown",
+            Self::TextSize { .. } => "textSize",
+            Self::WrongSlot { found: None, .. } => "unknownConsole",
+            Self::WrongSlot { found: Some(_), .. } => "wrongSlot",
             Self::Prefs(error) => error.rule(),
             Self::DefaultFolderUnavailable(error) => error.rule(),
         }
@@ -89,7 +100,7 @@ pub struct LauncherError {
     pub detail: String,
 }
 
-/// A value a code's words take, sent as a plain string or integer.
+/// A value a code's words take, sent as a plain string or number.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum ArgValue {
@@ -97,6 +108,8 @@ pub enum ArgValue {
     Number(i64),
     /// Byte counts can use the full unsigned range the file system reports.
     Unsigned(u64),
+    /// Text-size requests retain fractional values in their diagnostic arguments.
+    Decimal(f64),
 }
 
 impl From<u64> for ArgValue {
@@ -125,6 +138,23 @@ impl LauncherError {
             SessionError::PathRefused { given } => text_arg("given", given),
             SessionError::NotesUnavailable { version } => text_arg("version", version),
             SessionError::NoGameLog { folder } => text_arg("folder", &shown(folder)),
+            SessionError::LinkUnknown { id } => text_arg("id", id),
+            SessionError::TextSize { given } => {
+                let value = if given.is_finite() {
+                    ArgValue::Decimal(*given)
+                } else {
+                    // Rust callers can supply values that JSON cannot represent as numbers.
+                    ArgValue::Text(given.to_string())
+                };
+                BTreeMap::from([("given", value)])
+            }
+            SessionError::WrongSlot { found, wanted } => {
+                let mut args = text_arg("wanted", wanted.as_str());
+                if let Some(found) = found {
+                    args.insert("found", ArgValue::Text(found.as_str().into()));
+                }
+                args
+            }
             SessionError::Prefs(PrefsError::Files(error)) => files_args(error),
             SessionError::JobRunning
             | SessionError::Panicked { .. }
@@ -297,6 +327,97 @@ impl LauncherError {
             media_args(error),
             error.to_string(),
             codes::ActionContext::Destination,
+        )
+    }
+
+    /// A destination's failed look keeps its own path and the actions for choosing a folder.
+    pub(crate) fn destination(error: &DestinationError) -> Self {
+        let args = match error {
+            DestinationError::Io { path, .. } => path_args(path),
+            DestinationError::Files(error) => files_args(error),
+        };
+        Self::from_report(
+            codes::Report::Error(codes::destination(error)),
+            error.rule(),
+            args,
+            error.to_string(),
+            codes::ActionContext::Destination,
+        )
+    }
+
+    /// Reading the runtime's licence entries preserves the archive's exact refusal.
+    pub(crate) fn payload(error: &PayloadError) -> Self {
+        Self::from_report(
+            codes::payload(error),
+            error.rule(),
+            payload_args(error),
+            error.to_string(),
+            codes::ActionContext::Installation,
+        )
+    }
+
+    /// A read of a chosen path distinguishes a link from a failed ordinary file operation.
+    pub(crate) fn files(error: &FilesError) -> Self {
+        Self::from_report(
+            codes::Report::Error(codes::chosen_file(error)),
+            error.rule(),
+            files_args(error),
+            error.to_string(),
+            codes::ActionContext::Installation,
+        )
+    }
+
+    /// The source's refusal retains the container when its wording names one.
+    pub(crate) fn dump_refusal(refusal: DumpRefusal, container: Option<&str>) -> Self {
+        let args = if refusal == DumpRefusal::UnsupportedContainer {
+            container.map_or_else(BTreeMap::new, |container| text_arg("container", container))
+        } else {
+            BTreeMap::new()
+        };
+        Self::from_report(
+            codes::Report::Error(codes::dump_refusal(refusal)),
+            refusal.as_str(),
+            args,
+            IdentifyError::Refused(refusal).to_string(),
+            codes::ActionContext::Destination,
+        )
+    }
+
+    /// Identification names the requested console as well as the one the dump contains.
+    pub(crate) fn identify(error: &IdentifyError, wanted: Slot) -> Self {
+        let mut problem = match error {
+            IdentifyError::Read(error) => Self::media(error),
+            IdentifyError::Refused(refusal) => Self::dump_refusal(*refusal, None),
+            IdentifyError::WrongSlot { found } => Self::session(&SessionError::WrongSlot {
+                found: found.map(Slot::from),
+                wanted,
+            }),
+        };
+        problem.detail = error.to_string();
+        problem
+    }
+
+    /// Starting a copy preserves the link check's structured evidence and a vanished copy.
+    pub(crate) fn installed_launcher(error: &std::io::Error) -> Self {
+        if let Some(files) = error
+            .get_ref()
+            .and_then(|source| source.downcast_ref::<FilesError>())
+        {
+            let mut problem = Self::files(files);
+            problem.detail = error.to_string();
+            return problem;
+        }
+        if error.kind() == std::io::ErrorKind::NotFound {
+            let mut problem = Self::session(&SessionError::NotOffered);
+            problem.detail = error.to_string();
+            return problem;
+        }
+        Self::from_report(
+            codes::Report::Error(codes::installed_launcher(error)),
+            "io",
+            BTreeMap::new(),
+            error.to_string(),
+            codes::ActionContext::Installation,
         )
     }
 
@@ -843,7 +964,7 @@ pub(crate) mod tests {
     };
     use gdl_files::{DISC_NAMES, FilesError, Hold, RelPath};
     use gdl_install::expansions::{
-        ExpansionError, ExpansionFailure, ExpansionRefusal, PlayerFiles,
+        ExpansionError, ExpansionFailure, ExpansionRefusal, IdentifyError, PlayerFiles,
     };
     use gdl_install::{
         Blocker, Changes, DestinationError, FolderError, GameUseError, IconError, InstallError,
@@ -856,11 +977,171 @@ pub(crate) mod tests {
 
     use crate::prefs::PrefsError;
     use crate::startup::DefaultFolderUnavailable;
+    use crate::view::input::Slot;
 
     use super::{Action, ArgValue, ChangesView, LauncherError, SessionError};
 
     /// The most bytes a problem may take when returned by value.
     const MOST_ERROR_BYTES: usize = 128;
+
+    #[test]
+    fn page_read_refusals_keep_their_values_and_exact_details() {
+        for given in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let error = LauncherError::session(&SessionError::TextSize { given });
+            assert_eq!(
+                serde_json::to_value(error).unwrap()["args"]["given"],
+                given.to_string()
+            );
+        }
+        for (error, rule, args) in [
+            (
+                SessionError::LinkUnknown {
+                    id: "not-a-link".into(),
+                },
+                "linkUnknown",
+                json!({"id": "not-a-link"}),
+            ),
+            (
+                SessionError::TextSize { given: 1.1 },
+                "textSize",
+                json!({"given": 1.1}),
+            ),
+        ] {
+            let problem = LauncherError::session(&error);
+            assert_eq!((problem.code, problem.rule), ("internal", rule));
+            assert_eq!(serde_json::to_value(&problem.args).unwrap(), args);
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(problem.actions, [Action::CopyDetails]);
+        }
+        let destination = DestinationError::Io {
+            path: "/synthetic/destination".into(),
+            source: io::Error::other("synthetic refused look"),
+        };
+        let problem = LauncherError::destination(&destination);
+        assert_eq!((problem.code, problem.rule), ("io.failed", "io"));
+        assert_eq!(
+            serde_json::to_value(&problem.args).unwrap(),
+            json!({"path": "/synthetic/destination"})
+        );
+        assert_eq!(problem.detail, destination.to_string());
+
+        let payload = PayloadError::Damaged {
+            name: "licenses/example.txt".into(),
+            detail: "synthetic corruption".into(),
+        };
+        let problem = LauncherError::payload(&payload);
+        assert_eq!(problem.code, "payload.damaged");
+        assert_eq!(problem.rule, payload.rule());
+        assert_eq!(
+            serde_json::to_value(&problem.args).unwrap(),
+            json!({"name": "licenses/example.txt"})
+        );
+        assert_eq!(problem.detail, payload.to_string());
+    }
+
+    #[test]
+    fn identification_keeps_wrong_slot_and_container_arguments() {
+        for (found, rule, args) in [
+            (
+                Some(Console::Nintendo64),
+                "wrongSlot",
+                json!({"found": "n64", "wanted": "gamecube"}),
+            ),
+            (None, "unknownConsole", json!({"wanted": "gamecube"})),
+        ] {
+            let error = IdentifyError::WrongSlot { found };
+            let problem = LauncherError::identify(&error, Slot::Gamecube);
+            assert_eq!((problem.code, problem.rule), ("source.wrongSlot", rule));
+            assert_eq!(serde_json::to_value(&problem.args).unwrap(), args);
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(
+                problem.actions,
+                [Action::UseInOtherSlot, Action::ChooseSource]
+            );
+        }
+        let problem = LauncherError::dump_refusal(DumpRefusal::UnsupportedContainer, Some("rvz"));
+        assert_eq!(
+            (problem.code, problem.rule),
+            ("source.unsupportedContainer", "unsupportedContainer")
+        );
+        assert_eq!(
+            serde_json::to_value(&problem.args).unwrap(),
+            json!({"container": "rvz"})
+        );
+        let error = IdentifyError::Refused(DumpRefusal::HashMismatch);
+        let problem = LauncherError::identify(&error, Slot::N64);
+        assert_eq!(
+            (problem.code, problem.rule),
+            ("dump.hashMismatch", "hashMismatch")
+        );
+        assert!(problem.args.is_empty());
+        assert_eq!(problem.detail, error.to_string());
+        let error = IdentifyError::Read(MediaError::Io {
+            path: "/synthetic/dump".into(),
+            source: io::ErrorKind::NotFound.into(),
+        });
+        let problem = LauncherError::identify(&error, Slot::Dreamcast);
+        assert_eq!((problem.code, problem.rule), ("io.failed", "io"));
+        assert_eq!(
+            serde_json::to_value(&problem.args).unwrap(),
+            json!({"path": "/synthetic/dump"})
+        );
+        assert_eq!(problem.detail, error.to_string());
+    }
+
+    #[test]
+    fn an_installed_launcher_refusal_uses_its_evidence_not_just_its_io_kind() {
+        for (error, code, rule, args) in [
+            (
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    FilesError::Link {
+                        path: "/synthetic/copy".into(),
+                    },
+                ),
+                "folder.links",
+                "link",
+                json!({"path": "/synthetic/copy"}),
+            ),
+            (
+                io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "synthetic file is no executable",
+                ),
+                "io.failed",
+                "io",
+                json!({}),
+            ),
+            (
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "synthetic launcher copy is missing",
+                ),
+                "internal",
+                "notOffered",
+                json!({}),
+            ),
+            (
+                io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    FilesError::Io {
+                        path: "/synthetic/copy".into(),
+                        source: io::ErrorKind::PermissionDenied.into(),
+                    },
+                ),
+                "io.failed",
+                "io",
+                json!({"path": "/synthetic/copy"}),
+            ),
+        ] {
+            let problem = LauncherError::installed_launcher(&error);
+            assert_eq!((problem.code, problem.rule), (code, rule));
+            assert_eq!(crate::codes::installed_launcher(&error), code);
+            assert_eq!(serde_json::to_value(&problem.args).unwrap(), args);
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(problem.changes, None);
+        }
+    }
 
     #[test]
     fn request_refusals_keep_their_values_and_distinct_codes() {

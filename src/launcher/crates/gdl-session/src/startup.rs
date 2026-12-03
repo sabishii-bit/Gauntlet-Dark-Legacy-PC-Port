@@ -149,7 +149,7 @@ fn free(inspection: &Inspection) -> bool {
 }
 
 /// Receipts and journals keep a folder discoverable even when they cannot be used or read.
-fn holds_launcher_state(inspection: &Inspection) -> bool {
+pub(crate) fn holds_launcher_state(inspection: &Inspection) -> bool {
     matches!(
         inspection.state,
         FolderState::Pending

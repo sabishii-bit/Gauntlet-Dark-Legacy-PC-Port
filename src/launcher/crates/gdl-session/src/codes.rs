@@ -742,13 +742,30 @@ pub fn session(error: &SessionError) -> Report {
         | SessionError::PathRefused { .. }
         | SessionError::PathNotGiven { .. }
         | SessionError::NoGameLog { .. }
+        | SessionError::LinkUnknown { .. }
+        | SessionError::TextSize { .. }
         | SessionError::NotOffered
         | SessionError::NoUpdate
         | SessionError::NotesUnavailable { .. }
         | SessionError::DefaultFolderUnavailable(_)
         | SessionError::Panicked { .. } => Report::Error(INTERNAL),
         SessionError::NoRuntime => Report::Error(PAYLOAD_DAMAGED),
+        SessionError::WrongSlot { .. } => Report::Error(SOURCE_WRONG_SLOT),
         SessionError::Prefs(error) => prefs(error),
+    }
+}
+
+/// A refused launcher start keeps a link's evidence; a missing copy is no longer offered.
+pub fn installed_launcher(error: &io::Error) -> &'static str {
+    if let Some(error) = error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<FilesError>())
+    {
+        chosen_file(error)
+    } else if error.kind() == io::ErrorKind::NotFound {
+        INTERNAL
+    } else {
+        IO_FAILED
     }
 }
 
@@ -2046,6 +2063,27 @@ mod tests {
             (SessionError::NotOffered, internal),
             (SessionError::NoUpdate, internal),
             (SessionError::NoGameLog { folder: path() }, internal),
+            (
+                SessionError::LinkUnknown {
+                    id: "unknown".into(),
+                },
+                internal,
+            ),
+            (SessionError::TextSize { given: 1.1 }, internal),
+            (
+                SessionError::WrongSlot {
+                    found: Some(crate::view::input::Slot::N64),
+                    wanted: crate::view::input::Slot::Gamecube,
+                },
+                Report::Error("source.wrongSlot"),
+            ),
+            (
+                SessionError::WrongSlot {
+                    found: None,
+                    wanted: crate::view::input::Slot::Dreamcast,
+                },
+                Report::Error("source.wrongSlot"),
+            ),
             (
                 SessionError::NotesUnavailable {
                     version: "1.0.0-beta".into(),

@@ -22,7 +22,7 @@ use gdl_release::{
 };
 use serde::Serialize;
 
-use crate::error::{ChangesView, LauncherError, SessionError};
+use crate::error::{Action, ChangesView, LauncherError, SessionError};
 use crate::expansion_cards;
 use crate::game::GameWatch;
 use crate::handing_over::{self, AfterUpdate};
@@ -43,8 +43,10 @@ use crate::updating::{self, SourceChoice};
 use crate::view::expansion::{ChangePlanView, ExpansionCard, ExpansionPlanView};
 use crate::view::folder::{FolderView, FoldersView};
 use crate::view::game::GameState;
-use crate::view::input::{ChangeRequestView, ExpansionId, Purpose, UpdateFrom};
-use crate::view::install::InstallPlanView;
+use crate::view::input::{ChangeRequestView, ExpansionId, PrefsPatch, Purpose, Slot, UpdateFrom};
+use crate::view::install::{
+    DefaultFolder, DiscIconView, InstallPlanView, InstallStatus, LicenceText, SourceReport,
+};
 use crate::view::recovery::{RecoverPlanView, RecoveredView};
 use crate::view::update::{ReleaseNotes, UpdateOffer, UpdatePlanView, UpdateStatus};
 use crate::window_args::WindowArgs;
@@ -88,6 +90,11 @@ type Installer = fn(
     &Job<'_>,
 ) -> Result<Installed, InstallFailure>;
 type Updater = fn(UpdateRequest<'_>, &Job<'_>) -> Result<UpdateOutcome, UpdateFailure>;
+
+/// Each licence is bounded independently of the runtime's much larger payload limit.
+pub const MAX_LICENCE_LEN: u64 = 1 << 20;
+/// Bounds the page's list even when a runtime contains many small notices.
+pub const MAX_LICENCES: usize = 500;
 
 struct Shared {
     running: Version,
@@ -277,6 +284,342 @@ impl Session {
     pub fn folder_open(&self, path: &Path, purpose: Purpose) -> Result<FolderView, LauncherError> {
         let path = checked(path)?;
         Ok(self.shared.folder_view(path.as_path(), purpose))
+    }
+
+    /// Chooses a default without creating it, and measures the existing ancestor's free space.
+    pub fn install_default(&self) -> Result<DefaultFolder, LauncherError> {
+        let path = startup::default_folder(&self.home, &|path| {
+            InstallFolder::inspect(path, &self.shared.running)
+        })
+        .map_err(|error| problem(SessionError::DefaultFolderUnavailable(error)))?;
+        checked(&path)?;
+        let free_bytes = gdl_files::nearest_existing(&path)
+            .ok()
+            .and_then(|existing| gdl_files::volume_of(&existing).ok())
+            .map(|volume| volume.available);
+        self.given(&path);
+        self.given(&path.join(startup::DEFAULT_FOLDER));
+        Ok(DefaultFolder {
+            path: shown(&path),
+            free_bytes,
+        })
+    }
+
+    /// Judges the destination without an installation lock or a disc. The library's temporary
+    /// probes check writability and case handling; this read grants no installation permission.
+    pub fn install_inspect(&self, path: &Path) -> Result<InstallStatus, LauncherError> {
+        self.install_inspect_with(path, gdl_install::judge_destination)
+    }
+
+    fn install_inspect_with(
+        &self,
+        path: &Path,
+        judge: impl FnOnce(
+            &Path,
+            &[RelPath],
+            u64,
+        )
+            -> Result<gdl_install::DestinationReport, gdl_install::DestinationError>,
+    ) -> Result<InstallStatus, LauncherError> {
+        let path = checked(path)?;
+        let inspection = InstallFolder::inspect(path.as_path(), &self.shared.running);
+        let report = judge(
+            path.as_path(),
+            &gdl_install::install_names(self.shared.platform),
+            0,
+        )
+        .map_err(|error| LauncherError::destination(&error))?;
+        Ok(InstallStatus::from_reports(&inspection, &report))
+    }
+
+    /// Finds the chosen installation or its first direct child, with no recursive search.
+    pub fn locate(&self, chosen: &Path) -> Result<Option<FolderView>, LauncherError> {
+        let chosen = checked(chosen)?;
+        let inspect = |path: &Path| InstallFolder::inspect(path, &self.shared.running);
+        let mut found = startup::holds_launcher_state(&inspect(chosen.as_path()))
+            .then(|| chosen.as_path().to_path_buf());
+        if found.is_none() && no_links(chosen.as_path()).is_ok() {
+            let mut children: Vec<_> = std::fs::read_dir(chosen.as_path())
+                .into_iter()
+                .flatten()
+                .filter_map(Result::ok)
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.path())
+                .collect();
+            children.sort();
+            found = children
+                .into_iter()
+                .find(|path| startup::holds_launcher_state(&inspect(path)));
+        }
+        found
+            .map(|path| {
+                let view = self.folder_open(&path, Purpose::Installation)?;
+                self.given(&path);
+                self.given(Path::new(&view.path));
+                Ok(view)
+            })
+            .transpose()
+    }
+
+    /// Keeps the reader's full verdict even when the expansion planner accepts its container.
+    pub fn source_identify(&self, path: &Path, slot: Slot) -> SourceReport {
+        let mut report = SourceReport {
+            path: shown(path),
+            slot,
+            console: None,
+            container: "unknown",
+            title: None,
+            serial: None,
+            revision: None,
+            region: None,
+            verdict: "refused",
+            problem: None,
+            size_bytes: None,
+            files: Vec::new(),
+        };
+        let path = match checked(path) {
+            Ok(path) => path,
+            Err(error) => {
+                report.problem = Some(error);
+                return report;
+            }
+        };
+        let dump = match slot {
+            Slot::Gamecube => None,
+            Slot::N64 => Some(expansions::identify_dump(Expansion::N64, path.as_path())),
+            Slot::Dreamcast => Some(expansions::identify_dump(
+                Expansion::Dreamcast,
+                path.as_path(),
+            )),
+        };
+        // Expansion identification resolves extractor-style paths but omits display metadata
+        // and the trust verdict. Read its resolved source to retain both in the page's report.
+        let read_at = match &dump {
+            Some(Ok(dump)) => dump.read_at.clone(),
+            Some(Err(_)) => gdl_media::dump_path(path.as_path()),
+            None => path.as_path().to_path_buf(),
+        };
+        let identity = match gdl_media::identify(&read_at) {
+            Ok(identity) => identity,
+            Err(error) => {
+                report.problem = Some(LauncherError::media(&error));
+                return report;
+            }
+        };
+        report.console = identity.console.map(Slot::from);
+        report.container = identity.container.as_str();
+        report.title = identity.title;
+        report.serial = identity.serial;
+        report.revision = identity.revision;
+        report.region = identity.region.map(|region| match region {
+            gdl_media::Region::Japan => "japan",
+            gdl_media::Region::NorthAmerica => "northAmerica",
+            gdl_media::Region::Europe => "europe",
+        });
+        report.size_bytes = match &identity.source {
+            gdl_media::Source::N64 { size, .. } | gdl_media::Source::GameCube { size, .. } => {
+                Some(*size)
+            }
+            gdl_media::Source::Dreamcast { tracks, .. } => tracks
+                .iter()
+                .try_fold(0_u64, |sum, track| sum.checked_add(track.size?)),
+            gdl_media::Source::Unread => None,
+        };
+        report.problem = match identity.verdict {
+            gdl_media::Verdict::Refused(refusal) if refusal.refuses_container() => {
+                Some(LauncherError::dump_refusal(refusal, Some(report.container)))
+            }
+            _ if report.console != Some(slot) => Some(problem(SessionError::WrongSlot {
+                found: report.console,
+                wanted: slot,
+            })),
+            _ => match dump {
+                Some(Err(expansions::IdentifyError::Refused(refusal))) => {
+                    Some(LauncherError::dump_refusal(refusal, Some(report.container)))
+                }
+                Some(Err(error)) => Some(LauncherError::identify(&error, slot)),
+                _ => match identity.verdict {
+                    gdl_media::Verdict::Refused(refusal) => {
+                        Some(LauncherError::dump_refusal(refusal, Some(report.container)))
+                    }
+                    _ => None,
+                },
+            },
+        };
+        report.verdict = if report.problem.is_some() {
+            "refused"
+        } else {
+            match identity.verdict {
+                gdl_media::Verdict::Supported => "supported",
+                gdl_media::Verdict::Unchecked => "unchecked",
+                gdl_media::Verdict::Refused(_) => "refused",
+            }
+        };
+        if slot != Slot::Gamecube && report.console == Some(slot) {
+            report.files = match identity.source {
+                gdl_media::Source::N64 { .. } => vec![shown(&read_at)],
+                gdl_media::Source::Dreamcast { sheet, tracks, .. } => {
+                    let folder = sheet.parent().unwrap_or(Path::new(""));
+                    std::iter::once(shown(&sheet))
+                        .chain(tracks.iter().map(|track| shown(&folder.join(&track.name))))
+                        .collect()
+                }
+                _ => Vec::new(),
+            };
+        }
+        report
+    }
+
+    /// Decodes the bounded first icon frame in memory; missing or damaged icons remain absent.
+    pub fn disc_icon(&self, folder: &Path) -> Result<Option<DiscIconView>, LauncherError> {
+        let folder = checked(folder)?;
+        let bytes = gdl_files::read_bounded(
+            &folder.as_path().join(gdl_install::DISC_ICON),
+            gdl_media::MAX_TPL_LEN,
+        )
+        .ok();
+        Ok(bytes
+            .and_then(|bytes| gdl_media::first_frame(&bytes).ok())
+            .map(DiscIconView::from))
+    }
+
+    /// Reads only bounded licence entries from this launcher's checked runtime section.
+    pub fn licence_texts(&self) -> Result<Vec<LicenceText>, LauncherError> {
+        let mut own = lock(&self.shared.own);
+        if matches!(&*own, Ok(None)) {
+            return Ok(Vec::new());
+        }
+        let mut payload = sections(&mut own)?
+            .runtime()
+            .map_err(|error| LauncherError::payload(&error))?;
+        let entries: Vec<_> = payload
+            .entries()
+            .iter()
+            .filter(|entry| {
+                entry.name.as_str().starts_with("licenses/") && entry.size <= MAX_LICENCE_LEN
+            })
+            .take(MAX_LICENCES)
+            .map(|entry| (entry.index, entry.name.as_str().to_owned()))
+            .collect();
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        entries
+            .into_iter()
+            .map(|(index, name)| {
+                let mut bytes = Vec::new();
+                payload
+                    .copy_entry(index, &mut bytes, &job)
+                    .map_err(|error| LauncherError::payload(&error))?;
+                Ok(LicenceText {
+                    name,
+                    text: String::from_utf8_lossy(&bytes).into_owned(),
+                })
+            })
+            .collect()
+    }
+
+    /// Formats captured environment and a fresh inspection; copying diagnostics never changes a folder.
+    pub fn diagnostics(
+        &self,
+        folder: Option<&Path>,
+        last_error: Option<&serde_json::Value>,
+    ) -> Result<String, LauncherError> {
+        self.diagnostics_with(folder, last_error, gdl_install::windows_build)
+    }
+
+    fn diagnostics_with(
+        &self,
+        folder: Option<&Path>,
+        last_error: Option<&serde_json::Value>,
+        windows_build: impl FnOnce() -> Option<u32>,
+    ) -> Result<String, LauncherError> {
+        let folder = folder.map(checked).transpose()?;
+        let inspection =
+            folder.map(|folder| InstallFolder::inspect(folder.as_path(), &self.shared.running));
+        let tail = self.shared.log.tail(crate::log::DIAGNOSTIC_TAIL_LINES);
+        Ok(crate::diagnostics::details(&crate::diagnostics::Details {
+            launcher: &self.launcher,
+            os: std::env::consts::OS,
+            architecture: std::env::consts::ARCH,
+            windows_build: windows_build(),
+            home: &self.home,
+            environment: &self.environment,
+            inspection: inspection.as_ref(),
+            last_error,
+            log_tail: &tail,
+        }))
+    }
+
+    /// Changes only accepted text sizes, with a later preferences file retained byte for byte.
+    pub fn prefs_set(&self, patch: PrefsPatch) -> Result<PrefsView, LauncherError> {
+        if let Some(size) = patch.text_size {
+            if !TEXT_SIZES.contains(&size) {
+                return Err(problem(SessionError::TextSize { given: size }));
+            }
+            self.shared
+                .prefs
+                .update(|prefs| prefs.text_size = Some(size))
+                .map_err(|error| problem(SessionError::Prefs(error)))?;
+        }
+        let prefs = self.shared.prefs.read();
+        Ok(PrefsView {
+            writable: self.shared.prefs.writable(),
+            read_only: self.shared.prefs.read_only(),
+            text_size: prefs.text_size.unwrap_or(TEXT_SIZES[0]),
+            text_sizes: TEXT_SIZES.to_vec(),
+            show_expansions: lock(&self.expansions_override)
+                .unwrap_or_else(|| prefs.expansions_shown()),
+        })
+    }
+
+    /// Resolves only named, fixed destinations; the page never supplies an arbitrary URL.
+    pub fn link_url(&self, id: &str) -> Result<String, LauncherError> {
+        crate::links::link_url(id, self.launcher.commit)
+            .ok_or_else(|| problem(SessionError::LinkUnknown { id: id.into() }))
+    }
+
+    /// Starts a known installation's copy only while the current actions still offer it.
+    pub fn start_installed_launcher(&self, folder: &Path) -> Result<u32, LauncherError> {
+        self.start_installed_launcher_with(folder, gdl_install::start_installed_launcher)
+    }
+
+    fn start_installed_launcher_with(
+        &self,
+        folder: &Path,
+        start: impl FnOnce(&Path, Platform, Option<&[(OsString, OsString)]>) -> std::io::Result<u32>,
+    ) -> Result<u32, LauncherError> {
+        let folder = checked(folder)?;
+        self.check_given(folder.as_path())?;
+        let view = self
+            .shared
+            .folder_view(folder.as_path(), Purpose::Installation);
+        let offered = view
+            .problem
+            .as_ref()
+            .is_some_and(|error| error.actions.contains(&Action::OpenInstalledLauncher))
+            || [Expansion::N64, Expansion::Dreamcast]
+                .into_iter()
+                .any(|expansion| {
+                    let card = self
+                        .shared
+                        .expansion_card(folder.as_path(), expansion, &view);
+                    card.state == "newer"
+                        && card
+                            .actions
+                            .contains(&expansion_cards::CardAction::OpenInstalledLauncher)
+                });
+        if !offered {
+            return Err(problem(SessionError::NotOffered));
+        }
+        let platform = self
+            .shared
+            .platform
+            .ok_or_else(|| problem(SessionError::NotOffered))?;
+        start(folder.as_path(), platform, Some(&self.environment))
+            .map_err(|error| LauncherError::installed_launcher(&error))
     }
 
     /// Records a native path supplied by the program, such as a dialog answer or a drop.
@@ -1656,6 +1999,645 @@ pub(crate) mod tests {
 
     fn journal_path(root: &Path, name: &str) -> PathBuf {
         root.join(STATE_DIR).join(JOURNAL_DIR).join(name)
+    }
+
+    mod reads {
+        use super::*;
+
+        fn later(folder: &Path) -> InstallFixture {
+            let fixture = installed(folder);
+            fixture
+                .write_receipt(&json!({"schema": 2, "minLauncher": MIN_LAUNCHER}))
+                .unwrap();
+            fs::write(
+                folder.join(gdl_install::installed_launcher_name(platform())),
+                b"synthetic launcher",
+            )
+            .unwrap();
+            fixture
+        }
+
+        #[test]
+        fn the_default_folder_and_its_space() {
+            let dir = tempfile::tempdir().unwrap();
+            let session = session(dir.path(), &dir.path().join("unused"));
+            let default = session.install_default().unwrap();
+            let expected = session.home.join("Games").join(startup::DEFAULT_FOLDER);
+            assert_eq!(default.path, shown(&expected));
+            assert!(default.free_bytes.is_some_and(|bytes| bytes > 0));
+            assert!(!expected.exists());
+            session.check_given(&expected).unwrap();
+            session
+                .check_given(&expected.join(startup::DEFAULT_FOLDER))
+                .unwrap();
+        }
+
+        #[test]
+        fn install_inspect_needs_no_disc_and_finds_collisions() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("destination");
+            fs::create_dir_all(root.join(STATE_DIR)).unwrap();
+            fs::write(root.join(STATE_DIR).join("players-file"), b"keep").unwrap();
+            let before = snapshot(&root).unwrap();
+            let session = session(dir.path(), &dir.path().join("elsewhere"));
+            // The reserved state name refuses the real judge before its system-query probes.
+            let status = session.install_inspect(&root).unwrap();
+            assert!(!status.ready);
+            assert!(
+                status
+                    .blockers
+                    .iter()
+                    .any(|finding| finding.code == "folder.collision")
+            );
+            assert_eq!(
+                status.suggested,
+                Some(shown(&root.join(startup::DEFAULT_FOLDER)))
+            );
+            assert!(status.volume.is_some());
+            assert_eq!(session.check_given(&root).unwrap_err().rule, "pathNotGiven");
+            assert_eq!(
+                session
+                    .check_given(&root.join(startup::DEFAULT_FOLDER))
+                    .unwrap_err()
+                    .rule,
+                "pathNotGiven"
+            );
+            assert_eq!(snapshot(&root).unwrap(), before);
+        }
+
+        #[test]
+        fn destination_judgment_gets_all_platform_names_and_no_space_requirement() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("destination");
+            let session = session(dir.path(), &root);
+            let status = session
+                .install_inspect_with(&root, |path, names, needed| {
+                    assert_eq!(path, root);
+                    assert_eq!(needed, 0);
+                    assert_eq!(names, gdl_install::install_names(Some(platform())));
+                    Ok(DestinationReport {
+                        path: root.clone(),
+                        exists: Some(false),
+                        nearest_existing: Some(dir.path().into()),
+                        available_bytes: Some(1234),
+                        root_utf16: None,
+                        probe: None,
+                        noexec: None,
+                        blockers: Vec::new(),
+                        warnings: Vec::new(),
+                        components: Vec::new(),
+                        onedrive_variables: Vec::new(),
+                        cloud_roots: Vec::new(),
+                    })
+                })
+                .unwrap();
+            assert!(status.ready);
+            assert_eq!(status.available_bytes, Some(1234));
+            assert_eq!(status.suggested, None);
+        }
+
+        #[test]
+        fn locate_finds_an_installation_one_level_down() {
+            let dir = tempfile::tempdir().unwrap();
+            let chosen = dir.path().join("chosen");
+            let first = installed(&chosen.join("a-game"));
+            installed(&chosen.join("z-game"));
+            let session = session(dir.path(), &dir.path().join("elsewhere"));
+            assert_eq!(
+                session.locate(&chosen).unwrap().unwrap().path,
+                shown(&first.root)
+            );
+            session.check_given(&first.root).unwrap();
+            assert_eq!(
+                session.check_given(&chosen).unwrap_err().rule,
+                "pathNotGiven"
+            );
+            assert_eq!(
+                session.locate(&first.root).unwrap().unwrap().path,
+                shown(&first.root)
+            );
+            let deep = dir.path().join("deep");
+            installed(&deep.join("one").join("two"));
+            assert!(session.locate(&deep).unwrap().is_none());
+            let linked = dir.path().join("linked");
+            link_folder(&linked, &chosen).unwrap();
+            assert!(session.locate(&linked).unwrap().is_none());
+            let absent = dir.path().join("absent");
+            assert!(session.locate(&absent).unwrap().is_none());
+            assert!(!absent.exists());
+        }
+
+        #[test]
+        fn a_dropped_path_is_identified_and_a_url_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("disc.iso");
+            fs::write(&source, synthetic_iso()).unwrap();
+            let session = session(dir.path(), &dir.path().join("game"));
+            session.given(&source);
+            let report = session.source_identify(&source, Slot::Gamecube);
+            assert_eq!(report.verdict, "supported");
+            assert_eq!(report.console, Some(Slot::Gamecube));
+            assert_eq!(report.container, "gameCubeIso");
+            let identity = gdl_media::identify(&source).unwrap();
+            assert_eq!(report.title, identity.title);
+            assert_eq!(report.serial, identity.serial);
+            assert_eq!(report.revision, identity.revision);
+            assert_eq!(
+                report.size_bytes,
+                Some(fs::metadata(&source).unwrap().len())
+            );
+            assert!(report.problem.is_none() && report.files.is_empty());
+            let refused = session.source_identify(
+                Path::new("https://example.invalid/disc.iso"),
+                Slot::Gamecube,
+            );
+            assert_eq!(refused.problem.unwrap().rule, "pathRefused");
+        }
+
+        #[test]
+        fn a_dump_in_the_wrong_slot_says_where_it_belongs() {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("disc.iso");
+            fs::write(&source, synthetic_iso()).unwrap();
+            let session = session(dir.path(), &dir.path().join("game"));
+            for slot in [Slot::N64, Slot::Dreamcast] {
+                let report = session.source_identify(&source, slot);
+                assert_eq!(report.console, Some(Slot::Gamecube));
+                assert_eq!(report.verdict, "refused");
+                let error = report.problem.unwrap();
+                assert_eq!(error.code, "source.wrongSlot");
+                assert_eq!(
+                    error.args["found"],
+                    crate::error::ArgValue::Text("gamecube".into())
+                );
+                assert_eq!(
+                    error.args["wanted"],
+                    crate::error::ArgValue::Text(slot.as_str().into())
+                );
+            }
+        }
+
+        #[test]
+        fn expansion_identity_keeps_the_full_verdict_and_file_list() {
+            let dir = tempfile::tempdir().unwrap();
+            let session = session(dir.path(), &dir.path().join("game"));
+            let rom = dir.path().join("synthetic.z64");
+            let mut bytes = gdl_fixtures::expansion_rom().bytes;
+            gdl_fixtures::set_game_code(&mut bytes, *b"NGXE");
+            fs::write(&rom, bytes).unwrap();
+            assert!(gdl_install::expansions::identify_dump(Expansion::N64, &rom).is_ok());
+            let report = session.source_identify(&rom, Slot::N64);
+            assert_eq!(report.files, [shown(&rom)]);
+            assert_eq!(report.console, Some(Slot::N64));
+            assert_eq!(report.verdict, "refused");
+            assert_eq!(report.problem.unwrap().code, "dump.hashMismatch");
+            let wrong = session.source_identify(&rom, Slot::Gamecube);
+            assert_eq!(wrong.problem.unwrap().code, "source.wrongSlot");
+            let dc = dir.path().join("dreamcast");
+            fs::create_dir(&dc).unwrap();
+            gdl_fixtures::DiscSet::full(gdl_fixtures::Edc::Zero)
+                .write(&dc)
+                .unwrap();
+            let identity = gdl_media::identify(&dc).unwrap();
+            let report = session.source_identify(&dc, Slot::Dreamcast);
+            assert_eq!(report.console, Some(Slot::Dreamcast));
+            assert!(report.files.len() > 1);
+            assert_eq!(report.title, identity.title);
+            assert_eq!(report.serial, identity.serial);
+            assert_eq!(report.verdict, "supported");
+            assert_eq!(report.size_bytes, None); // The synthetic sheet deliberately lacks its audio file.
+        }
+
+        #[test]
+        fn unsupported_containers_keep_their_wording_argument() {
+            let dir = tempfile::tempdir().unwrap();
+            let source = dir.path().join("compressed");
+            fs::write(&source, b"RVZ\x01synthetic").unwrap();
+            let session = session(dir.path(), &dir.path().join("game"));
+            for slot in [Slot::Gamecube, Slot::N64, Slot::Dreamcast] {
+                let report = session.source_identify(&source, slot);
+                assert_eq!(report.container, "rvz");
+                let error = report.problem.unwrap();
+                assert_eq!(error.code, "source.unsupportedContainer");
+                assert_eq!(
+                    error.args["container"],
+                    crate::error::ArgValue::Text("rvz".into())
+                );
+            }
+        }
+
+        #[test]
+        fn a_relative_or_prefixed_path_is_refused_before_any_read() {
+            let dir = tempfile::tempdir().unwrap();
+            let session = session(dir.path(), &dir.path().join("game"));
+            for path in [
+                "relative",
+                "file:///game",
+                r"\\?\C:\game",
+                r"\\.\C:\game",
+                "/bad\0path",
+            ] {
+                let path = Path::new(path);
+                assert_eq!(
+                    session
+                        .install_inspect_with(path, |_, _, _| panic!("must not judge"))
+                        .unwrap_err()
+                        .rule,
+                    "pathRefused"
+                );
+                assert_eq!(session.locate(path).unwrap_err().rule, "pathRefused");
+                assert_eq!(session.disc_icon(path).unwrap_err().rule, "pathRefused");
+                assert_eq!(
+                    session
+                        .diagnostics_with(Some(path), None, || panic!("must not query"))
+                        .unwrap_err()
+                        .rule,
+                    "pathRefused"
+                );
+                assert_eq!(
+                    session
+                        .start_installed_launcher_with(path, |_, _, _| panic!("must not start"))
+                        .unwrap_err()
+                        .rule,
+                    "pathRefused"
+                );
+            }
+        }
+
+        #[test]
+        fn an_install_folder_rust_never_gave_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = later(&dir.path().join("game"));
+            let session = session(dir.path(), &dir.path().join("elsewhere"));
+            session
+                .folder_open(&fixture.root, Purpose::Installation)
+                .unwrap();
+            assert_eq!(
+                session
+                    .start_installed_launcher_with(&fixture.root, |_, _, _| panic!(
+                        "must not start"
+                    ))
+                    .unwrap_err()
+                    .rule,
+                "pathNotGiven"
+            );
+        }
+
+        #[test]
+        fn a_folder_that_is_no_installation_starts_nothing() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("game");
+            fs::create_dir(&root).unwrap();
+            fs::write(
+                root.join(gdl_install::installed_launcher_name(platform())),
+                b"not a program",
+            )
+            .unwrap();
+            let session = session(dir.path(), &root);
+            session.given(&root);
+            assert_eq!(
+                session
+                    .start_installed_launcher_with(&root, |_, _, _| panic!("must not start"))
+                    .unwrap_err()
+                    .rule,
+                "notOffered"
+            );
+            let root = installed(&dir.path().join("current")).root;
+            session.given(&root);
+            assert_eq!(
+                session
+                    .start_installed_launcher_with(&root, |_, _, _| panic!(
+                        "same-version copy not offered"
+                    ))
+                    .unwrap_err()
+                    .rule,
+                "notOffered"
+            );
+        }
+
+        #[test]
+        fn an_offered_copy_gets_the_captured_environment() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = later(&dir.path().join("game"));
+            let mut environment = env(dir.path());
+            environment.environment = vec![("ONLY_CAPTURED".into(), "yes".into())];
+            let session = Session::new(environment, &WindowArgs::default(), StartHint::None);
+            session.given(&fixture.root);
+            let pid = session
+                .start_installed_launcher_with(&fixture.root, |root, selected, environment| {
+                    assert_eq!(root, fixture.root);
+                    assert_eq!(selected, platform());
+                    assert_eq!(
+                        environment.unwrap(),
+                        &[(OsString::from("ONLY_CAPTURED"), OsString::from("yes"))]
+                    );
+                    Ok(123)
+                })
+                .unwrap();
+            assert_eq!(pid, 123);
+        }
+
+        #[test]
+        fn older_launchers_and_newer_expansions_offer_the_installed_copy() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("game");
+            InstallFixture::write(&root, runtime("2.0.0")).unwrap();
+            let copy = root.join(gdl_install::installed_launcher_name(platform()));
+            fs::write(&copy, b"synthetic launcher").unwrap();
+            let session = session(dir.path(), &root);
+            session.given(&root);
+            assert_eq!(
+                session
+                    .folder_open(&root, Purpose::Installation)
+                    .unwrap()
+                    .mode,
+                Mode::OlderLauncher
+            );
+            assert_eq!(
+                session
+                    .start_installed_launcher_with(&root, |_, _, _| Ok(123))
+                    .unwrap(),
+                123
+            );
+            let root = installed(&dir.path().join("current")).root;
+            fs::write(
+                root.join(gdl_install::installed_launcher_name(platform())),
+                b"synthetic launcher",
+            )
+            .unwrap();
+            session.given(&root);
+            let tree = root.join("n64");
+            fs::create_dir(&tree).unwrap();
+            fs::write(
+                tree.join(gdl_install::expansions::EXPANSION_RECEIPT),
+                br#"{"schema":2,"minLauncher":"1.0.0"}"#,
+            )
+            .unwrap();
+            let [card, _] = session.expansions_status(&root).unwrap();
+            assert_eq!(card.state, "newer");
+            assert!(
+                card.actions
+                    .contains(&expansion_cards::CardAction::OpenInstalledLauncher)
+            );
+            assert_eq!(
+                session
+                    .start_installed_launcher_with(&root, |_, _, _| Ok(456))
+                    .unwrap(),
+                456
+            );
+        }
+
+        #[test]
+        fn a_linked_launcher_copy_is_refused_and_a_replaced_copy_keeps_its_evidence() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = later(&dir.path().join("game"));
+            let session = session(dir.path(), &fixture.root);
+            session.given(&fixture.root);
+            let copy = fixture
+                .root
+                .join(gdl_install::installed_launcher_name(platform()));
+            let target = dir.path().join("outside");
+            fs::create_dir(&target).unwrap();
+            let error = session
+                .start_installed_launcher_with(&fixture.root, |root, platform, environment| {
+                    fs::remove_file(&copy).unwrap();
+                    link_folder(&copy, &target).unwrap();
+                    gdl_install::start_installed_launcher(root, platform, environment)
+                })
+                .unwrap_err();
+            assert_eq!((error.code, error.rule), ("folder.links", "link"));
+            assert_eq!(
+                session
+                    .start_installed_launcher_with(&fixture.root, |_, _, _| panic!(
+                        "must not start a link"
+                    ))
+                    .unwrap_err()
+                    .rule,
+                "notOffered"
+            );
+            assert!(fs::read_dir(&target).unwrap().next().is_none());
+        }
+
+        #[test]
+        fn a_missing_copy_at_start_is_not_offered() {
+            let dir = tempfile::tempdir().unwrap();
+            let fixture = later(&dir.path().join("game"));
+            let session = session(dir.path(), &fixture.root);
+            session.given(&fixture.root);
+            let error = session
+                .start_installed_launcher_with(&fixture.root, |root, platform, environment| {
+                    fs::remove_file(root.join(gdl_install::installed_launcher_name(platform)))
+                        .unwrap();
+                    gdl_install::start_installed_launcher(root, platform, environment)
+                })
+                .unwrap_err();
+            assert_eq!(error.rule, "notOffered");
+            assert!(
+                error
+                    .detail
+                    .contains(gdl_install::installed_launcher_name(platform()))
+            );
+        }
+
+        #[test]
+        fn a_read_only_store_applies_the_text_size_without_keeping_it() {
+            let dir = tempfile::tempdir().unwrap();
+            let config = dir.path().join("config");
+            fs::create_dir(&config).unwrap();
+            let bytes = br#"{"schema":2,"minLauncher":"1.0.0","textSize":1.25,"later":true}"#;
+            fs::write(config.join(PREFS_FILE), bytes).unwrap();
+            let session = session(dir.path(), &dir.path().join("game"));
+            let before = snapshot(&config).unwrap();
+            let view = session
+                .prefs_set(PrefsPatch {
+                    text_size: Some(1.75),
+                })
+                .unwrap();
+            assert!(view.read_only && !view.writable);
+            assert_eq!(view.text_size, 1.75);
+            assert_eq!(
+                session.prefs_set(PrefsPatch { text_size: None }).unwrap(),
+                view
+            );
+            assert_eq!(snapshot(&config).unwrap(), before);
+        }
+
+        #[test]
+        fn preferences_reject_unoffered_sizes_and_preserve_unknown_fields() {
+            let dir = tempfile::tempdir().unwrap();
+            let session = session(dir.path(), &dir.path().join("game"));
+            let before = snapshot(&dir.path().join("config")).unwrap();
+            session.prefs_set(PrefsPatch { text_size: None }).unwrap();
+            assert_eq!(snapshot(&dir.path().join("config")).unwrap(), before);
+            for size in [0.0, 1.1, f64::INFINITY, f64::NAN] {
+                assert_eq!(
+                    session
+                        .prefs_set(PrefsPatch {
+                            text_size: Some(size)
+                        })
+                        .unwrap_err()
+                        .rule,
+                    "textSize"
+                );
+            }
+            session
+                .shared
+                .prefs
+                .update(|prefs| {
+                    prefs.other.insert("future".into(), json!({"kept": true}));
+                })
+                .unwrap();
+            for size in TEXT_SIZES {
+                assert_eq!(
+                    session
+                        .prefs_set(PrefsPatch {
+                            text_size: Some(size)
+                        })
+                        .unwrap()
+                        .text_size,
+                    size
+                );
+            }
+            let saved: Value = serde_json::from_slice(
+                &fs::read(dir.path().join("config").join(PREFS_FILE)).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(saved["future"], json!({"kept": true}));
+        }
+
+        #[test]
+        fn the_disc_icon_is_decoded_in_memory_and_never_cached() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("game");
+            let path = root.join(gdl_install::DISC_ICON);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let bytes = gdl_fixtures::first_frame_only_tpl();
+            fs::write(&path, &bytes).unwrap();
+            let session = session(dir.path(), &root);
+            let frame = gdl_media::first_frame(&bytes).unwrap();
+            let before = snapshot(&root).unwrap();
+            let icon = session.disc_icon(&root).unwrap().unwrap();
+            assert_eq!(
+                (icon.width, icon.height, icon.rgba),
+                (frame.width, frame.height, frame.rgba)
+            );
+            assert_eq!(snapshot(&root).unwrap(), before);
+            fs::write(&path, b"damaged").unwrap();
+            assert!(session.disc_icon(&root).unwrap().is_none());
+            let file = File::create(&path).unwrap();
+            file.set_len(gdl_media::MAX_TPL_LEN + 1).unwrap();
+            drop(file);
+            assert!(session.disc_icon(&root).unwrap().is_none());
+            fs::remove_file(&path).unwrap();
+            assert!(session.disc_icon(&root).unwrap().is_none());
+            let target = dir.path().join("outside");
+            fs::create_dir(&target).unwrap();
+            fs::write(target.join("icon.tpl"), &bytes).unwrap();
+            fs::remove_dir(path.parent().unwrap()).unwrap();
+            link_folder(path.parent().unwrap(), &target).unwrap();
+            assert!(session.disc_icon(&root).unwrap().is_none());
+        }
+
+        #[test]
+        fn licences_are_bounded_runtime_text_and_empty_without_sections() {
+            let dir = tempfile::tempdir().unwrap();
+            let session = session(dir.path(), &dir.path().join("game"));
+            assert!(session.licence_texts().unwrap().is_empty());
+            let mut files = runtime(VERSION);
+            files
+                .files
+                .push(("licenses/000-lossy.txt".into(), vec![b'A', 0xff]));
+            files.files.push((
+                "licenses/001-limit.txt".into(),
+                vec![b'B'; MAX_LICENCE_LEN as usize],
+            ));
+            files.files.push((
+                "licenses/002-too-large.txt".into(),
+                vec![b'C'; MAX_LICENCE_LEN as usize + 1],
+            ));
+            for n in 0..MAX_LICENCES {
+                files
+                    .files
+                    .push((format!("licenses/more/{n:03}.txt"), b"notice".to_vec()));
+            }
+            let mut bytes = if cfg!(windows) { tiny_pe() } else { tiny_elf() };
+            append_sections(&mut bytes, &[(RUNTIME_SECTION, &files.zip())], 0);
+            let launcher = dir.path().join("launcher");
+            fs::write(&launcher, bytes).unwrap();
+            *lock(&session.shared.own) = Ok(Some(
+                Sections::of_file(File::open(&launcher).unwrap()).unwrap(),
+            ));
+            let texts = session.licence_texts().unwrap();
+            assert_eq!(texts.len(), MAX_LICENCES);
+            assert_eq!(texts[0].text, "A\u{fffd}");
+            assert_eq!(texts[1].text.len(), MAX_LICENCE_LEN as usize);
+            assert!(texts.iter().all(|text| text.name.starts_with("licenses/")
+                && text.text.len() <= MAX_LICENCE_LEN as usize));
+            assert!(!texts.iter().any(|text| text.name.contains("too-large")));
+        }
+
+        #[test]
+        fn a_damaged_licence_keeps_the_payload_refusal() {
+            let dir = tempfile::tempdir().unwrap();
+            let session = session(dir.path(), &dir.path().join("game"));
+            let mut files = runtime(VERSION);
+            files
+                .files
+                .push(("licenses/damaged.txt".into(), b"notice".to_vec()));
+            let mut archive = files.raw();
+            let entry = archive
+                .entries
+                .iter_mut()
+                .find(|entry| entry.name == b"licenses/damaged.txt")
+                .unwrap();
+            entry.crc = Some(0);
+            let mut bytes = if cfg!(windows) { tiny_pe() } else { tiny_elf() };
+            append_sections(&mut bytes, &[(RUNTIME_SECTION, &archive.to_bytes())], 0);
+            let path = dir.path().join("launcher");
+            fs::write(&path, bytes).unwrap();
+            *lock(&session.shared.own) =
+                Ok(Some(Sections::of_file(File::open(path).unwrap()).unwrap()));
+            assert_eq!(session.licence_texts().unwrap_err().code, "payload.damaged");
+        }
+
+        #[test]
+        fn diagnostics_use_the_session_snapshot_and_fixed_links() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut environment = env(dir.path());
+            environment.environment.push((
+                "WEBVIEW2_USER_DATA_FOLDER".into(),
+                environment.home.join("profile").into_os_string(),
+            ));
+            let session = Session::new(environment, &WindowArgs::default(), StartHint::None);
+            session
+                .shared
+                .log
+                .line(Level::Error, &shown(&session.home.join("private")));
+            let error = json!({"code":"io.failed","rule":"io","detail":shown(&session.home.join("failure"))});
+            let text = session
+                .diagnostics_with(Some(&session.home.join("game")), Some(&error), || {
+                    Some(19045)
+                })
+                .unwrap();
+            assert!(text.contains("Launcher version:") && text.contains("Folder state: absent"));
+            assert!(text.contains("Windows build: 19045"));
+            assert!(text.contains("WEBVIEW2_USER_DATA_FOLDER: ~"));
+            assert!(text.contains("Last error code: io.failed"));
+            assert!(!text.contains(&shown(&session.home)));
+            assert!(
+                session
+                    .link_url("source")
+                    .unwrap()
+                    .ends_with("/tree/test-commit")
+            );
+            assert_eq!(
+                session
+                    .link_url("https://example.invalid")
+                    .unwrap_err()
+                    .rule,
+                "linkUnknown"
+            );
+        }
     }
 
     #[test]

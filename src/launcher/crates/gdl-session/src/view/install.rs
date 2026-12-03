@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use gdl_install::{
-    DestinationReport, DiscSummary, Inspection, InstallNotice, InstallPlan, RuntimeSummary,
+    Blocker, DestinationReport, DiscSummary, Inspection, InstallNotice, InstallPlan, RuntimeSummary,
 };
 use serde::Serialize;
 
@@ -12,8 +12,62 @@ use crate::codes;
 use crate::error::{ArgValue, LauncherError};
 use crate::headless::shown;
 use crate::job::{Notice, NoticeSource, PhaseSpec};
+use crate::startup::DEFAULT_FOLDER;
 
-use super::{Finding, folder::InspectionView};
+use super::{Finding, folder::InspectionView, input::Slot};
+
+/// The folder selected by the default rule and the free room its nearest existing volume reports.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultFolder {
+    pub path: String,
+    pub free_bytes: Option<u64>,
+}
+
+/// A dump's public identity and any refusal for the slot the player chose.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceReport {
+    pub path: String,
+    pub slot: Slot,
+    pub console: Option<Slot>,
+    pub container: &'static str,
+    pub title: Option<String>,
+    pub serial: Option<String>,
+    pub revision: Option<String>,
+    pub region: Option<&'static str>,
+    pub verdict: &'static str,
+    pub problem: Option<LauncherError>,
+    pub size_bytes: Option<u64>,
+    pub files: Vec<String>,
+}
+
+/// The first memory-card icon frame, decoded by Rust and copied to the page's canvas.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscIconView {
+    pub width: u16,
+    pub height: u16,
+    pub rgba: Vec<u8>,
+}
+
+impl From<gdl_media::Frame> for DiscIconView {
+    fn from(frame: gdl_media::Frame) -> Self {
+        Self {
+            width: frame.width,
+            height: frame.height,
+            rgba: frame.rgba,
+        }
+    }
+}
+
+/// One licence shipped inside the running launcher's bundled runtime.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LicenceText {
+    pub name: String,
+    pub text: String,
+}
 
 /// A destination's current findings; readiness means no blocker was found, not a held plan.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -25,10 +79,12 @@ pub struct InstallStatus {
     pub warnings: Vec<Finding>,
     pub available_bytes: Option<u64>,
     pub ready: bool,
+    pub suggested: Option<String>,
+    pub volume: Option<String>,
 }
 
 impl InstallStatus {
-    /// Copies the inspection and judging of the same destination without looking at it again.
+    /// Copies the destination's findings and supplies its suggested child and display volume.
     pub fn from_reports(inspection: &Inspection, destination: &DestinationReport) -> Self {
         Self {
             path: shown(&destination.path),
@@ -45,6 +101,12 @@ impl InstallStatus {
                 .collect(),
             available_bytes: destination.available_bytes,
             ready: destination.blockers.is_empty(),
+            suggested: destination
+                .blockers
+                .iter()
+                .any(|blocker| matches!(blocker, Blocker::Collision { .. }))
+                .then(|| shown(&destination.path.join(DEFAULT_FOLDER))),
+            volume: volume_shown(&destination.path),
         }
     }
 }
@@ -235,7 +297,7 @@ pub(crate) mod tests {
     use std::path::Path;
 
     use gdl_files::{PAYLOAD_NAMES, RelPath};
-    use gdl_install::{DiscSummary, InstallNotice, InstallPlan, RuntimeSummary};
+    use gdl_install::{Blocker, DiscSummary, InstallNotice, InstallPlan, RuntimeSummary};
     use gdl_media::Container;
     use gdl_release::Platform;
     use serde_json::{Value, json};
@@ -244,7 +306,11 @@ pub(crate) mod tests {
     use crate::job::{Notice, NoticeSource, PhaseSpec, Unit};
     use crate::view::tests::{destination, inspection};
 
-    use super::{InstallPlanView, InstallStatus, volume_shown};
+    use super::{
+        DefaultFolder, DiscIconView, InstallPlanView, InstallStatus, LicenceText, SourceReport,
+        volume_shown,
+    };
+    use crate::view::input::Slot;
 
     fn plan() -> InstallPlan {
         let report = destination();
@@ -319,6 +385,129 @@ pub(crate) mod tests {
         })
     }
 
+    /// Display-only examples of the values read without starting a launcher job.
+    pub(crate) fn read_shapes() -> Value {
+        json!({
+            "DefaultFolder": DefaultFolder {
+                path: r"C:\Users\Player\Games\Gauntlet Dark Legacy".into(),
+                free_bytes: Some(10_737_418_240),
+            },
+            "SourceReport": SourceReport {
+                path: r"C:\Dumps\synthetic.iso".into(),
+                slot: Slot::Gamecube,
+                console: Some(Slot::Gamecube),
+                container: "gameCubeIso",
+                title: Some("Synthetic disc".into()),
+                serial: Some("GUNE5D".into()),
+                revision: Some("0".into()),
+                region: Some("northAmerica"),
+                verdict: "supported",
+                problem: None,
+                size_bytes: Some(4096),
+                files: Vec::new(),
+            },
+            "DiscIconView": DiscIconView { width: 1, height: 1, rgba: vec![12, 34, 56, 255] },
+            "LicenceText": LicenceText { name: "licenses/example.txt".into(), text: "Synthetic licence\n".into() },
+        })
+    }
+
+    #[test]
+    fn read_shapes_use_the_documented_keys_and_keep_absent_values_null() {
+        let shapes = read_shapes();
+        assert_eq!(shapes["DefaultFolder"]["freeBytes"], 10_737_418_240u64);
+        assert_eq!(shapes["SourceReport"]["console"], "gamecube");
+        assert_eq!(shapes["SourceReport"]["sizeBytes"], 4096);
+        assert_eq!(shapes["SourceReport"]["problem"], Value::Null);
+        assert_eq!(shapes["SourceReport"]["files"], json!([]));
+        assert_eq!(
+            shapes["DiscIconView"],
+            json!({"width":1,"height":1,"rgba":[12,34,56,255]})
+        );
+        assert_eq!(shapes["LicenceText"]["text"], "Synthetic licence\n");
+
+        let report = SourceReport {
+            path: "/synthetic/unknown".into(),
+            slot: Slot::N64,
+            console: None,
+            container: "unknown",
+            title: None,
+            serial: None,
+            revision: None,
+            region: None,
+            verdict: "refused",
+            problem: None,
+            size_bytes: None,
+            files: Vec::new(),
+        };
+        let value = serde_json::to_value(report).unwrap();
+        assert_eq!(value.as_object().unwrap().len(), 12);
+        for key in [
+            "console",
+            "title",
+            "serial",
+            "revision",
+            "region",
+            "problem",
+            "sizeBytes",
+        ] {
+            assert_eq!(value[key], Value::Null, "{key}");
+        }
+        assert_eq!(
+            serde_json::to_value(DefaultFolder {
+                path: "/synthetic/default".into(),
+                free_bytes: None
+            })
+            .unwrap()["freeBytes"],
+            Value::Null,
+        );
+    }
+
+    #[test]
+    fn a_collision_suggests_a_folder_inside_it() {
+        let root = tempfile::tempdir().unwrap();
+        let mut report = destination();
+        report.path = root.path().to_path_buf();
+        report.blockers = vec![Blocker::Collision {
+            names: vec!["Gauntlet".into()],
+        }];
+        let view = InstallStatus::from_reports(&inspection(), &report);
+        assert_eq!(
+            view.suggested,
+            Some(crate::headless::shown(
+                &root.path().join(crate::startup::DEFAULT_FOLDER)
+            )),
+        );
+        assert_eq!(view.volume, volume_shown(root.path()));
+        assert!(!view.ready);
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+
+        report.blockers = vec![Blocker::NotDirectory {
+            path: root.path().into(),
+        }];
+        assert_eq!(
+            InstallStatus::from_reports(&inspection(), &report).suggested,
+            None
+        );
+        report.blockers.clear();
+        let view = InstallStatus::from_reports(&inspection(), &report);
+        assert!(view.ready);
+        assert_eq!(view.suggested, None);
+    }
+
+    #[test]
+    fn the_disc_frame_keeps_its_dimensions_and_each_channel() {
+        let frame = gdl_media::Frame {
+            width: 2,
+            height: 1,
+            rgba: vec![1, 2, 3, 4, 5, 6, 7, 8],
+        };
+        let view = DiscIconView::from(frame);
+        assert_eq!(
+            serde_json::to_value(view).unwrap(),
+            json!({"width":2,"height":1,"rgba":[1,2,3,4,5,6,7,8]})
+        );
+    }
+
     #[test]
     fn only_blockers_refuse_the_destination() {
         let inspection = inspection();
@@ -377,6 +566,8 @@ pub(crate) mod tests {
                 "inspection",
                 "path",
                 "ready",
+                "suggested",
+                "volume",
                 "warnings"
             ]
         );
