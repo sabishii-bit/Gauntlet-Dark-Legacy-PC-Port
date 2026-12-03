@@ -15,7 +15,7 @@ use serde_json::Value;
 #[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
 
-use crate::json::{read_unlinked, write_replacing};
+use crate::json::{read_unlinked, write_replacing_with_sync};
 use crate::{
     FilesError, MAX_COMPONENT_CHARS, NameRules, check_component, is_absent, rename_noreplace,
     retry_locked, state_json,
@@ -104,10 +104,22 @@ impl UserFolder {
         value: &impl Serialize,
         limit: u64,
     ) -> Result<(), FilesError> {
+        self.write_json_with_sync(name, value, limit, &File::sync_all)
+    }
+
+    /// Writes a per-user file with `sync` as its durability step, before its pending file is
+    /// published; a refused sync must keep the old contents.
+    fn write_json_with_sync(
+        &self,
+        name: &str,
+        value: &impl Serialize,
+        limit: u64,
+        sync: &dyn Fn(&File) -> io::Result<()>,
+    ) -> Result<(), FilesError> {
         let path = self.entry(name)?;
         refuse_folder(&path)?;
         let json = state_json(value, limit, &path)?;
-        write_replacing(&path, &json)
+        write_replacing_with_sync(&path, &json, sync)
     }
 
     /// Renames `name` to `aside` within the folder, never over what is at `aside`: a link there is
@@ -266,6 +278,7 @@ fn open_lock_file(path: &Path) -> Result<File, FilesError> {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
     use std::collections::BTreeMap;
     use std::fmt::Debug;
     use std::fs;
@@ -497,6 +510,43 @@ mod tests {
 
     #[test]
     fn a_pending_file_never_replaces_until_synced() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = config(dir.path());
+        let path = folder.path().join(PREFS);
+        let pending = folder.path().join(format!("{PREFS}{PENDING_SUFFIX}"));
+        let first = json!({"schema": 1, "textSize": 1.25});
+        let second = json!({"schema": 1, "textSize": 2.0});
+        let before = state_json(&first, MAX_JSON_LEN, &path).unwrap();
+        let after = state_json(&second, MAX_JSON_LEN, &path).unwrap();
+
+        for succeeds in [false, true] {
+            folder.write_json(PREFS, &first, MAX_JSON_LEN).unwrap();
+            let synced = Cell::new(0);
+            let result = folder.write_json_with_sync(PREFS, &second, MAX_JSON_LEN, &|file| {
+                synced.set(synced.get() + 1);
+                assert_eq!(fs::read(&path).unwrap(), before);
+                assert_eq!(fs::read(&pending).unwrap(), after);
+                if succeeds {
+                    file.sync_all()
+                } else {
+                    Err(io::Error::other("the pending file could not be synced"))
+                }
+            });
+            assert_eq!(synced.get(), 1);
+            if succeeds {
+                result.unwrap();
+                assert_eq!(fs::read(&path).unwrap(), after);
+            } else {
+                let error = assert_io(result, &pending);
+                assert_eq!(error.kind(), io::ErrorKind::Other);
+                assert_eq!(fs::read(&path).unwrap(), before);
+            }
+            assert_eq!(folder_names(folder.path()).unwrap(), [PREFS]);
+        }
+    }
+
+    #[test]
+    fn an_interrupted_or_refused_write_keeps_the_last_whole_file() {
         let dir = tempfile::tempdir().unwrap();
         let folder = config(dir.path());
         let path = folder.path().join(PREFS);

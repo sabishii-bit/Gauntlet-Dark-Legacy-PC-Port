@@ -171,7 +171,17 @@ pub fn write_json_atomic(
 /// them: into the file [`pending_path`] names, a stale one removed first, made new, synced and
 /// closed, which then replaces `path`. The caller has refused a path that names no file, and held
 /// the folders above it to its rule.
-pub(crate) fn write_replacing(path: &Path, json: &[u8]) -> Result<(), FilesError> {
+fn write_replacing(path: &Path, json: &[u8]) -> Result<(), FilesError> {
+    write_replacing_with_sync(path, json, &File::sync_all)
+}
+
+/// Writes and publishes a state file, using `sync` to make its pending contents durable before
+/// closing and replacing the old file. A failed sync leaves the old file in place.
+pub(crate) fn write_replacing_with_sync(
+    path: &Path,
+    json: &[u8],
+    sync: &dyn Fn(&File) -> io::Result<()>,
+) -> Result<(), FilesError> {
     let pending = pending_path(path);
     remove_stale(&pending)?;
     let file = OpenOptions::new()
@@ -179,7 +189,7 @@ pub(crate) fn write_replacing(path: &Path, json: &[u8]) -> Result<(), FilesError
         .create_new(true)
         .open(&pending)
         .map_err(|source| FilesError::io(&pending, source))?;
-    let written = write_synced(file, json, &pending)
+    let written = write_synced(file, json, &pending, sync)
         .and_then(|()| replace(&pending, path).map_err(|source| FilesError::io(path, source)));
     if written.is_err() {
         // What failed is what is reported. A pending file that cannot be removed now is removed
@@ -242,9 +252,14 @@ fn is_folder_link(_: &fs::Metadata) -> bool {
 
 /// Writes `json` into `file`, the new file at `pending`, syncs it and closes it: the file is on
 /// disk whole before anything renames it.
-fn write_synced(mut file: File, json: &[u8], pending: &Path) -> Result<(), FilesError> {
+fn write_synced(
+    mut file: File,
+    json: &[u8],
+    pending: &Path,
+    sync: &dyn Fn(&File) -> io::Result<()>,
+) -> Result<(), FilesError> {
     file.write_all(json)
-        .and_then(|()| file.sync_all())
+        .and_then(|()| sync(&file))
         .map_err(|source| FilesError::io(pending, source))
 }
 
