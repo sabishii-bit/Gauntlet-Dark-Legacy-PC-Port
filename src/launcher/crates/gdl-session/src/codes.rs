@@ -17,7 +17,7 @@ use gdl_install::{
 use gdl_media::{DiscRule, DumpRefusal, GameCubeRule, MediaError, RomRule, TplRule};
 use gdl_release::ReleaseError;
 
-use crate::error::{Action, SessionError};
+use crate::error::{Action, ArgType, SessionError};
 use crate::extraction::ExtractionError;
 use crate::game::GameExit;
 use crate::prefs::PrefsError;
@@ -536,6 +536,367 @@ pub fn actions(code: &str, rule: &str, context: ActionContext) -> &'static [Acti
     }
 }
 
+/// The arguments that can accompany one wording rule. Optional values are listed when present.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ArgumentSchema {
+    pub code: &'static str,
+    pub rule: &'static str,
+    pub args: &'static [(&'static str, ArgType)],
+}
+
+const PATH_ARGS: &[(&str, ArgType)] = &[("path", ArgType::Path)];
+const IO_ARGS: &[(&str, ArgType)] = &[("path", ArgType::Path), ("file", ArgType::Path)];
+const NAME_ARGS: &[(&str, ArgType)] = &[("name", ArgType::Text)];
+const FILE_NAME_ARGS: &[(&str, ArgType)] = &[("name", ArgType::Path)];
+const SPACE_ARGS: &[(&str, ArgType)] = &[("needed", ArgType::Bytes), ("available", ArgType::Bytes)];
+const OLDER_ARGS: &[(&str, ArgType)] = &[
+    ("running", ArgType::Version),
+    ("installed", ArgType::Version),
+];
+const TOO_LONG_ARGS: &[(&str, ArgType)] = &[("units", ArgType::Count), ("limit", ArgType::Count)];
+const PROTECTED_ARGS: &[(&str, ArgType)] =
+    &[("folder", ArgType::KnownFolder), ("path", ArgType::Path)];
+const WINDOWS_BUILD_ARGS: &[(&str, ArgType)] = &[("build", ArgType::Count)];
+const LEGENDS_COPY_ARGS: &[(&str, ArgType)] =
+    &[("expansion", ArgType::Expansion), ("levels", ArgType::Path)];
+
+const fn arguments(
+    code: &'static str,
+    rule: &'static str,
+    args: &'static [(&'static str, ArgType)],
+) -> ArgumentSchema {
+    ArgumentSchema { code, rule, args }
+}
+
+/// Rules with wording values. Every other rule carries no wording arguments.
+pub(crate) const ARGUMENT_SCHEMAS: &[ArgumentSchema] = &[
+    arguments(
+        SYSTEM_UNSUPPORTED,
+        "unsupported",
+        &[("nativeMachine", ArgType::Count)],
+    ),
+    arguments(FOLDER_ALPHA_INSTALL, "alphaName", NAME_ARGS),
+    arguments(
+        FOLDER_ALPHA_INSTALL,
+        "alphaInstall",
+        &[("markers", ArgType::Names)],
+    ),
+    arguments(FOLDER_NOT_DIRECTORY, "unreachable", PATH_ARGS),
+    arguments(FOLDER_NOT_DIRECTORY, "notDirectory", PATH_ARGS),
+    arguments(FOLDER_NOT_DIRECTORY, "absent", PATH_ARGS),
+    arguments(FOLDER_LINKS, "links", PATH_ARGS),
+    arguments(FOLDER_LINKS, "link", PATH_ARGS),
+    arguments(FOLDER_INSIDE_INSTALLATION, "insideInstallation", PATH_ARGS),
+    arguments(FOLDER_COLLISION, "collision", &[("names", ArgType::Names)]),
+    arguments(FOLDER_COLLISION, "present", PATH_ARGS),
+    arguments(FOLDER_COLLISION, "exists", PATH_ARGS),
+    arguments(PATH_TOO_LONG, "tooLong", TOO_LONG_ARGS),
+    arguments(FOLDER_NOT_WRITABLE, "notWritable", PATH_ARGS),
+    arguments(FOLDER_NOT_WRITABLE, "executableNotWritable", PATH_ARGS),
+    arguments(FOLDER_IGNORES_CASE, "ignoresCase", PATH_ARGS),
+    arguments(FOLDER_NOEXEC, "noexec", PATH_ARGS),
+    arguments(SPACE_INSUFFICIENT, "space", SPACE_ARGS),
+    arguments(SPACE_RAN_OUT, "io", IO_ARGS),
+    arguments(SPACE_RAN_OUT, "embed", PATH_ARGS),
+    arguments(SPACE_RAN_OUT, "rehash", PATH_ARGS),
+    arguments(FOLDER_CLOUD_SYNCED, "cloudSynced", PATH_ARGS),
+    arguments(FOLDER_PROTECTED, "protected", PROTECTED_ARGS),
+    arguments(
+        FOLDER_NON_ASCII_OLD_WINDOWS,
+        "nonAsciiOldWindows",
+        WINDOWS_BUILD_ARGS,
+    ),
+    arguments(EXPANSION_SHADOWED, "legendsCopy", LEGENDS_COPY_ARGS),
+    arguments(IO_FAILED, "io", IO_ARGS),
+    arguments(IO_FAILED, "link", PATH_ARGS),
+    arguments(
+        IO_FAILED,
+        "tooLarge",
+        &[("path", ArgType::Path), ("limit", ArgType::Bytes)],
+    ),
+    arguments(IO_FAILED, "json", PATH_ARGS),
+    arguments(IO_FAILED, "notRoot", NAME_ARGS),
+    arguments(IO_FAILED, "noStateFolder", PATH_ARGS),
+    arguments(IO_FAILED, "embed", PATH_ARGS),
+    arguments(IO_FAILED, "rehash", PATH_ARGS),
+    arguments(IO_FAILED, "otherVolume", PATH_ARGS),
+    arguments(IO_FAILED, "unreadable", PATH_ARGS),
+    arguments(
+        PAYLOAD_DAMAGED,
+        "tooLarge",
+        &[("count", ArgType::Count), ("bytes", ArgType::Bytes)],
+    ),
+    arguments(PAYLOAD_DAMAGED, "encrypted", FILE_NAME_ARGS),
+    arguments(
+        PAYLOAD_DAMAGED,
+        "method",
+        &[("name", ArgType::Path), ("method", ArgType::Count)],
+    ),
+    arguments(PAYLOAD_DAMAGED, "dataDescriptor", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "name", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "directory", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "link", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "duplicate", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "conflict", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "unknownRoot", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "fileRoot", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "folderRoot", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "platformRoot", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "dataNotJson", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "incomplete", FILE_NAME_ARGS),
+    arguments(
+        PAYLOAD_DAMAGED,
+        "buildInfoTooLarge",
+        &[("bytes", ArgType::Bytes)],
+    ),
+    arguments(PAYLOAD_DAMAGED, "version", &[("text", ArgType::Text)]),
+    arguments(PAYLOAD_DAMAGED, "platform", &[("text", ArgType::Text)]),
+    arguments(PAYLOAD_DAMAGED, "executable", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "digest", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "inventory", FILE_NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "damaged", FILE_NAME_ARGS),
+    arguments(
+        PAYLOAD_DAMAGED,
+        "otherPlatform",
+        &[("platform", ArgType::Platform)],
+    ),
+    arguments(
+        PAYLOAD_DAMAGED,
+        "otherVersion",
+        &[("found", ArgType::Version), ("expected", ArgType::Version)],
+    ),
+    arguments(PAYLOAD_DAMAGED, "tableLength", &[("len", ArgType::Bytes)]),
+    arguments(PAYLOAD_DAMAGED, "schema", &[("found", ArgType::Count)]),
+    arguments(
+        PAYLOAD_DAMAGED,
+        "programLength",
+        &[("recorded", ArgType::Bytes), ("actual", ArgType::Bytes)],
+    ),
+    arguments(PAYLOAD_DAMAGED, "sectionName", NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "sectionDigestText", NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "sectionTooLarge", NAME_ARGS),
+    arguments(
+        PAYLOAD_DAMAGED,
+        "sectionPlace",
+        &[
+            ("name", ArgType::Text),
+            ("offset", ArgType::Bytes),
+            ("size", ArgType::Bytes),
+        ],
+    ),
+    arguments(PAYLOAD_DAMAGED, "sectionDigest", NAME_ARGS),
+    arguments(PAYLOAD_DAMAGED, "missingSection", NAME_ARGS),
+    arguments(
+        PAYLOAD_DAMAGED,
+        "journalTooLarge",
+        &[("limit", ArgType::Bytes)],
+    ),
+    arguments(
+        INSTALL_RECEIPT_INVALID,
+        "disagrees",
+        &[("field", ArgType::Text)],
+    ),
+    arguments(INSTALL_RECEIPT_INVALID, "installedNames", FILE_NAME_ARGS),
+    arguments(
+        INSTALL_OTHER_PLATFORM,
+        "otherPlatform",
+        &[("platform", ArgType::Platform)],
+    ),
+    arguments(
+        GAME_MISSING,
+        "gameMissing",
+        &[("executable", ArgType::Path)],
+    ),
+    arguments(LAUNCHER_OLDER, "olderLauncher", OLDER_ARGS),
+    arguments(LAUNCHER_OLDER, "recoverUpdate", OLDER_ARGS),
+    arguments(
+        NET_FAILED,
+        "status",
+        &[("status", ArgType::Count), ("url", ArgType::Text)],
+    ),
+    arguments(NET_FAILED, "redirects", &[("url", ArgType::Text)]),
+    arguments(NET_FAILED, "assetList", &[("tag", ArgType::Text)]),
+    arguments(
+        NET_RATE_LIMITED,
+        "rateLimited",
+        &[("until", ArgType::Time), ("resetAt", ArgType::Count)],
+    ),
+    arguments(
+        NET_UNTRUSTED_HOST,
+        "untrustedHost",
+        &[("url", ArgType::Text)],
+    ),
+    arguments(
+        RELEASE_INCOMPLETE,
+        "incomplete",
+        &[("asset", ArgType::Path)],
+    ),
+    arguments(RELEASE_INCOMPLETE, "ambiguous", &[("asset", ArgType::Path)]),
+    arguments(
+        RELEASE_INCOMPLETE,
+        "checksumMismatch",
+        &[("asset", ArgType::Path)],
+    ),
+    arguments(DOWNLOAD_CORRUPT, "oversize", &[("asset", ArgType::Path)]),
+    arguments(DOWNLOAD_CORRUPT, "corrupt", &[("asset", ArgType::Path)]),
+    arguments(UPDATE_UNOWNED_FILE, "unowned", FILE_NAME_ARGS),
+    arguments(
+        UPDATE_OWNED_FILE_CHANGED,
+        "ownedFileChanged",
+        FILE_NAME_ARGS,
+    ),
+    arguments(
+        UPDATE_CASE_CHANGE,
+        "caseChange",
+        &[("old", ArgType::Path), ("new", ArgType::Path)],
+    ),
+    arguments(
+        RECOVER_FAILED,
+        "changed",
+        &[("name", ArgType::Path), ("path", ArgType::Path)],
+    ),
+    arguments(EXPANSION_ABSENT, "absent", PATH_ARGS),
+    arguments(EXPANSION_FOREIGN, "foreign", PATH_ARGS),
+    arguments(EXPANSION_PLAYER_FILES_INSIDE, "dumpInside", PATH_ARGS),
+    arguments(EXPANSION_PLAYER_FILES_INSIDE, "savesInside", PATH_ARGS),
+    arguments(EXPANSION_PLAYER_FILES_INSIDE, "settingsUnread", PATH_ARGS),
+    arguments(
+        SOURCE_WRONG_SLOT,
+        "wrongSlot",
+        &[("wanted", ArgType::Console), ("found", ArgType::Console)],
+    ),
+    arguments(
+        SOURCE_WRONG_SLOT,
+        "unknownConsole",
+        &[("wanted", ArgType::Console)],
+    ),
+    arguments(
+        SOURCE_UNSUPPORTED_CONTAINER,
+        "unsupportedContainer",
+        &[("container", ArgType::Container)],
+    ),
+    arguments(
+        SOURCE_DAMAGED,
+        "tooManyTracks",
+        &[("tracks", ArgType::Count)],
+    ),
+    arguments(DUMP_HASH_MISMATCH, "changed", PATH_ARGS),
+    arguments(DUMP_HASH_MISMATCH, "fingerprintMissing", PATH_ARGS),
+    arguments(DUMP_HASH_MISMATCH, "fingerprintUnexpected", PATH_ARGS),
+    arguments(DUMP_HASH_MISMATCH, "fingerprintDigest", PATH_ARGS),
+    arguments(EXPANSION_DAMAGED, "damaged", &[("damage", ArgType::Count)]),
+    arguments(EXPANSION_DAMAGED, "manifest", PATH_ARGS),
+    arguments(EXPANSION_DAMAGED, "tooLarge", PATH_ARGS),
+    arguments(
+        EXPANSION_SPACE_FOR_REPAIR,
+        "spaceForRepair",
+        &[
+            ("needed", ArgType::Bytes),
+            ("available", ArgType::Bytes),
+            ("freed", ArgType::Bytes),
+        ],
+    ),
+    arguments(EXPANSION_IN_USE, "inUse", PATH_ARGS),
+    arguments(INTERNAL, "planUnknown", &[("plan", ArgType::Text)]),
+    arguments(INTERNAL, "jobUnknown", &[("job", ArgType::Text)]),
+    arguments(INTERNAL, "notRecoverable", PATH_ARGS),
+    arguments(INTERNAL, "pathNotGiven", PATH_ARGS),
+    arguments(INTERNAL, "pathRefused", &[("given", ArgType::Path)]),
+    arguments(
+        INTERNAL,
+        "notesUnavailable",
+        &[("version", ArgType::Version)],
+    ),
+    arguments(INTERNAL, "noGameLog", &[("folder", ArgType::Path)]),
+    arguments(INTERNAL, "linkUnknown", &[("id", ArgType::Text)]),
+    arguments(INTERNAL, "stateUnknown", &[("id", ArgType::Text)]),
+    arguments(INTERNAL, "textSize", &[("given", ArgType::Count)]),
+];
+
+/// Each argument a code's words may receive under its rule, including optional values.
+pub fn arg_types(code: &str, rule: &str) -> &'static [(&'static str, ArgType)] {
+    ARGUMENT_SCHEMAS
+        .iter()
+        .find(|schema| schema.code == code && schema.rule == rule)
+        .map_or(&[], |schema| schema.args)
+}
+
+/// Arguments every refusal of a code supplies, safe for words shared by all of its rules.
+pub(crate) fn common_arg_types(code: &str) -> &'static [(&'static str, ArgType)] {
+    let rule = match code {
+        SYSTEM_UNSUPPORTED => "unsupported",
+        FOLDER_NOT_DIRECTORY => "notDirectory",
+        FOLDER_LINKS => "links",
+        FOLDER_INSIDE_INSTALLATION => "insideInstallation",
+        PATH_TOO_LONG => "tooLong",
+        FOLDER_NOT_WRITABLE => "notWritable",
+        FOLDER_IGNORES_CASE => "ignoresCase",
+        FOLDER_NOEXEC => "noexec",
+        SPACE_INSUFFICIENT => "space",
+        FOLDER_CLOUD_SYNCED => "cloudSynced",
+        FOLDER_PROTECTED => "protected",
+        FOLDER_NON_ASCII_OLD_WINDOWS => "nonAsciiOldWindows",
+        EXPANSION_SHADOWED => "legendsCopy",
+        INSTALL_OTHER_PLATFORM => "otherPlatform",
+        LAUNCHER_OLDER => "olderLauncher",
+        NET_RATE_LIMITED => return &arg_types(code, "rateLimited")[..1],
+        NET_UNTRUSTED_HOST => "untrustedHost",
+        DOWNLOAD_CORRUPT => "corrupt",
+        UPDATE_UNOWNED_FILE => "unowned",
+        UPDATE_OWNED_FILE_CHANGED => "ownedFileChanged",
+        UPDATE_CASE_CHANGE => "caseChange",
+        EXPANSION_ABSENT => "absent",
+        EXPANSION_FOREIGN => "foreign",
+        EXPANSION_PLAYER_FILES_INSIDE => "dumpInside",
+        EXPANSION_SPACE_FOR_REPAIR => "spaceForRepair",
+        SOURCE_WRONG_SLOT => "unknownConsole",
+        _ => return &[],
+    };
+    arg_types(code, rule)
+}
+
+/// Notices use their rule's words independently of the failure code carried beside them.
+pub(crate) const NOTICE_ARGUMENT_SCHEMAS: &[ArgumentSchema] = &[
+    arguments(FOLDER_CLOUD_SYNCED, "cloudSynced", PATH_ARGS),
+    arguments(FOLDER_PROTECTED, "protected", PROTECTED_ARGS),
+    arguments(
+        FOLDER_NON_ASCII_OLD_WINDOWS,
+        "nonAsciiOldWindows",
+        WINDOWS_BUILD_ARGS,
+    ),
+    arguments(EXPANSION_SHADOWED, "legendsCopy", LEGENDS_COPY_ARGS),
+    arguments(
+        GAME_PROBE_FAILED,
+        "probeFailed",
+        &[
+            ("status", ArgType::Count),
+            ("firstLine", ArgType::Text),
+            ("stderrTail", ArgType::Text),
+            ("startError", ArgType::Text),
+        ],
+    ),
+    arguments(IO_FAILED, "notRecorded", &[]),
+    arguments(IO_FAILED, "cleanupLeft", &[]),
+    arguments(
+        EXPANSION_SHADOWED,
+        "shadowed",
+        &[
+            ("levels", ArgType::Path),
+            ("place", ArgType::Place),
+            ("maps", ArgType::Count),
+        ],
+    ),
+    arguments(IO_FAILED, "textSizeNotKept", &[]),
+];
+
+/// Each argument a notice's own words may receive, including optional probe details.
+pub fn notice_arg_types(rule: &str) -> &'static [(&'static str, ArgType)] {
+    NOTICE_ARGUMENT_SCHEMAS
+        .iter()
+        .find(|schema| schema.rule == rule)
+        .map_or(&[], |schema| schema.args)
+}
+
 // Each match below names every variant rather than ending in a wildcard, so that a refusal added
 // later does not build until it is given its code on purpose: what the page does next goes by it.
 
@@ -743,6 +1104,7 @@ pub fn session(error: &SessionError) -> Report {
         | SessionError::PathNotGiven { .. }
         | SessionError::NoGameLog { .. }
         | SessionError::LinkUnknown { .. }
+        | SessionError::StateUnknown { .. }
         | SessionError::TextSize { .. }
         | SessionError::NotOffered
         | SessionError::NoUpdate
@@ -1449,7 +1811,7 @@ fn written(error: &io::Error) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
     use std::fs::File;
     use std::io;
@@ -2065,6 +2427,12 @@ mod tests {
             (SessionError::NoGameLog { folder: path() }, internal),
             (
                 SessionError::LinkUnknown {
+                    id: "unknown".into(),
+                },
+                internal,
+            ),
+            (
+                SessionError::StateUnknown {
                     id: "unknown".into(),
                 },
                 internal,
@@ -3618,6 +3986,256 @@ mod tests {
         );
         failures.push((ExpansionError::Cancelled, Report::Cancelled));
         failures
+    }
+
+    /// Exercises the real builders over every refusal roster, without opening any paths.
+    pub(crate) fn argument_cases() -> Vec<crate::view::Finding> {
+        use crate::error::ArgValue;
+        use crate::view::Finding;
+
+        fn finding(problem: LauncherError) -> Finding {
+            Finding {
+                code: problem.code,
+                rule: problem.rule,
+                args: problem.args,
+            }
+        }
+
+        fn extend<E>(
+            result: &mut Vec<Finding>,
+            errors: Vec<(E, Report)>,
+            build: impl Fn(&E) -> LauncherError,
+        ) {
+            for (error, report) in errors {
+                if let Report::Error(code) = report {
+                    let problem = build(&error);
+                    assert_eq!(problem.code, code);
+                    result.push(finding(problem));
+                }
+            }
+        }
+
+        let mut result = Vec::new();
+        extend(&mut result, install_failures(), LauncherError::install_plan);
+        extend(&mut result, update_failures(), LauncherError::update_plan);
+        extend(&mut result, recover_failures(), LauncherError::recover);
+        for expansion in Expansion::ALL {
+            extend(&mut result, expansion_failures(), |error| {
+                LauncherError::expansion_plan(error, expansion)
+            });
+        }
+        extend(&mut result, media_refusals(), LauncherError::media);
+        extend(&mut result, sections_refusals(), LauncherError::sections);
+        extend(&mut result, payload_refusals(), LauncherError::payload);
+        extend(&mut result, release_failures(), LauncherError::release);
+        extend(&mut result, session_errors(), LauncherError::session);
+        extend(
+            &mut result,
+            folder_refusals()
+                .into_iter()
+                .map(|(error, code)| (error, Report::Error(code)))
+                .collect(),
+            LauncherError::folder,
+        );
+        extend(
+            &mut result,
+            destination_failures()
+                .into_iter()
+                .map(|(error, code)| (error, Report::Error(code)))
+                .collect(),
+            LauncherError::destination,
+        );
+        extend(
+            &mut result,
+            launch_errors()
+                .into_iter()
+                .map(|(error, code)| (error, Report::Error(code)))
+                .collect(),
+            LauncherError::launch,
+        );
+        for (error, _) in files_refusals() {
+            result.push(finding(LauncherError::files(&error)));
+        }
+        for (blocker, _) in blockers() {
+            result.push(LauncherError::finding(&blocker));
+        }
+        for (warning, _) in warnings() {
+            result.push(LauncherError::warning(&warning));
+        }
+        for (refusal, _) in DUMP_REFUSALS {
+            result.push(finding(LauncherError::dump_refusal(refusal, None)));
+            result.push(finding(LauncherError::dump_refusal(refusal, Some("rvz"))));
+            result.push(finding(LauncherError::identify(
+                &gdl_install::expansions::IdentifyError::Refused(refusal),
+                crate::view::input::Slot::Gamecube,
+            )));
+        }
+        for found in [
+            None,
+            Some(Console::GameCube),
+            Some(Console::Nintendo64),
+            Some(Console::Dreamcast),
+        ] {
+            result.push(finding(LauncherError::identify(
+                &gdl_install::expansions::IdentifyError::WrongSlot { found },
+                crate::view::input::Slot::N64,
+            )));
+        }
+        for (error, report) in media_refusals() {
+            if let Report::Error(_) = report {
+                result.push(finding(LauncherError::identify(
+                    &gdl_install::expansions::IdentifyError::Read(error),
+                    crate::view::input::Slot::Dreamcast,
+                )));
+            }
+        }
+        for error in [
+            io::Error::new(io::ErrorKind::InvalidInput, "synthetic refused program"),
+            io::ErrorKind::NotFound.into(),
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                FilesError::Link { path: path() },
+            ),
+        ] {
+            result.push(finding(LauncherError::installed_launcher(&error)));
+        }
+        for given in [0.0, -1.0, 1.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            result.push(finding(LauncherError::session(&SessionError::TextSize {
+                given,
+            })));
+        }
+        for waiting in [Hold::GameRunning, Hold::LockBusy] {
+            result.push(finding(LauncherError::hold(waiting)));
+        }
+        let unexpected = GameExit {
+            code: Some(3),
+            signal: None,
+            duration: Duration::from_secs(1),
+            unexpected: true,
+            tail: Vec::new(),
+        };
+        result.push(finding(
+            crate::view::game::GameExitView::from(&unexpected)
+                .error
+                .unwrap(),
+        ));
+
+        // Folder routing can choose a different rule from the operation that supplied its facts.
+        for state in [FolderState::Unreadable, FolderState::Pending] {
+            let mut inspection = crate::view::tests::inspection();
+            inspection.state = state;
+            inspection.installation.as_mut().unwrap().access = gdl_install::Access::Writable;
+            let folder = crate::mode::folder_view(
+                &inspection,
+                &crate::mode::FolderFacts::default(),
+                crate::view::input::Purpose::Installation,
+            );
+            result.push(finding(folder.problem.unwrap()));
+        }
+        // Both integer ranges reach the same size argument; declarations must not narrow it.
+        result.push(LauncherError::finding(&Blocker::Space {
+            needed: u64::MAX,
+            available: 0,
+        }));
+        assert!(result.iter().any(|case| {
+            case.args
+                .values()
+                .any(|value| matches!(value, ArgValue::Unsigned(_)))
+        }));
+        result
+    }
+
+    /// Every notice builder, including absent optional probe fields and destination warnings.
+    pub(crate) fn notice_cases() -> Vec<crate::job::Notice> {
+        use crate::job::{Notice, NoticeSource};
+        let mut cases: Vec<_> = notices()
+            .into_iter()
+            .map(|(notice, _)| Notice::from(&notice))
+            .collect();
+        cases.extend(
+            update_notices()
+                .into_iter()
+                .map(|(notice, _)| Notice::from(&notice)),
+        );
+        cases.extend(
+            expansion_notices()
+                .into_iter()
+                .map(|(notice, _)| Notice::from(&notice)),
+        );
+        cases.extend(warnings().into_iter().map(|(warning, _)| {
+            let finding = LauncherError::warning(&warning);
+            Notice {
+                source: NoticeSource::Folder,
+                rule: finding.rule,
+                code: finding.code,
+                args: finding.args,
+                detail: None,
+            }
+        }));
+        cases
+    }
+
+    #[test]
+    fn every_code_and_rule_declares_its_arguments() {
+        use super::{ARGUMENT_SCHEMAS, NOTICE_ARGUMENT_SCHEMAS, arg_types, common_arg_types};
+        let mut rules = BTreeSet::new();
+        for schema in ARGUMENT_SCHEMAS {
+            assert!(CODES.contains(&schema.code), "{}", schema.code);
+            assert!(
+                rules.insert((schema.code, schema.rule)),
+                "duplicate {} {}",
+                schema.code,
+                schema.rule
+            );
+            let names: BTreeSet<_> = schema.args.iter().map(|(name, _)| *name).collect();
+            assert_eq!(
+                names.len(),
+                schema.args.len(),
+                "{} {}",
+                schema.code,
+                schema.rule
+            );
+            assert_eq!(arg_types(schema.code, schema.rule), schema.args);
+        }
+        let mut notices = BTreeSet::new();
+        for schema in NOTICE_ARGUMENT_SCHEMAS {
+            assert!(CODES.contains(&schema.code), "{}", schema.code);
+            assert!(
+                notices.insert(schema.rule),
+                "duplicate notice {}",
+                schema.rule
+            );
+            let names: BTreeSet<_> = schema.args.iter().map(|(name, _)| *name).collect();
+            assert_eq!(names.len(), schema.args.len(), "{}", schema.rule);
+            assert_eq!(super::notice_arg_types(schema.rule), schema.args);
+        }
+        let cases = argument_cases();
+        for code in CODES {
+            let mut matching = cases.iter().filter(|case| case.code == code);
+            let Some(first) = matching.next() else {
+                assert!(common_arg_types(code).is_empty(), "{code}");
+                continue;
+            };
+            let mut common: BTreeSet<_> = first.args.keys().copied().collect();
+            for case in matching {
+                common.retain(|name| case.args.contains_key(name));
+            }
+            let declared: BTreeSet<_> = common_arg_types(code)
+                .iter()
+                .map(|(name, _)| *name)
+                .collect();
+            assert_eq!(common, declared, "common arguments for {code}");
+            for case in cases.iter().filter(|case| case.code == code) {
+                for argument in common_arg_types(code) {
+                    assert!(
+                        arg_types(case.code, case.rule).contains(argument),
+                        "shared argument {argument:?} differs for {} {}",
+                        case.code,
+                        case.rule
+                    );
+                }
+            }
+        }
     }
 
     /// A launcher file of this system's kind carrying `runtime`, written into `dir` outside the

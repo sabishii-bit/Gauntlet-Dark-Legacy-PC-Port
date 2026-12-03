@@ -51,6 +51,8 @@ pub enum SessionError {
     NoGameLog { folder: PathBuf },
     #[error("The page requested an unknown link: {id:?}")]
     LinkUnknown { id: String },
+    #[error("No page check state is named {id:?}")]
+    StateUnknown { id: String },
     #[error("The page requested an unsupported text size: {given}")]
     TextSize { given: f64 },
     #[error("The dump is for {}, not {}", .found.map_or("unknown", Slot::as_str), .wanted.as_str())]
@@ -78,6 +80,7 @@ impl SessionError {
             Self::NotesUnavailable { .. } => "notesUnavailable",
             Self::NoGameLog { .. } => "noGameLog",
             Self::LinkUnknown { .. } => "linkUnknown",
+            Self::StateUnknown { .. } => "stateUnknown",
             Self::TextSize { .. } => "textSize",
             Self::WrongSlot { found: None, .. } => "unknownConsole",
             Self::WrongSlot { found: Some(_), .. } => "wrongSlot",
@@ -112,6 +115,27 @@ pub enum ArgValue {
     Decimal(f64),
 }
 
+/// How the page sets a wording argument, independently of its plain wire value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArgType {
+    Bytes,
+    Path,
+    Version,
+    Count,
+    Time,
+    Text,
+    Names,
+    Platform,
+    Console,
+    Container,
+    Expansion,
+    KnownFolder,
+    Place,
+    Tree,
+    Verified,
+}
+
 impl From<u64> for ArgValue {
     fn from(value: u64) -> Self {
         match i64::try_from(value) {
@@ -138,7 +162,9 @@ impl LauncherError {
             SessionError::PathRefused { given } => text_arg("given", given),
             SessionError::NotesUnavailable { version } => text_arg("version", version),
             SessionError::NoGameLog { folder } => text_arg("folder", &shown(folder)),
-            SessionError::LinkUnknown { id } => text_arg("id", id),
+            SessionError::LinkUnknown { id } | SessionError::StateUnknown { id } => {
+                text_arg("id", id)
+            }
             SessionError::TextSize { given } => {
                 let value = if given.is_finite() {
                     ArgValue::Decimal(*given)
@@ -975,14 +1001,200 @@ pub(crate) mod tests {
     use gdl_release::{Platform, ReleaseError};
     use serde_json::{Value, json};
 
+    use crate::codes;
     use crate::prefs::PrefsError;
     use crate::startup::DefaultFolderUnavailable;
     use crate::view::input::Slot;
 
-    use super::{Action, ArgValue, ChangesView, LauncherError, SessionError};
+    use super::{Action, ArgType, ArgValue, ChangesView, LauncherError, SessionError};
 
     /// The most bytes a problem may take when returned by value.
     const MOST_ERROR_BYTES: usize = 128;
+
+    fn value_has_type(value: &ArgValue, kind: ArgType) -> bool {
+        match (kind, value) {
+            (ArgType::Bytes, ArgValue::Number(value)) => *value >= 0,
+            (ArgType::Bytes | ArgType::Count, ArgValue::Unsigned(_))
+            | (ArgType::Count, ArgValue::Number(_)) => true,
+            (ArgType::Count, ArgValue::Decimal(value)) => value.is_finite(),
+            (
+                ArgType::Path | ArgType::Version | ArgType::Text | ArgType::Names,
+                ArgValue::Text(_),
+            ) => true,
+            (ArgType::Time, ArgValue::Text(value)) => {
+                value.len() == "2026-12-01T12:00:00Z".len()
+                    && value.ends_with('Z')
+                    && value.as_bytes().get(10) == Some(&b'T')
+            }
+            (ArgType::Platform, ArgValue::Text(value)) => {
+                ["windows-x64", "linux-x64"].contains(&value.as_str())
+            }
+            (ArgType::Console, ArgValue::Text(value)) => {
+                ["gamecube", "n64", "dreamcast"].contains(&value.as_str())
+            }
+            (ArgType::Container, ArgValue::Text(value)) => [
+                "n64Rom",
+                "cueSheet",
+                "gdi",
+                "gameCubeIso",
+                "gameCubeCiso",
+                "rvz",
+                "wia",
+                "gcz",
+                "wbfs",
+                "tgc",
+                "nfs",
+                "zip",
+                "sevenZip",
+                "chd",
+                "cdi",
+                "mdsMdf",
+                "nrg",
+                "cloneCd",
+                "plainIso",
+                "unknown",
+            ]
+            .contains(&value.as_str()),
+            (ArgType::Expansion, ArgValue::Text(value)) => {
+                ["n64", "dreamcast"].contains(&value.as_str())
+            }
+            (ArgType::KnownFolder, ArgValue::Text(value)) => {
+                ["documents", "desktop", "pictures", "videos", "music"].contains(&value.as_str())
+            }
+            (ArgType::Place, ArgValue::Text(value)) => [
+                "gameFolder",
+                "installationAssets",
+                "installation",
+                "above",
+                "own",
+                "elsewhere",
+            ]
+            .contains(&value.as_str()),
+            (ArgType::Tree, ArgValue::Text(value)) => ["on", "off"].contains(&value.as_str()),
+            (ArgType::Verified, ArgValue::Text(value)) => {
+                ["cartridge", "fingerprints", "identity", "manifests"].contains(&value.as_str())
+            }
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn every_argument_built_is_declared_with_its_type() {
+        use std::collections::BTreeSet;
+
+        let mut witnessed = BTreeSet::new();
+        for case in crate::codes::tests::argument_cases() {
+            let declared = codes::arg_types(case.code, case.rule);
+            for (name, value) in case.args {
+                let kind = declared
+                    .iter()
+                    .find_map(|(declared_name, kind)| (*declared_name == name).then_some(*kind))
+                    .unwrap_or_else(|| {
+                        panic!("undeclared argument {} {} {name}", case.code, case.rule)
+                    });
+                // JSON cannot carry these Rust-only inputs; their diagnostic spelling is kept.
+                let nonfinite_size = (case.code, case.rule, name)
+                    == ("internal", "textSize", "given")
+                    && matches!(&value, ArgValue::Text(text) if ["NaN", "inf", "-inf"].contains(&text.as_str()));
+                assert!(
+                    value_has_type(&value, kind) || nonfinite_size,
+                    "{} {} {name}: {value:?} is not {kind:?}",
+                    case.code,
+                    case.rule
+                );
+                witnessed.insert((case.code, case.rule, name, kind));
+            }
+        }
+        let declared: BTreeSet<_> = codes::ARGUMENT_SCHEMAS
+            .iter()
+            .flat_map(|schema| {
+                schema
+                    .args
+                    .iter()
+                    .map(move |(name, kind)| (schema.code, schema.rule, *name, *kind))
+            })
+            .collect();
+        assert_eq!(
+            witnessed, declared,
+            "every declaration needs a real builder witness"
+        );
+    }
+
+    #[test]
+    fn every_notice_argument_built_is_declared_with_its_type() {
+        use std::collections::BTreeSet;
+
+        let mut witnessed = BTreeSet::new();
+        for notice in crate::codes::tests::notice_cases() {
+            let schema = codes::NOTICE_ARGUMENT_SCHEMAS
+                .iter()
+                .find(|schema| schema.rule == notice.rule)
+                .unwrap_or_else(|| panic!("undeclared notice {}", notice.rule));
+            assert_eq!(schema.code, notice.code, "{}", notice.rule);
+            for (name, value) in notice.args {
+                let kind = schema
+                    .args
+                    .iter()
+                    .find_map(|(declared_name, kind)| (*declared_name == name).then_some(*kind))
+                    .unwrap_or_else(|| panic!("undeclared notice argument {} {name}", notice.rule));
+                assert!(
+                    value_has_type(&value, kind),
+                    "{} {name}: {value:?} is not {kind:?}",
+                    notice.rule
+                );
+                witnessed.insert((notice.rule, name, kind));
+            }
+        }
+        let declared: BTreeSet<_> = codes::NOTICE_ARGUMENT_SCHEMAS
+            .iter()
+            .flat_map(|schema| {
+                schema
+                    .args
+                    .iter()
+                    .map(move |(name, kind)| (schema.rule, *name, *kind))
+            })
+            .collect();
+        assert_eq!(
+            witnessed, declared,
+            "every notice argument needs a real builder witness"
+        );
+    }
+
+    #[test]
+    fn argument_types_have_the_pages_machine_names() {
+        use ArgType::*;
+        for (kind, expected) in [
+            (Bytes, "bytes"),
+            (Path, "path"),
+            (Version, "version"),
+            (Count, "count"),
+            (Time, "time"),
+            (Text, "text"),
+            (Names, "names"),
+            (Platform, "platform"),
+            (Console, "console"),
+            (Container, "container"),
+            (Expansion, "expansion"),
+            (KnownFolder, "knownFolder"),
+            (Place, "place"),
+            (Tree, "tree"),
+            (Verified, "verified"),
+        ] {
+            assert_eq!(serde_json::to_value(kind).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn numeric_argument_types_do_not_coerce_text_or_negative_sizes() {
+        assert!(!value_has_type(&ArgValue::Text("3".into()), ArgType::Count));
+        assert!(!value_has_type(&ArgValue::Number(-1), ArgType::Bytes));
+        assert!(!value_has_type(&ArgValue::Decimal(1.5), ArgType::Bytes));
+        assert!(value_has_type(&ArgValue::Decimal(1.1), ArgType::Count));
+        assert!(value_has_type(
+            &ArgValue::Unsigned(u64::MAX),
+            ArgType::Bytes
+        ));
+    }
 
     #[test]
     fn page_read_refusals_keep_their_values_and_exact_details() {

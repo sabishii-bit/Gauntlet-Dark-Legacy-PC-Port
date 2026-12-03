@@ -5,6 +5,7 @@
 //! or user.
 #![forbid(unsafe_code)]
 
+pub mod check_states;
 pub mod codes;
 pub mod diagnostics;
 pub mod error;

@@ -1,0 +1,1029 @@
+{
+  "actions": [
+    "retry",
+    "chooseFolder",
+    "useDefaultFolder",
+    "useSuggestedFolder",
+    "chooseSource",
+    "useInOtherSlot",
+    "openInstalledLauncher",
+    "openReleases",
+    "openLog",
+    "copyDetails",
+    "play",
+    "stop",
+    "removeThenAdd",
+    "update",
+    "continue"
+  ],
+  "args": {
+    "download.corrupt": {
+      "common": {
+        "asset": "path"
+      },
+      "rules": {}
+    },
+    "dump.dc.cdi": {
+      "common": {},
+      "rules": {}
+    },
+    "dump.hashMismatch": {
+      "common": {},
+      "rules": {
+        "changed": {
+          "path": "path"
+        },
+        "fingerprintDigest": {
+          "path": "path"
+        },
+        "fingerprintMissing": {
+          "path": "path"
+        },
+        "fingerprintUnexpected": {
+          "path": "path"
+        }
+      }
+    },
+    "elevated.refused": {
+      "common": {},
+      "rules": {}
+    },
+    "expansion.absent": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {}
+    },
+    "expansion.baseMissing": {
+      "common": {},
+      "rules": {}
+    },
+    "expansion.damaged": {
+      "common": {},
+      "rules": {
+        "damaged": {
+          "damage": "count"
+        },
+        "manifest": {
+          "path": "path"
+        },
+        "tooLarge": {
+          "path": "path"
+        }
+      }
+    },
+    "expansion.foreign": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {}
+    },
+    "expansion.inUse": {
+      "common": {},
+      "rules": {
+        "inUse": {
+          "path": "path"
+        }
+      }
+    },
+    "expansion.layoutOutdated": {
+      "common": {},
+      "rules": {}
+    },
+    "expansion.playerFilesInside": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {
+        "dumpInside": {
+          "path": "path"
+        },
+        "savesInside": {
+          "path": "path"
+        },
+        "settingsUnread": {
+          "path": "path"
+        }
+      }
+    },
+    "expansion.shadowed": {
+      "common": {
+        "expansion": "expansion",
+        "levels": "path"
+      },
+      "rules": {}
+    },
+    "expansion.spaceForRepair": {
+      "common": {
+        "available": "bytes",
+        "freed": "bytes",
+        "needed": "bytes"
+      },
+      "rules": {}
+    },
+    "expansion.toggleConflict": {
+      "common": {},
+      "rules": {}
+    },
+    "folder.alphaInstall": {
+      "common": {},
+      "rules": {
+        "alphaInstall": {
+          "markers": "names"
+        },
+        "alphaName": {
+          "name": "text"
+        }
+      }
+    },
+    "folder.cloudSynced": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {}
+    },
+    "folder.collision": {
+      "common": {},
+      "rules": {
+        "collision": {
+          "names": "names"
+        },
+        "exists": {
+          "path": "path"
+        },
+        "present": {
+          "path": "path"
+        }
+      }
+    },
+    "folder.ignoresCase": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {}
+    },
+    "folder.insideInstallation": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {}
+    },
+    "folder.links": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {}
+    },
+    "folder.noexec": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {}
+    },
+    "folder.nonAsciiOldWindows": {
+      "common": {
+        "build": "count"
+      },
+      "rules": {}
+    },
+    "folder.notDirectory": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {
+        "unreachable": {
+          "path": "path"
+        }
+      }
+    },
+    "folder.notWritable": {
+      "common": {
+        "path": "path"
+      },
+      "rules": {
+        "executableNotWritable": {
+          "path": "path"
+        }
+      }
+    },
+    "folder.protected": {
+      "common": {
+        "folder": "knownFolder",
+        "path": "path"
+      },
+      "rules": {}
+    },
+    "game.exitedUnexpectedly": {
+      "common": {},
+      "rules": {}
+    },
+    "game.missing": {
+      "common": {},
+      "rules": {
+        "gameMissing": {
+          "executable": "path"
+        }
+      }
+    },
+    "game.probeFailed": {
+      "common": {},
+      "rules": {}
+    },
+    "game.running": {
+      "common": {},
+      "rules": {}
+    },
+    "game.startFailed": {
+      "common": {},
+      "rules": {}
+    },
+    "install.otherPlatform": {
+      "common": {
+        "platform": "platform"
+      },
+      "rules": {}
+    },
+    "install.receiptInvalid": {
+      "common": {},
+      "rules": {
+        "disagrees": {
+          "field": "text"
+        },
+        "installedNames": {
+          "name": "path"
+        }
+      }
+    },
+    "internal": {
+      "common": {},
+      "rules": {
+        "jobUnknown": {
+          "job": "text"
+        },
+        "linkUnknown": {
+          "id": "text"
+        },
+        "noGameLog": {
+          "folder": "path"
+        },
+        "notRecoverable": {
+          "path": "path"
+        },
+        "notesUnavailable": {
+          "version": "version"
+        },
+        "pathNotGiven": {
+          "path": "path"
+        },
+        "pathRefused": {
+          "given": "path"
+        },
+        "planUnknown": {
+          "plan": "text"
+        },
+        "stateUnknown": {
+          "id": "text"
+        },
+        "textSize": {
+          "given": "count"
+        }
+      }
+    },
+    "io.failed": {
+      "common": {},
+      "rules": {
+        "embed": {
+          "path": "path"
+        },
+        "io": {
+          "file": "path",
+          "path": "path"
+        },
+        "json": {
+          "path": "path"
+        },
+        "link": {
+          "path": "path"
+        },
+        "noStateFolder": {
+          "path": "path"
+        },
+        "notRoot": {
+          "name": "text"
+        },
+        "otherVolume": {
+          "path": "path"
+        },
+        "prefsBusy": {},
+        "rehash": {
+          "path": "path"
+        },
+        "tooLarge": {
+          "limit": "bytes",
+          "path": "path"
+        },
+        "unreadable": {
+          "path": "path"
+        }
+      }
+    },
+    "journal.unreadable": {
+      "common": {},
+      "rules": {}
+    },
+    "launcher.older": {
+      "common": {
+        "installed": "version",
+        "running": "version"
+      },
+      "rules": {
+        "recoverUpdate": {
+          "installed": "version",
+          "running": "version"
+        }
+      }
+    },
+    "lock.busy": {
+      "common": {},
+      "rules": {}
+    },
+    "net.failed": {
+      "common": {},
+      "rules": {
+        "assetList": {
+          "tag": "text"
+        },
+        "redirects": {
+          "url": "text"
+        },
+        "status": {
+          "status": "count",
+          "url": "text"
+        }
+      }
+    },
+    "net.offline": {
+      "common": {},
+      "rules": {}
+    },
+    "net.rateLimited": {
+      "common": {
+        "until": "time"
+      },
+      "rules": {
+        "rateLimited": {
+          "resetAt": "count",
+          "until": "time"
+        }
+      }
+    },
+    "net.untrustedHost": {
+      "common": {
+        "url": "text"
+      },
+      "rules": {}
+    },
+    "path.tooLong": {
+      "common": {
+        "limit": "count",
+        "units": "count"
+      },
+      "rules": {}
+    },
+    "payload.damaged": {
+      "common": {},
+      "rules": {
+        "buildInfoTooLarge": {
+          "bytes": "bytes"
+        },
+        "conflict": {
+          "name": "path"
+        },
+        "damaged": {
+          "name": "path"
+        },
+        "dataDescriptor": {
+          "name": "path"
+        },
+        "dataNotJson": {
+          "name": "path"
+        },
+        "digest": {
+          "name": "path"
+        },
+        "directory": {
+          "name": "path"
+        },
+        "duplicate": {
+          "name": "path"
+        },
+        "encrypted": {
+          "name": "path"
+        },
+        "executable": {
+          "name": "path"
+        },
+        "fileRoot": {
+          "name": "path"
+        },
+        "folderRoot": {
+          "name": "path"
+        },
+        "incomplete": {
+          "name": "path"
+        },
+        "inventory": {
+          "name": "path"
+        },
+        "journalTooLarge": {
+          "limit": "bytes"
+        },
+        "link": {
+          "name": "path"
+        },
+        "method": {
+          "method": "count",
+          "name": "path"
+        },
+        "missingSection": {
+          "name": "text"
+        },
+        "name": {
+          "name": "path"
+        },
+        "noRuntime": {},
+        "otherPlatform": {
+          "platform": "platform"
+        },
+        "otherVersion": {
+          "expected": "version",
+          "found": "version"
+        },
+        "platform": {
+          "text": "text"
+        },
+        "platformRoot": {
+          "name": "path"
+        },
+        "programLength": {
+          "actual": "bytes",
+          "recorded": "bytes"
+        },
+        "schema": {
+          "found": "count"
+        },
+        "sectionDigest": {
+          "name": "text"
+        },
+        "sectionDigestText": {
+          "name": "text"
+        },
+        "sectionName": {
+          "name": "text"
+        },
+        "sectionPlace": {
+          "name": "text",
+          "offset": "bytes",
+          "size": "bytes"
+        },
+        "sectionTooLarge": {
+          "name": "text"
+        },
+        "tableLength": {
+          "len": "bytes"
+        },
+        "tooLarge": {
+          "bytes": "bytes",
+          "count": "count"
+        },
+        "unknownRoot": {
+          "name": "path"
+        },
+        "version": {
+          "text": "text"
+        }
+      }
+    },
+    "recover.failed": {
+      "common": {},
+      "rules": {
+        "changed": {
+          "name": "path",
+          "path": "path"
+        },
+        "failed": {},
+        "inconsistent": {}
+      }
+    },
+    "release.incomplete": {
+      "common": {},
+      "rules": {
+        "ambiguous": {
+          "asset": "path"
+        },
+        "checksumMismatch": {
+          "asset": "path"
+        },
+        "incomplete": {
+          "asset": "path"
+        }
+      }
+    },
+    "release.signatureInvalid": {
+      "common": {},
+      "rules": {}
+    },
+    "root.refused": {
+      "common": {},
+      "rules": {}
+    },
+    "source.archive": {
+      "common": {},
+      "rules": {}
+    },
+    "source.damaged": {
+      "common": {},
+      "rules": {
+        "tooManyTracks": {
+          "tracks": "count"
+        }
+      }
+    },
+    "source.incomplete": {
+      "common": {},
+      "rules": {}
+    },
+    "source.otherGame": {
+      "common": {},
+      "rules": {}
+    },
+    "source.otherRevision": {
+      "common": {},
+      "rules": {}
+    },
+    "source.unrecognized": {
+      "common": {},
+      "rules": {}
+    },
+    "source.unsupportedContainer": {
+      "common": {},
+      "rules": {
+        "cisoBlockSize": {},
+        "gdiOffset": {},
+        "gdiSectorSize": {},
+        "highDensityStart": {},
+        "nkit": {},
+        "severalSheets": {},
+        "trackMode": {},
+        "trackPerFile": {},
+        "unsupportedContainer": {
+          "container": "container"
+        }
+      }
+    },
+    "source.wrongSlot": {
+      "common": {
+        "wanted": "console"
+      },
+      "rules": {
+        "wrongSlot": {
+          "found": "console",
+          "wanted": "console"
+        }
+      }
+    },
+    "space.insufficient": {
+      "common": {
+        "available": "bytes",
+        "needed": "bytes"
+      },
+      "rules": {}
+    },
+    "space.ranOut": {
+      "common": {},
+      "rules": {
+        "embed": {
+          "path": "path"
+        },
+        "io": {
+          "file": "path",
+          "path": "path"
+        },
+        "rehash": {
+          "path": "path"
+        }
+      }
+    },
+    "state.newerLauncher": {
+      "common": {},
+      "rules": {
+        "newerReceipt": {}
+      }
+    },
+    "system.unsupported": {
+      "common": {
+        "nativeMachine": "count"
+      },
+      "rules": {}
+    },
+    "update.caseChange": {
+      "common": {
+        "new": "path",
+        "old": "path"
+      },
+      "rules": {}
+    },
+    "update.cleanupPending": {
+      "common": {},
+      "rules": {}
+    },
+    "update.ownedFileChanged": {
+      "common": {
+        "name": "path"
+      },
+      "rules": {}
+    },
+    "update.unownedFile": {
+      "common": {
+        "name": "path"
+      },
+      "rules": {}
+    },
+    "webview.missing": {
+      "common": {},
+      "rules": {}
+    },
+    "webview.tooOld": {
+      "common": {},
+      "rules": {}
+    },
+    "window.failedToStart": {
+      "common": {},
+      "rules": {}
+    }
+  },
+  "cardActions": [
+    "add",
+    "repair",
+    "refresh",
+    "replace",
+    "adopt",
+    "leave",
+    "on",
+    "off",
+    "check",
+    "remove",
+    "keepOn",
+    "keepOff",
+    "forget",
+    "openTask",
+    "updateLauncher",
+    "openInstalledLauncher"
+  ],
+  "cardStates": [
+    "absent",
+    "installing",
+    "on",
+    "off",
+    "damaged",
+    "outdated",
+    "shadowed",
+    "foreign",
+    "conflict",
+    "newer",
+    "unavailable"
+  ],
+  "codes": [
+    "payload.damaged",
+    "io.failed",
+    "internal",
+    "space.ranOut",
+    "space.insufficient",
+    "folder.links",
+    "folder.notDirectory",
+    "folder.notWritable",
+    "folder.ignoresCase",
+    "folder.noexec",
+    "folder.alphaInstall",
+    "folder.collision",
+    "folder.insideInstallation",
+    "path.tooLong",
+    "folder.cloudSynced",
+    "folder.protected",
+    "folder.nonAsciiOldWindows",
+    "lock.busy",
+    "game.running",
+    "game.missing",
+    "game.probeFailed",
+    "game.startFailed",
+    "game.exitedUnexpectedly",
+    "install.receiptInvalid",
+    "install.otherPlatform",
+    "state.newerLauncher",
+    "journal.unreadable",
+    "recover.failed",
+    "system.unsupported",
+    "elevated.refused",
+    "root.refused",
+    "webview.missing",
+    "webview.tooOld",
+    "window.failedToStart",
+    "source.unrecognized",
+    "source.otherGame",
+    "source.otherRevision",
+    "source.wrongSlot",
+    "source.unsupportedContainer",
+    "dump.dc.cdi",
+    "source.archive",
+    "source.incomplete",
+    "source.damaged",
+    "dump.hashMismatch",
+    "net.offline",
+    "net.failed",
+    "net.rateLimited",
+    "net.untrustedHost",
+    "release.incomplete",
+    "release.signatureInvalid",
+    "download.corrupt",
+    "update.ownedFileChanged",
+    "update.unownedFile",
+    "update.caseChange",
+    "update.cleanupPending",
+    "launcher.older",
+    "expansion.shadowed",
+    "expansion.baseMissing",
+    "expansion.layoutOutdated",
+    "expansion.foreign",
+    "expansion.toggleConflict",
+    "expansion.damaged",
+    "expansion.spaceForRepair",
+    "expansion.playerFilesInside",
+    "expansion.inUse",
+    "expansion.absent"
+  ],
+  "containers": [
+    "n64Rom",
+    "cueSheet",
+    "gdi",
+    "gameCubeIso",
+    "gameCubeCiso",
+    "rvz",
+    "wia",
+    "gcz",
+    "wbfs",
+    "tgc",
+    "nfs",
+    "zip",
+    "sevenZip",
+    "chd",
+    "cdi",
+    "mdsMdf",
+    "nrg",
+    "cloneCd",
+    "plainIso",
+    "unknown"
+  ],
+  "holds": [
+    "gameClosed",
+    "lockFree"
+  ],
+  "knownFolders": [
+    "documents",
+    "desktop",
+    "pictures",
+    "videos",
+    "music"
+  ],
+  "modes": [
+    "install",
+    "update",
+    "olderLauncher",
+    "launch",
+    "recover",
+    "invalid",
+    "alphaFolder"
+  ],
+  "noticeArgs": {
+    "cleanupLeft": {},
+    "cloudSynced": {
+      "path": "path"
+    },
+    "legendsCopy": {
+      "expansion": "expansion",
+      "levels": "path"
+    },
+    "nonAsciiOldWindows": {
+      "build": "count"
+    },
+    "notRecorded": {},
+    "probeFailed": {
+      "firstLine": "text",
+      "startError": "text",
+      "status": "count",
+      "stderrTail": "text"
+    },
+    "protected": {
+      "folder": "knownFolder",
+      "path": "path"
+    },
+    "shadowed": {
+      "levels": "path",
+      "maps": "count",
+      "place": "place"
+    },
+    "textSizeNotKept": {}
+  },
+  "noticeOnlyCodes": [
+    "folder.cloudSynced",
+    "folder.protected",
+    "folder.nonAsciiOldWindows",
+    "expansion.shadowed"
+  ],
+  "noticeRules": [
+    "cloudSynced",
+    "protected",
+    "nonAsciiOldWindows",
+    "legendsCopy",
+    "probeFailed",
+    "notRecorded",
+    "cleanupLeft",
+    "shadowed",
+    "textSizeNotKept"
+  ],
+  "phases": {
+    "expansionAdopt": [
+      "checkInstalled",
+      "recoverInstall",
+      "recoverUpdate",
+      "recoverExpansion",
+      "finishCleanup",
+      "verify",
+      "adopt"
+    ],
+    "expansionForget": [
+      "checkInstalled",
+      "recoverInstall",
+      "recoverUpdate",
+      "recoverExpansion",
+      "finishCleanup",
+      "forget"
+    ],
+    "expansionInstall": [
+      "checkInstalled",
+      "recoverInstall",
+      "recoverUpdate",
+      "recoverExpansion",
+      "finishCleanup",
+      "readCartridge",
+      "readDisc",
+      "unpack",
+      "check",
+      "publish",
+      "cleanup"
+    ],
+    "expansionRemove": [
+      "checkInstalled",
+      "recoverInstall",
+      "recoverUpdate",
+      "recoverExpansion",
+      "finishCleanup",
+      "verify",
+      "remove",
+      "cleanup"
+    ],
+    "expansionToggle": [
+      "checkInstalled",
+      "recoverInstall",
+      "recoverUpdate",
+      "recoverExpansion",
+      "finishCleanup",
+      "toggle"
+    ],
+    "install": [
+      "recoverInstall",
+      "recoverUpdate",
+      "recoverExpansion",
+      "finishCleanup",
+      "checkDisc",
+      "prepare",
+      "getRuntime",
+      "copyDiscFiles",
+      "personalise",
+      "copyLauncher",
+      "checkGame",
+      "publish"
+    ],
+    "recover": [
+      "recoverInstall",
+      "recoverUpdate",
+      "recoverExpansion",
+      "finishCleanup"
+    ],
+    "update": [
+      "checkInstalled",
+      "recoverInstall",
+      "recoverUpdate",
+      "recoverExpansion",
+      "finishCleanup",
+      "download",
+      "verifyDownload",
+      "stage",
+      "checkGame",
+      "swap",
+      "cleanup"
+    ],
+    "verify": [
+      "checkInstalled",
+      "recoverInstall",
+      "recoverUpdate",
+      "recoverExpansion",
+      "finishCleanup",
+      "verify"
+    ]
+  },
+  "places": [
+    "own",
+    "gameFolder",
+    "installationAssets",
+    "installation",
+    "above",
+    "elsewhere"
+  ],
+  "reasons": [
+    "noInstallation",
+    "installationNewer",
+    "launcherOlder",
+    "receiptNewer",
+    "layoutNewer",
+    "jobLeft",
+    "journalUnreadable",
+    "receiptUnreadable",
+    "treeMissing",
+    "manifestMissing",
+    "manifestChanged",
+    "lastCheckFailed",
+    "noUsableMap",
+    "links",
+    "notFolder"
+  ],
+  "rulesWorded": {
+    "expansion.playerFilesInside": [
+      "dumpInside",
+      "savesInside",
+      "settingsUnread"
+    ],
+    "folder.alphaInstall": [
+      "alphaName",
+      "alphaInstall"
+    ],
+    "folder.collision": [
+      "collision",
+      "present",
+      "exists"
+    ],
+    "folder.notDirectory": [
+      "unreachable"
+    ],
+    "folder.notWritable": [
+      "executableNotWritable"
+    ],
+    "game.missing": [
+      "gameMissing"
+    ],
+    "io.failed": [
+      "otherVolume",
+      "prefsBusy"
+    ],
+    "launcher.older": [
+      "recoverUpdate"
+    ],
+    "payload.damaged": [
+      "noRuntime"
+    ],
+    "recover.failed": [
+      "inconsistent",
+      "changed",
+      "failed"
+    ],
+    "source.damaged": [
+      "tooManyTracks"
+    ],
+    "source.unsupportedContainer": [
+      "unsupportedContainer",
+      "trackPerFile",
+      "trackMode",
+      "severalSheets",
+      "gdiSectorSize",
+      "gdiOffset",
+      "highDensityStart",
+      "nkit",
+      "cisoBlockSize"
+    ],
+    "source.wrongSlot": [
+      "wrongSlot"
+    ],
+    "state.newerLauncher": [
+      "newerReceipt"
+    ]
+  }
+}
