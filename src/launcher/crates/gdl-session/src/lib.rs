@@ -13,6 +13,7 @@ pub mod headless;
 pub mod mode;
 pub mod prefs;
 pub mod privilege;
+pub mod startup;
 pub mod updating;
 pub mod view;
 pub mod window_start;
