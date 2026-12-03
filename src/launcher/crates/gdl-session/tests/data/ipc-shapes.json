@@ -324,6 +324,92 @@
     "relation": "older",
     "version": "1.0.1"
   },
+  "JobEvent": {
+    "finished": {
+      "changes": "kept",
+      "error": {
+        "actions": [
+          "copyDetails"
+        ],
+        "args": {},
+        "changes": "kept",
+        "code": "internal",
+        "detail": "A launcher job panicked: synthetic panic",
+        "rule": "panicked"
+      },
+      "kind": "finished",
+      "outcome": "failed"
+    },
+    "hold": {
+      "error": {
+        "actions": [
+          "stop"
+        ],
+        "args": {},
+        "code": "lock.busy",
+        "detail": "Another job is using this installation",
+        "rule": "busy"
+      },
+      "kind": "hold",
+      "resumesWhen": "lockFree"
+    },
+    "notice": {
+      "kind": "notice",
+      "notice": {
+        "args": {},
+        "code": "io.failed",
+        "detail": "synthetic cleanup refused",
+        "rule": "cleanupLeft",
+        "source": "install"
+      }
+    },
+    "phase": {
+      "cancellable": true,
+      "id": "download",
+      "kind": "phase",
+      "unit": "bytes"
+    },
+    "progress": {
+      "bytesPerSecond": 10,
+      "done": 50,
+      "item": "data/settings.json",
+      "kind": "progress",
+      "overall": {
+        "done": 50,
+        "total": 400
+      },
+      "total": 100,
+      "unit": "bytes"
+    },
+    "resumed": {
+      "kind": "resumed"
+    },
+    "started": {
+      "job": "update",
+      "jobId": "j-1",
+      "kind": "started",
+      "phases": [
+        {
+          "bytes": 100,
+          "cancellable": true,
+          "id": "download",
+          "unit": "bytes"
+        },
+        {
+          "bytes": 300,
+          "cancellable": true,
+          "id": "stage",
+          "unit": "bytes"
+        },
+        {
+          "cancellable": false,
+          "id": "swap",
+          "unit": "none"
+        }
+      ],
+      "progress": "phase"
+    }
+  },
   "LauncherError": {
     "actions": [
       "chooseFolder",

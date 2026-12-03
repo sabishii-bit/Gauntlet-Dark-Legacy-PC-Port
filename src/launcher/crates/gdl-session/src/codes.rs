@@ -17,7 +17,7 @@ use gdl_install::{
 use gdl_media::{DiscRule, DumpRefusal, GameCubeRule, MediaError, RomRule, TplRule};
 use gdl_release::ReleaseError;
 
-use crate::error::Action;
+use crate::error::{Action, SessionError};
 use crate::extraction::ExtractionError;
 use crate::prefs::PrefsError;
 use crate::privilege::Refusal;
@@ -32,6 +32,9 @@ const PAYLOAD_DAMAGED: &str = "payload.damaged";
 /// installation it lies in, is on another volume or mount than the launcher's state, where no
 /// rename reaches.
 const IO_FAILED: &str = "io.failed";
+
+/// A session request names no running job, overlaps one, or its worker panicked.
+const INTERNAL: &str = "internal";
 
 /// Writing a file found the disk full or the quota spent.
 const SPACE_RAN_OUT: &str = "space.ranOut";
@@ -329,9 +332,10 @@ const EXPANSION_ABSENT: &str = "expansion.absent";
 
 /// Every code this module's functions give, each once: the codes the page's string table holds
 /// words for.
-pub const CODES: [&str; 64] = [
+pub const CODES: [&str; 65] = [
     PAYLOAD_DAMAGED,
     IO_FAILED,
+    INTERNAL,
     SPACE_RAN_OUT,
     SPACE_INSUFFICIENT,
     FOLDER_LINKS,
@@ -491,7 +495,8 @@ pub fn actions(code: &str, rule: &str, context: ActionContext) -> &'static [Acti
         ) => &[ChooseSource],
         (NET_OFFLINE | NET_FAILED | NET_UNTRUSTED_HOST, _, _) => &[Retry],
         (
-            UPDATE_OWNED_FILE_CHANGED
+            INTERNAL
+            | UPDATE_OWNED_FILE_CHANGED
             | UPDATE_UNOWNED_FILE
             | UPDATE_CASE_CHANGE
             | EXPANSION_BASE_MISSING
@@ -713,6 +718,15 @@ pub fn launch(error: &LaunchError) -> &'static str {
         LaunchError::Receipt(error) => receipt(error),
         LaunchError::Missing { .. } => GAME_MISSING,
         LaunchError::Start(_) => GAME_START_FAILED,
+    }
+}
+
+/// A failed session request or panicked worker reports an internal problem to copy details of.
+pub fn session(error: &SessionError) -> Report {
+    match error {
+        SessionError::JobRunning
+        | SessionError::JobUnknown { .. }
+        | SessionError::Panicked { .. } => Report::Error(INTERNAL),
     }
 }
 
@@ -1441,8 +1455,8 @@ mod tests {
     };
     use serde_json::json;
 
-    use super::{ActionContext, actions, launch, start_refusal};
-    use crate::error::Action;
+    use super::{ActionContext, actions, launch, session, start_refusal};
+    use crate::error::{Action, SessionError};
     use crate::window_start::{StartRefusal, WebviewVersion};
     use gdl_install::LaunchError;
 
@@ -1988,6 +2002,16 @@ mod tests {
         errors
     }
 
+    /// Every failure the session itself reports, independent of a worker's underlying job.
+    fn session_errors() -> Vec<(SessionError, Report)> {
+        let internal = Report::Error("internal");
+        vec![
+            (SessionError::JobRunning, internal),
+            (SessionError::JobUnknown { job: "j-1".into() }, internal),
+            (SessionError::Panicked { detail: detail() }, internal),
+        ]
+    }
+
     /// Every reason the window may refuse to start, independent of the test host.
     fn start_refusals() -> Vec<(StartRefusal, &'static str)> {
         vec![
@@ -2028,6 +2052,13 @@ mod tests {
             Report::Error(launch(&LaunchError::Start(denied()))),
             game_start(&GameStartError::Start(denied()))
         );
+    }
+
+    #[test]
+    fn every_session_error_has_its_code() {
+        for (error, expected) in session_errors() {
+            assert_eq!(session(&error), expected, "{}: {error}", error.rule());
+        }
     }
 
     #[test]
@@ -2117,6 +2148,7 @@ mod tests {
             ),
             (
                 &[
+                    "internal",
                     "update.ownedFileChanged",
                     "update.unownedFile",
                     "update.caseChange",
@@ -4455,6 +4487,11 @@ mod tests {
         returned.extend(lock_refusals().iter().map(|(error, _)| lock(error)));
         returned.extend(game_use_refusals().iter().map(|(error, _)| game_use(error)));
         returned.extend(launch_errors().iter().map(|(error, _)| launch(error)));
+        returned.extend(
+            session_errors()
+                .iter()
+                .filter_map(|(error, _)| code_of(session(error))),
+        );
         returned.extend(
             start_refusals()
                 .iter()

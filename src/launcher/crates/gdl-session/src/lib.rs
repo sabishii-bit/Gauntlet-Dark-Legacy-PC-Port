@@ -11,6 +11,7 @@ pub mod expansion_report;
 pub mod extraction;
 pub mod handing_over;
 pub mod headless;
+pub mod job;
 pub mod log;
 pub mod mode;
 pub mod prefs;

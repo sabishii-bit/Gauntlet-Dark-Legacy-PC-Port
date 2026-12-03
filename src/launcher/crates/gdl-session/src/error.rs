@@ -2,13 +2,35 @@
 
 use std::collections::BTreeMap;
 
-use gdl_files::MAX_INSTALL_ROOT_UTF16;
-use gdl_install::{Blocker, Warning};
+use gdl_files::{Hold, MAX_INSTALL_ROOT_UTF16};
+use gdl_install::{Blocker, GameUseError, LockError, Warning};
 use serde::Serialize;
 
 use crate::codes;
 use crate::headless::shown;
 use crate::view::Finding;
+
+/// A request the session cannot carry out, or a worker that stopped unexpectedly.
+#[derive(Debug, thiserror::Error)]
+pub enum SessionError {
+    #[error("A launcher job is already running")]
+    JobRunning,
+    #[error("No running launcher job is named {job}")]
+    JobUnknown { job: String },
+    #[error("A launcher job panicked: {detail}")]
+    Panicked { detail: Box<str> },
+}
+
+impl SessionError {
+    /// The rule that refused the request, kept separate from its diagnostic text.
+    pub fn rule(&self) -> &'static str {
+        match self {
+            Self::JobRunning => "jobRunning",
+            Self::JobUnknown { .. } => "jobUnknown",
+            Self::Panicked { .. } => "panicked",
+        }
+    }
+}
 
 /// A problem's code and rule, its word arguments, what the job left and technical detail.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -43,6 +65,48 @@ impl From<u64> for ArgValue {
 }
 
 impl LauncherError {
+    /// A session failure keeps its complete diagnostic text outside the wording arguments.
+    pub(crate) fn session(error: &SessionError) -> Self {
+        let codes::Report::Error(code) = codes::session(error) else {
+            unreachable!("a session failure has a problem code");
+        };
+        let args = match error {
+            SessionError::JobUnknown { job } => {
+                BTreeMap::from([("job", ArgValue::Text(job.clone()))])
+            }
+            SessionError::JobRunning | SessionError::Panicked { .. } => BTreeMap::new(),
+        };
+        Self {
+            code,
+            rule: error.rule(),
+            args,
+            changes: None,
+            actions: codes::actions(code, error.rule(), codes::ActionContext::Installation)
+                .to_vec(),
+            detail: error.to_string(),
+        }
+    }
+
+    /// A hold offers Stop while the worker keeps waiting for the condition to end.
+    pub(crate) fn hold(hold: Hold) -> Self {
+        let (rule, detail) = match hold {
+            Hold::GameRunning => (
+                GameUseError::Running.rule(),
+                GameUseError::Running.to_string(),
+            ),
+            Hold::LockBusy => (LockError::Busy.rule(), LockError::Busy.to_string()),
+        };
+        let code = codes::hold(hold);
+        Self {
+            code,
+            rule,
+            args: BTreeMap::new(),
+            changes: None,
+            actions: codes::actions(code, rule, codes::ActionContext::Installation).to_vec(),
+            detail,
+        }
+    }
+
     /// The values of a destination refusal, apart from its technical text.
     pub(crate) fn finding(blocker: &Blocker) -> Finding {
         let args = match blocker {
@@ -153,13 +217,78 @@ pub(crate) mod tests {
     use std::path::PathBuf;
 
     use gdl_extract::Expansion;
+    use gdl_files::Hold;
     use gdl_install::{Blocker, KnownFolder, Warning};
     use serde_json::{Value, json};
 
-    use super::{Action, ArgValue, ChangesView, LauncherError};
+    use super::{Action, ArgValue, ChangesView, LauncherError, SessionError};
 
     /// The most bytes a problem may take when returned by value.
     const MOST_ERROR_BYTES: usize = 128;
+
+    #[test]
+    fn session_failures_keep_their_rule_arguments_and_full_diagnostic() {
+        let long_text = "unexpected \u{1d11e} bytes\n".repeat(MOST_ERROR_BYTES);
+        let cases = [
+            (SessionError::JobRunning, "jobRunning", json!({})),
+            (
+                SessionError::JobUnknown {
+                    job: long_text.clone(),
+                },
+                "jobUnknown",
+                json!({"job": long_text}),
+            ),
+            (
+                SessionError::Panicked {
+                    detail: long_text.clone().into(),
+                },
+                "panicked",
+                json!({}),
+            ),
+        ];
+        for (error, rule, args) in cases {
+            let problem = LauncherError::session(&error);
+            assert_eq!(error.rule(), rule);
+            assert_eq!(problem.code, "internal");
+            assert_eq!(problem.rule, rule);
+            assert_eq!(serde_json::to_value(&problem.args).unwrap(), args);
+            assert_eq!(problem.actions, [Action::CopyDetails]);
+            assert_eq!(problem.changes, None);
+            assert_eq!(problem.detail, error.to_string());
+            if rule != "jobRunning" {
+                assert!(problem.detail.ends_with(&long_text));
+            }
+            assert!(std::error::Error::source(&error).is_none());
+        }
+        assert!(size_of::<SessionError>() <= MOST_ERROR_BYTES);
+        assert!(size_of::<LauncherError>() <= MOST_ERROR_BYTES);
+    }
+
+    #[test]
+    fn held_jobs_offer_stop_without_claiming_a_change() {
+        for (hold, code, rule, detail) in [
+            (
+                Hold::GameRunning,
+                "game.running",
+                "running",
+                "Close the game before changing its installation",
+            ),
+            (
+                Hold::LockBusy,
+                "lock.busy",
+                "busy",
+                "Another job is using this installation",
+            ),
+        ] {
+            let problem = LauncherError::hold(hold);
+            assert_eq!(problem.code, code);
+            assert_eq!(problem.rule, rule);
+            assert!(problem.args.is_empty());
+            assert_eq!(problem.actions, [Action::Stop]);
+            assert_eq!(problem.changes, None);
+            assert_eq!(problem.detail, detail);
+        }
+    }
 
     /// Synthetic findings, with their independent expected wire values.
     pub(crate) fn blocker_cases() -> Vec<(Blocker, Value)> {

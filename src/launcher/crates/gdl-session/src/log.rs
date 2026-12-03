@@ -11,6 +11,8 @@ use std::time::SystemTime;
 use gdl_files::{UserFolder, no_links};
 use gdl_install::{LOGS_DIR, RECEIPT_FILE, STATE_DIR, utc_text};
 
+use crate::job::{JobEvent, Outcome};
+
 /// What a launcher log's name begins with, before its UTC date.
 pub const LAUNCHER_LOG_PREFIX: &str = "launcher-";
 /// How many daily launcher logs are kept in each folder.
@@ -88,6 +90,25 @@ impl LauncherLog {
     /// An installation that can no longer take a log falls back to the per-user folder.
     pub fn line(&self, level: Level, what: &str) {
         self.line_at(SystemTime::now(), level, what);
+    }
+
+    /// Keeps each emitted event beside its job id, including diagnostic arguments and details.
+    pub fn event(&self, job: &str, event: &JobEvent) {
+        let level = match event {
+            JobEvent::Finished {
+                outcome: Outcome::Failed,
+                ..
+            } => Level::Error,
+            JobEvent::Notice { .. } => Level::Warn,
+            _ => Level::Info,
+        };
+        match serde_json::to_string(event) {
+            Ok(event) => self.line(level, &format!("job {job} {event}")),
+            Err(error) => self.line(
+                Level::Error,
+                &format!("job {job} event could not be recorded: {error}"),
+            ),
+        }
     }
 
     /// Directs subsequent lines beside an installation the caller has opened in launch, update
@@ -398,6 +419,7 @@ fn tail_text(bytes: &mut VecDeque<u8>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -410,11 +432,14 @@ mod tests {
     };
     use gdl_install::{LOGS_DIR, RECEIPT_FILE, STATE_DIR};
     use gdl_release::Platform;
+    use serde_json::json;
 
     use super::{
         DIAGNOSTIC_TAIL_LINES, LAUNCHER_LOGS_KEPT, LauncherLog, Level, LogFolder,
         MAX_LOG_LINE_BYTES, TAIL_BLOCK_BYTES, is_log_name,
     };
+    use crate::error::{ChangesView, LauncherError, SessionError};
+    use crate::job::{JobEvent, Notice, NoticeSource, Outcome};
 
     /// The first second of December 2026, for repeatable daily logs on either system.
     const DECEMBER: u64 = 1_796_083_200;
@@ -440,6 +465,88 @@ mod tests {
 
     fn at_user(root: &Path) -> LauncherLog {
         LauncherLog::new(&root.join("local-data"))
+    }
+
+    #[test]
+    fn events_keep_their_job_severity_and_wire_fields_in_one_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = at_user(dir.path());
+        let diagnostic = dir.path().join("diagnostic.log");
+        log.also_to(&diagnostic);
+        let cases = [
+            (JobEvent::Resumed, "info", json!({"kind": "resumed"})),
+            (
+                JobEvent::Notice {
+                    notice: Notice {
+                        source: NoticeSource::Install,
+                        rule: "probeFailed",
+                        code: "game.probeFailed",
+                        args: BTreeMap::new(),
+                        detail: Some("probe\nsaid \"no\"".into()),
+                    },
+                },
+                "warn",
+                json!({
+                    "kind": "notice",
+                    "notice": {
+                        "source": "install", "rule": "probeFailed", "code": "game.probeFailed",
+                        "args": {}, "detail": "probe\nsaid \"no\"",
+                    },
+                }),
+            ),
+            (
+                JobEvent::Finished {
+                    outcome: Outcome::Failed,
+                    changes: ChangesView::Kept,
+                    error: Some(LauncherError::session(&SessionError::Panicked {
+                        detail: "worker failed".into(),
+                    })),
+                },
+                "error",
+                json!({
+                    "kind": "finished", "outcome": "failed", "changes": "kept",
+                    "error": {
+                        "code": "internal", "rule": "panicked", "args": {},
+                        "actions": ["copyDetails"], "detail": "A launcher job panicked: worker failed",
+                    },
+                }),
+            ),
+            (
+                JobEvent::Finished {
+                    outcome: Outcome::Cancelled,
+                    changes: ChangesView::None,
+                    error: None,
+                },
+                "info",
+                json!({"kind": "finished", "outcome": "cancelled", "changes": "none"}),
+            ),
+            (
+                JobEvent::Finished {
+                    outcome: Outcome::Succeeded,
+                    changes: ChangesView::Committed,
+                    error: None,
+                },
+                "info",
+                json!({"kind": "finished", "outcome": "succeeded", "changes": "committed"}),
+            ),
+        ];
+        for (event, level, expected) in &cases {
+            log.event("j-42", event);
+            let lines = log.tail(1);
+            let (_, line) = lines[0].split_once(' ').unwrap();
+            let body = line.strip_prefix(&format!("{level} job j-42 ")).unwrap();
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(body).unwrap(),
+                *expected
+            );
+            assert!(!body.contains('\n'));
+        }
+        let lines = log.tail(cases.len());
+        let written = fs::read_to_string(&diagnostic).unwrap();
+        assert_eq!(written.lines().collect::<Vec<_>>(), lines);
+        assert_eq!(written.lines().count(), cases.len());
+        let held = hold_closed(&[&diagnostic]).unwrap();
+        drop(held);
     }
 
     #[test]

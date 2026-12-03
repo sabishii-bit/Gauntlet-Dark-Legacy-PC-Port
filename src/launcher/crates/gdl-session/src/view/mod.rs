@@ -123,6 +123,7 @@ pub(crate) mod tests {
             "InstallStatus": InstallStatus::from_reports(&inspection, &destination),
             "Purpose": [Purpose::Installation, Purpose::InstallDestination],
             "Slot": [Slot::Gamecube, Slot::N64, Slot::Dreamcast],
+            "JobEvent": crate::job::tests::event_shapes(),
             "arguments": [
                 {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::Installation}},
                 {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::InstallDestination}},
