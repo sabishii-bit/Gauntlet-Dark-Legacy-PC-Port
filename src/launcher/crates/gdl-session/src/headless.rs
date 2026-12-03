@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError, mpsc};
 #[cfg(feature = "test-hooks")]
 use std::time::{SystemTime, UNIX_EPOCH};
-use std::{env, panic, process, thread};
+use std::{panic, process, thread};
 
 use gdl_extract::{Expansion, Trust};
 use gdl_files::{
@@ -46,14 +46,12 @@ use gdl_install::expansions::{
 };
 use gdl_install::{
     AFTER_UPDATE_OPTION, Access, Changes, ComponentAttributes, DestinationReport,
-    ExpansionRecovery, FolderError, INSPECTION_SCHEMA, Inspection, InstallFolder,
-    InstallationSummary, Linger, LockError, PREVIOUS_WAIT_LIMIT, Payload, PayloadError, PlanSource,
-    Previous, Probed, RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RUNTIME_SECTION,
-    RecoverError, Recovered, RecoveryOutcome, Relation, RetiredCopy, RetiredSweep, SPACE_MARGIN,
-    Sections, SectionsError, SourceSummary, Unrecorded, UpdateError, UpdateFailure, UpdateNotice,
-    UpdateOutcome, UpdatePlan, UpdateRecovery, UpdateRequest, UpdateSource, Updated, hand_over,
-    hand_over_needed, installed_launcher_name, installed_release, is_installed_copy,
-    judge_destination, plan_update, recover, sweep_retired, update, wait_for_previous,
+    ExpansionRecovery, INSPECTION_SCHEMA, Inspection, InstallFolder, InstallationSummary, Linger,
+    Payload, PayloadError, PlanSource, Previous, Probed, RUNTIME_SECTION, RecoverError, Recovered,
+    RecoveryOutcome, Relation, RetiredCopy, RetiredSweep, SPACE_MARGIN, Sections, SectionsError,
+    SourceSummary, Unrecorded, UpdateError, UpdateFailure, UpdateNotice, UpdateOutcome, UpdatePlan,
+    UpdateRecovery, UpdateRequest, UpdateSource, Updated, hand_over, hand_over_needed,
+    installed_launcher_name, installed_release, judge_destination, plan_update, recover, update,
 };
 #[cfg(feature = "test-hooks")]
 use gdl_install::{
@@ -74,6 +72,10 @@ use crate::expansion_report::{
 };
 use crate::extraction::{
     Counts, ExtractRequest, ExtractSummary, StrictnessChoice, extract_to_new_folder, output_name,
+};
+use crate::handing_over::{
+    hands_over, own_folder, process_id, process_refusal, sweep_retired, wait_previous,
+    was_installed_copy,
 };
 use crate::updating::{SourceChoice, choose_source, system_proxies};
 
@@ -209,10 +211,6 @@ const TEST_HOOK_MODE_OPTIONS: &[&str] = &[INSTALL_OPTION, SIGN_TEST_OPTION];
 /// The options that choose a mode only a build with the test hooks has: a release has none.
 #[cfg(not(feature = "test-hooks"))]
 const TEST_HOOK_MODE_OPTIONS: &[&str] = &[];
-
-/// How a refusal names a process the system was asked about, before its id: a process has no path
-/// of its own.
-const PROCESS: &str = "process";
 
 /// A phase's share done, in percent, once all of it is done.
 const WHOLE_PERCENT: u64 = 100;
@@ -387,7 +385,7 @@ pub fn is_headless(args: &[OsString]) -> bool {
 /// - `--after-update <pid>` finishes a hand-over as the launcher copy an update put in place,
 ///   which a launcher that ran the update starts with its own process's id, as [`hand_over`]
 ///   starts it: the installation is the folder of the program's own file. It waits for that
-///   process to exit, as [`wait_for_previous`] waits for it, and writes what became of it:
+///   process to exit, as [`wait_previous`] waits for it, and writes what became of it:
 ///   `previous: gone`, `previous: newer` for a running process not known to have started before
 ///   this one, `previous: exited after <ms> ms` (0 for a process that had already exited, whether
 ///   or not it started first), `previous: ended` for a launcher ended at the limit,
@@ -847,7 +845,9 @@ fn parse(args: &[OsString]) -> Result<Mode<'_>, Misused> {
             Ok(Mode::Recover { folder })
         }
         (Some(Chosen::AfterUpdate(pid)), None, false, (None, false), (false, false, None)) => {
-            process_id(pid).map(|pid| Mode::AfterUpdate { pid })
+            process_id(pid)
+                .map(|pid| Mode::AfterUpdate { pid })
+                .ok_or(Misused)
         }
         (Some(Chosen::Expansions(folder)), None, json, (None, false), (false, false, None)) => {
             Ok(Mode::Expansions { folder, json })
@@ -882,18 +882,6 @@ fn parse(args: &[OsString]) -> Result<Mode<'_>, Misused> {
         ) => Ok(Mode::SignTest { file, version }),
         _ => Err(Misused),
     }
-}
-
-/// The id of a process as an argument gives it: a decimal of ASCII digits alone, 1 or more and
-/// within what an id holds. A sign, a space, any other character, nought and a number past that
-/// name no process.
-fn process_id(value: &OsStr) -> Result<u32, Misused> {
-    value
-        .to_str()
-        .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .and_then(|digits| digits.parse().ok())
-        .filter(|&pid| pid != 0)
-        .ok_or(Misused)
 }
 
 /// The expansion `word` names, as an installation's folder names it: `n64` or `dreamcast`, in
@@ -1295,26 +1283,6 @@ fn recovery_io(path: PathBuf, source: io::Error) -> RecoverError {
     RecoverError::Io { path, source }
 }
 
-/// Whether the program's own file, `own` as it was opened when the program started, is the
-/// launcher copy of the installation at `root`, for a launcher built for `platform`: told by the
-/// file and not its name, so that it can be told before a job moves the copy aside. A file whose
-/// sections could not be found is none, since an install copies the launcher file whole with its
-/// sections and nothing else is ever put at the copy's name; and so is every file on a system no
-/// release is built for. What the system answers a look at the copy is refused as `refused` makes
-/// a refusal of the copy's path and that answer.
-fn was_installed_copy<E>(
-    own: &OwnFile,
-    root: &Path,
-    platform: Option<Platform>,
-    refused: impl FnOnce(PathBuf, io::Error) -> E,
-) -> Result<bool, E> {
-    let (Ok(Some(sections)), Some(platform)) = (own, platform) else {
-        return Ok(false);
-    };
-    is_installed_copy(sections.file(), root, platform)
-        .map_err(|source| refused(root.join(installed_launcher_name(platform)), source))
-}
-
 /// Starts the launcher copy of the installation at `root`, for a launcher built for `platform`, to
 /// wait for this program to exit and finish the hand-over, as [`hand_over`] does, with this
 /// program's own environment, and gives back the line that tells it: `handedOver: <pid>`. A copy
@@ -1332,23 +1300,6 @@ fn handed_over<E>(
             source,
         )),
     }
-}
-
-/// Whether a program whose own file `was_installed_copy` of an installation hands over to that
-/// installation's launcher copy once a recovery of it did `recovered`: when the recovery took an
-/// update back and put the installed copy back in its place from its retired name, which leaves
-/// this program running from a retired name of its own. A copy put back stands at the
-/// installation's top to hand over to; an update that found no copy there to move aside put none
-/// back, and then nothing is handed over to.
-fn hands_over(was_installed_copy: bool, recovered: &Recovered) -> bool {
-    was_installed_copy
-        && matches!(
-            recovered.update,
-            UpdateRecovery::RolledBack {
-                launcher_restored: true,
-                ..
-            }
-        )
 }
 
 /// Writes to `out` what a recovery did, `recovered`: what became of a fresh install's journal and
@@ -2037,28 +1988,14 @@ fn after_update_mode(pid: u32, build: &Build<'_>, out: &mut dyn Write, err: &mut
     }
 }
 
-/// The folder of the program's own file, by the path the system gives for this process's program:
-/// a hand-over starts the installation's launcher copy at the installation's top, so this is the
-/// installation the copy belongs to. A path the system will not give is refused as what it
-/// answered when asked about this process.
-fn own_folder() -> Result<PathBuf, RecoverError> {
-    let program = env::current_exe().map_err(|source| process_refusal(process::id(), source))?;
-    program.parent().map(Path::to_path_buf).ok_or_else(|| {
-        let source = io::Error::new(
-            io::ErrorKind::InvalidData,
-            "the program's own file has no folder",
-        );
-        process_refusal(process::id(), source)
-    })
-}
-
 /// Finishes the hand-over of the installation at `root`, an absolute path, as its launcher copy of
 /// version `running`: waits for the launcher process `pid`, which the update replaced, to exit, as
-/// [`wait_for_previous`] waits for it up to [`PREVIOUS_WAIT_LIMIT`], and writes what became of it
-/// to `out` as [`print_previous`] writes it; then removes the installation's retired launcher
-/// copies that no journal names, as [`sweep_retired`] removes them, trying each for
-/// [`RETIRED_DELETE_WINDOW`], and writes what it did as [`print_retired`] writes it. Nothing here
-/// waits for the lock: another job that holds it leaves the copies to the next start's sweep.
+/// [`wait_previous`] waits for it up to [`gdl_install::PREVIOUS_WAIT_LIMIT`], and writes what
+/// became of it to `out` as [`print_previous`] writes it; then removes the installation's retired
+/// launcher copies that no journal names, as [`sweep_retired`] removes them, trying each for
+/// [`gdl_install::RETIRED_DELETE_WINDOW`], and writes what it did as [`print_retired`] writes it.
+/// Nothing here waits for the lock: another job that holds it leaves the copies to the next
+/// start's sweep.
 ///
 /// A wait the system refused is refused on `err` as a look at the process by its id, and nothing
 /// is swept, since the process may still run; a sweep refused, as one is of an installation a
@@ -2071,13 +2008,13 @@ fn after_update(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    let previous = match wait_for_previous(pid, PREVIOUS_WAIT_LIMIT, root) {
+    let previous = match wait_previous(pid, root) {
         Ok(previous) => previous,
         Err(source) => return refuse_recovery(err, &process_refusal(pid, source)),
     };
     // Told before the sweep, which may try a copy still held for a while.
     let shown = print_previous(previous, out);
-    let swept = match retired_swept(root, running) {
+    let swept = match sweep_retired(root, running) {
         Ok(swept) => swept,
         Err(error) => return refuse_recovery(err, &error),
     };
@@ -2085,42 +2022,6 @@ fn after_update(
         Ok(()) => EXIT_OK,
         Err(_) => EXIT_REFUSED,
     }
-}
-
-/// A refusal of what the system answered when asked about the process whose id is `pid`, which has
-/// no path of its own: it is named by that id, as `process <pid>`.
-fn process_refusal(pid: u32, source: io::Error) -> RecoverError {
-    RecoverError::Io {
-        path: PathBuf::from(format!("{PROCESS} {pid}")),
-        source,
-    }
-}
-
-/// Removes the retired launcher copies of the installation at `root` that no journal names, for
-/// the launcher of version `running`, as [`sweep_retired`] removes them. A folder that is not
-/// there, or is no folder, holds no state folder and so nothing to sweep, as a recovery finds
-/// it; one with a link on its path is refused as a recovery refuses it.
-fn retired_swept(root: &Path, running: &Version) -> Result<RetiredSweep, RecoverError> {
-    let folder = match InstallFolder::at(root) {
-        Ok(folder) => folder,
-        Err(FolderError::Absent { .. } | FolderError::NotDirectory { .. }) => {
-            return Ok(RetiredSweep {
-                removed: Vec::new(),
-                kept: Vec::new(),
-                lock_busy: false,
-            });
-        }
-        Err(FolderError::Links { path }) => {
-            return Err(RecoverError::Lock(LockError::Links { path }));
-        }
-        Err(FolderError::Io { path, source }) => return Err(RecoverError::Io { path, source }),
-    };
-    sweep_retired(
-        &folder,
-        running,
-        RETIRED_DELETE_WINDOW,
-        RETIRED_DELETE_INTERVAL,
-    )
 }
 
 /// Writes to `out` what became of the launcher process an update replaced, `previous`, as the line
@@ -8916,7 +8817,7 @@ mod tests {
     }
 
     #[test]
-    fn a_later_launchers_installation_refuses_the_sweep() {
+    fn a_refused_sweep_keeps_the_previous_line() {
         let Some(platform) = this_platform() else {
             return;
         };
@@ -8954,6 +8855,54 @@ mod tests {
         for name in [&named, &unnamed] {
             assert!(state.join(name).is_file(), "{name}");
         }
+    }
+
+    #[test]
+    fn the_previous_line_is_written_before_the_sweep() {
+        let Some(platform) = this_platform() else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (fixture, state) = installation(dir.path(), platform, VERSION);
+        let retired = state.join(retired_copy(platform, PREVIOUS));
+        fs::write(&retired, b"an older launcher").unwrap();
+
+        struct BeforeSweep {
+            retired: PathBuf,
+            bytes: Vec<u8>,
+        }
+        impl Write for BeforeSweep {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.bytes.is_empty() {
+                    assert!(
+                        self.retired.is_file(),
+                        "the sweep ran before the previous line"
+                    );
+                }
+                self.bytes.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut out = BeforeSweep {
+            retired,
+            bytes: Vec::new(),
+        };
+        let mut err = Vec::new();
+        let code = after_update(
+            std::process::id(),
+            &fixture.root,
+            &Version::parse(VERSION).unwrap(),
+            &mut out,
+            &mut err,
+        );
+        assert_eq!(code, EXIT_OK);
+        assert_eq!(out.bytes, b"previous: newer\nretired: removed 1, kept 0\n");
+        assert!(err.is_empty());
+        assert!(!out.retired.exists());
     }
 
     #[test]

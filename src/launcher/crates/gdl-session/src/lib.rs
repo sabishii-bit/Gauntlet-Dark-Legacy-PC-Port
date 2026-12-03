@@ -9,6 +9,7 @@ pub mod codes;
 pub mod error;
 pub mod expansion_report;
 pub mod extraction;
+pub mod handing_over;
 pub mod headless;
 pub mod mode;
 pub mod prefs;
