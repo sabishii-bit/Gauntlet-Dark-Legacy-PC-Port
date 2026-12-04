@@ -14,6 +14,8 @@ import * as w4 from "./pages/w4.js";
 import * as w5 from "./pages/w5.js";
 import * as w8 from "./pages/w8.js";
 import * as w13 from "./pages/w13.js";
+import * as w14 from "./pages/w14.js";
+import * as w15a from "./pages/w15a.js";
 import * as w17 from "./pages/w17.js";
 
 router.register("w1", w1);
@@ -23,6 +25,8 @@ router.register("w4", w4);
 router.register("w5", w5);
 router.register("w8", w8);
 router.register("w13", w13);
+router.register("w14", w14);
+router.register("w15a", w15a);
 router.register("w17", w17);
 
 const FONT_WAIT = 1_000;

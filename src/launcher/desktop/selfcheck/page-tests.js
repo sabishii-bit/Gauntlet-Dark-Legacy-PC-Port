@@ -4214,3 +4214,681 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   });
   await window.gdlCheck.show(welcome);
 });
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const [store, router, ipc, folders, stopped] = await Promise.all([
+    import(new URL("js/store.js", location.href)),
+    import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+    import(new URL("js/pages/w14.js", location.href)),
+    import(new URL("js/pages/w15a.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const fixture = id => states.find(view => view.id === id);
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const root = () => document.getElementById("gdl-root");
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
+  const named = (key, host = root()) => [...host.querySelectorAll("button")].find(node =>
+    (node.getAttribute("aria-label") ?? node.querySelector(".gdl-label")?.textContent ?? node.textContent) === words(key));
+  const visible = node => {
+    for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) if (ancestor.hidden) return false;
+    return true;
+  };
+  const technical = key => [...root().querySelectorAll(".gdl-tech")]
+    .find(node => node.getAttribute("aria-label") === words(key));
+
+  /** Keeps the live controller isolated from the router's preview-only controller. */
+  async function controlled(module, supplied, answer, task, options = {}) {
+    const view = copy(typeof supplied === "string" ? fixture(supplied) : supplied);
+    await window.gdlCheck.show(view);
+    router.go("w1");
+    const calls = [];
+    const routes = [];
+    const scheduled = [];
+    const cancelled = [];
+    const bridge = { call: async (name, args) => {
+      calls.push({ name, args });
+      return answer(name, args, view);
+    } };
+    const controller = module.createController({ bridge, checking: false,
+      navigate: (id, params) => routes.push({ id, params }),
+      schedule: (callback, delay) => {
+        const timer = { callback, delay };
+        scheduled.push(timer);
+        return timer;
+      },
+      cancel: timer => cancelled.push(timer), ...options });
+    try { await task({ controller, calls, routes, scheduled, cancelled, view, bridge }); }
+    finally { controller.dispose(); await window.gdlCheck.show(fixture("w1")); }
+  }
+
+  /** Real rendered actions use synthetic replies and never touch native paths. */
+  async function mounted(module, supplied, answer, task) {
+    const view = copy(typeof supplied === "string" ? fixture(supplied) : supplied);
+    await window.gdlCheck.show(view);
+    router.go("w1");
+    const calls = [];
+    const routes = [];
+    const bridge = { call: async (name, args) => {
+      calls.push({ name, args });
+      return answer(name, args, view);
+    } };
+    const unregister = router.register("folder-game-actions-test", { ...module,
+      render: context => ({ ...module.render({ ...context, checking: true, bridge,
+        navigate: (id, params) => routes.push({ id, params }) }), id: "folder-game-actions-test" }) });
+    try {
+      router.go("folder-game-actions-test");
+      await settled();
+      await task({ calls, routes, view });
+    } finally {
+      router.go("w1");
+      unregister();
+      await window.gdlCheck.show(fixture("w1"));
+    }
+  }
+
+  await test("problem_and_game.every_supplied_state_has_named_floored_words_without_native_work", async () => {
+    const before = ipc.calls().length;
+    const views = states.filter(view => ["W14", "W15a"].includes(view.page));
+    equal(views.filter(view => view.page === "W14").length, 12);
+    equal(views.filter(view => view.page === "W15a").length, 2);
+    for (const view of views) {
+      await window.gdlCheck.show(view);
+      equal(ipc.calls().length, before);
+      equal(root().querySelectorAll("h1").length, 1);
+      assert(root().querySelectorAll(".is-sel").length <= 1, `${view.id} selected more than one action`);
+      equal(window.gdlCheck.missingStrings(), []);
+      const audit = window.gdlCheck.audit();
+      equal(audit.wordsWithoutFloor, []);
+      equal(audit.scrollingFloors, []);
+      equal(audit.stackedFloors, []);
+      equal(audit.references, []);
+    }
+  });
+
+  await test("problem.the_folder_actions_are_the_supplied_order_and_play_is_conditional", async () => {
+    for (const view of states.filter(value => value.page === "W14")) {
+      await window.gdlCheck.show(view);
+      const folder = view.folder ?? view.session.start;
+      const actions = folder.problem.actions;
+      const shown = [...root().querySelectorAll(".gdl-error button .gdl-label")]
+        .map(node => node.textContent).filter(value => value !== words("common.details"));
+      equal(shown, actions.map(action => words(`action.${action}`)));
+      equal(root().textContent.includes(words("page.w14.playStillWorks")), folder.canPlay);
+      assert([...root().querySelectorAll(".gdl-path")].some(node => node.textContent === folder.path),
+        `${view.id} changed the folder path`);
+      if (actions.length) assert(named(`action.${actions[0]}`).classList.contains("is-sel"),
+        `${view.id} did not select its native primary action`);
+    }
+  });
+
+  await test("problem.a_read_only_problem_never_claims_changes", async () => {
+    const view = copy(fixture("w14-receiptInvalid"));
+    view.folder.problem.changes = "rolledBack";
+    await window.gdlCheck.show(view);
+    assert(!root().textContent.includes(words("changes.rolledBack")), "The folder inspection claimed a rollback");
+    equal(store.state.folder.problem.changes, "rolledBack");
+  });
+
+  await test("problem.inspection_details_keep_every_native_field_as_plain_text", async () => {
+    const view = copy(fixture("w14-newerLauncher"));
+    Object.assign(view.folder.inspection, {
+      detail: "synthetic <detail> & refusal", journals: ["synthetic-journal.json"],
+      unknownNames: ["synthetic-unknown.bin"], alphaMarkers: ["synthetic-marker"],
+      expansionJobs: ["n64"],
+    });
+    await window.gdlCheck.show(view);
+    const region = technical("page.w14.inspection");
+    assert(region, "The inspection has no separately named technical region");
+    equal(region.getAttribute("role"), "region");
+    equal(region.tabIndex, 0);
+    assert(!visible(region), "The inspection opened before Details was chosen");
+    for (const value of [view.folder.inspection.state, view.folder.inspection.detail,
+      ...view.folder.inspection.journals, ...view.folder.inspection.unknownNames,
+      ...Object.values(view.folder.inspection.installation).filter(value => typeof value === "string")]) {
+      assert(region.textContent.includes(value), `The inspection lost ${value}`);
+    }
+    equal(region.querySelector("detail"), null);
+    const disclosure = [...root().querySelectorAll("button[aria-controls]")].find(button =>
+      document.getElementById(button.getAttribute("aria-controls"))?.contains(region));
+    assert(disclosure, "No Details control owns the inspection");
+    disclosure.click();
+    equal(disclosure.getAttribute("aria-expanded"), "true");
+    assert(visible(region), "Details did not reveal the inspection");
+  });
+
+  await test("problem.only_retrying_folders_promise_periodic_reads", async () => {
+    for (const view of states.filter(value => value.page === "W14")) {
+      await window.gdlCheck.show(view);
+      equal(root().textContent.includes(words("page.w14.retrying")), Boolean(view.folder.retryAfterMs));
+    }
+  });
+
+  await test("problem.a_same_answer_preserves_the_folder_and_selected_details", async () => {
+    await mounted(folders, "w14-missingDrive", (name, args, view) => copy(view.folder), async () => {
+      const region = technical("page.w14.inspection");
+      const disclosure = [...root().querySelectorAll("button[aria-controls]")].find(button =>
+        document.getElementById(button.getAttribute("aria-controls"))?.contains(region));
+      disclosure.click();
+      const heading = root().querySelector("h1");
+      const folder = store.state.folder;
+      window.getSelection().selectAllChildren(region);
+      named("action.retry").click();
+      await settled();
+      equal(store.state.folder, folder);
+      assert(store.state.folder === folder, "An unchanged retry replaced its folder object");
+      assert(root().querySelector("h1") === heading, "An unchanged retry rebuilt the heading");
+      assert(technical("page.w14.inspection") === region, "An unchanged retry rebuilt selected details");
+      assert(window.getSelection().toString().length > 0, "The retry cleared the player's selected text");
+      window.getSelection().removeAllRanges();
+    });
+  });
+
+  await test("problem.retry_ignores_changes_outside_the_mode_and_problem", async () => {
+    await controlled(folders, "w14-missingDrive", (name, args, view) => ({ ...copy(view.folder),
+      inspection: { ...copy(view.folder.inspection), detail: "a fresh diagnostic only" } }),
+    async ({ controller, calls, view }) => {
+      const original = store.state.folder;
+      await controller.refresh();
+      assert(store.state.folder === original, "A diagnostic-only answer rebuilt the folder view");
+      equal(calls, [{ name: "folder_open", args: { path: view.folder.path, purpose: "installation" } }]);
+    });
+  });
+
+  await test("problem.a_changed_problem_is_published_without_leaving_the_problem_page", async () => {
+    await controlled(folders, "w14-missingDrive", (name, args, view) => ({ ...copy(view.folder),
+      problem: { ...copy(view.folder.problem), detail: "the next synthetic refusal" } }),
+    async ({ controller, routes }) => {
+      await controller.refresh();
+      equal(store.state.folder.problem.detail, "the next synthetic refusal");
+      equal(routes, []);
+    });
+  });
+
+  await test("problem.a_recovered_folder_routes_once_to_its_native_mode", async () => {
+    for (const [mode, destination] of [["launch", "w5"], ["update", "w5"], ["olderLauncher", "w5"],
+      ["recover", "w13"], ["install", "w1"]]) {
+      await controlled(folders, "w14-missingDrive", (name, args, view) => ({ ...copy(view.folder), mode, problem: null }),
+        async ({ controller, routes }) => {
+          await controller.start();
+          await controller.refresh();
+          await settled();
+          equal(store.state.folder.mode, mode);
+          equal(routes.map(route => route.id), [destination]);
+        });
+    }
+  });
+
+  await test("problem.polling_uses_the_native_delay_and_stops_on_disposal", async () => {
+    await controlled(folders, "w14-missingDrive", (name, args, view) => copy(view.folder),
+      async ({ controller, calls, scheduled, cancelled, view }) => {
+        await controller.start();
+        await controller.start();
+        equal(calls, []);
+        equal(scheduled.map(timer => timer.delay), [view.folder.retryAfterMs]);
+        scheduled[0].callback();
+        await settled();
+        equal(calls.length, 1);
+        equal(scheduled.length, 2);
+        controller.dispose();
+        assert(cancelled.includes(scheduled[1]), "The current retry timer survived page disposal");
+        scheduled[1].callback();
+        await settled();
+        equal(calls.length, 1);
+      });
+  });
+
+  await test("problem.preview_and_nonretrying_folders_start_no_poll", async () => {
+    for (const [id, checking] of [["w14-missingDrive", true], ["w14-receiptInvalid", false]]) {
+      await controlled(folders, id, () => { throw new Error("An inactive retry read native state"); },
+        async ({ controller, calls, scheduled }) => {
+          await controller.start();
+          equal(calls, []);
+          equal(scheduled, []);
+        }, { checking });
+    }
+  });
+
+  await test("problem.a_late_retry_cannot_replace_a_new_folder_or_a_closed_page", async () => {
+    for (const leave of [false, true]) {
+      let finish;
+      await controlled(folders, "w14-missingDrive", () => new Promise(resolve => { finish = resolve; }),
+        async ({ controller, view, routes }) => {
+          const pending = controller.refresh();
+          const kept = leave ? store.state.folder : { ...copy(view.folder), path: "/synthetic/elsewhere" };
+          if (leave) controller.dispose(); else store.set({ folder: kept });
+          finish({ ...copy(view.folder), mode: "launch", problem: null });
+          await pending;
+          equal(store.state.folder, kept);
+          equal(routes, []);
+        });
+    }
+  });
+
+  await test("problem.retry_failures_keep_their_problem_and_retry_the_same_read", async () => {
+    const error = { code: "io.failed", rule: "io", args: { path: "/synthetic/folder" },
+      actions: ["retry", "copyDetails"], detail: "synthetic read refused" };
+    let attempts = 0;
+    await controlled(folders, "w14-missingDrive", (name, args, view) => {
+      if (++attempts === 1) throw error;
+      return copy(view.folder);
+    }, async ({ controller, calls }) => {
+      await controller.refresh();
+      equal(controller.snapshot().error, error);
+      await controller.action("retry", error);
+      equal(calls.map(call => call.name), ["folder_open", "folder_open"]);
+      equal(controller.snapshot().error, null);
+    });
+  });
+
+  await test("problem.a_focus_refresh_supersedes_a_pending_retry_success_and_failure", async () => {
+    for (const failure of [false, true]) {
+      let finish;
+      let refuse;
+      await controlled(folders, "w14-missingDrive", () => new Promise((resolve, reject) => {
+        finish = resolve; refuse = reject;
+      }), async ({ controller, view, routes }) => {
+        const pending = controller.refresh();
+        const newer = { ...copy(view.folder), problem: { ...copy(view.folder.problem), detail: "the newer focus refusal" } };
+        store.set({ folder: newer });
+        if (failure) refuse({ ...copy(view.folder.problem), detail: "the superseded retry failed" });
+        else finish({ ...copy(view.folder), mode: "launch", problem: null });
+        await pending;
+        assert(store.state.folder === newer, "A late retry replaced the focus refresh");
+        equal(controller.snapshot().error, null);
+        equal(routes, []);
+      });
+    }
+  });
+
+  await test("problem.only_the_latest_concurrent_retry_can_publish_or_fail", async () => {
+    for (const failure of [false, true]) {
+      const answers = [];
+      await controlled(folders, "w14-missingDrive", () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
+        async ({ controller, view }) => {
+          const first = controller.refresh();
+          const second = controller.refresh();
+          equal(answers.length, 2);
+          answers[1].resolve(copy(view.folder));
+          await second;
+          if (failure) answers[0].reject({ ...copy(view.folder.problem), detail: "the earlier read failed" });
+          else answers[0].resolve({ ...copy(view.folder), problem: { ...copy(view.folder.problem), detail: "the earlier answer" } });
+          await first;
+          equal(store.state.folder.problem, view.folder.problem);
+          equal(controller.snapshot().error, null);
+        });
+    }
+  });
+
+  await test("problem.a_focus_refresh_stops_the_retry_timer_when_retrying_ends", async () => {
+    await controlled(folders, "w14-missingDrive", () => { throw new Error("The cancelled retry was read"); },
+      async ({ controller, scheduled, cancelled, calls, view }) => {
+        controller.start();
+        equal(scheduled.length, 1);
+        store.set({ folder: { ...copy(view.folder), retryAfterMs: null,
+          problem: { ...copy(view.folder.problem), detail: "the final synthetic refusal" } } });
+        await settled();
+        assert(cancelled.includes(scheduled[0]), "A stopped retry left its timer armed");
+        equal(calls, []);
+        equal(scheduled.length, 1);
+      });
+  });
+
+  await test("problem.a_focus_refresh_to_home_routes_once_and_cancels_the_timer", async () => {
+    await controlled(folders, "w14-missingDrive", () => { throw new Error("A disposed retry was read"); },
+      async ({ controller, scheduled, cancelled, routes, view }) => {
+        controller.start();
+        store.set({ folder: { ...copy(view.folder), mode: "launch", problem: null, retryAfterMs: null } });
+        await settled();
+        equal(routes.map(route => route.id), ["w5"]);
+        assert(cancelled.includes(scheduled[0]), "The routed page kept its old timer");
+        store.set({});
+        await settled();
+        equal(routes.map(route => route.id), ["w5"]);
+      });
+  });
+
+  await test("problem.locate_cancellation_keeps_the_folder_and_the_page", async () => {
+    await controlled(folders, "w14-missingDrive", () => ({ chosen: null, found: null }),
+      async ({ controller, calls, routes }) => {
+        const original = store.state.folder;
+        await controller.locate();
+        equal(calls.map(call => call.name), ["install_locate"]);
+        assert(store.state.folder === original, "Cancelling the chooser changed the folder");
+        equal(routes, []);
+      });
+  });
+
+  await test("problem.locate_routes_the_exact_native_found_folder", async () => {
+    const found = { ...copy(fixture("w5-launch").folder), path: "/synthetic/chosen/installation" };
+    await controlled(folders, "w14-missingDrive", () => ({ chosen: "/synthetic/chosen", found }),
+      async ({ controller, calls, routes }) => {
+        await controller.locate();
+        equal(calls.map(call => call.name), ["install_locate"]);
+        equal(store.state.folder, found);
+        equal(routes.map(route => route.id), ["w5"]);
+      });
+  });
+
+  await test("problem.locate_without_an_installation_requires_the_install_there_choice", async () => {
+    const located = { chosen: "/synthetic/empty", found: null };
+    await controlled(folders, "w14-missingDrive", () => located,
+      async ({ controller, calls, routes }) => {
+        const original = store.state.folder;
+        await controller.locate();
+        equal(store.state.ui.locate, located);
+        assert(store.state.folder === original, "An empty locate result became an installation");
+        equal(routes, []);
+        await controller.install(located.chosen);
+        equal(calls.map(call => call.name), ["install_locate"]);
+        equal(store.state.install.folder, located.chosen);
+        equal(store.state.install.status, null);
+        equal(store.state.install.plan, null);
+        equal(routes.map(route => route.id), ["w2"]);
+      });
+  });
+
+  await test("problem.the_empty_locate_state_offers_its_exact_folder", async () => {
+    await mounted(folders, "w14-locate-none", () => { throw new Error("Install there resolved another path"); },
+      async ({ calls, routes, view }) => {
+        const button = named("page.w14.installThere");
+        assert(button, "The empty locate result has no Install there choice");
+        button.click();
+        await settled();
+        equal(calls, []);
+        equal(store.state.install.folder, view.locate.chosen);
+        equal(routes.map(route => route.id), ["w2"]);
+      });
+  });
+
+  await test("problem.the_default_folder_action_uses_the_native_suggestion", async () => {
+    await controlled(folders, "w14-alphaInstall", () => ({ path: "/synthetic/default" }),
+      async ({ controller, calls, routes, view }) => {
+        await controller.action("useDefaultFolder", view.folder.problem);
+        equal(calls.map(call => call.name), ["install_default"]);
+        equal(store.state.install.folder, "/synthetic/default");
+        equal(routes.map(route => route.id), ["w2"]);
+      });
+  });
+
+  await test("problem.polling_keeps_an_unrelated_failure_and_retry_repeats_its_operation", async () => {
+    const failure = { code: "io.failed", rule: "io", args: { path: "/synthetic/launcher" },
+      actions: ["retry", "copyDetails"], detail: "the synthetic installed launcher did not start" };
+    let attempts = 0;
+    await controlled(folders, "w14-newerLauncher", (name, args, view) => {
+      if (name === "folder_open") return copy(view.folder);
+      if (++attempts === 1) throw failure;
+      return null;
+    }, async ({ controller, calls, view }) => {
+      await controller.action("openInstalledLauncher", view.folder.problem);
+      equal(controller.snapshot().error, failure);
+      await controller.refresh();
+      equal(controller.snapshot().error, failure);
+      await controller.action("retry", failure);
+      equal(calls.map(call => call.name), ["open_installed_launcher", "folder_open", "open_installed_launcher"]);
+      equal(controller.snapshot().error, null);
+    });
+  });
+
+  await test("problem.only_offered_actions_reach_native_commands", async () => {
+    await controlled(folders, "w14-newerLauncher", (name, args) => name === "game_launch"
+      ? { state: "running", folder: args.folder, pid: 77, startedAt: "synthetic", log: null, exit: null } : null,
+    async ({ controller, calls, view }) => {
+      await controller.action("chooseFolder", view.folder.problem);
+      equal(calls, []);
+      await controller.action("openInstalledLauncher", view.folder.problem);
+      await controller.action("openReleases", view.folder.problem);
+      await controller.action("play", view.folder.problem);
+      equal(calls, [
+        { name: "open_installed_launcher", args: { folder: view.folder.path } },
+        { name: "open_link", args: { id: "releases" } },
+        { name: "game_launch", args: { folder: view.folder.path } },
+      ]);
+      equal(store.state.game.state, "running");
+    });
+  });
+
+  await test("problem.repeated_actions_describe_the_problem_they_belong_to", async () => {
+    const error = { code: "io.failed", rule: "io", args: { path: "/synthetic/folder" },
+      actions: ["retry", "copyDetails"], detail: "synthetic read refused" };
+    await mounted(folders, "w14-missingDrive", () => { throw error; }, async () => {
+      named("action.retry").click();
+      await settled();
+      equal(root().querySelectorAll(".gdl-error").length, 2);
+      for (const block of root().querySelectorAll(".gdl-error")) {
+        for (const button of block.querySelectorAll("button")) {
+          equal(button.getAttribute("aria-describedby"), `${block.id}-message`);
+        }
+      }
+      equal(window.gdlCheck.audit().duplicateNames, []);
+    });
+  });
+
+  await test("problem.copy_details_keeps_the_original_native_problem", async () => {
+    const container = dom.el("div");
+    root().append(container);
+    try {
+      await controlled(folders, "w14-receiptInvalid", () => null,
+        async ({ controller, calls, view }) => {
+          root().append(container);
+          await controller.action("copyDetails", view.folder.problem, container);
+          equal(calls, [{ name: "diagnostics_copy", args: { folder: view.folder.path, lastError: view.folder.problem } }]);
+        });
+    } finally { container.remove(); }
+  });
+
+  await test("stopped.an_exit_shows_its_code_quick_duration_and_exact_log_tail", async () => {
+    const view = copy(fixture("w15a"));
+    view.game.exit.tail = ["synthetic <script> & line", "another synthetic line"];
+    await window.gdlCheck.show(view);
+    equal(root().querySelector("h1 .gdl-marble").textContent, words("page.w15a.title"));
+    assert(root().textContent.includes(words("error.game.exitedUnexpectedly.body")), "The exit explanation is absent");
+    assert(root().textContent.includes(words("page.w15a.code", { code: dom.A.count(view.game.exit.code) })), "The exit code is absent");
+    assert(root().textContent.includes(words("page.w15a.quick", { n: dom.A.count(1) })), "A half-second exit was not rounded up");
+    const log = technical("page.w15a.log");
+    assert(log, "The log tail has no named technical region");
+    equal(log.textContent, view.game.exit.tail.join("\n"));
+    equal(log.querySelector("script"), null);
+    equal(log.tabIndex, 0);
+    assert(log.parentElement.classList.contains("gdl-floor"), "The scrolling log has no stationary floor");
+    equal(root().querySelector("h2 .gdl-marble").textContent, words("page.w15a.log"));
+  });
+
+  await test("stopped.signal_and_zero_code_are_not_confused_with_absence", async () => {
+    for (const [code, signal, key, args] of [[0, null, "page.w15a.code", { code: dom.A.count(0) }],
+      [null, 15, "page.w15a.signal", { signal: dom.A.count(15) }]]) {
+      const view = copy(fixture("w15a"));
+      Object.assign(view.game.exit, { code, signal });
+      await window.gdlCheck.show(view);
+      assert(root().textContent.includes(words(key, args)), `The result lost ${key}`);
+      const other = key === "page.w15a.code" ? "page.w15a.signal" : "page.w15a.code";
+      assert(!root().textContent.includes(words(other, { code: dom.A.count(0), signal: dom.A.count(15) })),
+        "The page reported both a signal and an exit code");
+    }
+  });
+
+  await test("stopped.the_quick_exit_limit_is_exclusive_and_uses_seconds", async () => {
+    for (const [durationMs, quick] of [[0, 0], [1, 1], [1001, 2], [9999, 10], [10000, null]]) {
+      const view = copy(fixture("w15a"));
+      view.game.exit.durationMs = durationMs;
+      await window.gdlCheck.show(view);
+      if (quick !== null) assert(root().textContent.includes(words("page.w15a.quick", { n: dom.A.count(quick) })),
+        `The ${durationMs} ms exit lost its rounded duration`);
+      else assert(!root().textContent.includes(words("page.w15a.quick", { n: dom.A.count(10) })),
+        "An exit at ten seconds was called quick");
+    }
+  });
+
+  await test("stopped.a_failed_start_has_its_own_words_and_no_invented_exit", async () => {
+    const view = fixture("w15a-start-failed");
+    await window.gdlCheck.show(view);
+    assert(root().querySelector("h1").textContent.includes(words("error.game.startFailed.title")),
+      "A failed start was titled as a stopped game");
+    assert(root().textContent.includes(words("error.game.startFailed.body")), "A failed start lost its explanation");
+    assert(root().textContent.includes(words("page.w15a.noLog")), "The absent output is not explained");
+    assert(!root().textContent.includes(words("page.w15a.quick", { n: dom.A.count(0) })),
+      "A game that never started was said to have stopped after zero seconds");
+    equal(named("action.openLog"), undefined);
+    const details = [...root().querySelectorAll(".gdl-tech")].find(node =>
+      node.textContent.includes(view.game.exit.error.detail));
+    assert(details && !visible(details), "The start refusal detail is absent or shown before Details");
+  });
+
+  await test("stopped.open_log_is_offered_only_for_a_native_log", async () => {
+    for (const log of [null, "/synthetic/log"]) {
+      const view = copy(fixture("w15a"));
+      view.game.log = log;
+      await window.gdlCheck.show(view);
+      equal(Boolean(named("action.openLog")), Boolean(log));
+      const play = named("page.w15a.playAgain");
+      assert(play?.classList.contains("is-sel"), "Play again lost primary selection");
+      assert(named("action.copyDetails"), "Copy details is absent");
+      equal(technical("page.w15a.log")?.textContent, view.game.exit.tail.join("\n"));
+    }
+  });
+
+  await test("stopped.play_again_is_the_first_control_after_the_heading", async () => {
+    for (const id of ["w15a", "w15a-start-failed"]) {
+      await window.gdlCheck.show(fixture(id));
+      const first = [...root().querySelectorAll("main button, main [tabindex]")]
+        .find(node => node.tabIndex >= 0 && !node.disabled && visible(node));
+      assert(first === named("page.w15a.playAgain"), `${id} put a technical region before its primary action`);
+    }
+  });
+
+  await test("stopped.play_and_log_actions_stay_bound_to_the_games_folder", async () => {
+    const view = copy(fixture("w15a"));
+    view.game.folder = "/synthetic/game-that-stopped";
+    await controlled(stopped, view, (name, args) => name === "game_launch"
+      ? { state: "running", folder: args.folder, pid: 81, startedAt: "synthetic", log: "/synthetic/log", exit: null } : null,
+    async ({ controller, calls }) => {
+      await controller.openLog();
+      await controller.play();
+      equal(calls, [
+        { name: "open_location", args: { kind: "gameLog", folder: view.game.folder } },
+        { name: "game_launch", args: { folder: view.game.folder } },
+      ]);
+      equal(store.state.game.state, "running");
+    });
+  });
+
+  await test("stopped.pending_play_refuses_duplicates_and_disposal_discards_its_reply", async () => {
+    let finish;
+    await controlled(stopped, "w15a", () => new Promise(resolve => { finish = resolve; }),
+      async ({ controller, calls, view }) => {
+        const original = copy(store.state.game);
+        const pending = controller.play();
+        await controller.play();
+        equal(calls.length, 1);
+        equal(controller.snapshot().pending, true);
+        controller.dispose();
+        finish({ state: "running", folder: view.game.folder, pid: 91, startedAt: "synthetic", log: null, exit: null });
+        await pending;
+        equal(store.state.game, original);
+      });
+  });
+
+  await test("stopped.an_early_exit_wins_over_the_running_command_reply", async () => {
+    let finish;
+    await controlled(stopped, "w15a", () => new Promise(resolve => { finish = resolve; }),
+      async ({ controller, view }) => {
+        const pending = controller.play();
+        const ended = { ...copy(view.game), pid: 92, startedAt: "synthetic-new-game" };
+        store.event("game-state", ended);
+        finish({ ...ended, state: "running", exit: null });
+        await pending;
+        equal(store.state.game, ended);
+      });
+  });
+
+  await test("stopped.a_failed_retry_keeps_its_error_and_retry_targets_play", async () => {
+    const failure = copy(fixture("w15a-start-failed").game.exit.error);
+    let attempts = 0;
+    await controlled(stopped, "w15a", (name, args) => {
+      if (++attempts === 1) throw failure;
+      return { state: "running", folder: args.folder, pid: 93, startedAt: "synthetic", log: null, exit: null };
+    }, async ({ controller, calls }) => {
+      await controller.play();
+      equal(controller.snapshot().error, failure);
+      equal(controller.snapshot().pending, false);
+      await controller.action("retry", failure);
+      equal(calls.map(call => call.name), ["game_launch", "game_launch"]);
+      equal(store.state.game.state, "running");
+    });
+  });
+
+  await test("stopped.play_again_and_open_log_clicks_reach_the_native_commands", async () => {
+    await mounted(stopped, "w15a", (name, args) => name === "game_launch"
+      ? { state: "running", folder: args.folder, pid: 94, startedAt: "synthetic", log: null, exit: null } : null,
+    async ({ calls, view }) => {
+      named("action.openLog").click();
+      await settled();
+      named("page.w15a.playAgain").click();
+      await settled();
+      equal(calls, [
+        { name: "open_location", args: { kind: "gameLog", folder: view.game.folder } },
+        { name: "game_launch", args: { folder: view.game.folder } },
+      ]);
+    });
+  });
+
+  await test("stopped.a_failed_new_start_replaces_the_previous_runs_report", async () => {
+    const failure = copy(fixture("w15a-start-failed").game.exit.error);
+    await mounted(stopped, "w15a", () => { throw failure; }, async ({ calls, view }) => {
+      named("page.w15a.playAgain").click();
+      await settled();
+      equal(calls, [{ name: "game_launch", args: { folder: view.game.folder } }]);
+      assert(root().querySelector("h1").textContent.includes(words("error.game.startFailed.title")),
+        "The new start failure left the old exit's title");
+      assert(root().textContent.includes(words("error.game.startFailed.body")), "The new start failure is not explained");
+      assert(!root().textContent.includes(words("page.w15a.code", { code: dom.A.count(view.game.exit.code) })),
+        "A refused new start reported the previous run's code");
+      assert(!root().textContent.includes(words("page.w15a.quick", { n: dom.A.count(1) })),
+        "A refused new start reported the previous run's duration");
+      equal(technical("page.w15a.log"), undefined);
+      equal(named("action.openLog"), undefined);
+      assert(root().textContent.includes(words("page.w15a.noLog")), "The refused start kept the previous log");
+      const detail = [...root().querySelectorAll(".gdl-tech")].find(node => node.textContent.includes(failure.detail));
+      assert(detail && !visible(detail), "The new start's detail is not under Details");
+    });
+  });
+
+  await test("stopped.a_native_choose_folder_continuation_uses_the_locate_result", async () => {
+    const failure = { code: "game.missing", rule: "gameMissing", args: { executable: "/synthetic/game" },
+      actions: ["chooseFolder", "copyDetails"], detail: "the synthetic game was removed" };
+    for (const outcome of ["cancel", "found", "empty"]) {
+      const found = outcome === "found" ? { ...copy(fixture("w5-launch").folder), path: "/synthetic/replacement" } : null;
+      const located = { chosen: outcome === "cancel" ? null : "/synthetic/chosen", found };
+      await controlled(stopped, "w15a", name => {
+        if (name === "game_launch") throw failure;
+        return located;
+      }, async ({ controller, calls, routes }) => {
+        await controller.play();
+        equal(controller.snapshot().error, failure);
+        await controller.action("chooseFolder", failure);
+        equal(calls.map(call => call.name), ["game_launch", "install_locate"]);
+        if (outcome === "cancel") equal(routes, []);
+        else if (outcome === "found") {
+          equal(store.state.folder, found);
+          equal(routes.map(route => route.id), ["w5"]);
+        } else {
+          equal(store.state.ui.locate, located);
+          equal(routes.map(route => route.id), ["w1"]);
+        }
+      });
+    }
+  });
+
+  await test("stopped.copy_details_names_the_game_folder_and_last_exit_error", async () => {
+    const container = dom.el("div");
+    try {
+      await controlled(stopped, "w15a", () => null, async ({ controller, calls, view }) => {
+        root().append(container);
+        await controller.action("copyDetails", view.game.exit.error, container);
+        equal(calls, [{ name: "diagnostics_copy", args: { folder: view.game.folder, lastError: view.game.exit.error } }]);
+      });
+    } finally { container.remove(); }
+  });
+  await window.gdlCheck.show(fixture("w1"));
+});

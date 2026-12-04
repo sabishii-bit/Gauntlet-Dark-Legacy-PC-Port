@@ -48,6 +48,8 @@ js/main.js
 js/marble.js
 js/pages/w1.js
 js/pages/w13.js
+js/pages/w14.js
+js/pages/w15a.js
 js/pages/w17.js
 js/pages/w2.js
 js/pages/w3.js

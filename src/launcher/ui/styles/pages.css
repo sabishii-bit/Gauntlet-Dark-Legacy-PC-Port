@@ -71,10 +71,10 @@
   --report-action-gap: 1em;
 }
 
-.gdl-w8, .gdl-w13, .gdl-recovery-report, .gdl-notes-section { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; }
-.gdl-w8 .gdl-title, .gdl-w13 .gdl-title { text-align: center; }
-.gdl-w8 p, .gdl-w13 p { margin: 0; }
-.gdl-w8 .gdl-item, .gdl-w13 .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gdl-w8, .gdl-w13, .gdl-w14, .gdl-w15a, .gdl-recovery-report, .gdl-notes-section { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; }
+.gdl-w8 .gdl-title, .gdl-w13 .gdl-title, .gdl-w14 .gdl-title, .gdl-w15a .gdl-title { text-align: center; }
+.gdl-w8 p, .gdl-w13 p, .gdl-w14 p, .gdl-w15a p { margin: 0; }
+.gdl-w8 .gdl-item, .gdl-w13 .gdl-item, .gdl-w14 .gdl-item, .gdl-w15a .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .gdl-w8-acts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--report-action-gap); width: 100%; }
 
 /* Both installed pages present native paths without changing their copyable text. */
