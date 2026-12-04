@@ -1490,9 +1490,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     for (const outcome of ["cancelled", "found", "empty", "default"]) {
       await test(`${page}.a_launch_refusal_can_choose_a_folder_${outcome}`, async () => {
         const failure = outcome === "default"
-          ? { code: "folder.notDirectory", rule: "notDirectory", args: {},
+          ? { code: "folder.notDirectory", rule: "notDirectory", args: { path: pathOf(view) },
             actions: ["chooseFolder", "useDefaultFolder"], detail: "Synthetic folder refusal" }
-          : { code: "game.missing", rule: "missing", args: { executable: "synthetic-game" },
+          : { code: "game.missing", rule: "gameMissing", args: { executable: "synthetic-game" },
             actions: ["chooseFolder", "copyDetails"], detail: "Synthetic missing executable" };
         const chosen = "/synthetic/chosen";
         const found = { ...copy(launch.folder), path: chosen };
