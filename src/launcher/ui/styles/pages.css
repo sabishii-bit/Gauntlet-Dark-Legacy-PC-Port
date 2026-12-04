@@ -77,6 +77,22 @@
 .gdl-w8 .gdl-item, .gdl-w13 .gdl-item, .gdl-w14 .gdl-item, .gdl-w15a .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .gdl-w8-acts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--report-action-gap); width: 100%; }
 
+/* Expansion choices share the scroll's reading columns without enclosing frames. */
+.gdl-w6, .gdl-w7 { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; }
+.gdl-w6 .gdl-title, .gdl-w7 .gdl-title { text-align: center; }
+.gdl-w6 p, .gdl-w7 p { margin: 0; }
+.gdl-w6 .gdl-item, .gdl-w7 .gdl-item, .gdl-w7 .gdl-link, .gdl-w7-acts .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gdl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--step-column), 100%), 1fr)); gap: var(--report-action-gap) var(--step-column-gap); }
+.gdl-card { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; overflow-wrap: anywhere; }
+.gdl-card-title { font-size: var(--size-heading); margin: 0; }
+.gdl-card-eyebrow, .gdl-card-stamp { font-size: var(--size-small); }
+.gdl-card-stamp { display: flex; align-items: baseline; gap: var(--report-gap); }
+.gdl-card-facts { display: flex; flex-direction: column; gap: var(--w2-detail-line-gap); }
+.gdl-card-sizes, .gdl-card-sizes dd { margin: 0; }
+.gdl-card-actions { align-items: flex-start; }
+.gdl-w7-details:not([hidden]) { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; }
+.gdl-w7-acts { width: 100%; flex-direction: row; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--folder-gap); }
+
 /* Both installed pages present native paths without changing their copyable text. */
 .gdl-rows { margin: 0; padding: 0 0 var(--rows-bottom); display: grid; grid-template-columns: auto auto minmax(0, auto); justify-content: center; align-items: baseline; column-gap: var(--rows-column-gap); row-gap: var(--rows-gap); }
 .gdl-row { display: contents; }

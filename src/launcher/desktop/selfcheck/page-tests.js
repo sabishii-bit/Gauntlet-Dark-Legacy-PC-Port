@@ -4892,3 +4892,931 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   });
   await window.gdlCheck.show(fixture("w1"));
 });
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
+  const [store, router, ipc, cards, adding, marks] = await Promise.all([
+    import(new URL("js/store.js", location.href)),
+    import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+    import(new URL("js/pages/w6.js", location.href)),
+    import(new URL("js/pages/w7.js", location.href)),
+    import(new URL("js/components/marks.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const fixture = id => copy(states.find(view => view.id === id));
+  const root = () => document.getElementById("gdl-root");
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
+  const buttonName = node => node.getAttribute("aria-label") ?? node.querySelector(".gdl-label")?.textContent ?? node.textContent;
+  const named = (key, host = root()) => [...host.querySelectorAll("button")].find(node => buttonName(node) === words(key));
+  const cardNodes = () => [...root().querySelectorAll(".gdl-card")];
+  const cardWords = card => card.textContent;
+  const visible = node => {
+    for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) if (ancestor.hidden) return false;
+    return true;
+  };
+
+  /** A channel and every command reply remain synthetic, including accepted jobs. */
+  function recording(answer, view) {
+    const calls = [];
+    const channels = [];
+    const bridge = {
+      call: async (name, args) => { calls.push({ name, args }); return answer(name, args, view); },
+      channel: receive => { channels.push(receive); return { receive }; },
+    };
+    return { bridge, calls, channels };
+  }
+
+  /** The router keeps its preview controller apart from the controller under test. */
+  async function controlled(module, supplied, answer, task, options = {}) {
+    const view = typeof supplied === "string" ? fixture(supplied) : copy(supplied);
+    await window.gdlCheck.show(view);
+    router.go("w1");
+    const record = recording(answer, view);
+    const routes = [];
+    const alerts = [];
+    const controller = module.createController({ bridge: record.bridge, checking: false,
+      navigate: (id, params) => routes.push({ id, params }), alert: (...args) => alerts.push(args), ...options });
+    try { await task({ ...record, controller, routes, alerts, view }); }
+    finally { controller.dispose(); await window.gdlCheck.show(fixture("w1")); }
+  }
+
+  /** Rendered actions send their arguments through a recording bridge, never native IPC. */
+  async function mounted(module, supplied, answer, task) {
+    const view = typeof supplied === "string" ? fixture(supplied) : copy(supplied);
+    await window.gdlCheck.show(view);
+    router.go("w1");
+    const record = recording(answer, view);
+    const routes = [];
+    const unregister = router.register("expansion-actions-test", { ...module,
+      render: context => ({ ...module.render({ ...context, checking: true, bridge: record.bridge,
+        navigate: (id, params) => routes.push({ id, params }) }), id: "expansion-actions-test" }) });
+    try {
+      router.go("expansion-actions-test");
+      await settled();
+      await task({ ...record, routes, view });
+    } finally {
+      router.go("w1");
+      unregister();
+      await window.gdlCheck.show(fixture("w1"));
+    }
+  }
+
+  await test("expansions.every_supplied_state_has_named_floored_words_without_native_work", async () => {
+    const before = ipc.calls().length;
+    const views = states.filter(view => ["W6", "W7"].includes(view.page));
+    assert(views.some(view => view.page === "W6") && views.some(view => view.page === "W7"), "Expansion states are absent");
+    for (const view of views) {
+      await window.gdlCheck.show(view);
+      equal(ipc.calls().length, before);
+      equal(root().querySelectorAll("h1").length, 1);
+      assert(root().querySelectorAll(".is-sel").length <= 1, `${view.id} selected more than one action`);
+      equal(window.gdlCheck.missingStrings(), []);
+      const audit = window.gdlCheck.audit();
+      equal(audit.wordsWithoutFloor, []);
+      equal(audit.scrollingFloors, []);
+      equal(audit.stackedFloors, []);
+      equal(audit.references, []);
+      equal(audit.unnamedItems, []);
+    }
+  });
+
+  await test("expansions.cards_keep_native_action_order_and_leave_is_only_a_line", async () => {
+    for (const view of states.filter(value => value.page === "W6" && !value.confirm)) {
+      await window.gdlCheck.show(view);
+      const sections = cardNodes();
+      equal(sections.length, 2);
+      for (const [index, card] of view.cards.entries()) {
+        const section = sections[index];
+        const heading = section.querySelector("h2");
+        assert(section.matches("section.gdl-floor"), "A card lost its named section or floor");
+        equal(section.getAttribute("aria-labelledby"), heading.id);
+        assert(heading.textContent.includes(words(`value.expansion.${card.expansion}`)), "The expansions changed order");
+        const labels = [...section.querySelectorAll("button")].map(buttonName)
+          .filter(label => label !== words("common.details"));
+        equal(labels, card.actions.filter(action => action !== "leave").map(action => words(`card.action.${action}`)));
+        equal(Boolean(named("card.action.leave", section)), false);
+        equal(cardWords(section).includes(words("card.action.leave")), card.actions.includes("leave"));
+      }
+    }
+  });
+
+  await test("expansions.state_and_reason_never_invent_an_action", async () => {
+    const view = fixture("w6-on");
+    for (const card of view.cards) card.actions = [];
+    await window.gdlCheck.show(view);
+    for (const section of cardNodes()) equal(section.querySelectorAll("button").length, 0);
+  });
+
+  await test("expansions.a_native_reason_takes_the_place_of_the_general_state_line", async () => {
+    for (const view of states.filter(value => value.page === "W6" && !value.confirm)) {
+      await window.gdlCheck.show(view);
+      for (const [index, card] of view.cards.entries()) {
+        const text = cardWords(cardNodes()[index]);
+        assert(text.includes(words(`card.state.${card.state}.stamp`)), `${view.id} lost the state stamp`);
+        const key = card.reason ? `card.reason.${card.reason}` : `card.state.${card.state}.line`;
+        assert(text.includes(words(key)), `${view.id} lost its native reason`);
+        if (card.reason && words(key) !== words(`card.state.${card.state}.line`)) {
+          assert(!text.includes(words(`card.state.${card.state}.line`)), `${view.id} duplicated a different general explanation`);
+        }
+      }
+    }
+  });
+
+  await test("expansions.state_marks_are_decorative_and_match_their_meaning", async () => {
+    for (const state of ["absent", "installing", "on", "off", "damaged", "outdated", "shadowed", "foreign", "conflict", "newer", "unavailable"]) {
+      await window.gdlCheck.show(fixture(`w6-${state}`));
+      const shown = cardNodes()[0].querySelector("svg.gdl-mark");
+      const kind = state === "on" ? "tick" : ["off", "absent"].includes(state) ? "ring"
+        : ["newer", "unavailable"].includes(state) ? "cross" : "wedge";
+      equal([...shown.querySelectorAll("path")].map(node => node.getAttribute("d")),
+        [...marks.mark(kind).querySelectorAll("path")].map(node => node.getAttribute("d")));
+      equal(shown.getAttribute("aria-hidden"), "true");
+    }
+  });
+
+  await test("expansions.receipt_facts_are_supplied_values_and_omit_unknown_sizes", async () => {
+    const view = fixture("w6-on");
+    view.cards[0].receipt.sourceName = "<b>synthetic & name.z64</b>";
+    view.cards[1].receipt.sourceName = null;
+    view.cards[1].receipt.intact = false;
+    view.cards[1].receipt.remembersDump = false;
+    await window.gdlCheck.show(view);
+    for (const [index, card] of view.cards.entries()) {
+      const section = cardNodes()[index];
+      const receipt = card.receipt;
+      assert(cardWords(section).includes(words("card.added", { date: dom.A.date(receipt.installed) })), "The installed date changed");
+      assert(cardWords(section).includes(words("card.checked", { date: dom.A.date(receipt.checked) })), "The check date changed");
+      assert(cardWords(section).includes(words(receipt.intact ? "card.intact" : "card.damagedThen")), "The check's intact finding changed");
+      equal(cardWords(section).includes(words("card.remembers")), receipt.remembersDump);
+      assert(cardWords(section).includes(words("card.verified", { verified: dom.A.value("verified", receipt.verified) })), "Verification was guessed");
+      assert(!cardWords(section).includes(words("card.size", { size: dom.A.bytes(0, view.session.launcher.platform) })), "An unmeasured tree was called empty");
+    }
+    assert(cardWords(cardNodes()[0]).includes(view.cards[0].receipt.sourceName), "The source name lost literal characters");
+    equal(cardNodes()[0].querySelector("b"), null);
+  });
+
+  await test("expansions.conflicts_show_both_native_sizes_without_turning_unknown_into_zero", async () => {
+    const view = fixture("w6-conflict");
+    await window.gdlCheck.show(view);
+    const sizes = view.cards[0].sizes;
+    assert(cardWords(cardNodes()[0]).includes(words("card.sizes", {
+      on: dom.A.bytes(sizes.on.bytes, view.session.launcher.platform),
+      off: dom.A.bytes(sizes.off.bytes, view.session.launcher.platform),
+    })), "The conflict did not compare both sizes");
+    view.cards[0].sizes.off = null;
+    await window.gdlCheck.show(view);
+    assert(cardWords(cardNodes()[0]).includes(words("card.size", {
+      size: dom.A.bytes(sizes.on.bytes, view.session.launcher.platform),
+    })), "The measured tree lost its size when the other measurement failed");
+    assert(!cardWords(cardNodes()[0]).includes(words("card.size", { size: dom.A.bytes(0, view.session.launcher.platform) })),
+      "An unmeasured tree was called empty");
+  });
+
+  await test("expansions.other_copies_and_unmanaged_names_stay_visible", async () => {
+    const view = fixture("w6-shadowed");
+    view.cards[0].unknownNames = ["notes.txt", "<private>.txt"];
+    view.cards[0].variants = ["Extracted", "EXTRACTED.off"];
+    view.cards[0].cleanupPending = true;
+    await window.gdlCheck.show(view);
+    const text = cardWords(cardNodes()[0]);
+    assert(text.includes(words("card.used", { place: dom.A.value("place", view.cards[0].used.place) })), "The other copy's place is absent");
+    assert(text.includes(words("card.unknown", { names: dom.A.list(view.cards[0].unknownNames) })), "Unmanaged names are absent");
+    assert(text.includes(words("card.variants", { names: dom.A.list(view.cards[0].variants) })), "Case variants are absent");
+    assert(text.includes(words("card.cleanupPending")), "Pending cleanup is absent");
+  });
+
+  await test("expansions.the_reach_line_alone_keeps_its_draft_stamp", async () => {
+    const table = await (await fetch("strings/en.json")).json();
+    try {
+      await strings.load(async () => new Response(JSON.stringify({ ...table, meta: { ...table.meta, draft: false } }),
+        { headers: { "Content-Type": "application/json" } }));
+      await window.gdlCheck.show(fixture("w6-on"));
+      equal(root().querySelector(".gdl-draft")?.textContent, words("common.draft"));
+      const absent = fixture("w6-absent");
+      absent.cards = absent.cards.map(card => ({ ...copy(absent.cards[0]), expansion: card.expansion }));
+      await window.gdlCheck.show(absent);
+      equal(root().querySelector(".gdl-draft"), null);
+    } finally { await strings.load(); }
+  });
+
+  await test("expansions.every_confirmation_selects_and_focuses_its_safe_choice", async () => {
+    for (const [id, safe] of [["w6-confirm-remove", "dialog.remove.keep"], ["w6-confirm-keep", "dialog.keep.back"],
+      ["w6-confirm-forget", "dialog.forget.back"], ["w7-replace", "dialog.replace.back"],
+      ["w7-remove-then-add", "dialog.removeThenAdd.back"]]) {
+      await window.gdlCheck.show(fixture(id));
+      const modal = root().querySelector("dialog[open]");
+      assert(modal, `${id} did not open its confirmation`);
+      const choice = named(safe, modal);
+      equal(modal.querySelector("button"), choice);
+      assert(choice.classList.contains("is-sel"), `${id} selected the destructive choice`);
+      equal(document.activeElement, choice);
+      modal.dispatchEvent(new Event("cancel", { cancelable: true }));
+      await settled();
+      equal(root().querySelector("dialog[open]"), null);
+    }
+  });
+
+  await test("expansions.keep_names_the_discarded_size_or_leaves_it_unknown", async () => {
+    const view = fixture("w6-confirm-keep");
+    await window.gdlCheck.show(view);
+    assert(root().querySelector("dialog[open]").textContent.includes(words("dialog.keep.body", {
+      size: dom.A.bytes(view.changePlan.size.bytes, view.session.launcher.platform),
+    })), "Keep did not describe the discarded tree's measured size");
+    view.changePlan.size = null;
+    await window.gdlCheck.show(view);
+    assert(root().querySelector("dialog[open]").textContent.includes(words("dialog.keep.bodyNoSize")),
+      "Keep guessed a size after measurement failed");
+  });
+
+  await test("add_expansion.waiting_go_stays_focusable_with_its_reason", async () => {
+    for (const id of ["w7-empty", "w7-refused", "w7-short", "w7-remove-first"]) {
+      const view = fixture(id);
+      await window.gdlCheck.show(view);
+      const go = named(`page.w7.go.${view.ui.expansion.change}`);
+      assert(go && !go.disabled, `${id} removed Go from keyboard access`);
+      equal(go.getAttribute("aria-disabled"), "true");
+      const reason = document.getElementById(go.getAttribute("aria-describedby"));
+      assert(reason && reason.textContent.trim(), `${id} has no waiting reason`);
+    }
+    await window.gdlCheck.show(fixture("w7-fits"));
+    assert(named("page.w7.go.add").getAttribute("aria-disabled") !== "true", "A fitted plan still waits");
+  });
+
+  await test("add_expansion.remove_first_has_one_selected_removal_action", async () => {
+    const view = fixture("w7-remove-first");
+    await window.gdlCheck.show(view);
+    const removal = named("action.removeThenAdd");
+    assert(removal?.classList.contains("is-sel"), "Removal did not receive primary selection");
+    assert(!named("page.w7.go.repair").classList.contains("is-sel"), "The blocked repair remained selected too");
+    assert(root().textContent.includes(words("error.expansion.spaceForRepair.body", {
+      needed: dom.A.bytes(view.expansionPlan.neededBytes, view.session.launcher.platform),
+      available: dom.A.bytes(view.expansionPlan.availableBytes, view.session.launcher.platform),
+      freed: dom.A.bytes(view.expansionPlan.oldBytes, view.session.launcher.platform),
+    })), "The removal-first explanation lost its native byte values");
+  });
+
+  await test("add_expansion.a_short_plan_has_no_removal_offer", async () => {
+    await window.gdlCheck.show(fixture("w7-short"));
+    assert(root().textContent.includes(words("error.space.insufficient.title")), "The space refusal is absent");
+    equal(named("action.removeThenAdd"), undefined);
+  });
+
+  await test("add_expansion.the_recognised_title_is_literal_and_files_stay_under_details", async () => {
+    const view = fixture("w7-fits");
+    view.source.title = "<b>Synthetic & cartridge</b>";
+    await window.gdlCheck.show(view);
+    assert(root().textContent.includes(view.source.title), "The native title was changed");
+    equal(root().querySelector("main b"), null);
+    assert(root().textContent.includes(words("common.recognised")), "The native recognition is absent");
+    assert(root().textContent.includes(words("page.w7.files", { n: dom.A.count(view.source.files.length) })), "The file count changed");
+    const details = [...root().querySelectorAll(".gdl-tech")].find(node => node.textContent === view.source.files.join("\n"));
+    assert(details && !visible(details), "Source files are absent or exposed before Details");
+    named("common.details").click();
+    await settled();
+    const opened = [...root().querySelectorAll(".gdl-tech")].find(node => node.textContent === view.source.files.join("\n"));
+    assert(opened && visible(opened), "Details did not show the exact source paths");
+  });
+
+  await test("add_expansion.a_refused_dump_keeps_the_native_reason_and_file_help", async () => {
+    const view = fixture("w7-refused");
+    await window.gdlCheck.show(view);
+    assert(root().textContent.includes(words("page.w2.discRefusal")), "The refusal lead-in is absent");
+    assert(root().textContent.includes(words(`error.${view.source.problem.code}.body`)), "The native source refusal was replaced");
+    assert(named("page.w7.chooseAnother"), "A refused dump has no replacement chooser");
+    assert(named("common.whichFiles"), "A refused dump has no file help");
+  });
+
+  await test("add_expansion.drag_feedback_uses_the_native_event_and_clears_on_leave", async () => {
+    await window.gdlCheck.show(fixture("w7-empty"));
+    store.event("tauri://drag-enter", { position: { x: 10, y: 20 } });
+    await settled();
+    assert(root().textContent.includes(words("page.w7.dragOver")), "The drag did not show release feedback");
+    store.event("tauri://drag-leave", {});
+    await settled();
+    assert(!root().textContent.includes(words("page.w7.dragOver")), "Drag feedback survived leaving the page");
+  });
+
+  await test("add_expansion.pickers_identify_the_selected_slot_and_plan_only_the_native_source_path", async () => {
+    for (const expansion of ["n64", "dreamcast"]) {
+      const view = fixture(expansion === "n64" ? "w7-fits" : "w7-replace");
+      view.confirm = null;
+      await controlled(adding, view, name => name === "pick_source" ? view.source : view.expansionPlan,
+        async ({ controller, calls }) => {
+          await controller.chooseSource();
+          equal(calls, [
+            { name: "pick_source", args: { slot: expansion } },
+            { name: "plan_expansion", args: { folder: view.folder.path, platform: expansion, source: view.source.path } },
+          ]);
+          equal(store.state.expansion.plan, view.expansionPlan);
+        });
+    }
+  });
+
+  await test("add_expansion.cancelling_the_picker_keeps_the_previous_dump_and_plan", async () => {
+    await controlled(adding, "w7-fits", () => null, async ({ controller, calls }) => {
+      const before = copy(store.state.expansion);
+      await controller.chooseSource();
+      equal(store.state.expansion.source, before.source);
+      equal(store.state.expansion.plan, before.plan);
+      equal(store.state.expansion.sourceReading, false);
+      equal(calls.map(call => call.name), ["pick_source"]);
+    });
+  });
+
+  await test("add_expansion.a_pending_picker_cannot_be_opened_twice", async () => {
+    let finish;
+    await controlled(adding, "w7-empty", () => new Promise(resolve => { finish = resolve; }),
+      async ({ controller, calls }) => {
+        const pending = controller.chooseSource();
+        await controller.chooseSource();
+        equal(calls.length, 1);
+        equal(store.state.expansion.sourceReading, true);
+        finish(null);
+        await pending;
+        equal(store.state.expansion.sourceReading, false);
+      });
+  });
+
+  await test("add_expansion.only_the_latest_identified_dump_can_make_a_plan", async () => {
+    const resolvers = new Map();
+    const source = fixture("w7-fits").source;
+    const plan = fixture("w7-fits").expansionPlan;
+    await controlled(adding, "w7-empty", (name, args) => name === "source_identify"
+      ? new Promise(resolve => resolvers.set(args.path, resolve)) : plan,
+    async ({ controller, calls }) => {
+      const first = controller.source("/synthetic/first.z64");
+      const second = controller.source("/synthetic/second.z64");
+      resolvers.get("/synthetic/second.z64")({ ...source, path: "/synthetic/second.z64" });
+      await second;
+      resolvers.get("/synthetic/first.z64")({ ...source, path: "/synthetic/first.z64" });
+      await first;
+      equal(store.state.expansion.source.path, "/synthetic/second.z64");
+      equal(calls.filter(call => call.name === "plan_expansion").map(call => call.args.source), ["/synthetic/second.z64"]);
+    });
+  });
+
+  await test("add_expansion.a_late_plan_cannot_replace_the_newer_dumps_plan", async () => {
+    const resolvers = new Map();
+    const view = fixture("w7-fits");
+    await controlled(adding, "w7-empty", (name, args) => name === "source_identify"
+      ? { ...view.source, path: args.path } : new Promise(resolve => resolvers.set(args.source, resolve)),
+    async ({ controller }) => {
+      const first = controller.source("/synthetic/first.z64");
+      await settled();
+      const second = controller.source("/synthetic/second.z64");
+      await settled();
+      resolvers.get("/synthetic/second.z64")({ ...view.expansionPlan, planId: "p-second" });
+      await second;
+      resolvers.get("/synthetic/first.z64")({ ...view.expansionPlan, planId: "p-first" });
+      await first;
+      equal(store.state.expansion.plan.planId, "p-second");
+    });
+  });
+
+  await test("add_expansion.leaving_or_changing_folder_discards_a_source_reply", async () => {
+    for (const leave of ["dispose", "folder"]) {
+      let finish;
+      await controlled(adding, "w7-empty", () => new Promise(resolve => { finish = resolve; }),
+        async ({ controller, calls }) => {
+          const pending = controller.source("/synthetic/source.z64");
+          if (leave === "dispose") controller.dispose();
+          else store.set({ folder: { ...store.state.folder, path: "/synthetic/other-game" } });
+          finish(fixture("w7-fits").source);
+          await pending;
+          equal(store.state.expansion.source, null);
+          equal(calls.map(call => call.name), ["source_identify"]);
+        });
+    }
+  });
+
+  await test("add_expansion.refused_unchecked_and_other_slot_reports_cannot_be_planned", async () => {
+    for (const source of [fixture("w7-refused").source,
+      { ...fixture("w7-fits").source, verdict: "unchecked" },
+      { ...fixture("w7-fits").source, slot: "dreamcast" }]) {
+      await controlled(adding, "w7-empty", () => source, async ({ controller, calls }) => {
+        await controller.source(source.path);
+        await controller.start();
+        equal(calls.map(call => call.name), ["source_identify"]);
+        equal(store.state.expansion.plan, null);
+      });
+    }
+  });
+
+  await test("add_expansion.hidden_or_read_only_expansions_never_choose_plan_or_start", async () => {
+    for (const refusal of ["switch", "folder"]) {
+      const view = fixture("w7-fits");
+      if (refusal === "switch") view.session.expansionsShown = false;
+      else view.folder.canChange = false;
+      await controlled(adding, view, () => { throw new Error("No command is permitted"); },
+        async ({ controller, calls }) => {
+          await controller.chooseSource();
+          await controller.source("/synthetic/source.z64");
+          await controller.plan();
+          await controller.start();
+          controller.removeThenAdd();
+          await controller.confirm();
+          equal(calls, []);
+        });
+    }
+  });
+
+  await test("add_expansion.empty_short_and_remove_first_plans_cannot_start_the_install", async () => {
+    for (const id of ["w7-empty", "w7-refused", "w7-short", "w7-remove-first"]) {
+      await controlled(adding, id, () => null, async ({ controller, calls, routes }) => {
+        await controller.start();
+        equal(calls, []);
+        equal(routes, []);
+      });
+    }
+  });
+
+  await test("add_expansion.start_buffers_events_until_the_reply_and_refuses_a_second_click", async () => {
+    let finish;
+    const view = fixture("w7-fits");
+    await controlled(adding, view, (name, args) => {
+      args.events.receive({ kind: "started", jobId: "j-expansion", job: "expansionInstall", progress: "phase", phases: view.expansionPlan.phases });
+      args.events.receive({ kind: "phase", id: "unpack", unit: "bytes", cancellable: true });
+      return new Promise(resolve => { finish = resolve; });
+    }, async ({ controller, calls, routes }) => {
+      const pending = controller.start();
+      await controller.start();
+      equal(calls.length, 1);
+      equal(store.state.expansion.starting, true);
+      finish({ jobId: "j-expansion" });
+      await pending;
+      equal(calls[0].name, "job_start");
+      equal(calls[0].args.planId, view.expansionPlan.planId);
+      equal(store.state.job.kind, "expansionInstall");
+      equal(store.state.job.from, "w7");
+      equal(store.state.job.folder, view.folder.path);
+      equal(store.state.job.phase.id, "unpack");
+      equal(routes.map(route => route.id), ["w3"]);
+    });
+  });
+
+  await test("add_expansion.an_accepted_job_keeps_its_channel_after_the_page_is_left", async () => {
+    let finish;
+    await controlled(adding, "w7-fits", () => new Promise(resolve => { finish = resolve; }),
+      async ({ controller, channels, routes }) => {
+        const pending = controller.start();
+        controller.dispose();
+        finish({ jobId: "j-accepted" });
+        await pending;
+        channels[0]({ kind: "phase", id: "publish", unit: "none", cancellable: false });
+        equal(store.state.job.jobId, "j-accepted");
+        equal(store.state.job.phase.id, "publish");
+        equal(routes.map(route => route.id), ["w3"]);
+      });
+  });
+
+  await test("add_expansion.start_refusal_stays_on_its_page_and_invalidates_the_consumed_plan", async () => {
+    const failure = { code: "internal", rule: "planUnknown", args: {}, actions: ["retry", "copyDetails"], detail: "Synthetic expired plan" };
+    await controlled(adding, "w7-fits", () => { throw failure; }, async ({ controller, routes, alerts }) => {
+      await controller.start();
+      equal(store.state.expansion.error, failure);
+      equal(store.state.expansion.plan, null);
+      equal(store.state.expansion.starting, false);
+      equal(routes, []);
+      equal(alerts.length, 1);
+    });
+  });
+
+  await test("add_expansion.replace_waits_for_confirmation_and_cancel_starts_nothing", async () => {
+    const view = fixture("w7-replace");
+    view.confirm = null;
+    await controlled(adding, view, () => ({ jobId: "j-replace" }), async ({ controller, calls, routes }) => {
+      await controller.start();
+      equal(store.state.confirm, "replace");
+      equal(calls, []);
+      controller.cancel();
+      await controller.confirm();
+      equal(calls, []);
+      await controller.start();
+      await controller.confirm();
+      equal(calls.map(call => call.name), ["job_start"]);
+      equal(routes.map(route => route.id), ["w3"]);
+    });
+  });
+
+  await test("add_expansion.replace_consent_does_not_transfer_to_a_new_dump_or_plan", async () => {
+    for (const changed of ["source", "plan"]) {
+      const view = fixture("w7-replace");
+      view.confirm = null;
+      await controlled(adding, view, () => null, async ({ controller, calls }) => {
+        await controller.start();
+        const input = store.state.expansion;
+        store.set({ expansion: { ...input, [changed]: copy(input[changed]) } });
+        await controller.confirm();
+        equal(store.state.confirm, null);
+        equal(calls, []);
+      });
+    }
+  });
+
+  await test("add_expansion.removal_first_is_planned_only_after_consent_and_keeps_the_same_dump", async () => {
+    const removal = fixture("w6-confirm-remove").changePlan;
+    await controlled(adding, "w7-remove-first", name => name === "plan_expansion_change" ? removal : { jobId: "j-removal" },
+      async ({ controller, calls, routes, view }) => {
+        controller.removeThenAdd();
+        equal(store.state.confirm, "removeThenAdd");
+        equal(calls, []);
+        await controller.confirm();
+        equal(calls[0], { name: "plan_expansion_change", args: { folder: view.folder.path, platform: "n64", request: { kind: "remove" } } });
+        equal(calls[1].name, "job_start");
+        equal(calls[1].args.planId, removal.planId);
+        equal(store.state.job.kind, "expansionRemove");
+        equal(store.state.expansion.continuation, { folder: view.folder.path, source: view.source, expansion: "n64", jobId: "j-removal" });
+        equal(routes.map(route => route.id), ["w3"]);
+        equal(calls.filter(call => call.name === "plan_expansion"), []);
+      });
+  });
+
+  await test("add_expansion.a_refused_removal_never_plans_or_starts_an_add", async () => {
+    const failure = { code: "expansion.playerFilesInside", rule: "dumpInside", args: { path: "/synthetic/dump.z64" },
+      actions: ["chooseSource", "copyDetails"], detail: "Synthetic protected dump" };
+    await controlled(adding, "w7-remove-first", () => { throw failure; }, async ({ controller, calls, routes }) => {
+      controller.removeThenAdd();
+      await controller.confirm();
+      equal(calls.map(call => call.name), ["plan_expansion_change"]);
+      equal(store.state.expansion.error, failure);
+      equal(routes, []);
+      equal(store.state.expansion.continuation ?? null, null);
+    });
+  });
+
+  await test("add_expansion.returning_after_removal_replans_add_but_does_not_start_it", async () => {
+    const view = fixture("w7-remove-first");
+    await controlled(adding, view, () => fixture("w7-fits").expansionPlan,
+      async ({ controller, calls, routes }) => {
+        controller.mount({ removed: true });
+        await settled();
+        equal(store.state.expansion.change, "add");
+        equal(calls, [{ name: "plan_expansion", args: { folder: view.folder.path, platform: "n64", source: view.source.path } }]);
+        equal(routes, []);
+      });
+  });
+
+  await test("add_expansion.forwarded_paths_consume_only_the_first_without_joining_it", async () => {
+    const source = fixture("w7-fits").source;
+    await controlled(adding, "w7-empty", (name, args) => name === "source_identify" ? { ...source, path: args.path }
+      : fixture("w7-fits").expansionPlan, async ({ controller, calls }) => {
+      store.event("open-paths", { paths: ["/synthetic/first.z64", "/synthetic/second.z64"] });
+      controller.mount();
+      await settled();
+      equal(calls.filter(call => call.name === "source_identify"), [{ name: "source_identify", args: { path: "/synthetic/first.z64", slot: "n64" } }]);
+      equal(store.state.session.paths, []);
+    });
+  });
+
+  await test("add_expansion.the_other_slot_continuation_identifies_again_as_an_add", async () => {
+    const view = fixture("w7-replace");
+    await controlled(adding, "w7-empty", name => name === "source_identify" ? view.source : view.expansionPlan,
+      async ({ controller, calls }) => {
+        controller.mount({ slot: "dreamcast", path: view.source.path });
+        await settled();
+        equal(store.state.expansion.expansion, "dreamcast");
+        equal(store.state.expansion.change, "add");
+        equal(calls[0], { name: "source_identify", args: { path: view.source.path, slot: "dreamcast" } });
+      });
+  });
+
+  await test("add_expansion.refresh_keeps_its_label_while_the_native_plan_is_a_repair", async () => {
+    const view = fixture("w7-fits");
+    view.ui.expansion.change = "refresh";
+    view.expansionPlan.change = "repair";
+    await window.gdlCheck.show(view);
+    assert(root().querySelector("h1").textContent.includes(words("page.w7.title.refresh", { expansion: dom.A.value("expansion", "n64") })),
+      "Refresh lost the action the player selected");
+    assert(named("page.w7.go.refresh"), "Refresh was labelled by the library's change variant");
+  });
+
+  await test("add_expansion.a_real_go_click_starts_the_supplied_plan", async () => {
+    await mounted(adding, "w7-fits", () => ({ jobId: "j-click" }), async ({ calls, routes, view }) => {
+      named("page.w7.go.add").click();
+      await settled();
+      equal(calls.map(call => call.name), ["job_start"]);
+      equal(calls[0].args.planId, view.expansionPlan.planId);
+      equal(routes.map(route => route.id), ["w3"]);
+    });
+  });
+
+  await test("expansions.source_actions_open_the_selected_expansion_without_native_work", async () => {
+    for (const [id, action] of [["w6-absent", "add"], ["w6-damaged", "repair"],
+      ["w6-outdated", "refresh"], ["w6-foreign", "replace"]]) {
+      await controlled(cards, id, () => null, async ({ controller, calls, routes }) => {
+        await controller.cardAction("n64", action);
+        equal(calls, []);
+        equal(routes, [{ id: "w7", params: { expansion: "n64", change: action } }]);
+        equal(store.state.expansion.expansion, "n64");
+        equal(store.state.expansion.change, action);
+        equal(store.state.expansion.source, null);
+        equal(store.state.expansion.plan, null);
+      });
+    }
+  });
+
+  await test("expansions.unoffered_actions_and_leave_never_call_native_code", async () => {
+    for (const [id, actions] of [["w6-foreign-not-folder", ["adopt", "replace", "remove", "leave"]],
+      ["w6-damaged-receipt-unreadable", ["adopt", "check"]], ["w6-newer", ["keepOn", "keepOff", "remove"]]]) {
+      await controlled(cards, id, () => null, async ({ controller, calls, routes }) => {
+        for (const action of actions) await controller.cardAction("n64", action);
+        equal(calls, []);
+        equal(routes, []);
+      });
+    }
+  });
+
+  await test("expansions.switch_check_and_adopt_start_the_native_request_and_job_kind", async () => {
+    const cases = [["w6-off", "on", { kind: "enable", enabled: true }, "expansionToggle"],
+      ["w6-on", "off", { kind: "enable", enabled: false }, "expansionToggle"],
+      ["w6-on", "check", { kind: "check", tree: null }, "verify"],
+      ["w6-foreign", "adopt", { kind: "adopt" }, "expansionAdopt"]];
+    for (const [id, action, request, kind] of cases) {
+      const plan = { ...fixture("w6-confirm-remove").changePlan, request };
+      await controlled(cards, id, name => name === "plan_expansion_change" ? plan : { jobId: `j-${action}` },
+        async ({ controller, calls, routes, view }) => {
+          await controller.cardAction("n64", action);
+          equal(calls[0], { name: "plan_expansion_change", args: { folder: view.folder.path, platform: "n64", request } });
+          equal(calls[1].name, "job_start");
+          equal(calls[1].args.planId, plan.planId);
+          equal(store.state.job.kind, kind);
+          equal(store.state.job.from, "w6");
+          equal(store.state.confirm, null);
+          equal(routes.map(route => route.id), ["w3"]);
+        });
+    }
+  });
+
+  await test("expansions.remove_keep_and_forget_wait_for_consent_then_use_the_planned_request", async () => {
+    for (const [id, action, request] of [["w6-confirm-remove", "remove", { kind: "remove" }],
+      ["w6-confirm-keep", "keepOn", { kind: "keep", tree: "extracted" }],
+      ["w6-confirm-keep", "keepOff", { kind: "keep", tree: "extracted.off" }],
+      ["w6-confirm-forget", "forget", { kind: "forget" }]]) {
+      const view = fixture(id);
+      view.confirm = null;
+      const plan = { ...view.changePlan, request, tree: request.tree ?? null };
+      await controlled(cards, view, name => name === "plan_expansion_change" ? plan : { jobId: "j-confirmed" },
+        async ({ controller, calls, routes }) => {
+          await controller.cardAction("n64", action);
+          equal(calls, [{ name: "plan_expansion_change", args: { folder: view.folder.path, platform: "n64", request } }]);
+          equal(store.state.confirm, request.kind);
+          equal(routes, []);
+          await controller.confirm();
+          equal(calls.map(call => call.name), ["plan_expansion_change", "job_start"]);
+          equal(calls[1].args.planId, plan.planId);
+          equal(routes.map(route => route.id), ["w3"]);
+        });
+    }
+  });
+
+  await test("expansions.cancel_retires_its_confirmation_and_noop_plans_need_none", async () => {
+    for (const nothingToDo of [false, true]) {
+      const plan = { ...fixture("w6-confirm-remove").changePlan, nothingToDo };
+      await controlled(cards, "w6-on", name => name === "plan_expansion_change" ? plan : { jobId: "j-noop" },
+        async ({ controller, calls, routes }) => {
+          await controller.cardAction("n64", "remove");
+          if (!nothingToDo) {
+            controller.cancel();
+            await controller.confirm(plan);
+            equal(calls.map(call => call.name), ["plan_expansion_change"]);
+            equal(routes, []);
+          } else {
+            equal(calls.map(call => call.name), ["plan_expansion_change", "job_start"]);
+            equal(routes.map(route => route.id), ["w3"]);
+          }
+          equal(store.state.confirm, null);
+        });
+    }
+  });
+
+  await test("expansions.a_pending_plan_cannot_be_started_twice_or_accept_a_late_folder_reply", async () => {
+    let finish;
+    await controlled(cards, "w6-on", () => new Promise(resolve => { finish = resolve; }),
+      async ({ controller, calls, routes }) => {
+        const pending = controller.cardAction("n64", "remove");
+        await controller.cardAction("n64", "remove");
+        equal(calls.length, 1);
+        store.set({ folder: { ...store.state.folder, path: "/synthetic/other-game" } });
+        finish(fixture("w6-confirm-remove").changePlan);
+        await pending;
+        equal(store.state.expansion.plan, null);
+        equal(store.state.confirm, null);
+        equal(routes, []);
+      });
+  });
+
+  await test("expansions.the_plan_reply_must_match_the_expansion_and_request", async () => {
+    for (const mismatch of ["expansion", "request"]) {
+      const plan = fixture("w6-confirm-remove").changePlan;
+      if (mismatch === "expansion") plan.expansion = "dreamcast";
+      else plan.request = { kind: "adopt" };
+      await controlled(cards, "w6-on", () => plan, async ({ controller, calls, routes }) => {
+        await controller.cardAction("n64", "remove");
+        equal(calls.map(call => call.name), ["plan_expansion_change"]);
+        equal(store.state.expansion.plan, null);
+        equal(routes, []);
+      });
+    }
+  });
+
+  await test("expansions.a_refused_change_stays_on_the_originating_card", async () => {
+    const failure = { code: "folder.collision", rule: "present", args: { path: "/synthetic/expansion.json" },
+      actions: ["copyDetails"], detail: "Synthetic occupied receipt" };
+    await controlled(cards, "w6-foreign", () => { throw failure; }, async ({ controller, routes, alerts }) => {
+      await controller.cardAction("n64", "adopt");
+      equal(controller.snapshot().error, failure);
+      equal(controller.snapshot().errorExpansion, "n64");
+      equal(controller.snapshot().pending, false);
+      equal(routes, []);
+      equal(alerts.length, 1);
+    });
+    await mounted(cards, "w6-foreign", () => { throw failure; }, async () => {
+      named("card.action.adopt", cardNodes()[0]).click();
+      await settled();
+      assert(cardNodes()[0].querySelector(".gdl-error"), "The refusal is not on its card");
+      equal(cardNodes()[1].querySelector(".gdl-error"), null);
+      assert(root().querySelectorAll(".is-sel").length <= 1, "The refusal and card both selected an action");
+    });
+  });
+
+  await test("expansions.channel_events_before_the_start_reply_keep_the_card_origin", async () => {
+    const plan = { ...fixture("w6-confirm-remove").changePlan, request: { kind: "check", tree: null } };
+    await controlled(cards, "w6-on", (name, args) => {
+      if (name === "plan_expansion_change") return plan;
+      args.events.receive({ kind: "started", jobId: "j-check", job: "verify", progress: "phase", phases: plan.phases });
+      args.events.receive({ kind: "phase", id: "verify", unit: "bytes", cancellable: true });
+      return { jobId: "j-check" };
+    }, async ({ controller, routes }) => {
+      await controller.cardAction("n64", "check");
+      equal(store.state.job.from, "w6");
+      equal(store.state.job.kind, "verify");
+      equal(store.state.job.phase.id, "verify");
+      equal(routes.map(route => route.id), ["w3"]);
+    });
+  });
+
+  await test("expansions.open_task_attaches_to_running_work_and_otherwise_opens_recovery", async () => {
+    for (const running of [false, true]) {
+      await controlled(cards, "w6-installing", () => ({ attached: true }), async ({ controller, calls, routes }) => {
+        if (running) store.set({ job: { jobId: "j-running", kind: "expansionInstall", finished: null } });
+        await controller.cardAction("n64", "openTask");
+        equal(routes.map(route => route.id), [running ? "w3" : "w13"]);
+        equal(calls.map(call => call.name), running ? ["job_attach"] : []);
+        if (running) equal(calls[0].args.jobId, "j-running");
+      });
+    }
+  });
+
+  await test("expansions.newer_launcher_actions_use_only_native_openers", async () => {
+    await controlled(cards, "w6-newer", () => null, async ({ controller, calls, view, routes }) => {
+      await controller.cardAction("n64", "updateLauncher");
+      await controller.cardAction("n64", "openInstalledLauncher");
+      equal(calls, [{ name: "open_link", args: { id: "releases" } },
+        { name: "open_installed_launcher", args: { folder: view.folder.path } }]);
+      equal(routes, []);
+    });
+  });
+
+  await test("expansions.status_reads_discard_older_replies_and_keep_job_returned_cards", async () => {
+    const pending = [];
+    await controlled(cards, "w6-on", () => new Promise(resolve => pending.push(resolve)),
+      async ({ controller, view }) => {
+        const first = controller.read();
+        const second = controller.read();
+        const fresh = fixture("w6-off").cards;
+        pending[1](fresh);
+        await second;
+        pending[0](view.cards);
+        await first;
+        equal(store.state.cards, fresh);
+      });
+    await controlled(cards, "w6-on", () => fixture("w6-absent").cards, async ({ controller, view }) => {
+      const returned = { ...view.cards[0], cleanupPending: true };
+      store.set({ result: { kind: "expansionInstalled", expansion: "n64", change: "add", card: returned,
+        notices: [{ source: "expansion", rule: "cleanupLeft", code: "io.failed", args: {}, detail: "Synthetic leftover" }] } });
+      await controller.read({ preserveResult: true });
+      equal(store.state.cards.find(card => card.expansion === "n64"), returned);
+      equal(store.state.result.notices.length, 1);
+    });
+  });
+
+  await test("expansions.folder_refresh_reads_cards_again_without_repeating_a_confirmation", async () => {
+    const view = fixture("w6-on");
+    await controlled(cards, view, name => name === "expansions_status" ? view.cards : null,
+      async ({ controller, calls }) => {
+        controller.mount();
+        await settled();
+        const first = calls.filter(call => call.name === "expansions_status").length;
+        store.set({ folder: copy(store.state.folder) });
+        await settled();
+        equal(calls.filter(call => call.name === "expansions_status").length, first + 1);
+        equal(calls.filter(call => call.name === "job_start"), []);
+      });
+  });
+
+  await test("expansions.successful_removal_continues_once_with_the_same_dump", async () => {
+    const source = fixture("w7-fits").source;
+    await controlled(cards, "w6-absent", () => null, async ({ controller, routes, view, calls }) => {
+      store.set({ expansion: { ...store.state.expansion, continuation: { folder: view.folder.path, source,
+        expansion: "n64", jobId: "j-removal" } },
+      job: { jobId: "j-removal", kind: "expansionRemove", folder: view.folder.path, finished: {
+        outcome: "succeeded", result: { kind: "expansionRemoved", expansion: "n64", card: view.cards[0] },
+      } } });
+      controller.mount();
+      await settled();
+      equal(routes, [{ id: "w7", params: { removed: true } }]);
+      equal(store.state.expansion.source, source);
+      equal(store.state.expansion.change, "add");
+      equal(store.state.expansion.plan, null);
+      equal(store.state.expansion.continuation, null);
+      equal(calls, []);
+    });
+  });
+
+  await test("expansions.failed_or_unrelated_removal_never_continues_an_add", async () => {
+    for (const outcome of ["failed", "cancelled", "unrelated"]) {
+      await controlled(cards, "w6-absent", name => name === "expansions_status" ? fixture("w6-absent").cards : null,
+        async ({ controller, routes, view, calls }) => {
+          store.set({ expansion: { ...store.state.expansion, continuation: { folder: view.folder.path,
+            source: fixture("w7-fits").source, expansion: "n64", jobId: "j-removal" } },
+          job: { jobId: outcome === "unrelated" ? "j-other" : "j-removal", kind: "expansionRemove", folder: view.folder.path,
+            finished: { outcome: outcome === "unrelated" ? "succeeded" : outcome,
+              result: { kind: "expansionRemoved", expansion: "n64", card: view.cards[0] } } } });
+          controller.mount();
+          await settled();
+          equal(routes, []);
+          equal(calls.filter(call => ["plan_expansion", "job_start"].includes(call.name)), []);
+        });
+    }
+  });
+
+  await test("expansions.result_words_report_the_native_operation_and_check", async () => {
+    const checked = { tree: "extracted", intact: true, damageCount: 0 };
+    const cases = [
+      ...["add", "repair", "replace"].map((change, index) => [{ kind: "expansionInstalled", change },
+        ["added", "repaired", "replaced"][index], "expansionInstall"]),
+      [{ kind: "expansionRemoved", retired: ["extracted"] }, "removed", "expansionRemove"],
+      [{ kind: "expansionRemoved", retired: ["extracted.off"], checked }, "kept", "expansionRemove"],
+      [{ kind: "expansionSwitched", tree: "extracted", renamed: true }, "switchedOn", "expansionToggle"],
+      [{ kind: "expansionSwitched", tree: "extracted.off", renamed: true }, "switchedOff", "expansionToggle"],
+      [{ kind: "expansionChecked", checked }, "checkedWhole", "verify"],
+      [{ kind: "expansionChecked", checked: { ...checked, intact: false, damageCount: 2 } }, "checkedDamaged", "verify"],
+      [{ kind: "expansionRecorded" }, "adopted", "expansionAdopt"],
+      [{ kind: "expansionRecorded" }, "forgotten", "expansionForget"],
+    ];
+    for (const [result, key, kind] of cases) {
+      await window.gdlCheck.show(fixture("w6-on"));
+      store.set({ result: { ...result, expansion: "n64", notices: [] }, job: { kind } });
+      await settled();
+      const args = { expansion: dom.A.value("expansion", "n64"), tree: dom.A.value("tree", "extracted"),
+        n: dom.A.count(result.checked?.damageCount ?? 0) };
+      const note = root().querySelector("#w6-result");
+      assert(note?.textContent.includes(words(`page.w6.result.${key}`, args)), `The ${key} result was lost`);
+      equal(window.gdlCheck.missingStrings(), []);
+    }
+  });
+
+  await test("expansions.noop_results_never_claim_deletion_or_renaming", async () => {
+    for (const result of [{ kind: "expansionRemoved", retired: [], checked: null },
+      { kind: "expansionSwitched", tree: "extracted", renamed: false },
+      { kind: "expansionSwitched", tree: "extracted.off", renamed: false }]) {
+      await window.gdlCheck.show(fixture("w6-on"));
+      store.set({ result: { ...result, expansion: "n64", notices: [] } });
+      await settled();
+      equal(root().querySelector("#w6-result"), null);
+    }
+    await window.gdlCheck.show(fixture("w6-conflict"));
+    store.set({ result: { kind: "expansionRemoved", expansion: "n64", retired: [], notices: [],
+      checked: { tree: "extracted", intact: false, damageCount: 3 } } });
+    await settled();
+    const note = root().querySelector("#w6-result");
+    assert(note?.textContent.includes(words("page.w6.result.checkedDamaged", {
+      expansion: dom.A.value("expansion", "n64"), n: dom.A.count(3) })), "The refused keep lost its recorded check");
+    assert(!note.textContent.includes(words("page.w6.result.kept", { tree: dom.A.value("tree", "extracted") })),
+      "A refused keep claimed to delete a tree");
+  });
+
+  await test("expansions.failed_jobs_return_their_error_without_restarting_work", async () => {
+    const failure = { code: "internal", rule: "planUnknown", args: {}, actions: ["retry", "copyDetails"],
+      detail: "Synthetic finished job refusal" };
+    for (const [module, id, from, kind] of [[cards, "w6-on", "w6", "expansionRemove"],
+      [adding, "w7-fits", "w7", "expansionInstall"]]) {
+      await controlled(module, id, name => name === "expansions_status" ? fixture("w6-on").cards : null,
+        async ({ controller, view, calls, routes }) => {
+          store.set({ expansion: { ...store.state.expansion, expansion: "n64", cardAction: "remove", plan: null },
+            job: { jobId: "j-failed", kind, from, folder: view.folder.path,
+              finished: { outcome: "failed", error: failure, result: null } } });
+          controller.mount();
+          await settled();
+          equal(controller.snapshot().error, failure);
+          if (from === "w6") equal(controller.snapshot().errorExpansion, "n64");
+          equal(calls.filter(call => ["plan_expansion", "plan_expansion_change", "job_start"].includes(call.name)), []);
+          equal(routes, []);
+        });
+    }
+  });
+
+  await window.gdlCheck.show(fixture("w1"));
+});

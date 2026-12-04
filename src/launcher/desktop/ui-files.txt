@@ -23,6 +23,7 @@ index.html
 js/art.js
 js/check.js
 js/components/bar.js
+js/components/card.js
 js/components/dialog.js
 js/components/drop.js
 js/components/error.js
@@ -55,6 +56,8 @@ js/pages/w2.js
 js/pages/w3.js
 js/pages/w4.js
 js/pages/w5.js
+js/pages/w6.js
+js/pages/w7.js
 js/pages/w8.js
 js/router.js
 js/store.js
