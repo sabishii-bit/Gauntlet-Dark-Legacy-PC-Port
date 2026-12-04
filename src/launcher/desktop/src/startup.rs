@@ -12,7 +12,7 @@ use gdl_install::{Previous, RetiredSweep, Unsupported};
 use gdl_release::{FeedConfig, Platform, Version};
 use gdl_session::handing_over::{self, AfterUpdate};
 use gdl_session::headless::{self, OwnFile};
-use gdl_session::log::{LauncherLog, Level};
+use gdl_session::log::{LauncherLog, Level, MAX_LOG_LINE_BYTES};
 use gdl_session::privilege::{self, Privilege, StartMode};
 use gdl_session::session::{Session, SessionEnv, StartHint};
 use gdl_session::window_args::{self, WindowArgs};
@@ -24,9 +24,52 @@ const FEATURES: &[&str] = &[];
 const USER_FOLDERS_MARKER: &str = ".gdl-user-folders-v1";
 /// This environment override takes precedence over an explicit WebView2 profile directory.
 const WEBVIEW_PROFILE_OVERRIDE: &str = "WEBVIEW2_USER_DATA_FOLDER";
+/// Bounds warnings retained before the session supplies a safe per-user log destination.
+const MAX_STARTUP_RECORDS: usize = 64;
 
 type Environment = Vec<(OsString, OsString)>;
-type PanicLog = Arc<Mutex<Arc<LauncherLog>>>;
+type PanicLog = Arc<Mutex<StartupLog>>;
+
+/// Early diagnostics stay in their explicit file; otherwise they wait for the session log.
+struct StartupLog {
+    target: Arc<LauncherLog>,
+    pending: Option<Vec<(Level, String)>>,
+}
+
+impl StartupLog {
+    fn new() -> Self {
+        Self {
+            target: Arc::new(LauncherLog::new(Path::new(""))),
+            pending: Some(Vec::new()),
+        }
+    }
+
+    fn record(&mut self, level: Level, text: &str) -> Arc<LauncherLog> {
+        if let Some(pending) = &mut self.pending {
+            if pending.len() == MAX_STARTUP_RECORDS {
+                pending.remove(0);
+            }
+            let mut end = text.len().min(MAX_LOG_LINE_BYTES);
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            pending.push((level, text[..end].to_owned()));
+        }
+        self.target.clone()
+    }
+}
+
+/// Switches routing once, replaying only records without an earlier explicit destination.
+fn install_session_log(route: &PanicLog, target: Arc<LauncherLog>) {
+    let pending = {
+        let mut route = route.lock().unwrap_or_else(|error| error.into_inner());
+        route.target = target.clone();
+        route.pending.take().unwrap_or_default()
+    };
+    for (level, text) in pending {
+        target.line(level, &text);
+    }
+}
 
 /// The handle and environment survive dispatch and belong to the eventual session.
 struct Start {
@@ -70,7 +113,7 @@ trait System {
 
 pub(crate) fn run() -> ExitCode {
     let mut system = Native {
-        log: Arc::new(Mutex::new(Arc::new(LauncherLog::new(Path::new(""))))),
+        log: Arc::new(Mutex::new(StartupLog::new())),
     };
     ExitCode::from(dispatch(&mut system))
 }
@@ -359,10 +402,17 @@ impl System for Native {
     }
     fn diagnostic(&mut self, path: Option<&Path>) {
         if let Some(path) = path {
-            self.log
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .also_to(path);
+            let pending = {
+                let mut route = self.log.lock().unwrap_or_else(|error| error.into_inner());
+                route.target.also_to(path);
+                (
+                    route.target.clone(),
+                    route.pending.take().unwrap_or_default(),
+                )
+            };
+            for (level, text) in pending.1 {
+                pending.0.line(level, &text);
+            }
         }
     }
     fn log(&mut self, level: Level, text: &str) {
@@ -370,7 +420,7 @@ impl System for Native {
             .log
             .lock()
             .unwrap_or_else(|error| error.into_inner())
-            .clone();
+            .record(level, text);
         log.line(level, text);
     }
     fn output(&mut self, text: &str, error: bool) {
@@ -458,8 +508,7 @@ impl System for Native {
                     &start.args,
                     start.hint,
                 );
-                *panic_log.lock().unwrap_or_else(|error| error.into_inner()) =
-                    session.log().clone();
+                install_session_log(&panic_log, session.log().clone());
                 app.manage(session);
                 Ok(())
             })
@@ -470,9 +519,13 @@ impl System for Native {
 
 fn report_panic(log: &PanicLog, text: &str) {
     // Do not hold the routing lock while writing the log or calling the old hook.
-    let target = log.try_lock().ok().map(|target| target.clone());
+    let text = format!("Panic: {text}");
+    let target = log
+        .try_lock()
+        .ok()
+        .map(|mut route| route.record(Level::Error, &text));
     if let Some(target) = target {
-        target.line(Level::Error, &format!("Panic: {text}"));
+        target.line(Level::Error, &text);
     }
 }
 
@@ -1014,7 +1067,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let diagnostic = root.path().join("diagnostic.log");
         let mut native = Native {
-            log: Arc::new(Mutex::new(Arc::new(LauncherLog::new(Path::new(""))))),
+            log: Arc::new(Mutex::new(StartupLog::new())),
         };
         native.diagnostic(Some(&diagnostic));
         native.log(Level::Warn, "before session");
@@ -1024,11 +1077,11 @@ mod tests {
         fs::create_dir(&local).unwrap();
         let log = Arc::new(LauncherLog::new(&local));
         log.also_to(&diagnostic);
-        *native.log.lock().unwrap() = log;
+        install_session_log(&native.log, log);
         report_panic(&native.log, "session panic");
         let text = fs::read_to_string(&diagnostic).unwrap();
         for line in ["before session", "early panic", "session panic"] {
-            assert!(text.contains(line));
+            assert_eq!(text.matches(line).count(), 1, "{text}");
         }
         let files: Vec<_> = fs::read_dir(local.join("logs"))
             .unwrap()
@@ -1040,6 +1093,45 @@ mod tests {
                 .unwrap()
                 .contains("session panic")
         );
+    }
+
+    #[test]
+    fn early_warnings_without_a_diagnostic_file_reach_the_session_log() {
+        let root = tempfile::tempdir().unwrap();
+        let mut native = Native {
+            log: Arc::new(Mutex::new(StartupLog::new())),
+        };
+        native.diagnostic(None);
+        native.log(Level::Warn, "Unknown WebView2 version: synthetic");
+        report_panic(&native.log, "before session");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        let log = Arc::new(LauncherLog::new(root.path()));
+        install_session_log(&native.log, log.clone());
+        install_session_log(&native.log, log.clone());
+        native.log(Level::Info, "session ready");
+        let lines = log.tail(MAX_STARTUP_RECORDS);
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("warn Unknown WebView2 version: synthetic"));
+        assert!(lines[1].contains("error Panic: before session"));
+        assert!(lines[2].contains("info session ready"));
+    }
+
+    #[test]
+    fn early_records_have_count_and_utf8_byte_bounds() {
+        let mut route = StartupLog::new();
+        route.record(Level::Info, "oldest");
+        let long = "界".repeat(MAX_LOG_LINE_BYTES);
+        for _ in 0..MAX_STARTUP_RECORDS {
+            route.record(Level::Warn, &long);
+        }
+        let pending = route.pending.as_ref().unwrap();
+        assert_eq!(pending.len(), MAX_STARTUP_RECORDS);
+        for (level, text) in pending {
+            assert_eq!(*level, Level::Warn);
+            assert!(!text.is_empty());
+            assert!(text.len() <= MAX_LOG_LINE_BYTES);
+            assert!(long.starts_with(text));
+        }
     }
 
     #[test]
