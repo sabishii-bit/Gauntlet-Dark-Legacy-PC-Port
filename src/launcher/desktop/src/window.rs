@@ -477,6 +477,7 @@ impl WindowSlot {
         lock(&self.0).page_ready = false;
     }
 
+    #[cfg(test)]
     pub(crate) fn is_closing(&self) -> bool {
         let slot = lock(&self.0);
         slot.life.closing || slot.life.destroying || slot.life.exiting
@@ -509,15 +510,51 @@ impl WindowSlot {
         }))
     }
 
-    /// Once exit is admitted, delayed IPC cannot reserve new work before the runtime departs.
-    fn prevent_exit(&self, code: Option<i32>, window_present: bool) -> bool {
+    /// Routing and exit admission use the same lock as work, before any native callback runs.
+    fn lifecycle_actions(
+        &self,
+        event: crate::lifecycle::Event<'_>,
+        enabled: bool,
+        window_present: bool,
+    ) -> crate::lifecycle::Actions {
         let mut slot = lock(&self.0);
-        let prevent = slot.life.work.is_some()
-            || (code.is_none() && (slot.life.keeps_process() || window_present));
-        if !prevent {
+        let life = &slot.life;
+        let mut actions = crate::lifecycle::Actions::default();
+        crate::lifecycle::dispatch(
+            event,
+            crate::lifecycle::State {
+                enabled,
+                window_present,
+                job_active: life
+                    .work
+                    .as_ref()
+                    .is_some_and(|work| work.kind == WorkKind::Job),
+                hand_over_active: life
+                    .work
+                    .as_ref()
+                    .is_some_and(|work| work.kind == WorkKind::HandOver),
+                game_active: life.game.is_some(),
+                launching: life.launching,
+            },
+            &mut actions,
+        );
+        if enabled
+            && matches!(event, crate::lifecycle::Event::ExitRequested { .. })
+            && !actions.prevented_exit()
+        {
             slot.life.exiting = true;
         }
-        prevent
+        actions
+    }
+
+    #[cfg(test)]
+    fn prevent_exit(&self, code: Option<i32>, window_present: bool) -> bool {
+        self.lifecycle_actions(
+            crate::lifecycle::Event::ExitRequested { code },
+            true,
+            window_present,
+        )
+        .prevented_exit()
     }
 
     /// Repeated native close requests share one cancellation and completion continuation.
@@ -869,6 +906,7 @@ impl WindowLife {
         Ok(())
     }
 
+    #[cfg(test)]
     fn keeps_process(&self) -> bool {
         self.game.is_some() || self.launching || self.work.is_some()
     }
@@ -972,39 +1010,80 @@ fn after_destroy(slot: &WindowSlot, window: &dyn GameWindow, log: &LauncherLog) 
 
 /// Called after plugins have released their locks, so rebuilding can safely register a web view.
 pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: tauri::RunEvent) {
+    route_event(
+        app,
+        crate::lifecycle::Event::from_native(&event),
+        || {
+            if let tauri::RunEvent::WindowEvent {
+                event: tauri::WindowEvent::CloseRequested { api, .. },
+                ..
+            } = &event
+            {
+                api.prevent_close();
+            }
+        },
+        || {
+            if let tauri::RunEvent::ExitRequested { api, .. } = &event {
+                api.prevent_exit();
+            }
+        },
+    );
+}
+
+/// Mock callers record native prevention while sharing the real close and destruction effects.
+pub(crate) fn route_event<R: Runtime>(
+    app: &AppHandle<R>,
+    event: crate::lifecycle::Event<'_>,
+    prevent_close: impl FnMut(),
+    prevent_exit: impl FnMut(),
+) {
     let Some(services) = app.try_state::<crate::commands::Services>() else {
         return;
     };
-    if services.mode != crate::commands::RunMode::Window {
-        return;
-    }
     let slot = app.state::<Arc<WindowSlot>>();
-    match event {
-        tauri::RunEvent::WindowEvent {
-            label,
-            event: tauri::WindowEvent::CloseRequested { api, .. },
-            ..
-        } if label == WINDOW_LABEL => {
-            api.prevent_close();
-            crate::commands::close_requested(app.clone());
-        }
-        tauri::RunEvent::WindowEvent {
-            label,
-            event: tauri::WindowEvent::Destroyed,
-            ..
-        } if label == WINDOW_LABEL => {
-            after_destroy(
-                &slot,
-                services.game_window(app).as_ref(),
-                services.session.log(),
-            );
-        }
-        tauri::RunEvent::ExitRequested { code, api, .. } => {
-            if slot.prevent_exit(code, app.get_webview_window(WINDOW_LABEL).is_some()) {
-                api.prevent_exit();
-            }
-        }
-        _ => {}
+    let actions = slot.lifecycle_actions(
+        event,
+        services.mode == crate::commands::RunMode::Window,
+        app.get_webview_window(WINDOW_LABEL).is_some(),
+    );
+    actions.apply(&mut LifecycleEffects {
+        app,
+        slot: slot.inner().as_ref(),
+        services: &services,
+        prevent_close,
+        prevent_exit,
+    });
+}
+
+struct LifecycleEffects<'a, R: Runtime, C, E> {
+    app: &'a AppHandle<R>,
+    slot: &'a WindowSlot,
+    services: &'a crate::commands::Services,
+    prevent_close: C,
+    prevent_exit: E,
+}
+
+impl<R: Runtime, C: FnMut(), E: FnMut()> crate::lifecycle::Effects
+    for LifecycleEffects<'_, R, C, E>
+{
+    fn prevent_close(&mut self) {
+        (self.prevent_close)();
+    }
+
+    fn request_close(&mut self) {
+        crate::commands::close_requested(self.app.clone());
+    }
+
+    fn after_destroyed(&mut self) {
+        after_destroy(
+            self.slot,
+            self.services.game_window(self.app).as_ref(),
+            self.services.session.log(),
+        );
+    }
+
+    fn prevent_exit(&mut self) {
+        (self.prevent_exit)();
     }
 }
 
@@ -2550,5 +2629,26 @@ pub(crate) mod game_tests {
         assert!(source.contains("thread::sleep(GAME_WINDOW_LINGER)"));
         assert!(source.contains("window.destroy()"));
         assert!(!source.contains("window.close()"));
+        let adapter = source
+            .split("pub(crate) fn on_event")
+            .nth(1)
+            .unwrap()
+            .split("/// Mock callers")
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            adapter.contains(concat!(
+                "route_event( app, crate::lifecycle::Event::from_native(&event), || { ",
+                "if let tauri::RunEvent::WindowEvent { ",
+                "event: tauri::WindowEvent::CloseRequested { api, .. }, .. } = &event { ",
+                "api.prevent_close(); } }, || { ",
+                "if let tauri::RunEvent::ExitRequested { api, .. } = &event { ",
+                "api.prevent_exit(); } }, );"
+            )),
+            "native request APIs must remain bound to their recorded prevention callbacks"
+        );
     }
 }

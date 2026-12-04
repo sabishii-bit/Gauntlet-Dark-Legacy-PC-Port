@@ -9,6 +9,7 @@ mod front_end_guard;
 mod commands;
 mod dialogs;
 mod events;
+mod lifecycle;
 mod opening;
 mod platform;
 mod single_instance;

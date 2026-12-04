@@ -1293,6 +1293,40 @@ mod tests {
             Self::call_from(&self.window, command, args)
         }
 
+        fn close_request(&self, label: &str) -> usize {
+            let mut prevented = 0;
+            crate::window::route_event(
+                self.app.handle(),
+                crate::lifecycle::Event::CloseRequested { label },
+                || prevented += 1,
+                || panic!("a close cannot prevent an exit request"),
+            );
+            prevented
+        }
+
+        fn exit_request(&self, code: Option<i32>) -> usize {
+            let mut prevented = 0;
+            crate::window::route_event(
+                self.app.handle(),
+                crate::lifecycle::Event::ExitRequested { code },
+                || panic!("an exit cannot prevent a close request"),
+                || prevented += 1,
+            );
+            prevented
+        }
+
+        fn destroyed(&self) {
+            self.game_window.set_exists(false);
+            crate::window::route_event(
+                self.app.handle(),
+                crate::lifecycle::Event::Destroyed {
+                    label: crate::window::WINDOW_LABEL,
+                },
+                || panic!("destruction cannot prevent a close request"),
+                || panic!("destruction cannot prevent an exit request"),
+            );
+        }
+
         fn call_from(
             window: &WebviewWindow<MockRuntime>,
             command: &str,
@@ -1653,10 +1687,7 @@ mod tests {
         assert_eq!(harness.game_window.linger_count(), 1);
         assert_eq!(harness.game_window.states().len(), 1);
         harness.game_window.run_linger();
-        harness.game_window.complete_destroy(
-            &harness.app.state::<Arc<crate::window::WindowSlot>>(),
-            harness.session.log(),
-        );
+        harness.destroyed();
         harness.game_hold.as_mut().unwrap().release().unwrap();
         let ended = harness.game_window.wait_for_exit(1);
         assert_eq!(ended.state, "exited");
@@ -2141,7 +2172,8 @@ mod tests {
         harness.app.listen("closing", move |event| {
             let _ = sent.send(serde_json::from_str::<Value>(event.payload()).unwrap());
         });
-        super::close_requested(harness.app.handle().clone());
+        assert_eq!(harness.close_request("other"), 0);
+        assert_eq!(harness.close_request(crate::window::WINDOW_LABEL), 1);
         let closing = received.recv_timeout(WAIT).unwrap();
         assert_eq!(closing, json!({"jobId":answer["jobId"],"cancelled":true}));
         drop(held);
@@ -2161,7 +2193,7 @@ mod tests {
             1
         );
         assert!(journal.is_file());
-        super::close_requested(harness.app.handle().clone());
+        assert_eq!(harness.close_request(crate::window::WINDOW_LABEL), 1);
         assert!(received.try_recv().is_err());
     }
 
@@ -2182,6 +2214,8 @@ mod tests {
             )
             .unwrap();
         assert!(harness.messages.wait_for(81, "hold"));
+        assert_eq!(harness.exit_request(None), 1);
+        assert_eq!(harness.exit_request(Some(0)), 1);
         let later = harness.folder("later-launcher");
         let platform = Platform::of_this_build().unwrap();
         InstallFixture::write(&later, RuntimeFiles::standard(platform.as_str(), "2.0.0")).unwrap();
@@ -2196,6 +2230,8 @@ mod tests {
         assert!(harness.hand_over.calls.lock().unwrap().is_empty());
         drop(held);
         assert!(harness.messages.wait_for(81, "finished"));
+        assert_eq!(harness.exit_request(None), 1);
+        assert_eq!(harness.exit_request(Some(0)), 1);
         assert_rule(open(), "jobRunning");
         assert!(harness.hand_over.calls.lock().unwrap().is_empty());
         drop(terminal);
@@ -2375,7 +2411,7 @@ mod tests {
         harness.app.listen("closing", move |event| {
             let _ = sent.send(serde_json::from_str::<Value>(event.payload()).unwrap());
         });
-        super::close_requested(harness.app.handle().clone());
+        assert_eq!(harness.close_request(crate::window::WINDOW_LABEL), 1);
         assert_eq!(
             received.recv_timeout(WAIT).unwrap(),
             json!({"jobId":started["jobId"],"cancelled":false})
@@ -2389,6 +2425,38 @@ mod tests {
             harness.messages.channel(85).last().unwrap()["outcome"],
             "succeeded"
         );
+    }
+
+    #[test]
+    fn native_routing_isolates_check_modes_and_closes_admission_after_exit() {
+        for mode in [RunMode::Check, RunMode::Preview] {
+            let harness = Harness::new(mode);
+            assert_eq!(harness.close_request(crate::window::WINDOW_LABEL), 0);
+            assert_eq!(harness.exit_request(None), 0);
+            assert_eq!(harness.exit_request(Some(0)), 0);
+            assert!(
+                !harness
+                    .app
+                    .state::<Arc<crate::window::WindowSlot>>()
+                    .is_closing()
+            );
+            assert!(harness.game_window.calls().is_empty());
+        }
+        let harness = Harness::new(RunMode::Window);
+        let (folder, _) = harness.pending();
+        let plan = harness
+            .call("plan_recover", json!({"folder":native(&folder)}))
+            .unwrap();
+        assert_eq!(harness.exit_request(None), 1);
+        assert_eq!(harness.exit_request(Some(0)), 0);
+        assert_rule(
+            harness.call(
+                "job_start",
+                json!({"planId":plan["planId"],"events":"__CHANNEL__:88"}),
+            ),
+            "io",
+        );
+        assert!(harness.game_window.calls().is_empty());
     }
 
     #[test]
