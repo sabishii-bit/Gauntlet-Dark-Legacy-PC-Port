@@ -2674,10 +2674,9 @@ mod tests {
         assert_waiting_copy(hand_over_installed_launcher, AFTER_LAUNCHER_OPTION);
     }
 
-    fn assert_waiting_copy(
-        start: fn(&Path, Platform, Option<&[(OsString, OsString)]>) -> io::Result<u32>,
-        option: &str,
-    ) {
+    type CopyStarter = fn(&Path, Platform, Option<&[(OsString, OsString)]>) -> io::Result<u32>;
+
+    fn assert_waiting_copy(start: CopyStarter, option: &str) {
         let _one = crate::one_test_child();
         let dir = installation();
         let root = dir.path();
@@ -2784,8 +2783,15 @@ mod tests {
                 fs::remove_dir(&copy).unwrap();
                 link_folder(&copy, &target).unwrap();
                 assert_refused_link(start().unwrap_err(), &copy);
+                let regular = dir.path().join("regular");
+                fs::create_dir(&regular).unwrap();
+                fs::write(
+                    regular.join(installed_launcher_name(platform)),
+                    b"synthetic copy",
+                )
+                .unwrap();
                 let linked = dir.path().join("linked");
-                link_folder(&linked, &root).unwrap();
+                link_folder(&linked, &regular).unwrap();
                 assert_refused_link(
                     hand_over_installed_launcher(&linked, platform, Some(&[])).unwrap_err(),
                     &linked,
