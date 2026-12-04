@@ -4084,7 +4084,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       store.set({ notes: null });
       const pending = controller.readNotes();
       equal(controller.snapshot().notesStatus, "reading");
-      equal(calls, [{ name: "release_notes", args: { version: view.updatePlan.to } }]);
+      equal(calls, [{ name: "release_notes", args: { version: view.updatePlan.to, cachedOnly: false } }]);
       finish(copy(view.notes));
       await pending;
       equal(controller.snapshot().notesStatus, "ready");

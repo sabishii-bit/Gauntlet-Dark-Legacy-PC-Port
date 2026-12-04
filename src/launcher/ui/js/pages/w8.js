@@ -97,8 +97,7 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
       const key = offerKey(expected);
       change({ notesStatus: "reading" });
       try {
-        const args = cachedOnly ? { version: expected.version, cachedOnly: true } : { version: expected.version };
-        const answer = await bridge.call("release_notes", args);
+        const answer = await bridge.call("release_notes", { version: expected.version, cachedOnly });
         if (!current() || request !== reading || offerKey(offer()) !== key) return;
         if (answer === null && cachedOnly) { change({ notesStatus: "ready" }); return; }
         if (!answer || answer.version !== expected.version) { change({ notesStatus: "failed" }); return; }
