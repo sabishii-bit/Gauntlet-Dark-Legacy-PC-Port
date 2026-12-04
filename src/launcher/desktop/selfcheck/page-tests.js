@@ -1840,7 +1840,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   await test("install.a_current_ready_plan_starts_once_and_keeps_early_events", async () => {
     const pending = deferred();
     const events = copy(states.find(value => value.id === "w3-install").events);
-    await controlled({ source: copy(ready.source), plan: copy(ready.installPlan) }, (name, args) => {
+    const destination = "/synthetic/chosen <installation>";
+    await controlled({ folder: destination, status: status(destination), source: copy(ready.source),
+      plan: plan(destination, ready.installPlan.planId) }, (name, args) => {
       assert(name === "job_start", "Starting an accepted plan made another command");
       for (const event of events) args.events.onmessage(event);
       return pending.promise;
@@ -1855,8 +1857,14 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       await Promise.all([first, second]);
       equal(store.state.job.jobId, events[0].jobId);
       equal(store.state.job.from, "w2");
+      equal(store.state.job.folder, destination);
       equal(store.state.job.progress, events.at(-1));
       equal(routes.map(route => route.id), ["w3"]);
+      assert(store.state.session.start.path !== destination, "The destination fixture reused the startup folder");
+      router.go("w3");
+      await settled();
+      equal([...root().querySelectorAll(".gdl-path")].map(node => node.textContent), [destination]);
+      equal(root().querySelector("installation"), null);
     });
   });
 
