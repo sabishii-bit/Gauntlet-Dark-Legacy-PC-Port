@@ -2047,6 +2047,23 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
     equal(errors.typedArguments({ code: "space.insufficient", args: { needed: 1024 } }, "windows-x64").needed,
       dom.A.bytes(1024, "windows-x64"));
   });
+  await test("marble.native_joined_names_remain_whole_in_refusal_wording", async () => {
+    const ipc = await import(new URL("js/ipc.js", location.href));
+    const states = await ipc.call("selfcheck_states");
+    // The first case is Finding.collision from the native IPC golden.
+    const findings = [
+      [{ code: "folder.collision", rule: "collision", args: { names: "Gauntlet, gauntlet.exe" } }, "names"],
+      [states.find(view => view.id === "w2-blocker-collision").install.blockers[0], "names"],
+      [states.find(view => view.id === "w2-blocker-alphaInstall").install.blockers[0], "markers"],
+    ];
+    for (const [finding, name] of findings) {
+      const argument = finding.args[name];
+      equal(errors.typedArguments(finding)[name], dom.A.text(argument));
+      const body = dom.say(dom.el("p"), [`error.${finding.code}.${finding.rule}.body`, `error.${finding.code}.body`],
+        errors.typedArguments(finding));
+      assert(body.textContent.includes(argument), "The joined native names were split or changed");
+    }
+  });
   await test("marble.probe_output_stays_in_technical_details", () => {
     const note = notices.notice({ rule: "probeFailed", args: { status: 1,
       startError: "synthetic start", firstLine: "<b>synthetic first</b>", stderrTail: "synthetic stderr" }, detail: "synthetic detail" });

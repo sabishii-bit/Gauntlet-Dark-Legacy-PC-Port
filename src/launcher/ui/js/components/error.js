@@ -317,7 +317,7 @@ export function typedArguments(error, platform = null) {
     let argument;
     if (type === "bytes") argument = A.bytes(value, platform);
     else if (type === "time") argument = A.clock(value);
-    else if (type === "names") argument = A.list(value);
+    else if (type === "names") argument = A.text(value);
     else if (["path", "version", "count", "text"].includes(type)) argument = A[type](value);
     else argument = A.value(type, value);
     return [name, argument];
