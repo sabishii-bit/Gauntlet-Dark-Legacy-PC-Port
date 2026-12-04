@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalSize, Manager, Runtime, State, WebviewWindow};
 
 use crate::commands::{RunMode, Services};
+use crate::window::MIN_SIZE;
 
 const CHECK_REPORT_WAIT: Duration = Duration::from_secs(90);
 const CHECK_PASSED: u8 = 0;
@@ -21,10 +22,6 @@ const CHECK_SILENT: u8 = 1;
 const CHECK_FOLDER_PREFIX: &str = "gdl-launcher-check-ä-";
 const SELFCHECK: &str = include_str!("../selfcheck/selfcheck.js");
 const PAGE_TESTS: &str = include_str!("../selfcheck/page-tests.js");
-const MIN_CHECK_SIZE: LogicalSize<f64> = LogicalSize {
-    width: 720.0,
-    height: 480.0,
-};
 const MAX_CHECK_SIZE: LogicalSize<f64> = LogicalSize {
     width: 1920.0,
     height: 1200.0,
@@ -436,8 +433,8 @@ fn layout(mode: RunMode, width: f64, height: f64, zoom: f64) -> Result<(), Launc
     if !width.is_finite()
         || !height.is_finite()
         || !zoom.is_finite()
-        || !(MIN_CHECK_SIZE.width..=MAX_CHECK_SIZE.width).contains(&width)
-        || !(MIN_CHECK_SIZE.height..=MAX_CHECK_SIZE.height).contains(&height)
+        || !(MIN_SIZE.width..=MAX_CHECK_SIZE.width).contains(&width)
+        || !(MIN_SIZE.height..=MAX_CHECK_SIZE.height).contains(&height)
         || !(MIN_CHECK_ZOOM..=MAX_CHECK_ZOOM).contains(&zoom)
     {
         return Err(LauncherError::io(&io::Error::other(
@@ -1145,14 +1142,15 @@ mod tests {
             );
         }
         for values in [
-            (720.0, 480.0, 1.0),
+            (MIN_SIZE.width, MIN_SIZE.height, 1.0),
             (1920.0, 1200.0, 3.0),
-            (720.0, 480.0, 2.25),
+            (MIN_SIZE.width, MIN_SIZE.height, 2.25),
         ] {
             assert!(layout(RunMode::Check, values.0, values.1, values.2).is_ok());
         }
         for values in [
-            (719.0, 480.0, 1.0),
+            (MIN_SIZE.width - 1.0, MIN_SIZE.height, 1.0),
+            (MIN_SIZE.width, MIN_SIZE.height - 1.0, 1.0),
             (1921.0, 700.0, 1.0),
             (1080.0, 1201.0, 1.0),
             (1080.0, 700.0, 0.0),

@@ -31,7 +31,8 @@ const DEFAULT_SIZE: LogicalSize<f64> = LogicalSize {
     width: 1080.0,
     height: 700.0,
 };
-const MIN_SIZE: LogicalSize<f64> = LogicalSize {
+/// The native window's floor, which the isolated check's layouts share.
+pub(crate) const MIN_SIZE: LogicalSize<f64> = LogicalSize {
     width: 720.0,
     height: 480.0,
 };
