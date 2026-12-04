@@ -4092,17 +4092,51 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     });
   });
 
-  await test("updates.a_local_offer_does_not_guess_the_kept_notes_version", async () => {
+  await test("updates.local_offers_read_only_matching_native_cached_notes", async () => {
     for (const id of ["w8-bundled", "w8-offered"]) {
-      await controlled(id, () => { throw new Error("An unknown local note requested the feed"); }, async ({ controller, calls, view }) => {
+      await controlled(id, (name, args, view) => copy(view.notes), async ({ controller, calls, view }) => {
+        store.set({ notes: null });
+        await controller.readNotes();
+        equal(calls, [{ name: "release_notes", args: { version: view.updatePlan.to, cachedOnly: true } }]);
+        equal(store.state.notes, view.notes);
+        equal(controller.snapshot().notesStatus, "ready");
+        await controller.readNotes();
+        equal(calls.length, 1);
+      });
+    }
+  });
+
+  await test("updates.a_local_cache_miss_is_no_notes_without_a_feed_check", async () => {
+    for (const id of ["w8-bundled", "w8-offered"]) {
+      await controlled(id, () => null, async ({ controller, calls, view }) => {
         store.set({ notes: { ...copy(view.notes), version: "0.0.0" } });
         await controller.readNotes();
-        equal(calls, []);
+        equal(calls, [{ name: "release_notes", args: { version: view.updatePlan.to, cachedOnly: true } }]);
         equal(controller.snapshot().notesStatus, "ready");
-        store.set({ notes: copy(view.notes) });
-        await controller.readNotes();
-        equal(calls, []);
+        equal(store.state.notes.version, "0.0.0");
+        const page = updates.render({ ...store.state, checking: false, bridge: {}, navigate: () => {} });
+        try {
+          assert(page.body.textContent.includes(words("page.w8.noNotes")), "A cache miss was reported as failed notes");
+          equal(page.body.querySelectorAll(".gdl-notes-section li").length, 0);
+        } finally { page.leave(); }
       });
+    }
+  });
+
+  await test("updates.late_cached_notes_keep_their_offer_and_page_owner", async () => {
+    for (const id of ["w8-bundled", "w8-offered"]) {
+      for (const leave of [false, true]) {
+        let finish;
+        await controlled(id, () => new Promise(resolve => { finish = resolve; }), async ({ controller, view }) => {
+          store.set({ notes: null });
+          const pending = controller.readNotes();
+          if (leave) controller.dispose();
+          else store.set({ update: { ...store.state.update, offer: { ...store.state.update.offer, version: "1.0.2" } } });
+          finish(copy(view.notes));
+          await pending;
+          equal(store.state.notes, null);
+        });
+      }
     }
   });
 

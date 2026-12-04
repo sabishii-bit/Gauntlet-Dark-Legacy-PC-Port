@@ -781,42 +781,61 @@ impl Session {
 
     /// Returns bounded plain text from a release answer this launcher can validate.
     pub fn release_notes(&self, version: &str) -> Result<ReleaseNotes, LauncherError> {
-        let requested = Version::parse(version).map_err(|_| {
-            problem(SessionError::NotesUnavailable {
-                version: version.into(),
-            })
-        })?;
-        let find = || {
-            let now = updating::seconds((self.shared.now)());
-            lock(&self.shared.notes)
-                .as_ref()
-                .filter(|(checked, release)| {
-                    release.version.to_string() == requested.to_string()
-                        && *checked <= now.saturating_add(gdl_release::MAX_CLOCK_SKEW)
-                        && now < checked.saturating_add(gdl_release::UPDATE_CHECK_LIFETIME)
+        if let Some(notes) = self.cached_release_notes(version)? {
+            return Ok(notes);
+        }
+        let status = self.update_check(None, false);
+        self.cached_release_notes(version)?.ok_or_else(|| {
+            status.error.unwrap_or_else(|| {
+                problem(SessionError::NotesUnavailable {
+                    version: version.into(),
                 })
-                .map(|(_, release)| release.clone())
-        };
-        let release = match find() {
-            Some(release) => release,
-            None => {
-                let status = self.update_check(None, false);
-                find().ok_or_else(|| {
-                    status.error.unwrap_or_else(|| {
-                        problem(SessionError::NotesUnavailable {
-                            version: version.into(),
-                        })
-                    })
-                })?
-            }
-        };
-        let notes = crate::release_notes::parse(release.notes.as_deref().unwrap_or_default());
-        Ok(ReleaseNotes {
-            version: release.version.to_string(),
-            date: release.published,
-            added: notes.added,
-            fixed: notes.fixed,
+            })
         })
+    }
+
+    /// Reads matching validated notes without refreshing the feed or changing the kept answer.
+    pub fn cached_release_notes(
+        &self,
+        version: &str,
+    ) -> Result<Option<ReleaseNotes>, LauncherError> {
+        let requested = Version::parse(version)
+            .map_err(|_| {
+                problem(SessionError::NotesUnavailable {
+                    version: version.into(),
+                })
+            })?
+            .to_string();
+        let now = updating::seconds((self.shared.now)());
+        let recent = lock(&self.shared.notes)
+            .as_ref()
+            .filter(|(checked, release)| {
+                release.version.to_string() == requested
+                    && *checked <= now.saturating_add(gdl_release::MAX_CLOCK_SKEW)
+                    && now < checked.saturating_add(gdl_release::UPDATE_CHECK_LIFETIME)
+            })
+            .map(|(_, release)| release.clone());
+        let release = recent.or_else(|| {
+            let platform = self.shared.platform?;
+            let check = lock(&self.shared.check);
+            let check = check
+                .as_ref()
+                .filter(|check| updating::fresh(check, now, &self.shared.running, platform))?;
+            updating::answer(check)
+                .ok()
+                .flatten()
+                .filter(|release| release.version.to_string() == requested)
+                .map(Box::new)
+        });
+        Ok(release.map(|release| {
+            let notes = crate::release_notes::parse(release.notes.as_deref().unwrap_or_default());
+            ReleaseNotes {
+                version: release.version.to_string(),
+                date: release.published,
+                added: notes.added,
+                fixed: notes.fixed,
+            }
+        }))
     }
 
     /// Remembers a forwarded Windows launcher only after checking its complete runtime.
@@ -5622,6 +5641,84 @@ pub(crate) mod tests {
                 session.release_notes(NEXT).unwrap().added,
                 ["Fresh addition"]
             );
+            assert_eq!(server.requests().len(), 1);
+        }
+
+        #[test]
+        fn cached_notes_never_refresh_missing_mismatched_or_expired_answers() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            page(&server, "## Fixed\n- Native cached note\n");
+            let mut session = with_feed(dir.path(), &server);
+            assert_eq!(session.cached_release_notes(NEXT).unwrap(), None);
+            assert!(server.requests().is_empty());
+            session.update_check(None, false);
+            assert_eq!(server.requests().len(), 1);
+            let notes = session.cached_release_notes(NEXT).unwrap().unwrap();
+            assert_eq!(notes.version, NEXT);
+            assert_eq!(notes.date.as_deref(), Some(DATE));
+            assert_eq!(notes.fixed, ["Native cached note"]);
+            assert_eq!(session.cached_release_notes("1.0.1+other").unwrap(), None);
+            assert_eq!(
+                session
+                    .cached_release_notes("not a version")
+                    .unwrap_err()
+                    .rule,
+                "notesUnavailable"
+            );
+            at(&mut session, after_hour);
+            assert_eq!(session.cached_release_notes(NEXT).unwrap(), None);
+            assert_eq!(server.requests().len(), 1);
+        }
+
+        #[test]
+        fn cached_notes_validate_persisted_origins_and_bounds_without_a_check() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let session = with_feed(dir.path(), &server);
+            keep(
+                &session,
+                cached_release("## Added\n- Validated kept note\n"),
+            );
+            let next_start = with_feed(dir.path(), &server);
+            assert_eq!(
+                next_start
+                    .cached_release_notes(NEXT)
+                    .unwrap()
+                    .unwrap()
+                    .added,
+                ["Validated kept note"]
+            );
+            assert!(lock(&next_start.shared.notes).is_none());
+            keep(&session, cached_release(&"x".repeat(MAX_NOTES_LEN + 1)));
+            assert_eq!(session.cached_release_notes(NEXT).unwrap(), None);
+            let mut foreign = cached_release("## Added\n- Untrusted note\n");
+            foreign.launcher.url = "https://invalid.example/launcher.exe".into();
+            keep(&session, foreign);
+            assert_eq!(session.cached_release_notes(NEXT).unwrap(), None);
+            assert!(server.requests().is_empty());
+        }
+
+        #[cfg(windows)]
+        #[test]
+        fn a_forwarded_offer_keeps_matching_native_notes_without_another_request() {
+            let dir = tempfile::tempdir().unwrap();
+            let server = LoopbackServer::start().unwrap();
+            page(&server, "## Fixed\n- Forwarded release note\n");
+            let session = with_feed(dir.path(), &server);
+            let folder = dir.path().join("install");
+            installed(&folder);
+            session.given(&folder);
+            let offered = dir.path().join("new-launcher.exe");
+            fs::write(&offered, launcher_bytes(NEXT)).unwrap();
+            assert!(session.offer_launcher(&offered).is_some());
+            assert!(matches!(
+                session.update_check(Some(&folder), false).offer,
+                UpdateOffer::Offered { version, .. } if version == NEXT
+            ));
+            let notes = session.cached_release_notes(NEXT).unwrap().unwrap();
+            assert_eq!(notes.fixed, ["Forwarded release note"]);
+            assert_eq!(session.cached_release_notes("9.0.0").unwrap(), None);
             assert_eq!(server.requests().len(), 1);
         }
 

@@ -482,9 +482,17 @@ async fn plan_update(
 async fn release_notes(
     s: State<'_, Services>,
     version: String,
-) -> Result<ReleaseNotes, LauncherError> {
+    cached_only: Option<bool>,
+) -> Result<Option<ReleaseNotes>, LauncherError> {
     s.allow("release_notes")?;
-    off_thread(&s.session, move |s| s.release_notes(&version)).await?
+    off_thread(&s.session, move |s| {
+        if cached_only.unwrap_or(false) {
+            s.cached_release_notes(&version)
+        } else {
+            s.release_notes(&version).map(Some)
+        }
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -2015,6 +2023,42 @@ mod tests {
                 "textSize",
             );
         }
+    }
+
+    #[test]
+    fn cached_notes_read_is_optional_typed_and_never_requests_a_feed() {
+        let harness = Harness::new(RunMode::Window);
+        assert_eq!(
+            harness
+                .call(
+                    "release_notes",
+                    json!({"version":"9.0.0","cachedOnly":true})
+                )
+                .unwrap(),
+            Value::Null
+        );
+        assert_rule(
+            harness.call(
+                "release_notes",
+                json!({"version":"not-a-version","cachedOnly":true}),
+            ),
+            "notesUnavailable",
+        );
+        assert_rule(
+            harness.call(
+                "release_notes",
+                json!({"version":"9.0.0","cachedOnly":false}),
+            ),
+            "noRuntime",
+        );
+        assert!(
+            harness
+                .call(
+                    "release_notes",
+                    json!({"version":"9.0.0","cachedOnly":"true"})
+                )
+                .is_err()
+        );
     }
 
     #[test]

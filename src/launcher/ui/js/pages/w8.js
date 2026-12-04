@@ -92,13 +92,15 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
       const request = ++reading;
       if (!current() || !expected) { change({ notesStatus: "ready" }); return; }
       if (store.state.notes?.version === expected.version) { change({ notesStatus: "ready" }); return; }
-      // A local offer does not say which version the feed's kept notes describe.
-      if (expected.kind !== "release" || checking) { change({ notesStatus: "ready" }); return; }
+      if (checking) { change({ notesStatus: "ready" }); return; }
+      const cachedOnly = expected.kind !== "release";
       const key = offerKey(expected);
       change({ notesStatus: "reading" });
       try {
-        const answer = await bridge.call("release_notes", { version: expected.version });
+        const args = cachedOnly ? { version: expected.version, cachedOnly: true } : { version: expected.version };
+        const answer = await bridge.call("release_notes", args);
         if (!current() || request !== reading || offerKey(offer()) !== key) return;
+        if (answer === null && cachedOnly) { change({ notesStatus: "ready" }); return; }
         if (!answer || answer.version !== expected.version) { change({ notesStatus: "failed" }); return; }
         store.set({ notes: answer });
         change({ notesStatus: "ready" });

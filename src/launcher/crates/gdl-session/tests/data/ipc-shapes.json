@@ -3445,6 +3445,13 @@
     },
     {
       "args": {
+        "cachedOnly": true,
+        "version": "1.0.1"
+      },
+      "command": "release_notes"
+    },
+    {
+      "args": {
         "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
       },
       "command": "expansions_status"

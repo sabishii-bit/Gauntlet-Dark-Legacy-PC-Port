@@ -211,6 +211,7 @@ pub(crate) mod tests {
             {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Auto}},
             {"command": "plan_update", "args": {"folder": FOLDER, "from": UpdateFrom::Offered}},
             {"command": "release_notes", "args": {"version": "1.0.1"}},
+            {"command": "release_notes", "args": {"version": "1.0.1", "cachedOnly": true}},
             {"command": "expansions_status", "args": {"folder": FOLDER}},
             {"command": "plan_expansion", "args": {"folder": FOLDER, "platform": ExpansionId::N64, "source": "/synthetic/dump.z64"}},
             {"command": "plan_expansion", "args": {"folder": FOLDER, "platform": ExpansionId::Dreamcast, "source": "/synthetic/disc.gdi"}},
@@ -407,7 +408,12 @@ pub(crate) mod tests {
                     assert_eq!(serde_json::to_value(read).unwrap(), args["from"]);
                 }
                 "release_notes" => {
-                    assert_eq!(keys, ["version"]);
+                    if args.get("cachedOnly").is_some() {
+                        assert_eq!(keys, ["cachedOnly", "version"]);
+                        let _: bool = serde_json::from_value(args["cachedOnly"].clone()).unwrap();
+                    } else {
+                        assert_eq!(keys, ["version"]);
+                    }
                     let _: String = serde_json::from_value(args["version"].clone()).unwrap();
                 }
                 "job_cancel" => {
