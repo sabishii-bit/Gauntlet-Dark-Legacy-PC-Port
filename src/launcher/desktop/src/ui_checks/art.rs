@@ -23,7 +23,7 @@ fn no_rune_ships() {
     }
 }
 
-/// Extracts URL arguments while leaving ordinary CSS strings alone.
+/// Extracts URL arguments, refusing image syntax with implicit string resources.
 fn urls(value: &str) -> Result<Vec<String>, &'static str> {
     let mut urls = Vec::new();
     let mut chars = value.chars().peekable();
@@ -44,6 +44,11 @@ fn urls(value: &str) -> Result<Vec<String>, &'static str> {
             word.clear();
         } else if character.is_ascii_alphanumeric() || matches!(character, '-' | '_') {
             word.push(character);
+        } else if character == '('
+            && (word.eq_ignore_ascii_case("image-set")
+                || word.eq_ignore_ascii_case("-webkit-image-set"))
+        {
+            return Err("image-set sources are not supported; use explicit url() resources");
         } else if character == '(' && word.eq_ignore_ascii_case("url") {
             let mut argument = String::new();
             let mut quote = None;
@@ -229,4 +234,29 @@ fn stylesheet_urls_ignore_strings_and_refuse_escaping_the_page() {
         assert_eq!(relative_file(url), None, "accepted nonlocal URL: {url}");
     }
     assert!(urls(r"url(\61 rt/roll.webp)").is_err());
+}
+
+#[test]
+fn stylesheet_resources_refuse_implicit_image_set_sources() {
+    for function in ["image-set", "-webkit-image-set", "IMAGE-SET"] {
+        for quote in ['\'', '"'] {
+            for source in [
+                "../art/missing.webp",
+                "../unlisted.webp",
+                "https://example.invalid/image.webp",
+                "//example.invalid/image.webp",
+                "../art/roll.webp",
+            ] {
+                let source = format!(
+                    ".gdl-sheet {{ background-image: {function}({quote}{source}{quote} 1x); }}"
+                );
+                let rules = super::read_css(&source).unwrap();
+                assert!(
+                    urls(&rules[0].declarations[0].value).is_err(),
+                    "accepted unsupported image source: {source}"
+                );
+            }
+        }
+    }
+    assert!(urls("\"image-set('ordinary text')\"").unwrap().is_empty());
 }
