@@ -76,7 +76,21 @@ struct Start {
     args: Vec<OsString>,
     own: OwnFile,
     environment: Environment,
-    predecessor: Option<u32>,
+    predecessor: Option<Predecessor>,
+}
+
+/// A successful spawn releases ownership only after the new copy is waiting for its caller.
+enum Predecessor {
+    Updated(u32),
+    Installed(u32),
+}
+
+impl Predecessor {
+    fn pid(&self) -> u32 {
+        match self {
+            Self::Updated(pid) | Self::Installed(pid) => *pid,
+        }
+    }
 }
 
 struct WindowStart {
@@ -193,7 +207,9 @@ fn dispatch(system: &mut impl System) -> u8 {
     // Even a malformed window invocation can name the file that should explain its failure.
     let diagnostic = diagnostic_path(&args);
     system.diagnostic(diagnostic.as_deref());
-    let predecessor = handing_over::after_update_args(&args);
+    let predecessor = handing_over::after_update_args(&args)
+        .map(Predecessor::Updated)
+        .or_else(|| handing_over::after_launcher_args(&args).map(Predecessor::Installed));
     if predecessor.is_none() && headless::is_headless(&args) {
         system.attach_console();
         return system.headless(&args, &mut own);
@@ -304,32 +320,50 @@ fn window(system: &mut impl System, start: Start) -> u8 {
         Err(error) => return refuse(system, failed(error)),
     };
     let own_path = system.own_path();
-    let hint = if let Some(pid) = start.predecessor {
+    let hint = if let Some(predecessor) = start.predecessor {
         let root = match system.own_folder() {
             Ok(root) => root,
             Err(error) => return refuse(system, failed(error)),
         };
         let waited_from = Instant::now();
-        let previous = match system.wait_previous(pid, &root) {
+        let previous = match system.wait_previous(predecessor.pid(), &root) {
             Ok(previous) => previous,
             Err(error) => return refuse(system, failed(error)),
         };
         system.log(Level::Info, &format!("Previous launcher: {previous:?}"));
-        let swept = match system.sweep_retired(&root) {
-            Ok(swept) => Some(swept),
-            Err(error) => {
-                system.log(
-                    Level::Warn,
-                    &format!("Retired launcher sweep refused: {error}"),
-                );
-                None
+        match predecessor {
+            Predecessor::Updated(_) => {
+                let swept = match system.sweep_retired(&root) {
+                    Ok(swept) => Some(swept),
+                    Err(error) => {
+                        system.log(
+                            Level::Warn,
+                            &format!("Retired launcher sweep refused: {error}"),
+                        );
+                        None
+                    }
+                };
+                StartHint::AfterUpdate(AfterUpdate {
+                    previous,
+                    swept,
+                    waited_from,
+                })
             }
-        };
-        StartHint::AfterUpdate(AfterUpdate {
-            previous,
-            swept,
-            waited_from,
-        })
+            Predecessor::Installed(_) => {
+                if !matches!(
+                    previous,
+                    Previous::Gone | Previous::Exited { .. } | Previous::Ended
+                ) {
+                    return refuse(
+                        system,
+                        failed(format!(
+                            "The launcher opening this installation has not exited: {previous:?}"
+                        )),
+                    );
+                }
+                StartHint::None
+            }
+        }
     } else {
         StartHint::None
     };
@@ -983,6 +1017,84 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn opening_an_installed_launcher_waits_then_opens_normally_without_a_sweep() {
+        for previous in [
+            Previous::Gone,
+            Previous::Exited {
+                waited: std::time::Duration::ZERO,
+            },
+            Previous::Ended,
+        ] {
+            let mut system = Recorded::new(&[
+                gdl_install::AFTER_LAUNCHER_OPTION,
+                &predecessor().to_string(),
+            ]);
+            system.wait = Ok(previous);
+            assert_eq!(dispatch(&mut system), 0);
+            assert_eq!(
+                system.steps,
+                [
+                    "panic",
+                    "own",
+                    "environment",
+                    "args",
+                    "privilege",
+                    "host",
+                    "webview",
+                    "own-path",
+                    "own-folder",
+                    "wait",
+                    "window",
+                ]
+            );
+            let start = system.opened.unwrap();
+            assert!(matches!(start.hint, StartHint::None));
+            assert!(crate::single_instance::enabled(&start.args, &start.hint));
+            assert_eq!(start.environment, system.environment);
+            assert_eq!(start.args, WindowArgs::default());
+        }
+    }
+
+    #[test]
+    fn an_installed_opening_refuses_an_unfinished_or_failed_wait() {
+        for wait in [
+            Ok(Previous::Lingering(gdl_install::Linger::NotALauncher)),
+            Ok(Previous::Lingering(gdl_install::Linger::NoRight)),
+            Ok(Previous::Newer),
+            Ok(Previous::Unknown),
+            Err(io::Error::other("synthetic wait refusal")),
+        ] {
+            let mut system = Recorded::new(&[
+                gdl_install::AFTER_LAUNCHER_OPTION,
+                &predecessor().to_string(),
+            ]);
+            system.wait = wait;
+            assert_eq!(dispatch(&mut system), headless::EXIT_REFUSED);
+            assert_eq!(system.steps.last(), Some(&"wait"));
+            assert!(!system.steps.contains(&"sweep"));
+            assert!(system.opened.is_none());
+            assert!(
+                system
+                    .logs
+                    .iter()
+                    .any(|line| line.contains("start refused:"))
+            );
+        }
+    }
+
+    #[test]
+    fn an_installed_opening_rejects_extra_arguments_before_any_system_query() {
+        let mut system = Recorded::new(&[
+            gdl_install::AFTER_LAUNCHER_OPTION,
+            &predecessor().to_string(),
+            "--bad",
+        ]);
+        assert_eq!(dispatch(&mut system), headless::EXIT_USAGE);
+        assert_eq!(system.steps, ["panic", "own", "environment", "args"]);
+        assert!(system.opened.is_none());
     }
 
     #[test]

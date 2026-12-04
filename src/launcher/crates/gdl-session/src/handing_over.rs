@@ -10,9 +10,10 @@ use std::{env, process};
 
 use gdl_files::{FilesError, UserFolder};
 use gdl_install::{
-    AFTER_UPDATE_OPTION, FolderError, InstallFolder, LockError, PREVIOUS_WAIT_LIMIT, Previous,
-    RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RecoverError, Recovered, RetiredSweep,
-    UpdateRecovery, installed_launcher_name, is_installed_copy, wait_for_previous,
+    AFTER_LAUNCHER_OPTION, AFTER_UPDATE_OPTION, FolderError, InstallFolder, LockError,
+    PREVIOUS_WAIT_LIMIT, Previous, RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RecoverError,
+    Recovered, RetiredSweep, UpdateRecovery, installed_launcher_name, is_installed_copy,
+    wait_for_previous,
 };
 use gdl_release::{Platform, Version};
 
@@ -38,10 +39,19 @@ pub struct AfterUpdate {
 
 /// The predecessor's id when `args` is exactly `--after-update <pid>` and names another process.
 pub fn after_update_args(args: &[OsString]) -> Option<u32> {
+    predecessor_args(args, AFTER_UPDATE_OPTION)
+}
+
+/// The predecessor for a normal installation opening that waits for the current launcher.
+pub fn after_launcher_args(args: &[OsString]) -> Option<u32> {
+    predecessor_args(args, AFTER_LAUNCHER_OPTION)
+}
+
+fn predecessor_args(args: &[OsString], expected: &str) -> Option<u32> {
     let [option, pid] = args else {
         return None;
     };
-    if option != AFTER_UPDATE_OPTION {
+    if option != expected {
         return None;
     }
     process_id(pid).filter(|&pid| pid != process::id())
@@ -259,8 +269,8 @@ mod tests {
     use gdl_release::{Platform, Version};
 
     use super::{
-        AfterUpdate, ProfileSwept, after_update_args, sweep_profile, sweep_profiles, sweep_retired,
-        wait_previous,
+        AfterUpdate, ProfileSwept, after_launcher_args, after_update_args, sweep_profile,
+        sweep_profiles, sweep_retired, wait_previous,
     };
     use crate::extraction::vectors::not_unicode;
 
@@ -280,12 +290,27 @@ mod tests {
 
     #[test]
     fn after_update_args_takes_exactly_one_pid_and_not_its_own() {
+        assert_predecessor_args(gdl_install::AFTER_UPDATE_OPTION, after_update_args);
+    }
+
+    #[test]
+    fn after_launcher_args_takes_exactly_one_pid_and_not_its_own() {
+        assert_predecessor_args(gdl_install::AFTER_LAUNCHER_OPTION, after_launcher_args);
+        let pid = std::process::id().checked_add(1).unwrap_or(1).to_string();
+        assert_eq!(
+            after_launcher_args(&[gdl_install::AFTER_UPDATE_OPTION.into(), pid.clone().into()]),
+            None
+        );
+        assert_eq!(
+            after_update_args(&[gdl_install::AFTER_LAUNCHER_OPTION.into(), pid.into()]),
+            None
+        );
+    }
+
+    fn assert_predecessor_args(option: &str, parse: fn(&[OsString]) -> Option<u32>) {
         for (text, pid) in [("1", 1), ("007", 7), ("4294967295", u32::MAX)] {
-            let args = ["--after-update".into(), text.into()];
-            assert_eq!(
-                after_update_args(&args),
-                (pid != std::process::id()).then_some(pid)
-            );
+            let args = [option.into(), text.into()];
+            assert_eq!(parse(&args), (pid != std::process::id()).then_some(pid));
         }
         let own = std::process::id().to_string();
         for text in [
@@ -304,19 +329,19 @@ mod tests {
             "99999999999999999999",
             &own,
         ] {
-            let args = ["--after-update".into(), text.into()];
-            assert_eq!(after_update_args(&args), None, "{text:?}");
+            let args = [option.into(), text.into()];
+            assert_eq!(parse(&args), None, "{text:?}");
         }
         for args in [
             vec![],
-            vec!["--after-update".into()],
+            vec![option.into()],
             vec!["--version".into(), "7".into()],
-            vec!["7".into(), "--after-update".into()],
-            vec!["--after-update".into(), "7".into(), "--json".into()],
-            vec!["--after-update".into(), "7".into(), "8".into()],
-            vec!["--after-update".into(), not_unicode()],
+            vec!["7".into(), option.into()],
+            vec![option.into(), "7".into(), "--json".into()],
+            vec![option.into(), "7".into(), "8".into()],
+            vec![option.into(), not_unicode()],
         ] {
-            assert_eq!(after_update_args(&args), None, "{args:?}");
+            assert_eq!(parse(&args), None, "{args:?}");
         }
     }
 

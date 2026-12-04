@@ -612,6 +612,11 @@ impl Session {
         self.start_installed_launcher_with(folder, gdl_install::start_installed_launcher)
     }
 
+    /// Opens the offered copy after this launcher exits, retaining ownership if starting fails.
+    pub fn hand_over_installed_launcher(&self, folder: &Path) -> Result<u32, LauncherError> {
+        self.start_installed_launcher_with(folder, gdl_install::hand_over_installed_launcher)
+    }
+
     fn start_installed_launcher_with(
         &self,
         folder: &Path,

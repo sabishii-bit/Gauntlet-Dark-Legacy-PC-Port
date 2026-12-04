@@ -107,7 +107,7 @@ impl<R: Runtime> HandOver for WindowHandOver<R> {
     fn start_copy(&self, root: &Path, kind: CopyStart) -> Result<u32, LauncherError> {
         match kind {
             CopyStart::AfterUpdate => self.session.hand_over(root),
-            CopyStart::Installed => self.session.start_installed_launcher(root),
+            CopyStart::Installed => self.session.hand_over_installed_launcher(root),
         }
     }
 

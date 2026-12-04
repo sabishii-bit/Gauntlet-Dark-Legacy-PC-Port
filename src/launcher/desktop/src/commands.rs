@@ -990,6 +990,19 @@ mod tests {
     struct CommandHandOver {
         session: Arc<Session>,
         calls: Mutex<Vec<&'static str>>,
+        owns_instance: Mutex<bool>,
+    }
+
+    impl CommandHandOver {
+        fn second_start(&self) -> bool {
+            let forwards = *self.owns_instance.lock().unwrap();
+            self.calls.lock().unwrap().push(if forwards {
+                "forward"
+            } else {
+                "second-primary"
+            });
+            forwards
+        }
     }
 
     impl HandOver for CommandHandOver {
@@ -1000,13 +1013,15 @@ mod tests {
         }
 
         fn destroy_single_instance(&self) {
+            *self.owns_instance.lock().unwrap() = false;
             self.calls.lock().unwrap().push("destroy");
         }
 
         fn start_copy(&self, root: &Path, kind: CopyStart) -> Result<u32, LauncherError> {
+            assert!(*self.owns_instance.lock().unwrap());
             self.calls.lock().unwrap().push("start");
             assert_eq!(kind, CopyStart::Installed);
-            self.session.start_installed_launcher(root)
+            self.session.hand_over_installed_launcher(root)
         }
 
         fn flush_log(&self) {
@@ -1084,6 +1099,7 @@ mod tests {
             let hand_over = Arc::new(CommandHandOver {
                 session: session.clone(),
                 calls: Mutex::new(Vec::new()),
+                owns_instance: Mutex::new(true),
             });
             let mut services =
                 Services::new(mode, session.clone(), dialogs.clone(), opening.clone());
@@ -1572,6 +1588,11 @@ mod tests {
         InstallFixture::write(&folder, RuntimeFiles::standard(platform.as_str(), "2.0.0")).unwrap();
         let copy = folder.join(gdl_install::installed_launcher_name(platform));
         fs::write(&copy, b"synthetic launcher, never executed").unwrap();
+        assert_rule(
+            harness.call("open_installed_launcher", json!({"folder":native(&folder)})),
+            "pathNotGiven",
+        );
+        assert!(harness.hand_over.second_start());
         harness.choose(&folder);
         let offered = harness
             .call(
@@ -1586,17 +1607,27 @@ mod tests {
                 .contains(&json!("openInstalledLauncher"))
         );
 
+        // This regular file is no executable; the OS refuses it without creating a child.
+        let error = harness
+            .call("open_installed_launcher", json!({"folder":native(&folder)}))
+            .unwrap_err();
+        assert_eq!(error["code"], "io.failed");
+        assert_eq!(error["rule"], "io");
+        assert!(harness.hand_over.second_start());
+
         // The command must judge the current file, not the page's earlier offer.
         fs::remove_file(&copy).unwrap();
         assert_rule(
             harness.call("open_installed_launcher", json!({"folder":native(&folder)})),
             "notOffered",
         );
+        assert!(harness.hand_over.second_start());
         fs::create_dir(&copy).unwrap();
         assert_rule(
             harness.call("open_installed_launcher", json!({"folder":native(&folder)})),
             "notOffered",
         );
+        assert!(harness.hand_over.second_start());
         fs::remove_dir(&copy).unwrap();
         let target = harness.folder("untouched");
         fs::create_dir(&target).unwrap();
@@ -1607,6 +1638,7 @@ mod tests {
             harness.call("open_installed_launcher", json!({"folder":native(&folder)})),
             "notOffered",
         );
+        assert!(harness.hand_over.second_start());
         assert_eq!(snapshot(&target).unwrap(), before);
 
         let current = harness.installed("current");
@@ -1623,9 +1655,10 @@ mod tests {
             ),
             "notOffered",
         );
+        assert!(harness.hand_over.second_start());
         assert_eq!(
             *harness.hand_over.calls.lock().unwrap(),
-            ["dispatch", "destroy", "start"].repeat(4)
+            ["dispatch", "start", "forward"].repeat(6)
         );
         assert!(harness.app.get_webview_window("main").is_some());
     }

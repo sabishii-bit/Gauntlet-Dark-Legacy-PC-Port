@@ -55,6 +55,9 @@ pub const RETIRED_DELETE_INTERVAL: Duration = Duration::from_millis(50);
 /// process it waits for.
 pub const AFTER_UPDATE_OPTION: &str = "--after-update";
 
+/// Waits for the launcher opening this copy, without treating the start as an update.
+pub const AFTER_LAUNCHER_OPTION: &str = "--after-launcher";
+
 /// The exit code a launcher ended at the limit is given on Windows.
 #[cfg(windows)]
 const ENDED_EXIT_CODE: u32 = 1;
@@ -790,8 +793,22 @@ pub fn start_installed_launcher(
     platform: Platform,
     env: Option<&[(OsString, OsString)]>,
 ) -> io::Result<u32> {
-    let started = installed_launcher_command(root, platform, env)?.spawn()?;
+    let started = installed_launcher_command(root, platform, &[], env)?.spawn()?;
     Ok(started.id())
+}
+
+/// Starts an offered installation's launcher while the caller still owns its single instance.
+/// The copy waits for this process before opening normally, without an update's retired sweep.
+pub fn hand_over_installed_launcher(
+    root: &Path,
+    platform: Platform,
+    env: Option<&[(OsString, OsString)]>,
+) -> io::Result<u32> {
+    let args = [
+        OsString::from(AFTER_LAUNCHER_OPTION),
+        OsString::from(process::id().to_string()),
+    ];
+    start_handover(installed_launcher_command(root, platform, &args, env)?)
 }
 
 /// The command [`start_installed_launcher`] runs, once the copy it starts was found to be a regular
@@ -801,6 +818,7 @@ pub fn start_installed_launcher(
 fn installed_launcher_command(
     root: &Path,
     platform: Platform,
+    args: &[OsString],
     env: Option<&[(OsString, OsString)]>,
 ) -> io::Result<Command> {
     let root = absolute_lexical(root)?;
@@ -818,7 +836,7 @@ fn installed_launcher_command(
             ),
         ));
     }
-    handover_command(&program, &root, &[], env)
+    handover_command(&program, &root, args, env)
 }
 
 /// The refusal of a launcher copy whose path the links check refused: a link is refused as an input
@@ -914,10 +932,10 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AFTER_UPDATE_OPTION, Linger, Previous, RetiredSweep, at_the_limit, hand_over,
-        hand_over_needed, handover_command, installed_launcher_command, is_installed_copy,
-        is_launcher_image, start_installed_launcher, started_before, sweep_retired,
-        wait_for_previous, with_handover_starter,
+        AFTER_LAUNCHER_OPTION, AFTER_UPDATE_OPTION, Linger, Previous, RetiredSweep, at_the_limit,
+        hand_over, hand_over_installed_launcher, hand_over_needed, handover_command,
+        installed_launcher_command, is_installed_copy, is_launcher_image, start_installed_launcher,
+        started_before, sweep_retired, wait_for_previous, with_handover_starter,
     };
     use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE, STATE_DIR};
@@ -2510,7 +2528,7 @@ mod tests {
     /// [`start_installed_launcher`] runs, given `env`, its output read as it comes and on Windows
     /// without a window, so that the test holds the copy and none outlives it.
     fn start_copy(root: &Path, env: &[(OsString, OsString)]) -> Started {
-        let command = installed_launcher_command(root, this_platform(), Some(env)).unwrap();
+        let command = installed_launcher_command(root, this_platform(), &[], Some(env)).unwrap();
         #[cfg(windows)]
         let command = {
             use std::os::windows::process::CommandExt;
@@ -2648,6 +2666,18 @@ mod tests {
 
     #[test]
     fn a_hand_over_forwards_the_snapshot_to_its_new_copy() {
+        assert_waiting_copy(hand_over, AFTER_UPDATE_OPTION);
+    }
+
+    #[test]
+    fn an_installed_hand_over_waits_for_its_caller_with_the_captured_environment() {
+        assert_waiting_copy(hand_over_installed_launcher, AFTER_LAUNCHER_OPTION);
+    }
+
+    fn assert_waiting_copy(
+        start: fn(&Path, Platform, Option<&[(OsString, OsString)]>) -> io::Result<u32>,
+        option: &str,
+    ) {
         let _one = crate::one_test_child();
         let dir = installation();
         let root = dir.path();
@@ -2681,7 +2711,7 @@ mod tests {
                 *child_slot.borrow_mut() = Some(child);
                 Ok(pid)
             },
-            || hand_over(root, this_platform(), Some(&environment)).unwrap(),
+            || start(root, this_platform(), Some(&environment)).unwrap(),
         );
         let child = held
             .borrow_mut()
@@ -2695,10 +2725,7 @@ mod tests {
         );
         assert_eq!(
             &found.args[1..],
-            &[
-                AFTER_UPDATE_OPTION.to_owned(),
-                std::process::id().to_string()
-            ]
+            &[option.to_owned(), std::process::id().to_string()]
         );
         assert_eq!(
             fs::canonicalize(&found.folder).unwrap(),
@@ -2735,6 +2762,37 @@ mod tests {
             Some(FilesError::Link { path }) => assert_eq!(path, link),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn an_installed_hand_over_keeps_the_path_guards() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = this_platform();
+        let root = dir.path().join("install");
+        fs::create_dir(&root).unwrap();
+        let copy = root.join(installed_launcher_name(platform));
+        let target = dir.path().join("kept");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("data"), b"unchanged").unwrap();
+        with_handover_starter(
+            |_| panic!("an invalid copy reached spawn"),
+            || {
+                let start = || hand_over_installed_launcher(&root, platform, Some(&[]));
+                assert_eq!(start().unwrap_err().kind(), io::ErrorKind::NotFound);
+                fs::create_dir(&copy).unwrap();
+                assert_eq!(start().unwrap_err().kind(), io::ErrorKind::InvalidInput);
+                fs::remove_dir(&copy).unwrap();
+                link_folder(&copy, &target).unwrap();
+                assert_refused_link(start().unwrap_err(), &copy);
+                let linked = dir.path().join("linked");
+                link_folder(&linked, &root).unwrap();
+                assert_refused_link(
+                    hand_over_installed_launcher(&linked, platform, Some(&[])).unwrap_err(),
+                    &linked,
+                );
+            },
+        );
+        assert_eq!(fs::read(target.join("data")).unwrap(), b"unchanged");
     }
 
     #[test]

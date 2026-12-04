@@ -55,9 +55,10 @@ pub use folder::{
 #[cfg(feature = "test-hooks")]
 pub use handover::with_handover_starter;
 pub use handover::{
-    AFTER_UPDATE_OPTION, ENDED_WAIT_LIMIT, Linger, PREVIOUS_WAIT_LIMIT, Previous,
-    RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RetiredSweep, hand_over, hand_over_needed,
-    is_installed_copy, start_installed_launcher, sweep_retired, wait_for_previous,
+    AFTER_LAUNCHER_OPTION, AFTER_UPDATE_OPTION, ENDED_WAIT_LIMIT, Linger, PREVIOUS_WAIT_LIMIT,
+    Previous, RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RetiredSweep, hand_over,
+    hand_over_installed_launcher, hand_over_needed, is_installed_copy, start_installed_launcher,
+    sweep_retired, wait_for_previous,
 };
 pub use hold::HOLD_POLL;
 pub use host::{Unsupported, host_supported};

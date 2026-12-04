@@ -19,7 +19,7 @@ pub(crate) const CLOSING: &str = "closing";
 /// Tauri's taskbar count is a percentage, independent of the job's byte units.
 const TASKBAR_TOTAL: f64 = 100.0;
 
-/// A replacement waits for this process; a separately opened installation starts normally.
+/// Both copies wait for this process; only an update's replacement performs its recovery sweep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CopyStart {
     AfterUpdate,
@@ -43,13 +43,14 @@ fn hand_over(
     root: &Path,
     kind: CopyStart,
 ) -> Result<(), LauncherError> {
-    steps.destroy_single_instance();
     let pid = steps.start_copy(root, kind).inspect_err(|error| {
         log.line(
             Level::Error,
             &format!("Hand-over refused: {}", error.detail),
         );
     })?;
+    // Both entry paths wait before registering their instance, so a failed spawn keeps ours.
+    steps.destroy_single_instance();
     log.line(Level::Info, &format!("handOver {pid}"));
     steps.flush_log();
     steps.exit();
@@ -457,11 +458,24 @@ mod tests {
     struct RecordedHandOver {
         calls: Mutex<Vec<&'static str>>,
         roots: Mutex<Vec<(PathBuf, CopyStart)>>,
+        released: AtomicBool,
         start_error: Option<LauncherError>,
         dispatch_error: bool,
         defer_dispatch: bool,
         pending: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         log: Option<Arc<LauncherLog>>,
+    }
+
+    impl RecordedHandOver {
+        fn second_start(&self) -> bool {
+            let forwards = !self.released.load(Ordering::Acquire);
+            lock(&self.calls).push(if forwards {
+                "forward"
+            } else {
+                "second-primary"
+            });
+            forwards
+        }
     }
 
     impl HandOver for RecordedHandOver {
@@ -481,10 +495,15 @@ mod tests {
         }
 
         fn destroy_single_instance(&self) {
+            assert!(!self.released.swap(true, Ordering::AcqRel));
             lock(&self.calls).push("destroy");
         }
 
         fn start_copy(&self, root: &Path, kind: CopyStart) -> Result<u32, LauncherError> {
+            assert!(
+                !self.released.load(Ordering::Acquire),
+                "ownership must cover every refusal"
+            );
             lock(&self.calls).push("start");
             lock(&self.roots).push((root.into(), kind));
             self.start_error.clone().map_or(Ok(123), Err)
@@ -886,19 +905,20 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_over_destroys_the_instance_then_starts_the_copy_then_exits() {
+    fn a_hand_over_starts_the_waiting_copy_before_releasing_ownership() {
         let folder = tempfile::tempdir().unwrap();
         let log = log(folder.path());
-        let steps = RecordedHandOver {
-            log: Some(log.clone()),
-            ..Default::default()
-        };
         for kind in [CopyStart::AfterUpdate, CopyStart::Installed] {
+            let steps = RecordedHandOver {
+                log: Some(log.clone()),
+                ..Default::default()
+            };
             hand_over(&steps, &log, folder.path(), kind).unwrap();
             assert_eq!(
                 std::mem::take(&mut *lock(&steps.calls)),
-                ["destroy", "start", "flush", "exit"]
+                ["start", "destroy", "flush", "exit"]
             );
+            assert!(steps.released.load(Ordering::Acquire));
             assert_eq!(
                 std::mem::take(&mut *lock(&steps.roots)),
                 [(folder.path().into(), kind)]
@@ -907,19 +927,32 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_hand_over_keeps_the_window() {
+    fn a_refused_hand_over_keeps_ownership_and_second_starts_forwarding() {
         let folder = tempfile::tempdir().unwrap();
         let log = log(folder.path());
-        let error = LauncherError::session(&SessionError::NotOffered);
-        let steps = RecordedHandOver {
-            start_error: Some(error.clone()),
-            ..Default::default()
-        };
-        assert_eq!(
-            hand_over(&steps, &log, folder.path(), CopyStart::AfterUpdate),
-            Err(error)
-        );
-        assert_eq!(*lock(&steps.calls), ["destroy", "start"]);
+        for kind in [CopyStart::AfterUpdate, CopyStart::Installed] {
+            for error in [
+                LauncherError::session(&SessionError::NotOffered),
+                LauncherError::session(&SessionError::PathNotGiven {
+                    path: folder.path().into(),
+                }),
+                LauncherError::io(&std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "spawn refused",
+                )),
+            ] {
+                let steps = RecordedHandOver {
+                    start_error: Some(error.clone()),
+                    ..Default::default()
+                };
+                assert_eq!(hand_over(&steps, &log, folder.path(), kind), Err(error));
+                assert!(
+                    steps.second_start(),
+                    "a second start must still find the original owner"
+                );
+                assert_eq!(*lock(&steps.calls), ["start", "forward"]);
+            }
+        }
         assert!(
             log.tail(10)
                 .iter()
@@ -998,7 +1031,7 @@ mod tests {
                 replacement.send(&event);
                 assert_eq!(
                     *lock(&steps.calls),
-                    ["finished", "dispatch", "destroy", "start", "flush", "exit"]
+                    ["finished", "dispatch", "start", "destroy", "flush", "exit"]
                 );
                 assert_eq!(
                     *lock(&steps.roots),
