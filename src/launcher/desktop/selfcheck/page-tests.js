@@ -1179,14 +1179,14 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   }
 
   /** Uses ordinary router redraws with a synthetic bridge owned by this page visit. */
-  async function rendered(answer, task) {
+  async function rendered(answer, task, options = {}) {
     const calls = [];
     const bridge = {
       call: async (name, args = {}) => { calls.push({ name, args }); return answer(name, args); },
       channel: onmessage => ({ onmessage }),
     };
     const unregister = router.register("w2-test", { ...install,
-      render: context => ({ ...install.render({ ...context, bridge, checking: true }), id: "w2-test" }) });
+      render: context => ({ ...install.render({ ...context, bridge, checking: true, ...options }), id: "w2-test" }) });
     try {
       await window.gdlCheck.show(empty);
       router.go("w1");
@@ -1787,18 +1787,25 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
 
   await test("install.wrong_slot_handover_is_gated_by_the_visible_expansions", async () => {
     const wrong = copy(states.find(value => value.id === "w2-wrong-slot").source);
-    for (const expansionsShown of [false, true]) {
-      await controlled({ source: wrong }, () => { throw new Error("Handover started native work"); }, async ({ controller, routes }) => {
-        store.set({ session: { ...store.state.session, expansionsShown } });
-        await controller.otherSlot();
-        equal(routes.length, Number(expansionsShown));
-        if (expansionsShown) {
-          equal(routes[0].id, "w7");
-          equal(routes[0].params, { slot: "n64", path: wrong.path });
-          equal(store.state.expansion.expansion, "n64");
-          equal(store.state.expansion.source, null);
-        }
-      });
+    for (const slot of ["n64", "dreamcast"]) {
+      for (const expansionsShown of [false, true]) {
+        const routes = [];
+        await rendered(() => { throw new Error("Handover started native work"); }, async calls => {
+          const source = { ...wrong, problem: { ...wrong.problem, args: { ...wrong.problem.args, found: slot } } };
+          store.set({ install: { ...store.state.install, source }, session: { ...store.state.session, expansionsShown } });
+          await settled();
+          const action = root().querySelector('[data-focus="use-other-slot"]');
+          equal(Boolean(action), expansionsShown);
+          action?.click();
+          await settled();
+          equal(routes, expansionsShown ? [{ id: "w7", params: { slot, path: wrong.path } }] : []);
+          equal(calls, []);
+          if (expansionsShown) {
+            equal(store.state.expansion.expansion, slot);
+            equal(store.state.expansion.source, null);
+          }
+        }, { navigate: (id, params) => routes.push({ id, params }) });
+      }
     }
   });
 

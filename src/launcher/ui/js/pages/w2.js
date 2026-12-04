@@ -373,7 +373,7 @@ export function render({ install, session, ui, confirm, params = {}, bridge = ip
       }
       if (session?.expansionsShown && source?.problem?.code === "source.wrongSlot"
           && ["n64", "dreamcast"].includes(source.problem.args.found)) choices.append(item("action.useInOtherSlot", {
-        className: "gdl-step-item", size: 29, focus: "use-other-slot", onActivate: controller.otherSlot,
+        className: "gdl-step-item", size: 29, focus: "use-other-slot", onActivate: () => controller.otherSlot(),
       }));
       disc.append(choices);
     }
