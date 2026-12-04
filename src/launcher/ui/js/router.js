@@ -66,7 +66,8 @@ function remember(root) {
   const selected = [...root.querySelectorAll(".gdl-tech[data-focus]")].find(node => selection?.rangeCount
     && node.contains(selection.anchorNode) && node.contains(selection.focusNode));
   return { focus: root.contains(active) ? active.dataset.focus : null, scroll,
-    selected, anchor: selected ? selection.anchorNode : null, anchorOffset: selection?.anchorOffset,
+    selected, copy: selected?.closest("[data-copy-details]"),
+    anchor: selected ? selection.anchorNode : null, anchorOffset: selection?.anchorOffset,
     extent: selected ? selection.focusNode : null, extentOffset: selection?.focusOffset };
 }
 
@@ -123,14 +124,18 @@ function render(id, fresh) {
     main.setAttribute("aria-labelledby", heading.id);
   }
   if (page.focus?.dataset) page.focus.dataset.focus ||= `${id}-focus`;
+  let retainedCopy = null;
   if (kept?.selected) {
     const replacement = [page.body, ...page.body.querySelectorAll(".gdl-tech[data-focus]")]
       .find(node => node.matches?.(".gdl-tech[data-focus]") && node.dataset.focus === kept.selected.dataset.focus);
     if (replacement === page.body) page.body = kept.selected;
     else replacement?.replaceWith(kept.selected);
     if (replacement === page.focus) page.focus = kept.selected;
+    // Manual-copy text has no declarative replacement; retain its instruction and floor too.
+    if (!replacement) retainedCopy = kept.copy;
   }
   scroller.replaceChildren(page.body);
+  if (retainedCopy) scroller.append(retainedCopy);
   main.querySelector(":scope > .gdl-acts")?.remove();
   if (page.acts) main.append(el("div", { class: "gdl-acts" }, page.acts));
   root.firstElementChild.replaceWith(header());

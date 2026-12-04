@@ -2584,6 +2584,38 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     } finally { window.getSelection().removeAllRanges(); container.remove(); }
   });
 
+  await test("details.selected_manual_copy_survives_an_install_page_redraw", async () => {
+    await window.gdlCheck.show(states.find(view => view.id === "w2-empty"));
+    const text = "  synthetic <diagnostic>\nexact text\n";
+    const copyDetails = value => store.act("copyDetails", {
+      container: root().querySelector(".gdl-w2"), isCurrent: () => router.current().id === "w2",
+      bridge: { call: async () => ({ text: value }) },
+      clipboard: { writeText: async () => { throw new Error("synthetic clipboard refusal"); } },
+    });
+    try {
+      await copyDetails(text);
+      const wrapper = root().querySelector("[data-copy-details]");
+      const region = wrapper.querySelector(".gdl-tech");
+      const heading = root().querySelector("h1");
+      Object.defineProperty(region, "scrollTop", { writable: true, value: 19 });
+      store.event("tauri://drag-enter", {});
+      await settled();
+      assert(root().querySelector("h1") !== heading, "The changed page did not redraw");
+      assert(root().querySelector("[data-copy-details]") === wrapper, "The copy instruction or floor was replaced");
+      assert(wrapper.querySelector(".gdl-tech") === region, "The selected diagnostic node was replaced");
+      equal(region.textContent, text);
+      equal(window.getSelection().toString(), text);
+      equal(region.scrollTop, 19);
+      assert(document.activeElement === region, "Manual-copy focus was lost");
+      assert(wrapper.textContent.includes(words("common.copyManually")), "Manual-copy instructions disappeared");
+      await copyDetails("new synthetic diagnostic");
+      equal(root().querySelectorAll("[data-copy-details]").length, 1);
+      equal(window.getSelection().toString(), "new synthetic diagnostic");
+      router.go("w1");
+      equal(root().querySelector("[data-copy-details]"), null);
+    } finally { window.getSelection().removeAllRanges(); await window.gdlCheck.show(base); }
+  });
+
   await test("details.a_stale_copy_does_not_read_or_write_the_clipboard", async () => {
     for (const detached of [false, true]) {
       const container = dom.el("div");

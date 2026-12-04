@@ -185,7 +185,8 @@ async function copyDetails(folder, context) {
     // A denied clipboard must leave the same text reachable by the keyboard.
   } finally { clearTimeout(timer); }
   if (!current()) return null;
-  container.querySelector(":scope > [data-copy-details]")?.remove();
+  const page = container.closest("main") ?? container;
+  for (const previous of page.querySelectorAll("[data-copy-details]")) previous.remove();
   const result = el("div", { "data-copy-details": true });
   result.append(say(el("p", { class: "gdl-ink gdl-small gdl-floor", role: "status" }),
     copied ? "common.copied" : "common.copyManually"));
