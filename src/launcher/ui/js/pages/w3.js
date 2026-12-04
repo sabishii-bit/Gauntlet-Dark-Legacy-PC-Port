@@ -129,6 +129,18 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
       if (!job.finished || seenFinish === job.finished) return;
       seenFinish = job.finished;
       const end = job.finished;
+      const result = end.result;
+      if (result) {
+        let cards = store.state.cards;
+        if (result.card) {
+          cards = [...(cards ?? [])];
+          const index = cards.findIndex(card => card.expansion === result.card.expansion);
+          if (index < 0) cards.push(result.card);
+          else cards[index] = result.card;
+        }
+        // A stopped or refused change may already have recorded its check.
+        store.set({ result, cards, ...(result.recovered ? { recovered: result.recovered } : {}) });
+      }
       if (end.outcome === "cancelled") announce("page.w3.stopped");
       else if (end.outcome === "failed") {
         const args = typedArguments(end.error, store.state.session?.launcher.platform);
@@ -139,17 +151,12 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
         announceError(null, {}, text.textContent);
       } else if (end.result?.handOver) announce("common.handOver");
       else {
-        const result = end.result;
         const destination = result?.kind === "recovered" ? "w13"
           : ["installed", "updated", "alreadyCurrent"].includes(result?.kind) ? "w4" : "w6";
         announce(destination === "w4" ? "page.w4.title" : `page.${destination}.name`);
         // Completion can be replayed before W3 is mounted; navigate after the render settles.
         queueMicrotask(() => {
           if (!current() || store.state.job.finished !== end || checking) return;
-          const cards = result?.card && store.state.cards
-            ? store.state.cards.map(card => card.expansion === result.card.expansion ? result.card : card)
-            : store.state.cards;
-          store.set({ result, cards, ...(result?.recovered ? { recovered: result.recovered } : {}) });
           navigate(destination);
         });
       }

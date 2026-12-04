@@ -1084,6 +1084,34 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format }) => {
     }
   });
 
+  await test("task.failed_and_cancelled_keeps_publish_the_recorded_check_before_continue", async () => {
+    const oldCards = copy(states.find(view => view.id === "w6-on").cards);
+    const card = { ...oldCards[0], state: "off", trees: ["extracted.off"], used: null };
+    const result = { kind: "expansionChecked", expansion: "n64", card,
+      notices: [{ source: "expansion", rule: "cleanupLeft", code: "io.failed", args: {}, detail: "synthetic cleanup refusal" }],
+      checked: { tree: "extracted.off", intact: true, checkedFiles: 1, checkedBytes: 1,
+        damage: [], damageCount: 0, extra: [], extraCount: 0, pinsHold: null, recorded: true } };
+    for (const outcome of ["failed", "cancelled"]) {
+      await controlled(states.find(view => view.id === "w3-expansion-remove"), async () => null,
+        async ({ controller, sync, routes }) => {
+          store.set({ result: { kind: "expansionSwitched", expansion: "dreamcast" }, cards: oldCards });
+          const finished = { kind: "finished", outcome, changes: "rolledBack", result,
+            ...(outcome === "failed" ? { error: copy(states.find(view => view.id === "w3-failed").events.at(-1).error) } : {}) };
+          await sync({ from: "w6", finished });
+          await settled();
+          equal(routes, []);
+          equal(store.state.job.finished, finished);
+          equal(store.state.result, result);
+          equal(store.state.cards.find(value => value.expansion === "n64"), card);
+          equal(store.state.cards.find(value => value.expansion === "dreamcast"), oldCards[1]);
+          controller.continue();
+          equal(routes, [{ id: "w6", params: {} }]);
+          equal(store.state.result, result);
+          equal(store.state.cards.find(value => value.expansion === "n64"), card);
+        });
+    }
+  });
+
   await test("task.hand_over_waits_for_native_exit_without_routing_or_relaunching", async () => {
     for (const kind of ["updated", "recovered", "alreadyCurrent"]) {
       const result = { ...copy(states.find(view => view.id === "w4-updated").events.at(-1).result), kind, handOver: true };
