@@ -530,8 +530,23 @@ impl System for Native {
     }
     fn window(&mut self, start: WindowStart) -> Result<(), StartRefusal> {
         let PreparedWindow { context, session } = prepare_window(start, crate::context)?;
+        let args = session.args.clone();
+        if session.environment.iter().any(|(key, value)| {
+            key.to_string_lossy()
+                .eq_ignore_ascii_case(WEBVIEW_PROFILE_OVERRIDE)
+                && !value.is_empty()
+        }) {
+            self.log(
+                Level::Warn,
+                "WEBVIEW2_USER_DATA_FOLDER overrides both window profile choices",
+            );
+        }
         let panic_log = self.log.clone();
-        tauri::Builder::default()
+        let refusal = Arc::new(Mutex::new(None));
+        let setup_refusal = refusal.clone();
+        let window_state = Arc::new(Mutex::new(None));
+        let setup_state = window_state.clone();
+        let app = tauri::Builder::default()
             .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
             .plugin(tauri_plugin_dialog::init())
             // Links and folders open from Rust; the page has no opener of its own.
@@ -540,6 +555,7 @@ impl System for Native {
                     .open_js_links_on_click(false)
                     .build(),
             )
+            .invoke_handler(tauri::generate_handler![crate::window::ui_ready])
             .setup(move |app| {
                 let session = session.into_session(
                     || {
@@ -554,12 +570,48 @@ impl System for Native {
                         gdl_session::updating::system_proxies(),
                     ),
                     &panic_log,
-                )?;
-                app.manage(session);
+                );
+                let built = match session {
+                    Ok(session) => {
+                        app.manage(session);
+                        crate::window::build_window(app.handle(), &args, &app.state::<Session>())
+                    }
+                    Err(error) => Err(failed(error)),
+                };
+                match built {
+                    Ok(state) => {
+                        *setup_state
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner()) = Some(state)
+                    }
+                    Err(error) => {
+                        *setup_refusal
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner()) = Some(error);
+                        app.handle().exit(i32::from(headless::EXIT_REFUSED));
+                    }
+                }
                 Ok(())
             })
-            .run(context)
-            .map_err(failed)
+            .build(context)
+            .map_err(failed)?;
+        // Returning from the event loop releases the web view before its temporary profile.
+        app.run_return(|_, _| {});
+        if let Some(state) = window_state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        {
+            state.finish();
+        }
+        match refusal
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+        {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 }
 

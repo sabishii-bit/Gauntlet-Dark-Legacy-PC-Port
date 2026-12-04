@@ -12,18 +12,18 @@ gdl-install.workspace = true
 gdl-native.workspace = true
 gdl-release.workspace = true
 gdl-session.workspace = true
+serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 tauri-plugin-opener.workspace = true
 tauri-plugin-single-instance.workspace = true
+tempfile.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Console", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
-serde_json.workspace = true
 sha2.workspace = true
-tempfile.workspace = true
 
 [build-dependencies]
 semver.workspace = true

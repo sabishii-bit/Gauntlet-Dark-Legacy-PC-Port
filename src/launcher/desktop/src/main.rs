@@ -8,6 +8,8 @@ mod front_end_guard;
 
 mod platform;
 mod startup;
+mod strings;
+mod window;
 
 #[cfg(test)]
 mod ui_checks;
@@ -19,7 +21,10 @@ fn main() -> std::process::ExitCode {
 /// What Tauri builds into the program: its configuration, front end, icons and package
 /// information.
 fn context() -> tauri::Context<tauri::Wry> {
-    tauri::generate_context!()
+    let mut context = tauri::generate_context!();
+    // Every window needs the same profile and navigation guards, including overridden builds.
+    context.config_mut().app.windows.clear();
+    context
 }
 
 #[cfg(test)]
