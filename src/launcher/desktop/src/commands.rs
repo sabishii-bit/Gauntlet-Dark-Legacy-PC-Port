@@ -15,6 +15,7 @@ use gdl_session::plans::MAX_PLANS;
 use gdl_session::session::{PrefsView, Session, SessionView};
 use gdl_session::view::expansion::{ChangePlanView, ExpansionCard, ExpansionPlanView};
 use gdl_session::view::folder::FolderView;
+use gdl_session::view::game::GameState;
 use gdl_session::view::input::{
     ChangeRequestView, ExpansionId, LocationKind, PrefsPatch, Purpose, Slot, UpdateFrom,
 };
@@ -33,7 +34,7 @@ use crate::dialogs::{Dialogs, RefusingDialogs};
 use crate::events::{ChannelSink, CopyStart, HandOver, UPDATE_STATUS, WindowJob, queue_hand_over};
 use crate::opening::{self, Opening, RefusingOpening};
 
-pub(crate) const COMMANDS: [&str; 28] = [
+pub(crate) const COMMANDS: [&str; 30] = [
     "session_open",
     "ui_ready",
     "folder_open",
@@ -51,6 +52,8 @@ pub(crate) const COMMANDS: [&str; 28] = [
     "job_start",
     "job_cancel",
     "job_attach",
+    "game_launch",
+    "game_status",
     "open_installed_launcher",
     "open_location",
     "open_link",
@@ -92,6 +95,7 @@ pub(crate) struct Services {
     dialogs: Arc<dyn Dialogs>,
     opening: Arc<dyn Opening>,
     hand_over: Option<Arc<dyn HandOver>>,
+    game_window: Option<Arc<dyn crate::window::GameWindow>>,
     jobs: Arc<Mutex<Jobs>>,
     preferences: Arc<Mutex<()>>,
     update_started: AtomicBool,
@@ -115,6 +119,7 @@ impl Services {
             dialogs,
             opening,
             hand_over: None,
+            game_window: None,
             jobs: Arc::new(Mutex::new(Jobs::default())),
             preferences: Arc::new(Mutex::new(())),
             update_started: AtomicBool::new(false),
@@ -133,6 +138,18 @@ impl Services {
     fn hand_over<R: Runtime>(&self, app: &tauri::AppHandle<R>) -> Arc<dyn HandOver> {
         self.hand_over.clone().unwrap_or_else(|| {
             Arc::new(crate::window::WindowHandOver::new(
+                app.clone(),
+                self.session.clone(),
+            ))
+        })
+    }
+
+    pub(crate) fn game_window<R: Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+    ) -> Arc<dyn crate::window::GameWindow> {
+        self.game_window.clone().unwrap_or_else(|| {
+            Arc::new(crate::window::WindowGame::new(
                 app.clone(),
                 self.session.clone(),
             ))
@@ -198,6 +215,8 @@ pub(crate) fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             job_start,
             job_cancel,
             job_attach,
+            game_launch,
+            game_status,
             open_installed_launcher,
             open_location,
             open_link,
@@ -244,7 +263,18 @@ async fn off_thread<T: Send + 'static>(
 #[tauri::command]
 async fn session_open(s: State<'_, Services>) -> Result<SessionView, LauncherError> {
     s.allow("session_open")?;
-    off_thread(&s.session, Session::open).await?
+    off_thread(&s.session, |session| {
+        let mut view = session.open()?;
+        if view.game.exit.as_ref().is_some_and(|exit| exit.unexpected)
+            && let Some(folder) = &view.game.folder
+        {
+            view.start = session.folder_open(Path::new(folder), Purpose::Installation)?;
+            view.hint = "gameStopped";
+            view.after_update = None;
+        }
+        Ok(view)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -484,14 +514,23 @@ async fn job_start<R: Runtime>(
 ) -> Result<Started, LauncherError> {
     s.allow("job_start")?;
     let jobs = s.jobs.clone();
+    let app = window.app_handle().clone();
+    let slot = app
+        .state::<Arc<crate::window::WindowSlot>>()
+        .inner()
+        .clone();
+    let closing_app = app.clone();
+    let kept_slot = slot.clone();
     let job_window = Arc::new(WindowJob::new(
-        window.app_handle().clone(),
+        app,
         s.session.log().clone(),
-        || {},
+        move || crate::window::close_after_job(&closing_app),
+        move || kept_slot.cancel_close(),
     ));
     let hand_over = s.hand_over(window.app_handle());
     off_thread(&s.session, move |s| {
         let mut jobs = lock(&jobs);
+        accepting_work(&slot)?;
         let index = jobs
             .plans
             .iter()
@@ -523,6 +562,81 @@ async fn job_start<R: Runtime>(
         Ok(Started { job_id })
     })
     .await?
+}
+
+fn accepting_work(slot: &crate::window::WindowSlot) -> Result<(), LauncherError> {
+    if slot.is_closing() {
+        Err(LauncherError::io(&io::Error::other(
+            "the launcher window is closing",
+        )))
+    } else {
+        Ok(())
+    }
+}
+
+/// The event loop never waits for filesystem work or for a worker's terminal delivery.
+pub(crate) fn close_requested<R: Runtime>(app: tauri::AppHandle<R>) {
+    if !app.state::<Arc<crate::window::WindowSlot>>().ask_close() {
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let services = app.state::<Services>();
+        let jobs = lock(&services.jobs);
+        if let Some((job_id, sink)) = &jobs.active
+            && !sink.completed()
+        {
+            sink.close_when_finished(|| {
+                let cancelled = match services.session.cancel(job_id) {
+                    Ok(accepted) => accepted,
+                    Err(error) => {
+                        if error.rule != "jobUnknown" {
+                            services.session.log().line(Level::Warn, &error.detail);
+                        }
+                        false
+                    }
+                };
+                if let Err(error) = app.emit(
+                    crate::events::CLOSING,
+                    serde_json::json!({"jobId": job_id, "cancelled": cancelled}),
+                ) {
+                    services
+                        .session
+                        .log()
+                        .line(Level::Warn, &format!("Sending closing failed: {error}"));
+                }
+            });
+        } else {
+            crate::window::close_after_job(&app);
+        }
+    });
+}
+
+#[tauri::command]
+async fn game_launch<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    s: State<'_, Services>,
+    folder: String,
+) -> Result<GameState, LauncherError> {
+    s.allow("game_launch")?;
+    let folder = path(&folder)?;
+    let jobs = s.jobs.clone();
+    let slot = app
+        .state::<Arc<crate::window::WindowSlot>>()
+        .inner()
+        .clone();
+    let window = s.game_window(&app);
+    off_thread(&s.session, move |session| {
+        let _jobs = lock(&jobs);
+        accepting_work(&slot)?;
+        crate::window::WindowWatcher::launch(session, folder.as_path(), slot, window)
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn game_status(s: State<'_, Services>) -> Result<GameState, LauncherError> {
+    s.allow("game_status")?;
+    off_thread(&s.session, Session::game_status).await
 }
 
 #[tauri::command]
@@ -745,13 +859,17 @@ async fn selfcheck_states(s: State<'_, Services>) -> Result<Vec<PageState>, Laun
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeSet, VecDeque};
+    use std::ffi::OsString;
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
     use std::sync::{Arc, Condvar, Mutex};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    use gdl_fixtures::{InstallFixture, RuntimeFiles, pretty_json, snapshot, synthetic_iso};
+    use gdl_fixtures::{
+        InstallFixture, RuntimeFiles, StandInAsk, StandInHold, StandInRecord, place_stand_in,
+        pretty_json, snapshot, synthetic_iso,
+    };
     use gdl_install::{InstallFolder, JOURNAL_DIR, JOURNAL_SCHEMA, MIN_LAUNCHER, STATE_DIR};
     use gdl_release::{FeedConfig, Platform, ProxySettings, Version};
     use gdl_session::error::{LauncherError, SessionError};
@@ -767,11 +885,14 @@ mod tests {
     use crate::dialogs::Dialogs;
     use crate::events::{CopyStart, HandOver};
     use crate::opening::Opening;
+    use crate::window::game_tests::RecordedGameWindow;
 
     use super::{CHECKING_COMMANDS, COMMANDS, RunMode, Services, register};
 
     const VERSION: &str = "1.0.0-beta";
     const WAIT: Duration = Duration::from_secs(10);
+    /// Cleanup can still observe the session's reaped child if event delivery itself failed.
+    const GAME_REAP_POLL: Duration = Duration::from_millis(10);
     const SHAPES: &str = include_str!("../../crates/gdl-session/tests/data/ipc-shapes.json");
 
     #[derive(Default)]
@@ -861,6 +982,8 @@ mod tests {
         opening: Arc<RecordingOpening>,
         messages: Arc<Messages>,
         hand_over: Arc<CommandHandOver>,
+        game_window: Arc<RecordedGameWindow>,
+        game_hold: Option<StandInHold>,
         root: tempfile::TempDir,
     }
 
@@ -900,7 +1023,39 @@ mod tests {
         }
 
         fn with_platform(mode: RunMode, platform: Option<Platform>) -> Self {
+            Self::with_inputs(
+                mode,
+                platform,
+                tempfile::tempdir().unwrap(),
+                Vec::new(),
+                None,
+            )
+        }
+
+        fn with_game(held: bool) -> Self {
             let root = tempfile::tempdir().unwrap();
+            let hold =
+                held.then(|| StandInHold::with_timeout(&root.path().join("held"), WAIT).unwrap());
+            let ask = StandInAsk::recording(&root.path().join("game-record.json"));
+            let environment = hold
+                .as_ref()
+                .map_or_else(|| ask.environment([]), |hold| hold.environment(&ask, []));
+            Self::with_inputs(
+                RunMode::Window,
+                Platform::of_this_build(),
+                root,
+                environment,
+                hold,
+            )
+        }
+
+        fn with_inputs(
+            mode: RunMode,
+            platform: Option<Platform>,
+            root: tempfile::TempDir,
+            environment: Vec<(OsString, OsString)>,
+            game_hold: Option<StandInHold>,
+        ) -> Self {
             let session = Arc::new(Session::new(
                 SessionEnv {
                     running: Version::parse(VERSION).unwrap(),
@@ -914,7 +1069,7 @@ mod tests {
                     home: root.path().join("home"),
                     config_dir: root.path().join("config"),
                     local_data_dir: root.path().join("local"),
-                    environment: Vec::new(),
+                    environment,
                     feed: FeedConfig::github(VERSION, ProxySettings::none()),
                     now,
                 },
@@ -933,6 +1088,8 @@ mod tests {
             let mut services =
                 Services::new(mode, session.clone(), dialogs.clone(), opening.clone());
             services.hand_over = Some(hand_over.clone());
+            let game_window = Arc::new(RecordedGameWindow::new(true));
+            services.game_window = Some(game_window.clone());
             let messages = Arc::new(Messages::default());
             let capture = messages.clone();
             let slot = Arc::new(crate::window::WindowSlot::default());
@@ -965,6 +1122,8 @@ mod tests {
                 opening,
                 messages,
                 hand_over,
+                game_window,
+                game_hold,
                 root,
             }
         }
@@ -1042,6 +1201,29 @@ mod tests {
 
     impl Drop for Harness {
         fn drop(&mut self) {
+            if let Some(hold) = &mut self.game_hold {
+                let _ = hold.release();
+            }
+            if self.session.game_status().state != "idle" {
+                // The watcher runs only after wait has reaped this fixture's own child.
+                let observed = self.game_window.wait_for_exit_if_any(1);
+                let deadline = Instant::now() + WAIT;
+                while self.session.game_status().state == "running" && Instant::now() < deadline {
+                    std::thread::sleep(GAME_REAP_POLL);
+                }
+                if !std::thread::panicking() {
+                    assert_ne!(
+                        self.session.game_status().state,
+                        "running",
+                        "the IPC test must reap its game"
+                    );
+                    assert!(
+                        observed.is_some(),
+                        "the game watcher must finish its window effects"
+                    );
+                }
+            }
+            self.game_window.discard_lingers();
             // Only this session's worker can be cancelled; every filesystem lock is scoped
             // inside its test and drops before the harness during unwinding.
             if let Ok(view) = self.session.open()
@@ -1128,6 +1310,7 @@ mod tests {
             assert!(harness.opening.0.lock().unwrap().is_empty());
             assert!(harness.messages.values.lock().unwrap().is_empty());
             assert!(harness.hand_over.calls.lock().unwrap().is_empty());
+            assert!(harness.game_window.calls().is_empty());
             assert_eq!(snapshot(harness.root.path()).unwrap(), before);
         }
     }
@@ -1203,6 +1386,7 @@ mod tests {
                 ("source_identify", json!({"path":path, "slot":"gamecube"})),
                 ("plan_recover", json!({"folder":path})),
                 ("open_installed_launcher", json!({"folder":path})),
+                ("game_launch", json!({"folder":path})),
                 ("expansions_status", json!({"folder":path})),
                 ("disc_icon", json!({"folder":path})),
                 ("open_location", json!({"folder":path, "kind":"gameFolder"})),
@@ -1230,6 +1414,7 @@ mod tests {
             .call("install_inspect", json!({"path":native(&folder)}))
             .unwrap();
         for (command, args) in [
+            ("game_launch", json!({"folder":native(&folder)})),
             (
                 "plan_install",
                 json!({"source":native(&source), "folder":native(&folder)}),
@@ -1266,6 +1451,100 @@ mod tests {
             ),
             "noRuntime",
         );
+    }
+
+    #[test]
+    fn play_reports_the_game_and_a_reopened_session_keeps_its_folder() {
+        let mut harness = Harness::with_game(true);
+        let shapes: Value = serde_json::from_str(SHAPES).unwrap();
+        assert_eq!(
+            harness.call("game_status", json!({})).unwrap(),
+            shapes["GameStateIdle"]
+        );
+        let original = harness.call("session_open", json!({})).unwrap();
+        let folder = harness.installed("chosen-game");
+        place_stand_in(&folder.join(Platform::of_this_build().unwrap().executable())).unwrap();
+        harness.choose(&folder);
+        let args = json!({"folder":native(&folder)});
+        let running = harness.call("game_launch", args.clone()).unwrap();
+        assert_eq!(running["state"], "running");
+        assert_eq!(running["folder"], native(&folder));
+        assert!(running["pid"].as_u64().is_some_and(|pid| pid != 0));
+        assert_eq!(harness.call("game_launch", args).unwrap(), running);
+        assert_eq!(harness.call("game_status", json!({})).unwrap(), running);
+        assert_eq!(harness.game_window.linger_count(), 1);
+        assert_eq!(harness.game_window.states().len(), 1);
+        harness.game_window.run_linger();
+        harness.game_window.complete_destroy(
+            &harness.app.state::<Arc<crate::window::WindowSlot>>(),
+            harness.session.log(),
+        );
+        harness.game_hold.as_mut().unwrap().release().unwrap();
+        let ended = harness.game_window.wait_for_exit(1);
+        assert_eq!(ended.state, "exited");
+        assert!(ended.exit.as_ref().unwrap().unexpected);
+        assert!(harness.game_window.calls().contains(&"reopen"));
+        let wire = serde_json::to_value(&ended).unwrap();
+        assert_eq!(harness.call("game_status", json!({})).unwrap(), wire);
+        let reopened = harness.call("session_open", json!({})).unwrap();
+        assert_eq!(reopened["hint"], "gameStopped");
+        assert_eq!(reopened["start"]["path"], native(&folder));
+        assert_ne!(reopened["start"]["path"], original["start"]["path"]);
+        assert_eq!(reopened["game"], wire);
+        let record = StandInRecord::read(&harness.folder("game-record.json")).unwrap();
+        assert_eq!(record.folder, folder);
+        assert_eq!(record.args.len(), 1);
+    }
+
+    #[test]
+    fn an_immediate_game_exit_is_kept_whichever_side_of_the_reply_it_arrives() {
+        let harness = Harness::with_game(false);
+        let folder = harness.installed("quick-game");
+        place_stand_in(&folder.join(Platform::of_this_build().unwrap().executable())).unwrap();
+        harness.choose(&folder);
+        let answer = harness
+            .call("game_launch", json!({"folder":native(&folder)}))
+            .unwrap();
+        let ended = harness.game_window.wait_for_exit(1);
+        assert_eq!(answer["state"], "running");
+        assert_eq!(answer["pid"], serde_json::to_value(ended.pid).unwrap());
+        assert_eq!(harness.game_window.states().last(), Some(&ended));
+        if harness.game_window.linger_count() != 0 {
+            harness.game_window.run_linger();
+        }
+        assert!(!harness.game_window.calls().contains(&"destroy"));
+        assert_eq!(
+            harness.call("game_status", json!({})).unwrap(),
+            serde_json::to_value(ended).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_refused_game_start_preserves_its_typed_error_and_has_no_window_effects() {
+        let harness = Harness::new(RunMode::Window);
+        let folder = harness.folder("absent-game");
+        harness.choose(&folder);
+        let expected = harness
+            .session
+            .game_launch(&folder, Arc::new(NoGameEnd))
+            .unwrap_err();
+        let error = harness
+            .call("game_launch", json!({"folder":native(&folder)}))
+            .unwrap_err();
+        assert_eq!(error, serde_json::to_value(expected).unwrap());
+        assert!(harness.game_window.states().is_empty());
+        assert_eq!(harness.game_window.linger_count(), 0);
+        assert_eq!(
+            harness.call("game_status", json!({})).unwrap()["state"],
+            "idle"
+        );
+    }
+
+    struct NoGameEnd;
+    impl gdl_session::session::GameWatcher for NoGameEnd {
+        fn ended(&self, _: &gdl_session::view::game::GameState) {
+            panic!("a refused start has no child");
+        }
     }
 
     #[test]
@@ -1641,6 +1920,54 @@ mod tests {
         assert_eq!(events.last().unwrap()["result"]["kind"], "recovered");
         assert!(journal.is_file(), "an unreadable journal is retained");
         assert_eq!(*changed.lock().unwrap(), [json!({"path":native(&folder)})]);
+    }
+
+    #[test]
+    fn a_close_during_a_job_waits_for_its_end() {
+        let harness = Harness::new(RunMode::Window);
+        let (folder, journal) = harness.pending();
+        let plan = harness
+            .call("plan_recover", json!({"folder":native(&folder)}))
+            .unwrap();
+        let held_folder = InstallFolder::at(&folder).unwrap();
+        let held = held_folder.lock().unwrap();
+        let answer = harness
+            .call(
+                "job_start",
+                json!({"planId":plan["planId"],"events":"__CHANNEL__:71"}),
+            )
+            .unwrap();
+        assert!(harness.messages.wait_for(71, "hold"));
+        assert_rule(
+            harness.call("game_launch", json!({"folder":native(&folder)})),
+            "jobRunning",
+        );
+        let (sent, received) = std::sync::mpsc::sync_channel(1);
+        harness.app.listen("closing", move |event| {
+            let _ = sent.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+        });
+        super::close_requested(harness.app.handle().clone());
+        let closing = received.recv_timeout(WAIT).unwrap();
+        assert_eq!(closing, json!({"jobId":answer["jobId"],"cancelled":true}));
+        drop(held);
+        assert!(harness.messages.wait_for(71, "finished"));
+        assert!(harness.session.wait_idle(WAIT));
+        assert_eq!(
+            harness.messages.channel(71).last().unwrap()["outcome"],
+            "cancelled"
+        );
+        assert_eq!(
+            harness
+                .game_window
+                .calls()
+                .iter()
+                .filter(|call| **call == "destroy")
+                .count(),
+            1
+        );
+        assert!(journal.is_file());
+        super::close_requested(harness.app.handle().clone());
+        assert!(received.try_recv().is_err());
     }
 
     #[test]

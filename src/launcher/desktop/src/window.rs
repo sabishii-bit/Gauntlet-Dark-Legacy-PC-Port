@@ -11,7 +11,8 @@ use gdl_release::Version;
 use gdl_session::error::LauncherError;
 use gdl_session::handing_over;
 use gdl_session::log::{LauncherLog, Level};
-use gdl_session::session::Session;
+use gdl_session::session::{GameWatcher, Session};
+use gdl_session::view::game::GameState;
 use gdl_session::view::input::PrefsPatch;
 use gdl_session::window_args::WindowArgs;
 use gdl_session::window_start::StartRefusal;
@@ -41,6 +42,8 @@ const UI_READY_WAIT: Duration = Duration::from_secs(5);
 const BUILD_WATCH: Duration = Duration::from_secs(5);
 /// The replacement page should arrive within the hand-over's startup budget.
 const HAND_OVER_PAGE_FLAG: Duration = Duration::from_secs(5);
+/// Leave enough time for the page to acknowledge Play before releasing the web view.
+const GAME_WINDOW_LINGER: Duration = Duration::from_millis(300);
 const PROFILES_FOLDER: &str = "webview";
 const TEMPORARY_PROFILE_PREFIX: &str = "gdl-launcher-webview-";
 #[cfg(windows)]
@@ -346,6 +349,25 @@ struct SlotData {
     current: Option<Arc<WindowState>>,
     page_ready: bool,
     pending: Vec<(String, Value)>,
+    args: Option<WindowArgs>,
+    life: WindowLife,
+}
+
+#[derive(Default)]
+struct WindowLife {
+    generation: u64,
+    game: Option<WatchedGame>,
+    destroying: bool,
+    closing: bool,
+    launching: bool,
+    reopen_after_destroy: bool,
+}
+
+struct WatchedGame {
+    token: Arc<()>,
+    generation: u64,
+    ended: Option<GameState>,
+    announced: bool,
 }
 
 impl WindowSlot {
@@ -357,6 +379,8 @@ impl WindowSlot {
         let previous = {
             let mut slot = lock(&self.0);
             slot.page_ready = false;
+            slot.life.generation += 1;
+            slot.life.closing = false;
             slot.current.replace(state)
         };
         if let Some(previous) = previous {
@@ -369,9 +393,50 @@ impl WindowSlot {
         lock(&self.0).page_ready = false;
     }
 
+    pub(crate) fn is_closing(&self) -> bool {
+        let slot = lock(&self.0);
+        slot.life.closing || slot.life.destroying
+    }
+
+    /// Repeated native close requests share one cancellation and completion continuation.
+    pub(crate) fn ask_close(&self) -> bool {
+        let mut slot = lock(&self.0);
+        if slot.life.closing {
+            return false;
+        }
+        slot.life.closing = true;
+        true
+    }
+
+    pub(crate) fn cancel_close(&self) {
+        lock(&self.0).life.closing = false;
+    }
+
+    fn destroyed(&self) -> bool {
+        let (previous, reopen) = {
+            let mut slot = lock(&self.0);
+            slot.page_ready = false;
+            slot.life.destroying = false;
+            (
+                slot.current.take(),
+                std::mem::take(&mut slot.life.reopen_after_destroy),
+            )
+        };
+        if let Some(previous) = previous {
+            previous.finish();
+        }
+        reopen
+    }
+
     /// Retains second starts until the current page has installed its event listeners.
     pub(crate) fn forwarded(&self, events: Vec<(String, Value)>) -> Vec<(String, Value)> {
         let mut slot = lock(&self.0);
+        // A second start asks to keep a window, including while native teardown is queued.
+        slot.life.generation += 1;
+        if slot.life.destroying {
+            slot.life.reopen_after_destroy = true;
+            slot.page_ready = false;
+        }
         slot.pending.extend(events);
         if slot.page_ready {
             std::mem::take(&mut slot.pending)
@@ -382,6 +447,9 @@ impl WindowSlot {
 
     fn ready_events(&self) -> Vec<(String, Value)> {
         let mut slot = lock(&self.0);
+        if slot.life.destroying {
+            return Vec::new();
+        }
         slot.page_ready = true;
         std::mem::take(&mut slot.pending)
     }
@@ -397,6 +465,426 @@ impl WindowSlot {
         if let Some(previous) = previous {
             previous.finish();
         }
+    }
+}
+
+/// Native effects are recorded in tests without a web view, profile or process exit.
+pub(crate) trait GameWindow: Send + Sync {
+    fn dispatch(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError>;
+    fn linger(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError>;
+    fn exists(&self) -> bool;
+    fn emit(&self, game: &GameState);
+    fn destroy(&self) -> Result<(), LauncherError>;
+    fn reopen(&self) -> Result<(), LauncherError>;
+    fn exit(&self);
+}
+
+pub(crate) struct WindowGame<R: Runtime> {
+    app: AppHandle<R>,
+    session: Arc<Session>,
+}
+
+impl<R: Runtime> WindowGame<R> {
+    pub(crate) fn new(app: AppHandle<R>, session: Arc<Session>) -> Self {
+        Self { app, session }
+    }
+}
+
+impl<R: Runtime> GameWindow for WindowGame<R> {
+    fn dispatch(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError> {
+        self.app.run_on_main_thread(work).map_err(native_error)
+    }
+
+    fn linger(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError> {
+        let app = self.app.clone();
+        let log = self.session.log().clone();
+        thread::Builder::new()
+            .name("game-window".into())
+            .spawn(move || {
+                thread::sleep(GAME_WINDOW_LINGER);
+                if let Err(error) = app.run_on_main_thread(work) {
+                    log.line(
+                        Level::Error,
+                        &format!("Queueing game window teardown failed: {error}"),
+                    );
+                }
+            })
+            .map(|_| ())
+            .map_err(|error| LauncherError::io(&error))
+    }
+
+    fn exists(&self) -> bool {
+        self.app.get_webview_window(WINDOW_LABEL).is_some()
+    }
+
+    fn emit(&self, game: &GameState) {
+        if let Err(error) = self.app.emit(crate::events::GAME_STATE, game) {
+            self.session
+                .log()
+                .line(Level::Warn, &format!("Sending game-state failed: {error}"));
+        }
+    }
+
+    fn destroy(&self) -> Result<(), LauncherError> {
+        if let Some(window) = self.app.get_webview_window(WINDOW_LABEL) {
+            window.destroy().map_err(native_error)?;
+        }
+        Ok(())
+    }
+
+    fn reopen(&self) -> Result<(), LauncherError> {
+        let args = lock(&self.app.state::<Arc<WindowSlot>>().0)
+            .args
+            .clone()
+            .ok_or_else(|| {
+                LauncherError::io(&io::Error::other("the window has no startup arguments"))
+            })?;
+        build_window(&self.app, &args, &self.session, false)
+            .map(|_| ())
+            .map_err(|error| LauncherError::io(&io::Error::other(error)))
+    }
+
+    fn exit(&self) {
+        self.app.exit(0);
+    }
+}
+
+fn native_error(error: tauri::Error) -> LauncherError {
+    LauncherError::io(&io::Error::other(error))
+}
+
+/// A token distinguishes a new Play from a late watcher or timer belonging to an older game.
+pub(crate) struct WindowWatcher {
+    slot: Arc<WindowSlot>,
+    window: Arc<dyn GameWindow>,
+    token: Arc<()>,
+    generation: u64,
+    log: Arc<LauncherLog>,
+    observation: Mutex<Observation>,
+}
+
+#[derive(Default)]
+struct Observation {
+    released: bool,
+    active: bool,
+    ended: Option<GameState>,
+}
+
+/// An unused observer is dropped by Session when Play returns its already running game.
+struct Observer(Arc<WindowWatcher>);
+
+/// A panic must release the process hold just as a refused launch does.
+struct PendingLaunch(Arc<WindowWatcher>);
+
+impl Drop for PendingLaunch {
+    fn drop(&mut self) {
+        let pending = std::mem::take(&mut lock(&self.0.slot.0).life.launching);
+        if pending {
+            self.0.reconcile();
+        }
+    }
+}
+
+impl Drop for Observer {
+    fn drop(&mut self) {
+        lock(&self.0.observation).released = true;
+    }
+}
+
+impl GameWatcher for Observer {
+    fn ended(&self, game: &GameState) {
+        let mut observation = lock(&self.0.observation);
+        observation.ended = Some(game.clone());
+        if !observation.active {
+            return;
+        }
+        drop(observation);
+        self.0.ended(game);
+    }
+}
+
+impl WindowWatcher {
+    fn begin(
+        slot: Arc<WindowSlot>,
+        window: Arc<dyn GameWindow>,
+        log: Arc<LauncherLog>,
+    ) -> Arc<Self> {
+        let token = Arc::new(());
+        let generation = {
+            let mut state = lock(&slot.0);
+            state.life.launching = true;
+            state.life.generation
+        };
+        Arc::new(Self {
+            slot,
+            window,
+            token,
+            generation,
+            log,
+            observation: Mutex::new(Observation::default()),
+        })
+    }
+
+    pub(crate) fn launch(
+        session: &Session,
+        folder: &Path,
+        slot: Arc<WindowSlot>,
+        window: Arc<dyn GameWindow>,
+    ) -> Result<GameState, LauncherError> {
+        let watcher = Self::begin(slot, window, session.log().clone());
+        let _pending = PendingLaunch(watcher.clone());
+        let result = session.game_launch(folder, Arc::new(Observer(watcher.clone())));
+        watcher.answer(&result);
+        result
+    }
+
+    fn answer(self: &Arc<Self>, result: &Result<GameState, LauncherError>) {
+        let activated = {
+            let mut observation = lock(&self.observation);
+            let mut state = lock(&self.slot.0);
+            state.life.launching = false;
+            let used = !observation.released || observation.ended.is_some();
+            if result.is_ok() && used {
+                state.life.game = Some(WatchedGame {
+                    token: self.token.clone(),
+                    generation: self.generation,
+                    ended: observation.ended.clone(),
+                    announced: false,
+                });
+                observation.active = true;
+                true
+            } else {
+                false
+            }
+        };
+        if activated && let Ok(game) = result {
+            self.started(game.clone());
+        }
+        self.reconcile();
+    }
+
+    fn reconcile(&self) {
+        let slot = self.slot.clone();
+        let window = self.window.clone();
+        let log = self.log.clone();
+        if let Err(error) = self
+            .window
+            .dispatch(Box::new(move || settle_game(&slot, window.as_ref(), &log)))
+        {
+            self.log.line(Level::Error, &error.detail);
+        }
+    }
+
+    /// The session can deliver an immediate exit before its launch call returns.
+    pub(crate) fn started(self: &Arc<Self>, game: GameState) {
+        let this = self.clone();
+        let queued = self.window.dispatch(Box::new(move || {
+            let running = {
+                let slot = lock(&this.slot.0);
+                slot.life.matches(&this.token)
+                    && slot
+                        .life
+                        .game
+                        .as_ref()
+                        .is_some_and(|game| game.ended.is_none())
+            };
+            if !running {
+                return;
+            }
+            this.window.emit(&game);
+            let delayed = this.clone();
+            if let Err(error) = this.window.linger(Box::new(move || delayed.after_linger())) {
+                this.log.line(Level::Error, &error.detail);
+            }
+        }));
+        if let Err(error) = queued {
+            self.log.line(Level::Error, &error.detail);
+        }
+    }
+
+    fn after_linger(&self) {
+        if !self.window.exists() {
+            return;
+        }
+        let destroy = {
+            let mut slot = lock(&self.slot.0);
+            let life = &mut slot.life;
+            let eligible = life.matches(&self.token)
+                && life
+                    .game
+                    .as_ref()
+                    .is_some_and(|game| game.ended.is_none() && game.generation == life.generation)
+                && !life.destroying
+                && !life.closing;
+            if eligible {
+                life.destroying = true;
+            }
+            eligible
+        };
+        if destroy && let Err(error) = self.window.destroy() {
+            lock(&self.slot.0).life.destroying = false;
+            self.log.line(Level::Error, &error.detail);
+            settle_game(&self.slot, self.window.as_ref(), &self.log);
+        }
+    }
+}
+
+impl WindowLife {
+    fn keeps_process(&self) -> bool {
+        self.game.is_some() || self.launching
+    }
+
+    fn matches(&self, token: &Arc<()>) -> bool {
+        self.game
+            .as_ref()
+            .is_some_and(|game| Arc::ptr_eq(&game.token, token))
+    }
+}
+
+impl GameWatcher for WindowWatcher {
+    fn ended(&self, game: &GameState) {
+        {
+            let mut slot = lock(&self.slot.0);
+            if !slot.life.matches(&self.token) {
+                return;
+            }
+            slot.life
+                .game
+                .as_mut()
+                .expect("the token was matched")
+                .ended = Some(game.clone());
+        }
+        let slot = self.slot.clone();
+        let window = self.window.clone();
+        let log = self.log.clone();
+        if let Err(error) = self
+            .window
+            .dispatch(Box::new(move || settle_game(&slot, window.as_ref(), &log)))
+        {
+            self.log.line(Level::Error, &error.detail);
+        }
+    }
+}
+
+/// Destruction is asynchronous. A terminal watcher waits for Destroyed before deciding to rebuild.
+fn settle_game(slot: &WindowSlot, window: &dyn GameWindow, log: &LauncherLog) {
+    let (game, announce, destroying) = {
+        let mut slot = lock(&slot.0);
+        let destroying = slot.life.destroying || slot.life.launching;
+        let Some(watched) = &mut slot.life.game else {
+            return;
+        };
+        let Some(game) = watched.ended.clone() else {
+            return;
+        };
+        let announce = !watched.announced;
+        watched.announced = true;
+        if !destroying {
+            slot.life.game = None;
+        }
+        (game, announce, destroying)
+    };
+    if announce {
+        window.emit(&game);
+    }
+    if destroying || window.exists() {
+        return;
+    }
+    if game.exit.as_ref().is_some_and(|exit| exit.unexpected) {
+        if let Err(error) = window.reopen() {
+            log.line(
+                Level::Error,
+                &format!("Reopening after the game failed: {}", error.detail),
+            );
+            window.exit();
+        }
+    } else {
+        window.exit();
+    }
+}
+
+fn after_destroy(slot: &WindowSlot, window: &dyn GameWindow, log: &LauncherLog) {
+    if slot.destroyed()
+        && let Err(error) = window.reopen()
+    {
+        log.line(
+            Level::Error,
+            &format!("Reopening after a second start failed: {}", error.detail),
+        );
+    }
+    settle_game(slot, window, log);
+}
+
+/// Called after plugins have released their locks, so rebuilding can safely register a web view.
+pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: tauri::RunEvent) {
+    let Some(services) = app.try_state::<crate::commands::Services>() else {
+        return;
+    };
+    if services.mode != crate::commands::RunMode::Window {
+        return;
+    }
+    let slot = app.state::<Arc<WindowSlot>>();
+    match event {
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::CloseRequested { api, .. },
+            ..
+        } if label == WINDOW_LABEL => {
+            api.prevent_close();
+            crate::commands::close_requested(app.clone());
+        }
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } if label == WINDOW_LABEL => {
+            after_destroy(
+                &slot,
+                services.game_window(app).as_ref(),
+                services.session.log(),
+            );
+        }
+        tauri::RunEvent::ExitRequested {
+            code: None, api, ..
+        } => {
+            let waiting = {
+                let state = lock(&slot.0);
+                state.life.keeps_process()
+            };
+            if waiting || app.get_webview_window(WINDOW_LABEL).is_some() {
+                api.prevent_exit();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The job sink calls this only after its terminal channel delivery and close notification.
+pub(crate) fn close_after_job<R: Runtime>(app: &AppHandle<R>) {
+    let closing_app = app.clone();
+    let log = app.state::<Arc<Session>>().log().clone();
+    let closing_log = log.clone();
+    if let Err(error) = app.run_on_main_thread(move || {
+        let slot = closing_app.state::<Arc<WindowSlot>>();
+        if !slot.is_closing() {
+            return;
+        }
+        lock(&slot.0).life.destroying = true;
+        let services = closing_app.state::<crate::commands::Services>();
+        if let Err(error) = services.game_window(&closing_app).destroy() {
+            let mut state = lock(&slot.0);
+            state.life.destroying = false;
+            state.life.closing = false;
+            closing_log.line(
+                Level::Error,
+                &format!("Closing the window failed: {}", error.detail),
+            );
+        }
+    }) {
+        log.line(
+            Level::Error,
+            &format!("Queueing window close failed: {error}"),
+        );
     }
 }
 
@@ -581,6 +1069,7 @@ pub(crate) fn build_window<R: Runtime>(
         .map_err(|error| failed(error.detail))?
         .text_size;
     let state = WindowState::start(app, args, log.clone())?;
+    lock(&app.state::<Arc<WindowSlot>>().0).args = Some(args.clone());
     app.state::<Arc<WindowSlot>>().replace(state.clone());
     let built = build_with_retry(&profile, &std::env::temp_dir(), &log, |profile| {
         tauri::WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
@@ -1303,5 +1792,490 @@ mod tests {
                 .windows
                 .is_empty()
         );
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod game_tests {
+    use std::collections::VecDeque;
+
+    use gdl_session::view::game::GameExitView;
+
+    use super::*;
+
+    /// A missing watcher event fails within the same finite wait as the synthetic game tests.
+    const EVENT_WAIT: Duration = Duration::from_secs(10);
+
+    struct RecordedState {
+        exists: bool,
+        calls: Vec<&'static str>,
+        states: Vec<GameState>,
+        linger: VecDeque<Box<dyn FnOnce() + Send>>,
+        dispatching: bool,
+        refuse_destroy: bool,
+        refuse_reopen: bool,
+    }
+
+    /// Serializes the native thread's work while keeping every window effect in memory.
+    pub(crate) struct RecordedGameWindow {
+        state: Mutex<RecordedState>,
+        dispatch: Mutex<()>,
+        changed: Condvar,
+    }
+
+    impl RecordedGameWindow {
+        pub(crate) fn new(exists: bool) -> Self {
+            Self {
+                state: Mutex::new(RecordedState {
+                    exists,
+                    calls: Vec::new(),
+                    states: Vec::new(),
+                    linger: VecDeque::new(),
+                    dispatching: false,
+                    refuse_destroy: false,
+                    refuse_reopen: false,
+                }),
+                dispatch: Mutex::new(()),
+                changed: Condvar::new(),
+            }
+        }
+
+        pub(crate) fn set_exists(&self, exists: bool) {
+            lock(&self.state).exists = exists;
+        }
+
+        pub(crate) fn calls(&self) -> Vec<&'static str> {
+            lock(&self.state).calls.clone()
+        }
+
+        pub(crate) fn states(&self) -> Vec<GameState> {
+            lock(&self.state).states.clone()
+        }
+
+        pub(crate) fn linger_count(&self) -> usize {
+            lock(&self.state).linger.len()
+        }
+
+        pub(crate) fn discard_lingers(&self) {
+            let pending = std::mem::take(&mut lock(&self.state).linger);
+            drop(pending);
+        }
+
+        pub(crate) fn run_linger(&self) {
+            let work = lock(&self.state)
+                .linger
+                .pop_front()
+                .expect("no linger queued");
+            self.dispatch(work).unwrap();
+        }
+
+        pub(crate) fn complete_destroy(&self, slot: &WindowSlot, log: &LauncherLog) {
+            self.set_exists(false);
+            after_destroy(slot, self, log);
+        }
+
+        pub(crate) fn wait_for_exit(&self, count: usize) -> GameState {
+            self.wait_for_exit_if_any(count)
+                .expect("game watcher did not finish reporting its exit")
+        }
+
+        pub(crate) fn wait_for_exit_if_any(&self, count: usize) -> Option<GameState> {
+            if count == 0 {
+                return None;
+            }
+            let (state, _) = self
+                .changed
+                .wait_timeout_while(lock(&self.state), EVENT_WAIT, |state| {
+                    state.dispatching
+                        || state
+                            .states
+                            .iter()
+                            .filter(|game| game.state == "exited")
+                            .count()
+                            < count
+                })
+                .unwrap_or_else(|error| error.into_inner());
+            if state.dispatching {
+                return None;
+            }
+            state
+                .states
+                .iter()
+                .filter(|game| game.state == "exited")
+                .nth(count - 1)
+                .cloned()
+        }
+    }
+
+    impl GameWindow for RecordedGameWindow {
+        fn dispatch(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError> {
+            let _dispatch = lock(&self.dispatch);
+            lock(&self.state).dispatching = true;
+            work();
+            lock(&self.state).dispatching = false;
+            self.changed.notify_all();
+            Ok(())
+        }
+
+        fn linger(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError> {
+            lock(&self.state).linger.push_back(work);
+            Ok(())
+        }
+
+        fn exists(&self) -> bool {
+            lock(&self.state).exists
+        }
+
+        fn emit(&self, game: &GameState) {
+            lock(&self.state).states.push(game.clone());
+        }
+
+        fn destroy(&self) -> Result<(), LauncherError> {
+            let mut state = lock(&self.state);
+            state.calls.push("destroy");
+            if state.refuse_destroy {
+                Err(LauncherError::io(&io::Error::other("destroy refused")))
+            } else {
+                Ok(())
+            }
+        }
+
+        fn reopen(&self) -> Result<(), LauncherError> {
+            let mut state = lock(&self.state);
+            state.calls.push("reopen");
+            if state.refuse_reopen {
+                Err(LauncherError::io(&io::Error::other("reopen refused")))
+            } else {
+                state.exists = true;
+                Ok(())
+            }
+        }
+
+        fn exit(&self) {
+            lock(&self.state).calls.push("exit");
+        }
+    }
+
+    struct Case {
+        _folder: tempfile::TempDir,
+        log: Arc<LauncherLog>,
+        slot: Arc<WindowSlot>,
+        window: Arc<RecordedGameWindow>,
+    }
+
+    impl Case {
+        fn new(exists: bool) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            let log = Arc::new(LauncherLog::new(&folder.path().canonicalize().unwrap()));
+            let slot = Arc::new(WindowSlot::default());
+            slot.install_for_test(log.clone());
+            Self {
+                _folder: folder,
+                log,
+                slot,
+                window: Arc::new(RecordedGameWindow::new(exists)),
+            }
+        }
+
+        fn begin(&self) -> (Arc<WindowWatcher>, Observer) {
+            let watcher =
+                WindowWatcher::begin(self.slot.clone(), self.window.clone(), self.log.clone());
+            let observer = Observer(watcher.clone());
+            assert!(lock(&self.slot.0).life.keeps_process());
+            (watcher, observer)
+        }
+
+        fn start(&self) -> (Arc<WindowWatcher>, Observer) {
+            let (watcher, observer) = self.begin();
+            watcher.answer(&Ok(running()));
+            assert!(lock(&self.slot.0).life.keeps_process());
+            (watcher, observer)
+        }
+
+        fn destroyed(&self) {
+            self.window.complete_destroy(&self.slot, &self.log);
+        }
+    }
+
+    impl Drop for Case {
+        fn drop(&mut self) {
+            self.window.discard_lingers();
+        }
+    }
+
+    fn running() -> GameState {
+        gdl_session::check_states::page_states()
+            .into_iter()
+            .find(|page| page.id == "w5-game-running")
+            .unwrap()
+            .game
+            .unwrap()
+    }
+
+    fn ended(unexpected: bool) -> GameState {
+        GameState {
+            state: "exited",
+            exit: Some(GameExitView {
+                code: Some(if unexpected { 3 } else { 0 }),
+                signal: None,
+                duration_ms: 12_345,
+                unexpected,
+                error: None,
+                tail: vec!["synthetic final line".into()],
+            }),
+            ..running()
+        }
+    }
+
+    #[test]
+    fn the_game_s_end_exits_or_reopens() {
+        for unexpected in [false, true] {
+            let case = Case::new(false);
+            let (_watcher, observer) = case.start();
+            let game = ended(unexpected);
+            observer.ended(&game);
+            assert_eq!(case.window.wait_for_exit(1), game);
+            assert_eq!(
+                case.window.calls(),
+                [if unexpected { "reopen" } else { "exit" }]
+            );
+            assert!(lock(&case.slot.0).life.game.is_none());
+            assert!(!lock(&case.slot.0).life.keeps_process());
+        }
+    }
+
+    #[test]
+    fn a_game_ending_before_its_answer_never_announces_running_or_lingers() {
+        let case = Case::new(true);
+        let (watcher, observer) = case.begin();
+        let game = ended(true);
+        observer.ended(&game);
+        drop(observer);
+        assert!(case.window.states().is_empty());
+        watcher.answer(&Ok(running()));
+        assert_eq!(case.window.states(), [game]);
+        assert_eq!(case.window.linger_count(), 0);
+        assert!(case.window.calls().is_empty());
+        assert!(lock(&case.slot.0).life.game.is_none());
+    }
+
+    #[test]
+    fn a_game_ending_during_destruction_waits_for_destroyed() {
+        for unexpected in [false, true] {
+            let case = Case::new(true);
+            let (_watcher, observer) = case.start();
+            case.window.run_linger();
+            assert_eq!(case.window.calls(), ["destroy"]);
+            assert!(case.slot.is_closing());
+            observer.ended(&ended(unexpected));
+            assert_eq!(case.window.calls(), ["destroy"]);
+            assert!(lock(&case.slot.0).life.game.is_some());
+            case.destroyed();
+            assert_eq!(
+                case.window.calls(),
+                ["destroy", if unexpected { "reopen" } else { "exit" }]
+            );
+            assert_eq!(case.window.states(), [running(), ended(unexpected)]);
+            assert!(lock(&case.slot.0).life.game.is_none());
+        }
+    }
+
+    #[test]
+    fn an_unused_observer_keeps_the_running_games_watcher() {
+        let case = Case::new(true);
+        let (first, observer) = case.start();
+        let (second, unused) = case.begin();
+        drop(unused);
+        second.answer(&Ok(running()));
+        assert!(lock(&case.slot.0).life.matches(&first.token));
+        assert_eq!(case.window.states(), [running()]);
+        assert_eq!(case.window.linger_count(), 1);
+        observer.ended(&ended(true));
+        assert_eq!(case.window.states(), [running(), ended(true)]);
+        case.window.run_linger();
+        assert!(case.window.calls().is_empty());
+    }
+
+    #[test]
+    fn an_unused_observer_preserves_an_end_during_the_repeated_call() {
+        let case = Case::new(false);
+        let (_first, observer) = case.start();
+        let (second, unused) = case.begin();
+        observer.ended(&ended(true));
+        assert!(case.window.calls().is_empty());
+        drop(unused);
+        second.answer(&Ok(running()));
+        assert_eq!(case.window.calls(), ["reopen"]);
+        assert_eq!(case.window.states(), [running(), ended(true)]);
+    }
+
+    #[test]
+    fn a_linger_cannot_destroy_a_recreated_window_or_a_new_games_window() {
+        let replaced = Case::new(true);
+        let (_first, _observer) = replaced.start();
+        replaced.slot.install_for_test(replaced.log.clone());
+        replaced.window.run_linger();
+        assert!(replaced.window.calls().is_empty());
+
+        let new_game = Case::new(true);
+        let (_first, old_observer) = new_game.start();
+        old_observer.ended(&ended(true));
+        let (_second, new_observer) = new_game.start();
+        old_observer.ended(&ended(true));
+        new_game.window.run_linger();
+        assert!(new_game.window.calls().is_empty());
+        assert_eq!(
+            new_game.window.states(),
+            [running(), ended(true), running()]
+        );
+        new_game.window.run_linger();
+        assert_eq!(new_game.window.calls(), ["destroy"]);
+        new_observer.ended(&ended(false));
+        new_game.destroyed();
+        assert_eq!(new_game.window.calls(), ["destroy", "exit"]);
+    }
+
+    #[test]
+    fn a_linger_without_a_window_never_waits_for_another_destroyed_event() {
+        let case = Case::new(false);
+        let (_watcher, observer) = case.start();
+        case.window.run_linger();
+        assert!(!case.slot.is_closing());
+        assert!(case.window.calls().is_empty());
+        observer.ended(&ended(true));
+        assert_eq!(case.window.calls(), ["reopen"]);
+    }
+
+    #[test]
+    fn a_second_start_keeps_the_window_before_linger_and_during_launch() {
+        for during_launch in [false, true] {
+            let case = Case::new(true);
+            let (watcher, observer) = case.begin();
+            if !during_launch {
+                watcher.answer(&Ok(running()));
+            }
+            assert!(case.slot.forwarded(Vec::new()).is_empty());
+            if during_launch {
+                watcher.answer(&Ok(running()));
+            }
+            case.window.run_linger();
+            assert!(case.window.calls().is_empty());
+            assert!(!case.slot.is_closing());
+            observer.ended(&ended(false));
+            assert!(case.window.calls().is_empty());
+            assert_eq!(case.window.states(), [running(), ended(false)]);
+        }
+    }
+
+    #[test]
+    fn a_second_start_during_destruction_reopens_and_replays_paths_once() {
+        for game_end in [None, Some(false), Some(true)] {
+            for has_paths in [false, true] {
+                let case = Case::new(true);
+                assert!(case.slot.ready_events().is_empty());
+                let (_watcher, observer) = case.start();
+                case.window.run_linger();
+                let events = if has_paths {
+                    vec![(
+                        "open-paths".to_owned(),
+                        serde_json::json!({"paths": ["synthetic-forwarded"], "from": "secondStart"}),
+                    )]
+                } else {
+                    Vec::new()
+                };
+                assert!(case.slot.forwarded(events.clone()).is_empty());
+                assert!(case.slot.ready_events().is_empty());
+                if let Some(unexpected) = game_end {
+                    observer.ended(&ended(unexpected));
+                }
+                assert_eq!(case.window.calls(), ["destroy"]);
+                case.destroyed();
+                assert_eq!(case.window.calls(), ["destroy", "reopen"]);
+                assert_eq!(case.slot.ready_events(), events);
+                assert!(case.slot.ready_events().is_empty());
+                if game_end.is_none() {
+                    assert!(lock(&case.slot.0).life.keeps_process());
+                    observer.ended(&ended(false));
+                }
+                assert!(!lock(&case.slot.0).life.keeps_process());
+                assert_eq!(case.window.calls(), ["destroy", "reopen"]);
+            }
+        }
+    }
+
+    #[test]
+    fn a_failed_launch_leaves_no_linger_or_exit_prevention() {
+        let case = Case::new(true);
+        let (watcher, observer) = case.begin();
+        drop(observer);
+        watcher.answer(&Err(LauncherError::io(&io::Error::other("start refused"))));
+        let slot = lock(&case.slot.0);
+        assert!(!slot.life.launching);
+        assert!(slot.life.game.is_none());
+        assert!(!slot.life.keeps_process());
+        assert_eq!(case.window.linger_count(), 0);
+        assert!(case.window.states().is_empty());
+        assert!(case.window.calls().is_empty());
+    }
+
+    #[test]
+    fn a_panicking_launch_releases_its_process_hold() {
+        let case = Case::new(true);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (watcher, _observer) = case.begin();
+            let _pending = PendingLaunch(watcher);
+            assert!(lock(&case.slot.0).life.keeps_process());
+            panic!("synthetic launch panic");
+        }));
+        assert!(result.is_err());
+        assert!(!lock(&case.slot.0).life.keeps_process());
+        assert!(case.window.states().is_empty());
+        assert!(case.window.calls().is_empty());
+        assert_eq!(case.window.linger_count(), 0);
+    }
+
+    #[test]
+    fn failed_native_effects_do_not_leave_an_invisible_launcher_waiting() {
+        let refused_destroy = Case::new(true);
+        lock(&refused_destroy.window.state).refuse_destroy = true;
+        let (_watcher, observer) = refused_destroy.start();
+        refused_destroy.window.run_linger();
+        assert!(!refused_destroy.slot.is_closing());
+        observer.ended(&ended(true));
+        assert_eq!(refused_destroy.window.calls(), ["destroy"]);
+        assert!(
+            refused_destroy
+                .log
+                .tail(10)
+                .iter()
+                .any(|line| line.contains("destroy refused"))
+        );
+
+        let refused_reopen = Case::new(false);
+        lock(&refused_reopen.window.state).refuse_reopen = true;
+        let (_watcher, observer) = refused_reopen.start();
+        observer.ended(&ended(true));
+        assert_eq!(refused_reopen.window.calls(), ["reopen", "exit"]);
+        assert!(
+            refused_reopen
+                .log
+                .tail(10)
+                .iter()
+                .any(|line| line.contains("reopen refused"))
+        );
+    }
+
+    #[test]
+    fn the_runtime_and_game_teardown_use_the_guarded_lifecycle() {
+        let startup = include_str!("startup.rs");
+        assert!(startup.contains("app.run_return(crate::window::on_event)"));
+        assert_eq!(GAME_WINDOW_LINGER, Duration::from_millis(300));
+        let source = include_str!("window.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(source.contains("thread::sleep(GAME_WINDOW_LINGER)"));
+        assert!(source.contains("window.destroy()"));
+        assert!(!source.contains("window.close()"));
     }
 }

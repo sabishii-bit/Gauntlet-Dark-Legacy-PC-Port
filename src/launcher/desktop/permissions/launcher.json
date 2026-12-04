@@ -21,6 +21,8 @@
         "allow-job-start",
         "allow-job-cancel",
         "allow-job-attach",
+        "allow-game-launch",
+        "allow-game-status",
         "allow-open-installed-launcher",
         "allow-open-location",
         "allow-open-link",
@@ -36,6 +38,16 @@
     }
   ],
   "permission": [
+    {
+      "identifier": "allow-game-launch",
+      "description": "Allows game_launch from the main launcher page",
+      "commands": { "allow": ["game_launch"] }
+    },
+    {
+      "identifier": "allow-game-status",
+      "description": "Allows game_status from the main launcher page",
+      "commands": { "allow": ["game_status"] }
+    },
     {
       "identifier": "allow-session-open",
       "description": "Allows session_open from the main launcher page",

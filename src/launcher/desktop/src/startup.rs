@@ -630,7 +630,7 @@ impl System for Native {
             }
         };
         // Returning from the event loop releases the web view before its temporary profile.
-        app.run_return(|_, _| {});
+        app.run_return(crate::window::on_event);
         forwarding.finish();
         window_state.finish();
         match refusal

@@ -12,6 +12,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 pub(crate) const INSTALL_CHANGED: &str = "install-changed";
 pub(crate) const UPDATE_STATUS: &str = "update-status";
+pub(crate) const GAME_STATE: &str = "game-state";
+pub(crate) const CLOSING: &str = "closing";
 const WINDOW_LABEL: &str = "main";
 /// Tauri's taskbar count is a percentage, independent of the job's byte units.
 const TASKBAR_TOTAL: f64 = 100.0;
@@ -102,6 +104,7 @@ pub(crate) trait JobWindow: Send + Sync {
     fn taskbar(&self, state: Taskbar);
     fn install_changed(&self, path: &str);
     fn close_if_asked(&self);
+    fn keep_open(&self);
 }
 
 /// Uses the current main window even when the page that began the job has been recreated.
@@ -109,6 +112,7 @@ pub(crate) struct WindowJob<R: Runtime> {
     app: AppHandle<R>,
     log: Arc<LauncherLog>,
     close_if_asked: Box<dyn Fn() + Send + Sync>,
+    keep_open: Box<dyn Fn() + Send + Sync>,
 }
 
 impl<R: Runtime> WindowJob<R> {
@@ -116,11 +120,13 @@ impl<R: Runtime> WindowJob<R> {
         app: AppHandle<R>,
         log: Arc<LauncherLog>,
         close_if_asked: impl Fn() + Send + Sync + 'static,
+        keep_open: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         Self {
             app,
             log,
             close_if_asked: Box::new(close_if_asked),
+            keep_open: Box::new(keep_open),
         }
     }
 }
@@ -151,6 +157,10 @@ impl<R: Runtime> JobWindow for WindowJob<R> {
 
     fn close_if_asked(&self) {
         (self.close_if_asked)();
+    }
+
+    fn keep_open(&self) {
+        (self.keep_open)();
     }
 }
 
@@ -187,6 +197,13 @@ struct Shared {
 
 struct DeliveryState {
     finished: bool,
+    delivered: bool,
+    hand_over: bool,
+    hand_over_failed: bool,
+    kept_open: bool,
+    close_requested: bool,
+    close_armed: bool,
+    closed: bool,
     held: bool,
     progress: Taskbar,
     job: Option<String>,
@@ -211,6 +228,13 @@ impl ChannelSink {
                 folder,
                 state: Mutex::new(DeliveryState {
                     finished: false,
+                    delivered: false,
+                    hand_over: false,
+                    hand_over_failed: false,
+                    kept_open: false,
+                    close_requested: false,
+                    close_armed: false,
+                    closed: false,
                     held: false,
                     progress: Taskbar::Indeterminate,
                     job: None,
@@ -229,6 +253,32 @@ impl ChannelSink {
             failed: AtomicBool::new(false),
             shared: self.shared.clone(),
         }
+    }
+
+    /// A retained sink no longer represents current work after all terminal effects are sent.
+    pub(crate) fn completed(&self) -> bool {
+        lock(&self.shared.state).delivered
+    }
+
+    /// Cancellation and its notice precede closing, even if they finish the job themselves.
+    pub(crate) fn close_when_finished(&self, before_close: impl FnOnce()) -> bool {
+        {
+            let mut state = lock(&self.shared.state);
+            if state.close_requested {
+                return false;
+            }
+            state.close_requested = true;
+        }
+        before_close();
+        let close = {
+            let mut state = lock(&self.shared.state);
+            state.close_armed = true;
+            state.take_close()
+        };
+        if close {
+            self.shared.window.close_if_asked();
+        }
+        true
     }
 }
 
@@ -260,26 +310,73 @@ impl JobSink for ChannelSink {
         if finished {
             self.shared.window.install_changed(&self.shared.folder);
             if needs_hand_over(event) {
+                let shared = self.shared.clone();
                 if let Err(error) = queue_hand_over(
                     self.shared.hand_over.clone(),
                     self.shared.log.clone(),
                     PathBuf::from(&self.shared.folder),
                     CopyStart::AfterUpdate,
-                    |_| {},
+                    move |result| {
+                        if result.is_err() {
+                            shared.keep_open_when_finished();
+                        }
+                    },
                 ) {
                     self.shared.log.line(
                         Level::Error,
                         &format!("Queueing the hand-over failed: {}", error.detail),
                     );
+                    self.shared.keep_open_when_finished();
                 }
-            } else {
+            }
+            let (close, keep) = {
+                let mut state = lock(&self.shared.state);
+                state.delivered = true;
+                (state.take_close(), state.take_keep_open())
+            };
+            if close {
                 self.shared.window.close_if_asked();
+            }
+            if keep {
+                self.shared.window.keep_open();
             }
         }
     }
 }
 
+impl Shared {
+    /// A failed hand-over cannot re-enable closing while its old job still looks unfinished.
+    fn keep_open_when_finished(&self) {
+        let keep = {
+            let mut state = lock(&self.state);
+            state.hand_over_failed = true;
+            state.take_keep_open()
+        };
+        if keep {
+            self.window.keep_open();
+        }
+    }
+}
+
 impl DeliveryState {
+    fn take_keep_open(&mut self) -> bool {
+        if self.delivered && self.hand_over_failed && !self.kept_open {
+            self.kept_open = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn take_close(&mut self) -> bool {
+        if self.delivered && self.close_armed && !self.hand_over && !self.closed {
+            self.closed = true;
+            true
+        } else {
+            false
+        }
+    }
+
     fn observe(&mut self, event: &JobEvent) -> Option<Taskbar> {
         match event {
             JobEvent::Started { job_id, .. } => {
@@ -310,6 +407,7 @@ impl DeliveryState {
             JobEvent::Resumed => self.held = false,
             JobEvent::Finished { .. } => {
                 self.finished = true;
+                self.hand_over = needs_hand_over(event);
                 self.held = false;
                 self.progress = Taskbar::None;
             }
@@ -350,6 +448,8 @@ mod tests {
         taskbar: Mutex<Vec<Taskbar>>,
         changed: Mutex<Vec<String>>,
         closes: Mutex<usize>,
+        kept: Mutex<usize>,
+        delivery: Mutex<Option<std::sync::Weak<ChannelSink>>>,
     }
 
     #[derive(Default)]
@@ -358,6 +458,8 @@ mod tests {
         roots: Mutex<Vec<(PathBuf, CopyStart)>>,
         start_error: Option<LauncherError>,
         dispatch_error: bool,
+        defer_dispatch: bool,
+        pending: Mutex<Option<Box<dyn FnOnce() + Send>>>,
         log: Option<Arc<LauncherLog>>,
     }
 
@@ -369,7 +471,11 @@ mod tests {
                     "queue unavailable",
                 )));
             }
-            work();
+            if self.defer_dispatch {
+                assert!(lock(&self.pending).replace(work).is_none());
+            } else {
+                work();
+            }
             Ok(())
         }
 
@@ -410,6 +516,18 @@ mod tests {
 
         fn close_if_asked(&self) {
             *lock(&self.closes) += 1;
+        }
+
+        fn keep_open(&self) {
+            if let Some(delivery) = lock(&self.delivery).as_ref() {
+                let sink = delivery.upgrade().unwrap();
+                assert!(
+                    sink.completed(),
+                    "the old job must be complete before another close"
+                );
+                assert!(!sink.close_when_finished(|| panic!("close requested twice")));
+            }
+            *lock(&self.kept) += 1;
         }
     }
 
@@ -558,9 +676,107 @@ mod tests {
             replacement.send(&finished(outcome));
             replacement.send(&progress(1, 2, Unit::Bytes, None));
             assert_eq!(*lock(&window.changed), ["plan-folder"]);
-            assert_eq!(*lock(&window.closes), 1);
+            assert_eq!(*lock(&window.closes), 0);
             assert_eq!(*lock(&window.taskbar), [Taskbar::None]);
         }
+    }
+
+    #[test]
+    fn a_close_during_a_job_waits_for_its_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let window = Arc::new(Recorded::default());
+        let delivery_window = window.clone();
+        let sink = ChannelSink::new(
+            move |_| {
+                assert_eq!(*lock(&delivery_window.closes), 0);
+                true
+            },
+            window.clone(),
+            Arc::new(RecordedHandOver::default()),
+            log(folder.path()),
+            "install".into(),
+        );
+        sink.send(&started());
+        assert!(!sink.completed());
+        assert!(sink.close_when_finished(|| {
+            assert_eq!(*lock(&window.closes), 0);
+        }));
+        let replacement = sink.reattach(|_| true);
+        assert!(!replacement.close_when_finished(|| panic!("close requested twice")));
+        sink.send(&progress(1, 2, Unit::Bytes, None));
+        assert_eq!(*lock(&window.closes), 0);
+        sink.send(&finished(Outcome::Cancelled));
+        assert!(sink.completed());
+        assert!(replacement.completed());
+        replacement.send(&finished(Outcome::Cancelled));
+        assert_eq!(*lock(&window.closes), 1);
+        assert_eq!(*lock(&window.changed), ["install"]);
+    }
+
+    #[test]
+    fn a_close_during_finished_delivery_waits_until_the_channel_returns() {
+        let folder = tempfile::tempdir().unwrap();
+        let window = Arc::new(Recorded::default());
+        let sink: Arc<ChannelSink> = Arc::new_cyclic(|weak: &std::sync::Weak<ChannelSink>| {
+            let during_delivery = weak.clone();
+            let delivery_window = window.clone();
+            ChannelSink::new(
+                move |event| {
+                    if matches!(event, JobEvent::Finished { .. }) {
+                        let sink = during_delivery.upgrade().unwrap();
+                        assert!(!sink.completed());
+                        assert!(sink.close_when_finished(|| {}));
+                        assert_eq!(*lock(&delivery_window.closes), 0);
+                    }
+                    true
+                },
+                window.clone(),
+                Arc::new(RecordedHandOver::default()),
+                log(folder.path()),
+                "install".into(),
+            )
+        });
+        sink.send(&finished(Outcome::Succeeded));
+        assert_eq!(*lock(&window.closes), 1);
+    }
+
+    #[test]
+    fn a_close_that_finishes_the_job_waits_for_its_notice() {
+        let folder = tempfile::tempdir().unwrap();
+        let window = Arc::new(Recorded::default());
+        let sink = ChannelSink::new(
+            |_| true,
+            window.clone(),
+            Arc::new(RecordedHandOver::default()),
+            log(folder.path()),
+            "install".into(),
+        );
+        assert!(sink.close_when_finished(|| {
+            sink.send(&finished(Outcome::Cancelled));
+            assert_eq!(*lock(&window.closes), 0);
+        }));
+        assert_eq!(*lock(&window.closes), 1);
+    }
+
+    #[test]
+    fn a_close_after_finished_delivery_survives_reattachment() {
+        let folder = tempfile::tempdir().unwrap();
+        let window = Arc::new(Recorded::default());
+        let sink = ChannelSink::new(
+            |_| true,
+            window.clone(),
+            Arc::new(RecordedHandOver::default()),
+            log(folder.path()),
+            "install".into(),
+        );
+        sink.send(&finished(Outcome::Succeeded));
+        assert_eq!(*lock(&window.closes), 0);
+        let replacement = sink.reattach(|_| panic!("finished must not replay"));
+        assert!(replacement.close_when_finished(|| {
+            assert_eq!(*lock(&window.closes), 0);
+        }));
+        assert_eq!(*lock(&window.closes), 1);
+        assert!(!sink.close_when_finished(|| panic!("close requested twice")));
     }
 
     #[test]
@@ -580,6 +796,7 @@ mod tests {
             log.clone(),
             "install".into(),
         );
+        assert!(sink.close_when_finished(|| {}));
         let slot = JobSlot::default();
         let id = slot
             .start(
@@ -775,6 +992,7 @@ mod tests {
                     folder.path().to_str().unwrap().into(),
                 );
                 let replacement = sink.reattach(|_| panic!("finished must not replay"));
+                assert!(sink.close_when_finished(|| {}));
                 sink.send(&event);
                 replacement.send(&event);
                 assert_eq!(
@@ -787,13 +1005,16 @@ mod tests {
                 );
                 assert_eq!(lock(&window.changed).len(), 1);
                 assert_eq!(*lock(&window.closes), 0);
+                assert_eq!(*lock(&window.kept), 0);
             }
         }
     }
 
     #[test]
     fn a_refused_or_unqueued_hand_over_does_not_close_a_waiting_window() {
-        for dispatch_error in [false, true] {
+        for (dispatch_error, close_first) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
             let folder = tempfile::tempdir().unwrap();
             let log = log(folder.path());
             let window = Arc::new(Recorded::default());
@@ -809,8 +1030,15 @@ mod tests {
                 log.clone(),
                 folder.path().to_str().unwrap().into(),
             );
+            if close_first {
+                assert!(sink.close_when_finished(|| {}));
+            }
             sink.send(&page_finished("w13-hand-over"));
+            if !close_first {
+                assert!(sink.reattach(|_| true).close_when_finished(|| {}));
+            }
             assert_eq!(*lock(&window.closes), 0);
+            assert_eq!(*lock(&window.kept), 1);
             assert!(!lock(&steps.calls).contains(&"exit"));
             assert!(
                 log.tail(10)
@@ -827,11 +1055,14 @@ mod tests {
     #[test]
     fn a_finished_job_without_hand_over_only_closes_if_asked() {
         let folder = tempfile::tempdir().unwrap();
-        for event in [
+        for (event, asked) in [
             page_finished("w4-updated"),
             page_finished("w4-installed"),
             finished(Outcome::Failed),
-        ] {
+        ]
+        .into_iter()
+        .flat_map(|event| [(event.clone(), false), (event, true)])
+        {
             let window = Arc::new(Recorded::default());
             let steps = Arc::new(RecordedHandOver::default());
             let sink = ChannelSink::new(
@@ -841,9 +1072,48 @@ mod tests {
                 log(folder.path()),
                 "install".into(),
             );
+            if asked {
+                assert!(sink.close_when_finished(|| {}));
+            }
             sink.send(&event);
             assert!(lock(&steps.calls).is_empty());
-            assert_eq!(*lock(&window.closes), 1);
+            assert_eq!(*lock(&window.closes), usize::from(asked));
+        }
+    }
+
+    #[test]
+    fn a_refused_hand_over_keeps_open_only_after_terminal_delivery_finishes() {
+        for (dispatch_error, defer_dispatch) in [(true, false), (false, false), (false, true)] {
+            let folder = tempfile::tempdir().unwrap();
+            let window = Arc::new(Recorded::default());
+            let steps = Arc::new(RecordedHandOver {
+                start_error: Some(LauncherError::session(&SessionError::NotOffered)),
+                dispatch_error,
+                defer_dispatch,
+                ..Default::default()
+            });
+            let sink = Arc::new(ChannelSink::new(
+                |_| true,
+                window.clone(),
+                steps.clone(),
+                log(folder.path()),
+                folder.path().to_str().unwrap().into(),
+            ));
+            *lock(&window.delivery) = Some(Arc::downgrade(&sink));
+            assert!(sink.close_when_finished(|| {}));
+            let terminal = page_finished("w13-hand-over");
+            sink.send(&terminal);
+            assert!(sink.completed());
+            if defer_dispatch {
+                assert_eq!(*lock(&window.kept), 0);
+                let complete = lock(&steps.pending).take().unwrap();
+                complete();
+            }
+            assert_eq!(*lock(&window.kept), 1);
+            assert_eq!(*lock(&window.closes), 0);
+            sink.reattach(|_| panic!("finished must not replay"))
+                .send(&terminal);
+            assert_eq!(*lock(&window.kept), 1);
         }
     }
 }
