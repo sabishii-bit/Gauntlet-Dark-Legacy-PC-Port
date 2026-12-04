@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 mod art;
 mod contrast;
+mod coverage;
 mod css;
 mod fonts;
 mod html;
@@ -87,6 +88,45 @@ fn ipc_shapes() -> serde_json::Value {
         "../../../crates/gdl-session/tests/data/ipc-shapes.json"
     ))
     .expect("src/launcher/crates/gdl-session/tests/data/ipc-shapes.json:1: invalid IPC examples")
+}
+
+/// Synthetic states shared by the page previews and their module coverage check.
+fn page_states() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../crates/gdl-session/tests/data/page-states.json"
+    ))
+    .expect("src/launcher/crates/gdl-session/tests/data/page-states.json:1: invalid page states")
+}
+
+/// Keeps each discriminator's location, since recovery parts use a shared renderer.
+fn kinds(value: &serde_json::Value, path: &str) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (name, value) in fields {
+                let component = name.replace('~', "~0").replace('/', "~1");
+                let path = format!("{path}/{component}");
+                if name == "kind" {
+                    found.push((
+                        path,
+                        value
+                            .as_str()
+                            .expect("src/launcher/crates/gdl-session/tests/data/ipc-shapes.json:1: a golden kind must be text")
+                            .into(),
+                    ));
+                } else {
+                    found.extend(kinds(value, &path));
+                }
+            }
+        }
+        serde_json::Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                found.extend(kinds(value, &format!("{path}/{index}")));
+            }
+        }
+        _ => (),
+    }
+    found
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
