@@ -9,6 +9,7 @@ mod contrast;
 mod css;
 mod fonts;
 mod html;
+mod strings;
 
 /// The source folder, independent of the test process's working folder.
 fn ui() -> PathBuf {
@@ -69,6 +70,14 @@ fn art_manifest() -> serde_json::Value {
         "../../../../../scripts/assets/launcher_art.json"
     ))
     .expect("scripts/assets/launcher_art.json:1: invalid art manifest")
+}
+
+/// Machine names and wording arguments shared with the session's views.
+fn vocabulary() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../crates/gdl-session/tests/data/vocabulary.json"
+    ))
+    .expect("src/launcher/crates/gdl-session/tests/data/vocabulary.json:1: invalid vocabulary")
 }
 
 /// A declaration retains its source line for a useful failed check.
