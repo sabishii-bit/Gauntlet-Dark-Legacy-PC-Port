@@ -163,15 +163,35 @@ export function createController({ bridge = ipc, checking = Boolean(window.__GDL
     } finally { if (kind === "pick" && pickingFolder === request) pickingFolder = null; }
   }
   const controller = {
-    mount() {
+    mount(params = {}) {
       if (mounted || !active) return;
       mounted = true;
       if (checking) return;
+      const { action = null, error = null } = params;
       patch({ sourceReading: false, folderReading: false, planning: false });
       const consume = () => { if (active && !starting) takePaths(controller.source); };
       unsubscribe = store.subscribe(consume);
       consume();
       const input = store.state.install;
+      // A job's plan is consumed; returning actions use the same guarded reads as these controls.
+      const continued = {
+        retry: async () => {
+          const sourceRequest = sourceRead;
+          const folderRequest = folderRead + 1;
+          await controller.inspect(input.folder);
+          // A changed choice needs its own Install, even if its newer plan became ready first.
+          if (active && sourceRead === sourceRequest && folderRead === folderRequest) await controller.start();
+        },
+        chooseSource: controller.chooseSource, chooseFolder: controller.chooseFolder,
+        useDefaultFolder: controller.useDefault, useSuggestedFolder: controller.useSuggested,
+        useInOtherSlot: () => controller.otherSlot(error),
+      };
+      if (Object.hasOwn(continued, action) && input.handledIntent !== params) {
+        // History keeps this params object; returning from About must not repeat its choice.
+        patch({ handledIntent: params });
+        void continued[action]();
+        return;
+      }
       if (!input.status) void (input.folder ? controller.inspect(input.folder) : controller.useDefault());
       else if (!input.plan) void plan();
     },
@@ -187,10 +207,11 @@ export function createController({ bridge = ipc, checking = Boolean(window.__GDL
     useDefault: () => readFolder("default"),
     useSuggested: () => readFolder("suggested", store.state.install.folder),
     retry: () => { patch({ error: null }); return retry ? retry() : controller.inspect(store.state.install.folder); },
-    otherSlot() {
+    otherSlot(error = null) {
       const source = store.state.install.source;
-      const slot = source?.problem?.args?.found;
-      if (!active || busy(store.state.install) || !store.state.session?.expansionsShown || source?.problem?.code !== "source.wrongSlot"
+      const problem = error ?? source?.problem;
+      const slot = problem?.args?.found;
+      if (!active || busy(store.state.install) || !source || !store.state.session?.expansionsShown || problem?.code !== "source.wrongSlot"
           || !["n64", "dreamcast"].includes(slot)) return;
       store.set({ expansion: { ...store.state.expansion, expansion: slot, source: null, plan: null } });
       navigate("w7", { slot, path: source.path });
@@ -215,7 +236,7 @@ export function createController({ bridge = ipc, checking = Boolean(window.__GDL
           return;
         }
         jobId = started.jobId;
-        store.set({ job: { jobId, kind: "install", from: "w2", scope: null, phases: input.plan.phases,
+        store.set({ job: { jobId, kind: "install", from: "w2", folder: input.folder, scope: null, phases: input.plan.phases,
           phase: null, progress: null, hold: null, notices: [], finished: null, closing: false } });
         for (const event of queued) store.jobEvent(event, jobId);
         store.set({ install: { ...store.state.install, starting: false } });
@@ -272,7 +293,7 @@ function sourceTitle(source, tag = "span") {
 }
 
 /** Renders native findings as choices, keeping installation disabled until its plan is ready. */
-export function render({ install, session, ui, confirm, bridge = ipc,
+export function render({ install, session, ui, confirm, params = {}, bridge = ipc,
   checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
   if (owner && (ownerBridge !== bridge || ownerChecking !== checking)) { owner.dispose(); owner = null; }
   owner ??= createController({ bridge, checking });
@@ -382,7 +403,7 @@ export function render({ install, session, ui, confirm, bridge = ipc,
     sheet: sheetFor("w2", { install, ui }), body, acts, focus: title,
     leave() { controller.dispose(); if (owner === controller) owner = null; },
     mount() {
-      controller.mount();
+      controller.mount(params);
       if (confirm === "which" || ui.dialog === "which") {
         const lines = ["dialog.which.gamecube"];
         if (session.expansionsShown) lines.push("dialog.which.n64", "dialog.which.dreamcast");

@@ -25,6 +25,55 @@
   --dialog-width: 640px;
   --dialog-gutter: 32px;
   --dialog-bottom: clamp(48px, calc(80 * var(--u)), 88px);
+  /* Progress leaves a stable count width and enough space to distinguish steps. */
+  --progress-width: 36em;
+  --progress-count-width: 14em;
+  --progress-height: clamp(8px, calc(12 * var(--t)), 12px);
+  --progress-radius: 999px;
+  --progress-outline: 1px;
+  --progress-tile: 420px;
+  --progress-gap: .5em;
+  --phase-gap: .3em;
+  --phase-mark: 1em;
+  --task-gap: .6em;
+}
+
+/* Only the reported share clips the fill; the page never animates a guess. */
+.gdl-progress-block { min-width: 0; }
+.gdl-progress {
+  width: min(100%, var(--progress-width));
+  height: var(--progress-height);
+  border-radius: var(--progress-radius);
+  box-shadow: inset 0 0 0 var(--progress-outline) var(--groove);
+}
+.gdl-progress-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: url(../art/marble.webp) 0 0 / var(--progress-tile) var(--progress-tile), var(--marble-ground);
+  border-radius: inherit;
+  clip-path: inset(0 calc(100% - var(--done, 0%)) 0 0);
+}
+.gdl-progress-text {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--progress-gap);
+  min-width: min(100%, var(--progress-count-width));
+}
+.gdl-progress-item { overflow-wrap: anywhere; }
+.gdl-progress-text[hidden] { display: none; }
+.gdl-phases { list-style: none; padding: 0; margin: 0; }
+.gdl-phases li { display: flex; align-items: baseline; gap: var(--phase-gap); }
+.gdl-phase-mark { flex: 0 0 var(--phase-mark); width: var(--phase-mark); }
+.gdl-w3 { display: flex; flex-direction: column; gap: var(--task-gap); min-width: 0; }
+.gdl-w3 .gdl-title { text-align: center; }
+.gdl-w3 p { margin: 0; }
+.gdl-w3 .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gdl-w3-notices { display: flex; flex-direction: column; gap: var(--task-gap); }
+
+@media (forced-colors: active) {
+  .gdl-progress { border: var(--progress-outline) solid CanvasText !important; box-shadow: none !important; }
+  .gdl-progress-fill { background: Highlight !important; forced-color-adjust: none !important; }
 }
 
 /* Keep the tile readable even when a word inherits a smaller surrounding face. */

@@ -79,9 +79,10 @@ export function jobEvent(event, jobId = null) {
   if (event.kind === "started") {
     if (jobId !== null && event.jobId !== jobId) return;
     if (state.job && !state.job.finished && state.job.jobId !== event.jobId) return;
-    publishJob({ jobId: event.jobId, kind: event.job, from: state.job?.from ?? null,
+    const previous = state.job?.jobId === event.jobId ? state.job : null;
+    publishJob({ jobId: event.jobId, kind: event.job, from: previous?.from ?? null, folder: previous?.folder ?? null,
       scope: event.progress, phases: event.phases, phase: null, progress: null,
-      hold: null, notices: [], finished: null, closing: state.job?.closing ?? false }, event);
+      hold: null, notices: [], finished: null, closing: previous?.closing ?? false }, event);
     return;
   }
   if (!state.job || (jobId !== null && state.job.jobId !== jobId) || state.job.finished) return;
@@ -92,7 +93,7 @@ export function jobEvent(event, jobId = null) {
     case "notice": job.notices = [...job.notices, event.notice]; break;
     case "hold": job.hold = { error: event.error, resumesWhen: event.resumesWhen }; break;
     case "resumed": job.hold = null; break;
-    case "finished": job.finished = event; job.hold = null; job.closing = false; break;
+    case "finished": job.finished = event; job.hold = null; job.closing = false; job.controlError = null; break;
     default: return;
   }
   publishJob(job, event);
@@ -148,7 +149,7 @@ export async function refreshFolder(onlyProblem = false, bridge = ipc) {
 export async function act(action, context = {}) {
   if (context.error && !context.error.actions.includes(action)) return null;
   if (context.actions?.[action]) return context.actions[action]();
-  const folder = context.folder ?? state.folder?.path ?? null;
+  const folder = Object.hasOwn(context, "folder") ? context.folder : state.folder?.path ?? null;
   switch (action) {
     case "copyDetails": return copyDetails(folder, context);
     case "retry": return context.retry ? context.retry() : refreshFolder(true);
