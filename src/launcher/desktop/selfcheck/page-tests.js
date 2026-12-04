@@ -380,6 +380,60 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
     } finally { remove(); }
   });
 
+  await test("render.dialog_floors_are_audited_against_their_own_sheet", async () => {
+    await window.gdlCheck.show(base);
+    const dialogs = await import(new URL("js/components/dialog.js", location.href));
+    const modal = dialogs.dialog({ id: "audit-dialog", title: "dialog.stop.title", body: "dialog.stop.body",
+      safe: "dialog.stop.keep" });
+    root().append(modal);
+    dialogs.showDialog(modal);
+    const sheet = modal.querySelector(".gdl-dialog-scroll");
+    const body = sheet.querySelector(".gdl-body");
+    body.id = "audit-dialog-body";
+    const main = root().querySelector("main");
+    const originalRect = main.getBoundingClientRect;
+    const originalRange = document.createRange;
+    const box = (left, right) => ({ left, right, top: 0, bottom: 100, width: right - left, height: 100 });
+    let floorRight = 380;
+    main.getBoundingClientRect = () => box(0, 100);
+    sheet.getBoundingClientRect = () => box(200, 400);
+    modal.getBoundingClientRect = () => box(200, 400);
+    body.getBoundingClientRect = () => box(220, floorRight);
+    // Synthetic line geometry makes containment mutations meaningful in hidden engines too.
+    document.createRange = () => {
+      let text;
+      return { selectNodeContents: node => { text = node; },
+        getClientRects: () => text.parentElement === body ? [box(230, 350)] : [] };
+    };
+    try {
+      const before = window.gdlCheck.audit();
+      for (const key of ["wordsWithoutFloor", "scrollingFloors", "stackedFloors", "wordsOutsideSheet", "wordsOutsideFloor"]) {
+        assert(!before[key].includes(body.id), `The valid dialog failed ${key}`);
+      }
+      body.classList.remove("gdl-floor");
+      assert(window.gdlCheck.audit().wordsWithoutFloor.includes(body.id), "A missing dialog floor was ignored");
+      body.classList.add("gdl-floor");
+      body.style.setProperty("overflow", "hidden");
+      assert(window.gdlCheck.audit().scrollingFloors.includes(body.id), "A clipped dialog floor was ignored");
+      body.style.removeProperty("overflow");
+      const wrapper = dom.el("div");
+      wrapper.style.setProperty("isolation", "isolate");
+      body.before(wrapper);
+      wrapper.append(body);
+      assert(window.gdlCheck.audit().stackedFloors.includes(body.id), "A dialog's intermediate stacking context was ignored");
+      wrapper.replaceWith(body);
+      floorRight = 240;
+      assert(window.gdlCheck.audit().wordsOutsideFloor.includes(body.id), "Text beyond its dialog floor was ignored");
+      floorRight = 450;
+      assert(window.gdlCheck.audit().wordsOutsideSheet.includes(body.id), "Text beyond its dialog sheet was ignored");
+    } finally {
+      document.createRange = originalRange;
+      main.getBoundingClientRect = originalRect;
+      modal.close();
+      modal.remove();
+    }
+  });
+
   await test("render.target_probes_stay_inside_an_origin_aligned_44_pixel_target", async () => {
     await window.gdlCheck.show(base);
     const main = root().querySelector("main");

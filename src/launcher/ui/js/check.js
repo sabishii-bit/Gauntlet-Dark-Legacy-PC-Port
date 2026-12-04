@@ -56,7 +56,7 @@ function outside(rect, bounds) {
       || rect.top < bounds.top - LAYOUT_SLOP || rect.bottom > bounds.bottom + LAYOUT_SLOP);
 }
 
-function layoutAudit(root, main, words, controls) {
+function layoutAudit(root, main, sheets, words, controls) {
   const sheet = main?.getBoundingClientRect();
   if (!sheet?.width || !sheet.height) return { layout: false };
   const missedTargets = [];
@@ -84,22 +84,24 @@ function layoutAudit(root, main, words, controls) {
       }
     }
   }
-  const containers = [root, ...root.querySelectorAll(".gdl-scroller, .gdl-acts, dialog[open]")];
+  const containers = [root, ...root.querySelectorAll(".gdl-scroller, .gdl-acts, dialog[open], dialog[open] .gdl-dialog-scroll")];
   const sidewaysScroll = containers.filter(node => node.scrollWidth > node.clientWidth + LAYOUT_SLOP).map(identity);
   const visibleWords = words.filter(node => !hidden(node) && !node.closest(".gdl-sr"));
   const wordsOutsideSheet = visibleWords.filter(node => {
     const rect = node.getBoundingClientRect();
-    return rect.width && (rect.left < sheet.left - LAYOUT_SLOP || rect.right > sheet.right + LAYOUT_SLOP);
+    const boundary = sheets.find(sheet => sheet.contains(node)).getBoundingClientRect();
+    return rect.width && (rect.left < boundary.left - LAYOUT_SLOP || rect.right > boundary.right + LAYOUT_SLOP);
   }).map(identity);
   const wordsOutsideFloor = [];
   for (const node of visibleWords) {
     const floor = node.closest(".gdl-floor");
-    if (!floor || !main.contains(floor)) continue;
+    const boundary = sheets.find(sheet => sheet.contains(node));
+    if (!floor || !boundary.contains(floor)) continue;
     const rect = floor.getBoundingClientRect();
     const patch = getComputedStyle(floor, "::before");
     const bounds = { left: rect.left + (parseFloat(patch.left) || 0), right: rect.right - (parseFloat(patch.right) || 0),
       top: rect.top + (parseFloat(patch.top) || 0), bottom: rect.bottom - (parseFloat(patch.bottom) || 0) };
-    const container = node.closest(".gdl-tech, .gdl-scroller, dialog[open]") ?? main;
+    const container = node.closest(".gdl-tech, .gdl-scroller, dialog[open]") ?? boundary;
     const clip = container.getBoundingClientRect();
     for (const text of [...node.childNodes].filter(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())) {
       const range = document.createRange();
@@ -123,6 +125,7 @@ function layoutAudit(root, main, words, controls) {
 function audit() {
   const root = document.getElementById("gdl-root");
   const main = root.querySelector("main");
+  const sheets = [main, ...root.querySelectorAll("dialog[open] .gdl-dialog-scroll")].filter(Boolean);
   const elements = [...root.querySelectorAll("*")];
   const references = [];
   for (const node of elements) {
@@ -132,11 +135,12 @@ function audit() {
       }
     }
   }
-  const words = [...(main?.querySelectorAll("*") ?? [])].filter(node => [...node.childNodes]
+  const words = sheets.flatMap(sheet => [...sheet.querySelectorAll("*")]).filter(node => [...node.childNodes]
     .some(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim()));
-  const floors = [...(main?.querySelectorAll(".gdl-floor") ?? [])];
+  const floors = sheets.flatMap(sheet => [...sheet.querySelectorAll(".gdl-floor")]);
   const stacked = floors.filter(floor => {
-    for (let node = floor.parentElement; node && node !== main; node = node.parentElement) {
+    const boundary = sheets.find(sheet => sheet.contains(floor));
+    for (let node = floor.parentElement; node && node !== boundary; node = node.parentElement) {
       const style = getComputedStyle(node);
       const parent = node.parentElement ? getComputedStyle(node.parentElement) : null;
       if (style.isolation === "isolate" || style.transform !== "none" || Number(style.opacity) < 1
@@ -161,9 +165,10 @@ function audit() {
   }
   const focus = router.current()?.focus;
   return {
-    ...layoutAudit(root, main, words, controls),
+    ...layoutAudit(root, main, sheets, words, controls),
     h1: root.querySelectorAll("h1").length, selected: root.querySelectorAll(".is-sel").length,
-    wordsWithoutFloor: words.filter(node => !main.contains(node.closest(".gdl-floor"))).map(node => node.id || node.tagName),
+    wordsWithoutFloor: words.filter(node => !sheets.find(sheet => sheet.contains(node)).contains(node.closest(".gdl-floor")))
+      .map(identity),
     scrollingFloors: floors.filter(node => {
       const style = getComputedStyle(node);
       return style.overflowX !== "visible" || style.overflowY !== "visible";
