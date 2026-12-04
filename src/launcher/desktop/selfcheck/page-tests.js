@@ -6387,3 +6387,57 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
     await test("layout.elapsed_time", () => `${Math.round(performance.now() - started)} ms`);
   }
 });
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const [store, router, ipc, recovery] = await Promise.all([
+    import(new URL("js/store.js", location.href)), import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)), import(new URL("js/pages/w13.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const fixture = id => copy(states.find(view => view.id === id));
+  const control = id => document.querySelector(`#gdl-root [data-focus="${id}"]`);
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const words = key => dom.say(dom.el("span"), key).textContent;
+
+  await test("recovery.failed_play_and_stopped_recovery_have_distinguishable_retries", async () => {
+    const view = fixture("w13-stopped");
+    view.folder = { ...view.session.start, canPlay: true };
+    const failure = { code: "game.startFailed", rule: "start", args: {},
+      actions: ["retry", "openLog", "copyDetails"], detail: "The synthetic game start was refused" };
+    const calls = [];
+    const bridge = { channel: handler => ({ onmessage: handler }), call: async (name, args) => {
+      calls.push({ name, args });
+      if (name === "game_launch") throw failure;
+      if (name === "plan_recover") return { planId: "retry-recovery", folder: view.folder.path,
+        phases: view.events[0].phases };
+      if (name === "job_start") return { jobId: "retried-recovery" };
+      throw new Error(`Unexpected ${name}`);
+    } };
+    const id = "recovery-retry-description-test";
+    const remove = router.register(id, { ...recovery,
+      render: state => ({ ...recovery.render({ ...state, bridge, checking: true }), id }) });
+    try {
+      await window.gdlCheck.show({ ...view, page: id });
+      control("w13-play").click();
+      await settled();
+      const playRetry = control("w13-control-error-retry");
+      const recoverRetry = control("w13-retry");
+      const description = button => (button.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/).filter(Boolean).map(value => document.getElementById(value)?.textContent ?? "").join(" ");
+      assert(playRetry && recoverRetry, "Both failed operations must remain retryable");
+      assert(description(playRetry).includes(words("error.game.startFailed.title")), "The Play retry lost its operation");
+      equal(description(recoverRetry), words("page.w13.stopped"));
+      assert(description(playRetry) !== description(recoverRetry), "The retries sound identical");
+      equal(window.gdlCheck.audit().duplicateNames, []);
+      playRetry.click();
+      await settled();
+      equal(calls.map(call => call.name), ["game_launch", "game_launch"]);
+      control("w13-retry").click();
+      await settled();
+      equal(calls.map(call => call.name), ["game_launch", "game_launch", "plan_recover", "job_start"]);
+      equal(calls[2].args, { folder: view.folder.path });
+      equal(calls[3].args.planId, "retry-recovery");
+    } finally { router.go("w1"); remove(); await window.gdlCheck.show(fixture("w1")); }
+  });
+});

@@ -294,6 +294,9 @@ export function render({ session, folder, ui = {}, confirm, params = {}, bridge 
       onDetails: open => controller.remember(id, open),
       context: { actions: Object.fromEntries((error.actions ?? []).map(action =>
         [action, () => controller.action(action, error, problems)])) } });
+    for (const action of block.querySelectorAll(".gdl-item")) {
+      action.setAttribute("aria-describedby", `${id}-message`);
+    }
     if (problems.querySelector(".is-sel")) {
       for (const selected of block.querySelectorAll(".is-sel")) selected.classList.remove("is-sel");
     }
@@ -314,9 +317,11 @@ export function render({ session, folder, ui = {}, confirm, params = {}, bridge 
       body.append(problems, stack(controls));
     } else body.append(line("page.w13.working"), problems);
   } else if (end?.outcome === "cancelled") {
-    body.append(line("page.w13.stopped"), problems);
+    const stopped = line("page.w13.stopped");
+    stopped.id = "w13-stopped";
+    body.append(stopped, problems);
     const controls = [item("action.retry", { focus: "w13-retry", selected: !problems.querySelector(".is-sel"),
-      onActivate: () => controller.recover() })];
+      describedBy: stopped.id, onActivate: () => controller.recover() })];
     if (folder?.canPlay) controls.push(item("common.play", { focus: "w13-play", onActivate: () => controller.play() }));
     body.append(stack(controls));
   } else if (end?.outcome === "failed") {
