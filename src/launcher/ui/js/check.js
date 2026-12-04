@@ -11,6 +11,7 @@ const TARGET_RADIUS = 22;
 const LAYOUT_SLOP = 1;
 const MIN_VISIBLE_LINES = 2;
 const FLOAT_BYTES = 8;
+const SCREEN_READER_BOX = 1;
 const coordinateBits = new DataView(new ArrayBuffer(FLOAT_BYTES));
 
 function inward(value, centre) {
@@ -29,6 +30,16 @@ function hidden(node) {
         || style.display === "none" || style.visibility === "hidden") return true;
   }
   return false;
+}
+
+function screenReaderOnly(node) {
+  if (node.closest(".gdl-sr")) return true;
+  const wrapper = node.closest(".gdl-sr-responsive");
+  if (!wrapper) return false;
+  const style = getComputedStyle(wrapper);
+  return style.position === "absolute" && parseFloat(style.width) === SCREEN_READER_BOX
+    && parseFloat(style.height) === SCREEN_READER_BOX && style.overflowX === "hidden"
+    && style.overflowY === "hidden" && style.clipPath === "inset(50%)";
 }
 
 function wordsOf(node) {
@@ -86,7 +97,7 @@ function layoutAudit(root, main, sheets, words, controls) {
   }
   const containers = [root, ...root.querySelectorAll(".gdl-scroller, .gdl-acts, dialog[open], dialog[open] .gdl-dialog-scroll")];
   const sidewaysScroll = containers.filter(node => node.scrollWidth > node.clientWidth + LAYOUT_SLOP).map(identity);
-  const visibleWords = words.filter(node => !hidden(node) && !node.closest(".gdl-sr"));
+  const visibleWords = words.filter(node => !hidden(node) && !screenReaderOnly(node));
   const wordsOutsideSheet = visibleWords.filter(node => {
     const rect = node.getBoundingClientRect();
     const boundary = sheets.find(sheet => sheet.contains(node)).getBoundingClientRect();
@@ -139,6 +150,7 @@ function audit() {
     .some(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim()));
   const floors = sheets.flatMap(sheet => [...sheet.querySelectorAll(".gdl-floor")]);
   const stacked = floors.filter(floor => {
+    if (screenReaderOnly(floor)) return false;
     const boundary = sheets.find(sheet => sheet.contains(floor));
     for (let node = floor.parentElement; node && node !== boundary; node = node.parentElement) {
       const style = getComputedStyle(node);

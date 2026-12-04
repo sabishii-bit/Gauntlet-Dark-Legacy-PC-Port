@@ -1869,6 +1869,36 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       paths: ["/synthetic/entry.iso", "/synthetic/ignored.iso"] } }) });
   });
 
+  await test("install.compact_screen_reader_intro_keeps_its_floor_unclipped", async () => {
+    const sheet = [...document.styleSheets].find(sheet => sheet.href?.endsWith("/styles/modes.css"));
+    const compact = [...sheet.cssRules].find(rule => rule.conditionText?.includes("max-width: 900px"));
+    const media = compact.media.mediaText;
+    try {
+      for (const id of ["w2-blocker-collision", "w2-details"]) {
+        await window.gdlCheck.show(states.find(view => view.id === id));
+        const intro = document.getElementById("w2-intro");
+        const wrapper = intro.parentElement;
+        assert(wrapper.classList.contains("gdl-sr-responsive"), "The responsive wrapper is not identified");
+        assert(!wrapper.classList.contains("gdl-floor"), "The clipping wrapper carries the floor");
+        equal(wrapper.getAttribute("aria-hidden"), null);
+        compact.media.mediaText = "all";
+        equal(getComputedStyle(wrapper).clipPath, "inset(50%)");
+        equal(getComputedStyle(intro).overflow, "visible");
+        for (const key of ["scrollingFloors", "stackedFloors"]) {
+          assert(!window.gdlCheck.audit()[key].includes(intro.id), `The screen-reader intro failed ${key}`);
+        }
+        compact.media.mediaText = "not all";
+        equal(getComputedStyle(wrapper).clipPath, "none");
+        wrapper.style.setProperty("isolation", "isolate");
+        assert(window.gdlCheck.audit().stackedFloors.includes(intro.id), "A visible marked subtree escaped the stacking check");
+        wrapper.style.removeProperty("isolation");
+        intro.style.setProperty("overflow", "hidden");
+        assert(window.gdlCheck.audit().scrollingFloors.includes(intro.id), "A visible clipping floor escaped the audit");
+        intro.style.removeProperty("overflow");
+      }
+    } finally { compact.media.mediaText = media; await window.gdlCheck.show(welcome); }
+  });
+
   await test("install.the_default_folder_comes_from_native_code", async () => {
     await controlled({}, (name, args) => {
       if (name === "install_default") return { path: "/synthetic/native-default" };

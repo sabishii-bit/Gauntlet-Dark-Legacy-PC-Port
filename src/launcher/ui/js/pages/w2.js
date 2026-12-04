@@ -310,7 +310,8 @@ export function render({ install, session, ui, confirm, params = {}, bridge = ip
   const body = el("section", { class: `gdl-w2${refused ? " gdl-w2-refused" : ""}${ui.detailsOpen ? " gdl-w2-details-open" : ""}` });
   const title = word("page.w2.title", { tag: "h1", id: "w2-title", className: "gdl-title", size: 42 });
   const titleRow = el("div", { class: "gdl-w2-title-row" }, [title,
-    say(el("p", { id: "w2-intro", class: "gdl-w2-intro gdl-ink gdl-step-text gdl-floor" }), "page.w2.intro")]);
+    el("div", { class: "gdl-w2-intro gdl-sr-responsive" },
+      say(el("p", { id: "w2-intro", class: "gdl-ink gdl-step-text gdl-floor" }), "page.w2.intro"))]);
   if (blockers.length) {
     const first = blockers[0];
     const row = el("div", { id: "w2-refused", class: "gdl-w2-refusal gdl-floor" },
