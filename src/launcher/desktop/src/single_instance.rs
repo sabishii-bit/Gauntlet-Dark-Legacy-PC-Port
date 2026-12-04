@@ -233,7 +233,7 @@ trait Front {
 
 fn bring_forward(front: &impl Front) -> Result<(), String> {
     if !front.exists() {
-        front.rebuild()?;
+        return front.rebuild();
     }
     front.show()?;
     front.unminimize()?;
@@ -626,7 +626,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_start_reveals_an_existing_window_or_rebuilds_a_missing_one() {
+    fn a_second_start_reveals_only_an_existing_window() {
         for exists in [false, true] {
             let front = RecordedFront {
                 exists,
@@ -639,7 +639,7 @@ mod tests {
                 if exists {
                     vec!["show", "unminimize", "focus"]
                 } else {
-                    vec!["rebuild", "show", "unminimize", "focus"]
+                    vec!["rebuild"]
                 }
             );
         }
@@ -647,10 +647,18 @@ mod tests {
 
     #[test]
     fn a_refused_window_operation_stops_the_remaining_steps() {
-        let steps = ["rebuild", "show", "unminimize", "focus"];
+        let missing = RecordedFront {
+            exists: false,
+            fail: Some("rebuild"),
+            steps: RefCell::new(Vec::new()),
+        };
+        assert_eq!(bring_forward(&missing).unwrap_err(), "rebuild");
+        assert_eq!(*missing.steps.borrow(), ["rebuild"]);
+
+        let steps = ["show", "unminimize", "focus"];
         for (index, fail) in steps.iter().enumerate() {
             let front = RecordedFront {
-                exists: false,
+                exists: true,
                 fail: Some(fail),
                 steps: RefCell::new(Vec::new()),
             };

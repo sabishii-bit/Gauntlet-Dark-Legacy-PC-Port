@@ -10,11 +10,12 @@ use gdl_session::log::{LauncherLog, Level};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use crate::window::WINDOW_LABEL;
+
 pub(crate) const INSTALL_CHANGED: &str = "install-changed";
 pub(crate) const UPDATE_STATUS: &str = "update-status";
 pub(crate) const GAME_STATE: &str = "game-state";
 pub(crate) const CLOSING: &str = "closing";
-const WINDOW_LABEL: &str = "main";
 /// Tauri's taskbar count is a percentage, independent of the job's byte units.
 const TASKBAR_TOTAL: f64 = 100.0;
 
