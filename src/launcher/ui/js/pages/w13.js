@@ -19,6 +19,7 @@ let owner = null;
 let ownerBridge = null;
 let ownerChecking = null;
 let mounted = null;
+let terminalFocus = null;
 
 function jobFor(state) {
   const job = state.job;
@@ -226,9 +227,15 @@ export function reads(state) {
     state.ui.dialog, state.confirm, owner?.snapshot()];
 }
 
-/** Holds and phase changes keep the same Stop button, focus and open dialog. */
+/** Holds keep their controls; a removed Stop gives focus to the terminal heading. */
 export function update(event, state) {
-  if (!mounted || mounted.jobId !== jobFor(state)?.jobId || ["started", "finished"].includes(event.kind)) return false;
+  if (!mounted || mounted.jobId !== jobFor(state)?.jobId || event.kind === "started") return false;
+  if (event.kind === "finished") {
+    const focused = document.activeElement;
+    terminalFocus = focused?.dataset?.focus === "w13-stop" || focused?.closest("#w13-stop-dialog")
+      ? mounted.controller : null;
+    return false;
+  }
   mounted.paint(jobFor(state));
   mounted.controller.sync(jobFor(state));
   return true;
@@ -397,6 +404,10 @@ export function render({ session, folder, game, ui = {}, confirm, params = {}, b
       mounted = binding;
       controller.start(params);
       controller.sync(job);
+      if (terminalFocus === controller) {
+        terminalFocus = null;
+        title.focus({ preventScroll: true });
+      }
       if (!end && (confirm === "stop" || ui.dialog === "stop") && stoppable(job)) requestStop();
       return () => {
         if (mounted === binding) mounted = null;
@@ -404,6 +415,10 @@ export function render({ session, folder, game, ui = {}, confirm, params = {}, b
         modal?.remove();
       };
     },
-    leave() { controller.dispose(); if (owner === controller) owner = null; },
+    leave() {
+      controller.dispose();
+      if (terminalFocus === controller) terminalFocus = null;
+      if (owner === controller) owner = null;
+    },
   };
 }

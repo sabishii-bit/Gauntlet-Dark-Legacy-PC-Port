@@ -6566,3 +6566,55 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     } finally { router.go("w1"); remove(); await window.gdlCheck.show(fixture("w1")); }
   });
 });
+window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
+  const [store, router, ipc] = await Promise.all([
+    import(new URL("js/store.js", location.href)), import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const fixture = id => copy(states.find(view => view.id === id));
+  const control = id => document.querySelector(`#gdl-root [data-focus="${id}"]`);
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const finish = outcome => {
+    if (outcome === "succeeded") return fixture("w13-install-rolled-back").events.find(event => event.kind === "finished");
+    const event = fixture("w13-stopped").events.find(value => value.kind === "finished");
+    if (outcome === "failed") Object.assign(event, { outcome,
+      error: { code: "recover.failed", rule: "failed", args: {}, actions: ["retry", "copyDetails"],
+        detail: "Synthetic recovery refusal" } });
+    return event;
+  };
+  for (const outcome of ["succeeded", "cancelled", "failed"]) {
+    for (const origin of ["stop", "dialog"]) {
+      await test(`recovery.${outcome}_moves_${origin}_focus_to_the_terminal_heading`, async () => {
+        try {
+          await window.gdlCheck.show(fixture("w13-held"));
+          const stop = control("w13-stop");
+          stop.focus();
+          if (origin === "dialog") {
+            stop.click();
+            assert(document.getElementById("w13-stop-dialog")?.open, "The Stop confirmation did not open");
+            assert(document.activeElement === control("w13-stop-dialog-safe"), "The dialog did not hold focus");
+          } else assert(document.activeElement === stop, "Stop did not hold focus");
+          store.jobEvent(finish(outcome));
+          await settled();
+          const heading = document.getElementById("w13-title");
+          assert(document.activeElement === heading, "Completion lost focus instead of moving it to the terminal heading");
+          equal(control("w13-stop"), null);
+          equal(document.getElementById("w13-stop-dialog"), null);
+          assert(control(outcome === "succeeded" ? "w13-continue" : outcome === "cancelled" ? "w13-retry" : "w13-error-retry"),
+            "The terminal action is missing");
+        } finally { await window.gdlCheck.show(fixture("w1")); }
+      });
+    }
+  }
+  await test("recovery.completion_preserves_a_surviving_focus_target", async () => {
+    try {
+      await window.gdlCheck.show(fixture("w13-held"));
+      control("about").focus();
+      store.jobEvent(finish("succeeded"));
+      await settled();
+      assert(document.activeElement === control("about"), "Completion stole focus from a surviving control");
+    } finally { router.go("w1"); await window.gdlCheck.show(fixture("w1")); }
+  });
+});
