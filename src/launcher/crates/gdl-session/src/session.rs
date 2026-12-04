@@ -7135,6 +7135,9 @@ pub(crate) mod tests {
         #[cfg(feature = "test-hooks")]
         #[test]
         fn an_install_killed_before_its_receipt_recovers_at_the_next_open() {
+            let _one = crate::test_support::INTERRUPTED_CHILD
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let dir = tempfile::tempdir().unwrap();
             let executable = dir
                 .path()

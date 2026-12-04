@@ -719,15 +719,12 @@ mod tests {
     #[cfg(feature = "test-hooks")]
     mod interrupted {
         use std::process::{Command, Stdio};
-        use std::sync::Mutex;
 
         use gdl_fixtures::TestChild;
         use gdl_install::FAULT_VARIABLE;
 
         use super::*;
 
-        /// Only one interrupted install child may run at a time.
-        static ONE_CHILD: Mutex<()> = Mutex::new(());
         const CHILD_ROOT: &str = "GDL_STARTUP_INSTALL_CHILD";
         const CHILD_DESTINATION: &str = "GDL_STARTUP_INSTALL_DESTINATION";
         const CHILD_TEST: &str = "startup::tests::interrupted::install_child";
@@ -772,7 +769,7 @@ mod tests {
         }
 
         fn killed_install(default: bool) {
-            let _one = ONE_CHILD
+            let _one = crate::test_support::INTERRUPTED_CHILD
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let dir = tempfile::tempdir().unwrap();

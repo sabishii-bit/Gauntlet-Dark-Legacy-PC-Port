@@ -31,6 +31,12 @@ pub mod view;
 pub mod window_args;
 pub mod window_start;
 
+#[cfg(all(test, feature = "test-hooks"))]
+mod test_support {
+    /// Interrupted-install parents share this guard until their child has been reaped.
+    pub(crate) static INTERRUPTED_CHILD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+}
+
 /// File-open options that prevent a replaced log name from following a link or waiting on a
 /// pipe. The flags are fixed by the supported systems' file APIs; all calls go through std.
 mod platform {
