@@ -3,12 +3,13 @@
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use gdl_release::Version;
-use gdl_session::error::LauncherError;
+use gdl_session::error::{LauncherError, SessionError};
 use gdl_session::handing_over;
 use gdl_session::log::{LauncherLog, Level};
 use gdl_session::session::{GameWatcher, Session};
@@ -359,8 +360,89 @@ struct WindowLife {
     game: Option<WatchedGame>,
     destroying: bool,
     closing: bool,
+    close_ready: bool,
     launching: bool,
     reopen_after_destroy: bool,
+    present: bool,
+    exiting: bool,
+    work: Option<Work>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkKind {
+    Job,
+    HandOver,
+}
+
+struct Work {
+    token: Arc<()>,
+    kind: WorkKind,
+}
+
+/// A pending start rolls back on refusal or panic, without releasing a later operation's hold.
+pub(crate) struct WorkReservation {
+    slot: Arc<WindowSlot>,
+    token: Arc<()>,
+    window: Arc<dyn GameWindow>,
+    log: Arc<LauncherLog>,
+    retained: AtomicBool,
+}
+
+impl WorkReservation {
+    /// The finished job transfers its hold directly to a queued hand-over, without an idle gap.
+    pub(crate) fn finished(&self, hand_over: bool) {
+        if hand_over {
+            let mut slot = lock(&self.slot.0);
+            if let Some(work) = &mut slot.life.work
+                && Arc::ptr_eq(&work.token, &self.token)
+                && work.kind == WorkKind::Job
+            {
+                work.kind = WorkKind::HandOver;
+            }
+        } else {
+            self.release();
+        }
+    }
+
+    pub(crate) fn retain_until_exit(&self) {
+        self.retained.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn release(&self) {
+        let released = {
+            let mut slot = lock(&self.slot.0);
+            if slot
+                .life
+                .work
+                .as_ref()
+                .is_some_and(|work| Arc::ptr_eq(&work.token, &self.token))
+            {
+                slot.life.work = None;
+                true
+            } else {
+                false
+            }
+        };
+        if released {
+            let slot = self.slot.clone();
+            let window = self.window.clone();
+            let log = self.log.clone();
+            if let Err(error) = self.window.dispatch(Box::new(move || {
+                close_if_idle(&slot, window.as_ref(), &log);
+                settle_game(&slot, window.as_ref(), &log);
+            })) {
+                self.log.line(Level::Error, &error.detail);
+            }
+        }
+    }
+}
+
+impl Drop for WorkReservation {
+    fn drop(&mut self) {
+        if !self.retained.load(Ordering::Acquire) {
+            self.release();
+        }
+    }
 }
 
 struct WatchedGame {
@@ -381,6 +463,8 @@ impl WindowSlot {
             slot.page_ready = false;
             slot.life.generation += 1;
             slot.life.closing = false;
+            slot.life.close_ready = false;
+            slot.life.present = true;
             slot.current.replace(state)
         };
         if let Some(previous) = previous {
@@ -395,7 +479,45 @@ impl WindowSlot {
 
     pub(crate) fn is_closing(&self) -> bool {
         let slot = lock(&self.0);
-        slot.life.closing || slot.life.destroying
+        slot.life.closing || slot.life.destroying || slot.life.exiting
+    }
+
+    /// Admission shares the mutex that decides teardown, so a job cannot enter after that decision.
+    pub(crate) fn reserve(
+        self: &Arc<Self>,
+        kind: WorkKind,
+        window: Arc<dyn GameWindow>,
+        log: Arc<LauncherLog>,
+    ) -> Result<Arc<WorkReservation>, LauncherError> {
+        let token = Arc::new(());
+        {
+            let mut slot = lock(&self.0);
+            slot.life.accepting_work()?;
+            slot.life.work = Some(Work {
+                token: token.clone(),
+                kind,
+            });
+            // A job admitted during Play keeps its page even after that job has finished.
+            slot.life.generation += 1;
+        }
+        Ok(Arc::new(WorkReservation {
+            slot: self.clone(),
+            token,
+            window,
+            log,
+            retained: AtomicBool::new(false),
+        }))
+    }
+
+    /// Once exit is admitted, delayed IPC cannot reserve new work before the runtime departs.
+    fn prevent_exit(&self, code: Option<i32>, window_present: bool) -> bool {
+        let mut slot = lock(&self.0);
+        let prevent = slot.life.work.is_some()
+            || (code.is_none() && (slot.life.keeps_process() || window_present));
+        if !prevent {
+            slot.life.exiting = true;
+        }
+        prevent
     }
 
     /// Repeated native close requests share one cancellation and completion continuation.
@@ -409,7 +531,9 @@ impl WindowSlot {
     }
 
     pub(crate) fn cancel_close(&self) {
-        lock(&self.0).life.closing = false;
+        let mut slot = lock(&self.0);
+        slot.life.closing = false;
+        slot.life.close_ready = false;
     }
 
     fn destroyed(&self) -> bool {
@@ -417,6 +541,7 @@ impl WindowSlot {
             let mut slot = lock(&self.0);
             slot.page_ready = false;
             slot.life.destroying = false;
+            slot.life.present = false;
             (
                 slot.current.take(),
                 std::mem::take(&mut slot.life.reopen_after_destroy),
@@ -608,21 +733,22 @@ impl WindowWatcher {
         slot: Arc<WindowSlot>,
         window: Arc<dyn GameWindow>,
         log: Arc<LauncherLog>,
-    ) -> Arc<Self> {
+    ) -> Result<Arc<Self>, LauncherError> {
         let token = Arc::new(());
         let generation = {
             let mut state = lock(&slot.0);
+            state.life.accepting_work()?;
             state.life.launching = true;
             state.life.generation
         };
-        Arc::new(Self {
+        Ok(Arc::new(Self {
             slot,
             window,
             token,
             generation,
             log,
             observation: Mutex::new(Observation::default()),
-        })
+        }))
     }
 
     pub(crate) fn launch(
@@ -631,7 +757,7 @@ impl WindowWatcher {
         slot: Arc<WindowSlot>,
         window: Arc<dyn GameWindow>,
     ) -> Result<GameState, LauncherError> {
-        let watcher = Self::begin(slot, window, session.log().clone());
+        let watcher = Self::begin(slot, window, session.log().clone())?;
         let _pending = PendingLaunch(watcher.clone());
         let result = session.game_launch(folder, Arc::new(Observer(watcher.clone())));
         watcher.answer(&result);
@@ -715,7 +841,8 @@ impl WindowWatcher {
                     .as_ref()
                     .is_some_and(|game| game.ended.is_none() && game.generation == life.generation)
                 && !life.destroying
-                && !life.closing;
+                && !life.closing
+                && life.work.is_none();
             if eligible {
                 life.destroying = true;
             }
@@ -730,8 +857,20 @@ impl WindowWatcher {
 }
 
 impl WindowLife {
+    fn accepting_work(&self) -> Result<(), LauncherError> {
+        if self.work.is_some() {
+            return Err(LauncherError::session(&SessionError::JobRunning));
+        }
+        if self.closing || self.destroying || self.exiting || !self.present {
+            return Err(LauncherError::io(&io::Error::other(
+                "the launcher window is closing or absent",
+            )));
+        }
+        Ok(())
+    }
+
     fn keeps_process(&self) -> bool {
-        self.game.is_some() || self.launching
+        self.game.is_some() || self.launching || self.work.is_some()
     }
 
     fn matches(&self, token: &Arc<()>) -> bool {
@@ -768,9 +907,9 @@ impl GameWatcher for WindowWatcher {
 
 /// Destruction is asynchronous. A terminal watcher waits for Destroyed before deciding to rebuild.
 fn settle_game(slot: &WindowSlot, window: &dyn GameWindow, log: &LauncherLog) {
-    let (game, announce, destroying) = {
+    let (game, token, announce, waiting) = {
         let mut slot = lock(&slot.0);
-        let destroying = slot.life.destroying || slot.life.launching;
+        let waiting = slot.life.destroying || slot.life.launching || slot.life.work.is_some();
         let Some(watched) = &mut slot.life.game else {
             return;
         };
@@ -779,15 +918,27 @@ fn settle_game(slot: &WindowSlot, window: &dyn GameWindow, log: &LauncherLog) {
         };
         let announce = !watched.announced;
         watched.announced = true;
-        if !destroying {
-            slot.life.game = None;
-        }
-        (game, announce, destroying)
+        (game, watched.token.clone(), announce, waiting)
     };
     if announce {
         window.emit(&game);
     }
-    if destroying || window.exists() {
+    if waiting {
+        return;
+    }
+    let present = window.exists();
+    {
+        let mut state = lock(&slot.0);
+        let life = &mut state.life;
+        if !life.matches(&token) || life.destroying || life.launching || life.work.is_some() {
+            return;
+        }
+        life.game = None;
+        if !present && !game.exit.as_ref().is_some_and(|exit| exit.unexpected) {
+            life.exiting = true;
+        }
+    }
+    if present {
         return;
     }
     if game.exit.as_ref().is_some_and(|exit| exit.unexpected) {
@@ -796,7 +947,10 @@ fn settle_game(slot: &WindowSlot, window: &dyn GameWindow, log: &LauncherLog) {
                 Level::Error,
                 &format!("Reopening after the game failed: {}", error.detail),
             );
+            lock(&slot.0).life.exiting = true;
             window.exit();
+        } else {
+            lock(&slot.0).life.present = true;
         }
     } else {
         window.exit();
@@ -804,13 +958,14 @@ fn settle_game(slot: &WindowSlot, window: &dyn GameWindow, log: &LauncherLog) {
 }
 
 fn after_destroy(slot: &WindowSlot, window: &dyn GameWindow, log: &LauncherLog) {
-    if slot.destroyed()
-        && let Err(error) = window.reopen()
-    {
-        log.line(
-            Level::Error,
-            &format!("Reopening after a second start failed: {}", error.detail),
-        );
+    if slot.destroyed() {
+        match window.reopen() {
+            Ok(()) => lock(&slot.0).life.present = true,
+            Err(error) => log.line(
+                Level::Error,
+                &format!("Reopening after a second start failed: {}", error.detail),
+            ),
+        }
     }
     settle_game(slot, window, log);
 }
@@ -844,14 +999,8 @@ pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: tauri::RunEvent) {
                 services.session.log(),
             );
         }
-        tauri::RunEvent::ExitRequested {
-            code: None, api, ..
-        } => {
-            let waiting = {
-                let state = lock(&slot.0);
-                state.life.keeps_process()
-            };
-            if waiting || app.get_webview_window(WINDOW_LABEL).is_some() {
+        tauri::RunEvent::ExitRequested { code, api, .. } => {
+            if slot.prevent_exit(code, app.get_webview_window(WINDOW_LABEL).is_some()) {
                 api.prevent_exit();
             }
         }
@@ -861,29 +1010,44 @@ pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: tauri::RunEvent) {
 
 /// The job sink calls this only after its terminal channel delivery and close notification.
 pub(crate) fn close_after_job<R: Runtime>(app: &AppHandle<R>) {
+    lock(&app.state::<Arc<WindowSlot>>().0).life.close_ready = true;
     let closing_app = app.clone();
     let log = app.state::<Arc<Session>>().log().clone();
     let closing_log = log.clone();
     if let Err(error) = app.run_on_main_thread(move || {
         let slot = closing_app.state::<Arc<WindowSlot>>();
-        if !slot.is_closing() {
-            return;
-        }
-        lock(&slot.0).life.destroying = true;
         let services = closing_app.state::<crate::commands::Services>();
-        if let Err(error) = services.game_window(&closing_app).destroy() {
-            let mut state = lock(&slot.0);
-            state.life.destroying = false;
-            state.life.closing = false;
-            closing_log.line(
-                Level::Error,
-                &format!("Closing the window failed: {}", error.detail),
-            );
-        }
+        close_if_idle(
+            &slot,
+            services.game_window(&closing_app).as_ref(),
+            &closing_log,
+        );
     }) {
         log.line(
             Level::Error,
             &format!("Queueing window close failed: {error}"),
+        );
+    }
+}
+
+/// Completion can race a close continuation, so either side may finish its admitted close once.
+fn close_if_idle(slot: &WindowSlot, window: &dyn GameWindow, log: &LauncherLog) {
+    {
+        let mut state = lock(&slot.0);
+        let life = &mut state.life;
+        if !life.closing || !life.close_ready || life.destroying || life.work.is_some() {
+            return;
+        }
+        life.destroying = true;
+    }
+    if let Err(error) = window.destroy() {
+        let mut state = lock(&slot.0);
+        state.life.destroying = false;
+        state.life.closing = false;
+        state.life.close_ready = false;
+        log.line(
+            Level::Error,
+            &format!("Closing the window failed: {}", error.detail),
         );
     }
 }
@@ -1979,7 +2143,8 @@ pub(crate) mod game_tests {
 
         fn begin(&self) -> (Arc<WindowWatcher>, Observer) {
             let watcher =
-                WindowWatcher::begin(self.slot.clone(), self.window.clone(), self.log.clone());
+                WindowWatcher::begin(self.slot.clone(), self.window.clone(), self.log.clone())
+                    .unwrap();
             let observer = Observer(watcher.clone());
             assert!(lock(&self.slot.0).life.keeps_process());
             (watcher, observer)
@@ -2041,6 +2206,114 @@ pub(crate) mod game_tests {
             );
             assert!(lock(&case.slot.0).life.game.is_none());
             assert!(!lock(&case.slot.0).life.keeps_process());
+        }
+    }
+
+    #[test]
+    fn a_job_after_play_keeps_the_page_and_defers_a_normal_game_exit() {
+        for present in [false, true] {
+            let case = Case::new(true);
+            let (_watcher, observer) = case.start();
+            let work = case
+                .slot
+                .reserve(WorkKind::Job, case.window.clone(), case.log.clone())
+                .unwrap();
+            case.window.run_linger();
+            assert!(case.window.calls().is_empty());
+            case.window.set_exists(present);
+            observer.ended(&ended(false));
+            assert_eq!(case.window.states(), [running(), ended(false)]);
+            assert!(case.window.calls().is_empty());
+            assert!(lock(&case.slot.0).life.game.is_some());
+            assert!(case.slot.prevent_exit(Some(0), present));
+            work.finished(false);
+            assert!(lock(&case.slot.0).life.game.is_none());
+            assert_eq!(
+                case.window.calls(),
+                if present { vec![] } else { vec!["exit"] }
+            );
+            if !present {
+                assert!(
+                    case.slot
+                        .reserve(WorkKind::Job, case.window.clone(), case.log.clone())
+                        .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn work_rolls_back_transfers_and_cannot_release_a_later_reservation() {
+        let case = Case::new(true);
+        let reserve = |kind| {
+            case.slot
+                .reserve(kind, case.window.clone(), case.log.clone())
+        };
+        let failed = reserve(WorkKind::Job).unwrap();
+        drop(failed);
+        let job = reserve(WorkKind::Job).unwrap();
+        job.finished(true);
+        assert!(matches!(
+            lock(&case.slot.0).life.work.as_ref().unwrap().kind,
+            WorkKind::HandOver
+        ));
+        assert_eq!(reserve(WorkKind::Job).err().unwrap().rule, "jobRunning");
+        assert!(case.slot.prevent_exit(None, false));
+        assert!(case.slot.prevent_exit(Some(0), false));
+        job.release();
+        let next = reserve(WorkKind::Job).unwrap();
+        drop(job);
+        assert_eq!(
+            reserve(WorkKind::HandOver).err().unwrap().rule,
+            "jobRunning"
+        );
+        drop(next);
+        assert!(!case.slot.prevent_exit(Some(0), true));
+        assert!(
+            reserve(WorkKind::Job).is_err(),
+            "accepted exit closes admission atomically"
+        );
+    }
+
+    #[test]
+    fn work_requires_a_live_page_and_cannot_enter_native_destruction() {
+        let case = Case::new(true);
+        let reserve = || {
+            case.slot
+                .reserve(WorkKind::Job, case.window.clone(), case.log.clone())
+        };
+        let (_watcher, _observer) = case.start();
+        case.window.run_linger();
+        assert!(reserve().is_err());
+        case.destroyed();
+        assert!(reserve().is_err());
+        case.slot.install_for_test(case.log.clone());
+        assert!(reserve().is_ok());
+    }
+
+    #[test]
+    fn release_obeys_close_notification_and_reconciles_a_racing_close_once() {
+        for armed_before_release in [false, true] {
+            let case = Case::new(true);
+            let work = case
+                .slot
+                .reserve(WorkKind::Job, case.window.clone(), case.log.clone())
+                .unwrap();
+            assert!(case.slot.ask_close());
+            lock(&case.slot.0).life.close_ready = armed_before_release;
+            close_if_idle(&case.slot, case.window.as_ref(), &case.log);
+            assert!(case.window.calls().is_empty());
+            work.finished(false);
+            if !armed_before_release {
+                assert!(
+                    case.window.calls().is_empty(),
+                    "the closing notice is still pending"
+                );
+                lock(&case.slot.0).life.close_ready = true;
+            }
+            close_if_idle(&case.slot, case.window.as_ref(), &case.log);
+            close_if_idle(&case.slot, case.window.as_ref(), &case.log);
+            assert_eq!(case.window.calls(), ["destroy"]);
         }
     }
 

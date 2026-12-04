@@ -108,6 +108,8 @@ pub(crate) trait JobWindow: Send + Sync {
     fn install_changed(&self, path: &str);
     fn close_if_asked(&self);
     fn keep_open(&self);
+    fn finished(&self, hand_over: bool);
+    fn handed_over(&self);
 }
 
 /// Uses the current main window even when the page that began the job has been recreated.
@@ -116,18 +118,21 @@ pub(crate) struct WindowJob<R: Runtime> {
     log: Arc<LauncherLog>,
     close_if_asked: Box<dyn Fn() + Send + Sync>,
     keep_open: Box<dyn Fn() + Send + Sync>,
+    work: Arc<crate::window::WorkReservation>,
 }
 
 impl<R: Runtime> WindowJob<R> {
     pub(crate) fn new(
         app: AppHandle<R>,
         log: Arc<LauncherLog>,
+        work: Arc<crate::window::WorkReservation>,
         close_if_asked: impl Fn() + Send + Sync + 'static,
         keep_open: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         Self {
             app,
             log,
+            work,
             close_if_asked: Box::new(close_if_asked),
             keep_open: Box::new(keep_open),
         }
@@ -164,6 +169,15 @@ impl<R: Runtime> JobWindow for WindowJob<R> {
 
     fn keep_open(&self) {
         (self.keep_open)();
+        self.work.release();
+    }
+
+    fn finished(&self, hand_over: bool) {
+        self.work.finished(hand_over);
+    }
+
+    fn handed_over(&self) {
+        self.work.retain_until_exit();
     }
 }
 
@@ -312,6 +326,12 @@ impl JobSink for ChannelSink {
         }
         if finished {
             self.shared.window.install_changed(&self.shared.folder);
+            let (close, keep) = {
+                let mut state = lock(&self.shared.state);
+                state.delivered = true;
+                (state.take_close(), state.take_keep_open())
+            };
+            self.shared.window.finished(needs_hand_over(event));
             if needs_hand_over(event) {
                 let shared = self.shared.clone();
                 if let Err(error) = queue_hand_over(
@@ -322,6 +342,8 @@ impl JobSink for ChannelSink {
                     move |result| {
                         if result.is_err() {
                             shared.keep_open_when_finished();
+                        } else {
+                            shared.window.handed_over();
                         }
                     },
                 ) {
@@ -332,11 +354,6 @@ impl JobSink for ChannelSink {
                     self.shared.keep_open_when_finished();
                 }
             }
-            let (close, keep) = {
-                let mut state = lock(&self.shared.state);
-                state.delivered = true;
-                (state.take_close(), state.take_keep_open())
-            };
             if close {
                 self.shared.window.close_if_asked();
             }
@@ -453,6 +470,7 @@ mod tests {
         closes: Mutex<usize>,
         kept: Mutex<usize>,
         delivery: Mutex<Option<std::sync::Weak<ChannelSink>>>,
+        finishes: Mutex<Vec<bool>>,
     }
 
     #[derive(Default)]
@@ -550,6 +568,12 @@ mod tests {
             }
             *lock(&self.kept) += 1;
         }
+
+        fn finished(&self, hand_over: bool) {
+            lock(&self.finishes).push(hand_over);
+        }
+
+        fn handed_over(&self) {}
     }
 
     fn started() -> JobEvent {
@@ -699,6 +723,7 @@ mod tests {
             assert_eq!(*lock(&window.changed), ["plan-folder"]);
             assert_eq!(*lock(&window.closes), 0);
             assert_eq!(*lock(&window.taskbar), [Taskbar::None]);
+            assert_eq!(*lock(&window.finishes), [false]);
         }
     }
 
@@ -1041,6 +1066,7 @@ mod tests {
                 assert_eq!(lock(&window.changed).len(), 1);
                 assert_eq!(*lock(&window.closes), 0);
                 assert_eq!(*lock(&window.kept), 0);
+                assert_eq!(*lock(&window.finishes), [true]);
             }
         }
     }

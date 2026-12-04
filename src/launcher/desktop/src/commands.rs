@@ -501,18 +501,10 @@ async fn job_start<R: Runtime>(
         .state::<Arc<crate::window::WindowSlot>>()
         .inner()
         .clone();
-    let closing_app = app.clone();
-    let kept_slot = slot.clone();
-    let job_window = Arc::new(WindowJob::new(
-        app,
-        s.session.log().clone(),
-        move || crate::window::close_after_job(&closing_app),
-        move || kept_slot.cancel_close(),
-    ));
+    let game_window = s.game_window(&app);
     let hand_over = s.hand_over(window.app_handle());
     off_thread(&s.session, move |s| {
         let mut jobs = lock(&jobs);
-        accepting_work(&slot)?;
         let index = jobs
             .plans
             .iter()
@@ -522,6 +514,16 @@ async fn job_start<R: Runtime>(
                     plan: plan_id.clone(),
                 })
             })?;
+        let work = slot.reserve(crate::window::WorkKind::Job, game_window, s.log().clone())?;
+        let closing_app = app.clone();
+        let kept_slot = slot.clone();
+        let job_window = Arc::new(WindowJob::new(
+            app,
+            s.log().clone(),
+            work,
+            move || crate::window::close_after_job(&closing_app),
+            move || kept_slot.cancel_close(),
+        ));
         let sink = Arc::new(ChannelSink::new(
             move |event| events.send(event.clone()).is_ok(),
             job_window,
@@ -544,16 +546,6 @@ async fn job_start<R: Runtime>(
         Ok(Started { job_id })
     })
     .await?
-}
-
-fn accepting_work(slot: &crate::window::WindowSlot) -> Result<(), LauncherError> {
-    if slot.is_closing() {
-        Err(LauncherError::io(&io::Error::other(
-            "the launcher window is closing",
-        )))
-    } else {
-        Ok(())
-    }
 }
 
 /// The event loop never waits for filesystem work or for a worker's terminal delivery.
@@ -612,7 +604,6 @@ async fn game_launch<R: Runtime>(
     let window = s.game_window(&app);
     off_thread(&s.session, move |session| {
         let _jobs = lock(&jobs);
-        accepting_work(&slot)?;
         crate::window::WindowWatcher::launch(session, folder.as_path(), slot, window)
     })
     .await?
@@ -672,17 +663,52 @@ async fn open_installed_launcher<R: Runtime>(
     s.allow("open_installed_launcher")?;
     let folder = path(&folder)?;
     let steps = s.hand_over(&app);
+    let jobs = s.jobs.clone();
+    let slot = app
+        .state::<Arc<crate::window::WindowSlot>>()
+        .inner()
+        .clone();
+    let window = s.game_window(&app);
     off_thread(&s.session, move |session| {
+        let work = {
+            let jobs = lock(&jobs);
+            if jobs
+                .active
+                .as_ref()
+                .is_some_and(|(_, sink)| !sink.completed())
+                || !session.wait_idle(std::time::Duration::ZERO)
+            {
+                return Err(problem(SessionError::JobRunning));
+            }
+            slot.reserve(
+                crate::window::WorkKind::HandOver,
+                window,
+                session.log().clone(),
+            )?
+        };
         let (send, receive) = std::sync::mpsc::sync_channel(1);
-        queue_hand_over(
+        let queued_work = work.clone();
+        let queued_slot = slot.clone();
+        let queued = queue_hand_over(
             steps,
             session.log().clone(),
             folder.as_path().to_path_buf(),
             CopyStart::Installed,
             move |answer| {
+                if answer.is_ok() {
+                    queued_work.retain_until_exit();
+                } else {
+                    queued_slot.cancel_close();
+                    queued_work.release();
+                }
                 let _ = send.send(answer);
             },
-        )?;
+        );
+        if let Err(error) = queued {
+            slot.cancel_close();
+            work.release();
+            return Err(error);
+        }
         receive
             .recv()
             .map_err(|error| LauncherError::io(&io::Error::other(error)))?
@@ -926,9 +952,56 @@ mod tests {
     struct Messages {
         values: Mutex<Vec<(u32, usize, Value)>>,
         changed: Condvar,
+        pause: Mutex<Option<Arc<DeliveryPause>>>,
+    }
+
+    struct DeliveryPause {
+        kind: &'static str,
+        released: Mutex<bool>,
+        changed: Condvar,
+    }
+
+    struct PausedDelivery(Arc<DeliveryPause>);
+
+    impl Drop for PausedDelivery {
+        fn drop(&mut self) {
+            *self.0.released.lock().unwrap() = true;
+            self.0.changed.notify_all();
+        }
     }
 
     impl Messages {
+        fn pause(&self, kind: &'static str) -> PausedDelivery {
+            let pause = Arc::new(DeliveryPause {
+                kind,
+                released: Mutex::new(false),
+                changed: Condvar::new(),
+            });
+            *self.pause.lock().unwrap() = Some(pause.clone());
+            PausedDelivery(pause)
+        }
+
+        fn capture(&self, channel: u32, index: usize, value: Value) {
+            let pause = self
+                .pause
+                .lock()
+                .unwrap()
+                .clone()
+                .filter(|pause| value["kind"] == pause.kind);
+            self.values.lock().unwrap().push((channel, index, value));
+            self.changed.notify_all();
+            if let Some(pause) = pause {
+                let (released, _) = pause
+                    .changed
+                    .wait_timeout_while(pause.released.lock().unwrap(), WAIT, |released| !*released)
+                    .unwrap();
+                assert!(
+                    *released,
+                    "paused channel delivery must be released within its wait"
+                );
+            }
+        }
+
         fn wait_for(&self, channel: u32, kind: &str) -> bool {
             let deadline = Instant::now() + WAIT;
             let mut values = self.values.lock().unwrap();
@@ -976,9 +1049,85 @@ mod tests {
         session: Arc<Session>,
         calls: Mutex<Vec<&'static str>>,
         owns_instance: Mutex<bool>,
+        defer: Mutex<bool>,
+        refuse_dispatch: Mutex<bool>,
+        pending: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        changed: Condvar,
+    }
+
+    /// Failed assertions release the queued callback before joining their own bounded IPC caller.
+    struct DeferredCall {
+        hand_over: Arc<CommandHandOver>,
+        completed: std::sync::mpsc::Receiver<()>,
+        thread: Option<std::thread::JoinHandle<Result<Value, Value>>>,
+    }
+
+    struct CallCompletion(std::sync::mpsc::SyncSender<()>);
+
+    impl Drop for CallCompletion {
+        fn drop(&mut self) {
+            let _ = self.0.send(());
+        }
+    }
+
+    impl DeferredCall {
+        fn open(harness: &Harness, target: String) -> Self {
+            let window = harness.window.clone();
+            let (send, completed) = std::sync::mpsc::sync_channel(1);
+            let thread = std::thread::spawn(move || {
+                let _completed = CallCompletion(send);
+                Harness::call_from(&window, "open_installed_launcher", json!({"folder":target}))
+            });
+            Self {
+                hand_over: harness.hand_over.clone(),
+                completed,
+                thread: Some(thread),
+            }
+        }
+
+        fn answer(mut self) -> Result<Value, Value> {
+            self.completed
+                .recv_timeout(WAIT)
+                .expect("queued IPC must finish within its wait");
+            self.thread.take().unwrap().join().unwrap()
+        }
+    }
+
+    impl Drop for DeferredCall {
+        fn drop(&mut self) {
+            if let Some(thread) = self.thread.take() {
+                *self.hand_over.defer.lock().unwrap() = false;
+                let pending = self.hand_over.pending.lock().unwrap().take();
+                if let Some(pending) = pending {
+                    pending();
+                }
+                // The IPC caller itself has a finite wait; this includes its failure unwind.
+                let completed = self.completed.recv_timeout(WAIT + WAIT).is_ok();
+                if completed {
+                    let _ = thread.join();
+                } else if !std::thread::panicking() {
+                    panic!("queued IPC caller did not finish after releasing its callback");
+                }
+            }
+        }
     }
 
     impl CommandHandOver {
+        fn wait_pending(&self) {
+            let (pending, _) = self
+                .changed
+                .wait_timeout_while(self.pending.lock().unwrap(), WAIT, |pending| {
+                    pending.is_none()
+                })
+                .unwrap();
+            assert!(pending.is_some(), "hand-over must reach the native queue");
+        }
+
+        fn run_pending(&self) {
+            let pending = self.pending.lock().unwrap().take().unwrap();
+            pending();
+        }
+
         fn second_start(&self) -> bool {
             let forwards = *self.owns_instance.lock().unwrap();
             self.calls.lock().unwrap().push(if forwards {
@@ -993,7 +1142,17 @@ mod tests {
     impl HandOver for CommandHandOver {
         fn dispatch(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError> {
             self.calls.lock().unwrap().push("dispatch");
-            work();
+            if *self.refuse_dispatch.lock().unwrap() {
+                return Err(LauncherError::io(&io::Error::other("native queue refused")));
+            }
+            let defer = self.defer.lock().unwrap();
+            if *defer {
+                assert!(self.pending.lock().unwrap().replace(work).is_none());
+                self.changed.notify_all();
+            } else {
+                drop(defer);
+                work();
+            }
             Ok(())
         }
 
@@ -1005,8 +1164,10 @@ mod tests {
         fn start_copy(&self, root: &Path, kind: CopyStart) -> Result<u32, LauncherError> {
             assert!(*self.owns_instance.lock().unwrap());
             self.calls.lock().unwrap().push("start");
-            assert_eq!(kind, CopyStart::Installed);
-            self.session.hand_over_installed_launcher(root)
+            match kind {
+                CopyStart::Installed => self.session.hand_over_installed_launcher(root),
+                CopyStart::AfterUpdate => self.session.hand_over(root),
+            }
         }
 
         fn flush_log(&self) {
@@ -1085,6 +1246,10 @@ mod tests {
                 session: session.clone(),
                 calls: Mutex::new(Vec::new()),
                 owns_instance: Mutex::new(true),
+                defer: Mutex::new(false),
+                refuse_dispatch: Mutex::new(false),
+                pending: Mutex::new(None),
+                changed: Condvar::new(),
             });
             let mut services =
                 Services::new(mode, session.clone(), dialogs.clone(), opening.clone());
@@ -1101,12 +1266,7 @@ mod tests {
                 .manage(slot)
                 .channel_interceptor(move |_, callback, index, body| {
                     let value = body.clone().deserialize::<Value>().unwrap();
-                    capture
-                        .values
-                        .lock()
-                        .unwrap()
-                        .push((callback.0, index, value));
-                    capture.changed.notify_all();
+                    capture.capture(callback.0, index, value);
                     true
                 });
             let app = register(builder)
@@ -2003,6 +2163,232 @@ mod tests {
         assert!(journal.is_file());
         super::close_requested(harness.app.handle().clone());
         assert!(received.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_installed_launcher_waits_for_a_held_job_and_its_terminal_delivery() {
+        let harness = Harness::new(RunMode::Window);
+        let (folder, _) = harness.pending();
+        let plan = harness
+            .call("plan_recover", json!({"folder":native(&folder)}))
+            .unwrap();
+        let installed = InstallFolder::at(&folder).unwrap();
+        let held = installed.lock().unwrap();
+        let terminal = harness.messages.pause("finished");
+        harness
+            .call(
+                "job_start",
+                json!({"planId":plan["planId"],"events":"__CHANNEL__:81"}),
+            )
+            .unwrap();
+        assert!(harness.messages.wait_for(81, "hold"));
+        let later = harness.folder("later-launcher");
+        let platform = Platform::of_this_build().unwrap();
+        InstallFixture::write(&later, RuntimeFiles::standard(platform.as_str(), "2.0.0")).unwrap();
+        fs::write(
+            later.join(gdl_install::installed_launcher_name(platform)),
+            b"synthetic launcher, never executed",
+        )
+        .unwrap();
+        harness.choose(&later);
+        let open = || harness.call("open_installed_launcher", json!({"folder":native(&later)}));
+        assert_rule(open(), "jobRunning");
+        assert!(harness.hand_over.calls.lock().unwrap().is_empty());
+        drop(held);
+        assert!(harness.messages.wait_for(81, "finished"));
+        assert_rule(open(), "jobRunning");
+        assert!(harness.hand_over.calls.lock().unwrap().is_empty());
+        drop(terminal);
+        assert!(harness.session.wait_idle(WAIT));
+        fs::remove_file(later.join(gdl_install::installed_launcher_name(platform))).unwrap();
+        assert_rule(open(), "notOffered");
+        assert!(harness.hand_over.second_start());
+    }
+
+    #[test]
+    fn a_queued_hand_over_reserves_admission_and_refusal_keeps_the_plan() {
+        for refuse_queue in [false, true] {
+            let harness = Harness::new(RunMode::Window);
+            let (folder, _) = harness.pending();
+            let plan = harness
+                .call("plan_recover", json!({"folder":native(&folder)}))
+                .unwrap();
+            *harness.hand_over.defer.lock().unwrap() = !refuse_queue;
+            *harness.hand_over.refuse_dispatch.lock().unwrap() = refuse_queue;
+            let target = native(&harness.folder("not-authorized"));
+            let opening = DeferredCall::open(&harness, target);
+            if !refuse_queue {
+                harness.hand_over.wait_pending();
+                assert_rule(
+                    harness.call(
+                        "job_start",
+                        json!({"planId":plan["planId"],"events":"__CHANNEL__:82"}),
+                    ),
+                    "jobRunning",
+                );
+                harness.hand_over.run_pending();
+            }
+            let answer = opening.answer();
+            assert_rule(answer, if refuse_queue { "io" } else { "pathNotGiven" });
+            harness
+                .call(
+                    "job_start",
+                    json!({"planId":plan["planId"],"events":"__CHANNEL__:83"}),
+                )
+                .unwrap();
+            assert!(harness.messages.wait_for(83, "finished"));
+            assert!(harness.session.wait_idle(WAIT));
+        }
+    }
+
+    #[test]
+    fn terminal_delivery_transfers_its_reservation_to_the_deferred_hand_over() {
+        use gdl_session::job::{JobEvent, JobSink};
+
+        let harness = Harness::new(RunMode::Window);
+        let (folder, _) = harness.pending();
+        let plan = harness
+            .call("plan_recover", json!({"folder":native(&folder)}))
+            .unwrap();
+        let slot = harness
+            .app
+            .state::<Arc<crate::window::WindowSlot>>()
+            .inner()
+            .clone();
+        let work = slot
+            .reserve(
+                crate::window::WorkKind::Job,
+                harness.game_window.clone(),
+                harness.session.log().clone(),
+            )
+            .unwrap();
+        let kept_slot = slot.clone();
+        let window = Arc::new(crate::events::WindowJob::new(
+            harness.app.handle().clone(),
+            harness.session.log().clone(),
+            work,
+            || panic!("hand-over must not close as an ordinary job"),
+            move || kept_slot.cancel_close(),
+        ));
+        let sink = crate::events::ChannelSink::new(
+            |_| true,
+            window,
+            harness.hand_over.clone(),
+            harness.session.log().clone(),
+            native(&harness.folder("not-authorized")),
+        );
+        let event = gdl_session::check_states::page_states()
+            .into_iter()
+            .find(|state| state.id == "w13-hand-over")
+            .unwrap()
+            .events
+            .unwrap()
+            .into_iter()
+            .find(|event| matches!(event, JobEvent::Finished { .. }))
+            .unwrap();
+        *harness.hand_over.defer.lock().unwrap() = true;
+        sink.send(&event);
+        let attached = sink.reattach(|_| panic!("terminal side effects must not replay"));
+        attached.send(&event);
+        assert!(sink.completed());
+        assert!(attached.completed());
+        harness.hand_over.wait_pending();
+        assert_eq!(*harness.hand_over.calls.lock().unwrap(), ["dispatch"]);
+        assert_rule(
+            harness.call(
+                "job_start",
+                json!({"planId":plan["planId"],"events":"__CHANNEL__:86"}),
+            ),
+            "jobRunning",
+        );
+        harness.hand_over.run_pending();
+        harness
+            .call(
+                "job_start",
+                json!({"planId":plan["planId"],"events":"__CHANNEL__:87"}),
+            )
+            .unwrap();
+        assert!(harness.messages.wait_for(87, "finished"));
+        assert!(harness.session.wait_idle(WAIT));
+    }
+
+    #[test]
+    fn a_job_started_after_play_keeps_its_page_until_delivery_finishes() {
+        let mut harness = Harness::with_game(true);
+        let game = harness.installed("playing");
+        place_stand_in(&game.join(Platform::of_this_build().unwrap().executable())).unwrap();
+        harness.choose(&game);
+        let (folder, _) = harness.pending();
+        let plan = harness
+            .call("plan_recover", json!({"folder":native(&folder)}))
+            .unwrap();
+        let installed = InstallFolder::at(&folder).unwrap();
+        let held = installed.lock().unwrap();
+        harness
+            .call("game_launch", json!({"folder":native(&game)}))
+            .unwrap();
+        harness
+            .call(
+                "job_start",
+                json!({"planId":plan["planId"],"events":"__CHANNEL__:84"}),
+            )
+            .unwrap();
+        assert!(harness.messages.wait_for(84, "hold"));
+        harness.game_window.run_linger();
+        assert!(harness.game_window.calls().is_empty());
+        harness.game_hold.as_mut().unwrap().release().unwrap();
+        harness.game_window.wait_for_exit(1);
+        assert!(harness.game_window.calls().is_empty());
+        drop(held);
+        assert!(harness.messages.wait_for(84, "finished"));
+        assert!(harness.session.wait_idle(WAIT));
+        assert!(harness.game_window.calls().is_empty());
+        assert_eq!(
+            harness.messages.channel(84).last().unwrap()["outcome"],
+            "succeeded"
+        );
+    }
+
+    #[test]
+    fn a_close_in_a_noncancellable_phase_waits_for_terminal_delivery() {
+        let harness = Harness::new(RunMode::Window);
+        let (folder, _) = harness.pending();
+        let plan = harness
+            .call("plan_recover", json!({"folder":native(&folder)}))
+            .unwrap();
+        let phase = harness.messages.pause("phase");
+        let started = harness
+            .call(
+                "job_start",
+                json!({"planId":plan["planId"],"events":"__CHANNEL__:85"}),
+            )
+            .unwrap();
+        assert!(harness.messages.wait_for(85, "phase"));
+        assert!(
+            harness
+                .messages
+                .channel(85)
+                .iter()
+                .any(|event| event["kind"] == "phase" && event["cancellable"] == false)
+        );
+        let (sent, received) = std::sync::mpsc::sync_channel(1);
+        harness.app.listen("closing", move |event| {
+            let _ = sent.send(serde_json::from_str::<Value>(event.payload()).unwrap());
+        });
+        super::close_requested(harness.app.handle().clone());
+        assert_eq!(
+            received.recv_timeout(WAIT).unwrap(),
+            json!({"jobId":started["jobId"],"cancelled":false})
+        );
+        assert!(harness.game_window.calls().is_empty());
+        drop(phase);
+        assert!(harness.messages.wait_for(85, "finished"));
+        assert!(harness.session.wait_idle(WAIT));
+        assert_eq!(harness.game_window.calls(), ["destroy"]);
+        assert_eq!(
+            harness.messages.channel(85).last().unwrap()["outcome"],
+            "succeeded"
+        );
     }
 
     #[test]
