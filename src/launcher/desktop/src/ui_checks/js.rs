@@ -665,30 +665,45 @@ fn forbidden_constructs_cannot_hide_in_comments_spacing_or_templates() {
         "element.innerHTML = text;",
         "element['outerHTML'] = text;",
         "element['inner\\u0048TML'] = text;",
+        "element[`innerHTML`] = text;",
+        "element[`outerHTML`] = text;",
+        "element[`inner\\u0048TML`] = text;",
         "element.insertAdjacentHTML('beforeend', text);",
+        "element[`insertAdjacentHTML`]('beforeend', text);",
         "document /* gap */ . write(text);",
         "document['write'](text);",
+        "document[`write`](text);",
         "eval(text);",
         "new Function(text);",
         "Function(text);",
         "`${window.open(path)}`",
         "open(path);",
         "window['open'](path);",
+        "window[`open`](path);",
         "location.assign(path);",
         "window['location']['replace'](path);",
+        "window[`location`][`replace`](path);",
+        "window[`location`][`assign`](path);",
         "location = path;",
         "window.location.href = path;",
+        "window[`location`][`href`] = path;",
         "location.hash += text;",
         "link.href = path;",
         "link.target = '_blank';",
         "link.setAttribute('HREF', path);",
+        "link[`setAttribute`](`HREF`, path);",
         "node.setAttribute('style', text);",
+        "node[`setAttribute`](`style`, text);",
         "node.setAttribute('onclick', text);",
+        "node[`setAttribute`](`onclick`, text);",
         "node.style.cssText = text;",
         "node.style.color = text;",
+        "node[`style`][`color`] = text;",
+        "node.style[`cssText`] = text;",
         "alert(text);",
         "confirm(text);",
         "window['prompt'](text);",
+        "window[`prompt`](text);",
         "setTimeout('run()', 1);",
         "setInterval(`run()`, 1);",
         "`${`${document.write(text)}`}`",
@@ -704,6 +719,7 @@ fn forbidden_constructs_cannot_hide_in_comments_spacing_or_templates() {
         "const text = `window.open(path)`;",
         "setTimeout(() => finish(), 1);",
         "node.setAttribute('aria-label', text);",
+        "node[`setAttribute`](`aria-label`, text);",
         "router.alert(key);",
         "const target = node; const style = getComputedStyle(node);",
         "const same = location.href === path;",
@@ -782,17 +798,30 @@ fn imports_urls_and_style_properties_refuse_obscured_or_nonlocal_values() {
             properties(&read_js(&format!("node.style.setProperty('{property}', value);")).unwrap())
                 .is_ok()
         );
+        assert!(
+            properties(
+                &read_js(&format!(
+                    "node[`style`][`setProperty`](`{property}`, value);"
+                ))
+                .unwrap()
+            )
+            .is_ok()
+        );
     }
     for source in [
         "node.style.setProperty(name, value)",
         "node.style.setProperty('--other', value)",
-        "node.style['setProperty'](`--z`, value)",
+        "node.style[`setProperty`]('--other', value)",
+        "node[`style`][`setProperty`](`--other`, value)",
+        "node.style[`setProperty`](name, value)",
+        "node.style.setProperty(`--${name}`, value)",
     ] {
         assert!(
             properties(&read_js(source).unwrap()).is_err(),
             "accepted {source}"
         );
     }
+    assert!(properties(&read_js("node.style['setProperty'](`--z`, value)").unwrap()).is_ok());
 }
 
 #[test]

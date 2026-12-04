@@ -344,14 +344,23 @@ impl JsReader {
 
     fn template(&mut self, mut line: usize) -> Result<(), (usize, &'static str)> {
         let mut text = String::new();
+        let mut interpolated = false;
         loop {
             match self.next() {
                 Some('`') => {
-                    self.push(JsKind::Template, text, line);
+                    // Constant templates must pass through the same member and
+                    // argument checks as quoted strings.
+                    let kind = if interpolated {
+                        JsKind::Template
+                    } else {
+                        JsKind::String
+                    };
+                    self.push(kind, text, line);
                     return Ok(());
                 }
                 Some('\\') => self.escape(&mut text)?,
                 Some('$') if self.peek() == Some('{') => {
+                    interpolated = true;
                     self.next();
                     self.push(JsKind::Template, std::mem::take(&mut text), line);
                     self.push(JsKind::Punctuation, "{", self.line);
@@ -480,6 +489,20 @@ fn javascript_reader_refuses_incomplete_and_obscured_syntax() {
     ] {
         assert!(read_js(source).is_err(), "accepted {source}");
     }
+}
+
+#[test]
+fn constant_templates_share_string_values_without_hiding_expressions() {
+    for source in ["'\\x69nner\\u0048TML'", "`\\x69nner\\u0048TML`"] {
+        let tokens = read_js(source).unwrap();
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].kind, JsKind::String);
+        assert_eq!(tokens[0].text, "innerHTML");
+    }
+    let tokens = read_js("`inner${suffix}HTML`").unwrap();
+    assert_eq!(tokens.first().unwrap().kind, JsKind::Template);
+    assert_eq!(tokens.last().unwrap().kind, JsKind::Template);
+    assert!(tokens.iter().any(|token| token.is("suffix")));
 }
 
 /// A declaration retains its source line for a useful failed check.
