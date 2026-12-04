@@ -1,0 +1,5 @@
+.gdl-shell-title {
+  margin: 0;
+  font-size: var(--size-title);
+  line-height: 1.2;
+}

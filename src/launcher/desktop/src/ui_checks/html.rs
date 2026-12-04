@@ -17,6 +17,10 @@ const SHELL: &str = r#"<!doctype html>
 <link rel="stylesheet" href="styles/frame.css">
 <link rel="stylesheet" href="styles/outline.css">
 <link rel="stylesheet" href="styles/lettering.css">
+<link rel="stylesheet" href="styles/components.css">
+<link rel="stylesheet" href="styles/pages.css">
+<link rel="stylesheet" href="styles/modes.css">
+<script type="module" src="js/main.js"></script>
 </head>
 <body>
 <div id="gdl-root" class="gdl"></div>

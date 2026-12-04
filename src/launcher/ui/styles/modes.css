@@ -1,0 +1,2 @@
+/* The welcome page has a spacer in place of the shared header. */
+.gdl-bare > .gdl-spacer { width: var(--sheet-w); }

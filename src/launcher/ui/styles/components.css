@@ -1,0 +1,49 @@
+.gdl-dark {
+  --bar-pad: 10px;
+  --bar-gap: 6px;
+  --bar-target: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--bar-gap);
+  min-height: var(--bar-target);
+  padding: 0 var(--bar-pad);
+  border: 0;
+  background: transparent;
+  color: var(--on-dark);
+  font: inherit;
+  font-size: var(--size-back);
+  letter-spacing: var(--track);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .24em;
+  cursor: pointer;
+}
+
+.gdl-dark:focus-visible {
+  outline: 2px solid var(--focus-dark);
+  outline-offset: 2px;
+  text-decoration-thickness: 2px;
+}
+
+.gdl-wordmark {
+  font-size: var(--size-wordmark);
+  letter-spacing: .08em;
+  color: var(--on-dark);
+  white-space: nowrap;
+}
+
+.gdl-bar-print {
+  font-family: var(--hand);
+  font-weight: var(--weight);
+  letter-spacing: var(--bar-track);
+  word-spacing: var(--bar-words);
+}
+
+.gdl-foot > .gdl-dark { margin-left: -10px; font-size: var(--size-about); }
+.gdl-draft { font-size: var(--size-draft); letter-spacing: .14em; text-transform: uppercase; }
+.gdl-version { font-size: var(--size-foot); }
+
+@media (forced-colors: none) {
+  .gdl-wordmark { -webkit-text-stroke: .3px var(--on-dark); }
+  .gdl-bar-print { -webkit-text-stroke: .25px currentColor; }
+}

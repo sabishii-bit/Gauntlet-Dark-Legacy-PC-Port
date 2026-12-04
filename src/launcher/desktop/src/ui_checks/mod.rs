@@ -9,6 +9,7 @@ mod contrast;
 mod css;
 mod fonts;
 mod html;
+mod js;
 mod strings;
 
 /// The source folder, independent of the test process's working folder.
@@ -78,6 +79,407 @@ fn vocabulary() -> serde_json::Value {
         "../../../crates/gdl-session/tests/data/vocabulary.json"
     ))
     .expect("src/launcher/crates/gdl-session/tests/data/vocabulary.json:1: invalid vocabulary")
+}
+
+/// The same examples that the session and the command dispatcher deserialize.
+fn ipc_shapes() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../crates/gdl-session/tests/data/ipc-shapes.json"
+    ))
+    .expect("src/launcher/crates/gdl-session/tests/data/ipc-shapes.json:1: invalid IPC examples")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JsKind {
+    Word,
+    Number,
+    String,
+    Template,
+    Regex,
+    Punctuation,
+}
+
+/// Literal contents stay separate from executable tokens, with their source line.
+#[derive(Debug)]
+struct JsToken {
+    kind: JsKind,
+    text: String,
+    line: usize,
+}
+
+impl JsToken {
+    fn is(&self, text: &str) -> bool {
+        matches!(self.kind, JsKind::Word | JsKind::Punctuation) && self.text == text
+    }
+}
+
+struct Javascript {
+    path: PathBuf,
+    tokens: Vec<JsToken>,
+}
+
+fn javascripts() -> Vec<Javascript> {
+    files(&ui())
+        .into_iter()
+        .filter(|path| path.extension().is_some_and(|extension| extension == "js"))
+        .map(|path| {
+            let source = fs::read_to_string(&path).unwrap_or_else(|error| {
+                panic!("{}:1: cannot read JavaScript: {error}", path.display())
+            });
+            let tokens = read_js(&source)
+                .unwrap_or_else(|(line, error)| panic!("{}:{line}: {error}", path.display()));
+            Javascript { path, tokens }
+        })
+        .collect()
+}
+
+/// Keeps template expressions executable while comments and literal bodies stay inert.
+fn read_js(source: &str) -> Result<Vec<JsToken>, (usize, &'static str)> {
+    let mut reader = JsReader {
+        chars: source.chars().collect(),
+        position: 0,
+        line: 1,
+        tokens: Vec::new(),
+    };
+    reader.code(false)?;
+    let mut brackets = Vec::new();
+    for token in &reader.tokens {
+        if token.kind != JsKind::Punctuation {
+            continue;
+        }
+        match token.text.as_str() {
+            "(" => brackets.push(")"),
+            "[" => brackets.push("]"),
+            "{" => brackets.push("}"),
+            ")" | "]" | "}" if brackets.pop() != Some(token.text.as_str()) => {
+                return Err((token.line, "unmatched JavaScript delimiter"));
+            }
+            _ => (),
+        }
+    }
+    if !brackets.is_empty() {
+        return Err((reader.line, "unfinished JavaScript delimiter"));
+    }
+    Ok(reader.tokens)
+}
+
+struct JsReader {
+    chars: Vec<char>,
+    position: usize,
+    line: usize,
+    tokens: Vec<JsToken>,
+}
+
+impl JsReader {
+    fn peek(&self) -> Option<char> {
+        self.chars.get(self.position).copied()
+    }
+
+    fn next(&mut self) -> Option<char> {
+        let character = self.peek()?;
+        self.position += 1;
+        if character == '\n' {
+            self.line += 1;
+        }
+        Some(character)
+    }
+
+    fn push(&mut self, kind: JsKind, text: impl Into<String>, line: usize) {
+        self.tokens.push(JsToken {
+            kind,
+            text: text.into(),
+            line,
+        });
+    }
+
+    fn code(&mut self, interpolation: bool) -> Result<(), (usize, &'static str)> {
+        let mut braces = 0;
+        while let Some(character) = self.next() {
+            let line = self.line;
+            if character.is_whitespace() {
+                continue;
+            }
+            match character {
+                '/' if self.peek() == Some('/') => {
+                    while self.next().is_some_and(|character| character != '\n') {}
+                }
+                '/' if self.peek() == Some('*') => {
+                    self.next();
+                    loop {
+                        match self.next() {
+                            Some('*') if self.peek() == Some('/') => {
+                                self.next();
+                                break;
+                            }
+                            Some(_) => (),
+                            None => return Err((line, "unfinished JavaScript comment")),
+                        }
+                    }
+                }
+                '\'' | '"' => {
+                    let text = self.string(character)?;
+                    self.push(JsKind::String, text, line);
+                }
+                '`' => self.template(line)?,
+                '/' if self.regex_allowed() => {
+                    let text = self.regex()?;
+                    self.push(JsKind::Regex, text, line);
+                }
+                '\\' => return Err((line, "escaped JavaScript identifiers are not supported")),
+                character if character.is_ascii_digit() => {
+                    let mut number = String::from(character);
+                    while self.peek().is_some_and(|next| {
+                        next.is_ascii_alphanumeric() || matches!(next, '.' | '_')
+                    }) {
+                        number.push(self.next().unwrap());
+                    }
+                    self.push(JsKind::Number, number, line);
+                }
+                character if identifier_start(character) => {
+                    let mut word = String::from(character);
+                    while self
+                        .peek()
+                        .is_some_and(|next| identifier_start(next) || next.is_ascii_digit())
+                    {
+                        word.push(self.next().unwrap());
+                    }
+                    self.push(JsKind::Word, word, line);
+                }
+                '{' => {
+                    braces += 1;
+                    self.push(JsKind::Punctuation, "{", line);
+                }
+                '}' if interpolation && braces == 0 => {
+                    self.push(JsKind::Punctuation, "}", line);
+                    return Ok(());
+                }
+                '}' => {
+                    braces -= 1;
+                    self.push(JsKind::Punctuation, "}", line);
+                }
+                character => self.push(JsKind::Punctuation, character.to_string(), line),
+            }
+        }
+        if interpolation {
+            return Err((self.line, "unfinished template expression"));
+        }
+        Ok(())
+    }
+
+    fn regex_allowed(&self) -> bool {
+        self.tokens.last().is_none_or(|token| match token.kind {
+            JsKind::Word => matches!(
+                token.text.as_str(),
+                "return"
+                    | "throw"
+                    | "case"
+                    | "delete"
+                    | "void"
+                    | "typeof"
+                    | "yield"
+                    | "await"
+                    | "in"
+                    | "of"
+                    | "instanceof"
+                    | "new"
+                    | "else"
+            ),
+            JsKind::Punctuation => !matches!(token.text.as_str(), ")" | "]" | "}"),
+            _ => false,
+        })
+    }
+
+    fn regex(&mut self) -> Result<String, (usize, &'static str)> {
+        let mut text = String::new();
+        let mut class = false;
+        loop {
+            let character = self
+                .next()
+                .ok_or((self.line, "unfinished regular expression"))?;
+            match character {
+                '\n' | '\r' => return Err((self.line, "newline in regular expression")),
+                '\\' => {
+                    text.push(character);
+                    let escaped = self
+                        .next()
+                        .ok_or((self.line, "unfinished regular expression escape"))?;
+                    if matches!(escaped, '\n' | '\r') {
+                        return Err((self.line, "newline in regular expression escape"));
+                    }
+                    text.push(escaped);
+                }
+                '/' if !class => break,
+                '[' => {
+                    class = true;
+                    text.push(character);
+                }
+                ']' => {
+                    class = false;
+                    text.push(character);
+                }
+                _ => text.push(character),
+            }
+        }
+        while self
+            .peek()
+            .is_some_and(|character| character.is_ascii_alphabetic())
+        {
+            text.push(self.next().unwrap());
+        }
+        Ok(text)
+    }
+
+    fn string(&mut self, quote: char) -> Result<String, (usize, &'static str)> {
+        let mut text = String::new();
+        loop {
+            match self.next() {
+                Some(character) if character == quote => return Ok(text),
+                Some('\\') => self.escape(&mut text)?,
+                Some('\n' | '\r') => return Err((self.line, "newline in JavaScript string")),
+                Some(character) => text.push(character),
+                None => return Err((self.line, "unfinished JavaScript string")),
+            }
+        }
+    }
+
+    fn template(&mut self, mut line: usize) -> Result<(), (usize, &'static str)> {
+        let mut text = String::new();
+        loop {
+            match self.next() {
+                Some('`') => {
+                    self.push(JsKind::Template, text, line);
+                    return Ok(());
+                }
+                Some('\\') => self.escape(&mut text)?,
+                Some('$') if self.peek() == Some('{') => {
+                    self.next();
+                    self.push(JsKind::Template, std::mem::take(&mut text), line);
+                    self.push(JsKind::Punctuation, "{", self.line);
+                    self.code(true)?;
+                    line = self.line;
+                }
+                Some(character) => text.push(character),
+                None => return Err((line, "unfinished template literal")),
+            }
+        }
+    }
+
+    fn escape(&mut self, text: &mut String) -> Result<(), (usize, &'static str)> {
+        let escaped = self.next().ok_or((self.line, "unfinished string escape"))?;
+        match escaped {
+            '\n' => (),
+            '\r' => {
+                if self.peek() == Some('\n') {
+                    self.next();
+                }
+            }
+            'n' => text.push('\n'),
+            'r' => text.push('\r'),
+            't' => text.push('\t'),
+            'b' => text.push('\u{8}'),
+            'f' => text.push('\u{c}'),
+            'v' => text.push('\u{b}'),
+            '0' if !self
+                .peek()
+                .is_some_and(|character| character.is_ascii_digit()) =>
+            {
+                text.push('\0')
+            }
+            'x' => text.push(self.hex_escape(2)?),
+            'u' if self.peek() == Some('{') => {
+                self.next();
+                let mut value = String::new();
+                while self
+                    .peek()
+                    .is_some_and(|character| character.is_ascii_hexdigit())
+                {
+                    value.push(self.next().unwrap());
+                }
+                if self.next() != Some('}') {
+                    return Err((self.line, "invalid Unicode escape"));
+                }
+                text.push(self.codepoint(&value)?);
+            }
+            'u' => text.push(self.hex_escape(4)?),
+            character if character.is_ascii_digit() => {
+                return Err((self.line, "legacy octal escape"));
+            }
+            character => text.push(character),
+        }
+        Ok(())
+    }
+
+    fn hex_escape(&mut self, count: usize) -> Result<char, (usize, &'static str)> {
+        let mut value = String::new();
+        for _ in 0..count {
+            let character = self.next().ok_or((self.line, "unfinished hex escape"))?;
+            if !character.is_ascii_hexdigit() {
+                return Err((self.line, "invalid hex escape"));
+            }
+            value.push(character);
+        }
+        self.codepoint(&value)
+    }
+
+    fn codepoint(&self, value: &str) -> Result<char, (usize, &'static str)> {
+        u32::from_str_radix(value, 16)
+            .ok()
+            .and_then(char::from_u32)
+            .ok_or((self.line, "invalid Unicode codepoint"))
+    }
+}
+
+fn identifier_start(character: char) -> bool {
+    character.is_alphabetic() || matches!(character, '_' | '$')
+}
+
+#[test]
+fn javascript_reader_separates_literals_and_expressions_with_lines() {
+    let source = "// ignored eval()\nconst x = /[\\/]innerHTML/gi;\nconst y = value / 2 + other[0] / 3;\nconst z = `text ${`${call(\"folder_open\", {path, purpose})}`} end`;";
+    let tokens = read_js(source).unwrap();
+    assert!(!tokens.iter().any(|token| token.is("eval")));
+    assert_eq!(
+        tokens
+            .iter()
+            .filter(|token| token.kind == JsKind::Regex)
+            .count(),
+        1
+    );
+    assert_eq!(tokens.iter().filter(|token| token.is("/")).count(), 2);
+    assert!(
+        tokens
+            .iter()
+            .any(|token| token.is("call") && token.line == 4)
+    );
+    assert!(
+        tokens
+            .iter()
+            .any(|token| token.kind == JsKind::String && token.text == "folder_open")
+    );
+    assert_eq!(read_js("return /test/;").unwrap()[1].kind, JsKind::Regex);
+    assert_eq!(
+        read_js("'\\x69nner\\u0048TML'").unwrap()[0].text,
+        "innerHTML"
+    );
+}
+
+#[test]
+fn javascript_reader_refuses_incomplete_and_obscured_syntax() {
+    for source in [
+        "/*",
+        "'unfinished",
+        "`unfinished",
+        "`${call('x')",
+        "/[x/",
+        "a([)]",
+        "a(",
+        "e\\u0076al('x')",
+        "'\\u00zz'",
+        "'line\nbreak'",
+        "'\\01'",
+    ] {
+        assert!(read_js(source).is_err(), "accepted {source}");
+    }
 }
 
 /// A declaration retains its source line for a useful failed check.
