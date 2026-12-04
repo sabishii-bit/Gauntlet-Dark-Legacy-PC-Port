@@ -5180,9 +5180,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
       const modal = root().querySelector("dialog[open]");
       assert(modal, `${id} did not open its confirmation`);
       const choice = named(safe, modal);
-      equal(modal.querySelector("button"), choice);
+      assert(modal.querySelector("button") === choice, `${id} put the destructive choice first`);
       assert(choice.classList.contains("is-sel"), `${id} selected the destructive choice`);
-      equal(document.activeElement, choice);
+      assert(document.activeElement === choice, `${id} did not focus its safe choice`);
       modal.dispatchEvent(new Event("cancel", { cancelable: true }));
       await settled();
       equal(root().querySelector("dialog[open]"), null);
