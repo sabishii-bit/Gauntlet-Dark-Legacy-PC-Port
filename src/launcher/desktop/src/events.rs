@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use gdl_session::error::LauncherError;
 use gdl_session::job::{JobEvent, JobResult, JobSink, Unit};
 use gdl_session::log::{LauncherLog, Level};
+use gdl_session::view::message::InstallChanged;
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -148,7 +149,7 @@ impl<R: Runtime> JobWindow for WindowJob<R> {
     fn install_changed(&self, path: &str) {
         if let Err(error) = self
             .app
-            .emit(INSTALL_CHANGED, serde_json::json!({"path": path}))
+            .emit(INSTALL_CHANGED, InstallChanged::new(Path::new(path)))
         {
             self.log.line(
                 Level::Warn,

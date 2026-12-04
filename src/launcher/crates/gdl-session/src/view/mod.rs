@@ -5,6 +5,7 @@ pub mod folder;
 pub mod game;
 pub mod input;
 pub mod install;
+pub mod message;
 pub mod recovery;
 pub mod update;
 
@@ -175,6 +176,7 @@ pub(crate) mod tests {
             super::update::tests::shapes(),
             super::expansion::tests::shapes(),
             super::game::tests::shapes(),
+            super::message::tests::shapes(),
             crate::session::tests::shapes(),
         ] {
             for (name, view) in views.as_object().unwrap() {

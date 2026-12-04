@@ -57,6 +57,22 @@
     },
     "version": "1.0.1"
   },
+  "Attached": [
+    {
+      "attached": true
+    },
+    {
+      "attached": false
+    }
+  ],
+  "Cancelled": [
+    {
+      "accepted": true
+    },
+    {
+      "accepted": false
+    }
+  ],
   "ChangePlanView": [
     {
       "card": {
@@ -992,9 +1008,22 @@
       "kind": "adopt"
     }
   ],
+  "Closing": [
+    {
+      "cancelled": true,
+      "jobId": "j-1"
+    },
+    {
+      "cancelled": false,
+      "jobId": "j-1"
+    }
+  ],
   "DefaultFolder": {
     "freeBytes": 10737418240,
     "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+  },
+  "Diagnostics": {
+    "text": "Synthetic launcher diagnostics"
   },
   "DiscIconView": {
     "height": 1,
@@ -2076,6 +2105,9 @@
       "future-state.json"
     ]
   },
+  "InstallChanged": {
+    "path": "/synthetic/installation"
+  },
   "InstallNotice": [
     {
       "args": {
@@ -2728,6 +2760,13 @@
     "gameLog",
     "launcherLogs"
   ],
+  "OpenPaths": {
+    "from": "secondStart",
+    "paths": [
+      "/synthetic/one.iso",
+      "/synthetic/two.iso"
+    ]
+  },
   "PrefsPatch": [
     {},
     {
@@ -2941,6 +2980,9 @@
     "slot": "gamecube",
     "title": "Synthetic disc",
     "verdict": "supported"
+  },
+  "Started": {
+    "jobId": "j-1"
   },
   "TreeNameView": [
     "extracted",

@@ -22,10 +22,10 @@ use gdl_session::view::input::{
 use gdl_session::view::install::{
     DefaultFolder, DiscIconView, InstallPlanView, InstallStatus, LicenceText, SourceReport,
 };
+use gdl_session::view::message::{Attached, Cancelled, Closing, Diagnostics, Started};
 use gdl_session::view::recovery::RecoverPlanView;
 use gdl_session::view::update::{ReleaseNotes, UpdatePlanView, UpdateStatus};
 use gdl_session::window_args::WindowArgs;
-use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, Runtime, State, WebviewWindow};
@@ -487,24 +487,6 @@ async fn release_notes(
     off_thread(&s.session, move |s| s.release_notes(&version)).await?
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Started {
-    job_id: String,
-}
-#[derive(Serialize)]
-struct Cancelled {
-    accepted: bool,
-}
-#[derive(Serialize)]
-struct Attached {
-    attached: bool,
-}
-#[derive(Serialize)]
-struct Diagnostics {
-    text: String,
-}
-
 #[tauri::command]
 async fn job_start<R: Runtime>(
     window: WebviewWindow<R>,
@@ -597,7 +579,10 @@ pub(crate) fn close_requested<R: Runtime>(app: tauri::AppHandle<R>) {
                 };
                 if let Err(error) = app.emit(
                     crate::events::CLOSING,
-                    serde_json::json!({"jobId": job_id, "cancelled": cancelled}),
+                    Closing {
+                        job_id: job_id.clone(),
+                        cancelled,
+                    },
                 ) {
                     services
                         .session

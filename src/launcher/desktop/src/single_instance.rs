@@ -9,6 +9,7 @@ use gdl_install::Previous;
 use gdl_session::log::Level;
 use gdl_session::path_arg::PathArg;
 use gdl_session::session::{Session, StartHint};
+use gdl_session::view::message::OpenPaths;
 use gdl_session::window_args::WindowArgs;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -207,13 +208,7 @@ fn receive(session: &Session, argv: &[String], cwd: &Path, mut emit: impl FnMut(
         session.given(path);
     }
     if !paths.is_empty() {
-        emit(
-            "open-paths",
-            json!({
-                "paths": paths.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>(),
-                "from": "secondStart",
-            }),
-        );
+        emit("open-paths", json!(OpenPaths::second_start(&paths)));
     }
     if let Some(path) = offered_path(argv, cwd)
         && let Some(offered) = session.offer_launcher(&path)
