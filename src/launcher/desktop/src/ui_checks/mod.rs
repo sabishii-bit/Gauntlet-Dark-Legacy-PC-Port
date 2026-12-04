@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod art;
 mod fonts;
 
 /// The source folder, independent of the test process's working folder.
