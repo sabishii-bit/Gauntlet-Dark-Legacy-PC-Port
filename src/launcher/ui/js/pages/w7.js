@@ -252,8 +252,11 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
           const expected = sourceRead;
           void plan().then(() => { if (current() && expected === sourceRead) return controller.start(); });
         } else if (params.action === "removeThenAdd") void plan().then(() => controller.removeThenAdd());
-        else if (params.error?.actions?.includes(params.action)) void controller.action(params.action, params.error);
-        else if (!store.state.expansion.plan && !returnedError) void plan();
+        else if (params.error?.actions?.includes(params.action)) {
+          // The task page adds its outcome to a copy; continue from this job's retained refusal.
+          const error = params.action === "useInOtherSlot" && returnedError ? returnedError : params.error;
+          void controller.action(params.action, error);
+        } else if (!store.state.expansion.plan && !returnedError) void plan();
       } else if (!store.state.expansion.plan && !returnedError) void plan();
       consume();
     },

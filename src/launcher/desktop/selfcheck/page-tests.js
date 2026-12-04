@@ -5621,7 +5621,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
       : { ...found.expansionPlan, change: "add" }, async ({ controller, calls }) => {
       store.set({ confirm: "replace", job: { jobId: "j-wrong-slot", from: "w7", folder: view.folder.path,
         kind: "expansionInstall", finished: { outcome: "failed", error: failure, changes: "none", result: null } } });
-      controller.mount({ action: "useInOtherSlot", error: failure });
+      const displayed = { ...copy(failure), changes: "none" };
+      assert(displayed !== failure, "The task's displayed refusal must be a distinct object");
+      controller.mount({ action: "useInOtherSlot", error: displayed });
       await settled();
       equal(store.state.expansion.expansion, "dreamcast");
       equal(store.state.expansion.plan, null);
