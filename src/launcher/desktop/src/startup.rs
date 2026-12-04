@@ -333,6 +333,13 @@ fn window(system: &mut impl System, start: Start) -> u8 {
     } else {
         StartHint::None
     };
+    if matches!(&hint, StartHint::AfterUpdate(after) if matches!(after.previous, Previous::Lingering(_)))
+    {
+        system.log(
+            Level::Warn,
+            "Previous launcher is lingering; skipping single instance and profile sweep",
+        );
+    }
     match system.window(WindowStart {
         args,
         own: start.own,
@@ -531,6 +538,7 @@ impl System for Native {
     fn window(&mut self, start: WindowStart) -> Result<(), StartRefusal> {
         let PreparedWindow { context, session } = prepare_window(start, crate::context)?;
         let args = session.args.clone();
+        let single_instance = crate::single_instance::enabled(&args, &session.hint);
         if session.environment.iter().any(|(key, value)| {
             key.to_string_lossy()
                 .eq_ignore_ascii_case(WEBVIEW_PROFILE_OVERRIDE)
@@ -544,10 +552,15 @@ impl System for Native {
         let panic_log = self.log.clone();
         let refusal = Arc::new(Mutex::new(None));
         let setup_refusal = refusal.clone();
-        let window_state = Arc::new(Mutex::new(None));
-        let setup_state = window_state.clone();
-        let app = tauri::Builder::default()
-            .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
+        let window_state = Arc::new(crate::window::WindowSlot::default());
+        let forwarding = Arc::new(crate::single_instance::Forwarding::new());
+        let setup_forwarding = forwarding.clone();
+        let mut builder = tauri::Builder::default();
+        if single_instance {
+            builder = builder.plugin(forwarding.plugin());
+        }
+        let app = builder
+            .manage(window_state.clone())
             .plugin(tauri_plugin_dialog::init())
             // Links and folders open from Rust; the page has no opener of its own.
             .plugin(
@@ -574,15 +587,25 @@ impl System for Native {
                 let built = match session {
                     Ok(session) => {
                         app.manage(session);
-                        crate::window::build_window(app.handle(), &args, &app.state::<Session>())
+                        crate::window::build_window(
+                            app.handle(),
+                            &args,
+                            &app.state::<Session>(),
+                            single_instance,
+                        )
                     }
                     Err(error) => Err(failed(error)),
                 };
                 match built {
-                    Ok(state) => {
-                        *setup_state
-                            .lock()
-                            .unwrap_or_else(|error| error.into_inner()) = Some(state)
+                    Ok(_) => {
+                        if single_instance
+                            && let Err(error) = setup_forwarding.start(app.handle().clone(), args)
+                        {
+                            *setup_refusal
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner()) = Some(failed(error));
+                            app.handle().exit(i32::from(headless::EXIT_REFUSED));
+                        }
                     }
                     Err(error) => {
                         *setup_refusal
@@ -593,17 +616,19 @@ impl System for Native {
                 }
                 Ok(())
             })
-            .build(context)
-            .map_err(failed)?;
+            .build(context);
+        let app = match app {
+            Ok(app) => app,
+            Err(error) => {
+                forwarding.finish();
+                window_state.finish();
+                return Err(failed(error));
+            }
+        };
         // Returning from the event loop releases the web view before its temporary profile.
         app.run_return(|_, _| {});
-        if let Some(state) = window_state
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .take()
-        {
-            state.finish();
-        }
+        forwarding.finish();
+        window_state.finish();
         match refusal
             .lock()
             .unwrap_or_else(|error| error.into_inner())
@@ -977,12 +1002,49 @@ mod tests {
                 "window"
             ]
         );
-        let StartHint::AfterUpdate(after) = system.opened.unwrap().hint else {
+        let start = system.opened.unwrap();
+        assert!(crate::single_instance::enabled(&start.args, &start.hint));
+        let StartHint::AfterUpdate(after) = start.hint else {
             panic!("hand-over hint lost")
         };
         assert_eq!(after.previous, Previous::Gone);
         assert!(after.swept.is_some());
         assert!(after.waited_from <= Instant::now());
+    }
+
+    #[test]
+    fn a_lingering_predecessor_still_gets_a_window() {
+        for reason in [
+            gdl_install::Linger::NotALauncher,
+            gdl_install::Linger::NoRight,
+        ] {
+            let mut system = Recorded::new(&["--after-update", &predecessor().to_string()]);
+            system.wait = Ok(Previous::Lingering(reason));
+            assert_eq!(dispatch(&mut system), 0);
+            let start = system.opened.unwrap();
+            assert!(!crate::single_instance::enabled(&start.args, &start.hint));
+            assert!(
+                matches!(start.hint, StartHint::AfterUpdate(after) if after.previous == Previous::Lingering(reason))
+            );
+            assert!(
+                system
+                    .logs
+                    .iter()
+                    .any(|line| line.contains("skipping single instance and profile sweep"))
+            );
+            assert!(
+                system
+                    .steps
+                    .iter()
+                    .position(|step| *step == "wait")
+                    .unwrap()
+                    < system
+                        .steps
+                        .iter()
+                        .position(|step| *step == "window")
+                        .unwrap()
+            );
+        }
     }
 
     #[test]

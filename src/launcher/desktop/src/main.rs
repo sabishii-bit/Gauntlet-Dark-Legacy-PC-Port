@@ -7,6 +7,7 @@
 mod front_end_guard;
 
 mod platform;
+mod single_instance;
 mod startup;
 mod strings;
 mod window;
