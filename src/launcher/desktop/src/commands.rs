@@ -858,7 +858,7 @@ async fn selfcheck_states(s: State<'_, Services>) -> Result<Vec<PageState>, Laun
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeSet, VecDeque};
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
     use std::ffi::OsString;
     use std::fs;
     use std::io;
@@ -1129,8 +1129,16 @@ mod tests {
         }
 
         fn call(&self, command: &str, args: Value) -> Result<Value, Value> {
+            Self::call_from(&self.window, command, args)
+        }
+
+        fn call_from(
+            window: &WebviewWindow<MockRuntime>,
+            command: &str,
+            args: Value,
+        ) -> Result<Value, Value> {
             let (send, receive) = std::sync::mpsc::sync_channel(1);
-            self.window.as_ref().clone().on_message(
+            window.as_ref().clone().on_message(
                 InvokeRequest {
                     cmd: command.into(),
                     callback: CallbackFn(0),
@@ -1272,6 +1280,20 @@ mod tests {
         let error = result.unwrap_err();
         assert_eq!(error["rule"], rule, "{error}");
         error
+    }
+
+    fn csp_directives(policy: &str) -> BTreeMap<&str, BTreeSet<&str>> {
+        let mut directives = BTreeMap::new();
+        for directive in policy.split(';') {
+            let mut words = directive.split_whitespace();
+            if let Some(name) = words.next() {
+                assert!(
+                    directives.insert(name, words.collect()).is_none(),
+                    "repeated CSP directive: {name}"
+                );
+            }
+        }
+        directives
     }
 
     #[test]
@@ -2056,6 +2078,142 @@ mod tests {
             ])
         );
         assert!(capability.get("remote").is_none());
+    }
+
+    #[test]
+    fn a_plugin_command_is_refused() {
+        let harness = Harness::new(RunMode::Window);
+        let before = snapshot(harness.root.path()).unwrap();
+        for (command, args) in [
+            ("plugin:dialog|open", json!({"options":{}})),
+            (
+                "plugin:opener|open_url",
+                json!({"url":"https://example.invalid/"}),
+            ),
+            (
+                "plugin:fs|read_file",
+                json!({"path":native(&harness.folder("absent.txt"))}),
+            ),
+        ] {
+            let error = harness.call(command, args).unwrap_err();
+            assert!(
+                error
+                    .as_str()
+                    .is_some_and(|text| text.contains("not allowed")),
+                "{command} must be refused by the capability before dispatch: {error}"
+            );
+        }
+        assert!(harness.dialogs.calls.lock().unwrap().is_empty());
+        assert!(harness.opening.0.lock().unwrap().is_empty());
+        assert_eq!(snapshot(harness.root.path()).unwrap(), before);
+    }
+
+    #[test]
+    fn a_command_from_another_window_is_refused() {
+        let harness = Harness::new(RunMode::Window);
+        let other = tauri::WebviewWindowBuilder::new(&harness.app, "other", Default::default())
+            .build()
+            .unwrap();
+        let allowed = harness.call("session_open", json!({})).unwrap();
+        assert_eq!(allowed["start"]["path"], native(&harness.folder("initial")));
+        let before = snapshot(harness.root.path()).unwrap();
+        let error = Harness::call_from(&other, "session_open", json!({})).unwrap_err();
+        assert!(
+            error
+                .as_str()
+                .is_some_and(|text| text.contains("not allowed")),
+            "the other window must be refused by the capability: {error}"
+        );
+        assert_eq!(snapshot(harness.root.path()).unwrap(), before);
+    }
+
+    #[test]
+    fn the_served_csp_is_the_configured_one() {
+        let config: Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let configured = csp_directives(config["app"]["security"]["csp"].as_str().unwrap());
+        assert_eq!(
+            configured,
+            csp_directives(concat!(
+                "default-src 'self'; script-src 'self'; style-src 'self'; ",
+                "img-src 'self' data: blob:; font-src 'self'; ",
+                "connect-src 'self' ipc: http://ipc.localhost; ",
+                "object-src 'none'; base-uri 'none'; form-action 'none'"
+            ))
+        );
+        let harness = Harness::new(RunMode::Window);
+        let page = harness
+            .app
+            .asset_resolver()
+            .get("index.html".into())
+            .unwrap();
+        assert_eq!(page.mime_type(), "text/html");
+        let served = csp_directives(page.csp_header().expect("the page must carry its CSP"));
+        assert_eq!(
+            served.keys().collect::<Vec<_>>(),
+            configured.keys().collect::<Vec<_>>()
+        );
+        for (directive, sources) in &configured {
+            let actual = &served[directive];
+            assert!(
+                sources.is_subset(actual),
+                "{directive} lost a configured source"
+            );
+            for added in actual.difference(sources) {
+                // Only Tauri's per-asset hashes and nonces may extend the local script/style rules.
+                assert!(
+                    matches!(*directive, "script-src" | "style-src")
+                        && ["'nonce-", "'sha256-", "'sha384-", "'sha512-"]
+                            .iter()
+                            .any(|prefix| added
+                                .strip_prefix(prefix)
+                                .and_then(|value| value.strip_suffix('\''))
+                                .is_some_and(|value| !value.is_empty())),
+                    "unexpected CSP source in {directive}: {added}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_file_is_answered_with_the_page() {
+        let harness = Harness::new(RunMode::Window);
+        let resolver = harness.app.asset_resolver();
+        let missing = resolver.get("absent.json".into()).unwrap();
+        assert_eq!(missing.mime_type(), "text/html");
+        let html = std::str::from_utf8(missing.bytes()).unwrap();
+        assert!(html.contains("id=\"gdl-root\""));
+        assert!(serde_json::from_slice::<Value>(missing.bytes()).is_err());
+        assert!(missing.csp_header().is_some());
+
+        let strings = resolver.get("strings/en.json".into()).unwrap();
+        assert_eq!(strings.mime_type(), "application/json");
+        assert!(serde_json::from_slice::<Value>(strings.bytes()).unwrap()["strings"].is_object());
+    }
+
+    #[test]
+    fn a_panicking_command_answers_internal_and_logs() {
+        const PANIC_DETAIL: &str = "synthetic command panic";
+        let harness = Harness::new(RunMode::Window);
+        let error =
+            tauri::async_runtime::block_on(super::off_thread::<()>(&harness.session, |_| {
+                panic!("{PANIC_DETAIL}");
+            }))
+            .unwrap_err();
+        assert_eq!(error.code, "internal");
+        assert_eq!(error.rule, "panicked");
+        assert!(error.detail.contains(PANIC_DETAIL));
+        let lines = harness
+            .session
+            .log()
+            .tail(gdl_session::log::DIAGNOSTIC_TAIL_LINES);
+        let logged: Vec<_> = lines
+            .iter()
+            .filter(|line| line.contains(PANIC_DETAIL))
+            .collect();
+        assert_eq!(logged.len(), 1, "{lines:?}");
+        assert!(logged[0].contains(" error "));
+        assert!(logged[0].ends_with(&error.detail));
+        assert!(harness.call("session_open", json!({})).is_ok());
     }
 
     #[test]
