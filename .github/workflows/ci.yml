@@ -154,8 +154,9 @@ jobs:
           if-no-files-found: warn
 
   # The launcher's cargo workspace under src/launcher: formatting, clippy and its crates'
-  # tests, then the optimised headless program, the update rehearsal's two programs and
-  # the script tests that drive them. Only the crate registries are cached; its build is
+  # tests, both hidden window checks (ordinary and unwritable profile), then the optimised
+  # headless program, the update rehearsal's two programs and the script tests that drive
+  # them. Only the crate registries are cached; its build is
   # too large to share the cache with vcpkg and the lint shards, so it builds from scratch
   # with line tables only and no incremental state, neither of which anything here reads.
   launcher:
@@ -189,6 +190,17 @@ jobs:
         run: python scripts/setup.py --yes --no-build --launcher
       - name: Formatting, clippy and tests
         run: python scripts/launcher.py check
+      - name: The window's self-check, hidden
+        run: python scripts/launcher.py check-window
+      - name: The window with an unwritable profile, hidden
+        run: python scripts/launcher.py check-window --profile-unwritable
+      - name: Retain the window's reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: launcher-window-${{ runner.os }}
+          path: build/launcher/check-window/report*.log
+          if-no-files-found: warn
       - name: The headless program, optimised
         run: python scripts/launcher.py build --release --package gdl-launcher-headless
       # The update rehearsal's two test-hooks programs, the candidate and the next version,

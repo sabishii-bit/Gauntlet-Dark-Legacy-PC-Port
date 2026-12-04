@@ -7,6 +7,8 @@
     python scripts/launcher.py build --test-hooks      # the headless program with its test hooks
     python scripts/launcher.py rehearsal-build         # the update rehearsal's two programs
     python scripts/launcher.py run [--release] [-- args]   # the launcher's window, for development
+    python scripts/launcher.py check-window [--webview2-folder <dir>] [--profile-unwritable] [--release]
+    python scripts/launcher.py preview <state>|--list [--gpu-off] [--measure <seconds>]
     python scripts/launcher.py extract <n64|dreamcast> <dump> --output <new folder> [--install] [--release]
     python scripts/launcher.py check-folder <folder> [--json] [--release]   # judged for an install
     python scripts/launcher.py parity <arguments for launcher_parity.py, such as --verify>
@@ -52,6 +54,14 @@ folder, a minute old or more. It writes nothing in a folder the launcher must no
 such as the alpha installer's or another installation's. parity runs the parity gate,
 scripts/checks/launcher_parity.py, with this Python and every argument after the word, from the
 folder and in the environment this script was started in.
+
+check-window runs the hidden self-check, under Xvfb on Linux when no display is set, with a
+300-second timeout including the build. It prints the fresh report in build/launcher/check-window
+and returns the program's exit code. --webview2-folder selects a Fixed Version runtime for that
+child only. --profile-unwritable checks the profile fallback in a debug build, keeping its report
+separate. preview shows one synthetic page state in a debug window, or lists the ids with --list.
+--gpu-off disables GPU rendering, and --measure takes 1 to 120 seconds, then reports and exits.
+Previews use temporary per-user folders; the list opens no window.
 """
 
 import argparse
@@ -61,6 +71,7 @@ import pathlib
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -91,6 +102,10 @@ REHEARSAL = TARGET / "rehearsal"  # the update rehearsal's programs, a folder fo
 VERSION_OVERRIDE = "TAURI_CONFIG"  # the variable whose "version" the programs carry instead
 FAULT_VARIABLE = "GDL_LAUNCHER_FAULT"  # the pass a build with the test hooks ends itself at
 REHEARSAL_IDENTIFIER = "rehearsal"  # the prerelease a release's next rehearsal version takes
+CHECK_WINDOW_TIMEOUT = 300  # seconds, including cargo's build and the page's report
+MAX_MEASURE_SECONDS = 120  # the window's longest preview measurement
+WEBVIEW2_FOLDER_VARIABLE = "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"
+WEBKIT_CPU_VARIABLE = "WEBKIT_SKIA_ENABLE_CPU_RENDERING"
 
 # A semantic version as semver.org gives it, build metadata included; ASCII digits alone.
 _NUMBER = r"(?:0|[1-9][0-9]*)"
@@ -102,7 +117,8 @@ SEMANTIC_VERSION = re.compile(
 
 
 def plan(command: str, packages: Optional[Sequence[str]] = None, release: bool = False,
-         arguments: Optional[List[str]] = None, test_hooks: bool = False) -> List[List[str]]:
+         arguments: Optional[List[str]] = None, test_hooks: bool = False, *,
+         env: Optional[Dict[str, str]] = None, profile_unwritable: bool = False) -> List[List[str]]:
     """The commands a launcher command runs, in order: cargo's, or the parity gate's."""
     profile = ["--release"] if release else []
     chosen = [part for name in packages or () for part in ("--package", name)]
@@ -139,6 +155,21 @@ def plan(command: str, packages: Optional[Sequence[str]] = None, release: bool =
     if command == "run":
         return [["cargo", "run", "--locked", "--package", WINDOW_PACKAGE, *profile, "--",
                  *(arguments or [])]]
+    if command == "check-window":
+        if release and profile_unwritable:
+            raise ValueError("--profile-unwritable needs a debug build")
+        child_env = os.environ if env is None else env
+        display = (["xvfb-run", "-a"] if sys.platform.startswith("linux")
+                   and not child_env.get("DISPLAY") and not child_env.get("WAYLAND_DISPLAY")
+                   else [])
+        return [[*display, "cargo", "run", "--locked", "--package", WINDOW_PACKAGE, *profile,
+                 "--", "--check-window", "--diagnostic-log", str(window_report(profile_unwritable)),
+                 *(["--profile-unwritable"] if profile_unwritable else [])]]
+    if command == "preview":
+        if release:
+            raise ValueError("preview needs a debug build")
+        return [["cargo", "run", "--locked", "--package", WINDOW_PACKAGE, "--",
+                 *(arguments or [])]]
     if command == "extract":
         return [["cargo", "run", "--locked", "--package", HEADLESS_PACKAGE, *profile, "--",
                  "--extract", *(arguments or [])]]
@@ -162,6 +193,55 @@ def absolute_as_typed(path: str) -> str:
         return path
     drive, rest = os.path.splitdrive(path)
     return os.path.join(os.path.abspath(drive) if drive else os.getcwd(), rest)
+
+
+def window_report(profile_unwritable: bool) -> pathlib.Path:
+    """The two hidden checks keep separate reports so CI can retain both."""
+    name = "report-unwritable.log" if profile_unwritable else "report.log"
+    return TARGET / "check-window" / name
+
+
+def check_report_path(path: pathlib.Path) -> None:
+    """Refuse links before preparing or reading the file the window also guards."""
+    for entry in (path, *path.parents):
+        try:
+            info = entry.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0)
+                                        & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise OSError(f"a window report path is a link: {entry}")
+        if entry == path and not stat.S_ISREG(info.st_mode):
+            raise OSError(f"the window report is not a regular file: {entry}")
+
+
+def check_window(command: List[str], env: Dict[str, str], report: pathlib.Path) -> int:
+    """Print this run's diagnostics even on failure, without replacing its process exit code."""
+    try:
+        check_report_path(report)
+        report.parent.mkdir(parents=True, exist_ok=True)
+        check_report_path(report)
+        report.unlink(missing_ok=True)
+    except OSError as error:
+        print(f"cannot prepare the window report: {error}", file=sys.stderr)
+        return 1
+    try:
+        return run(command, env, timeout=CHECK_WINDOW_TIMEOUT, cwd=WORKSPACE)
+    finally:
+        try:
+            check_report_path(report)
+            print(report.read_text(encoding="utf-8"), end="")
+        except FileNotFoundError:
+            print(f"no window report was written: {report}", file=sys.stderr)
+        except (OSError, UnicodeError) as error:
+            print(f"cannot read the window report: {error}", file=sys.stderr)
+
+
+def measure_seconds(value: str) -> int:
+    """Accept the same whole-second range as the window's preview option."""
+    if re.fullmatch(r"[0-9]+", value) and 1 <= int(value) <= MAX_MEASURE_SECONDS:
+        return int(value)
+    raise argparse.ArgumentTypeError(f"seconds must be an integer from 1 to {MAX_MEASURE_SECONDS}")
 
 
 def on_path(folder: pathlib.Path, path: str) -> bool:
@@ -311,6 +391,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     window.add_argument("--release", action="store_true", help="the optimised profile")
     window.add_argument("arguments", nargs=argparse.REMAINDER,
                         help="arguments for the launcher, after --")
+    window_check = commands.add_parser("check-window", help="run the hidden window self-check")
+    window_check.add_argument("--webview2-folder", metavar="FOLDER",
+                              help="the Fixed Version WebView2 runtime for this child only")
+    check_profiles = window_check.add_mutually_exclusive_group()
+    check_profiles.add_argument("--release", action="store_true", help="the optimised profile")
+    check_profiles.add_argument("--profile-unwritable", action="store_true",
+                                help="make the debug window's profile unwritable before it starts")
+    preview = commands.add_parser("preview", help="show a page state in a temporary debug window")
+    states = preview.add_mutually_exclusive_group(required=True)
+    states.add_argument("state", nargs="?", help="a page state id, as --list prints")
+    states.add_argument("--list", action="store_true", help="print the state ids without a window")
+    preview.add_argument("--gpu-off", action="store_true", help="disable the web view's GPU")
+    preview.add_argument("--measure", type=measure_seconds, metavar="SECONDS",
+                         help=f"measure frames for 1 to {MAX_MEASURE_SECONDS} seconds, then exit")
     extract = commands.add_parser("extract", help="extract a Legends expansion's tree from a dump "
                                                   "into a new folder")
     extract.add_argument("platform", choices=PLATFORMS, help="the expansion the dump is of")
@@ -342,6 +436,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     test_hooks = getattr(args, "test_hooks", False)
     if test_hooks and args.packages:
         build.error(f"--test-hooks builds {HEADLESS_PACKAGE} alone, so it takes no --package")
+    if args.command == "check-window" and args.webview2_folder == "":
+        window_check.error("--webview2-folder needs a nonempty folder")
+    if args.command == "preview":
+        if args.list:
+            if args.gpu_off or args.measure is not None:
+                preview.error("--list takes neither --gpu-off nor --measure")
+            arguments = ["--list-states"]
+        else:
+            if not args.state or args.state.startswith("--"):
+                preview.error("a nonempty page state id is required")
+            arguments = ["--preview", args.state, *(["--gpu-off"] if args.gpu_off else [])]
+            if args.measure is not None:
+                arguments += ["--measure", str(args.measure)]
     if args.command == "extract":
         # Cargo starts the program in the workspace, so the paths are made absolute here, where
         # they still mean what was typed. Without --install the dump is held as the extraction
@@ -364,6 +471,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "rehearsal-build":
         return rehearsal_build()
     env = dict(os.environ) if gate else environment()
+    if args.command == "check-window" and args.webview2_folder is not None:
+        env = without_variable(env, WEBVIEW2_FOLDER_VARIABLE)
+        env[WEBVIEW2_FOLDER_VARIABLE] = absolute_as_typed(args.webview2_folder)
+    if args.command == "preview" and args.gpu_off and sys.platform.startswith("linux"):
+        env = {**env, WEBKIT_CPU_VARIABLE: "1"}
+    if args.command == "check-window":
+        (step,) = plan("check-window", release=args.release, env=env,
+                       profile_unwritable=args.profile_unwritable)
+        return check_window(step, env, window_report(args.profile_unwritable))
     for step in plan(args.command, getattr(args, "packages", None),
                      getattr(args, "release", False), arguments, test_hooks):
         code = run(step, env, cwd=folder)

@@ -6,6 +6,7 @@ import os
 import pathlib
 import re
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -190,6 +191,243 @@ class PlanTests(unittest.TestCase):
     def test_an_unknown_command_is_refused(self):
         with self.assertRaises(ValueError):
             launcher.plan("unpack")
+
+
+class WindowCommandTests(unittest.TestCase):
+    PROGRAM = ["cargo", "run", "--locked", "--package", "gdl-launcher"]
+
+    def test_check_window_runs_the_window_under_xvfb_on_linux_only(self):
+        tail = ["--", "--check-window", "--diagnostic-log",
+                str(launcher.TARGET / "check-window" / "report.log")]
+        displays = ({}, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}, {"DISPLAY": ":1"},
+                    {"WAYLAND_DISPLAY": "wayland-0"},
+                    {"DISPLAY": "", "WAYLAND_DISPLAY": "wayland-0"})
+        for platform in ("linux", "win32", "darwin"):
+            for env in displays:
+                with self.subTest(platform=platform, env=env), \
+                        mock.patch.object(launcher.sys, "platform", platform), \
+                        mock.patch.dict(os.environ, env, clear=True):
+                    prefix = (["xvfb-run", "-a"] if platform == "linux"
+                              and not any(env.values()) else [])
+                    for release in (False, True):
+                        self.assertEqual(launcher.plan("check-window", release=release),
+                                         [[*prefix, *self.PROGRAM,
+                                           *(["--release"] if release else []), *tail]])
+                    # A supplied child environment, not the caller's display, decides the wrap.
+                    self.assertEqual(launcher.plan("check-window", env={"DISPLAY": ":9"}),
+                                     [[*self.PROGRAM, *tail]])
+                    self.assertEqual(launcher.plan("run", arguments=["--check-window"]),
+                                     [[*self.PROGRAM, "--", "--check-window"]])
+
+    def run_check(self, root, argv, code=0, report_text='{"exitCode":0}\n',
+                  platform="win32", env=None):
+        """Record the child call and synthesize its report, without building or opening a window."""
+        given = {"PATH": ""} if env is None else env
+
+        def child(command, child_env, **kwargs):
+            report = pathlib.Path(command[command.index("--diagnostic-log") + 1])
+            self.assertTrue(report.is_absolute())
+            self.assertTrue(report.parent.is_dir())
+            self.assertFalse(report.exists())
+            if report_text is not None:
+                report.write_text(report_text, encoding="utf-8")
+            if isinstance(code, BaseException):
+                raise code
+            return code
+
+        with mock.patch.object(launcher, "TARGET", root), \
+                mock.patch.object(launcher, "environment", return_value=given), \
+                mock.patch.object(launcher, "stop_on_signals"), \
+                mock.patch.object(launcher.sys, "platform", platform), \
+                mock.patch.object(launcher, "run", side_effect=child) as run, \
+                contextlib.redirect_stdout(io.StringIO()) as out, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            result = launcher.main(["check-window", *argv])
+        return result, run.call_args_list, out.getvalue(), err.getvalue()
+
+    def test_check_window_passes_its_log_and_the_floor_folder(self):
+        floor = os.path.join("Fixed runtime ä", "WebView2")
+        given = {"PATH": "", "WebView2_Browser_Executable_Folder": "old", "kept": "yes"}
+        before = dict(os.environ)
+        with tempfile.TemporaryDirectory() as folder:
+            target = pathlib.Path(folder) / "build ä"
+            result, calls, out, err = self.run_check(target, ["--webview2-folder", floor], env=given)
+            self.assertEqual((result, out, err), (0, '{"exitCode":0}\n', ""))
+            self.assertEqual(calls[0].args[0], [*self.PROGRAM, "--", "--check-window",
+                                              "--diagnostic-log",
+                                              str(target / "check-window" / "report.log")])
+            self.assertEqual(calls[0].args[1], {
+                "PATH": "", "kept": "yes",
+                "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER": os.path.join(os.getcwd(), floor)})
+            self.assertEqual(calls[0].kwargs, {"cwd": launcher.WORKSPACE, "timeout": 300})
+            self.assertEqual(launcher.CHECK_WINDOW_TIMEOUT, 300)
+            # An absolute path stays one argument, and the release switch belongs to cargo.
+            absolute = os.path.join(os.getcwd(), floor)
+            _, calls, _, _ = self.run_check(target, ["--webview2-folder", absolute, "--release"])
+            self.assertEqual(calls[0].args[0][:7], [*self.PROGRAM, "--release", "--"])
+            self.assertEqual(calls[0].args[1][launcher.WEBVIEW2_FOLDER_VARIABLE], absolute)
+        self.assertEqual(given, {"PATH": "", "WebView2_Browser_Executable_Folder": "old",
+                                 "kept": "yes"})
+        self.assertEqual(dict(os.environ), before)
+
+    def test_check_window_passes_the_unwritable_profile_on(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = pathlib.Path(folder)
+            ordinary = target / "check-window" / "report.log"
+            ordinary.parent.mkdir()
+            ordinary.write_text("ordinary report", encoding="utf-8")
+            unwritable = ordinary.with_name("report-unwritable.log")
+            unwritable.write_text("stale report", encoding="utf-8")
+            result, calls, _, err = self.run_check(target, ["--profile-unwritable"],
+                                                  platform="linux")
+            self.assertEqual((result, err), (0, ""))
+            self.assertEqual(calls[0].args[0], ["xvfb-run", "-a", *self.PROGRAM, "--",
+                                              "--check-window", "--diagnostic-log",
+                                              str(unwritable), "--profile-unwritable"])
+            self.assertEqual(ordinary.read_text(encoding="utf-8"), "ordinary report")
+            self.assertEqual(unwritable.read_text(encoding="utf-8"), '{"exitCode":0}\n')
+            _, calls, _, _ = self.run_check(target, [], platform="linux", env={"DISPLAY": ":2"})
+            self.assertEqual(calls[0].args[0][:5], self.PROGRAM)
+            self.assertEqual(unwritable.read_text(encoding="utf-8"), '{"exitCode":0}\n')
+
+    def test_a_window_report_never_overrides_the_childs_exit_code(self):
+        for code in (0, 1, 2, 101, launcher.TIMED_OUT):
+            for report_text in ('{"exitCode":0}\n', "start refused: synthetic failure\n", None):
+                with self.subTest(code=code, report=report_text), \
+                        tempfile.TemporaryDirectory() as folder:
+                    target = pathlib.Path(folder)
+                    stale = target / "check-window" / "report.log"
+                    stale.parent.mkdir()
+                    stale.write_text("stale success", encoding="utf-8")
+                    result, calls, out, err = self.run_check(target, [], code, report_text)
+                    self.assertEqual(result, code)
+                    self.assertEqual(len(calls), 1)
+                    self.assertEqual(out, report_text or "")
+                    self.assertNotIn("stale success", out)
+                    self.assertEqual(bool(err), report_text is None)
+                    if report_text is None:
+                        self.assertIn("no window report was written", err)
+
+    def test_a_window_report_is_printed_after_an_interrupt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = pathlib.Path(folder) / "report.log"
+
+            def interrupted(*args, **kwargs):
+                report.write_text("before interrupt\n", encoding="utf-8")
+                raise KeyboardInterrupt
+
+            with mock.patch.object(launcher, "run", side_effect=interrupted), \
+                    contextlib.redirect_stdout(io.StringIO()) as out, \
+                    self.assertRaises(KeyboardInterrupt):
+                launcher.check_window(self.PROGRAM, {}, report)
+            self.assertEqual(out.getvalue(), "before interrupt\n")
+
+    def test_report_io_failures_are_reported_without_masking_the_childs_status(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = pathlib.Path(folder) / "report.log"
+            for error in (PermissionError("unreadable"), UnicodeError("invalid text")):
+                with self.subTest(error=error), \
+                        mock.patch.object(launcher, "run", return_value=2), \
+                        mock.patch.object(pathlib.Path, "read_text", side_effect=error), \
+                        contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(launcher.check_window(self.PROGRAM, {}, report), 2)
+                self.assertIn("cannot read the window report", err.getvalue())
+            report.mkdir()
+            with mock.patch.object(launcher, "run") as run, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(launcher.check_window(self.PROGRAM, {}, report), 1)
+            run.assert_not_called()
+            self.assertIn("cannot prepare the window report", err.getvalue())
+
+    def test_report_preparation_and_reading_refuse_links_and_reparse_points(self):
+        with tempfile.TemporaryDirectory() as folder:
+            report = pathlib.Path(folder) / "report.log"
+            real_lstat = pathlib.Path.lstat
+            for mode, attributes in ((stat.S_IFLNK, 0),
+                                     (stat.S_IFDIR, stat.FILE_ATTRIBUTE_REPARSE_POINT)):
+                for replaced in (report, report.parent):
+                    def linked(path):
+                        if path == replaced:
+                            return mock.Mock(st_mode=mode, st_file_attributes=attributes)
+                        return real_lstat(path)
+
+                    with self.subTest(mode=mode, replaced=replaced), \
+                            mock.patch.object(pathlib.Path, "lstat", linked), \
+                            mock.patch.object(launcher, "run") as run, \
+                            contextlib.redirect_stderr(io.StringIO()) as err:
+                        self.assertEqual(launcher.check_window(self.PROGRAM, {}, report), 1)
+                    run.assert_not_called()
+                    self.assertIn("a window report path is a link", err.getvalue())
+            with mock.patch.object(launcher, "check_report_path",
+                                   side_effect=[None, None, OSError("replaced")]), \
+                    mock.patch.object(launcher, "run", return_value=2), \
+                    mock.patch.object(pathlib.Path, "read_text") as read, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(launcher.check_window(self.PROGRAM, {}, report), 2)
+            read.assert_not_called()
+            self.assertIn("cannot read the window report", err.getvalue())
+
+    def test_preview_lists_and_names_a_state(self):
+        for argv, arguments in ((["--list"], ["--list-states"]),
+                                (["w1"], ["--preview", "w1"]),
+                                (["w6-confirm-remove"], ["--preview", "w6-confirm-remove"])):
+            with self.subTest(argv=argv):
+                result, calls = main_runs(["preview", *argv], [0])
+                self.assertEqual(result, 0)
+                self.assertEqual(calls[0].args[0], [*self.PROGRAM, "--", *arguments])
+                self.assertEqual(calls[0].kwargs, {"cwd": launcher.WORKSPACE})
+        for code in (1, 2):
+            self.assertEqual(main_runs(["preview", "--list"], [code])[0], code)
+
+    def test_preview_passes_gpu_off_and_measure_and_forces_cpu_rendering_on_linux_only(self):
+        original = dict(os.environ)
+        for platform in ("linux", "win32"):
+            for gpu_off in (False, True):
+                for seconds in (1, 20, launcher.MAX_MEASURE_SECONDS):
+                    env = {"PATH": "", "WEBKIT_SKIA_ENABLE_CPU_RENDERING": "0"}
+                    gpu = ["--gpu-off"] if gpu_off else []
+                    with self.subTest(platform=platform, gpu=gpu_off, seconds=seconds), \
+                            mock.patch.object(launcher.sys, "platform", platform), \
+                            mock.patch.object(launcher, "environment", return_value=env), \
+                            mock.patch.object(launcher, "stop_on_signals"), \
+                            mock.patch.object(launcher, "run", return_value=2) as run:
+                        self.assertEqual(launcher.main(["preview", "w3-install", *gpu,
+                                                        "--measure", str(seconds)]), 2)
+                    self.assertEqual(run.call_args.args[0], [*self.PROGRAM, "--", "--preview",
+                                                            "w3-install", *gpu, "--measure",
+                                                            str(seconds)])
+                    expected = "1" if platform == "linux" and gpu_off else "0"
+                    self.assertEqual(run.call_args.args[1][launcher.WEBKIT_CPU_VARIABLE], expected)
+                    self.assertEqual(env[launcher.WEBKIT_CPU_VARIABLE], "0")
+        self.assertEqual(dict(os.environ), original)
+        rust = (WORKSPACE / "crates" / "gdl-session" / "src" / "window_args.rs").read_text(
+            encoding="utf-8")
+        limit = re.search(r"pub const MAX_MEASURE_SECONDS: u32 = ([0-9]+);", rust)
+        self.assertIsNotNone(limit)
+        self.assertEqual(int(limit.group(1)), launcher.MAX_MEASURE_SECONDS)
+
+    def test_invalid_window_options_run_nothing(self):
+        invalid = (["preview"], ["preview", ""], ["preview", "w1", "--list"],
+                   ["preview", "--list", "--gpu-off"], ["preview", "--list", "--measure", "1"],
+                   ["preview", "w1", "--release"], ["preview", "w1", "w2"],
+                   ["check-window", "--webview2-folder", ""],
+                   ["check-window", "--webview2-folder"],
+                   ["check-window", "--profile-unwritable", "--release"],
+                   ["check-window", "--gpu-off"], ["check-window", "--measure", "1"],
+                   ["check-window", "--directory", "game"])
+        for argv in (*invalid, *(["preview", "w1", "--measure", value]
+                                 for value in ("0", "121", "-1", "1.5", "NaN", "", "+1", "١"))):
+            with self.subTest(argv=argv), mock.patch.object(launcher, "environment") as env, \
+                    mock.patch.object(launcher, "run") as run, \
+                    contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                launcher.main(argv)
+            self.assertEqual(error.exception.code, 2)
+            env.assert_not_called()
+            run.assert_not_called()
+        with self.assertRaises(ValueError):
+            launcher.plan("preview", release=True, arguments=["--preview", "w1"])
+        with self.assertRaises(ValueError):
+            launcher.plan("check-window", release=True, profile_unwritable=True)
 
 
 class EnvironmentTests(unittest.TestCase):
