@@ -32,7 +32,7 @@
     --sheet-w: min(var(--narrow-sheet-max), calc(100% - var(--narrow-sheet-gutter)));
   }
   .gdl-item { white-space: normal; text-align: center; max-width: 100%; overflow-wrap: anywhere; }
-  .gdl-path > span { white-space: normal; overflow-wrap: anywhere; }
+  .gdl-path > span, .gdl-path .gdl-keep { white-space: normal; overflow-wrap: anywhere; }
   .gdl-title, .gdl-w1-top {
     font-size: max(var(--narrow-marble-min), min(var(--size-title), calc(var(--size-body) * 1.4)));
   }

@@ -6302,6 +6302,24 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
     for (const pass of passes) {
       const prefix = `layout.${pass.width}x${pass.height}-z${String(pass.zoom).replace(".", "_")}`;
       const resized = await test(`${prefix}.window_size_and_zoom_are_applied`, () => resize(pass));
+      if (matchMedia("(max-width: 600px), (max-height: 400px)").matches) {
+        await test(`${prefix}.a_number_leading_path_component_wraps`, async () => {
+          assert(resized.passed, resized.detail);
+          const view = JSON.parse(JSON.stringify(states.find(state => state.id === "w5-launch")));
+          const path = `/synthetic/1 ${"a".repeat(120)}/game`;
+          view.folder.folders.game = path;
+          await window.gdlCheck.show(view);
+          document.documentElement.style.setProperty("--z", String(pass.zoom));
+          await turn();
+          assert([...document.querySelectorAll(".gdl-path")].some(node => node.textContent === path),
+            "The long path's characters were changed");
+          if (noLayout()) return "skipped: no layout";
+          const audit = window.gdlCheck.audit();
+          equal(audit.sidewaysScroll, []);
+          equal(audit.wordsOutsideSheet, []);
+          equal(audit.wordsOutsideFloor, []);
+        });
+      }
       for (const view of states) {
         let audit = null;
         let skipped = false;
