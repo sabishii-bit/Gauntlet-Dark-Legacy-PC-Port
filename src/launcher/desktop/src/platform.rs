@@ -1,4 +1,324 @@
-//! Console attachment for headless runs of the Windows window program.
+//! Console attachment and temporary profile permissions for the window program.
+
+use std::fs::{self, File};
+use std::io;
+use std::path::Path;
+
+/// Opens an append handle without following a replaced name or blocking on a pipe. Missing
+/// names are created exclusively; checks of the ancestors belong to the diagnostic writer.
+pub(crate) fn open_diagnostic(path: &Path, create: bool) -> io::Result<File> {
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create_new(create);
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        /// Linux x86-64: refuse a symbolic link at the final name.
+        const O_NOFOLLOW: i32 = 0x20000;
+        /// Linux x86-64: a substituted pipe cannot wait for another process.
+        const O_NONBLOCK: i32 = 0x800;
+        options.custom_flags(O_NOFOLLOW | O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    if !cfg!(any(
+        windows,
+        all(target_os = "linux", target_arch = "x86_64")
+    )) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if metadata.is_symlink() || !metadata.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(file)
+}
+
+/// Keeps a temporary profile's original permissions until the window is gone. Restoration
+/// uses the open directory itself, so replacing its name cannot change another directory.
+pub(crate) struct DeniedWrites {
+    folder: File,
+    original: Option<ProfilePermissions>,
+    skipped: bool,
+}
+
+#[cfg(unix)]
+type ProfilePermissions = fs::Permissions;
+#[cfg(windows)]
+type ProfilePermissions = Vec<usize>;
+
+impl DeniedWrites {
+    /// Root bypasses Unix mode bits, so that run cannot measure a write refusal.
+    pub(crate) fn skipped(&self) -> bool {
+        self.skipped
+    }
+
+    /// Restores the permissions before the owned temporary tree is removed.
+    pub(crate) fn allow_writes(&mut self) -> io::Result<()> {
+        if let Some(original) = self.original.as_mut() {
+            #[cfg(unix)]
+            self.folder.set_permissions(original.clone())?;
+            #[cfg(windows)]
+            profile_windows::restore(&self.folder, original)?;
+            self.original = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for DeniedWrites {
+    fn drop(&mut self) {
+        // The explicit cleanup reports errors; this also covers a refused build or unwind.
+        let _ = self.allow_writes();
+    }
+}
+
+/// Denies writes only on an empty directory owned by the temporary check session. A link at
+/// its name is never followed, and a file or an already populated profile is refused.
+pub(crate) fn deny_writes(path: &Path) -> io::Result<DeniedWrites> {
+    #[cfg(unix)]
+    let folder = {
+        use std::os::unix::fs::OpenOptionsExt;
+        // Linux's open flags reject a substituted final symlink and require a directory.
+        const NO_FOLLOW_DIRECTORY: i32 = 0o400_000 | 0o200_000;
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(NO_FOLLOW_DIRECTORY)
+            .open(path)?
+    };
+    #[cfg(windows)]
+    let folder = profile_windows::open(path)?;
+    if !folder.metadata()?.is_dir() || fs::read_dir(path)?.next().transpose()?.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "write refusal requires an empty temporary profile",
+        ));
+    }
+
+    #[cfg(unix)]
+    let skipped = matches!(
+        gdl_native::privilege::current_privilege()?,
+        gdl_session::privilege::Privilege::Unix { effective_uid: 0 }
+    );
+    #[cfg(windows)]
+    let skipped = false;
+
+    let original = if skipped {
+        None
+    } else {
+        #[cfg(unix)]
+        let original = {
+            use std::os::unix::fs::PermissionsExt;
+            let original = folder.metadata()?.permissions();
+            folder.set_permissions(fs::Permissions::from_mode(0o500))?;
+            original
+        };
+        #[cfg(windows)]
+        let original = profile_windows::deny(&folder)?;
+        Some(original)
+    };
+    Ok(DeniedWrites {
+        folder,
+        original,
+        skipped,
+    })
+}
+
+#[cfg(windows)]
+mod profile_windows {
+    #![allow(unsafe_code)]
+
+    use std::fs::{File, OpenOptions};
+    use std::io;
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::windows::io::AsRawHandle;
+    use std::path::Path;
+    use std::ptr;
+
+    use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+    use windows_sys::Win32::Security::{
+        ACCESS_DENIED_ACE, ACE_HEADER, ACL, ACL_REVISION_DS, AddAccessDeniedAceEx, AddAce,
+        CONTAINER_INHERIT_ACE, CreateWellKnownSid, DACL_SECURITY_INFORMATION, GetAce,
+        GetKernelObjectSecurity, GetSecurityDescriptorDacl, InitializeAcl,
+        InitializeSecurityDescriptor, OBJECT_INHERIT_ACE, SECURITY_DESCRIPTOR,
+        SECURITY_MAX_SID_SIZE, SetKernelObjectSecurity, SetSecurityDescriptorDacl, WinWorldSid,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
+        READ_CONTROL, WRITE_DAC,
+    };
+
+    /// The revision accepted by InitializeSecurityDescriptor for an absolute descriptor.
+    const DESCRIPTOR_REVISION: u32 = 1;
+    /// Deny file creation and writing without denying the shared read/synchronization rights.
+    const WRITE_RIGHTS: u32 =
+        FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES;
+
+    pub(super) fn open(path: &Path) -> io::Result<File> {
+        let file = OpenOptions::new()
+            .access_mode(READ_CONTROL | WRITE_DAC)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "temporary profile is not an ordinary directory",
+            ));
+        }
+        Ok(file)
+    }
+
+    /// Reads a self-relative descriptor into storage aligned for its native fields.
+    fn descriptor(file: &File) -> io::Result<Vec<usize>> {
+        let mut bytes = 0;
+        // The zero-sized query writes only the required length for the open directory.
+        let queried = unsafe {
+            GetKernelObjectSecurity(
+                file.as_raw_handle(),
+                DACL_SECURITY_INFORMATION,
+                ptr::null_mut(),
+                0,
+                &mut bytes,
+            )
+        };
+        let error = io::Error::last_os_error();
+        if queried != 0 || error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
+            return Err(error);
+        }
+        let mut storage = vec![0usize; (bytes as usize).div_ceil(size_of::<usize>())];
+        // The buffer has at least the requested byte count and native descriptor alignment.
+        let read = unsafe {
+            GetKernelObjectSecurity(
+                file.as_raw_handle(),
+                DACL_SECURITY_INFORMATION,
+                storage.as_mut_ptr().cast(),
+                bytes,
+                &mut bytes,
+            )
+        };
+        if read == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(storage)
+    }
+
+    pub(super) fn deny(file: &File) -> io::Result<Vec<usize>> {
+        let mut original = descriptor(file)?;
+        let mut old_acl = ptr::null_mut();
+        let (mut present, mut defaulted) = (0, 0);
+        // The returned DACL points into original, which is kept alive through this function.
+        let read = unsafe {
+            GetSecurityDescriptorDacl(
+                original.as_mut_ptr().cast(),
+                &mut present,
+                &mut old_acl,
+                &mut defaulted,
+            )
+        };
+        if read == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if present == 0 || old_acl.is_null() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "temporary profile has no discretionary access list",
+            ));
+        }
+
+        let mut sid = [0u32; (SECURITY_MAX_SID_SIZE as usize).div_ceil(size_of::<u32>())];
+        let mut sid_bytes = size_of_val(&sid) as u32;
+        // The well-known Everyone SID has no domain; its buffer is aligned and bounded.
+        if unsafe {
+            CreateWellKnownSid(
+                WinWorldSid,
+                ptr::null_mut(),
+                sid.as_mut_ptr().cast(),
+                &mut sid_bytes,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // GetSecurityDescriptorDacl supplied a valid native ACL within the live descriptor.
+        let old = unsafe { &*old_acl };
+        let bytes = usize::from(old.AclSize) + size_of::<ACCESS_DENIED_ACE>() - size_of::<u32>()
+            + sid_bytes as usize;
+        if bytes > u16::MAX as usize {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "temporary profile access list is too large",
+            ));
+        }
+        let mut storage = vec![0u32; bytes.div_ceil(size_of::<u32>())];
+        let acl = storage.as_mut_ptr().cast::<ACL>();
+        // Each native call stays within the allocated ACL; the deny is first so explicit
+        // allows cannot grant the write rights that this temporary check must withhold.
+        if unsafe { InitializeAcl(acl, bytes as u32, ACL_REVISION_DS) } == 0
+            || unsafe {
+                AddAccessDeniedAceEx(
+                    acl,
+                    ACL_REVISION_DS,
+                    CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE,
+                    WRITE_RIGHTS,
+                    sid.as_mut_ptr().cast(),
+                )
+            } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        for index in 0..u32::from(old.AceCount) {
+            let mut ace = ptr::null_mut();
+            // The index is within the validated old ACL. Its ACE remains inside original.
+            if unsafe { GetAce(old_acl, index, &mut ace) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // GetAce returned the native ACE header and the size of that complete entry.
+            let bytes = unsafe { (*ace.cast::<ACE_HEADER>()).AceSize };
+            // The new list was sized for the whole old list plus the new deny entry.
+            if unsafe { AddAce(acl, ACL_REVISION_DS, u32::MAX, ace, u32::from(bytes)) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        let mut changed = SECURITY_DESCRIPTOR::default();
+        let changed_ptr = ptr::from_mut(&mut changed).cast();
+        // The absolute descriptor borrows only the ACL above, alive until the synchronous
+        // write completes. A failed preparation leaves the directory unchanged.
+        if unsafe { InitializeSecurityDescriptor(changed_ptr, DESCRIPTOR_REVISION) } == 0
+            || unsafe { SetSecurityDescriptorDacl(changed_ptr, 1, acl, 0) } == 0
+            || unsafe {
+                SetKernelObjectSecurity(
+                    file.as_raw_handle(),
+                    DACL_SECURITY_INFORMATION,
+                    changed_ptr,
+                )
+            } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(original)
+    }
+
+    pub(super) fn restore(file: &File, original: &mut [usize]) -> io::Result<()> {
+        // The saved self-relative descriptor and the same directory handle remain alive.
+        if unsafe {
+            SetKernelObjectSecurity(
+                file.as_raw_handle(),
+                DACL_SECURITY_INFORMATION,
+                original.as_mut_ptr().cast(),
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
 
 /// Restores headless output to the parent's console without replacing redirected streams.
 /// A process already running in a console needs no attachment; other systems need none.
@@ -301,6 +621,148 @@ mod tests {
                 Call::Set(Stream::Error, OPENED_OUTPUT),
                 Call::Close(OPENED_OUTPUT),
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use std::fs;
+    use std::io;
+    use std::path::{Path, PathBuf};
+
+    use super::deny_writes;
+
+    fn profile(root: &Path) -> PathBuf {
+        let path = root.join("profile");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
+        }
+        #[cfg(windows)]
+        fs::create_dir(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_temporary_profile_refuses_writes_until_its_permissions_are_restored() {
+        let root = tempfile::tempdir().unwrap();
+        let path = profile(root.path());
+        let mut denied = deny_writes(&path).unwrap();
+        if denied.skipped() {
+            eprintln!("skipped write refusal: root bypasses Unix directory permissions");
+        } else {
+            assert_eq!(
+                fs::write(path.join("file"), b"blocked").unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+            // Windows folder creation uses backup intent and an enabled restore privilege
+            // can bypass its write denial; ordinary file creation cannot use that privilege.
+            #[cfg(unix)]
+            assert_eq!(
+                fs::create_dir(path.join("child")).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+        fs::write(root.path().join("sibling"), b"allowed").unwrap();
+        denied.allow_writes().unwrap();
+        denied.allow_writes().unwrap();
+        fs::write(path.join("file"), b"allowed").unwrap();
+        fs::create_dir(path.join("child")).unwrap();
+    }
+
+    #[test]
+    fn dropping_the_guard_restores_permissions_after_an_early_return() {
+        let root = tempfile::tempdir().unwrap();
+        let path = profile(root.path());
+        {
+            let _denied = deny_writes(&path).unwrap();
+        }
+        fs::write(path.join("after"), b"allowed").unwrap();
+        fs::create_dir(path.join("child")).unwrap();
+    }
+
+    #[test]
+    fn a_missing_file_populated_folder_or_link_is_never_changed() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(deny_writes(&root.path().join("absent")).is_err());
+        let file = root.path().join("file");
+        fs::write(&file, b"keep").unwrap();
+        assert!(deny_writes(&file).is_err());
+        assert_eq!(fs::read(&file).unwrap(), b"keep");
+        let path = profile(root.path());
+        fs::write(path.join("kept"), b"keep").unwrap();
+        assert!(deny_writes(&path).is_err());
+        fs::write(path.join("after"), b"allowed").unwrap();
+        let target = root.path().join("target");
+        fs::create_dir(&target).unwrap();
+        let link = root.path().join("link");
+        gdl_fixtures::link_folder(&link, &target).unwrap();
+        assert!(deny_writes(&link).is_err());
+        fs::write(target.join("after"), b"allowed").unwrap();
+    }
+
+    #[test]
+    fn restoration_never_follows_a_replacement_link() {
+        let root = tempfile::tempdir().unwrap();
+        let path = profile(root.path());
+        let mut original = deny_writes(&path).unwrap();
+        let moved = root.path().join("moved");
+        fs::rename(&path, &moved).unwrap();
+        let target = root.path().join("target");
+        fs::create_dir(&target).unwrap();
+        let mut target_guard = deny_writes(&target).unwrap();
+        gdl_fixtures::link_folder(&path, &target).unwrap();
+        original.allow_writes().unwrap();
+        fs::write(moved.join("after"), b"allowed").unwrap();
+        if !target_guard.skipped() {
+            assert_eq!(
+                fs::write(target.join("blocked"), b"blocked")
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+        target_guard.allow_writes().unwrap();
+        fs::write(target.join("after"), b"allowed").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_modes_and_restoration_follow_the_open_directory() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let path = profile(root.path());
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let mut denied = deny_writes(&path).unwrap();
+        let expected = if denied.skipped() { 0o700 } else { 0o500 };
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            expected
+        );
+        let moved = root.path().join("moved");
+        fs::rename(&path, &moved).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o750)).unwrap();
+        denied.allow_writes().unwrap();
+        assert_eq!(
+            fs::metadata(&moved).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o750
+        );
+        let mut other_mode = deny_writes(&path).unwrap();
+        other_mode.allow_writes().unwrap();
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o750
         );
     }
 }

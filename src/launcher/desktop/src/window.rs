@@ -1289,8 +1289,9 @@ pub(crate) fn build_window<R: Runtime>(
     session: &Session,
     exclusive_instance: bool,
 ) -> Result<Arc<WindowState>, StartRefusal> {
-    if !window_mode(args) {
-        return Err(failed("isolated window modes are not available"));
+    let check = app.try_state::<Arc<crate::check::CheckRun>>();
+    if !window_mode(args) && !check.as_ref().is_some_and(|run| run.matches(args)) {
+        return Err(failed("isolated window modes require a private session"));
     }
     let log = session.log().clone();
     let strings = Strings::load(&log);
@@ -1302,6 +1303,13 @@ pub(crate) fn build_window<R: Runtime>(
     let running = Version::parse(env!("GDL_VERSION")).expect("the build validated the version");
     sweep(args, exclusive_instance, &profiles, &running, &log);
     let profile = profiles.join(running.to_string());
+    if let Some(check) = &check {
+        if !profile.starts_with(check.root()) {
+            return Err(failed("the check profile escaped its temporary folder"));
+        }
+        prepare_profile(&profile).map_err(failed)?;
+        check.deny_profile(&profile).map_err(failed)?;
+    }
     let work_area = app
         .primary_monitor()
         .map_err(failed)?
@@ -1314,15 +1322,38 @@ pub(crate) fn build_window<R: Runtime>(
     let state = WindowState::start(app, args, log.clone())?;
     lock(&app.state::<Arc<WindowSlot>>().0).args = Some(args.clone());
     app.state::<Arc<WindowSlot>>().replace(state.clone());
-    let built = build_with_retry(&profile, &std::env::temp_dir(), &log, |profile| {
-        tauri::WebviewWindowBuilder::new(app, WINDOW_LABEL, WebviewUrl::App("index.html".into()))
-            .title(strings.window_title())
-            .inner_size(size.width, size.height)
-            .min_inner_size(MIN_SIZE.width, MIN_SIZE.height)
-            .visible(false)
-            .background_color(BACKDROP)
-            .zoom_hotkeys_enabled(false)
-            .data_directory(profile.to_path_buf())
+    let temporary_parent = check
+        .as_ref()
+        .map_or_else(std::env::temp_dir, |run| run.root().to_owned());
+    let built = build_with_retry(&profile, &temporary_parent, &log, |attempt| {
+        if let Some(check) = &check {
+            check.built(attempt != profile);
+        }
+        let mut builder = tauri::WebviewWindowBuilder::new(
+            app,
+            WINDOW_LABEL,
+            WebviewUrl::App("index.html".into()),
+        )
+        .title(strings.window_title())
+        .inner_size(size.width, size.height)
+        .min_inner_size(MIN_SIZE.width, MIN_SIZE.height)
+        .visible(args.preview.is_some())
+        .background_color(BACKDROP)
+        .zoom_hotkeys_enabled(false)
+        .data_directory(attempt.to_path_buf());
+        if let Some(check) = &check {
+            for script in check.scripts() {
+                builder = builder.initialization_script(script);
+            }
+        }
+        #[cfg(windows)]
+        if args.gpu_off {
+            // Supplying browser arguments replaces Tauri's defaults, which must stay disabled.
+            builder = builder.additional_browser_args(
+                "--disable-gpu --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+            );
+        }
+        builder
             .on_navigation(only_own_origin)
             .on_new_window(|url, _| deny_new_window(url))
             .build()

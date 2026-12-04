@@ -33,7 +33,9 @@
         "allow-expansions-status",
         "allow-plan-expansion",
         "allow-plan-expansion-change",
-        "allow-selfcheck-states"
+        "allow-selfcheck-states",
+        "allow-selfcheck-layout",
+        "allow-selfcheck-report"
       ]
     }
   ],
@@ -297,6 +299,24 @@
       "commands": {
         "allow": [
           "selfcheck_states"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-selfcheck-layout",
+      "description": "Allows selfcheck_layout from the main launcher page",
+      "commands": {
+        "allow": [
+          "selfcheck_layout"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-selfcheck-report",
+      "description": "Allows selfcheck_report from the main launcher page",
+      "commands": {
+        "allow": [
+          "selfcheck_report"
         ]
       }
     }

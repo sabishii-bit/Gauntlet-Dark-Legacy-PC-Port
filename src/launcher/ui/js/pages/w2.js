@@ -25,6 +25,7 @@ const WHICH_FILES = new Set(["source.unrecognized", "source.unsupportedContainer
 let owner = null;
 let ownerBridge = null;
 let ownerChecking = null;
+let ownerNavigate = null;
 
 const errorKey = (error, part) => [`error.${error.code}.${error.rule}.${part}`, `error.${error.code}.${part}`];
 const findings = install => install.plan ?? install.status;
@@ -294,11 +295,12 @@ function sourceTitle(source, tag = "span") {
 
 /** Renders native findings as choices, keeping installation disabled until its plan is ready. */
 export function render({ install, session, ui, confirm, params = {}, bridge = ipc,
-  checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
-  if (owner && (ownerBridge !== bridge || ownerChecking !== checking)) { owner.dispose(); owner = null; }
-  owner ??= createController({ bridge, checking });
+  navigate = router.go, checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
+  if (owner && (ownerBridge !== bridge || ownerChecking !== checking || ownerNavigate !== navigate)) { owner.dispose(); owner = null; }
+  owner ??= createController({ bridge, checking, navigate });
   ownerBridge = bridge;
   ownerChecking = checking;
+  ownerNavigate = navigate;
   const controller = owner;
   const platform = session?.launcher.platform;
   const view = findings(install);

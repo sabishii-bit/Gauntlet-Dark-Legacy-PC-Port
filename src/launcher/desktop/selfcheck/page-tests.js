@@ -15,6 +15,31 @@
       `Expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
   }
 
+  /** A posted task drains microtasks without a hidden view's timer throttling. */
+  function taskTurn() {
+    return new Promise(resolve => {
+      const channel = new MessageChannel();
+      channel.port1.onmessage = () => {
+        channel.port1.close();
+        channel.port2.close();
+        resolve();
+      };
+      channel.port2.postMessage(null);
+    });
+  }
+
+  /** Native range boundaries and text remain observable when hidden views have no rendered selection. */
+  function selectionText(start, startOffset = 0, end = start, endOffset = start.childNodes.length) {
+    const selection = window.getSelection();
+    assert(selection?.rangeCount === 1 && !selection.isCollapsed, "Exactly one nonempty selection is required");
+    assert(selection.anchorNode === start && selection.focusNode === end, "The selection moved to other nodes");
+    equal([selection.anchorOffset, selection.focusOffset], [startOffset, endOffset]);
+    const range = selection.getRangeAt(0);
+    assert(range.startContainer === start && range.endContainer === end, "The selected range moved to other nodes");
+    equal([range.startOffset, range.endOffset], [startOffset, endOffset]);
+    return range.toString();
+  }
+
   async function rejects(task) {
     let refused = false;
     try {
@@ -52,7 +77,18 @@
       checks.push(check);
       return check;
     }
-    const context = { test, assert, equal, rejects, format, strings, dom };
+    await test("harness.task_turn_waits_for_queued_microtasks", async () => {
+      const order = [];
+      const next = taskTurn().then(() => order.push("task"));
+      queueMicrotask(() => {
+        order.push("first");
+        queueMicrotask(() => order.push("nested"));
+      });
+      order.push("sync");
+      await next;
+      equal(order, ["sync", "first", "nested", "task"]);
+    });
+    const context = { test, assert, equal, rejects, format, strings, dom, taskTurn, selectionText };
     for (const group of window.gdlPageTestGroups) await group(context);
     return checks;
   };
@@ -233,7 +269,7 @@
   });
 })();
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, selectionText }) => {
   const [store, router, ipc, main, art] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -302,17 +338,18 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
       const tech = root().querySelector(".gdl-tech");
       const selection = window.getSelection();
       selection.setBaseAndExtent(tech.firstChild, 2, tech.firstChild, 12);
-      const text = selection.toString();
+      const text = "synthetic diagnostic".slice(2, 12);
+      equal(selectionText(tech.firstChild, 2, tech.firstChild, 12), text);
       const folder = copy(store.state.folder);
       folder.retryAfterMs = 100;
       await store.refreshFolder(true, { call: async () => folder });
       await tick();
       assert(root().querySelector(".gdl-tech") === tech, "An unchanged retry replaced the technical block");
-      equal(selection.toString(), text);
+      equal(selectionText(tech.firstChild, 2, tech.firstChild, 12), text);
       store.set({ ui: { ...store.state.ui, detailsOpen: true } });
       await tick();
       assert(root().querySelector(".gdl-tech") === tech, "A changed view replaced selected technical text");
-      equal(selection.toString(), text);
+      equal(selectionText(tech.firstChild, 2, tech.firstChild, 12), text);
     } finally { window.getSelection().removeAllRanges(); remove(); }
   });
 
@@ -629,7 +666,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
   await window.gdlCheck.show(base);
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
   const [store, router, ipc, recovery] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -642,7 +679,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const root = () => document.getElementById("gdl-root");
   const control = id => root().querySelector(`[data-focus="${id}"]`);
   const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const report = fixture("w13-install-rolled-back");
   const stopped = fixture("w13-stopped");
   const held = fixture("w13-held");
@@ -1043,7 +1080,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   await window.gdlCheck.show(fixture("w1"));
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
   const [store, router, ipc, ready, home, status, rows] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -1061,7 +1098,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const root = () => document.getElementById("gdl-root");
   const action = (id, host = root()) => host.querySelector(`[data-focus="${id}"]`);
   const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const finished = view => view.events?.find(event => event.kind === "finished")?.result;
   const pathOf = view => view.folder?.path ?? view.session.start.path;
 
@@ -1753,7 +1790,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   await window.gdlCheck.show(welcome);
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTurn }) => {
   const [store, router, ipc, task, progress, phases] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -1769,7 +1806,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format }) => {
   const root = () => document.getElementById("gdl-root");
   const control = id => root().querySelector(`[data-focus="${id}"]`);
   const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const bars = host => [host, ...host.querySelectorAll('[role="progressbar"]')]
     .filter(node => node.matches('[role="progressbar"]'))
     .filter(node => !node.closest("[hidden]"));
@@ -2393,7 +2430,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format }) => {
   await window.gdlCheck.show(welcome);
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
   const [store, ipc, install, art, router] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/ipc.js", location.href)),
@@ -2408,7 +2445,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const copy = value => JSON.parse(JSON.stringify(value));
   const root = () => document.getElementById("gdl-root");
   const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const source = path => ({ ...copy(ready.source), path });
   const status = path => ({ ...copy(ready.install), path });
   const plan = (destination, planId = "synthetic-plan") => ({ ...copy(ready.installPlan), destination, planId });
@@ -3109,6 +3146,33 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     }
   });
 
+  await test("install.a_replaced_navigation_callback_owns_the_next_rendered_action", async () => {
+    const first = [];
+    const second = [];
+    const options = { navigate: (id, params) => first.push({ id, params }) };
+    const wrong = copy(states.find(view => view.id === "w2-wrong-slot").source);
+    wrong.problem.args.found = "n64";
+    const expected = [{ id: "w7", params: { slot: "n64", path: wrong.path } }];
+    await rendered(() => { throw new Error("Handover started native work"); }, async calls => {
+      store.set({ install: { ...store.state.install, source: wrong },
+        session: { ...store.state.session, expansionsShown: true } });
+      await settled();
+      root().querySelector('[data-focus="use-other-slot"]').click();
+      await settled();
+      equal(first, expected);
+      options.navigate = (id, params) => second.push({ id, params });
+      store.set({ ui: { ...store.state.ui, detailsOpen: true } });
+      await settled();
+      store.set({ ui: { ...store.state.ui, detailsOpen: false } });
+      await settled();
+      root().querySelector('[data-focus="use-other-slot"]').click();
+      await settled();
+      equal(first, expected);
+      equal(second, expected);
+      equal(calls, []);
+    }, options);
+  });
+
   await test("install.a_current_ready_plan_starts_once_and_keeps_early_events", async () => {
     const pending = deferred();
     const events = copy(states.find(value => value.id === "w3-install").events);
@@ -3435,7 +3499,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
   });
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selectionText }) => {
   const [store, router, ipc, welcome, about] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -3450,7 +3514,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const root = () => document.getElementById("gdl-root");
   const action = (id, host = root()) => host.querySelector(`[data-focus="${id}"]`);
   const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
 
   /** Attaches a page with synthetic command answers and keeps its cleanup paired. */
   async function mounted(module, view, options, task) {
@@ -3575,9 +3639,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   });
 
   await test("welcome.a_found_installation_routes_every_folder_mode", async () => {
-    for (const [mode, destination] of [["install", "w1"], ["update", "w5"], ["olderLauncher", "w5"],
-      ["launch", "w5"], ["recover", "w13"], ["invalid", "w14"], ["alphaFolder", "w14"]]) {
-      const found = { ...copy(base.session.start), path: "/synthetic/found", mode };
+    for (const [id, mode, destination] of [["w1", "install", "w1"], ["w5-update-bundled", "update", "w5"],
+      ["w5-older-launcher", "olderLauncher", "w5"], ["w5-launch", "launch", "w5"],
+      ["w13-install-rolled-back", "recover", "w13"], ["w14-receiptInvalid", "invalid", "w14"],
+      ["w14-alphaInstall", "alphaFolder", "w14"]]) {
+      const view = states.find(state => state.id === id);
+      const found = copy(view.folder ?? view.session.start);
+      equal(found.mode, mode);
       await mounted(welcome, base, { bridge: { call: async () => ({ chosen: found.path, found }) } }, async host => {
         action("installed", host).click();
         await settled();
@@ -3890,7 +3958,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       equal(region.textContent, text);
       equal(region.getAttribute("aria-label"), words("common.copyText"));
       equal(region.querySelector("diagnostic"), null);
-      equal(window.getSelection().toString(), text);
+      equal(selectionText(region), text);
       assert(container.textContent.includes(words("common.copyManually")), "Clipboard refusal had no instruction");
     } finally { window.getSelection().removeAllRanges(); container.remove(); }
   });
@@ -3908,6 +3976,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       const wrapper = root().querySelector("[data-copy-details]");
       const region = wrapper.querySelector(".gdl-tech");
       const heading = root().querySelector("h1");
+      equal(selectionText(region), text);
       Object.defineProperty(region, "scrollTop", { writable: true, value: 19 });
       store.event("tauri://drag-enter", {});
       await settled();
@@ -3915,13 +3984,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       assert(root().querySelector("[data-copy-details]") === wrapper, "The copy instruction or floor was replaced");
       assert(wrapper.querySelector(".gdl-tech") === region, "The selected diagnostic node was replaced");
       equal(region.textContent, text);
-      equal(window.getSelection().toString(), text);
+      equal(selectionText(region), text);
       equal(region.scrollTop, 19);
       assert(document.activeElement === region, "Manual-copy focus was lost");
       assert(wrapper.textContent.includes(words("common.copyManually")), "Manual-copy instructions disappeared");
       await copyDetails("new synthetic diagnostic");
       equal(root().querySelectorAll("[data-copy-details]").length, 1);
-      equal(window.getSelection().toString(), "new synthetic diagnostic");
+      equal(selectionText(root().querySelector("[data-copy-details] .gdl-tech")), "new synthetic diagnostic");
       router.go("w1");
       equal(root().querySelector("[data-copy-details]"), null);
     } finally { window.getSelection().removeAllRanges(); await window.gdlCheck.show(base); }
@@ -3958,7 +4027,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   await window.gdlCheck.show(base);
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
   const [store, router, ipc, updates, changes] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -3971,7 +4040,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const copy = value => JSON.parse(JSON.stringify(value));
   const root = () => document.getElementById("gdl-root");
   const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   function live(view) {
     const plan = view.updatePlan;
     return { folder: view.folder.path, installed: view.folder.inspection.installation.version,
@@ -4320,7 +4389,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   await window.gdlCheck.show(welcome);
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selectionText }) => {
   const [store, router, ipc, folders, stopped] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -4332,7 +4401,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const fixture = id => states.find(view => view.id === id);
   const copy = value => JSON.parse(JSON.stringify(value));
   const root = () => document.getElementById("gdl-root");
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
   const named = (key, host = root()) => [...host.querySelectorAll("button")].find(node =>
     (node.getAttribute("aria-label") ?? node.querySelector(".gdl-label")?.textContent ?? node.textContent) === words(key));
@@ -4478,14 +4547,17 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       disclosure.click();
       const heading = root().querySelector("h1");
       const folder = store.state.folder;
+      const text = region.textContent;
+      assert(text.length > 0, "The inspection has no text to select");
       window.getSelection().selectAllChildren(region);
+      equal(selectionText(region), text);
       named("action.retry").click();
       await settled();
       equal(store.state.folder, folder);
       assert(store.state.folder === folder, "An unchanged retry replaced its folder object");
       assert(root().querySelector("h1") === heading, "An unchanged retry rebuilt the heading");
       assert(technical("page.w14.inspection") === region, "An unchanged retry rebuilt selected details");
-      assert(window.getSelection().toString().length > 0, "The retry cleared the player's selected text");
+      equal(selectionText(region), text);
       window.getSelection().removeAllRanges();
     });
   });
@@ -4998,7 +5070,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   await window.gdlCheck.show(fixture("w1"));
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTurn }) => {
   const [store, router, ipc, cards, adding, marks] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -5011,7 +5083,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
   const copy = value => JSON.parse(JSON.stringify(value));
   const fixture = id => copy(states.find(view => view.id === id));
   const root = () => document.getElementById("gdl-root");
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
   const buttonName = node => node.getAttribute("aria-label") ?? node.querySelector(".gdl-label")?.textContent ?? node.textContent;
   const named = (key, host = root()) => [...host.querySelectorAll("button")].find(node => buttonName(node) === words(key));
@@ -6123,7 +6195,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
   await window.gdlCheck.show(fixture("w1"));
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
   const [keys, store, router, ipc, dialogs, items, stacks] = await Promise.all([
     import(new URL("js/keys.js", location.href)),
     import(new URL("js/store.js", location.href)),
@@ -6137,7 +6209,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const copy = value => JSON.parse(JSON.stringify(value));
   const fixture = id => copy(states.find(view => view.id === id));
   const root = () => document.getElementById("gdl-root");
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const press = (key, options = {}, target = window) => {
     const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
     target.dispatchEvent(event);
@@ -6485,7 +6557,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   });
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
   const started = performance.now();
   const LAYOUT_SETTLE_WAIT = 500;
   const LAYOUT_SETTLE_TICK = 10;
@@ -6504,7 +6576,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
     height: Math.round(innerHeight * initialZoom) || passes[0].height, zoom: 1 };
   const baselines = new Map();
   const noLayout = () => innerWidth === 0 && innerHeight === 0;
-  const turn = () => new Promise(resolve => setTimeout(resolve, 0));
+  const turn = taskTurn;
   let states = [];
 
   async function resize(pass) {
@@ -6619,7 +6691,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
   }
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
   const [store, router, ipc, recovery] = await Promise.all([
     import(new URL("js/store.js", location.href)), import(new URL("js/router.js", location.href)),
     import(new URL("js/ipc.js", location.href)), import(new URL("js/pages/w13.js", location.href)),
@@ -6628,7 +6700,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const copy = value => JSON.parse(JSON.stringify(value));
   const fixture = id => copy(states.find(view => view.id === id));
   const control = id => document.querySelector(`#gdl-root [data-focus="${id}"]`);
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const words = key => dom.say(dom.el("span"), key).textContent;
 
   await test("recovery.failed_play_and_stopped_recovery_have_distinguishable_retries", async () => {
@@ -6672,7 +6744,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     } finally { router.go("w1"); remove(); await window.gdlCheck.show(fixture("w1")); }
   });
 });
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
   const [store, router, ipc, recovery, folders] = await Promise.all([
     import(new URL("js/store.js", location.href)), import(new URL("js/router.js", location.href)),
     import(new URL("js/ipc.js", location.href)), import(new URL("js/pages/w13.js", location.href)),
@@ -6682,7 +6754,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const copy = value => JSON.parse(JSON.stringify(value));
   const fixture = id => copy(states.find(view => view.id === id));
   const control = id => document.querySelector(`#gdl-root [data-focus="${id}"]`);
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const runningWords = dom.say(dom.el("span"), "page.w5.gameRunning").textContent;
   const assertWaiting = button => {
     assert(button, "The offered Play action disappeared");
@@ -6763,7 +6835,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     } finally { router.go("w1"); remove(); await window.gdlCheck.show(fixture("w1")); }
   });
 });
-window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
   const [store, router, ipc] = await Promise.all([
     import(new URL("js/store.js", location.href)), import(new URL("js/router.js", location.href)),
     import(new URL("js/ipc.js", location.href)),
@@ -6772,7 +6844,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
   const copy = value => JSON.parse(JSON.stringify(value));
   const fixture = id => copy(states.find(view => view.id === id));
   const control = id => document.querySelector(`#gdl-root [data-focus="${id}"]`);
-  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const settled = taskTurn;
   const finish = outcome => {
     if (outcome === "succeeded") return fixture("w13-install-rolled-back").events.find(event => event.kind === "finished");
     const event = fixture("w13-stopped").events.find(value => value.kind === "finished");

@@ -34,7 +34,7 @@ use crate::dialogs::{Dialogs, RefusingDialogs};
 use crate::events::{ChannelSink, CopyStart, HandOver, UPDATE_STATUS, WindowJob, queue_hand_over};
 use crate::opening::{self, Opening, RefusingOpening};
 
-pub(crate) const COMMANDS: [&str; 30] = [
+pub(crate) const COMMANDS: [&str; 32] = [
     "session_open",
     "ui_ready",
     "folder_open",
@@ -65,8 +65,15 @@ pub(crate) const COMMANDS: [&str; 30] = [
     "plan_expansion",
     "plan_expansion_change",
     "selfcheck_states",
+    "selfcheck_layout",
+    "selfcheck_report",
 ];
-const CHECKING_COMMANDS: [&str; 2] = ["prefs_set", "selfcheck_states"];
+const CHECKING_COMMANDS: [&str; 4] = [
+    "prefs_set",
+    "selfcheck_states",
+    "selfcheck_layout",
+    "selfcheck_report",
+];
 
 /// Why the window runs; isolated modes cannot reach a player's installations or native dialogs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,6 +235,8 @@ pub(crate) fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             plan_expansion,
             plan_expansion_change,
             selfcheck_states,
+            crate::check::selfcheck_layout,
+            crate::check::selfcheck_report,
         ])
         .on_window_event(|window, event| {
             if window.label() == crate::window::WINDOW_LABEL
@@ -244,7 +253,7 @@ pub(crate) fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
 }
 
 /// Panics cannot leave a page invocation unanswered; retain the diagnostic in the session log.
-async fn off_thread<T: Send + 'static>(
+pub(crate) async fn off_thread<T: Send + 'static>(
     session: &Arc<Session>,
     work: impl FnOnce(&Session) -> T + Send + 'static,
 ) -> Result<T, LauncherError> {
@@ -1547,6 +1556,164 @@ mod tests {
                 .unwrap();
             assert!(!states.as_array().unwrap().is_empty());
         }
+    }
+
+    #[test]
+    fn selfcheck_layout_reaches_the_mock_window_only_in_check_mode_and_within_bounds() {
+        let original = golden_arguments()
+            .into_iter()
+            .find(|(command, _)| command == "selfcheck_layout")
+            .unwrap()
+            .1;
+        for mode in [RunMode::Window, RunMode::Preview] {
+            let harness = Harness::new(mode);
+            let before = snapshot(harness.root.path()).unwrap();
+            assert_rule(
+                harness.call("selfcheck_layout", original.clone()),
+                "notChecking",
+            );
+            assert_eq!(snapshot(harness.root.path()).unwrap(), before);
+        }
+        let harness = Harness::new(RunMode::Check);
+        let before = snapshot(harness.root.path()).unwrap();
+        for args in [
+            original,
+            json!({"width":720.0,"height":480.0,"zoom":1.0}),
+            json!({"width":1920.0,"height":1200.0,"zoom":3.0}),
+            json!({"width":720.0,"height":480.0,"zoom":2.25}),
+        ] {
+            assert!(harness.call("selfcheck_layout", args).unwrap().is_null());
+        }
+        for (key, outside) in [
+            ("width", 719.0),
+            ("width", 1921.0),
+            ("height", 479.0),
+            ("height", 1201.0),
+            ("zoom", 0.99),
+            ("zoom", 3.01),
+        ] {
+            let mut args = json!({"width":1080.0,"height":700.0,"zoom":1.0});
+            args[key] = outside.into();
+            let error = assert_rule(harness.call("selfcheck_layout", args), "io");
+            assert_eq!(error["code"], "io.failed");
+        }
+        for args in [
+            json!({"height":700.0,"zoom":1.0}),
+            json!({"width":"1080","height":700.0,"zoom":1.0}),
+            json!({"width":1080.0,"height":700.0,"zoom":null}),
+        ] {
+            assert!(
+                harness
+                    .call("selfcheck_layout", args)
+                    .unwrap_err()
+                    .is_string()
+            );
+        }
+        assert_eq!(snapshot(harness.root.path()).unwrap(), before);
+        assert!(harness.dialogs.calls.lock().unwrap().is_empty());
+        assert!(harness.opening.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn selfcheck_report_requires_its_matching_isolated_run_and_measured_preview() {
+        let report = golden_arguments()
+            .into_iter()
+            .find(|(command, _)| command == "selfcheck_report")
+            .unwrap()
+            .1;
+        for mode in [RunMode::Window, RunMode::Check, RunMode::Preview] {
+            let harness = Harness::new(mode);
+            let before = snapshot(harness.root.path()).unwrap();
+            assert_rule(
+                harness.call("selfcheck_report", report.clone()),
+                "notChecking",
+            );
+            assert_eq!(snapshot(harness.root.path()).unwrap(), before);
+        }
+        let check = WindowArgs {
+            check_window: true,
+            ..Default::default()
+        };
+        let preview = WindowArgs {
+            preview: Some("w1".into()),
+            ..Default::default()
+        };
+        for (mode, args) in [
+            (RunMode::Window, check.clone()),
+            (RunMode::Preview, check),
+            (RunMode::Preview, preview.clone()),
+            (
+                RunMode::Check,
+                WindowArgs {
+                    measure: Some(1),
+                    ..preview
+                },
+            ),
+        ] {
+            let harness = Harness::new(mode);
+            let run = Arc::new(crate::check::CheckRun::new(&args).unwrap());
+            let before = snapshot(harness.root.path()).unwrap();
+            let private_before = snapshot(run.root()).unwrap();
+            assert!(harness.app.manage(run.clone()));
+            assert_rule(
+                harness.call("selfcheck_report", report.clone()),
+                "notChecking",
+            );
+            assert_eq!(snapshot(harness.root.path()).unwrap(), before);
+            assert_eq!(snapshot(run.root()).unwrap(), private_before);
+            assert!(harness.dialogs.calls.lock().unwrap().is_empty());
+            assert!(harness.opening.0.lock().unwrap().is_empty());
+            // The mock retains managed state; exercise the same explicit teardown as startup.
+            run.finish().unwrap();
+            assert!(!run.root().exists());
+        }
+    }
+
+    #[test]
+    fn selfcheck_report_rejects_unknown_nested_fields_before_dispatch() {
+        let harness = Harness::new(RunMode::Check);
+        let mut original = golden_arguments()
+            .into_iter()
+            .find(|(command, _)| command == "selfcheck_report")
+            .unwrap()
+            .1;
+        original["report"]["measure"] = json!([{
+            "state":"w1", "seconds":1.0, "frames":60,
+            "p50Ms":16.0, "p95Ms":17.0, "longestMs":18.0,
+            "over50Ms":0, "longFrames":null,
+        }]);
+        let before = snapshot(harness.root.path()).unwrap();
+        for pointer in [
+            "/report",
+            "/report/checks/0",
+            "/report/media",
+            "/report/measure/0",
+        ] {
+            let mut args = original.clone();
+            args.pointer_mut(pointer).unwrap()["unknown"] = true.into();
+            let error = harness.call("selfcheck_report", args).unwrap_err();
+            assert!(
+                error.is_string(),
+                "{pointer} must reject its field before dispatch: {error}"
+            );
+            assert!(error.as_str().unwrap().contains("unknown field"), "{error}");
+        }
+        for (pointer, wrong) in [
+            ("/report/checks/0/passed", json!("true")),
+            ("/report/media/forcedColors", json!(0)),
+            ("/report/elapsedMs", Value::Null),
+            ("/report/measure/0/frames", json!(-1)),
+        ] {
+            let mut args = original.clone();
+            *args.pointer_mut(pointer).unwrap() = wrong;
+            assert!(
+                harness
+                    .call("selfcheck_report", args)
+                    .unwrap_err()
+                    .is_string()
+            );
+        }
+        assert_eq!(snapshot(harness.root.path()).unwrap(), before);
     }
 
     #[test]

@@ -107,6 +107,7 @@ struct WindowStart {
 struct PreparedWindow {
     context: tauri::Context<tauri::Wry>,
     session: WindowStart,
+    check: Option<Arc<crate::check::CheckRun>>,
 }
 
 struct SessionFolders {
@@ -116,10 +117,27 @@ struct SessionFolders {
 }
 
 fn prepare_window(
-    start: WindowStart,
+    mut start: WindowStart,
     context: impl FnOnce() -> tauri::Context<tauri::Wry>,
 ) -> Result<PreparedWindow, StartRefusal> {
-    require_window_mode(&start.args)?;
+    let check =
+        if crate::commands::RunMode::from_args(&start.args) != crate::commands::RunMode::Window {
+            if start.environment.iter().any(|(key, value)| {
+                key.to_string_lossy()
+                    .eq_ignore_ascii_case(WEBVIEW_PROFILE_OVERRIDE)
+                    && !value.is_empty()
+            }) {
+                return Err(failed(
+                    "an isolated start cannot use WEBVIEW2_USER_DATA_FOLDER",
+                ));
+            }
+            let check = Arc::new(crate::check::CheckRun::new(&start.args).map_err(failed)?);
+            start.folders = Some(UserFolders::prepare(check.root()).map_err(failed)?);
+            start.own_path = None;
+            Some(check)
+        } else {
+            None
+        };
     let mut context = context();
     if let Some(folders) = &start.folders {
         folders.apply(&mut context);
@@ -127,6 +145,7 @@ fn prepare_window(
     Ok(PreparedWindow {
         context,
         session: start,
+        check,
     })
 }
 
@@ -189,7 +208,7 @@ trait System {
     fn own_path(&mut self) -> Option<PathBuf>;
     fn wait_previous(&mut self, pid: u32, root: &Path) -> io::Result<Previous>;
     fn sweep_retired(&mut self, root: &Path) -> Result<RetiredSweep, String>;
-    fn window(&mut self, start: WindowStart) -> Result<(), StartRefusal>;
+    fn window(&mut self, start: WindowStart) -> Result<u8, StartRefusal>;
 }
 
 pub(crate) fn run() -> ExitCode {
@@ -253,6 +272,9 @@ fn window(system: &mut impl System, start: Start) -> u8 {
             system.output(&state.id, false);
         }
         return headless::EXIT_OK;
+    }
+    if args.check_window || args.measure.is_some() {
+        system.attach_console();
     }
     if !args.check_window && args.preview.is_none() {
         match system.privilege() {
@@ -383,7 +405,7 @@ fn window(system: &mut impl System, start: Start) -> u8 {
         folders,
         own_path,
     }) {
-        Ok(()) => headless::EXIT_OK,
+        Ok(code) => code,
         Err(error) => refuse(system, error),
     }
 }
@@ -569,8 +591,12 @@ impl System for Native {
     fn sweep_retired(&mut self, root: &Path) -> Result<RetiredSweep, String> {
         handing_over::sweep_retired(root, &running()).map_err(|error| error.to_string())
     }
-    fn window(&mut self, start: WindowStart) -> Result<(), StartRefusal> {
-        let PreparedWindow { context, session } = prepare_window(start, crate::context)?;
+    fn window(&mut self, start: WindowStart) -> Result<u8, StartRefusal> {
+        let PreparedWindow {
+            context,
+            session,
+            check,
+        } = prepare_window(start, crate::context)?;
         let args = session.args.clone();
         let single_instance = crate::single_instance::enabled(&args, &session.hint);
         let hand_over_page = crate::window::HandOverPage::new(match &session.hint {
@@ -594,6 +620,9 @@ impl System for Native {
         let forwarding = Arc::new(crate::single_instance::Forwarding::new());
         let setup_forwarding = forwarding.clone();
         let mut builder = tauri::Builder::default();
+        if let Some(check) = &check {
+            builder = builder.manage(check.clone());
+        }
         if single_instance {
             builder = builder.plugin(forwarding.plugin());
         }
@@ -612,7 +641,13 @@ impl System for Native {
                     },
                     FeedConfig::github(
                         env!("GDL_VERSION"),
-                        gdl_session::updating::system_proxies(),
+                        if crate::commands::RunMode::from_args(&args)
+                            == crate::commands::RunMode::Window
+                        {
+                            gdl_session::updating::system_proxies()
+                        } else {
+                            gdl_release::ProxySettings::default()
+                        },
                     ),
                     &panic_log,
                 );
@@ -630,7 +665,17 @@ impl System for Native {
                         );
                         app.manage(session.clone());
                         app.manage(services);
-                        crate::window::build_window(app.handle(), &args, &session, single_instance)
+                        let started = app
+                            .try_state::<Arc<crate::check::CheckRun>>()
+                            .map_or(Ok(()), |check| check.start(app.handle()).map_err(failed));
+                        started.and_then(|()| {
+                            crate::window::build_window(
+                                app.handle(),
+                                &args,
+                                &session,
+                                single_instance,
+                            )
+                        })
                     }
                     Err(error) => Err(failed(error)),
                 };
@@ -660,20 +705,27 @@ impl System for Native {
             Err(error) => {
                 forwarding.finish();
                 window_state.finish();
+                if let Some(check) = &check {
+                    check.finish().map_err(failed)?;
+                }
                 return Err(failed(error));
             }
         };
         // Returning from the event loop releases the web view before its temporary profile.
-        app.run_return(crate::window::on_event);
+        let code =
+            u8::try_from(app.run_return(crate::window::on_event)).unwrap_or(headless::EXIT_REFUSED);
         forwarding.finish();
         window_state.finish();
+        if let Some(check) = &check {
+            check.finish().map_err(failed)?;
+        }
         match refusal
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .take()
         {
             Some(error) => Err(error),
-            None => Ok(()),
+            None => Ok(check.as_ref().map_or(code, |check| check.final_code(code))),
         }
     }
 }
@@ -713,16 +765,6 @@ fn running() -> Version {
     Version::parse(env!("GDL_VERSION")).expect("the build validated the launcher version")
 }
 
-fn require_window_mode(args: &WindowArgs) -> Result<(), StartRefusal> {
-    // These modes may skip the privilege guard only with their own temporary session/profile.
-    if args.check_window || args.preview.is_some() {
-        return Err(failed(
-            "the isolated check and preview windows are not available",
-        ));
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use gdl_session::privilege::TokenKind;
@@ -745,6 +787,7 @@ mod tests {
         err: Vec<u8>,
         opened: Option<WindowStart>,
         window_error: bool,
+        window_code: u8,
     }
 
     impl Recorded {
@@ -769,6 +812,7 @@ mod tests {
                 err: Vec::new(),
                 opened: None,
                 window_error: false,
+                window_code: 0,
             }
         }
     }
@@ -842,13 +886,13 @@ mod tests {
             self.steps.push("sweep");
             std::mem::replace(&mut self.sweep, Err("unexpected second sweep".into()))
         }
-        fn window(&mut self, start: WindowStart) -> Result<(), StartRefusal> {
+        fn window(&mut self, start: WindowStart) -> Result<u8, StartRefusal> {
             self.steps.push("window");
             self.opened = Some(start);
             if self.window_error {
                 Err(failed("synthetic build refusal"))
             } else {
-                Ok(())
+                Ok(self.window_code)
             }
         }
     }
@@ -883,7 +927,9 @@ mod tests {
 
     #[test]
     fn check_window_and_preview_skip_the_privilege_refusal() {
-        for args in [vec!["--check-window"], vec!["--preview", "welcome.empty"]] {
+        use tauri::utils::config::AppDirectoriesOverride;
+
+        for args in [vec!["--check-window"], vec!["--preview", "w1"]] {
             let mut system = Recorded::new(&args);
             system.privilege = Ok(Privilege::Windows(TokenKind::Full));
             assert_eq!(dispatch(&mut system), 0);
@@ -891,9 +937,56 @@ mod tests {
             assert!(system.steps.contains(&"host"));
             assert!(system.steps.contains(&"webview"));
             let start = system.opened.unwrap();
-            // A native run cannot use the ordinary profile for a privileged special mode.
+            let PreparedWindow {
+                context,
+                session,
+                check,
+            } = prepare_window(start, crate::context).unwrap();
+            let check = check.unwrap();
+            let folders = session.folders.unwrap();
+            for path in [&folders.home, &folders.config, &folders.local] {
+                assert!(path.starts_with(check.root()));
+            }
+            assert!(session.own_path.is_none());
+            let Some(AppDirectoriesOverride::Directories(overrides)) =
+                &context.config().app.app_directories_override
+            else {
+                panic!("isolated directories were not applied");
+            };
             assert!(
-                prepare_window(start, || panic!("refused before context preparation")).is_err()
+                overrides
+                    .local_data
+                    .as_ref()
+                    .unwrap()
+                    .starts_with(check.root())
+            );
+            check.finish().unwrap();
+            assert!(!check.root().exists());
+        }
+    }
+
+    #[test]
+    fn window_check_exit_codes_reach_the_process() {
+        for code in [0, 1, 2] {
+            let mut system = Recorded::new(&["--check-window"]);
+            system.window_code = code;
+            assert_eq!(dispatch(&mut system), code);
+        }
+    }
+
+    #[test]
+    fn isolated_modes_refuse_an_external_profile_override_before_context_preparation() {
+        for args in [vec!["--check-window"], vec!["--preview", "w1"]] {
+            let mut system = Recorded::new(&args);
+            system
+                .environment
+                .push((WEBVIEW_PROFILE_OVERRIDE.into(), "outside".into()));
+            assert_eq!(dispatch(&mut system), 0);
+            assert!(
+                prepare_window(system.opened.unwrap(), || panic!(
+                    "profile override must be refused first"
+                ))
+                .is_err()
             );
         }
     }
@@ -1243,8 +1336,9 @@ mod tests {
         for window in &mut context.config_mut().app.windows {
             window.data_directory = Some("other-profile".into());
         }
-        let PreparedWindow { context, session } =
-            prepare_window(system.opened.unwrap(), || context).unwrap();
+        let PreparedWindow {
+            context, session, ..
+        } = prepare_window(system.opened.unwrap(), || context).unwrap();
         let Some(AppDirectoriesOverride::Directories(overrides)) =
             &context.config().app.app_directories_override
         else {
@@ -1336,8 +1430,9 @@ mod tests {
         assert_eq!(dispatch(&mut system), 0);
         let context = crate::context::<tauri::Wry>();
         let before = serde_json::to_value(context.config()).unwrap();
-        let PreparedWindow { context, session } =
-            prepare_window(system.opened.unwrap(), || context).unwrap();
+        let PreparedWindow {
+            context, session, ..
+        } = prepare_window(system.opened.unwrap(), || context).unwrap();
         assert_eq!(serde_json::to_value(context.config()).unwrap(), before);
         let log = Arc::new(Mutex::new(StartupLog::new()));
         let session = session

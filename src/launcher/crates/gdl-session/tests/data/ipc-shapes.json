@@ -3359,6 +3359,36 @@
     },
     {
       "args": {
+        "height": 700.0,
+        "width": 1080.0,
+        "zoom": 1.0
+      },
+      "command": "selfcheck_layout"
+    },
+    {
+      "args": {
+        "report": {
+          "checks": [
+            {
+              "detail": "",
+              "id": "synthetic",
+              "passed": true
+            }
+          ],
+          "elapsedMs": 1,
+          "media": {
+            "colorScheme": "light",
+            "forcedColors": false,
+            "prefersContrast": "no-preference",
+            "reducedMotion": false
+          },
+          "origin": "tauri://localhost"
+        }
+      },
+      "command": "selfcheck_report"
+    },
+    {
+      "args": {
         "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
         "purpose": "installation"
       },

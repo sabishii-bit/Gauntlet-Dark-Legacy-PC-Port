@@ -198,6 +198,13 @@ pub(crate) mod tests {
             {"command": "session_open", "args": {}},
             {"command": "ui_ready", "args": {}},
             {"command": "selfcheck_states", "args": {}},
+            {"command": "selfcheck_layout", "args": {"width": 1080.0, "height": 700.0, "zoom": 1.0}},
+            {"command": "selfcheck_report", "args": {"report": {
+                "checks": [{"id": "synthetic", "passed": true, "detail": ""}],
+                "origin": "tauri://localhost",
+                "media": {"forcedColors": false, "prefersContrast": "no-preference", "reducedMotion": false, "colorScheme": "light"},
+                "elapsedMs": 1,
+            }}},
             {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::Installation}},
             {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::InstallDestination}},
             {"command": "pick_source", "args": {"slot": Slot::Gamecube}},
@@ -320,6 +327,18 @@ pub(crate) mod tests {
                 "session_open" | "ui_ready" | "selfcheck_states" | "game_status"
                 | "install_default" | "install_locate" | "pick_folder" | "license_texts" => {
                     assert!(keys.is_empty());
+                }
+                "selfcheck_layout" => {
+                    assert_eq!(keys, ["height", "width", "zoom"]);
+                    for key in ["height", "width", "zoom"] {
+                        let _: f64 = serde_json::from_value(args[key].clone()).unwrap();
+                    }
+                }
+                "selfcheck_report" => {
+                    assert_eq!(keys, ["report"]);
+                    let report = args["report"].as_object().unwrap();
+                    let keys: Vec<_> = report.keys().map(String::as_str).collect();
+                    assert_eq!(keys, ["checks", "elapsedMs", "media", "origin"]);
                 }
                 "install_inspect" => {
                     assert_eq!(keys, ["path"]);
