@@ -539,6 +539,10 @@ impl System for Native {
         let PreparedWindow { context, session } = prepare_window(start, crate::context)?;
         let args = session.args.clone();
         let single_instance = crate::single_instance::enabled(&args, &session.hint);
+        let hand_over_page = crate::window::HandOverPage::new(match &session.hint {
+            StartHint::AfterUpdate(after) => Some(after.waited_from),
+            _ => None,
+        });
         if session.environment.iter().any(|(key, value)| {
             key.to_string_lossy()
                 .eq_ignore_ascii_case(WEBVIEW_PROFILE_OVERRIDE)
@@ -561,6 +565,7 @@ impl System for Native {
         }
         let app = crate::commands::register(builder)
             .manage(window_state.clone())
+            .manage(hand_over_page)
             .plugin(tauri_plugin_dialog::init())
             .setup(move |app| {
                 let session = session.into_session(

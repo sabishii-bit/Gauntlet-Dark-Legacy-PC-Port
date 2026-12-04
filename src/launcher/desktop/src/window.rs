@@ -1,4 +1,4 @@
-//! Builds the guarded window and keeps its profile alive until the event loop has stopped.
+//! Builds the guarded window and releases its temporary profile before process exit.
 
 use std::fs;
 use std::io;
@@ -20,6 +20,7 @@ use tauri::webview::NewWindowResponse;
 use tauri::window::Color;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, Runtime, Url, WebviewUrl, WebviewWindow};
 
+use crate::events::{CopyStart, HandOver};
 use crate::strings::Strings;
 
 const BACKDROP: Color = Color(0x0c, 0x08, 0x05, 0xff);
@@ -38,6 +39,8 @@ const MAX_WORK_AREA_SHARE: f64 = 0.9;
 const UI_READY_WAIT: Duration = Duration::from_secs(5);
 /// A blocked native build must still leave a diagnostic before it returns.
 const BUILD_WATCH: Duration = Duration::from_secs(5);
+/// The replacement page should arrive within the hand-over's startup budget.
+const HAND_OVER_PAGE_FLAG: Duration = Duration::from_secs(5);
 const PROFILES_FOLDER: &str = "webview";
 const TEMPORARY_PROFILE_PREFIX: &str = "gdl-launcher-webview-";
 #[cfg(windows)]
@@ -51,6 +54,75 @@ const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+/// One measurement per process, including the wait for the previous launcher to end.
+pub(crate) struct HandOverPage(Mutex<Option<Instant>>);
+
+impl HandOverPage {
+    pub(crate) fn new(began: Option<Instant>) -> Self {
+        Self(Mutex::new(began))
+    }
+
+    fn ready(&self, log: &LauncherLog, now: Instant) {
+        if let Some(began) = lock(&self.0).take() {
+            let elapsed = now.saturating_duration_since(began);
+            log.line(
+                Level::Info,
+                &format!("handOverPage {}", elapsed.as_millis()),
+            );
+            if elapsed > HAND_OVER_PAGE_FLAG {
+                log.line(Level::Warn, "The hand-over page exceeded its startup wait");
+            }
+        }
+    }
+}
+
+/// The process hand-over uses the same session guards as every other installation command.
+pub(crate) struct WindowHandOver<R: Runtime> {
+    app: AppHandle<R>,
+    session: Arc<Session>,
+}
+
+impl<R: Runtime> WindowHandOver<R> {
+    pub(crate) fn new(app: AppHandle<R>, session: Arc<Session>) -> Self {
+        Self { app, session }
+    }
+}
+
+impl<R: Runtime> HandOver for WindowHandOver<R> {
+    fn dispatch(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError> {
+        self.app
+            .run_on_main_thread(work)
+            .map_err(|error| LauncherError::io(&io::Error::other(error)))
+    }
+
+    fn destroy_single_instance(&self) {
+        tauri_plugin_single_instance::destroy(&self.app);
+    }
+
+    fn start_copy(&self, root: &Path, kind: CopyStart) -> Result<u32, LauncherError> {
+        match kind {
+            CopyStart::AfterUpdate => self.session.hand_over(root),
+            CopyStart::Installed => self.session.start_installed_launcher(root),
+        }
+    }
+
+    fn flush_log(&self) {
+        // LauncherLog writes directly to a File and closes it before each line returns.
+    }
+
+    fn exit(&self) {
+        exit_after_cleanup(&self.app.state::<Arc<WindowSlot>>(), || {
+            std::process::exit(0)
+        });
+    }
+}
+
+/// Direct exit skips destructors and the event-loop cleanup, so release the profile explicitly.
+fn exit_after_cleanup(slot: &WindowSlot, exit: impl FnOnce()) {
+    slot.finish();
+    exit();
 }
 
 fn failed(detail: impl std::fmt::Display) -> StartRefusal {
@@ -314,7 +386,7 @@ impl WindowSlot {
         std::mem::take(&mut slot.pending)
     }
 
-    /// Called after the event loop releases the last web view.
+    /// Runs after the event loop ends or immediately before a direct hand-over exit.
     pub(crate) fn finish(&self) {
         let previous = {
             let mut slot = lock(&self.0);
@@ -402,7 +474,7 @@ impl WindowState {
         Ok(state)
     }
 
-    /// Joins the watchdog and removes its temporary profile after the web view is released.
+    /// Joins the watchdog and explicitly removes its temporary profile before exit.
     pub(crate) fn finish(&self) {
         let (mutex, wake) = &*self.watch;
         lock(mutex).stopped = true;
@@ -442,6 +514,9 @@ pub(crate) fn ui_ready<R: Runtime>(window: WebviewWindow<R>) -> Result<(), Launc
         wake.notify_all();
         if reveal {
             show(&window).map_err(failed)?;
+        }
+        if let Some(measurement) = window.try_state::<HandOverPage>() {
+            measurement.ready(&state.log, Instant::now());
         }
         for (event, payload) in window.state::<Arc<WindowSlot>>().ready_events() {
             if let Err(error) = window.app_handle().emit(&event, payload) {
@@ -664,6 +739,54 @@ mod tests {
             temporary: Mutex::new(Some(profile)),
             log,
         })
+    }
+
+    #[test]
+    fn a_hand_over_removes_its_temporary_profile_before_direct_exit() {
+        let root = tempfile::tempdir().unwrap();
+        let log = Arc::new(LauncherLog::new(root.path()));
+        let profile = temporary_profile(root.path()).unwrap();
+        let path = profile.path().to_path_buf();
+        fs::write(path.join("profile-file"), b"temporary").unwrap();
+        let state = held_window(profile, log);
+        let slot = WindowSlot::default();
+        slot.replace(state.clone());
+        let mut exited = false;
+        exit_after_cleanup(&slot, || {
+            assert!(!path.exists());
+            assert!(slot.current().is_none());
+            assert!(lock(&state.watch.0).stopped);
+            assert!(lock(&state.temporary).is_none());
+            exited = true;
+        });
+        assert!(exited);
+    }
+
+    #[test]
+    fn the_hand_over_page_time_is_logged_once_and_flags_only_a_slow_page() {
+        for elapsed in [
+            Duration::ZERO,
+            HAND_OVER_PAGE_FLAG,
+            HAND_OVER_PAGE_FLAG + Duration::from_millis(1),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let log = LauncherLog::new(root.path());
+            let began = Instant::now();
+            let measurement = HandOverPage::new(Some(began));
+            measurement.ready(&log, began + elapsed);
+            measurement.ready(&log, began + Duration::from_secs(90));
+            let text = log.tail(10).join("\n");
+            assert_eq!(text.matches("handOverPage ").count(), 1);
+            assert!(text.contains(&format!("handOverPage {}", elapsed.as_millis())));
+            assert_eq!(
+                text.contains("exceeded its startup wait"),
+                elapsed > HAND_OVER_PAGE_FLAG
+            );
+        }
+        let root = tempfile::tempdir().unwrap();
+        let log = LauncherLog::new(root.path());
+        HandOverPage::new(None).ready(&log, Instant::now());
+        assert!(!log.tail(10).join("\n").contains("handOverPage"));
     }
 
     #[test]

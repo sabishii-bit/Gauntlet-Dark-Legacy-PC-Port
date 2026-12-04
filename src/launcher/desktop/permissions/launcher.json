@@ -21,6 +21,7 @@
         "allow-job-start",
         "allow-job-cancel",
         "allow-job-attach",
+        "allow-open-installed-launcher",
         "allow-open-location",
         "allow-open-link",
         "allow-diagnostics-copy",
@@ -185,6 +186,15 @@
       "commands": {
         "allow": [
           "job_attach"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-open-installed-launcher",
+      "description": "Allows open_installed_launcher from the main launcher page",
+      "commands": {
+        "allow": [
+          "open_installed_launcher"
         ]
       }
     },

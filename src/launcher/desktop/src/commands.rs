@@ -30,10 +30,10 @@ use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, Runtime, State, WebviewWindow};
 
 use crate::dialogs::{Dialogs, RefusingDialogs};
-use crate::events::{ChannelSink, UPDATE_STATUS, WindowJob};
+use crate::events::{ChannelSink, CopyStart, HandOver, UPDATE_STATUS, WindowJob, queue_hand_over};
 use crate::opening::{self, Opening, RefusingOpening};
 
-pub(crate) const COMMANDS: [&str; 27] = [
+pub(crate) const COMMANDS: [&str; 28] = [
     "session_open",
     "ui_ready",
     "folder_open",
@@ -51,6 +51,7 @@ pub(crate) const COMMANDS: [&str; 27] = [
     "job_start",
     "job_cancel",
     "job_attach",
+    "open_installed_launcher",
     "open_location",
     "open_link",
     "diagnostics_copy",
@@ -90,6 +91,7 @@ pub(crate) struct Services {
     pub(crate) session: Arc<Session>,
     dialogs: Arc<dyn Dialogs>,
     opening: Arc<dyn Opening>,
+    hand_over: Option<Arc<dyn HandOver>>,
     jobs: Arc<Mutex<Jobs>>,
     preferences: Arc<Mutex<()>>,
     update_started: AtomicBool,
@@ -112,6 +114,7 @@ impl Services {
             session,
             dialogs,
             opening,
+            hand_over: None,
             jobs: Arc::new(Mutex::new(Jobs::default())),
             preferences: Arc::new(Mutex::new(())),
             update_started: AtomicBool::new(false),
@@ -125,6 +128,15 @@ impl Services {
         } else {
             Err(problem(SessionError::Checking))
         }
+    }
+
+    fn hand_over<R: Runtime>(&self, app: &tauri::AppHandle<R>) -> Arc<dyn HandOver> {
+        self.hand_over.clone().unwrap_or_else(|| {
+            Arc::new(crate::window::WindowHandOver::new(
+                app.clone(),
+                self.session.clone(),
+            ))
+        })
     }
 }
 
@@ -186,6 +198,7 @@ pub(crate) fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             job_start,
             job_cancel,
             job_attach,
+            open_installed_launcher,
             open_location,
             open_link,
             diagnostics_copy,
@@ -476,6 +489,7 @@ async fn job_start<R: Runtime>(
         s.session.log().clone(),
         || {},
     ));
+    let hand_over = s.hand_over(window.app_handle());
     off_thread(&s.session, move |s| {
         let mut jobs = lock(&jobs);
         let index = jobs
@@ -490,6 +504,7 @@ async fn job_start<R: Runtime>(
         let sink = Arc::new(ChannelSink::new(
             move |event| events.send(event.clone()).is_ok(),
             job_window,
+            hand_over,
             s.log().clone(),
             jobs.plans[index].1.clone(),
         ));
@@ -545,6 +560,33 @@ async fn job_attach<R: Runtime>(
             jobs.active = Some((job_id, sink));
         }
         Ok(Attached { attached })
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn open_installed_launcher<R: Runtime>(
+    app: tauri::AppHandle<R>,
+    s: State<'_, Services>,
+    folder: String,
+) -> Result<(), LauncherError> {
+    s.allow("open_installed_launcher")?;
+    let folder = path(&folder)?;
+    let steps = s.hand_over(&app);
+    off_thread(&s.session, move |session| {
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        queue_hand_over(
+            steps,
+            session.log().clone(),
+            folder.as_path().to_path_buf(),
+            CopyStart::Installed,
+            move |answer| {
+                let _ = send.send(answer);
+            },
+        )?;
+        receive
+            .recv()
+            .map_err(|error| LauncherError::io(&io::Error::other(error)))?
     })
     .await?
 }
@@ -723,6 +765,7 @@ mod tests {
     use tauri::{Listener, Manager, WebviewWindow};
 
     use crate::dialogs::Dialogs;
+    use crate::events::{CopyStart, HandOver};
     use crate::opening::Opening;
 
     use super::{CHECKING_COMMANDS, COMMANDS, RunMode, Services, register};
@@ -817,11 +860,46 @@ mod tests {
         dialogs: Arc<ScriptedDialogs>,
         opening: Arc<RecordingOpening>,
         messages: Arc<Messages>,
+        hand_over: Arc<CommandHandOver>,
         root: tempfile::TempDir,
+    }
+
+    struct CommandHandOver {
+        session: Arc<Session>,
+        calls: Mutex<Vec<&'static str>>,
+    }
+
+    impl HandOver for CommandHandOver {
+        fn dispatch(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError> {
+            self.calls.lock().unwrap().push("dispatch");
+            work();
+            Ok(())
+        }
+
+        fn destroy_single_instance(&self) {
+            self.calls.lock().unwrap().push("destroy");
+        }
+
+        fn start_copy(&self, root: &Path, kind: CopyStart) -> Result<u32, LauncherError> {
+            self.calls.lock().unwrap().push("start");
+            assert_eq!(kind, CopyStart::Installed);
+            self.session.start_installed_launcher(root)
+        }
+
+        fn flush_log(&self) {
+            panic!("a refused copy must not reach flush");
+        }
+        fn exit(&self) {
+            panic!("a refused copy must not exit");
+        }
     }
 
     impl Harness {
         fn new(mode: RunMode) -> Self {
+            Self::with_platform(mode, None)
+        }
+
+        fn with_platform(mode: RunMode, platform: Option<Platform>) -> Self {
             let root = tempfile::tempdir().unwrap();
             let session = Arc::new(Session::new(
                 SessionEnv {
@@ -829,7 +907,7 @@ mod tests {
                     commit: None,
                     features: &[],
                     // With no target platform, an update request refuses before reaching a feed.
-                    platform: None,
+                    platform,
                     web_engine: None,
                     own: Ok(None),
                     own_path: None,
@@ -848,7 +926,13 @@ mod tests {
             ));
             let dialogs = Arc::new(ScriptedDialogs::default());
             let opening = Arc::new(RecordingOpening::default());
-            let services = Services::new(mode, session.clone(), dialogs.clone(), opening.clone());
+            let hand_over = Arc::new(CommandHandOver {
+                session: session.clone(),
+                calls: Mutex::new(Vec::new()),
+            });
+            let mut services =
+                Services::new(mode, session.clone(), dialogs.clone(), opening.clone());
+            services.hand_over = Some(hand_over.clone());
             let messages = Arc::new(Messages::default());
             let capture = messages.clone();
             let slot = Arc::new(crate::window::WindowSlot::default());
@@ -880,6 +964,7 @@ mod tests {
                 dialogs,
                 opening,
                 messages,
+                hand_over,
                 root,
             }
         }
@@ -1042,6 +1127,7 @@ mod tests {
             assert!(harness.dialogs.calls.lock().unwrap().is_empty());
             assert!(harness.opening.0.lock().unwrap().is_empty());
             assert!(harness.messages.values.lock().unwrap().is_empty());
+            assert!(harness.hand_over.calls.lock().unwrap().is_empty());
             assert_eq!(snapshot(harness.root.path()).unwrap(), before);
         }
     }
@@ -1116,6 +1202,7 @@ mod tests {
                 ("install_inspect", json!({"path":path})),
                 ("source_identify", json!({"path":path, "slot":"gamecube"})),
                 ("plan_recover", json!({"folder":path})),
+                ("open_installed_launcher", json!({"folder":path})),
                 ("expansions_status", json!({"folder":path})),
                 ("disc_icon", json!({"folder":path})),
                 ("open_location", json!({"folder":path, "kind":"gameFolder"})),
@@ -1124,6 +1211,7 @@ mod tests {
             }
         }
         assert!(harness.opening.0.lock().unwrap().is_empty());
+        assert!(harness.hand_over.calls.lock().unwrap().is_empty());
     }
 
     #[test]
@@ -1147,6 +1235,7 @@ mod tests {
                 json!({"source":native(&source), "folder":native(&folder)}),
             ),
             ("plan_recover", json!({"folder":native(&folder)})),
+            ("open_installed_launcher", json!({"folder":native(&folder)})),
             (
                 "plan_update",
                 json!({"folder":native(&folder), "from":"auto"}),
@@ -1177,6 +1266,72 @@ mod tests {
             ),
             "noRuntime",
         );
+    }
+
+    #[test]
+    fn open_installed_launcher_needs_the_copy() {
+        let platform = Platform::of_this_build().unwrap();
+        let harness = Harness::with_platform(RunMode::Window, Some(platform));
+        let folder = harness.folder("later");
+        InstallFixture::write(&folder, RuntimeFiles::standard(platform.as_str(), "2.0.0")).unwrap();
+        let copy = folder.join(gdl_install::installed_launcher_name(platform));
+        fs::write(&copy, b"synthetic launcher, never executed").unwrap();
+        harness.choose(&folder);
+        let offered = harness
+            .call(
+                "folder_open",
+                json!({"path":native(&folder), "purpose":"installation"}),
+            )
+            .unwrap();
+        assert!(
+            offered["problem"]["actions"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("openInstalledLauncher"))
+        );
+
+        // The command must judge the current file, not the page's earlier offer.
+        fs::remove_file(&copy).unwrap();
+        assert_rule(
+            harness.call("open_installed_launcher", json!({"folder":native(&folder)})),
+            "notOffered",
+        );
+        fs::create_dir(&copy).unwrap();
+        assert_rule(
+            harness.call("open_installed_launcher", json!({"folder":native(&folder)})),
+            "notOffered",
+        );
+        fs::remove_dir(&copy).unwrap();
+        let target = harness.folder("untouched");
+        fs::create_dir(&target).unwrap();
+        fs::write(target.join("kept.txt"), b"kept").unwrap();
+        let before = snapshot(&target).unwrap();
+        gdl_fixtures::link_folder(&copy, &target).unwrap();
+        assert_rule(
+            harness.call("open_installed_launcher", json!({"folder":native(&folder)})),
+            "notOffered",
+        );
+        assert_eq!(snapshot(&target).unwrap(), before);
+
+        let current = harness.installed("current");
+        fs::write(
+            current.join(gdl_install::installed_launcher_name(platform)),
+            b"synthetic launcher, never executed",
+        )
+        .unwrap();
+        harness.choose(&current);
+        assert_rule(
+            harness.call(
+                "open_installed_launcher",
+                json!({"folder":native(&current)}),
+            ),
+            "notOffered",
+        );
+        assert_eq!(
+            *harness.hand_over.calls.lock().unwrap(),
+            ["dispatch", "destroy", "start"].repeat(4)
+        );
+        assert!(harness.app.get_webview_window("main").is_some());
     }
 
     #[test]

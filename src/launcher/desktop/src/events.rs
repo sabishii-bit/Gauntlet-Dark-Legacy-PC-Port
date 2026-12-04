@@ -1,9 +1,11 @@
 //! Delivers job events to the page and reflects their progress in the window.
 
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use gdl_session::job::{JobEvent, JobSink, Unit};
+use gdl_session::error::LauncherError;
+use gdl_session::job::{JobEvent, JobResult, JobSink, Unit};
 use gdl_session::log::{LauncherLog, Level};
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -13,6 +15,78 @@ pub(crate) const UPDATE_STATUS: &str = "update-status";
 const WINDOW_LABEL: &str = "main";
 /// Tauri's taskbar count is a percentage, independent of the job's byte units.
 const TASKBAR_TOTAL: f64 = 100.0;
+
+/// A replacement waits for this process; a separately opened installation starts normally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CopyStart {
+    AfterUpdate,
+    Installed,
+}
+
+/// Process effects run on the window thread and can be recorded without starting a program.
+pub(crate) trait HandOver: Send + Sync {
+    fn dispatch(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError>;
+    fn destroy_single_instance(&self);
+    fn start_copy(&self, root: &Path, kind: CopyStart) -> Result<u32, LauncherError>;
+    fn flush_log(&self);
+    /// Removes the temporary profile before exiting directly; tests return from this step.
+    fn exit(&self);
+}
+
+/// A refused start leaves the window and its profile intact, with the typed refusal retained.
+fn hand_over(
+    steps: &dyn HandOver,
+    log: &LauncherLog,
+    root: &Path,
+    kind: CopyStart,
+) -> Result<(), LauncherError> {
+    steps.destroy_single_instance();
+    let pid = steps.start_copy(root, kind).inspect_err(|error| {
+        log.line(
+            Level::Error,
+            &format!("Hand-over refused: {}", error.detail),
+        );
+    })?;
+    log.line(Level::Info, &format!("handOver {pid}"));
+    steps.flush_log();
+    steps.exit();
+    Ok(())
+}
+
+/// Queues all ownership and process steps together, after the finished event was delivered.
+pub(crate) fn queue_hand_over(
+    steps: Arc<dyn HandOver>,
+    log: Arc<LauncherLog>,
+    root: PathBuf,
+    kind: CopyStart,
+    completed: impl FnOnce(Result<(), LauncherError>) + Send + 'static,
+) -> Result<(), LauncherError> {
+    let scheduled = steps.clone();
+    steps.dispatch(Box::new(move || {
+        completed(hand_over(scheduled.as_ref(), &log, &root, kind));
+    }))
+}
+
+fn needs_hand_over(event: &JobEvent) -> bool {
+    matches!(
+        event,
+        JobEvent::Finished {
+            result: Some(
+                JobResult::Updated {
+                    hand_over: true,
+                    ..
+                } | JobResult::Recovered {
+                    hand_over: true,
+                    ..
+                } | JobResult::AlreadyCurrent {
+                    hand_over: true,
+                    ..
+                }
+            ),
+            ..
+        }
+    )
+}
 
 /// The taskbar's measurable share, unknown duration, hold or idle state.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,6 +179,7 @@ pub(crate) struct ChannelSink {
 
 struct Shared {
     window: Arc<dyn JobWindow>,
+    hand_over: Arc<dyn HandOver>,
     log: Arc<LauncherLog>,
     folder: String,
     state: Mutex<DeliveryState>,
@@ -122,6 +197,7 @@ impl ChannelSink {
     pub(crate) fn new(
         channel: impl Fn(&JobEvent) -> bool + Send + Sync + 'static,
         window: Arc<dyn JobWindow>,
+        hand_over: Arc<dyn HandOver>,
         log: Arc<LauncherLog>,
         folder: String,
     ) -> Self {
@@ -130,6 +206,7 @@ impl ChannelSink {
             failed: AtomicBool::new(false),
             shared: Arc::new(Shared {
                 window,
+                hand_over,
                 log,
                 folder,
                 state: Mutex::new(DeliveryState {
@@ -182,7 +259,22 @@ impl JobSink for ChannelSink {
         }
         if finished {
             self.shared.window.install_changed(&self.shared.folder);
-            self.shared.window.close_if_asked();
+            if needs_hand_over(event) {
+                if let Err(error) = queue_hand_over(
+                    self.shared.hand_over.clone(),
+                    self.shared.log.clone(),
+                    PathBuf::from(&self.shared.folder),
+                    CopyStart::AfterUpdate,
+                    |_| {},
+                ) {
+                    self.shared.log.line(
+                        Level::Error,
+                        &format!("Queueing the hand-over failed: {}", error.detail),
+                    );
+                }
+            } else {
+                self.shared.window.close_if_asked();
+            }
         }
     }
 }
@@ -260,6 +352,53 @@ mod tests {
         closes: Mutex<usize>,
     }
 
+    #[derive(Default)]
+    struct RecordedHandOver {
+        calls: Mutex<Vec<&'static str>>,
+        roots: Mutex<Vec<(PathBuf, CopyStart)>>,
+        start_error: Option<LauncherError>,
+        dispatch_error: bool,
+        log: Option<Arc<LauncherLog>>,
+    }
+
+    impl HandOver for RecordedHandOver {
+        fn dispatch(&self, work: Box<dyn FnOnce() + Send>) -> Result<(), LauncherError> {
+            lock(&self.calls).push("dispatch");
+            if self.dispatch_error {
+                return Err(LauncherError::io(&std::io::Error::other(
+                    "queue unavailable",
+                )));
+            }
+            work();
+            Ok(())
+        }
+
+        fn destroy_single_instance(&self) {
+            lock(&self.calls).push("destroy");
+        }
+
+        fn start_copy(&self, root: &Path, kind: CopyStart) -> Result<u32, LauncherError> {
+            lock(&self.calls).push("start");
+            lock(&self.roots).push((root.into(), kind));
+            self.start_error.clone().map_or(Ok(123), Err)
+        }
+
+        fn flush_log(&self) {
+            lock(&self.calls).push("flush");
+            if let Some(log) = &self.log {
+                assert!(
+                    log.tail(10)
+                        .iter()
+                        .any(|line| line.ends_with("handOver 123"))
+                );
+            }
+        }
+
+        fn exit(&self) {
+            lock(&self.calls).push("exit");
+        }
+    }
+
     impl JobWindow for Recorded {
         fn taskbar(&self, state: Taskbar) {
             lock(&self.taskbar).push(state);
@@ -314,6 +453,7 @@ mod tests {
         let sink = ChannelSink::new(
             |_| true,
             window.clone(),
+            Arc::new(RecordedHandOver::default()),
             log(folder.path()),
             "install".into(),
         );
@@ -372,6 +512,7 @@ mod tests {
         let sink = ChannelSink::new(
             |_| true,
             window.clone(),
+            Arc::new(RecordedHandOver::default()),
             log(folder.path()),
             "install".into(),
         );
@@ -408,6 +549,7 @@ mod tests {
             let sink = ChannelSink::new(
                 |_| true,
                 window.clone(),
+                Arc::new(RecordedHandOver::default()),
                 log(folder.path()),
                 "plan-folder".into(),
             );
@@ -434,6 +576,7 @@ mod tests {
                 false
             },
             window.clone(),
+            Arc::new(RecordedHandOver::default()),
             log.clone(),
             "install".into(),
         );
@@ -491,6 +634,7 @@ mod tests {
                 false
             },
             window.clone(),
+            Arc::new(RecordedHandOver::default()),
             log(folder.path()),
             "install".into(),
         );
@@ -509,5 +653,197 @@ mod tests {
         assert_eq!(lock(&new_events)[0], started());
         assert!(matches!(lock(&new_events)[2], JobEvent::Finished { .. }));
         assert_eq!(*lock(&window.changed), ["install"]);
+    }
+
+    fn page_finished(id: &str) -> JobEvent {
+        gdl_session::check_states::page_states()
+            .into_iter()
+            .find(|state| state.id == id)
+            .unwrap()
+            .events
+            .unwrap()
+            .into_iter()
+            .find(|event| matches!(event, JobEvent::Finished { .. }))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_hand_over_destroys_the_instance_then_starts_the_copy_then_exits() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = log(folder.path());
+        let steps = RecordedHandOver {
+            log: Some(log.clone()),
+            ..Default::default()
+        };
+        for kind in [CopyStart::AfterUpdate, CopyStart::Installed] {
+            hand_over(&steps, &log, folder.path(), kind).unwrap();
+            assert_eq!(
+                std::mem::take(&mut *lock(&steps.calls)),
+                ["destroy", "start", "flush", "exit"]
+            );
+            assert_eq!(
+                std::mem::take(&mut *lock(&steps.roots)),
+                [(folder.path().into(), kind)]
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_hand_over_keeps_the_window() {
+        let folder = tempfile::tempdir().unwrap();
+        let log = log(folder.path());
+        let error = LauncherError::session(&SessionError::NotOffered);
+        let steps = RecordedHandOver {
+            start_error: Some(error.clone()),
+            ..Default::default()
+        };
+        assert_eq!(
+            hand_over(&steps, &log, folder.path(), CopyStart::AfterUpdate),
+            Err(error)
+        );
+        assert_eq!(*lock(&steps.calls), ["destroy", "start"]);
+        assert!(
+            log.tail(10)
+                .iter()
+                .any(|line| line.contains("Hand-over refused:"))
+        );
+        assert!(
+            !log.tail(10)
+                .iter()
+                .any(|line| line.contains("handOver 123"))
+        );
+    }
+
+    #[test]
+    fn a_recovery_s_hand_over_runs_the_same_steps() {
+        let recovered = page_finished("w13-hand-over");
+        assert!(matches!(&recovered, JobEvent::Finished {
+            result: Some(JobResult::Recovered { recovered, hand_over: true, .. }), ..
+        } if matches!(recovered.update,
+            gdl_session::view::recovery::UpdateRecoveryView::RolledBack { launcher_restored: true, .. })));
+        let mut updated = page_finished("w4-updated");
+        if let JobEvent::Finished {
+            result: Some(JobResult::Updated { hand_over, .. }),
+            ..
+        } = &mut updated
+        {
+            *hand_over = true;
+        } else {
+            panic!("updated page lost its result");
+        }
+        let JobEvent::Finished {
+            result:
+                Some(JobResult::Recovered {
+                    recovered: summary, ..
+                }),
+            ..
+        } = &recovered
+        else {
+            unreachable!()
+        };
+        let already_current = JobEvent::Finished {
+            outcome: Outcome::Succeeded,
+            changes: ChangesView::None,
+            result: Some(JobResult::AlreadyCurrent {
+                folder: "result-folder".into(),
+                version: "1.0.1".into(),
+                recovered: summary.clone(),
+                hand_over: true,
+            }),
+            error: None,
+        };
+        for mut event in [updated, recovered, already_current] {
+            for outcome in [Outcome::Succeeded, Outcome::Failed, Outcome::Cancelled] {
+                if let JobEvent::Finished {
+                    outcome: actual, ..
+                } = &mut event
+                {
+                    *actual = outcome;
+                }
+                let folder = tempfile::tempdir().unwrap();
+                let window = Arc::new(Recorded::default());
+                let steps = Arc::new(RecordedHandOver::default());
+                let delivered = steps.clone();
+                let sink = ChannelSink::new(
+                    move |_| {
+                        lock(&delivered.calls).push("finished");
+                        false
+                    },
+                    window.clone(),
+                    steps.clone(),
+                    log(folder.path()),
+                    folder.path().to_str().unwrap().into(),
+                );
+                let replacement = sink.reattach(|_| panic!("finished must not replay"));
+                sink.send(&event);
+                replacement.send(&event);
+                assert_eq!(
+                    *lock(&steps.calls),
+                    ["finished", "dispatch", "destroy", "start", "flush", "exit"]
+                );
+                assert_eq!(
+                    *lock(&steps.roots),
+                    [(folder.path().into(), CopyStart::AfterUpdate)]
+                );
+                assert_eq!(lock(&window.changed).len(), 1);
+                assert_eq!(*lock(&window.closes), 0);
+            }
+        }
+    }
+
+    #[test]
+    fn a_refused_or_unqueued_hand_over_does_not_close_a_waiting_window() {
+        for dispatch_error in [false, true] {
+            let folder = tempfile::tempdir().unwrap();
+            let log = log(folder.path());
+            let window = Arc::new(Recorded::default());
+            let steps = Arc::new(RecordedHandOver {
+                start_error: Some(LauncherError::session(&SessionError::NotOffered)),
+                dispatch_error,
+                ..Default::default()
+            });
+            let sink = ChannelSink::new(
+                |_| true,
+                window.clone(),
+                steps.clone(),
+                log.clone(),
+                folder.path().to_str().unwrap().into(),
+            );
+            sink.send(&page_finished("w13-hand-over"));
+            assert_eq!(*lock(&window.closes), 0);
+            assert!(!lock(&steps.calls).contains(&"exit"));
+            assert!(
+                log.tail(10)
+                    .iter()
+                    .any(|line| line.contains(if dispatch_error {
+                        "Queueing the hand-over failed:"
+                    } else {
+                        "Hand-over refused:"
+                    }))
+            );
+        }
+    }
+
+    #[test]
+    fn a_finished_job_without_hand_over_only_closes_if_asked() {
+        let folder = tempfile::tempdir().unwrap();
+        for event in [
+            page_finished("w4-updated"),
+            page_finished("w4-installed"),
+            finished(Outcome::Failed),
+        ] {
+            let window = Arc::new(Recorded::default());
+            let steps = Arc::new(RecordedHandOver::default());
+            let sink = ChannelSink::new(
+                |_| true,
+                window.clone(),
+                steps.clone(),
+                log(folder.path()),
+                "install".into(),
+            );
+            sink.send(&event);
+            assert!(lock(&steps.calls).is_empty());
+            assert_eq!(*lock(&window.closes), 1);
+        }
     }
 }
