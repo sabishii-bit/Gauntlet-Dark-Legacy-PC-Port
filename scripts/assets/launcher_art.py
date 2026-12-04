@@ -109,6 +109,8 @@ OUT = ROOT / "src" / "launcher" / "ui" / "art"
 OUTLINE = OUT.parent / "styles" / "outline.css"
 MANIFEST = HERE / "launcher_art.json"
 ZONES = HERE / "launcher_art_zones.json"
+ZONE_GRID_WIDTH = 360
+ZONE_GRID_HEIGHT = 225
 REQUIREMENTS = (("numpy", "numpy==2.5.4"), ("PIL", "Pillow==13.0.0"))
 SEED = 20261114
 np = None
@@ -2018,20 +2020,22 @@ def selected_names(names):
 def decode_zones(document):
     """Expand each row's alternating clear/occupied runs, starting with clear cells."""
     if (not isinstance(document, dict) or document.get("schema") != 1
-            or document.get("grid") != [360, 225] or not isinstance(document.get("groups"), dict)):
-        raise ValueError("zones: expected schema 1 and a 360 by 225 grid")
+            or document.get("grid") != [ZONE_GRID_WIDTH, ZONE_GRID_HEIGHT]
+            or not isinstance(document.get("groups"), dict)):
+        raise ValueError(f"zones: expected schema 1 and a {ZONE_GRID_WIDTH} by {ZONE_GRID_HEIGHT} grid")
     groups = document["groups"]
     if set(groups) != set(SHEETS.values()):
         raise ValueError("zones: groups must match the twelve sheets")
     decoded = {}
     for name, rows in groups.items():
-        if not isinstance(rows, list) or len(rows) != 225:
-            raise ValueError(f"zones {name}: expected 225 rows")
+        if not isinstance(rows, list) or len(rows) != ZONE_GRID_HEIGHT:
+            raise ValueError(f"zones {name}: expected {ZONE_GRID_HEIGHT} rows")
         expanded = []
         for index, runs in enumerate(rows):
             if (not isinstance(runs, list) or not runs
-                    or any(type(run) is not int or run < 0 for run in runs) or sum(runs) != 360):
-                raise ValueError(f"zones {name} row {index}: runs must sum to 360")
+                    or any(type(run) is not int or run < 0 for run in runs)
+                    or sum(runs) != ZONE_GRID_WIDTH):
+                raise ValueError(f"zones {name} row {index}: runs must sum to {ZONE_GRID_WIDTH}")
             row = []
             for run_index, count in enumerate(runs):
                 row.extend([run_index % 2] * count)
