@@ -1,6 +1,11 @@
 /** Holds session views without giving a page authority beyond native commands. */
 
 import * as ipc from "./ipc.js";
+import { el, say } from "./dom.js";
+import { tech } from "./components/tech.js";
+
+/** A refused or unanswered clipboard falls back to selected, copyable text. */
+const COPY_WAIT = 1_000;
 
 /** The current views; nested views are replaced together so readers can compare them. */
 export let state = initial();
@@ -9,6 +14,7 @@ const jobListeners = new Set();
 let queued = false;
 let folderRead = 0;
 let gameLaunch = 0;
+let copyRead = 0;
 
 function initial() {
   return {
@@ -141,6 +147,7 @@ export async function act(action, context = {}) {
   if (context.actions?.[action]) return context.actions[action]();
   const folder = context.folder ?? state.folder?.path ?? null;
   switch (action) {
+    case "copyDetails": return copyDetails(folder, context);
     case "retry": return context.retry ? context.retry() : refreshFolder(true);
     case "openInstalledLauncher": return ipc.call("open_installed_launcher", { folder });
     case "openReleases": return ipc.call("open_link", { id: "releases" });
@@ -153,4 +160,38 @@ export async function act(action, context = {}) {
     }
     default: throw new TypeError("An action needs its page continuation");
   }
+}
+
+async function copyDetails(folder, context) {
+  const request = ++copyRead;
+  const container = context.container ?? document.querySelector("#gdl-root .gdl-scroller");
+  const current = () => request === copyRead && container?.isConnected && (context.isCurrent?.() ?? true);
+  if (!current()) return null;
+  const details = await (context.bridge ?? ipc).call("diagnostics_copy", { folder, lastError: context.error ?? null });
+  if (!current() || !details) return null;
+  let copied = false;
+  let timer;
+  try {
+    const clipboard = context.clipboard ?? navigator.clipboard;
+    await Promise.race([clipboard.writeText(details.text), new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("The clipboard did not answer")), COPY_WAIT);
+    })]);
+    copied = true;
+  } catch {
+    // A denied clipboard must leave the same text reachable by the keyboard.
+  } finally { clearTimeout(timer); }
+  if (!current()) return null;
+  container.querySelector(":scope > [data-copy-details]")?.remove();
+  const result = el("div", { "data-copy-details": true });
+  result.append(say(el("p", { class: "gdl-ink gdl-small gdl-floor", role: "status" }),
+    copied ? "common.copied" : "common.copyManually"));
+  container.append(result);
+  if (!copied) {
+    const frame = tech(details.text, "common.copyText", { focus: "copy-details-text", scroll: true });
+    result.append(frame);
+    const region = frame.firstElementChild;
+    region.focus();
+    window.getSelection()?.selectAllChildren(region);
+  }
+  return details;
 }

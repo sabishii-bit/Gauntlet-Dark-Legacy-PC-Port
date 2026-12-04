@@ -726,3 +726,494 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
     }
   });
 });
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const [store, router, ipc, welcome, about] = await Promise.all([
+    import(new URL("js/store.js", location.href)),
+    import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+    import(new URL("js/pages/w1.js", location.href)),
+    import(new URL("js/pages/w17.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const base = states.find(view => view.id === "w1");
+  const aboutView = states.find(view => view.id === "w17");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const root = () => document.getElementById("gdl-root");
+  const action = (id, host = root()) => host.querySelector(`[data-focus="${id}"]`);
+  const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+
+  /** Attaches a page with synthetic command answers and keeps its cleanup paired. */
+  async function mounted(module, view, options, task) {
+    await window.gdlCheck.show(view);
+    const page = module.render({ ...store.state, checking: false, ...options });
+    root().replaceChildren(page.body);
+    const cleanup = page.mount?.();
+    try { await task(page.body); }
+    finally { cleanup?.(); await window.gdlCheck.show(base); }
+  }
+
+  await test("welcome.and_about_check_views_do_not_start_native_work", async () => {
+    const before = ipc.calls().length;
+    for (const view of states.filter(view => ["W1", "W17"].includes(view.page))) {
+      await window.gdlCheck.show(view);
+      equal(ipc.calls().length, before);
+      equal(root().querySelectorAll("h1").length, 1);
+      equal(window.gdlCheck.missingStrings(), []);
+    }
+  });
+
+  await test("welcome.details_control_the_explanation_and_have_one_selected_action", async () => {
+    await window.gdlCheck.show(base);
+    equal(root().querySelectorAll("header").length, 0);
+    equal(root().querySelectorAll(".is-sel").length, 1);
+    equal(action("install").classList.contains("is-sel"), true);
+    equal(action("details").getAttribute("aria-controls"), "w1-said");
+    equal(action("details").getAttribute("aria-expanded"), "false");
+    action("details").click();
+    await settled();
+    equal(action("details").getAttribute("aria-expanded"), "true");
+    assert(document.getElementById("w1-said").textContent.includes(words("page.w1.details.alpha")),
+      "The expanded explanation lost its installation boundary");
+    assert(action("which-files"), "The expanded explanation has no file guidance");
+    action("details").click();
+    await settled();
+    equal(action("details").getAttribute("aria-expanded"), "false");
+    equal(action("which-files"), null);
+  });
+
+  await test("welcome.remembered_installations_do_not_add_a_menu", async () => {
+    await window.gdlCheck.show(base);
+    const ordinary = root().querySelector("main").textContent;
+    await window.gdlCheck.show(states.find(view => view.id === "w1-known-installations"));
+    equal(root().querySelector("main").textContent, ordinary);
+  });
+
+  await test("welcome.install_uses_only_an_explicit_directory_or_the_suggestion", async () => {
+    for (const startedBy of ["directory", "default", "ownFolder", "list"]) {
+      const view = copy(base);
+      view.session.startedBy = startedBy;
+      view.session.start.path = "/synthetic/explicit";
+      view.session.start.suggested = "/synthetic/suggested";
+      await window.gdlCheck.show(view);
+      action("install").click();
+      equal(router.current().id, "w2");
+      equal(store.state.install.folder, startedBy === "directory" ? "/synthetic/explicit" : "/synthetic/suggested");
+    }
+  });
+
+  await test("welcome.a_cancelled_location_keeps_the_page_and_its_choice", async () => {
+    const calls = [];
+    await mounted(welcome, base, { bridge: { call: async (name, args = {}) => {
+      calls.push({ name, args }); return { chosen: null, found: null };
+    } } }, async host => {
+      const before = copy(store.state.ui.locate);
+      action("installed", host).click();
+      await settled();
+      equal(calls, [{ name: "install_locate", args: {} }]);
+      equal(router.current().id, "w1");
+      equal(store.state.ui.locate, before);
+    });
+  });
+
+  await test("welcome.a_missing_suggestion_reads_the_default_before_leaving", async () => {
+    const view = copy(base);
+    view.session.start.suggested = null;
+    const calls = [];
+    await mounted(welcome, view, { bridge: { call: async name => {
+      calls.push(name); return { path: "/synthetic/default" };
+    } } }, async host => {
+      action("install", host).click();
+      await settled();
+      equal(calls, ["install_default"]);
+      equal(router.current().id, "w2");
+      equal(store.state.install.folder, "/synthetic/default");
+    });
+  });
+
+  await test("welcome.a_refused_chooser_keeps_its_offered_retry", async () => {
+    let attempts = 0;
+    const failure = { code: "internal", rule: "refused", args: {}, actions: ["retry"], detail: "synthetic chooser refusal" };
+    await mounted(welcome, base, { bridge: { call: async () => {
+      attempts += 1;
+      if (attempts === 1) throw failure;
+      return { chosen: null, found: null };
+    } } }, async host => {
+      action("installed", host).click();
+      await settled();
+      assert(host.querySelector('[role="alert"]'), "A refused chooser remained silent");
+      equal(host.querySelectorAll(".is-sel").length, 1);
+      action("w1-error-retry", host).click();
+      await settled();
+      equal(attempts, 2);
+      equal(host.querySelector('[role="alert"]'), null);
+      equal(router.current().id, "w1");
+    });
+  });
+
+  await test("welcome.a_chosen_empty_folder_offers_install_there", async () => {
+    const chosen = "/synthetic/<chosen> folder";
+    await mounted(welcome, base, { bridge: { call: async () => ({ chosen, found: null }) } }, async host => {
+      action("installed", host).click();
+      await settled();
+      equal(store.state.ui.locate, { chosen, found: null });
+      equal(root().querySelector(".gdl-path").textContent, chosen);
+      equal(root().querySelector("chosen"), null);
+      action("install-there").click();
+      equal(router.current().id, "w2");
+      equal(store.state.install.folder, chosen);
+    });
+  });
+
+  await test("welcome.a_found_installation_routes_every_folder_mode", async () => {
+    for (const [mode, destination] of [["install", "w1"], ["update", "w5"], ["olderLauncher", "w5"],
+      ["launch", "w5"], ["recover", "w13"], ["invalid", "w14"], ["alphaFolder", "w14"]]) {
+      const found = { ...copy(base.session.start), path: "/synthetic/found", mode };
+      await mounted(welcome, base, { bridge: { call: async () => ({ chosen: found.path, found }) } }, async host => {
+        action("installed", host).click();
+        await settled();
+        equal(router.current().id, destination);
+        equal(store.state.folder, found);
+      });
+    }
+  });
+
+  await test("welcome.a_late_location_cannot_replace_the_page_left_behind", async () => {
+    let finish;
+    await mounted(welcome, base, { bridge: { call: () => new Promise(resolve => { finish = resolve; }) } }, async host => {
+      action("installed", host).click();
+      router.go("w17");
+      const folder = store.state.folder;
+      finish({ chosen: "/synthetic/late", found: { ...copy(folder), mode: "recover" } });
+      await settled();
+      equal(router.current().id, "w17");
+      assert(store.state.folder === folder, "A late folder reply replaced the current folder");
+    });
+  });
+
+  await test("welcome.which_files_lists_only_the_visible_expansions", async () => {
+    for (const expansionsShown of [false, true]) {
+      const view = copy(states.find(view => view.id === "w1-which-files"));
+      view.session.expansionsShown = expansionsShown;
+      await window.gdlCheck.show(view);
+      const modal = document.getElementById("which-files-dialog");
+      assert(modal?.open, "The requested file guidance did not open");
+      for (const key of ["gamecube", "never", "read"]) {
+        assert(modal.textContent.includes(words(`dialog.which.${key}`)), "A required file rule is missing");
+      }
+      for (const key of ["n64", "dreamcast"]) {
+        equal(modal.textContent.includes(words(`dialog.which.${key}`)), expansionsShown);
+      }
+      equal(root().querySelectorAll(".is-sel").length, 1);
+      assert(modal.contains(document.activeElement), "File guidance did not take safe focus");
+      modal.dispatchEvent(new Event("cancel", { cancelable: true }));
+      await settled();
+      equal(document.querySelector("dialog[open]"), null);
+      store.set({ update: { state: "checking" } });
+      await settled();
+      equal(document.querySelector("dialog[open]"), null);
+    }
+  });
+
+  await test("welcome.which_files_returns_focus_to_the_trigger", async () => {
+    await window.gdlCheck.show(states.find(view => view.id === "w1-details"));
+    action("which-files").focus();
+    action("which-files").click();
+    await settled();
+    const modal = document.getElementById("which-files-dialog");
+    modal.querySelector(".is-sel").click();
+    await settled();
+    equal(document.activeElement.dataset.focus, "which-files");
+    equal(root().querySelectorAll(".is-sel").length, 1);
+  });
+
+  await test("about.metadata_is_optional_and_technical_values_stay_literal", async () => {
+    const view = copy(aboutView);
+    view.session.launcher.commit = "<commit>";
+    view.session.launcher.platform = "linux-x64";
+    view.session.launcher.webEngine = "<engine>";
+    await window.gdlCheck.show(view);
+    const text = root().querySelector("main").textContent;
+    for (const expected of ["Built from <commit>", "On Linux", "Web view: <engine>", "Game 1.0.0-beta"]) {
+      assert(text.includes(expected), "About lost supplied metadata");
+    }
+    equal(root().querySelector("commit, engine"), null);
+    view.session.launcher.commit = null;
+    view.session.launcher.platform = null;
+    view.session.launcher.webEngine = null;
+    view.folder.inspection.installation = null;
+    await window.gdlCheck.show(view);
+    const absent = root().querySelector("main").textContent;
+    for (const unwanted of ["Built from", "Web view:", "Game 1.0.0-beta", "undefined", "null"]) {
+      assert(!absent.includes(unwanted), "About invented absent metadata");
+    }
+  });
+
+  await test("about.runtime_notices_keep_their_names_and_exact_text", async () => {
+    const view = copy(aboutView);
+    const notice = { name: "<component>", text: "  <b>literal</b>\n\tsecond line\n" };
+    view.licences = [notice];
+    await window.gdlCheck.show(view);
+    const read = action("read-licence-0");
+    equal(read.getAttribute("aria-label"), words("page.w17.readLicence", { name: notice.name }));
+    equal(read.getAttribute("aria-expanded"), "false");
+    const frame = document.getElementById(read.getAttribute("aria-controls"));
+    assert(frame, "The licence control refers to a missing region");
+    read.click();
+    await settled();
+    equal(read.getAttribute("aria-expanded"), "true");
+    equal(frame.querySelector(".gdl-tech").textContent, notice.text);
+    equal(frame.querySelector("b"), null);
+    equal(frame.querySelector(".gdl-tech").getAttribute("aria-label"),
+      words("page.w17.licenceText", { name: notice.name }));
+    equal(frame.querySelector(".gdl-tech").classList.contains("gdl-tech-scroll"), true);
+    read.click();
+    equal(read.getAttribute("aria-expanded"), "false");
+    equal(root().querySelector("component"), null);
+  });
+
+  await test("about.only_an_empty_notice_reply_says_the_file_has_none", async () => {
+    for (const licences of [null, []]) {
+      await window.gdlCheck.show({ ...copy(aboutView), licences });
+      equal(root().querySelector("main").textContent.includes(words("page.w17.noLicences")), Array.isArray(licences));
+    }
+  });
+
+  await test("about.notices_load_once_without_closing_the_font_being_read", async () => {
+    const calls = [];
+    let finish;
+    await mounted(about, { ...copy(aboutView), licences: null }, {
+      bridge: { call: name => {
+        calls.push(name); return new Promise(resolve => { finish = resolve; });
+      } },
+      fetchText: async () => new Response("synthetic font notice", { headers: { "Content-Type": "text/plain" } }),
+    }, async host => {
+      equal(calls, ["license_texts"]);
+      assert(!host.textContent.includes(words("page.w17.noLicences")), "Pending notices were called absent");
+      const read = action("read-font-0", host);
+      read.click();
+      await settled();
+      read.focus();
+      const frame = document.getElementById(read.getAttribute("aria-controls"));
+      finish([]);
+      await settled();
+      assert(root().textContent.includes(words("page.w17.noLicences")), "An empty reply was not explained");
+      assert(read.isConnected && frame.isConnected, "Runtime notices replaced the font being read");
+      equal(read.getAttribute("aria-expanded"), "true");
+      equal(frame.querySelector(".gdl-tech").textContent, "synthetic font notice");
+      assert(document.activeElement === read, "Runtime notices took focus from the font being read");
+      store.set({ update: { state: "checking" } });
+      await settled();
+      equal(calls, ["license_texts"]);
+    });
+  });
+
+  await test("about.failed_notice_reads_remain_visible_and_are_not_called_empty", async () => {
+    const failure = { code: "internal", rule: "refused", args: {}, actions: [], detail: "synthetic notice refusal" };
+    await mounted(about, { ...copy(aboutView), licences: null }, { bridge: { call: async () => { throw failure; } } }, async host => {
+      await settled();
+      assert(host.querySelector('[role="alert"]'), "A failed notice read remained silent");
+      assert(!host.textContent.includes(words("page.w17.noLicences")), "A failed read was called empty");
+      equal(store.state.licences, null);
+    });
+  });
+
+  await test("about.late_native_notices_cannot_change_another_page", async () => {
+    let finish;
+    await mounted(about, { ...copy(aboutView), licences: null }, { bridge: { call: () => new Promise(resolve => { finish = resolve; }) } }, async () => {
+      router.go("w1");
+      finish([{ name: "late", text: "late synthetic licence" }]);
+      await settled();
+      equal(router.current().id, "w1");
+      equal(store.state.licences, null);
+      assert(!root().textContent.includes("late synthetic licence"), "A late notice reached another page");
+    });
+  });
+
+  await test("about.links_are_fixed_command_ids", async () => {
+    const calls = [];
+    await mounted(about, aboutView, { bridge: { call: async (name, args) => { calls.push({ name, args }); } } }, async host => {
+      action("open-source", host).click();
+      action("open-project", host).click();
+      await settled();
+      equal(calls, [{ name: "open_link", args: { id: "source" } }, { name: "open_link", args: { id: "project" } }]);
+    });
+  });
+
+  await test("about.a_retried_link_clears_the_refusal_and_restores_its_selected_action", async () => {
+    const calls = [];
+    const failure = { code: "internal", rule: "refused", args: {}, actions: ["retry"], detail: "synthetic link refusal" };
+    await mounted(about, aboutView, { bridge: { call: async (name, args) => {
+      calls.push({ name, args });
+      if (calls.length === 1) throw failure;
+      return null;
+    } } }, async host => {
+      action("open-source", host).click();
+      await settled();
+      assert(host.querySelector('[role="alert"]'), "The link refusal was not shown");
+      equal(host.querySelectorAll(".is-sel").length, 1);
+      action("w17-error-retry", host).click();
+      await settled();
+      equal(calls, [{ name: "open_link", args: { id: "source" } }, { name: "open_link", args: { id: "source" } }]);
+      equal(host.querySelector('[role="alert"]'), null);
+      equal(host.querySelectorAll(".is-sel").length, 1);
+      equal(action("open-source", host).classList.contains("is-sel"), true);
+    });
+  });
+
+  await test("about.retried_notices_clear_the_refusal_and_restore_the_selected_action", async () => {
+    const calls = [];
+    const failure = { code: "internal", rule: "refused", args: {}, actions: ["retry"], detail: "synthetic notice refusal" };
+    await mounted(about, { ...copy(aboutView), licences: null }, { bridge: { call: async name => {
+      calls.push(name);
+      if (calls.length === 1) throw failure;
+      return [];
+    } } }, async host => {
+      await settled();
+      assert(host.querySelector('[role="alert"]'), "The notice refusal was not shown");
+      equal(host.querySelectorAll(".is-sel").length, 1);
+      action("w17-licences-error-retry", host).click();
+      await settled();
+      equal(calls, ["license_texts", "license_texts"]);
+      equal(host.querySelector('[role="alert"]'), null);
+      assert(host.textContent.includes(words("page.w17.noLicences")), "The empty retry reply was not explained");
+      equal(host.querySelectorAll(".is-sel").length, 1);
+      equal(action("open-source", host).classList.contains("is-sel"), true);
+    });
+  });
+
+  await test("about.font_notices_use_fixed_paths_plain_text_and_named_disclosures", async () => {
+    const paths = ["fonts/NOTICE-AuntJudy.txt", "fonts/OFL-MedievalSharp.txt", "fonts/OFL-AlmendraSC-Regular.txt"];
+    const names = ["AuntJudy", "MedievalSharp", "Almendra SC"];
+    const requested = [];
+    const fetchText = async path => {
+      requested.push(String(path));
+      return new Response("  <notice>\nexact text\n", { headers: { "Content-Type": "text/plain; charset=utf-8" } });
+    };
+    await mounted(about, aboutView, { fetchText }, async host => {
+      for (let index = 0; index < paths.length; index += 1) {
+        const read = action(`read-font-${index}`, host);
+        equal(read.getAttribute("aria-label"), words(index ? "page.w17.readLicence" : "page.w17.readNotice", { name: names[index] }));
+        equal(read.getAttribute("aria-expanded"), "false");
+        read.click();
+        await settled();
+        equal(read.getAttribute("aria-expanded"), "true");
+        const frame = document.getElementById(read.getAttribute("aria-controls"));
+        equal(frame.querySelector(".gdl-tech").textContent, "  <notice>\nexact text\n");
+        equal(frame.querySelector("notice"), null);
+      }
+      equal(requested, paths);
+    });
+  });
+
+  await test("about.html_fallbacks_and_failed_font_reads_are_visible_refusals", async () => {
+    for (const response of [new Response("<html>fallback</html>", { headers: { "Content-Type": "text/html" } }),
+      new Response("missing", { status: 404, headers: { "Content-Type": "text/plain" } })]) {
+      await mounted(about, aboutView, { fetchText: async () => response }, async host => {
+        action("read-font-0", host).click();
+        await settled();
+        assert(host.querySelector('[role="alert"]'), "A failed font read remained silent");
+        assert(!host.textContent.includes("<html>fallback</html>"), "An HTML fallback was shown as a notice");
+      });
+    }
+  });
+
+  await test("about.leaving_during_a_notice_read_discards_its_reply", async () => {
+    let finish;
+    await mounted(about, aboutView, { fetchText: () => new Promise(resolve => { finish = resolve; }) }, async host => {
+      action("read-font-0", host).click();
+      router.go("w1");
+      finish(new Response("late synthetic notice", { headers: { "Content-Type": "text/plain" } }));
+      await settled();
+      equal(router.current().id, "w1");
+      assert(!root().textContent.includes("late synthetic notice"), "A stale notice appeared on another page");
+    });
+  });
+
+  await test("about.back_keeps_an_active_job", async () => {
+    const view = states.find(view => view.id === "w3-install");
+    await window.gdlCheck.show(view);
+    const job = store.state.job;
+    action("about").click();
+    equal(router.current().id, "w17");
+    action("back").click();
+    equal(router.current().id, "w3");
+    assert(store.state.job === job, "Opening About changed the active job");
+  });
+
+  await test("welcome.and_about_ignore_unrelated_job_and_update_changes", async () => {
+    for (const view of [base, aboutView]) {
+      await window.gdlCheck.show(view);
+      const heading = root().querySelector("h1");
+      store.set({ update: { state: "checking" }, job: { jobId: "synthetic-job", progress: { done: 3, total: 10 } } });
+      await settled();
+      assert(root().querySelector("h1") === heading, "Unrelated work replaced the page heading");
+    }
+  });
+
+  await test("details.copy_uses_the_supplied_error_and_reports_the_synthetic_clipboard", async () => {
+    const container = dom.el("div");
+    document.body.append(container);
+    const calls = [];
+    const copied = [];
+    const error = { code: "internal", rule: "refused", args: {}, actions: ["copyDetails"], detail: "synthetic error" };
+    const text = "  synthetic <diagnostic>\nexact text\n";
+    try {
+      await store.act("copyDetails", { folder: "/synthetic/game", error, container, isCurrent: () => true,
+        bridge: { call: async (name, args) => { calls.push({ name, args }); return { text }; } },
+        clipboard: { writeText: async value => { copied.push(value); } } });
+      equal(calls, [{ name: "diagnostics_copy", args: { folder: "/synthetic/game", lastError: error } }]);
+      equal(copied, [text]);
+      assert(container.textContent.includes(words("common.copied")), "Successful copying had no status");
+    } finally { container.remove(); }
+  });
+
+  await test("details.a_refused_clipboard_selects_exact_text_for_manual_copy", async () => {
+    const container = dom.el("div");
+    document.body.append(container);
+    const text = "  synthetic <diagnostic>\nexact text\n";
+    try {
+      await store.act("copyDetails", { folder: null, container, isCurrent: () => true,
+        bridge: { call: async () => ({ text }) },
+        clipboard: { writeText: async () => { throw new Error("synthetic clipboard refusal"); } } });
+      const region = container.querySelector(".gdl-tech");
+      assert(region, "Clipboard refusal lost the manual copy text");
+      equal(region.textContent, text);
+      equal(region.getAttribute("aria-label"), words("common.copyText"));
+      equal(region.querySelector("diagnostic"), null);
+      equal(window.getSelection().toString(), text);
+      assert(container.textContent.includes(words("common.copyManually")), "Clipboard refusal had no instruction");
+    } finally { window.getSelection().removeAllRanges(); container.remove(); }
+  });
+
+  await test("details.a_stale_copy_does_not_read_or_write_the_clipboard", async () => {
+    for (const detached of [false, true]) {
+      const container = dom.el("div");
+      if (!detached) document.body.append(container);
+      const calls = [];
+      try {
+        await store.act("copyDetails", { container, isCurrent: () => detached,
+          bridge: { call: async () => { calls.push("diagnostics"); return { text: "synthetic" }; } },
+          clipboard: { writeText: async () => { calls.push("clipboard"); } } });
+        equal(calls, []);
+      } finally { container.remove(); }
+    }
+    const container = dom.el("div");
+    document.body.append(container);
+    let finish;
+    let current = true;
+    const copied = [];
+    try {
+      const pending = store.act("copyDetails", { container, isCurrent: () => current,
+        bridge: { call: () => new Promise(resolve => { finish = resolve; }) },
+        clipboard: { writeText: async value => { copied.push(value); } } });
+      current = false;
+      finish({ text: "late synthetic diagnostics" });
+      await pending;
+      equal(copied, []);
+      equal(container.textContent, "");
+    } finally { container.remove(); }
+  });
+  await window.gdlCheck.show(base);
+});

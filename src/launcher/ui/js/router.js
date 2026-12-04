@@ -12,6 +12,7 @@ let params = {};
 let readKey = null;
 let shellKey = null;
 let unsubscribe = null;
+let unmount = null;
 
 /** Registers a statically imported page with the views that control its rendering. */
 export function register(id, module) {
@@ -94,6 +95,8 @@ function focusPage() {
 function render(id, fresh) {
   const root = document.getElementById("gdl-root");
   const kept = fresh ? null : remember(root);
+  unmount?.();
+  unmount = null;
   strings.resetUsed();
   page = moduleFor(id).render({ ...store.state, params, act: store.act });
   root.classList.toggle("gdl-bare", Boolean(page.bare));
@@ -136,6 +139,7 @@ function render(id, fresh) {
   shellKey = JSON.stringify(store.state.session?.launcher);
   if (kept) restore(root, kept);
   else { focusPage(); announce(page.name); }
+  unmount = page.mount?.() ?? null;
 }
 
 function watch() {
