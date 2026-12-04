@@ -20694,13 +20694,13 @@
           "rule": "olderLauncher",
           "args": {
             "installed": "1.0.1",
-            "running": "1.0.1"
+            "running": "1.0.0-beta"
           },
           "actions": [
             "openInstalledLauncher",
             "play"
           ],
-          "detail": "This launcher file (1.0.1) is older than the installation (1.0.1)"
+          "detail": "This launcher file (1.0.0-beta) is older than the installation (1.0.1)"
         },
         "canPlay": true,
         "canChange": false,
@@ -20728,7 +20728,7 @@
             "platform": "windows-x64",
             "disc": "GUNE5D",
             "discRevision": 0,
-            "launcher": "1.0.1",
+            "launcher": "1.0.0-beta",
             "relation": "older",
             "access": "writable"
           }
@@ -20758,13 +20758,13 @@
         "rule": "olderLauncher",
         "args": {
           "installed": "1.0.1",
-          "running": "1.0.1"
+          "running": "1.0.0-beta"
         },
         "actions": [
           "openInstalledLauncher",
           "play"
         ],
-        "detail": "This launcher file (1.0.1) is older than the installation (1.0.1)"
+        "detail": "This launcher file (1.0.0-beta) is older than the installation (1.0.1)"
       },
       "canPlay": true,
       "canChange": false,
@@ -20792,7 +20792,7 @@
           "platform": "windows-x64",
           "disc": "GUNE5D",
           "discRevision": 0,
-          "launcher": "1.0.1",
+          "launcher": "1.0.0-beta",
           "relation": "older",
           "access": "writable"
         }

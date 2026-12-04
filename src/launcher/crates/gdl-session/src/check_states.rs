@@ -1570,7 +1570,6 @@ fn expansion_folder(reason: Option<gdl_install::expansions::StatusReason>) -> Fo
         Some(StatusReason::InstallationNewer) => installed.access = Access::ReadOnly,
         Some(StatusReason::LauncherOlder) => {
             installed.version = NEXT_VERSION.into();
-            installed.launcher = NEXT_VERSION.into();
             installed.relation = Relation::Older;
         }
         _ => {}
@@ -2113,6 +2112,48 @@ mod tests {
     #[test]
     fn the_vocabulary_is_the_committed_golden() {
         golden(&vocabulary(), VOCABULARY_GOLDEN, "vocabulary");
+    }
+
+    #[test]
+    fn installation_versions_agree_with_the_inspecting_session() {
+        use std::cmp::Ordering;
+
+        use gdl_release::Version;
+
+        for state in page_states() {
+            let running = Version::parse(&state.session.launcher.version).unwrap();
+            for folder in std::iter::once(&state.session.start).chain(state.folder.iter()) {
+                let Some(installed) = &folder.inspection.installation else {
+                    continue;
+                };
+                assert_eq!(
+                    installed.launcher, state.session.launcher.version,
+                    "{}",
+                    state.id
+                );
+                let version = Version::parse(&installed.version).unwrap();
+                let relation = match running.cmp(&version) {
+                    Ordering::Less => "older",
+                    Ordering::Equal => "same",
+                    Ordering::Greater => "newer",
+                };
+                assert_eq!(installed.relation, relation, "{}", state.id);
+                if let Some(problem) = folder
+                    .problem
+                    .as_ref()
+                    .filter(|problem| problem.code == "launcher.older")
+                {
+                    assert_eq!(
+                        problem.args["running"],
+                        ArgValue::Text(installed.launcher.clone())
+                    );
+                    assert_eq!(
+                        problem.args["installed"],
+                        ArgValue::Text(installed.version.clone())
+                    );
+                }
+            }
+        }
     }
 
     #[test]
