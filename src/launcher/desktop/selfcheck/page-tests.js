@@ -28,6 +28,24 @@
     });
   }
 
+  /** Waits for the text itself because posted tasks do not order announcement timers. */
+  function waitForText(node, text) {
+    return new Promise((resolve, reject) => {
+      let timer;
+      const observer = new MutationObserver(check);
+      function finish(error) {
+        observer.disconnect();
+        clearTimeout(timer);
+        if (error) reject(error);
+        else resolve();
+      }
+      function check() { if (node.textContent === text) finish(); }
+      observer.observe(node, { childList: true, characterData: true, subtree: true });
+      timer = setTimeout(() => finish(new Error("The expected text was not published")), PAGE_TEST_WAIT);
+      check();
+    });
+  }
+
   /** Native range boundaries and text remain observable when hidden views have no rendered selection. */
   function selectionText(start, startOffset = 0, end = start, endOffset = start.childNodes.length) {
     const selection = window.getSelection();
@@ -89,7 +107,20 @@
       await next;
       equal(order, ["sync", "first", "nested", "task"]);
     });
-    const context = { test, assert, equal, rejects, format, strings, dom, taskTurn, selectionText };
+    await test("harness.text_wait_survives_task_turns_and_unrelated_mutations", async () => {
+      const node = document.createElement("span");
+      let published = false;
+      const pending = waitForText(node, "expected").then(() => { published = true; });
+      await taskTurn();
+      equal(published, false);
+      node.textContent = "not yet expected";
+      await taskTurn();
+      equal(published, false);
+      node.textContent = "expected";
+      await pending;
+      equal(published, true);
+    });
+    const context = { test, assert, equal, rejects, format, strings, dom, taskTurn, selectionText, waitForText };
     for (const group of window.gdlPageTestGroups) await group(context);
     await test("page.elapsed_time", () => `${(performance.now() - started).toFixed(1)} ms`);
     return checks;
@@ -1792,7 +1823,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   await window.gdlCheck.show(welcome);
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTurn }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTurn, waitForText }) => {
   const [store, router, ipc, task, progress, phases] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -2190,11 +2221,10 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
       store.jobEvent({ kind: "phase", id: "publish", unit: "none", cancellable: false });
       await settled();
       confirm.click();
-      await settled();
+      await waitForText(document.getElementById("gdl-live"), words("page.w3.cannotStop"));
       equal(calls, []);
       equal(store.state.job.finished, null);
-      assert(document.getElementById("gdl-live").textContent.includes(words("page.w3.cannotStop")),
-        "A stale Stop confirmation had no explanation");
+      equal(document.getElementById("gdl-live").textContent, words("page.w3.cannotStop"));
     });
   });
 
