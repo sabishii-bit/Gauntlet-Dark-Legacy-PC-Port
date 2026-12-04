@@ -1894,13 +1894,38 @@ mod tests {
         }
     }
 
+    /// Method-level test seams precede production code; only the test module ends this scan.
+    pub(super) fn production_source(source: &str) -> &str {
+        source.split_once("\nmod tests {").unwrap().0
+    }
+
     fn production_window_source() -> String {
-        include_str!("window.rs")
-            .split_once("#[cfg(test)]")
-            .unwrap()
-            .0
+        production_source(include_str!("window.rs"))
             .split_whitespace()
             .collect()
+    }
+
+    #[test]
+    fn production_source_keeps_code_after_test_helpers_and_excludes_the_test_module() {
+        for newline in ["\n", "\r\n"] {
+            let source = [
+                "fn before() {}",
+                "impl WindowSlot {",
+                "    #[cfg(test)]",
+                "    fn helper() {}",
+                "}",
+                "fn production_builder() {}",
+                "#[cfg(test)]",
+                "mod tests {",
+                "    fn test_only_builder() {}",
+                "}",
+            ]
+            .join(newline);
+            let production = production_source(&source);
+            assert!(production.contains("fn before() {}"));
+            assert!(production.contains("fn production_builder() {}"));
+            assert!(!production.contains("fn test_only_builder() {}"));
+        }
     }
 
     /// The mock runtime discards callbacks, so their registration is checked at its source.
@@ -2622,10 +2647,7 @@ pub(crate) mod game_tests {
         let startup = include_str!("startup.rs");
         assert!(startup.contains("app.run_return(crate::window::on_event)"));
         assert_eq!(GAME_WINDOW_LINGER, Duration::from_millis(300));
-        let source = include_str!("window.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
+        let source = super::tests::production_source(include_str!("window.rs"));
         assert!(source.contains("thread::sleep(GAME_WINDOW_LINGER)"));
         assert!(source.contains("window.destroy()"));
         assert!(!source.contains("window.close()"));
