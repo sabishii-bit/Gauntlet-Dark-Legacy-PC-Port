@@ -239,25 +239,45 @@ impl CheckRun {
         let worker = thread::Builder::new()
             .name("window-check".into())
             .spawn(move || {
-                let mut clock = lock(&run.clock.0);
-                while !clock.stopped && clock.terminal.is_none() {
-                    if clock.expired(began.elapsed()) {
-                        drop(clock);
-                        if let Ok(code) = run.complete(None) {
-                            app.exit(code.into());
-                        }
+                loop {
+                    if run.timeout(
+                        began.elapsed(),
+                        |report| run.complete(report),
+                        |code| app.exit(code.into()),
+                    ) {
                         return;
                     }
-                    clock = run
-                        .clock
-                        .1
-                        .wait_timeout(clock, wait.saturating_sub(began.elapsed()))
-                        .unwrap_or_else(|error| error.into_inner())
-                        .0;
+                    let clock = lock(&run.clock.0);
+                    if clock.stopped || clock.terminal.is_some() {
+                        return;
+                    }
+                    drop(
+                        run.clock
+                            .1
+                            .wait_timeout(clock, wait.saturating_sub(began.elapsed()))
+                            .unwrap_or_else(|error| error.into_inner()),
+                    );
                 }
             })?;
         *lock(&self.worker) = Some(worker);
         Ok(())
+    }
+
+    /// Report and exit actions share the worker's deadline without requiring a native loop.
+    fn timeout(
+        &self,
+        elapsed: Duration,
+        report: impl FnOnce(Option<SelfCheckReport>) -> Result<u8, LauncherError>,
+        exit: impl FnOnce(u8),
+    ) -> bool {
+        if !lock(&self.clock.0).expired(elapsed) {
+            return false;
+        }
+        // Completion checks the clock again, so a report or teardown can win this race.
+        if let Ok(code) = report(None) {
+            exit(code);
+        }
+        true
     }
 
     fn accepts_report(&self, mode: RunMode) -> bool {
@@ -874,29 +894,136 @@ mod tests {
 
     #[test]
     fn no_report_within_the_wait_exits_one() {
-        let args = WindowArgs {
+        let run = CheckRun::new(&WindowArgs {
             check_window: true,
             ..Default::default()
-        };
-        let mut clock = ReportClock::new(&args);
-        assert!(!clock.expired(CHECK_REPORT_WAIT - Duration::from_nanos(1)));
-        assert!(clock.expired(CHECK_REPORT_WAIT));
-        assert_eq!(exit_code(None), CHECK_SILENT);
-        clock.terminal = Some(CHECK_PASSED);
-        assert!(!clock.expired(CHECK_REPORT_WAIT));
+        })
+        .unwrap();
+        let mut output = Captured::default();
+        let mut errors = Captured::default();
+        let mut reports = 0;
+        let mut exits = Vec::new();
+        for (elapsed, expired) in [
+            (Duration::ZERO, false),
+            (CHECK_REPORT_WAIT - Duration::from_nanos(1), false),
+            (CHECK_REPORT_WAIT, true),
+            (CHECK_REPORT_WAIT + Duration::from_nanos(1), false),
+            (Duration::MAX, false),
+        ] {
+            assert_eq!(
+                run.timeout(
+                    elapsed,
+                    |report| {
+                        assert!(report.is_none());
+                        reports += 1;
+                        run.complete_to(report, None, &mut output, &mut errors)
+                    },
+                    |code| exits.push(code),
+                ),
+                expired,
+            );
+            let completed = usize::from(elapsed >= CHECK_REPORT_WAIT);
+            assert_eq!(reports, completed);
+            assert_eq!(exits.len(), completed);
+            assert_eq!(output.flushes, completed);
+        }
+        assert_eq!(exits, [CHECK_SILENT]);
+        let printed: serde_json::Value = serde_json::from_slice(&output.bytes).unwrap();
+        assert!(printed["report"].is_null());
+        assert_eq!(printed["exitCode"], CHECK_SILENT);
+        assert!(errors.bytes.is_empty());
+        assert_eq!(run.final_code(0), CHECK_SILENT);
+    }
+
+    #[test]
+    fn a_report_or_teardown_prevents_the_timeout_actions() {
+        for completed in [false, true] {
+            let run = CheckRun::new(&WindowArgs {
+                check_window: true,
+                ..Default::default()
+            })
+            .unwrap();
+            if completed {
+                run.complete_to(Some(report()), None, &mut Vec::new(), &mut Vec::new())
+                    .unwrap();
+            } else {
+                run.finish().unwrap();
+            }
+            for elapsed in [CHECK_REPORT_WAIT, Duration::MAX] {
+                assert!(!run.timeout(
+                    elapsed,
+                    |_| panic!("a finished check cannot report a timeout"),
+                    |_| panic!("a finished check cannot request another exit"),
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn a_report_or_teardown_racing_the_timeout_keeps_its_result() {
+        for completed in [false, true] {
+            let run = CheckRun::new(&WindowArgs {
+                check_window: true,
+                ..Default::default()
+            })
+            .unwrap();
+            let mut output = Vec::new();
+            let mut errors = Vec::new();
+            assert!(run.timeout(
+                CHECK_REPORT_WAIT,
+                |timeout| {
+                    if completed {
+                        run.complete_to(Some(report()), None, &mut output, &mut errors)
+                            .unwrap();
+                    } else {
+                        run.finish().unwrap();
+                    }
+                    run.complete_to(timeout, None, &mut output, &mut errors)
+                },
+                |_| panic!("a refused timeout cannot request an exit"),
+            ));
+            if completed {
+                let printed: serde_json::Value = serde_json::from_slice(&output).unwrap();
+                assert!(!printed["report"].is_null());
+                assert_eq!(printed["exitCode"], CHECK_PASSED);
+                assert_eq!(run.final_code(CHECK_SILENT), CHECK_PASSED);
+            } else {
+                assert!(output.is_empty());
+            }
+            assert!(errors.is_empty());
+        }
+    }
+
+    #[test]
+    fn only_a_measured_preview_has_a_report_deadline() {
         let preview = WindowArgs {
             preview: Some("w1".into()),
             ..Default::default()
         };
-        assert!(!ReportClock::new(&preview).expired(Duration::MAX));
+        let run = CheckRun::new(&preview).unwrap();
+        assert!(!run.timeout(
+            Duration::MAX,
+            |_| panic!("an unmeasured preview cannot time out"),
+            |_| panic!("an unmeasured preview cannot request an exit"),
+        ));
         let measured = WindowArgs {
             measure: Some(120),
             ..preview
         };
-        assert_eq!(
-            ReportClock::new(&measured).wait,
-            Some(CHECK_REPORT_WAIT + Duration::from_secs(120))
-        );
+        let run = CheckRun::new(&measured).unwrap();
+        let deadline = CHECK_REPORT_WAIT + Duration::from_secs(120);
+        assert!(!run.timeout(
+            deadline - Duration::from_nanos(1),
+            |_| panic!("a measured preview still has time to report"),
+            |_| panic!("a measured preview still has time to report"),
+        ));
+        let mut exits = Vec::new();
+        assert!(run.timeout(
+            deadline,
+            |report| run.complete_to(report, None, &mut Vec::new(), &mut Vec::new()),
+            |code| exits.push(code),
+        ));
+        assert_eq!(exits, [CHECK_SILENT]);
     }
 
     #[test]
