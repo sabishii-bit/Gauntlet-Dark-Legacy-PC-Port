@@ -58,7 +58,7 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
   const disclosures = new Map();
   const current = () => active && store.state.folder?.path === path;
   const permitted = () => current() && Boolean(store.state.session?.expansionsShown);
-  const offered = (expansion, action) => permitted()
+  const offered = (expansion, action) => permitted() && store.state.cardsFolder === path
     && store.state.cards?.find(value => value.expansion === expansion)?.actions.includes(action);
   const idle = () => !starting && !view.pending && !(store.state.job && !store.state.job.finished);
   const change = patch => { if (current()) { view = { ...view, ...patch }; store.set({}); } };
@@ -124,12 +124,12 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
       const request = ++reading;
       const folder = store.state.folder;
       const previous = store.state.cards;
-      const returned = preserveResult && (!store.state.job?.folder || store.state.job.folder === path)
+      const returned = preserveResult && store.state.resultFolder === path
         ? store.state.result?.card : null;
       try {
         const cards = await bridge.call("expansions_status", { folder: path });
         if (!permitted() || request !== reading || store.state.folder !== folder || store.state.cards !== previous || !cards) return;
-        store.set({ cards: mergeCard(cards, returned) });
+        store.set({ cards: mergeCard(cards, returned), cardsFolder: path });
       } catch (error) {
         if (current() && request === reading && store.state.folder === folder && store.state.cards === previous) fail(error, () => controller.read());
       }
@@ -285,7 +285,7 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
 
 /** Only expansion views, the ribbon and the local asynchronous state redraw this page. */
 export function reads(state) {
-  return [state.folder, state.cards, state.result, state.job?.kind, state.job?.finished, state.update,
+  return [state.folder, state.cards, state.cardsFolder, state.result, state.resultFolder, state.job?.kind, state.job?.finished, state.update,
     state.session?.expansionsShown, state.session?.offered, state.confirm, state.expansion, owner?.snapshot()];
 }
 
@@ -330,7 +330,7 @@ function iconCanvas(icon) {
 }
 
 /** Builds both cards from native views; check vectors can show a confirmation without consuming it. */
-export function render({ folder, cards = [], result, job, update, session, confirm, expansion, params = {},
+export function render({ folder, cards = [], cardsFolder, result, resultFolder, job, update, session, confirm, expansion, params = {},
   bridge = ipc, navigate = router.go, alert = router.alert,
   checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
   if (!owner?.current() || owner.path !== folder?.path || ownerBridge !== bridge || ownerChecking !== checking) {
@@ -346,9 +346,10 @@ export function render({ folder, cards = [], result, job, update, session, confi
   const title = word("page.w6.title", { tag: "h1", id: "w6-title", className: "gdl-title", size: 42 });
   body.append(title, line("page.w6.lede"));
   if (!folder.canChange) body.append(line("page.w6.olderLauncher"));
-  const resultLine = resultNotice(result, job);
+  const shownResult = resultFolder === folder.path ? result : null;
+  const resultLine = resultNotice(shownResult, job);
   if (resultLine) body.append(resultLine);
-  for (const [index, value] of (result?.notices ?? []).entries()) {
+  for (const [index, value] of (shownResult?.notices ?? []).entries()) {
     const id = `w6-notice-${index}`;
     body.append(notice(value, { id, detailsOpen: controller.details(id), onDetails: open => controller.remember(id, open) }));
   }
@@ -356,7 +357,7 @@ export function render({ folder, cards = [], result, job, update, session, confi
   const grid = el("div", { class: "gdl-cards" });
   let selected = false;
   for (const expansionId of session.expansionsShown ? ["n64", "dreamcast"] : []) {
-    const view = cards?.find(value => value.expansion === expansionId);
+    const view = cardsFolder === folder.path ? cards?.find(value => value.expansion === expansionId) : null;
     if (!view) continue;
     const failure = local.errorExpansion === expansionId ? errors(controller, body, `card-${expansionId}-error`, platform) : null;
     const choose = !selected && !local.error?.actions?.length && view.actions.some(action => action !== "leave");

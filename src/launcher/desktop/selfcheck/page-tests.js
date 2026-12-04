@@ -5904,6 +5904,104 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
     });
   });
 
+  await test("expansions.switching_installations_hides_old_cards_results_and_notices_until_the_new_status", async () => {
+    const view = fixture("w6-on");
+    const replacement = { ...view.folder, path: "/synthetic/replacement-game" };
+    const next = fixture("w6-absent").cards;
+    let finish;
+    await mounted(cards, view, name => {
+      if (name === "expansions_status") return new Promise(resolve => { finish = resolve; });
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ bridge, calls }) => {
+      const original = store.state.folder.path;
+      store.set({ result: { kind: "expansionInstalled", expansion: "n64", change: "add", card: view.cards[0],
+        notices: [{ source: "expansion", rule: "cleanupLeft", code: "io.failed", args: {}, detail: "Synthetic old cleanup" }] } });
+      await settled();
+      assert(root().querySelector("#w6-result"), "The original result was not displayed");
+      assert(root().querySelector("#w6-notice-0"), "The original notice was not displayed");
+      equal(store.state.cardsFolder, original);
+      equal(store.state.resultFolder, original);
+      const oldAction = named("card.action.off", cardNodes()[0]);
+      store.set({ folder: replacement });
+      await settled();
+      equal(cardNodes().length, 0);
+      equal(root().querySelector("#w6-result"), null);
+      equal(root().querySelector("#w6-notice-0"), null);
+      equal(store.state.cards, null);
+      equal(store.state.result, null);
+      const controller = cards.createController({ bridge, checking: false, navigate: () => {} });
+      try {
+        const pending = controller.read({ preserveResult: true });
+        await controller.cardAction("n64", "off");
+        oldAction.click();
+        await settled();
+        equal(calls, [{ name: "expansions_status", args: { folder: replacement.path } }]);
+        equal(cardNodes().length, 0);
+        finish(next);
+        await pending;
+        await settled();
+        equal(store.state.cards, next);
+        equal(store.state.cardsFolder, replacement.path);
+        equal(cardNodes().length, 2);
+        assert(named("card.action.add", cardNodes()[0]), "The replacement's card action was not shown");
+        equal(named("card.action.off", cardNodes()[0]), undefined);
+        equal(root().querySelector("#w6-result"), null);
+        equal(root().querySelector("#w6-notice-0"), null);
+      } finally { controller.dispose(); }
+    });
+  });
+
+  await test("expansions.a_late_status_from_the_old_installation_cannot_restore_its_cards", async () => {
+    let finish;
+    await controlled(cards, "w6-on", () => new Promise(resolve => { finish = resolve; }),
+      async ({ controller, view }) => {
+        const pending = controller.read();
+        const replacement = { ...view.folder, path: "/synthetic/other-installation" };
+        const next = fixture("w6-absent").cards;
+        store.set({ folder: replacement, cards: next });
+        finish(view.cards);
+        await pending;
+        equal(store.state.cards, next);
+        equal(store.state.cardsFolder, replacement.path);
+      });
+  });
+
+  await test("expansions.job_results_beat_old_same_folder_status_but_never_cross_installations", async () => {
+    const task = await import(new URL("js/pages/w3.js", location.href));
+    for (const differentFolder of [false, true]) {
+      let finish;
+      await controlled(cards, "w6-on", () => new Promise(resolve => { finish = resolve; }),
+        async ({ controller, view }) => {
+          const pending = controller.read();
+          const returned = { ...view.cards[0], cleanupPending: true };
+          const result = { kind: "expansionInstalled", expansion: "n64", change: "repair", card: returned, notices: [] };
+          const job = { jobId: "j-late-expansion", from: "w7", folder: view.folder.path, kind: "expansionInstall",
+            phase: null, progress: null, hold: null, finished: { outcome: "succeeded", result } };
+          if (differentFolder) {
+            const replacement = { ...view.folder, path: "/synthetic/other-installation" };
+            const next = fixture("w6-absent").cards;
+            store.set({ folder: replacement, cards: next });
+          }
+          const before = store.state.cards;
+          store.set({ job });
+          const completion = task.createController({ checking: true, navigate: () => {}, announce: () => {}, alert: () => {} });
+          try { completion.sync(store.state.job); } finally { completion.dispose(); }
+          finish(view.cards);
+          await pending;
+          if (differentFolder) {
+            assert(store.state.cards === before, "The old job replaced another installation's cards");
+            equal(store.state.result, null);
+            equal(store.state.cardsFolder, store.state.folder.path);
+          } else {
+            equal(store.state.cards.find(card => card.expansion === "n64"), returned);
+            equal(store.state.result, result);
+            equal(store.state.cardsFolder, view.folder.path);
+            equal(store.state.resultFolder, view.folder.path);
+          }
+        });
+    }
+  });
+
   await test("expansions.folder_refresh_reads_cards_again_without_repeating_a_confirmation", async () => {
     const view = fixture("w6-on");
     await controlled(cards, view, name => name === "expansions_status" ? view.cards : null,

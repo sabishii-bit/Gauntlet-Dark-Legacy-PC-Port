@@ -21,7 +21,7 @@ function initial() {
     session: null, folder: null,
     install: { folder: null, status: null, source: null, plan: null, dragging: false },
     job: null, update: null, updatePlan: null, notes: null, game: null, cards: null,
-    recovered: null, licences: null, confirm: null,
+    cardsFolder: null, resultFolder: null, recovered: null, licences: null, confirm: null,
     expansion: { expansion: null, change: null, source: null, plan: null }, result: null,
     ui: { detailsOpen: false, dialog: null, locate: null }, history: [],
   };
@@ -29,7 +29,14 @@ function initial() {
 
 /** Merges a view change, notifying readers once at the next microtask. */
 export function set(patch) {
-  state = { ...state, ...patch };
+  const folder = Object.hasOwn(patch, "folder") ? patch.folder?.path : state.folder?.path;
+  // A different installation cannot inherit another folder's cards, results or consent.
+  const bound = folder !== state.folder?.path
+    ? { cards: null, cardsFolder: null, result: null, resultFolder: null,
+      expansion: initial().expansion, confirm: null } : {};
+  if (Object.hasOwn(patch, "cards")) bound.cardsFolder = patch.cards ? (patch.cardsFolder ?? folder ?? null) : null;
+  if (Object.hasOwn(patch, "result")) bound.resultFolder = patch.result ? (patch.resultFolder ?? folder ?? null) : null;
+  state = { ...state, ...bound, ...patch };
   if (queued) return;
   queued = true;
   queueMicrotask(() => {

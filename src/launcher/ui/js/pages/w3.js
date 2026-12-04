@@ -130,8 +130,9 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
       seenFinish = job.finished;
       const end = job.finished;
       const result = end.result;
-      if (result) {
-        let cards = store.state.cards;
+      const resultFolder = job.folder ?? store.state.folder?.path;
+      if (result && resultFolder === store.state.folder?.path) {
+        let cards = store.state.cardsFolder === resultFolder ? store.state.cards : null;
         if (result.card) {
           cards = [...(cards ?? [])];
           const index = cards.findIndex(card => card.expansion === result.card.expansion);
@@ -139,7 +140,8 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
           else cards[index] = result.card;
         }
         // A stopped or refused change may already have recorded its check.
-        store.set({ result, cards, ...(result.recovered ? { recovered: result.recovered } : {}) });
+        store.set({ result, resultFolder, cards, cardsFolder: resultFolder,
+          ...(result.recovered ? { recovered: result.recovered } : {}) });
       }
       if (end.outcome === "cancelled") announce("page.w3.stopped");
       else if (end.outcome === "failed") {
