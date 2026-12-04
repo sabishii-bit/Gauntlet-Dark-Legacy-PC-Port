@@ -35,19 +35,22 @@
     const checks = [];
     async function test(id, task) {
       let timer;
+      let check;
       try {
-        await Promise.race([
+        const detail = await Promise.race([
           Promise.resolve().then(task),
           new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error("The page check timed out")), PAGE_TEST_WAIT);
           }),
         ]);
-        checks.push({ id, passed: true, detail: "" });
+        check = { id, passed: true, detail: typeof detail === "string" ? detail : "" };
       } catch (error) {
-        checks.push({ id, passed: false, detail: String(error) });
+        check = { id, passed: false, detail: String(error) };
       } finally {
         clearTimeout(timer);
       }
+      checks.push(check);
+      return check;
     }
     const context = { test, assert, equal, rejects, format, strings, dom };
     for (const group of window.gdlPageTestGroups) await group(context);
@@ -4164,9 +4167,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     await window.gdlCheck.show(view);
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
     equal(router.current().id, "w5");
-    router.go("w17");
+    router.go("w1");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
-    equal(router.current().id, "w17");
+    equal(router.current().id, "w1");
     await window.gdlCheck.show(view);
     root().querySelector('[data-focus="back"]').click();
     equal(router.current().id, "w5");
@@ -5819,4 +5822,482 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
   });
 
   await window.gdlCheck.show(fixture("w1"));
+});
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const [keys, store, router, ipc, dialogs, items, stacks] = await Promise.all([
+    import(new URL("js/keys.js", location.href)),
+    import(new URL("js/store.js", location.href)),
+    import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+    import(new URL("js/components/dialog.js", location.href)),
+    import(new URL("js/components/item.js", location.href)),
+    import(new URL("js/components/stack.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const fixture = id => copy(states.find(view => view.id === id));
+  const root = () => document.getElementById("gdl-root");
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const press = (key, options = {}, target = window) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const size = () => store.state.session.prefs.textSize;
+  const zoom = () => document.documentElement.style.getPropertyValue("--z");
+  const reply = textSize => ({ ...copy(store.state.session.prefs), textSize });
+  const modalFor = onSafe => dialogs.dialog({ id: "keys-confirm", title: "page.w1.name",
+    safe: "common.close", other: "common.play", onSafe, onOther: () => { throw new Error("An unsafe choice ran"); } });
+
+  async function controlled(task, { id = "w1", answer } = {}) {
+    keys.install()();
+    await window.gdlCheck.show(fixture(id));
+    const calls = [], announcements = [], alerts = [];
+    const bridge = { call: async (name, args) => {
+      calls.push({ name, args: copy(args) });
+      assert(name === "prefs_set", `Unexpected keyboard command ${name}`);
+      return answer ? answer(name, args, calls) : reply(args.patch.textSize);
+    } };
+    const stop = keys.install({ bridge,
+      announce: (key, args) => announcements.push({ key, args }),
+      alert: (key, args) => alerts.push({ key, args }) });
+    try { await task({ calls, announcements, alerts, stop }); }
+    finally {
+      stop();
+      await window.gdlCheck.show(fixture("w1"));
+      keys.install();
+    }
+  }
+
+  await test("keys.escape_closes_a_dialog_then_details_then_goes_back", () => controlled(async ({ calls }) => {
+    const details = root().querySelector('.gdl-details[aria-expanded="true"]');
+    assert(details, "The open Details fixture is missing its control");
+    let safe = 0;
+    const modal = modalFor(() => { safe += 1; });
+    root().append(modal);
+    try {
+      dialogs.showDialog(modal, details);
+      assert(press("Escape").defaultPrevented, "Escape reached browser navigation");
+      equal(safe, 1);
+      equal(modal.open, false);
+      assert(document.activeElement === details, "Focus did not reach the expected control");
+      equal(store.state.ui.detailsOpen, true);
+      equal(router.current().id, "w2");
+      press("Escape");
+      await settled();
+      equal(store.state.ui.detailsOpen, false);
+      equal(router.current().id, "w2");
+      press("Escape");
+      equal(router.current().id, "w1");
+      press("Escape");
+      equal(router.current().id, "w1");
+      equal(calls, []);
+    } finally { if (modal.open) modal.close(); modal.remove(); }
+  }, { id: "w2-details" }));
+
+  await test("keys.escape_uses_the_pages_back_action_before_history", () => controlled(async () => {
+    router.go("w17");
+    equal(router.current().id, "w17");
+    press("Escape");
+    equal(router.current().id, "w1");
+    await window.gdlCheck.show(fixture("w8"));
+    equal(store.state.history, []);
+    press("Escape");
+    equal(router.current().id, "w5");
+    await window.gdlCheck.show(fixture("w7-empty"));
+    press("Escape");
+    equal(router.current().id, "w6");
+  }));
+
+  await test("keys.escape_closes_the_focused_disclosure_without_losing_its_callback", () => controlled(async () => {
+    const changed = [];
+    function disclosure(id) {
+      const text = dom.el("div", { id, tabindex: "0" }, "Synthetic detail");
+      const button = items.item("common.details", { focus: id, expanded: true, controls: id,
+        onActivate: () => { changed.push(id); text.hidden = true; button.setAttribute("aria-expanded", "false"); } });
+      return { text, button, host: dom.el("section", {}, [button, text]) };
+    }
+    const first = disclosure("keys-first-detail");
+    const focused = disclosure("keys-focused-detail");
+    const hidden = disclosure("keys-hidden-detail");
+    hidden.host.hidden = true;
+    const host = dom.el("section", {}, [hidden.host, first.host, focused.host]);
+    root().append(host);
+    try {
+      focused.text.focus();
+      press("Escape");
+      equal(changed, ["keys-focused-detail"]);
+      assert(document.activeElement === focused.button, "Focus did not reach the expected control");
+      equal(first.text.hidden, false);
+      press("Escape");
+      equal(changed, ["keys-focused-detail", "keys-first-detail"]);
+      equal(hidden.text.hidden, false);
+      equal(router.current().id, "w1");
+    } finally { host.remove(); }
+  }));
+
+  await test("keys.arrows_move_within_a_stack_and_stop_at_its_ends", () => controlled(async () => {
+    const first = items.item("common.play");
+    const waiting = items.item("common.details", { waiting: true, describedBy: "keys-wait-reason" });
+    const last = items.item("common.close");
+    const group = stacks.stack([first, waiting, last, dom.el("p", { id: "keys-wait-reason" }, "Synthetic wait")]);
+    root().append(group);
+    try {
+      first.focus();
+      for (const key of ["ArrowUp", "ArrowLeft"]) {
+        assert(press(key).defaultPrevented, `${key} scrolled the page`);
+        assert(document.activeElement === first, "Focus did not reach the expected control");
+      }
+      press("ArrowDown"); assert(document.activeElement === waiting, "Focus did not reach the expected control");
+      equal(waiting.disabled, false);
+      press("ArrowRight"); assert(document.activeElement === last, "Focus did not reach the expected control");
+      for (const key of ["ArrowDown", "ArrowRight"]) {
+        assert(press(key).defaultPrevented, `${key} scrolled the page`);
+        assert(document.activeElement === last, "Focus did not reach the expected control");
+      }
+      press("ArrowLeft"); assert(document.activeElement === waiting, "Focus did not reach the expected control");
+      press("ArrowUp"); assert(document.activeElement === first, "Focus did not reach the expected control");
+    } finally { group.remove(); }
+  }));
+
+  await test("keys.arrows_skip_hidden_controls_and_keep_nested_stacks_separate", () => controlled(async () => {
+    const first = items.item("common.play"), last = items.item("common.close");
+    const disabled = items.item("common.details"); disabled.disabled = true;
+    const hidden = dom.el("div", { hidden: true }, items.item("common.details"));
+    const inert = dom.el("div", {}, items.item("common.details")); inert.inert = true;
+    const unspoken = dom.el("div", { "aria-hidden": "true" }, items.item("common.details"));
+    const innerFirst = items.item("common.play"), innerLast = items.item("common.close");
+    const inner = stacks.stack([innerFirst, innerLast]);
+    const group = stacks.stack([first, disabled, hidden, inert, unspoken, inner, last]);
+    const outside = dom.el("button", { type: "button" }, "Synthetic outside");
+    root().append(group, outside);
+    try {
+      first.focus(); press("ArrowDown"); assert(document.activeElement === last, "Focus did not reach the expected control");
+      press("ArrowUp"); assert(document.activeElement === first, "Focus did not reach the expected control");
+      innerFirst.focus(); press("ArrowDown"); assert(document.activeElement === innerLast, "Focus did not reach the expected control");
+      press("ArrowDown"); assert(document.activeElement === innerLast, "Focus did not reach the expected control");
+      press("ArrowUp"); assert(document.activeElement === innerFirst, "Focus did not reach the expected control");
+      press("ArrowUp"); assert(document.activeElement === innerFirst, "Focus did not reach the expected control");
+      outside.focus();
+      equal(press("ArrowDown").defaultPrevented, false);
+      assert(document.activeElement === outside, "Focus did not reach the expected control");
+    } finally { group.remove(); outside.remove(); }
+  }));
+
+  await test("keys.every_browser_key_is_cancelled", () => controlled(async ({ calls }) => {
+    const shortcuts = [
+      ...["F5", "F3", "F12", "F7", "BrowserBack", "BrowserForward", "BrowserRefresh"].map(key => [key, {}]),
+      ...["r", "p", "f", "g", "u", "s", "o", "n", "h", "j"].map(key => [key, { ctrlKey: true }]),
+      ...["R", "I", "J", "C"].map(key => [key, { ctrlKey: true, shiftKey: true }]),
+      ["ArrowLeft", { altKey: true }], ["ArrowRight", { altKey: true }],
+    ];
+    for (const [key, modifiers] of shortcuts) {
+      assert(press(key, modifiers).defaultPrevented, `${JSON.stringify([key, modifiers])} was not cancelled`);
+    }
+    await settled();
+    equal(calls, []);
+    equal(router.current().id, "w1");
+  }));
+
+  await test("keys.the_context_menu_is_cancelled", () => controlled(async () => {
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    root().dispatchEvent(event);
+    equal(event.defaultPrevented, true);
+    for (const button of [0, 1, 2, 3, 4]) {
+      const mouse = new MouseEvent("mouseup", { bubbles: true, cancelable: true, button });
+      root().dispatchEvent(mouse);
+      equal(mouse.defaultPrevented, button === 3 || button === 4);
+    }
+  }));
+
+  await test("keys.a_single_letter_does_nothing", () => controlled(async ({ calls }) => {
+    const focused = document.activeElement;
+    for (const key of "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+      equal(press(key).defaultPrevented, false);
+      assert(document.activeElement === focused, "Focus did not reach the expected control");
+    }
+    await settled();
+    equal(router.current().id, "w1");
+    equal(calls, []);
+  }));
+
+  await test("keys.a_waiting_item_does_nothing_when_pressed", () => controlled(async ({ calls }) => {
+    let activated = 0;
+    const button = items.item("common.play", { waiting: true, describedBy: "keys-waiting-reason",
+      onActivate: () => { activated += 1; } });
+    const group = stacks.stack([button, dom.el("p", { id: "keys-waiting-reason" }, "Synthetic wait")]);
+    root().append(group);
+    try {
+      button.focus();
+      equal(button.disabled, false);
+      for (const key of ["Enter", " "]) equal(press(key, {}, button).defaultPrevented, false);
+      button.click();
+      equal(activated, 0);
+      assert(document.activeElement === button, "Focus did not reach the expected control");
+      equal(calls, []);
+    } finally { group.remove(); }
+  }));
+
+  await test("keys.native_activation_tab_and_text_selection_keep_their_defaults", () => controlled(async ({ calls }) => {
+    let activated = 0;
+    const button = items.item("common.play", { onActivate: () => { activated += 1; } });
+    root().append(button);
+    try {
+      button.focus();
+      for (const [key, modifiers] of [["Enter", {}], [" ", {}], ["Tab", {}], ["Tab", { shiftKey: true }],
+        ["a", { ctrlKey: true }], ["c", { ctrlKey: true }], ["v", { ctrlKey: true }], ["x", { ctrlKey: true }],
+        ["ArrowLeft", { shiftKey: true }], ["ArrowRight", { ctrlKey: true }]]) {
+        equal(press(key, modifiers, button).defaultPrevented, false);
+      }
+      equal(activated, 0);
+      button.click(); equal(activated, 1);
+      equal(calls, []);
+    } finally { button.remove(); }
+  }));
+
+  await test("keys.control_page_keys_switch_only_the_visible_ribbon", () => controlled(async ({ calls }) => {
+    assert(press("PageDown", { ctrlKey: true }).defaultPrevented, "The visible ribbon did not take Page Down");
+    equal(router.current().id, "w6");
+    assert(press("PageUp", { ctrlKey: true }).defaultPrevented, "The visible ribbon did not take Page Up");
+    equal(router.current().id, "w5");
+    press("PageUp", { ctrlKey: true }); equal(router.current().id, "w6");
+    press("PageDown", { ctrlKey: true }); equal(router.current().id, "w5");
+    const ribbon = root().querySelector(".gdl-nav");
+    ribbon.hidden = true;
+    equal(press("PageDown", { ctrlKey: true }).defaultPrevented, false);
+    equal(router.current().id, "w5");
+    ribbon.hidden = false;
+    const modal = modalFor(() => {});
+    root().append(modal);
+    try {
+      dialogs.showDialog(modal);
+      equal(press("PageDown", { ctrlKey: true }).defaultPrevented, false);
+      equal(router.current().id, "w5");
+    } finally { if (modal.open) modal.close(); modal.remove(); }
+    await window.gdlCheck.show(fixture("w5-launch"));
+    equal(root().querySelector(".gdl-nav"), null);
+    equal(press("PageDown", { ctrlKey: true }).defaultPrevented, false);
+    equal(router.current().id, "w5");
+    router.go("w17");
+    equal(press("PageUp", { ctrlKey: true }).defaultPrevented, false);
+    equal(router.current().id, "w17");
+    equal(calls, []);
+  }, { id: "w5-expansions-shown" }));
+
+  await test("keys.ctrl_plus_asks_for_the_next_text_size", () => controlled(async ({ calls, stop }) => {
+    assert(keys.install() === stop, "Installing twice replaced the active listener");
+    equal(size(), 1);
+    assert(press("+", { ctrlKey: true, shiftKey: true }).defaultPrevented, "Plus reached browser zoom");
+    await settled();
+    equal(calls, [{ name: "prefs_set", args: { patch: { textSize: 1.25 } } }]);
+    equal(size(), 1.25);
+    equal(zoom(), "1.25");
+    press("=", { ctrlKey: true }); await settled();
+    equal(calls[1].args, { patch: { textSize: 1.5 } });
+    equal(size(), 1.5);
+  }));
+
+  await test("keys.minus_reset_and_the_endpoints_use_the_supplied_sizes", () => controlled(async ({ calls }) => {
+    store.set({ session: { ...store.state.session, prefs: { ...reply(1), textSizes: [1, 1.5, 2] } } });
+    press("-", { ctrlKey: true }); press("0", { ctrlKey: true }); await settled();
+    equal(calls, []);
+    press("=", { ctrlKey: true }); await settled(); equal(size(), 1.5);
+    press("=", { ctrlKey: true }); await settled(); equal(size(), 2);
+    press("+", { ctrlKey: true }); await settled(); equal(calls.length, 2);
+    press("-", { ctrlKey: true }); await settled(); equal(size(), 1.5);
+    press("0", { ctrlKey: true }); await settled(); equal(size(), 1);
+    equal(calls.map(call => call.args.patch.textSize), [1.5, 2, 1.5, 1]);
+    equal(zoom(), "1");
+  }));
+
+  await test("keys.rapid_size_keys_wait_for_each_confirmed_reply", async () => {
+    const pending = [];
+    await controlled(async ({ calls, stop }) => {
+      try {
+        press("+", { ctrlKey: true }); press("+", { ctrlKey: true }); press("-", { ctrlKey: true });
+        await settled(); equal(calls.map(call => call.args.patch.textSize), [1.25]);
+        pending.shift()(reply(1.25)); await settled();
+        equal(calls.map(call => call.args.patch.textSize), [1.25, 1.5]);
+        pending.shift()(reply(1.5)); await settled();
+        equal(calls.map(call => call.args.patch.textSize), [1.25, 1.5, 1.25]);
+        pending.shift()(reply(1.25)); await settled();
+        equal(size(), 1.25); equal(zoom(), "1.25");
+      } finally { stop(); for (const resolve of pending.splice(0)) resolve(reply(size())); }
+    }, { answer: () => new Promise(resolve => pending.push(resolve)) });
+  });
+
+  await test("keys.the_returned_size_wins_and_read_only_sizes_are_announced", () => controlled(async ({ calls, announcements }) => {
+    press("+", { ctrlKey: true }); await settled();
+    equal(calls[0].args.patch.textSize, 1.25);
+    equal(size(), 1.5); equal(zoom(), "1.5");
+    equal(store.state.session.prefs.readOnly, true);
+    equal(store.state.session.prefs.writable, false);
+    equal(store.state.ui.textSizeNotKept, true);
+    equal(announcements.map(value => value.key), ["common.textSizeNotKept"]);
+    press("+", { ctrlKey: true }); await settled();
+    equal(calls[1].args.patch.textSize, 1.75);
+    equal(size(), 1.75);
+    equal(store.state.ui.textSizeNotKept, false);
+    equal(announcements.length, 1);
+  }, { answer: (_name, args, calls) => calls.length === 1
+    ? { ...reply(1.5), writable: false, readOnly: true } : { ...reply(args.patch.textSize), writable: true, readOnly: false } }));
+
+  await test("keys.a_refused_size_keeps_the_last_size_and_does_not_poison_the_queue", () => controlled(async ({ calls, alerts }) => {
+    press("+", { ctrlKey: true }); await settled();
+    equal(size(), 1); equal(zoom(), "1");
+    equal(alerts.length, 1);
+    equal(alerts[0].key, ["error.io.failed.prefsBusy.title", "error.io.failed.title"]);
+    press("+", { ctrlKey: true }); await settled();
+    equal(calls.map(call => call.args.patch.textSize), [1.25, 1.25]);
+    equal(size(), 1.25); equal(zoom(), "1.25");
+    equal(alerts.length, 1);
+  }, { answer: (_name, args, calls) => {
+    if (calls.length === 1) throw { code: "io.failed", rule: "prefsBusy", args: {}, actions: [], detail: "Synthetic refusal" };
+    return reply(args.patch.textSize);
+  } }));
+
+  await test("keys.modified_or_composing_actions_do_not_change_the_page", () => controlled(async ({ calls }) => {
+    for (const options of [{ ctrlKey: true, altKey: true }, { ctrlKey: true, metaKey: true },
+      { ctrlKey: true, isComposing: true }, {}]) equal(press("+", options).defaultPrevented, false);
+    const cancelled = new KeyboardEvent("keydown", { key: "+", ctrlKey: true, cancelable: true });
+    cancelled.preventDefault(); window.dispatchEvent(cancelled);
+    for (const options of [{ ctrlKey: true }, { altKey: true }, { shiftKey: true }, { metaKey: true },
+      { isComposing: true }]) equal(press("Escape", options).defaultPrevented, false);
+    await settled();
+    equal(calls, []); equal(size(), 1); equal(router.current().id, "w1");
+  }));
+
+  await test("keys.teardown_discards_queued_sizes_and_late_replies", async () => {
+    let complete;
+    await controlled(async ({ calls, announcements, alerts, stop }) => {
+      try {
+        press("+", { ctrlKey: true }); press("+", { ctrlKey: true });
+        await settled(); equal(calls.length, 1);
+        stop();
+        complete({ ...reply(1.25), readOnly: true, writable: false });
+        await settled();
+        equal(size(), 1); equal(zoom(), "1"); equal(calls.length, 1);
+        equal(announcements, []); equal(alerts, []);
+        equal(press("F5").defaultPrevented, false);
+        equal(press("+", { ctrlKey: true }).defaultPrevented, false);
+      } finally { complete?.(reply(1)); }
+    }, { answer: () => new Promise(resolve => { complete = resolve; }) });
+  });
+});
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
+  const started = performance.now();
+  const LAYOUT_SETTLE_WAIT = 500;
+  const LAYOUT_SETTLE_TICK = 10;
+  const ipc = await import(new URL("js/ipc.js", location.href));
+  const passes = [
+    { width: 1080, height: 700, zoom: 1 },
+    { width: 1080, height: 700, zoom: 1.25 },
+    { width: 1080, height: 700, zoom: 1.5 },
+    { width: 1080, height: 700, zoom: 1.75 },
+    { width: 1080, height: 700, zoom: 2 },
+    { width: 720, height: 480, zoom: 1 },
+    { width: 720, height: 480, zoom: 2.25 },
+  ];
+  const initialZoom = Number(getComputedStyle(document.documentElement).getPropertyValue("--z")) || 1;
+  const original = { width: Math.round(innerWidth * initialZoom) || passes[0].width,
+    height: Math.round(innerHeight * initialZoom) || passes[0].height, zoom: 1 };
+  const baselines = new Map();
+  const noLayout = () => innerWidth === 0 && innerHeight === 0;
+  const turn = () => new Promise(resolve => setTimeout(resolve, 0));
+  let states = [];
+
+  async function resize(pass) {
+    // This injected script alone can ask the check-only command to resize the hidden window.
+    await window.__TAURI__.core.invoke("selfcheck_layout", pass);
+    document.documentElement.style.setProperty("--z", String(pass.zoom));
+    await turn();
+    const matches = () => Math.abs(innerWidth - pass.width / pass.zoom) <= 1
+      && Math.abs(innerHeight - pass.height / pass.zoom) <= 1;
+    const deadline = performance.now() + LAYOUT_SETTLE_WAIT;
+    while (!noLayout() && !matches() && performance.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, LAYOUT_SETTLE_TICK));
+    }
+    if (!noLayout()) {
+      assert(matches(),
+      `Requested ${pass.width}×${pass.height} at ${pass.zoom}; viewport is ${innerWidth}×${innerHeight}`);
+    }
+  }
+
+  try {
+    const loaded = await test("layout.states_are_available", async () => {
+      states = await ipc.call("selfcheck_states");
+      assert(Array.isArray(states) && states.length > 0, "No page states were supplied");
+    });
+    if (!loaded.passed) return;
+    for (const pass of passes) {
+      const prefix = `layout.${pass.width}x${pass.height}-z${String(pass.zoom).replace(".", "_")}`;
+      const resized = await test(`${prefix}.window_size_and_zoom_are_applied`, () => resize(pass));
+      for (const view of states) {
+        let audit = null;
+        let skipped = false;
+        let narrow = false;
+        const baselineKey = `${pass.width}x${pass.height}.${view.id}`;
+        const rendered = await test(`${prefix}.${view.id}.the_state_is_rendered`, async () => {
+          assert(resized.passed, resized.detail);
+          await window.gdlCheck.show(view);
+          // Showing a fixture restores its saved size; each pass supplies its own size afterwards.
+          document.documentElement.style.setProperty("--z", String(pass.zoom));
+          await turn();
+          skipped = noLayout();
+          if (skipped) return "skipped: no layout";
+          audit = window.gdlCheck.audit();
+          assert(audit.layout, `A ${innerWidth}×${innerHeight} viewport had no sheet layout`);
+          narrow = matchMedia("(max-width: 600px), (max-height: 400px)").matches;
+          if (pass.zoom === 1) baselines.set(baselineKey, audit.bodySize);
+        });
+        const measurements = [
+          ["targets_are_44_px", () => equal(audit.missedTargets, [])],
+          ["nothing_scrolls_sideways", () => {
+            equal(audit.sidewaysScroll, []);
+            equal(audit.wordsOutsideSheet, []);
+          }],
+          ["the_words_keep_their_css_size", () => {
+            assert(baselines.has(baselineKey), "The size-one baseline was not measured");
+            const baseline = baselines.get(baselineKey);
+            if (baseline === null) equal(audit.bodySize, null);
+            else assert(Number.isFinite(audit.bodySize) && baseline > 0
+              && Math.abs(audit.bodySize - baseline) <= 0.5,
+            `Body size ${audit.bodySize}px differs from ${baseline}px at size one`);
+          }],
+          ["the_scroller_shows_two_lines", () => {
+            if (!narrow && audit.twoLines !== null) assert(Number.isFinite(audit.twoLines)
+              && audit.scrollerHeight >= audit.twoLines,
+            `Scroller ${audit.scrollerHeight}px is shorter than two lines (${audit.twoLines}px)`);
+          }],
+          ["the_actions_stay_on_the_sheet", () => {
+            if (audit.actionsBottom !== null) assert(audit.actionsBottom <= audit.sheetBottom,
+              `Actions end at ${audit.actionsBottom}px, after the sheet's ${audit.sheetBottom}px`);
+          }],
+          ["words_lie_inside_their_floor", () => equal(audit.wordsOutsideFloor, [])],
+          ["every_marble_is_24px_or_more", () => {
+            const small = audit.marbleSizes.filter(value => !Number.isFinite(value.size) || value.size < 24);
+            assert(small.length === 0, `Marble below 24px: ${JSON.stringify(small)}`);
+          }],
+        ];
+        for (const [name, measure] of measurements) {
+          await test(`${prefix}.${view.id}.${name}`, () => {
+            assert(rendered.passed, rendered.detail);
+            if (skipped) return "skipped: no layout";
+            measure();
+          });
+        }
+      }
+    }
+  } finally {
+    await test("layout.the_window_returns_to_its_size_and_text_size_one", async () => {
+      try {
+        await resize(original);
+        const first = states.find(view => view.id === "w1");
+        if (first) await window.gdlCheck.show(first);
+      } finally { document.documentElement.style.setProperty("--z", "1"); }
+    });
+    await test("layout.elapsed_time", () => `${Math.round(performance.now() - started)} ms`);
+  }
 });

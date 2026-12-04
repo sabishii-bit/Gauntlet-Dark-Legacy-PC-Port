@@ -23,6 +23,33 @@
   }
 }
 
+/* A narrow sheet grows with its words; the whole page keeps the actions reachable. */
+@media (max-width: 600px), (max-height: 400px) {
+  .gdl {
+    --narrow-sheet-max: 1000px;
+    --narrow-sheet-gutter: 32px;
+    --narrow-marble-min: 24px;
+    --sheet-w: min(var(--narrow-sheet-max), calc(100% - var(--narrow-sheet-gutter)));
+  }
+  .gdl-item { white-space: normal; text-align: center; max-width: 100%; overflow-wrap: anywhere; }
+  .gdl-path > span { white-space: normal; overflow-wrap: anywhere; }
+  .gdl-title, .gdl-w1-top {
+    font-size: max(var(--narrow-marble-min), min(var(--size-title), calc(var(--size-body) * 1.4)));
+  }
+  .gdl-play, .gdl-w5:has(.gdl-notice) .gdl-play {
+    font-size: max(var(--narrow-marble-min), min(var(--size-play), calc(var(--size-item) * 1.6)));
+  }
+  .gdl-rows { grid-template-columns: minmax(0, 1fr) auto; }
+  .gdl-row-path { grid-column: 1 / -1; }
+  .gdl-head, .gdl-head.gdl-tight, .gdl-home-brand, .gdl-nav { flex-wrap: wrap; }
+  .gdl-home-brand { min-width: 0; max-width: 100%; }
+  .gdl-wordmark, .gdl-dark, .gdl-link { white-space: normal; overflow-wrap: anywhere; }
+  .gdl-foot { flex-wrap: wrap; height: auto; min-height: var(--foot-h); }
+  .gdl-scroll { height: auto; min-height: var(--sheet-h); }
+  .gdl-scroller { flex: none; overflow: visible; }
+  .gdl-acts, .gdl-w2-acts { flex-direction: row; flex-wrap: wrap; }
+}
+
 /* System colours must win over the selected and focused lettering. */
 @media (forced-colors: active) {
   .gdl-art, .gdl-glow, .gdl-soft, .gdl-floor::before { display: none !important; }
