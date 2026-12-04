@@ -43,6 +43,7 @@ function barButton(key, focus, action) {
 
 function header() {
   if (page.bare) return el("div", { class: "gdl-spacer", "aria-hidden": "true" });
+  if (page.head === "home") return page.header();
   const head = el("header", { class: "gdl-head" }, say(el("span", { class: "gdl-wordmark" }), "common.wordmark"));
   if (page.head === "back") head.append(barButton("common.back", "back", page.back ?? back));
   return head;

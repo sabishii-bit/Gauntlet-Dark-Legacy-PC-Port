@@ -594,6 +594,648 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
   await window.gdlCheck.show(base);
 });
 
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const [store, router, ipc, ready, home, status, rows] = await Promise.all([
+    import(new URL("js/store.js", location.href)),
+    import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+    import(new URL("js/pages/w4.js", location.href)),
+    import(new URL("js/pages/w5.js", location.href)),
+    import(new URL("js/components/status.js", location.href)),
+    import(new URL("js/components/rows.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const welcome = states.find(view => view.id === "w1");
+  const installed = states.find(view => view.id === "w4-installed");
+  const launch = states.find(view => view.id === "w5-launch");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const root = () => document.getElementById("gdl-root");
+  const action = (id, host = root()) => host.querySelector(`[data-focus="${id}"]`);
+  const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const finished = view => view.events?.find(event => event.kind === "finished")?.result;
+  const pathOf = view => view.folder?.path ?? view.session.start.path;
+
+  /** Keeps native effects behind synthetic answers while the real page handles clicks. */
+  async function mounted(module, view, options, task) {
+    await window.gdlCheck.show(view);
+    router.go("w1");
+    const unregister = router.register("home-actions-test", { ...module,
+      render: context => ({ ...module.render({ ...context, checking: true, ...options }), id: "home-actions-test" }) });
+    try {
+      router.go("home-actions-test");
+      await settled();
+      await task(root());
+    } finally {
+      router.go("w1");
+      unregister();
+      await window.gdlCheck.show(welcome);
+    }
+  }
+
+  /** Isolates command lifetimes from the router's separate check-mode controller. */
+  async function controlled(view, answer, task, options = {}) {
+    await window.gdlCheck.show(view);
+    router.go("w1");
+    const calls = [];
+    const routes = [];
+    const controller = home.createController({ checking: true,
+      bridge: { call: async (name, args) => { calls.push({ name, args }); return answer(name, args); } },
+      navigate: (id, params) => routes.push({ id, params }), ...options });
+    try { await task({ controller, calls, routes }); }
+    finally { controller.dispose(); await window.gdlCheck.show(welcome); }
+  }
+
+  await test("home.all_ready_and_home_views_have_words_without_native_work", async () => {
+    const before = ipc.calls().length;
+    const views = states.filter(view => ["W4", "W5"].includes(view.page));
+    equal(views.filter(view => view.page === "W4").length, 5);
+    equal(views.filter(view => view.page === "W5").length, 12);
+    for (const view of views) {
+      await window.gdlCheck.show(view);
+      equal(ipc.calls().length, before);
+      equal(root().querySelectorAll("h1").length, 1);
+      equal(root().querySelectorAll(".is-sel").length, 1);
+      assert(action(view.page === "W4" ? "w4-play" : "w5-play").classList.contains("is-sel"),
+        `${view.id} lost its selected Play`);
+      equal(window.gdlCheck.missingStrings(), []);
+      const audit = window.gdlCheck.audit();
+      equal(audit.wordsWithoutFloor, []);
+      equal(audit.scrollingFloors, []);
+      equal(audit.stackedFloors, []);
+    }
+  });
+
+  await test("ready.the_finished_result_and_after_update_supply_the_version", async () => {
+    for (const view of states.filter(value => value.page === "W4")) {
+      await window.gdlCheck.show(view);
+      const result = finished(view);
+      const version = result?.version ?? result?.to ?? view.session.start.inspection.installation.version;
+      const key = result?.kind === "installed" ? "page.w4.installed" : "page.w4.updated";
+      assert(root().textContent.includes(words(key, { version: dom.A.version(version) })),
+        `${view.id} lost its completion sentence`);
+      equal(root().querySelector("h1 .gdl-marble").textContent, words("page.w4.title"));
+      const paths = [...root().querySelectorAll(".gdl-path")].map(node => node.textContent);
+      assert(paths.includes(view.folder.folders.settings), "Settings changed the session's supplied path");
+      assert(paths.includes(view.folder.folders.saves), "Saves changed the session's supplied path");
+    }
+  });
+
+  await test("ready.probe_diagnostics_stay_in_distinct_details_disclosures", async () => {
+    const view = copy(states.find(value => value.id === "w4-probe-failed"));
+    const result = finished(view);
+    const notice = result.notices.find(value => value.rule === "probeFailed");
+    notice.args.stderrTail = "synthetic <probe> stderr";
+    result.notices.push(copy(notice));
+    await window.gdlCheck.show(view);
+    const controls = [...root().querySelectorAll("button[aria-controls]")];
+    equal(controls.length, 2);
+    equal(new Set(controls.map(node => node.getAttribute("aria-controls"))).size, 2);
+    for (const control of controls) {
+      const detail = document.getElementById(control.getAttribute("aria-controls"));
+      equal(control.getAttribute("aria-expanded"), "false");
+      assert(detail.hidden, "Probe diagnostics were exposed before Details");
+      assert(detail.querySelector(".gdl-tech").textContent.includes(notice.args.stderrTail),
+        "The probe's stderr was lost");
+      equal(detail.querySelector("probe"), null);
+      control.click();
+      equal(control.getAttribute("aria-expanded"), "true");
+      equal(detail.hidden, false);
+    }
+    equal(root().querySelectorAll("[id]").length,
+      new Set([...root().querySelectorAll("[id]")].map(node => node.id)).size);
+  });
+
+  await test("ready.folder_actions_use_the_installation_not_the_displayed_subfolder", async () => {
+    const calls = [];
+    const folder = pathOf(installed);
+    await mounted(ready, installed, { bridge: { call: async (name, args) => {
+      calls.push({ name, args });
+      return name === "game_launch" ? { state: "running", folder, pid: 41, startedAt: "synthetic" } : null;
+    } } }, async host => {
+      for (const id of ["w4-open-saves", "w4-open-settings", "w4-open-folder", "w4-play"]) {
+        action(id, host).click();
+        await settled();
+      }
+      equal(calls, [
+        { name: "open_location", args: { kind: "saves", folder } },
+        { name: "open_location", args: { kind: "settings", folder } },
+        { name: "open_location", args: { kind: "gameFolder", folder } },
+        { name: "game_launch", args: { folder } },
+      ]);
+    });
+  });
+
+  await test("ready.a_fresh_install_reopens_once_and_keeps_its_completion", async () => {
+    const view = copy(installed);
+    const fresh = copy(view.folder);
+    view.folder = { ...view.folder, mode: "install", canPlay: false, folders: null };
+    view.session.start = copy(view.folder);
+    await controlled(view, name => name === "folder_open" ? fresh : null, async ({ controller, calls }) => {
+      const result = copy(store.state.job.finished.result);
+      equal(controller.snapshot().ready, false);
+      await controller.start();
+      await controller.start();
+      equal(calls, [{ name: "folder_open", args: { path: fresh.path, purpose: "installation" } }]);
+      equal(store.state.folder, fresh);
+      equal(store.state.job.finished.result, result);
+      equal(controller.snapshot().ready, true);
+    }, { ready: true, checking: false, path: fresh.path });
+  });
+
+  await test("ready.a_late_refresh_cannot_replace_the_folder_now_shown", async () => {
+    let finish;
+    await controlled(installed, () => new Promise(resolve => { finish = resolve; }), async ({ controller }) => {
+      const pending = controller.start();
+      const moved = { ...copy(installed.folder), path: "/synthetic/other" };
+      store.set({ folder: moved });
+      finish(copy(installed.folder));
+      await pending;
+      equal(store.state.folder, moved);
+    }, { ready: true, checking: false });
+  });
+
+  await test("home.status_uses_offers_before_feed_failures_and_ignores_other_folders", () => {
+    const folder = copy(launch.folder);
+    const base = copy(launch.update);
+    const release = copy(states.find(view => view.id === "w5-update-release").update);
+    const error = { code: "net.failed", rule: "request", args: {}, actions: [], detail: "synthetic" };
+    const cases = [
+      [null, "page.w5.status.checking", {}],
+      [base, "page.w5.status.upToDate", {}],
+      [{ ...base, error }, "page.w5.status.couldNotCheck", {}],
+      [{ ...base, error, rateLimitedUntil: "2026-12-01T13:15:00Z" }, "page.w5.status.waitUntil",
+        { time: dom.A.clock("2026-12-01T13:15:00Z") }],
+      [{ ...release, error, rateLimitedUntil: "2026-12-01T13:15:00Z" }, "page.w5.status.ready",
+        { version: dom.A.version(release.offer.version) }],
+      [{ ...release, folder: "/synthetic/other" }, "page.w5.status.checking", {}],
+    ];
+    for (const [update, key, args] of cases) {
+      const node = status.status(folder, update);
+      assert(node.textContent.includes(words(key, args)), `Status did not choose ${key}`);
+      assert(node.getAttribute("aria-label").includes(words("page.w5.status.game", {
+        version: dom.A.version(folder.inspection.installation.version),
+      })), "The status name lost the installed version");
+    }
+    equal(Boolean(status.offerFor(folder, { ...release, folder: "/synthetic/other" })), false);
+    equal(status.offerFor(folder, release), release.offer);
+  });
+
+  await test("home.older_status_is_read_only_even_before_an_update_answer", () => {
+    const view = states.find(value => value.id === "w5-older-launcher");
+    for (const update of [null, view.update]) {
+      let invoked = false;
+      const node = status.status(view.folder, update, {
+        onCheck: () => { invoked = true; }, onOffer: () => { invoked = true; },
+      });
+      equal(node.tagName, "SPAN");
+      assert(node.textContent.includes(words("page.w5.status.newer")), "An older launcher promised a check");
+      node.click();
+      equal(invoked, false);
+    }
+  });
+
+  await test("home.status_selects_see_new_or_an_explicit_check", () => {
+    const calls = [];
+    const options = { onCheck: () => calls.push("check"), onOffer: () => calls.push("offer") };
+    status.status(launch.folder, launch.update, options).click();
+    const offered = states.find(view => view.id === "w5-update-offered");
+    status.status(offered.folder, offered.update, options).click();
+    equal(calls, ["check", "offer"]);
+  });
+
+  await test("home.notice_words_keep_each_update_source_and_the_release_size", async () => {
+    for (const kind of ["bundled", "release", "offered"]) {
+      const view = states.find(value => value.id === `w5-update-${kind}`);
+      await window.gdlCheck.show(view);
+      const offer = view.update.offer;
+      assert(root().textContent.includes(words("page.w5.update.title", { version: dom.A.version(offer.version) })),
+        "The available version is missing");
+      assert(root().textContent.includes(words(`page.w5.update.${kind}`, {
+        size: dom.A.bytes(offer.downloadBytes, view.session.launcher.platform),
+      })), "An update notice changed its source or download size");
+      equal(action("w5-see-new").classList.contains("is-sel"), false);
+    }
+  });
+
+  await test("home.only_the_expansion_flag_adds_navigation_and_home_owns_its_header", async () => {
+    for (const id of ["w5-launch", "w5-expansions-shown"]) {
+      const view = states.find(value => value.id === id);
+      await window.gdlCheck.show(view);
+      const header = root().querySelector("header");
+      assert(header.contains(action("w5-status")), "Home status is outside its header");
+      equal(Boolean(header.querySelector("nav")), view.session.expansionsShown);
+      if (view.session.expansionsShown) equal(header.querySelectorAll('[aria-current="page"]').length, 1);
+      equal(root().querySelector("h1").classList.contains("gdl-sr"), true);
+    }
+  });
+
+  await test("home.running_play_is_focusable_described_and_never_invokes", async () => {
+    const view = states.find(value => value.id === "w5-game-running");
+    const calls = [];
+    await mounted(home, view, { bridge: { call: async name => calls.push(name) } }, async host => {
+      const play = action("w5-play", host);
+      equal(play.getAttribute("aria-disabled"), "true");
+      equal(play.disabled, false);
+      play.focus();
+      assert(document.activeElement === play, "Waiting Play was removed from keyboard focus");
+      const reasons = play.getAttribute("aria-describedby").split(/\s+/)
+        .map(id => document.getElementById(id)?.textContent).join(" ");
+      assert(reasons.includes(words("page.w5.gameRunning")), "Waiting Play lost its explanation");
+      play.click();
+      await settled();
+      equal(calls, []);
+    });
+  });
+
+  await test("home.a_running_game_in_another_folder_also_keeps_play_waiting", async () => {
+    for (const [module, original, focus] of [[ready, installed, "w4-play"], [home, launch, "w5-play"]]) {
+      const view = copy(original);
+      view.game = { ...copy(states.find(value => value.id === "w5-game-running").game),
+        folder: "/synthetic/another-installation" };
+      view.session.game = copy(view.game);
+      const calls = [];
+      await mounted(module, view, { bridge: { call: async name => calls.push(name) } }, async host => {
+        const play = action(focus, host);
+        equal(play.getAttribute("aria-disabled"), "true");
+        equal(play.disabled, false);
+        play.focus();
+        assert(document.activeElement === play, "Another running game's Play left keyboard focus");
+        const reasons = play.getAttribute("aria-describedby").split(/\s+/)
+          .map(id => document.getElementById(id)?.textContent).join(" ");
+        assert(reasons.includes(words("page.w5.gameRunning")), "Another running game has no waiting explanation");
+        play.click();
+        await settled();
+        equal(calls, []);
+      });
+    }
+  });
+
+  await test("home.play_and_folder_commands_keep_the_exact_installation", async () => {
+    const calls = [];
+    const folder = pathOf(launch);
+    await mounted(home, launch, { bridge: { call: async (name, args) => {
+      calls.push({ name, args });
+      return name === "game_launch" ? { state: "running", folder, pid: 42, startedAt: "synthetic" } : null;
+    } } }, async host => {
+      for (const id of ["w5-open-folder", "w5-open-saves", "w5-play"]) {
+        action(id, host).click();
+        await settled();
+      }
+      equal(calls, [
+        { name: "open_location", args: { kind: "gameFolder", folder } },
+        { name: "open_location", args: { kind: "saves", folder } },
+        { name: "game_launch", args: { folder } },
+      ]);
+    });
+  });
+
+  await test("home.an_installed_launcher_is_offered_only_when_it_stands", async () => {
+    for (const present of [true, false]) {
+      const view = copy(states.find(value => value.id === "w5-older-launcher"));
+      view.folder.installedLauncher = present;
+      const calls = [];
+      await mounted(home, view, { bridge: { call: async (name, args) => calls.push({ name, args }) } }, async host => {
+        equal(Boolean(action("w5-open-installed", host)), present);
+        if (present) {
+          action("w5-open-installed", host).click();
+          await settled();
+          equal(calls, [{ name: "open_installed_launcher", args: { folder: pathOf(view) } }]);
+        } else equal(calls, []);
+      });
+    }
+  });
+
+  await test("home.missing_saves_omit_the_row_without_making_a_path", async () => {
+    for (const [module, original, prefix] of [[ready, installed, "w4"], [home, launch, "w5"]]) {
+      const view = copy(original);
+      view.folder.folders.saves = null;
+      await mounted(module, view, {}, async host => {
+        equal(action(`${prefix}-open-saves`, host), null);
+        equal([...host.querySelectorAll(".gdl-path")].some(node => node.textContent === "null"), false);
+      });
+    }
+  });
+
+  await test("home.rows_keep_paths_as_text_and_give_each_open_its_own_name", () => {
+    const path = "/synthetic/<not-markup> & saves/ä";
+    const calls = [];
+    const node = rows.rows([
+      { key: "page.w5.saves", labelKey: "page.w5.openSaves", kind: "saves", path, focus: "test-saves" },
+      { key: "page.w5.folder", labelKey: "page.w5.openFolder", kind: "gameFolder", path: "/synthetic/game", focus: "test-folder" },
+    ], { onOpen: kind => calls.push(kind) });
+    equal([...node.querySelectorAll(".gdl-path")].map(value => value.textContent), [path, "/synthetic/game"]);
+    equal(node.querySelector("not-markup"), null);
+    const controls = [...node.querySelectorAll("button")];
+    equal(new Set(controls.map(value => value.getAttribute("aria-label"))).size, 2);
+    controls.forEach(value => value.click());
+    equal(calls, ["saves", "gameFolder"]);
+  });
+
+  await test("home.cleanup_and_unsaved_text_size_have_their_neutral_lines", async () => {
+    for (const id of ["w5-cleanup-pending", "w5-cleanup-left-again"]) {
+      await window.gdlCheck.show(states.find(view => view.id === id));
+      assert(root().textContent.includes(words("page.w5.cleanupPending")), "Cleanup left again was hidden");
+    }
+    await window.gdlCheck.show(states.find(view => view.id === "w5-text-size-not-kept"));
+    assert(root().textContent.includes(words("common.textSizeNotKept")), "An unkept text size was hidden");
+  });
+
+  await test("home.a_check_forwards_force_and_discards_a_late_other_folder_reply", async () => {
+    let finish;
+    await controlled(launch, () => new Promise(resolve => { finish = resolve; }), async ({ controller, calls }) => {
+      const pending = controller.check(true);
+      equal(calls, [{ name: "update_check", args: { folder: pathOf(launch), force: true } }]);
+      const old = store.state.update;
+      store.set({ folder: { ...copy(launch.folder), path: "/synthetic/other" } });
+      finish(copy(states.find(view => view.id === "w5-update-release").update));
+      await pending;
+      equal(store.state.update, old);
+    });
+  });
+
+  await test("home.disposal_rejects_late_icon_and_play_replies", async () => {
+    const icon = { width: 2, height: 1, rgba: [255, 0, 0, 255, 0, 255, 0, 128] };
+    let finish;
+    await controlled(launch, () => new Promise(resolve => { finish = resolve; }), async ({ controller, calls }) => {
+      const pending = controller.start();
+      equal(calls, [{ name: "disc_icon", args: { folder: pathOf(launch) } }]);
+      controller.dispose();
+      finish(icon);
+      await pending;
+      equal(controller.snapshot().icon, null);
+    }, { checking: false });
+    await controlled(launch, () => new Promise(resolve => { finish = resolve; }), async ({ controller }) => {
+      const before = copy(store.state.game);
+      const pending = controller.play();
+      controller.dispose();
+      finish({ state: "running", folder: pathOf(launch), pid: 43, startedAt: "synthetic" });
+      await pending;
+      equal(store.state.game, before);
+    });
+  });
+
+  await test("home.a_short_lived_game_event_wins_over_its_running_reply", async () => {
+    let finish;
+    await controlled(launch, () => new Promise(resolve => { finish = resolve; }), async ({ controller }) => {
+      const pending = controller.play();
+      const game = { state: "running", folder: pathOf(launch), pid: 44, startedAt: "synthetic" };
+      const exited = { ...game, state: "exited", exit: { success: false, status: 1, seconds: 1 } };
+      store.event("game-state", exited);
+      finish(game);
+      await pending;
+      equal(store.state.game, exited);
+    });
+  });
+
+  await test("home.a_pending_play_keeps_its_refusal_when_a_folder_is_opened", async () => {
+    const failure = { code: "game.startFailed", rule: "start", args: {},
+      actions: ["retry", "copyDetails"], detail: "synthetic <start> refusal" };
+    let refuse;
+    await controlled(launch, name => name === "game_launch"
+      ? new Promise((_, reject) => { refuse = reject; }) : null, async ({ controller, calls }) => {
+      const pending = controller.play();
+      await controller.play();
+      await controller.openLocation("saves");
+      refuse(failure);
+      await pending;
+      equal(calls, [
+        { name: "game_launch", args: { folder: pathOf(launch) } },
+        { name: "open_location", args: { kind: "saves", folder: pathOf(launch) } },
+      ]);
+      equal(controller.snapshot().error, failure);
+      equal(controller.snapshot().pending, false);
+    });
+  });
+
+  await test("home.a_start_refusal_offers_retry_and_separates_diagnostics", async () => {
+    const failure = { code: "game.startFailed", rule: "start", args: {},
+      actions: ["retry", "copyDetails"], detail: "synthetic <start> refusal" };
+    let attempts = 0;
+    await mounted(home, launch, { bridge: { call: async name => {
+      assert(name === "game_launch", "A start refusal requested an unrelated native action");
+      attempts += 1;
+      if (attempts === 1) throw failure;
+      return null;
+    } } }, async host => {
+      action("w5-play", host).click();
+      await settled();
+      const alert = host.querySelector('[role="alert"]');
+      assert(alert, "The start refusal was hidden");
+      assert(alert.textContent.includes(words("error.game.startFailed.title")), "The game-start explanation was lost");
+      equal(host.querySelectorAll(".is-sel").length, 1);
+      assert(action("w5-error-retry", host).classList.contains("is-sel"), "Retry is not the primary failure action");
+      const technical = host.querySelector(".gdl-error .gdl-tech");
+      equal(technical.textContent, `${failure.code} (${failure.rule})\n${failure.detail}`);
+      assert(technical.closest("[hidden]"), "Technical start errors appeared in the main wording");
+      equal(host.querySelector(".gdl-error start"), null);
+      action("w5-error-retry", host).click();
+      await settled();
+      equal(attempts, 2);
+      equal(host.querySelector('[role="alert"]'), null);
+      assert(action("w5-play", host).classList.contains("is-sel"), "A successful retry did not restore Play");
+    });
+  });
+
+  await test("home.the_optional_icon_keeps_its_rgba_frame_and_fixed_footprint", async () => {
+    for (const icon of [null, { width: 2, height: 1, rgba: [255, 0, 0, 255, 0, 255, 0, 128] }]) {
+      const calls = [];
+      await mounted(home, launch, { checking: false, bridge: { call: async (name, args) => {
+        calls.push({ name, args });
+        assert(name === "disc_icon", "A kept update answer was checked again");
+        return icon;
+      } } }, async host => {
+        equal(calls, [{ name: "disc_icon", args: { folder: pathOf(launch) } }]);
+        const canvas = host.querySelector("header canvas");
+        equal(Boolean(canvas), icon !== null);
+        if (canvas) {
+          equal([canvas.width, canvas.height], [2, 1]);
+          equal(canvas.getAttribute("aria-hidden"), "true");
+          equal(Array.from(canvas.getContext("2d").getImageData(0, 0, 2, 1).data), icon.rgba);
+          equal([getComputedStyle(canvas).width, getComputedStyle(canvas).height], ["32px", "32px"]);
+          equal(getComputedStyle(canvas).imageRendering, "pixelated");
+        }
+      });
+    }
+  });
+
+  await test("home.forwarded_launchers_refresh_once_without_reopening_the_folder", async () => {
+    const offered = copy(states.find(view => view.id === "w5-update-offered").update);
+    await controlled(launch, name => name === "update_check" ? offered : null, async ({ controller, calls }) => {
+      await controller.start();
+      store.event("newer-launcher", { path: "/synthetic/newer-launcher", version: offered.offer.version });
+      await settled();
+      store.set({});
+      await settled();
+      equal(calls, [
+        { name: "disc_icon", args: { folder: pathOf(launch) } },
+        { name: "update_check", args: { folder: pathOf(launch), force: false } },
+      ]);
+      equal(store.state.update, offered);
+    }, { checking: false });
+  });
+
+  await test("home.a_newer_update_event_wins_over_an_older_check_reply", async () => {
+    let finish;
+    await controlled(launch, () => new Promise(resolve => { finish = resolve; }), async ({ controller }) => {
+      const pending = controller.check(true);
+      const offered = copy(states.find(view => view.id === "w5-update-offered").update);
+      store.event("update-status", offered);
+      finish(copy(launch.update));
+      await pending;
+      equal(store.state.update, offered);
+    });
+  });
+
+  await test("home.status_and_notice_reach_update_details_without_starting_a_job", async () => {
+    const view = states.find(value => value.id === "w5-update-release");
+    const routes = [];
+    const calls = [];
+    await mounted(home, view, { navigate: id => routes.push(id),
+      bridge: { call: async name => calls.push(name) } }, async host => {
+      action("w5-status", host).click();
+      action("w5-see-new", host).click();
+      await settled();
+      equal(routes, ["w8", "w8"]);
+      equal(calls, []);
+    });
+    await mounted(home, launch, { bridge: { call: async (name, args) => {
+      calls.push({ name, args }); return copy(launch.update);
+    } } }, async host => {
+      action("w5-status", host).click();
+      await settled();
+      equal(calls, [{ name: "update_check", args: { folder: pathOf(launch), force: true } }]);
+    });
+  });
+
+  await test("home.the_initial_folder_waits_for_the_desktops_one_startup_check", async () => {
+    const view = copy(launch);
+    view.update = null;
+    await controlled(view, () => null, async ({ controller, calls }) => {
+      await controller.start();
+      await controller.start();
+      equal(calls, [{ name: "disc_icon", args: { folder: pathOf(view) } }]);
+      equal(store.state.update, null);
+      store.event("update-status", copy(launch.update));
+      await settled();
+      equal(calls.length, 1);
+      equal(store.state.update, launch.update);
+    }, { checking: false });
+  });
+
+  await test("home.an_update_answer_for_an_older_installed_version_is_not_reused", () => {
+    const folder = copy(launch.folder);
+    const update = copy(states.find(view => view.id === "w5-update-release").update);
+    folder.inspection.installation.version = "1.0.2";
+    equal(Boolean(status.offerFor(folder, update)), false);
+    assert(status.status(folder, update).textContent.includes(words("page.w5.status.checking")),
+      "The previous installed version still offered its old update");
+    const error = copy(states.find(view => view.id === "w5-check-offline").update);
+    error.installed = null;
+    assert(status.status(folder, error).textContent.includes(words("page.w5.status.couldNotCheck")),
+      "A failed check without an installed version lost its explanation");
+  });
+
+  await test("home.folder_mode_changes_route_even_when_the_game_remains_playable", async () => {
+    for (const [mode, destination] of [["recover", "w13"], ["invalid", "w14"],
+      ["install", "w1"], ["alphaFolder", "w14"]]) {
+      await controlled(launch, () => null, async ({ controller, routes }) => {
+        await controller.start();
+        store.set({ folder: { ...copy(launch.folder), mode, canPlay: true } });
+        await settled();
+        equal(routes.map(value => value.id), [destination]);
+      }, { checking: false });
+      const folder = { ...copy(installed.folder), mode, canPlay: true };
+      await controlled(installed, () => folder, async ({ controller, routes }) => {
+        await controller.start();
+        equal(routes.map(value => value.id), [destination]);
+      }, { ready: true, checking: false });
+    }
+  });
+
+  await test("home.successful_read_retries_clear_the_refusal_they_retried", async () => {
+    const failure = { code: "internal", rule: "refused", args: {}, actions: ["retry"], detail: "synthetic read refusal" };
+    const icon = { width: 1, height: 1, rgba: [255, 0, 0, 255] };
+    for (const [name, invoke, answer] of [
+      ["update_check", controller => controller.check(true), copy(launch.update)],
+      ["disc_icon", controller => controller.icon(), icon],
+      ["folder_open", controller => controller.refresh(), copy(installed.folder)],
+    ]) {
+      let attempts = 0;
+      await controlled(launch, command => {
+        equal(command, name);
+        attempts += 1;
+        if (attempts === 1) throw failure;
+        return answer;
+      }, async ({ controller, calls }) => {
+        await invoke(controller);
+        equal(controller.snapshot().error, failure);
+        await controller.action("retry", failure, root());
+        equal(attempts, 2);
+        equal(calls[1], calls[0]);
+        equal(controller.snapshot().error, null);
+        if (name === "update_check") equal(store.state.update, answer);
+        if (name === "disc_icon") equal(controller.snapshot().icon, icon);
+        if (name === "folder_open") {
+          equal(store.state.folder, answer);
+          equal(controller.snapshot().ready, true);
+        }
+      }, { ready: name === "folder_open", checking: false });
+    }
+  });
+
+  await test("home.newer_folder_and_icon_reads_keep_their_answers_and_ignore_old_refusals", async () => {
+    for (const [name, invoke, answer, oldAnswer] of [
+      ["folder_open", controller => controller.refresh(), { ...copy(launch.folder), cleanupPending: true }, copy(launch.folder)],
+      ["disc_icon", controller => controller.icon(), { width: 1, height: 1, rgba: [255, 0, 0, 255] }, null],
+    ]) {
+      for (const refuseOld of [false, true]) {
+        const pending = [];
+        await controlled(launch, () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+          async ({ controller, calls }) => {
+            const older = invoke(controller);
+            const newer = invoke(controller);
+            equal(calls.map(call => call.name), [name, name]);
+            pending[1].resolve(answer);
+            await newer;
+            if (refuseOld) pending[0].reject({ code: "internal", rule: "refused", args: {},
+              actions: ["retry"], detail: "synthetic superseded read" });
+            else pending[0].resolve(oldAnswer);
+            await older;
+            equal(controller.snapshot().error, null);
+            if (name === "folder_open") equal(store.state.folder, answer);
+            else equal(controller.snapshot().icon, answer);
+          });
+      }
+    }
+  });
+
+  await test("home.a_successful_read_does_not_clear_a_newer_play_refusal", async () => {
+    const failure = { code: "game.startFailed", rule: "start", args: {},
+      actions: ["retry", "copyDetails"], detail: "synthetic later start refusal" };
+    for (const [name, invoke, answer] of [
+      ["update_check", controller => controller.check(true), copy(launch.update)],
+      ["disc_icon", controller => controller.icon(), null],
+      ["folder_open", controller => controller.refresh(), copy(launch.folder)],
+    ]) {
+      let finish;
+      await controlled(launch, command => {
+        if (command === "game_launch") throw failure;
+        equal(command, name);
+        return new Promise(resolve => { finish = resolve; });
+      }, async ({ controller }) => {
+        const pending = invoke(controller);
+        await controller.play();
+        equal(controller.snapshot().error, failure);
+        finish(answer);
+        await pending;
+        equal(controller.snapshot().error, failure);
+      });
+    }
+  });
+  await window.gdlCheck.show(welcome);
+});
+
 window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format }) => {
   const [store, router, ipc, task, progress, phases] = await Promise.all([
     import(new URL("js/store.js", location.href)),

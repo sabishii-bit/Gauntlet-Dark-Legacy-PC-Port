@@ -33,7 +33,9 @@ js/components/marks.js
 js/components/notice.js
 js/components/phases.js
 js/components/progress.js
+js/components/rows.js
 js/components/stack.js
+js/components/status.js
 js/components/steps.js
 js/components/tech.js
 js/components/word.js
@@ -47,6 +49,8 @@ js/pages/w1.js
 js/pages/w17.js
 js/pages/w2.js
 js/pages/w3.js
+js/pages/w4.js
+js/pages/w5.js
 js/router.js
 js/store.js
 js/strings.js

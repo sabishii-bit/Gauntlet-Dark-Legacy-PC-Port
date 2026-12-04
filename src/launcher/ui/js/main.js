@@ -10,11 +10,15 @@ import * as marble from "./marble.js";
 import * as w1 from "./pages/w1.js";
 import * as w2 from "./pages/w2.js";
 import * as w3 from "./pages/w3.js";
+import * as w4 from "./pages/w4.js";
+import * as w5 from "./pages/w5.js";
 import * as w17 from "./pages/w17.js";
 
 router.register("w1", w1);
 router.register("w2", w2);
 router.register("w3", w3);
+router.register("w4", w4);
+router.register("w5", w5);
 router.register("w17", w17);
 
 const FONT_WAIT = 1_000;
