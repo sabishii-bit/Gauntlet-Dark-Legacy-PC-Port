@@ -470,6 +470,7 @@ pub(crate) fn build_window<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gdl_fixtures::folder::link_folder;
 
     fn special_modes() -> [WindowArgs; 2] {
         [
@@ -482,21 +483,6 @@ mod tests {
                 ..Default::default()
             },
         ]
-    }
-
-    /// A missing Windows symlink privilege is the only unavailable link fixture.
-    fn link_folder(target: &Path, link: &Path) -> bool {
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(target, link).unwrap();
-        #[cfg(windows)]
-        if let Err(error) = std::os::windows::fs::symlink_dir(target, link) {
-            if error.raw_os_error() == Some(1314) {
-                eprintln!("directory symlink case unavailable: {error}");
-                return false;
-            }
-            panic!("cannot make directory symlink: {error}");
-        }
-        true
     }
 
     #[test]
@@ -668,13 +654,13 @@ mod tests {
         real_directory(first.path()).unwrap();
         real_directory(second.path()).unwrap();
         let link = root.path().join(format!("{TEMPORARY_PROFILE_PREFIX}link"));
-        if link_folder(&existing, &link) {
-            let third = temporary_profile(root.path()).unwrap();
-            assert_ne!(third.path(), link);
-            real_directory(third.path()).unwrap();
-            third.close().unwrap();
-            assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
-        }
+        link_folder(&link, &existing).unwrap();
+        let third = temporary_profile(root.path()).unwrap();
+        assert_ne!(third.path(), link);
+        real_directory(third.path()).unwrap();
+        third.close().unwrap();
+        assert!(real_directory(&link).is_err());
+        assert!(link.is_dir());
         first.close().unwrap();
         second.close().unwrap();
         assert_eq!(
@@ -730,16 +716,18 @@ mod tests {
         fs::create_dir(&target).unwrap();
         fs::write(target.join("keep"), b"untouched").unwrap();
         let linked_root = root.path().join("linked-root");
-        if !link_folder(&target, &linked_root) {
-            return;
-        }
+        link_folder(&linked_root, &target).unwrap();
         assert!(prepare_profile(&linked_root.join("1.2.3")).is_err());
         assert!(!target.join("1.2.3").exists());
+        assert!(real_directory(&linked_root).is_err());
+        assert_eq!(fs::read(target.join("keep")).unwrap(), b"untouched");
         let profiles = root.path().join("webview");
         fs::create_dir(&profiles).unwrap();
         let linked_profile = profiles.join("1.2.3");
-        assert!(link_folder(&target, &linked_profile));
+        link_folder(&linked_profile, &target).unwrap();
         assert!(prepare_profile(&linked_profile).is_err());
+        assert!(real_directory(&linked_profile).is_err());
+        assert_eq!(fs::read(target.join("keep")).unwrap(), b"untouched");
         prepare_profile(&linked_root.join("webview/1.2.3")).unwrap();
         assert!(target.join("webview/1.2.3").is_dir());
         assert_eq!(fs::read(target.join("keep")).unwrap(), b"untouched");

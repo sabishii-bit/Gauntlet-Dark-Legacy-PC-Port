@@ -1348,6 +1348,7 @@ dependencies = [
 name = "gdl-launcher"
 version = "0.0.0"
 dependencies = [
+ "gdl-fixtures",
  "gdl-install",
  "gdl-native",
  "gdl-release",
