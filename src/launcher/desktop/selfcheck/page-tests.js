@@ -5575,6 +5575,103 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
     });
   });
 
+  await test("add_expansion.a_planning_wrong_slot_reidentifies_the_same_path_for_the_found_expansion", async () => {
+    for (const [before, after] of [["w7-fits", "w7-replace"], ["w7-replace", "w7-fits"]]) {
+      const view = fixture(before);
+      view.confirm = null;
+      const next = fixture(after);
+      const found = next.ui.expansion.expansion;
+      const failure = { code: "source.wrongSlot", rule: "wrongSlot", args: { wanted: view.source.slot, found },
+        actions: ["useInOtherSlot", "chooseSource"], detail: "The synthetic source changed consoles" };
+      const source = { ...next.source, path: view.source.path };
+      const plan = { ...next.expansionPlan, change: "add", planId: "p-other-slot" };
+      let refused = false;
+      await controlled(adding, view, (name, args) => {
+        if (name === "source_identify") return source;
+        if (name === "plan_expansion" && !refused) { refused = true; throw failure; }
+        if (name === "plan_expansion") return plan;
+        throw new Error(`Unexpected command ${name}`);
+      }, async ({ controller, calls }) => {
+        await controller.plan();
+        equal(store.state.expansion.error, failure);
+        store.set({ confirm: "replace" });
+        await controller.action("useInOtherSlot", store.state.expansion.error);
+        equal(store.state.confirm, null);
+        equal(store.state.expansion.expansion, found);
+        equal(store.state.expansion.change, "add");
+        equal(store.state.expansion.source, source);
+        equal(store.state.expansion.plan, plan);
+        equal(store.state.expansion.error, null);
+        equal(calls, [
+          { name: "plan_expansion", args: { folder: view.folder.path, platform: view.source.slot, source: view.source.path } },
+          { name: "source_identify", args: { path: view.source.path, slot: found } },
+          { name: "plan_expansion", args: { folder: view.folder.path, platform: found, source: view.source.path } },
+        ]);
+      });
+    }
+  });
+
+  await test("add_expansion.a_finished_wrong_slot_refusal_switches_without_reusing_the_old_plan", async () => {
+    const view = fixture("w7-fits");
+    const found = fixture("w7-replace");
+    const failure = { code: "source.wrongSlot", rule: "wrongSlot", args: { wanted: "n64", found: "dreamcast" },
+      actions: ["useInOtherSlot", "chooseSource"], detail: "The synthetic job found another console" };
+    let finish;
+    await controlled(adding, view, name => name === "source_identify" ? new Promise(resolve => { finish = resolve; })
+      : { ...found.expansionPlan, change: "add" }, async ({ controller, calls }) => {
+      store.set({ confirm: "replace", job: { jobId: "j-wrong-slot", from: "w7", folder: view.folder.path,
+        kind: "expansionInstall", finished: { outcome: "failed", error: failure, changes: "none", result: null } } });
+      controller.mount({ action: "useInOtherSlot", error: failure });
+      await settled();
+      equal(store.state.expansion.expansion, "dreamcast");
+      equal(store.state.expansion.plan, null);
+      equal(store.state.expansion.source, null);
+      equal(store.state.confirm, null);
+      await controller.confirm();
+      equal(calls, [{ name: "source_identify", args: { path: view.source.path, slot: "dreamcast" } }]);
+      finish({ ...found.source, path: view.source.path });
+      await settled();
+      equal(calls.map(call => call.name), ["source_identify", "plan_expansion"]);
+      equal(store.state.expansion.plan.expansion, "dreamcast");
+    });
+  });
+
+  await test("add_expansion.other_slot_choices_refuse_gamecube_unknown_and_hidden_expansions", async () => {
+    for (const found of ["gamecube", "unknown", null, "n64", "dreamcast"]) {
+      const failure = { code: "source.wrongSlot", rule: "wrongSlot", args: { wanted: "n64", found },
+        actions: ["useInOtherSlot", "chooseSource"], detail: "Synthetic unsuitable slot" };
+      const view = fixture("w7-fits");
+      if (found === "dreamcast") view.session.expansionsShown = false;
+      await controlled(adding, view, () => { throw new Error("The refused slot invoked native code"); },
+        async ({ controller, calls }) => {
+          store.set({ expansion: { ...store.state.expansion, error: failure } });
+          await controller.action("useInOtherSlot", failure);
+          equal(calls, []);
+          equal(store.state.expansion.expansion, "n64");
+        });
+      await mounted(adding, view, () => null, async () => {
+        store.set({ expansion: { ...store.state.expansion, error: failure } });
+        await settled();
+        equal(named("action.useInOtherSlot"), undefined);
+      });
+    }
+  });
+
+  await test("add_expansion.a_stale_wrong_slot_action_cannot_redirect_a_new_source", async () => {
+    const view = fixture("w7-fits");
+    const failure = { code: "source.wrongSlot", rule: "wrongSlot", args: { wanted: "n64", found: "dreamcast" },
+      actions: ["useInOtherSlot", "chooseSource"], detail: "Synthetic earlier refusal" };
+    await controlled(adding, view, () => null, async ({ controller, calls }) => {
+      store.set({ expansion: { ...store.state.expansion, error: failure } });
+      store.set({ expansion: { ...store.state.expansion, error: null,
+        source: { ...view.source, path: "/synthetic/later.z64" } } });
+      await controller.action("useInOtherSlot", failure);
+      equal(calls, []);
+      equal(store.state.expansion.expansion, "n64");
+      equal(store.state.expansion.source.path, "/synthetic/later.z64");
+    });
+  });
+
   await test("add_expansion.the_other_slot_continuation_identifies_again_as_an_add", async () => {
     const view = fixture("w7-replace");
     await controlled(adding, "w7-empty", name => name === "source_identify" ? view.source : view.expansionPlan,

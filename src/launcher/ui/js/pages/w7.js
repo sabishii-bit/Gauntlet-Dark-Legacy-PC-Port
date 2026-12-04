@@ -25,6 +25,12 @@ let ownerChecking = null;
 const busy = input => Boolean(input.sourceReading || input.planning || input.starting);
 const errorKey = (error, part) => [`error.${error.code}.${error.rule}.${part}`, `error.${error.code}.${part}`];
 
+function otherSlot(error, input) {
+  const found = error?.args?.found;
+  return error?.code === "source.wrongSlot" && error.actions?.includes("useInOtherSlot")
+    && EXPANSIONS.has(found) && found !== input.expansion && input.source?.path ? found : null;
+}
+
 /** Space is a native judgment; the page supplies only its corresponding words and choices. */
 export function spaceError(plan) {
   if (!["removeFirst", "short"].includes(plan?.space)) return null;
@@ -141,6 +147,17 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
     dispose() { active = false; unsubscribe?.(); },
     plan, source: path => readSource(path), chooseSource: () => readSource(null, true),
     cancel: clearConfirmation,
+    async otherSlot(error) {
+      const input = store.state.expansion;
+      const found = otherSlot(error, input);
+      if (!allowed() || starting || busy(input) || !found
+          || (error !== input.error && error !== input.source?.problem)) return;
+      const pathname = input.source.path;
+      clearConfirmation();
+      retry = null;
+      patch({ expansion: found, change: "add", source: null, plan: null, error: null, continuation: null });
+      await readSource(pathname);
+    },
     back() { clearConfirmation(); navigate("w6"); },
     async start() {
       const input = store.state.expansion;
@@ -181,6 +198,7 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
       if (!current() || !error?.actions?.includes(name)) return;
       try {
         if (name === "chooseSource") await controller.chooseSource();
+        else if (name === "useInOtherSlot") await controller.otherSlot(error);
         else if (name === "retry") { patch({ error: null }); await (retry ? retry() : plan()); }
         else if (name === "removeThenAdd") controller.removeThenAdd();
         else if (name === "stop") controller.back();
@@ -295,15 +313,21 @@ export function render({ expansion: input, folder, install, session, ui, confirm
           onActivate: () => store.set({ confirm: "which" }) });
         choices.append(which);
       }
+      if (otherSlot(source?.problem, input)) choices.append(item("action.useInOtherSlot", {
+        focus: "use-other-slot", onActivate: () => controller.otherSlot(source.problem),
+      }));
       disc.append(choices);
     }
   }
   body.append(steps([{ key: "page.w7.step", id: "w7-step", body: disc }]));
   if (plan?.verified) body.append(say(el("p", { class: "gdl-ink gdl-body gdl-floor" }), "page.w7.verified",
     { verified: A.value("verified", plan.verified) }));
-  if (error) body.append(errorBlock(error, { id: "w7-error", platform,
-    detailsOpen: controller.details("error"), onDetails: open => controller.remember("error", open),
-    context: { actions: Object.fromEntries(error.actions.map(name => [name, () => controller.action(name, error, body)])) } }));
+  if (error) {
+    const actions = error.actions.filter(name => name !== "useInOtherSlot" || (permitted && otherSlot(error, input)));
+    body.append(errorBlock({ ...error, actions }, { id: "w7-error", platform,
+      detailsOpen: controller.details("error"), onDetails: open => controller.remember("error", open),
+      context: { actions: Object.fromEntries(actions.map(name => [name, () => controller.action(name, error, body)])) } }));
+  }
   const detailsBody = el("div", { id: "w7-details", class: "gdl-w7-details" });
   detailsBody.hidden = !ui.detailsOpen;
   if (source) detailsBody.append(tech(source.files.join("\n"), "page.w7.step", { focus: "w7-files" }));
