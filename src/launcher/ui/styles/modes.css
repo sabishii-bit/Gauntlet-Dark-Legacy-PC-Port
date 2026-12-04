@@ -26,10 +26,8 @@
 /* A narrow sheet grows with its words; the whole page keeps the actions reachable. */
 @media (max-width: 600px), (max-height: 400px) {
   .gdl {
-    --narrow-sheet-max: 1000px;
-    --narrow-sheet-gutter: 32px;
     --narrow-marble-min: 24px;
-    --sheet-w: min(var(--narrow-sheet-max), calc(100% - var(--narrow-sheet-gutter)));
+    --sheet-w: min(var(--sheet-max), calc(100% - var(--sheet-gutter)));
   }
   .gdl-item { white-space: normal; text-align: center; max-width: 100%; overflow-wrap: anywhere; }
   .gdl-path > span, .gdl-path .gdl-keep { white-space: normal; overflow-wrap: anywhere; }

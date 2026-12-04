@@ -17,8 +17,8 @@ body {
   background: var(--backdrop-glow) var(--backdrop);
   --top: var(--top-page);
   --head: var(--head-h);
-  --sheet-w: min(1000px, calc(100% - 32px), calc((100vh - var(--top) - var(--head) - var(--foot-h)) * 1.8));
-  --sheet-h: min(calc(100vh - var(--top) - var(--head) - var(--foot-h)), calc(min(1000px, 100vw - 32px) * .68));
+  --sheet-w: min(var(--sheet-max), calc(100% - var(--sheet-gutter)), calc((100vh - var(--top) - var(--head) - var(--foot-h)) * 1.8));
+  --sheet-h: min(calc(100vh - var(--top) - var(--head) - var(--foot-h)), calc(min(var(--sheet-max), 100vw - var(--sheet-gutter)) * .68));
   --content-bottom: calc(var(--sheet-h) * .0966 + 5px);
 }
 

@@ -2,6 +2,8 @@
   --z: 1;
   --u: min(calc(100vw / 1080), calc(100vh / 700));
   --t: min(calc(100vw * var(--z) / 1080), calc(100vh * var(--z) / 700));
+  --sheet-max: 1000px;
+  --sheet-gutter: 32px;
 
   --backdrop: #0c0805;
   --backdrop-glow: radial-gradient(ellipse 72% 62% at 50% 44%, #24170d 0%, #150e08 55%, #0a0604 100%);
