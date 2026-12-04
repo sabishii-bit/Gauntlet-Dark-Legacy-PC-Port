@@ -8,6 +8,14 @@ use std::path::Path;
 const MAX_UI_DEPTH: usize = 16;
 /// The most files `ui/` may hold.
 const MAX_UI_FILES: usize = 4096;
+/// Every platform configuration Tauri can merge with the enabled JSON format.
+const PLATFORM_CONFIGS: [&str; 5] = [
+    "tauri.android.conf.json",
+    "tauri.ios.conf.json",
+    "tauri.linux.conf.json",
+    "tauri.macos.conf.json",
+    "tauri.windows.conf.json",
+];
 /// Windows marks junctions and every other reparse point with this attribute.
 #[cfg(windows)]
 const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
@@ -40,13 +48,53 @@ pub(crate) fn check_override(config: Option<&str>) -> Result<(), String> {
     let Some(config) = config else {
         return Ok(());
     };
-    let parsed: serde_json::Value = serde_json::from_str(config)
-        .map_err(|error| format!("TAURI_CONFIG is not JSON: {error}"))?;
+    check_named_override(config, "TAURI_CONFIG")
+}
+
+/// Holds platform patches to the same embedding rule as the environment patch.
+pub(crate) fn check_platform_overrides(manifest: &Path) -> Result<(), String> {
+    platform_overrides(manifest, |path| {
+        println!("cargo::rerun-if-changed={}", path.display());
+    })
+}
+
+fn platform_overrides(manifest: &Path, mut watch: impl FnMut(&Path)) -> Result<(), String> {
+    // Absent patches must be watched too, so adding one cannot reuse an unchecked build.
+    for name in PLATFORM_CONFIGS {
+        watch(&manifest.join(name));
+    }
+    for name in PLATFORM_CONFIGS {
+        let path = manifest.join(name);
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                return Err(format!(
+                    "Tauri configuration cannot be inspected: {path:?}: {error}"
+                ));
+            }
+        };
+        if is_link(&metadata) || !metadata.is_file() {
+            return Err(format!(
+                "Tauri configuration is not a regular file: {path:?}"
+            ));
+        }
+        let config = fs::read_to_string(&path).map_err(|error| {
+            format!("Tauri configuration cannot be read as UTF-8: {path:?}: {error}")
+        })?;
+        check_named_override(&config, name)?;
+    }
+    Ok(())
+}
+
+fn check_named_override(config: &str, name: &str) -> Result<(), String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(config).map_err(|error| format!("{name} is not JSON: {error}"))?;
     let object = parsed
         .as_object()
-        .ok_or_else(|| "TAURI_CONFIG must be a JSON object".to_owned())?;
+        .ok_or_else(|| format!("{name} must be a JSON object"))?;
     if object.contains_key("build") {
-        return Err("TAURI_CONFIG must not override build".to_owned());
+        return Err(format!("{name} must not override build"));
     }
     Ok(())
 }
@@ -93,17 +141,22 @@ fn check_path(path: &str) -> Result<(), String> {
 fn plain_metadata(path: &Path) -> Result<Metadata, String> {
     let metadata = fs::symlink_metadata(path)
         .map_err(|error| format!("UI entry cannot be inspected: {path:?}: {error}"))?;
-    #[cfg(windows)]
-    let linked = {
-        use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    };
-    #[cfg(not(windows))]
-    let linked = metadata.file_type().is_symlink();
-    if linked {
+    if is_link(&metadata) {
         return Err(format!("UI entry is a link or reparse point: {path:?}"));
     }
     Ok(metadata)
+}
+
+fn is_link(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
 }
 
 fn walk(
@@ -274,6 +327,95 @@ mod tests {
     }
 
     #[test]
+    fn platform_patches_cannot_select_a_tree_with_the_same_file_names() {
+        let (temp, ui, list) = fixture();
+        let manifest = temp.path().join("desktop");
+        let alternate = temp.path().join("elsewhere");
+        fs::create_dir(&manifest).unwrap();
+        fs::create_dir(&alternate).unwrap();
+        fs::write(alternate.join("index.html"), "different page").unwrap();
+        assert_eq!(
+            check(&ui, &list).unwrap(),
+            check(&alternate, &list).unwrap()
+        );
+        assert_ne!(
+            fs::read(ui.join("index.html")).unwrap(),
+            fs::read(alternate.join("index.html")).unwrap()
+        );
+        for name in PLATFORM_CONFIGS {
+            let patch = manifest.join(name);
+            fs::write(&patch, r#"{"build":{"frontendDist":"../elsewhere"}}"#).unwrap();
+            let error = check_platform_overrides(&manifest).unwrap_err();
+            assert!(error.contains(name), "{error}");
+            assert!(error.contains("must not override build"), "{error}");
+            fs::remove_file(patch).unwrap();
+        }
+    }
+
+    #[test]
+    fn absent_platform_patches_are_watched() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut watched = Vec::new();
+        platform_overrides(temp.path(), |path| watched.push(path.to_owned())).unwrap();
+        let expected = [
+            "tauri.android.conf.json",
+            "tauri.ios.conf.json",
+            "tauri.linux.conf.json",
+            "tauri.macos.conf.json",
+            "tauri.windows.conf.json",
+        ]
+        .map(|name| temp.path().join(name));
+        assert_eq!(watched, expected);
+        fs::write(
+            temp.path().join("tauri.linux.conf.json"),
+            r#"{"build":null}"#,
+        )
+        .unwrap();
+        watched.clear();
+        assert!(platform_overrides(temp.path(), |path| watched.push(path.to_owned())).is_err());
+        assert_eq!(watched, expected);
+    }
+
+    #[test]
+    fn platform_patches_must_be_json_objects_without_build() {
+        let temp = tempfile::tempdir().unwrap();
+        let patch = temp.path().join("tauri.linux.conf.json");
+        for config in [
+            r#"{"b\u0075ild":{"frontendDist":"../elsewhere"}}"#,
+            r#"{"build":{"devUrl":"http://localhost"}}"#,
+            r#"{"build":{}}"#,
+            r#"{"build":null}"#,
+            r#"{"build":false}"#,
+            r#"{"build":{},"build":null}"#,
+            "",
+            "{",
+            "null",
+            "[]",
+        ] {
+            fs::write(&patch, config).unwrap();
+            let error = check_platform_overrides(temp.path()).unwrap_err();
+            assert!(error.contains("tauri.linux.conf.json"), "{error}");
+        }
+        for config in ["{}", r#"{"productName":"build"}"#] {
+            fs::write(&patch, config).unwrap();
+            assert!(check_platform_overrides(temp.path()).is_ok(), "{config}");
+        }
+        fs::write(&patch, [0xff]).unwrap();
+        assert!(
+            check_platform_overrides(temp.path())
+                .unwrap_err()
+                .contains("UTF-8")
+        );
+        fs::remove_file(&patch).unwrap();
+        fs::create_dir(&patch).unwrap();
+        assert!(
+            check_platform_overrides(temp.path())
+                .unwrap_err()
+                .contains("not a regular file")
+        );
+    }
+
+    #[test]
     fn too_deep_and_too_many_are_refused() {
         let (_temp, ui, list) = fixture();
         let mut deepest = ui.clone();
@@ -363,6 +505,50 @@ mod tests {
         assert_eq!(
             fs::read_to_string(outside.join("kept.txt")).unwrap(),
             "untouched"
+        );
+    }
+
+    #[test]
+    fn a_linked_platform_patch_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = temp.path().join("outside");
+        let manifest = temp.path().join("desktop");
+        fs::create_dir(&outside).unwrap();
+        fs::create_dir(&manifest).unwrap();
+        fs::write(outside.join("kept.txt"), "untouched").unwrap();
+        if !directory_link(&outside, &manifest.join("tauri.windows.conf.json")) {
+            return;
+        }
+        assert!(
+            check_platform_overrides(&manifest)
+                .unwrap_err()
+                .contains("not a regular file")
+        );
+        assert_eq!(
+            fs::read_to_string(outside.join("kept.txt")).unwrap(),
+            "untouched"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_and_dangling_platform_patch_links_are_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let outside = temp.path().join("outside.json");
+        let manifest = temp.path().join("desktop");
+        fs::create_dir(&manifest).unwrap();
+        fs::write(&outside, "{}").unwrap();
+        std::os::unix::fs::symlink(&outside, manifest.join("tauri.linux.conf.json")).unwrap();
+        assert!(
+            check_platform_overrides(&manifest)
+                .unwrap_err()
+                .contains("not a regular file")
+        );
+        fs::remove_file(outside).unwrap();
+        assert!(
+            check_platform_overrides(&manifest)
+                .unwrap_err()
+                .contains("not a regular file")
         );
     }
 

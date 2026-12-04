@@ -21,6 +21,7 @@ fn main() {
         Err(std::env::VarError::NotPresent) => front_end_guard::check_override(None),
         Err(std::env::VarError::NotUnicode(_)) => Err("TAURI_CONFIG is not UTF-8".to_owned()),
     }
+    .and_then(|()| front_end_guard::check_platform_overrides(&manifest))
     .and_then(|()| front_end_guard::check(&manifest.join("../ui"), &manifest.join("ui-files.txt")));
     if let Err(message) = guarded {
         println!("cargo::error={message}");
