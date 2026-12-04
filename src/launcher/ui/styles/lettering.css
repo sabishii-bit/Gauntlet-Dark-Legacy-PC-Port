@@ -1,0 +1,89 @@
+.gdl-ink {
+  font-family: var(--hand);
+  font-weight: var(--weight);
+  color: var(--ink);
+  text-shadow: 0 0 .7px var(--ink-bleed);
+  letter-spacing: var(--track);
+  word-spacing: var(--words);
+}
+
+.gdl-body { font-size: var(--size-body); line-height: 1.3; }
+.gdl-small {
+  font-size: var(--size-small);
+  line-height: 1.38;
+  letter-spacing: var(--small-track);
+  word-spacing: var(--small-words);
+}
+.gdl-figs { font-family: var(--figs); line-height: 0; }
+.gdl-keep { white-space: nowrap; }
+.gdl-path { letter-spacing: var(--small-track); word-spacing: var(--small-words); }
+.gdl-path > span { white-space: nowrap; }
+
+.gdl-marble {
+  color: var(--marble-face);
+  background: url(../art/marble.webp) calc(-1 * var(--mx, 0px)) calc(-1 * var(--my, 0px)) / 420px 420px, var(--marble-ground);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+.gdl-word { display: grid; }
+.gdl-word > span { grid-area: 1 / 1; }
+.gdl-word > .gdl-marble { --ms: calc(.3px + .007em); }
+.gdl-title > span, .gdl-w1-top > span, .gdl-w1-bottom > span { padding: 0 .08em; }
+.gdl-soft { color: transparent; text-shadow: var(--soft); pointer-events: none; }
+
+.gdl-tech {
+  font-family: var(--tech);
+  font-weight: 400;
+  font-size: var(--size-tech);
+  line-height: 1.4;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-shadow: none;
+}
+
+/* Keep glyph fills and strokes available to the system colour palette. */
+@media (forced-colors: none) {
+  .gdl-ink { -webkit-text-stroke: var(--stroke) var(--ink); }
+  .gdl-marble {
+    -webkit-text-fill-color: transparent;
+    -webkit-text-stroke: var(--ms, .5px) var(--mc, var(--marble-rim));
+  }
+  .gdl-tech { -webkit-text-stroke: 0; }
+}
+
+.gdl-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Lighten raises dark paper under words without dimming the lighter fibres. */
+.gdl-floor { position: relative; }
+.gdl-floor::before {
+  content: "";
+  position: absolute;
+  inset: -.12em -.3em;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: .6em;
+  background: var(--floor);
+  box-shadow: 0 0 .5em .25em var(--floor);
+  mix-blend-mode: lighten;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes gdl-pulse {
+    0% { opacity: 1; }
+    47% { opacity: .5; }
+    53% { opacity: .5; }
+    100% { opacity: 1; }
+  }
+}

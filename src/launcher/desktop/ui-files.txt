@@ -20,3 +20,8 @@ fonts/NOTICE-AuntJudy.txt
 fonts/OFL-AlmendraSC-Regular.txt
 fonts/OFL-MedievalSharp.txt
 index.html
+styles/fonts.css
+styles/frame.css
+styles/lettering.css
+styles/outline.css
+styles/tokens.css

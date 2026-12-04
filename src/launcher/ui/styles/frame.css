@@ -1,0 +1,180 @@
+body {
+  margin: 0;
+  background: var(--backdrop);
+}
+
+.gdl {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow-x: hidden;
+  font-family: var(--hand);
+  font-weight: var(--weight);
+  font-variant-numeric: lining-nums;
+  color: var(--ink);
+  word-spacing: .14em;
+  background: var(--backdrop-glow) var(--backdrop);
+  --top: var(--top-page);
+  --head: var(--head-h);
+  --sheet-w: min(1000px, calc(100% - 32px), calc((100vh - var(--top) - var(--head) - var(--foot-h)) * 1.8));
+  --sheet-h: min(calc(100vh - var(--top) - var(--head) - var(--foot-h)), calc(min(1000px, 100vw - 32px) * .68));
+  --content-bottom: calc(var(--sheet-h) * .0966 + 5px);
+}
+
+.gdl * { box-sizing: border-box; }
+.gdl.gdl-bare { --top: var(--top-w1); --head: 0px; }
+.gdl-spacer { flex: none; height: var(--top-w1); }
+
+.gdl-head {
+  flex: none;
+  width: var(--sheet-w);
+  min-height: var(--head-h);
+  margin-top: var(--top-page);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 0 4px;
+}
+
+.gdl-head.gdl-tight { flex-wrap: nowrap; gap: 0 12px; }
+
+.gdl-scroll {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  width: var(--sheet-w);
+  height: var(--sheet-h);
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.gdl-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.gdl-sheet { position: absolute; inset: 0; }
+
+.gdl-lip {
+  position: absolute;
+  left: -0.9%;
+  right: -0.6%;
+  top: 0;
+  height: var(--lip-h);
+  border: 0 solid transparent;
+  border-image: url(../art/lip.webp) 0 150 fill / 0 100px / 0 stretch;
+  border-image-width: 0 var(--lip-h);
+}
+
+.gdl-roll {
+  position: absolute;
+  left: -1.2%;
+  right: 1%;
+  bottom: calc(-1 * var(--roll-drop));
+  height: calc(14.6% + var(--roll-drop));
+  border: 0 solid transparent;
+  border-image: url(../art/roll.webp) 0 300 0 180 fill / 0 200px 0 120px / 0 stretch;
+  border-image-width: 0 var(--roll-end-r) 0 var(--roll-end-l);
+}
+
+.gdl-scroller {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  margin: var(--content-top) 0 var(--content-bottom);
+  padding: 0 var(--pad-r, 9%) 0 var(--pad-l, 9%);
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+
+.gdl-scroll.gdl-has-acts .gdl-scroller { margin-bottom: 0; }
+
+.gdl-acts {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0 14px;
+  margin: var(--top-page) 0 var(--content-bottom);
+  padding: 0 var(--pad-r, 9%) 0 var(--pad-l, 9%);
+}
+
+.gdl-foot {
+  flex: none;
+  width: var(--sheet-w);
+  height: var(--foot-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 4px;
+  color: var(--on-dark-2);
+}
+
+/* Both sizes stay in the stack so a missing image still leaves paper. */
+.gdl-sheet-w1 .gdl-sheet {
+  background: url(../art/sheet-w1.jpg) 0 0 / 100% 100% no-repeat,
+    url(../art/sheet-w1-small.jpg) 0 0 / 100% 100% no-repeat,
+    var(--sheet-wash) 0 0 / 100% 100% no-repeat, var(--sheet-under);
+}
+
+.gdl-sheet-w2 .gdl-sheet {
+  background: url(../art/sheet-w2.jpg) 0 0 / 100% 100% no-repeat,
+    url(../art/sheet-w2-small.jpg) 0 0 / 100% 100% no-repeat,
+    var(--sheet-wash) 0 0 / 100% 100% no-repeat, var(--sheet-under);
+}
+
+.gdl-sheet-w2-none .gdl-sheet {
+  background: url(../art/sheet-w2-none.jpg) 0 0 / 100% 100% no-repeat,
+    url(../art/sheet-w2-none-small.jpg) 0 0 / 100% 100% no-repeat,
+    var(--sheet-wash) 0 0 / 100% 100% no-repeat, var(--sheet-under);
+}
+
+.gdl-sheet-w2-refused .gdl-sheet {
+  background: url(../art/sheet-w2-refused.jpg) 0 0 / 100% 100% no-repeat,
+    url(../art/sheet-w2-refused-small.jpg) 0 0 / 100% 100% no-repeat,
+    var(--sheet-wash) 0 0 / 100% 100% no-repeat, var(--sheet-under);
+}
+
+.gdl-sheet-w2-details .gdl-sheet {
+  background: url(../art/sheet-w2-details.jpg) 0 0 / 100% 100% no-repeat,
+    url(../art/sheet-w2-details-small.jpg) 0 0 / 100% 100% no-repeat,
+    var(--sheet-wash) 0 0 / 100% 100% no-repeat, var(--sheet-under);
+}
+
+.gdl-sheet-w5 .gdl-sheet {
+  background: url(../art/sheet-w5.jpg) 0 0 / 100% 100% no-repeat,
+    url(../art/sheet-w5-small.jpg) 0 0 / 100% 100% no-repeat,
+    var(--sheet-wash) 0 0 / 100% 100% no-repeat, var(--sheet-under);
+}
+
+@media (max-width: 900px), (max-height: 620px) {
+  .gdl-sheet-w1 .gdl-sheet {
+    background-image: url(../art/sheet-w1-small.jpg), url(../art/sheet-w1.jpg), var(--sheet-wash);
+  }
+  .gdl-sheet-w2 .gdl-sheet {
+    background-image: url(../art/sheet-w2-small.jpg), url(../art/sheet-w2.jpg), var(--sheet-wash);
+  }
+  .gdl-sheet-w2-none .gdl-sheet {
+    background-image: url(../art/sheet-w2-none-small.jpg), url(../art/sheet-w2-none.jpg), var(--sheet-wash);
+  }
+  .gdl-sheet-w2-refused .gdl-sheet {
+    background-image: url(../art/sheet-w2-refused-small.jpg), url(../art/sheet-w2-refused.jpg), var(--sheet-wash);
+  }
+  .gdl-sheet-w2-details .gdl-sheet {
+    background-image: url(../art/sheet-w2-details-small.jpg), url(../art/sheet-w2-details.jpg), var(--sheet-wash);
+  }
+  .gdl-sheet-w5 .gdl-sheet {
+    background-image: url(../art/sheet-w5-small.jpg), url(../art/sheet-w5.jpg), var(--sheet-wash);
+  }
+}

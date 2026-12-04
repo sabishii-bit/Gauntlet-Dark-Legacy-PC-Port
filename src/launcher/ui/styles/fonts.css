@@ -1,0 +1,25 @@
+/* Restricted coverage lets figures and numeric points use their own faces. */
+@font-face {
+  font-family: 'GDL AJ';
+  src: url(../fonts/AuntJudy.ttf);
+  font-weight: 400 700;
+  font-display: block;
+  unicode-range: U+0020-0022, U+0027, U+002C, U+002E, U+003A-003B, U+003F, U+0041-005A, U+0061-007A;
+}
+
+@font-face {
+  font-family: 'GDL Fig';
+  src: url(../fonts/MedievalSharp.ttf);
+  font-weight: 400;
+  font-display: block;
+  size-adjust: 97.1%;
+}
+
+@font-face {
+  font-family: 'GDL Point';
+  src: url(../fonts/AlmendraSC-Regular.ttf);
+  font-weight: 400;
+  font-display: block;
+  unicode-range: U+002E;
+  size-adjust: 133.7%;
+}
