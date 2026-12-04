@@ -559,16 +559,9 @@ impl System for Native {
         if single_instance {
             builder = builder.plugin(forwarding.plugin());
         }
-        let app = builder
+        let app = crate::commands::register(builder)
             .manage(window_state.clone())
             .plugin(tauri_plugin_dialog::init())
-            // Links and folders open from Rust; the page has no opener of its own.
-            .plugin(
-                tauri_plugin_opener::Builder::new()
-                    .open_js_links_on_click(false)
-                    .build(),
-            )
-            .invoke_handler(tauri::generate_handler![crate::window::ui_ready])
             .setup(move |app| {
                 let session = session.into_session(
                     || {
@@ -586,13 +579,19 @@ impl System for Native {
                 );
                 let built = match session {
                     Ok(session) => {
-                        app.manage(session);
-                        crate::window::build_window(
-                            app.handle(),
-                            &args,
-                            &app.state::<Session>(),
-                            single_instance,
-                        )
+                        let session = Arc::new(session);
+                        let services = crate::commands::Services::new(
+                            crate::commands::RunMode::from_args(&args),
+                            session.clone(),
+                            Arc::new(crate::dialogs::PluginDialogs::new(
+                                app.handle().clone(),
+                                crate::strings::Strings::load(session.log()),
+                            )),
+                            Arc::new(crate::opening::SystemOpening),
+                        );
+                        app.manage(session.clone());
+                        app.manage(services);
+                        crate::window::build_window(app.handle(), &args, &session, single_instance)
                     }
                     Err(error) => Err(failed(error)),
                 };
@@ -1115,7 +1114,7 @@ mod tests {
         assert_eq!(dispatch(&mut system), 0);
 
         // A configured profile or app directory cannot displace the explicit scratch root.
-        let mut context = crate::context();
+        let mut context = crate::context::<tauri::Wry>();
         context.config_mut().app.app_directories_override =
             Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
                 config: Some(fallback.clone()),
@@ -1218,7 +1217,7 @@ mod tests {
         }
         let mut system = Recorded::new(&[]);
         assert_eq!(dispatch(&mut system), 0);
-        let context = crate::context();
+        let context = crate::context::<tauri::Wry>();
         let before = serde_json::to_value(context.config()).unwrap();
         let PreparedWindow { context, session } =
             prepare_window(system.opened.unwrap(), || context).unwrap();

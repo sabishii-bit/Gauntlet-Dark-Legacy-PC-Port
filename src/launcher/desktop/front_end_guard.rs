@@ -611,7 +611,7 @@ mod tests {
     fn the_embedded_files_are_the_listed_ones() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         let listed = check(&manifest.join("../ui"), &manifest.join("ui-files.txt")).unwrap();
-        let context = crate::context();
+        let context = crate::context::<tauri::Wry>();
         let mut embedded: Vec<_> = context
             .assets()
             .iter()

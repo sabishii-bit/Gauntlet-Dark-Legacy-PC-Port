@@ -1097,6 +1097,8 @@ pub fn game_exit(exit: &GameExit) -> Option<&'static str> {
 pub fn session(error: &SessionError) -> Report {
     match error {
         SessionError::JobRunning
+        | SessionError::NotChecking
+        | SessionError::Checking
         | SessionError::JobUnknown { .. }
         | SessionError::PlanUnknown { .. }
         | SessionError::NotRecoverable { .. }
@@ -1129,6 +1131,11 @@ pub fn installed_launcher(error: &io::Error) -> &'static str {
     } else {
         IO_FAILED
     }
+}
+
+/// Native window and opener failures have no installation operation to classify more narrowly.
+pub(crate) fn io(_error: &io::Error) -> &'static str {
+    IO_FAILED
 }
 
 /// What a fresh install's failure reports, whether planning or the job met it. A cancel has none.
@@ -2410,6 +2417,8 @@ pub(crate) mod tests {
         let internal = Report::Error("internal");
         let mut errors = vec![
             (SessionError::JobRunning, internal),
+            (SessionError::NotChecking, internal),
+            (SessionError::Checking, internal),
             (SessionError::JobUnknown { job: "j-1".into() }, internal),
             (SessionError::Panicked { detail: detail() }, internal),
             (SessionError::PlanUnknown { plan: "p-1".into() }, internal),

@@ -12,6 +12,7 @@ gdl-install.workspace = true
 gdl-native.workspace = true
 gdl-release.workspace = true
 gdl-session.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
@@ -25,6 +26,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 [dev-dependencies]
 gdl-fixtures.workspace = true
 sha2.workspace = true
+tauri = { workspace = true, features = ["test"] }
 
 [build-dependencies]
 semver.workspace = true

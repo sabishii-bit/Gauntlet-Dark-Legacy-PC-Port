@@ -1,0 +1,282 @@
+{
+  "set": [
+    {
+      "identifier": "launcher",
+      "description": "The launcher page commands",
+      "permissions": [
+        "allow-session-open",
+        "allow-ui-ready",
+        "allow-folder-open",
+        "allow-install-default",
+        "allow-install-inspect",
+        "allow-install-locate",
+        "allow-pick-source",
+        "allow-pick-folder",
+        "allow-source-identify",
+        "allow-plan-install",
+        "allow-plan-recover",
+        "allow-update-check",
+        "allow-plan-update",
+        "allow-release-notes",
+        "allow-job-start",
+        "allow-job-cancel",
+        "allow-job-attach",
+        "allow-open-location",
+        "allow-open-link",
+        "allow-diagnostics-copy",
+        "allow-license-texts",
+        "allow-disc-icon",
+        "allow-prefs-set",
+        "allow-expansions-status",
+        "allow-plan-expansion",
+        "allow-plan-expansion-change",
+        "allow-selfcheck-states"
+      ]
+    }
+  ],
+  "permission": [
+    {
+      "identifier": "allow-session-open",
+      "description": "Allows session_open from the main launcher page",
+      "commands": {
+        "allow": [
+          "session_open"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-ui-ready",
+      "description": "Allows ui_ready from the main launcher page",
+      "commands": {
+        "allow": [
+          "ui_ready"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-folder-open",
+      "description": "Allows folder_open from the main launcher page",
+      "commands": {
+        "allow": [
+          "folder_open"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-install-default",
+      "description": "Allows install_default from the main launcher page",
+      "commands": {
+        "allow": [
+          "install_default"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-install-inspect",
+      "description": "Allows install_inspect from the main launcher page",
+      "commands": {
+        "allow": [
+          "install_inspect"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-install-locate",
+      "description": "Allows install_locate from the main launcher page",
+      "commands": {
+        "allow": [
+          "install_locate"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-pick-source",
+      "description": "Allows pick_source from the main launcher page",
+      "commands": {
+        "allow": [
+          "pick_source"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-pick-folder",
+      "description": "Allows pick_folder from the main launcher page",
+      "commands": {
+        "allow": [
+          "pick_folder"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-source-identify",
+      "description": "Allows source_identify from the main launcher page",
+      "commands": {
+        "allow": [
+          "source_identify"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-plan-install",
+      "description": "Allows plan_install from the main launcher page",
+      "commands": {
+        "allow": [
+          "plan_install"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-plan-recover",
+      "description": "Allows plan_recover from the main launcher page",
+      "commands": {
+        "allow": [
+          "plan_recover"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-update-check",
+      "description": "Allows update_check from the main launcher page",
+      "commands": {
+        "allow": [
+          "update_check"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-plan-update",
+      "description": "Allows plan_update from the main launcher page",
+      "commands": {
+        "allow": [
+          "plan_update"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-release-notes",
+      "description": "Allows release_notes from the main launcher page",
+      "commands": {
+        "allow": [
+          "release_notes"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-job-start",
+      "description": "Allows job_start from the main launcher page",
+      "commands": {
+        "allow": [
+          "job_start"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-job-cancel",
+      "description": "Allows job_cancel from the main launcher page",
+      "commands": {
+        "allow": [
+          "job_cancel"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-job-attach",
+      "description": "Allows job_attach from the main launcher page",
+      "commands": {
+        "allow": [
+          "job_attach"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-open-location",
+      "description": "Allows open_location from the main launcher page",
+      "commands": {
+        "allow": [
+          "open_location"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-open-link",
+      "description": "Allows open_link from the main launcher page",
+      "commands": {
+        "allow": [
+          "open_link"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-diagnostics-copy",
+      "description": "Allows diagnostics_copy from the main launcher page",
+      "commands": {
+        "allow": [
+          "diagnostics_copy"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-license-texts",
+      "description": "Allows license_texts from the main launcher page",
+      "commands": {
+        "allow": [
+          "license_texts"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-disc-icon",
+      "description": "Allows disc_icon from the main launcher page",
+      "commands": {
+        "allow": [
+          "disc_icon"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-prefs-set",
+      "description": "Allows prefs_set from the main launcher page",
+      "commands": {
+        "allow": [
+          "prefs_set"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-expansions-status",
+      "description": "Allows expansions_status from the main launcher page",
+      "commands": {
+        "allow": [
+          "expansions_status"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-plan-expansion",
+      "description": "Allows plan_expansion from the main launcher page",
+      "commands": {
+        "allow": [
+          "plan_expansion"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-plan-expansion-change",
+      "description": "Allows plan_expansion_change from the main launcher page",
+      "commands": {
+        "allow": [
+          "plan_expansion_change"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-selfcheck-states",
+      "description": "Allows selfcheck_states from the main launcher page",
+      "commands": {
+        "allow": [
+          "selfcheck_states"
+        ]
+      }
+    }
+  ]
+}

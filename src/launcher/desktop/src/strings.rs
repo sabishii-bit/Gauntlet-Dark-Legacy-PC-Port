@@ -3,9 +3,20 @@
 use std::collections::BTreeMap;
 
 use gdl_session::log::{LauncherLog, Level};
+use gdl_session::view::input::{Purpose, Slot};
 
 /// The keys read by the native window, also checked against the page's table.
-pub(crate) const RUST_KEYS: [&str; 1] = ["window.title"];
+pub(crate) const RUST_KEYS: [&str; 9] = [
+    "window.title",
+    "native.dialog.gamecube.title",
+    "native.dialog.gamecube.filter",
+    "native.dialog.n64.title",
+    "native.dialog.n64.filter",
+    "native.dialog.dreamcast.title",
+    "native.dialog.dreamcast.filter",
+    "native.dialog.folder.title",
+    "native.dialog.installation.title",
+];
 const TABLE: &str = include_str!("../../ui/strings/en.json");
 
 pub(crate) struct Strings {
@@ -44,6 +55,30 @@ impl Strings {
     pub(crate) fn window_title(&self) -> &str {
         &self.words[RUST_KEYS[0]]
     }
+
+    /// The title and filter name for the console whose dump is being chosen.
+    pub(crate) fn source_dialog(&self, slot: Slot) -> (&str, &str) {
+        let (title, filter) = match slot {
+            Slot::Gamecube => (
+                "native.dialog.gamecube.title",
+                "native.dialog.gamecube.filter",
+            ),
+            Slot::N64 => ("native.dialog.n64.title", "native.dialog.n64.filter"),
+            Slot::Dreamcast => (
+                "native.dialog.dreamcast.title",
+                "native.dialog.dreamcast.filter",
+            ),
+        };
+        (&self.words[title], &self.words[filter])
+    }
+
+    /// Locating an installation and choosing a destination ask distinct questions.
+    pub(crate) fn folder_dialog(&self, purpose: Purpose) -> &str {
+        &self.words[match purpose {
+            Purpose::Installation => "native.dialog.installation.title",
+            Purpose::InstallDestination => "native.dialog.folder.title",
+        }]
+    }
 }
 
 #[cfg(test)]
@@ -68,5 +103,27 @@ mod tests {
             assert_eq!(strings.window_title(), "window.title");
             assert!(log.iter().any(|line| line.contains("window.title")));
         }
+    }
+
+    #[test]
+    fn every_dialog_reads_its_own_title_and_filter() {
+        let strings = Strings::read(TABLE, &mut |detail| panic!("{detail}"));
+        for (slot, prefix) in [
+            (Slot::Gamecube, "native.dialog.gamecube"),
+            (Slot::N64, "native.dialog.n64"),
+            (Slot::Dreamcast, "native.dialog.dreamcast"),
+        ] {
+            let (title, filter) = strings.source_dialog(slot);
+            assert_eq!(title, strings.words[format!("{prefix}.title").as_str()]);
+            assert_eq!(filter, strings.words[format!("{prefix}.filter").as_str()]);
+        }
+        assert_eq!(
+            strings.folder_dialog(Purpose::Installation),
+            strings.words["native.dialog.installation.title"]
+        );
+        assert_eq!(
+            strings.folder_dialog(Purpose::InstallDestination),
+            strings.words["native.dialog.folder.title"]
+        );
     }
 }

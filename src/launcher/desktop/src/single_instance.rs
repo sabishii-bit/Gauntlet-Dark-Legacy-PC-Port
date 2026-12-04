@@ -2,7 +2,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
 use gdl_install::Previous;
@@ -61,7 +61,7 @@ impl Forwarding {
     /// Starts only after the session and its first window have been prepared.
     pub(crate) fn start<R: Runtime>(&self, app: AppHandle<R>, args: WindowArgs) -> io::Result<()> {
         self.start_worker(move |argv, cwd| {
-            let session = app.state::<Session>();
+            let session = app.state::<Arc<Session>>();
             let mut events = Vec::new();
             receive(&session, &argv, Path::new(&cwd), |event, payload| {
                 events.push((event.to_owned(), payload));
@@ -80,13 +80,13 @@ impl Forwarding {
                 for (event, payload) in slot.forwarded(events) {
                     if let Err(error) = front_app.emit(&event, payload) {
                         front_app
-                            .state::<Session>()
+                            .state::<Arc<Session>>()
                             .log()
                             .line(Level::Warn, &format!("Sending {event} failed: {error}"));
                     }
                 }
                 if let Err(error) = bring_forward(&front) {
-                    front_app.state::<Session>().log().line(
+                    front_app.state::<Arc<Session>>().log().line(
                         Level::Error,
                         &format!("Bringing the window forward failed: {error}"),
                     );
@@ -261,9 +261,14 @@ impl<R: Runtime> Front for NativeFront<'_, R> {
     }
 
     fn rebuild(&self) -> Result<(), String> {
-        crate::window::build_window(self.app, self.args, &self.app.state::<Session>(), false)
-            .map(|_| ())
-            .map_err(|error| error.to_string())
+        crate::window::build_window(
+            self.app,
+            self.args,
+            &self.app.state::<Arc<Session>>(),
+            false,
+        )
+        .map(|_| ())
+        .map_err(|error| error.to_string())
     }
 
     fn show(&self) -> Result<(), String> {

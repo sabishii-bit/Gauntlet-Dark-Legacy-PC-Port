@@ -6,6 +6,10 @@
 #[path = "../front_end_guard.rs"]
 mod front_end_guard;
 
+mod commands;
+mod dialogs;
+mod events;
+mod opening;
 mod platform;
 mod single_instance;
 mod startup;
@@ -21,7 +25,7 @@ fn main() -> std::process::ExitCode {
 
 /// What Tauri builds into the program: its configuration, front end, icons and package
 /// information.
-fn context() -> tauri::Context<tauri::Wry> {
+fn context<R: tauri::Runtime>() -> tauri::Context<R> {
     let mut context = tauri::generate_context!();
     // Every window needs the same profile and navigation guards, including overridden builds.
     context.config_mut().app.windows.clear();
@@ -79,7 +83,10 @@ mod tests {
     #[test]
     fn the_window_reports_the_version_its_build_gave_it() {
         // Tauri wrote the same version into the program's Windows version resource.
-        let version = super::context().package_info().version.to_string();
+        let version = super::context::<tauri::Wry>()
+            .package_info()
+            .version
+            .to_string();
         assert_eq!(version, env!("GDL_VERSION"));
         if option_env!("TAURI_CONFIG").is_none() {
             let file = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../VERSION"));

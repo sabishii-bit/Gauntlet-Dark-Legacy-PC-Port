@@ -428,7 +428,6 @@ fn show<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
 }
 
 /// Called after page listeners are installed; repeated readiness never replays second starts.
-#[tauri::command]
 pub(crate) fn ui_ready<R: Runtime>(window: WebviewWindow<R>) -> Result<(), LauncherError> {
     let result = (|| {
         if window.label() != WINDOW_LABEL {
@@ -447,7 +446,7 @@ pub(crate) fn ui_ready<R: Runtime>(window: WebviewWindow<R>) -> Result<(), Launc
         for (event, payload) in window.state::<Arc<WindowSlot>>().ready_events() {
             if let Err(error) = window.app_handle().emit(&event, payload) {
                 window
-                    .state::<Session>()
+                    .state::<Arc<Session>>()
                     .log()
                     .line(Level::Warn, &format!("Sending {event} failed: {error}"));
             }
@@ -458,7 +457,7 @@ pub(crate) fn ui_ready<R: Runtime>(window: WebviewWindow<R>) -> Result<(), Launc
         let code = gdl_session::codes::start_refusal(&reason);
         let rule = reason.rule();
         window
-            .state::<Session>()
+            .state::<Arc<Session>>()
             .log()
             .line(Level::Error, &reason.to_string());
         LauncherError {
@@ -546,6 +545,22 @@ pub(crate) fn build_window<R: Runtime>(
             state.finish();
             Err(error)
         }
+    }
+}
+
+#[cfg(test)]
+impl WindowSlot {
+    /// Installs the same built readiness state without a watchdog, profile or native window.
+    pub(crate) fn install_for_test(&self, log: Arc<LauncherLog>) {
+        let mut watch = StartWatch::new(&WindowArgs::default());
+        assert!(!watch.built(Duration::ZERO));
+        self.replace(Arc::new(WindowState {
+            began: Instant::now(),
+            watch: Arc::new((Mutex::new(watch), Condvar::new())),
+            worker: Mutex::new(None),
+            temporary: Mutex::new(None),
+            log,
+        }));
     }
 }
 
@@ -1158,6 +1173,12 @@ mod tests {
         let file: serde_json::Value =
             serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         assert_eq!(file["app"]["windows"], serde_json::json!([]));
-        assert!(crate::context().config().app.windows.is_empty());
+        assert!(
+            crate::context::<tauri::Wry>()
+                .config()
+                .app
+                .windows
+                .is_empty()
+        );
     }
 }

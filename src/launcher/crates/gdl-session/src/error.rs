@@ -33,6 +33,10 @@ pub enum SessionError {
     JobUnknown { job: String },
     #[error("A launcher job panicked: {detail}")]
     Panicked { detail: Box<str> },
+    #[error("The launcher is not running a page check or preview")]
+    NotChecking,
+    #[error("The launcher cannot carry out this request during a page check or preview")]
+    Checking,
     #[error("The folder has no recoverable work: {}", .path.display())]
     NotRecoverable { path: PathBuf },
     #[error("The page supplied a refused path: {given:?}")]
@@ -71,6 +75,8 @@ impl SessionError {
             Self::JobRunning => "jobRunning",
             Self::JobUnknown { .. } => "jobUnknown",
             Self::Panicked { .. } => "panicked",
+            Self::NotChecking => "notChecking",
+            Self::Checking => "checking",
             Self::NotRecoverable { .. } => "notRecoverable",
             Self::PathRefused { .. } => "pathRefused",
             Self::PathNotGiven { .. } => "pathNotGiven",
@@ -147,7 +153,7 @@ impl From<u64> for ArgValue {
 
 impl LauncherError {
     /// A session failure keeps its complete diagnostic text outside the wording arguments.
-    pub(crate) fn session(error: &SessionError) -> Self {
+    pub fn session(error: &SessionError) -> Self {
         let codes::Report::Error(code) = codes::session(error) else {
             unreachable!("a session failure has a problem code");
         };
@@ -184,6 +190,8 @@ impl LauncherError {
             SessionError::Prefs(PrefsError::Files(error)) => files_args(error),
             SessionError::JobRunning
             | SessionError::Panicked { .. }
+            | SessionError::NotChecking
+            | SessionError::Checking
             | SessionError::NoRuntime
             | SessionError::NotOffered
             | SessionError::NoUpdate
@@ -223,7 +231,7 @@ impl LauncherError {
     }
 
     /// A folder refused before Play still keeps the path the library actually inspected.
-    pub(crate) fn folder(error: &FolderError) -> Self {
+    pub fn folder(error: &FolderError) -> Self {
         let (rule, path) = match error {
             FolderError::Links { path } => ("links", path),
             FolderError::NotDirectory { path } => ("notDirectory", path),
@@ -383,11 +391,22 @@ impl LauncherError {
     }
 
     /// A read of a chosen path distinguishes a link from a failed ordinary file operation.
-    pub(crate) fn files(error: &FilesError) -> Self {
+    pub fn files(error: &FilesError) -> Self {
         Self::from_report(
             codes::Report::Error(codes::chosen_file(error)),
             error.rule(),
             files_args(error),
+            error.to_string(),
+            codes::ActionContext::Installation,
+        )
+    }
+
+    /// A native window or opener failure keeps its full diagnostic without inventing a path.
+    pub fn io(error: &std::io::Error) -> Self {
+        Self::from_report(
+            codes::Report::Error(codes::io(error)),
+            "io",
+            BTreeMap::new(),
             error.to_string(),
             codes::ActionContext::Installation,
         )
@@ -2439,6 +2458,43 @@ pub(crate) mod tests {
             assert_eq!(problem.code, "folder.notWritable");
             assert_eq!(problem.rule, "executableNotWritable");
             assert_eq!(problem.changes, Some(expected));
+        }
+    }
+
+    #[test]
+    fn native_io_failures_do_not_invent_wording_arguments() {
+        let detail = "native operation refused \u{1d11e}\n".repeat(MOST_ERROR_BYTES);
+        for kind in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::Other,
+        ] {
+            let error = std::io::Error::new(kind, detail.clone());
+            let problem = LauncherError::io(&error);
+            assert_eq!(problem.code, "io.failed");
+            assert_eq!(problem.rule, "io");
+            assert!(problem.args.is_empty());
+            assert_eq!(problem.actions, [Action::Retry, Action::CopyDetails]);
+            assert_eq!(problem.changes, None);
+            assert_eq!(problem.detail, detail);
+        }
+    }
+
+    #[test]
+    fn page_check_refusals_keep_their_distinct_rules() {
+        for (error, rule) in [
+            (SessionError::NotChecking, "notChecking"),
+            (SessionError::Checking, "checking"),
+        ] {
+            let problem = LauncherError::session(&error);
+            assert_eq!(error.rule(), rule);
+            assert_eq!(problem.code, "internal");
+            assert_eq!(problem.rule, rule);
+            assert!(problem.args.is_empty());
+            assert_eq!(problem.actions, [Action::CopyDetails]);
+            assert_eq!(problem.changes, None);
+            assert_eq!(problem.detail, error.to_string());
+            assert!(problem.detail.len() <= MOST_ERROR_BYTES);
         }
     }
 
