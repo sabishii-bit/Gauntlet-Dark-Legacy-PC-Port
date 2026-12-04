@@ -1486,6 +1486,74 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     });
   });
 
+  for (const [module, view, page] of [[ready, installed, "w4"], [home, launch, "w5"]]) {
+    for (const outcome of ["cancelled", "found", "empty", "default"]) {
+      await test(`${page}.a_launch_refusal_can_choose_a_folder_${outcome}`, async () => {
+        const failure = outcome === "default"
+          ? { code: "folder.notDirectory", rule: "notDirectory", args: {},
+            actions: ["chooseFolder", "useDefaultFolder"], detail: "Synthetic folder refusal" }
+          : { code: "game.missing", rule: "missing", args: { executable: "synthetic-game" },
+            actions: ["chooseFolder", "copyDetails"], detail: "Synthetic missing executable" };
+        const chosen = "/synthetic/chosen";
+        const found = { ...copy(launch.folder), path: chosen };
+        const calls = [];
+        const routes = [];
+        await mounted(module, view, { navigate: id => routes.push(id), bridge: { call: async (name, args) => {
+          calls.push({ name, args });
+          if (name === "game_launch") throw failure;
+          if (name === "install_default") return { path: chosen };
+          assert(name === "install_locate", "Folder choice called an unrelated command");
+          return { chosen: outcome === "cancelled" ? null : chosen, found: outcome === "found" ? found : null };
+        } } }, async host => {
+          action(`${page}-play`, host).click(); await settled();
+          const errorId = `${page}-error`;
+          assert(action(`${errorId}-chooseFolder`, host), "Native folder action was omitted");
+          action(`${errorId}-${outcome === "default" ? "useDefaultFolder" : "chooseFolder"}`, host).click();
+          await settled();
+          equal(calls.map(call => call.name), ["game_launch", outcome === "default" ? "install_default" : "install_locate"]);
+          if (outcome === "found") {
+            equal(store.state.folder, found); equal(routes, ["w5"]);
+          } else if (outcome === "default") {
+            equal(store.state.install.folder, chosen); equal(store.state.install.status, null);
+            equal(store.state.install.plan, null); equal(routes, ["w2"]);
+          } else {
+            equal(routes, []); equal(store.state.folder.path, pathOf(view));
+            assert(host.querySelector(".gdl-error .gdl-tech").textContent.includes(failure.detail),
+              "The original refusal disappeared after choosing");
+            if (outcome === "empty") {
+              assert(host.textContent.includes(words("page.w1.locate.none", { folder: dom.A.path(chosen) })),
+                "The empty location was not explained");
+              action(`${errorId}-install-there`, host).click(); await settled();
+              equal(store.state.install.folder, chosen); equal(routes, ["w2"]);
+              equal(calls.length, 2);
+            } else equal(action(`${errorId}-install-there`, host), null);
+          }
+        });
+      });
+    }
+  }
+
+  await test("home.folder_choices_are_single_and_discard_late_answers", async () => {
+    for (const name of ["chooseFolder", "useDefaultFolder"]) {
+      for (const stale of ["leave", "folder"]) {
+        let finish;
+        await controlled(launch, () => new Promise(resolve => { finish = resolve; }), async ({ controller, calls, routes }) => {
+          const error = { actions: [name] };
+          const pending = controller.action(name, error);
+          await controller.action(name, error);
+          equal(calls.length, 1);
+          if (stale === "leave") controller.dispose();
+          else store.set({ folder: { ...copy(launch.folder), path: "/synthetic/other" } });
+          const before = copy(store.state);
+          finish(name === "chooseFolder" ? { chosen: "/synthetic/late", found: copy(launch.folder) }
+            : { path: "/synthetic/late" });
+          await pending;
+          equal(store.state, before); equal(routes, []);
+        });
+      }
+    }
+  });
+
   await test("home.the_optional_icon_keeps_its_rgba_frame_and_fixed_footprint", async () => {
     for (const icon of [null, { width: 2, height: 1, rgba: [255, 0, 0, 255, 0, 255, 0, 128] }]) {
       const calls = [];

@@ -20,7 +20,7 @@ function resultOf(state) { return state.result ?? state.job?.finished?.result; }
 /** Completion notices stay independent of unrelated feed or job progress updates. */
 export function reads(state) {
   return [resultOf(state), state.folder, state.game, state.session?.hint,
-    state.session?.start.inspection.installation?.version, owner?.snapshot()];
+    state.session?.start.inspection.installation?.version, state.ui.locate, owner?.snapshot()];
 }
 
 /** Reopens the completed job's folder once, since its old view may still be uninstalled. */

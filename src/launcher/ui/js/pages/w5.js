@@ -34,6 +34,7 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
   let updateRequest = 0;
   let folderRequest = 0;
   let iconRequest = 0;
+  let choosing = false;
   let retry = null;
   let unsubscribe = null;
   let offered = JSON.stringify(store.state.session?.offered);
@@ -81,6 +82,38 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
       if (!store.state.folder?.installedLauncher) return Promise.resolve();
       return action(() => bridge.call("open_installed_launcher", { folder: path }), () => controller.openInstalled());
     },
+    async locate() {
+      if (!current() || choosing) return;
+      choosing = true;
+      // A choice supersedes an inspection started before the chooser opened.
+      folderRequest += 1;
+      try {
+        await action(async () => {
+          const located = await bridge.call("install_locate");
+          if (!current() || !located?.chosen) return;
+          if (located.found) {
+            store.set({ folder: located.found, ui: { ...store.state.ui, locate: null } });
+            controller.dispose();
+            navigate(router.route({ start: located.found, job: null, hint: null }));
+          } else store.set({ ui: { ...store.state.ui, locate: located } });
+        }, () => controller.locate(), { keepError: true });
+      } finally { choosing = false; }
+    },
+    async install(chosen = null) {
+      if (!current() || choosing) return;
+      choosing = true;
+      folderRequest += 1;
+      try {
+        await action(async () => {
+          const destination = chosen ?? (await bridge.call("install_default"))?.path;
+          if (!current() || !destination) return;
+          store.set({ install: { ...store.state.install, folder: destination, status: null, plan: null },
+            ui: { ...store.state.ui, locate: null } });
+          controller.dispose();
+          navigate("w2");
+        }, () => controller.install(chosen), { keepError: true });
+      } finally { choosing = false; }
+    },
     async check(force = false) {
       if (!current() || store.state.folder?.mode === "olderLauncher") return;
       const request = ++updateRequest;
@@ -124,6 +157,8 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
       if (!current() || !error.actions?.includes(name)) return Promise.resolve();
       if (name === "retry") return retry?.();
       if (name === "play") return controller.play();
+      if (name === "chooseFolder") return controller.locate();
+      if (name === "useDefaultFolder") return controller.install();
       if (name === "openLog") return controller.openLocation("gameLog");
       if (name === "openInstalledLauncher") return controller.openInstalled();
       if (name === "openReleases") return action(() => bridge.call("open_link", { id: "releases" }),
@@ -167,17 +202,23 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
 /** The rendered page reads no unrelated job progress or expansion selection. */
 export function reads(state) {
   return [state.folder, state.update, state.game, state.session?.expansionsShown,
-    state.session?.offered, state.ui?.textSizeNotKept, owner?.snapshot()];
+    state.session?.offered, state.ui?.textSizeNotKept, state.ui.locate, owner?.snapshot()];
 }
 
 /** The reusable error block keeps Retry bound to the operation that actually failed. */
 export function errors(controller, body, id, platform) {
   const error = controller.snapshot().error;
   if (!error) return null;
-  return errorBlock(error, { id, platform, detailsOpen: controller.details(id),
+  const block = errorBlock(error, { id, platform, detailsOpen: controller.details(id),
     onDetails: open => controller.remember(id, open),
     context: { actions: Object.fromEntries((error.actions ?? []).map(name =>
       [name, () => controller.action(name, error, body)])) } });
+  const located = store.state.ui.locate;
+  if (located?.chosen && !located.found) block.append(
+    say(el("p", { class: "gdl-ink gdl-small gdl-floor" }), "page.w1.locate.none", { folder: A.path(located.chosen) }),
+    stack([item("page.w1.locate.installThere", { focus: `${id}-install-there`,
+      onActivate: () => controller.install(located.chosen) })]));
+  return block;
 }
 
 function iconCanvas(icon) {
