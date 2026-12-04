@@ -118,6 +118,172 @@ fn wording(text: &str) -> bool {
     })
 }
 
+/// Delimiters inside calls, objects and template holes do not split an expression.
+fn outer_tokens(tokens: &[JsToken]) -> Vec<usize> {
+    let mut depth = 0;
+    let mut outer = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if depth == 0 {
+            outer.push(index);
+        }
+        if token.is("(") || token.is("[") || token.is("{") {
+            depth += 1;
+        } else if token.is(")") || token.is("]") || token.is("}") {
+            depth -= 1;
+        }
+    }
+    outer
+}
+
+/// Only result branches name words; a selector's values and template holes do not.
+fn key_literals<'a>(tokens: &'a [JsToken], found: &mut BTreeSet<(usize, &'a str)>) {
+    let Some(first) = tokens.first() else {
+        return;
+    };
+    let outer = outer_tokens(tokens);
+    if (first.is("[") || first.is("(")) && outer.len() == 1 {
+        let inner = &tokens[1..tokens.len() - 1];
+        let commas = outer_tokens(inner)
+            .into_iter()
+            .filter(|&index| inner[index].is(","));
+        let mut start = 0;
+        for end in commas.chain(std::iter::once(inner.len())) {
+            key_literals(&inner[start..end], found);
+            start = end + 1;
+        }
+        return;
+    }
+    if tokens
+        .get(..3)
+        .is_some_and(|spread| spread.iter().all(|token| token.is(".")))
+    {
+        key_literals(&tokens[3..], found);
+        return;
+    }
+    let question = outer.iter().copied().find(|&index| {
+        tokens[index].is("?")
+            && !tokens
+                .get(index + 1)
+                .is_some_and(|next| next.is(".") || next.is("?"))
+            && !index
+                .checked_sub(1)
+                .is_some_and(|before| tokens[before].is("?"))
+    });
+    if let Some(question) = question {
+        let mut nested = 0;
+        for index in outer.into_iter().filter(|&index| index > question) {
+            let token = &tokens[index];
+            if token.is("?")
+                && !tokens
+                    .get(index + 1)
+                    .is_some_and(|next| next.is(".") || next.is("?"))
+                && !tokens[index - 1].is("?")
+            {
+                nested += 1;
+            } else if token.is(":") {
+                if nested == 0 {
+                    key_literals(&tokens[question + 1..index], found);
+                    key_literals(&tokens[index + 1..], found);
+                    return;
+                }
+                nested -= 1;
+            }
+        }
+    }
+    // A template that opens with a hole has no family to check.
+    if matches!(first.kind, JsKind::String | JsKind::Template) && !first.text.is_empty() {
+        found.insert((first.line, &first.text));
+    }
+}
+
+/// Dialog roles name words directly; ids and callbacks beside them do not.
+fn dialog_key_literals<'a>(tokens: &'a [JsToken], found: &mut BTreeSet<(usize, &'a str)>) {
+    if !tokens.first().is_some_and(|token| token.is("{"))
+        || !tokens.last().is_some_and(|token| token.is("}"))
+    {
+        return;
+    }
+    let inner = &tokens[1..tokens.len() - 1];
+    let commas = outer_tokens(inner)
+        .into_iter()
+        .filter(|&index| inner[index].is(","));
+    let mut start = 0;
+    for end in commas.chain(std::iter::once(inner.len())) {
+        let field = &inner[start..end];
+        if field.len() >= 3
+            && ["title", "safe", "other"].contains(&field[0].text.as_str())
+            && field[1].is(":")
+        {
+            key_literals(&field[2..], found);
+        }
+        start = end + 1;
+    }
+}
+
+/// Fields named for wording carry keys wherever their object is built: options, entries and rows.
+fn field_key_literals<'a>(tokens: &'a [JsToken], found: &mut BTreeSet<(usize, &'a str)>) {
+    for index in 1..tokens.len().saturating_sub(1) {
+        let field = &tokens[index];
+        if field.kind != JsKind::Word
+            || !(field.text == "key" || field.text == "label" || field.text.ends_with("Key"))
+            || !(tokens[index - 1].is("{") || tokens[index - 1].is(","))
+            || !tokens[index + 1].is(":")
+        {
+            continue;
+        }
+        let mut depth = 0_usize;
+        let mut end = index + 2;
+        while let Some(token) = tokens.get(end) {
+            let closing = token.is(")") || token.is("]") || token.is("}");
+            if depth == 0 && (closing || token.is(",")) {
+                break;
+            }
+            if token.is("(") || token.is("[") || token.is("{") {
+                depth += 1;
+            } else if closing {
+                depth -= 1;
+            }
+            end += 1;
+        }
+        key_literals(&tokens[index + 2..end], found);
+    }
+}
+
+/// Reader positions establish keys even when their family prefix is misspelled.
+fn reader_keys(script: &Javascript) -> BTreeSet<(usize, &str)> {
+    let mut found = BTreeSet::new();
+    for (reader, position) in [
+        ("say", 1),
+        ("tech", 1),
+        ("item", 0),
+        ("word", 0),
+        ("runIn", 0),
+        ("inkLink", 0),
+        ("barButton", 0),
+        ("dragLine", 0),
+        ("line", 0),
+        ("announce", 0),
+    ] {
+        for (_, arguments) in super::js::sites(script, reader) {
+            if let Some(argument) = arguments.get(position) {
+                key_literals(argument, &mut found);
+            }
+        }
+    }
+    for (_, arguments) in super::js::sites(script, "pick") {
+        for argument in arguments {
+            key_literals(argument, &mut found);
+        }
+    }
+    for (_, arguments) in super::js::sites(script, "dialog") {
+        if let Some(options) = arguments.first() {
+            dialog_key_literals(options, &mut found);
+        }
+    }
+    field_key_literals(&script.tokens, &mut found);
+    found
+}
+
 fn literals(scripts: &[Javascript]) -> BTreeSet<String> {
     scripts
         .iter()
@@ -336,8 +502,9 @@ fn word_errors(
     let (candidates, required) = template_keys(vocabulary, shapes, states, scripts);
     let mut missing = Vec::new();
     for script in scripts {
+        let readers = reader_keys(script);
         for (index, token) in script.tokens.iter().enumerate() {
-            if !wording(&token.text) {
+            if !wording(&token.text) && !readers.contains(&(token.line, token.text.as_str())) {
                 continue;
             }
             let location = format!("{}:{}", script.path.display(), token.line);
@@ -592,6 +759,107 @@ fn script(path: &str, source: &str) -> Javascript {
         path: path.into(),
         tokens: read_js(source).unwrap(),
     }
+}
+
+#[test]
+fn misspelled_prefixes_at_readers_and_wording_fields_are_reported() {
+    for (path, before, after, diagnosis) in [
+        (
+            "pages/w1.js",
+            "common.details",
+            "comon.details",
+            "missing wording comon.details",
+        ),
+        (
+            "pages/w7.js",
+            "page.w7.go.",
+            "paeg.w7.go.",
+            "unknown wording family paeg.w7.go.${…}",
+        ),
+        (
+            "pages/w2.js",
+            "page.w2.details.disc",
+            "paeg.w2.details.disc",
+            "missing wording paeg.w2.details.disc",
+        ),
+    ] {
+        let mut scripts = javascripts();
+        let reader = scripts
+            .iter_mut()
+            .find(|script| script.path.ends_with(path))
+            .unwrap();
+        let token = reader
+            .tokens
+            .iter_mut()
+            .find(|token| token.text == before)
+            .unwrap();
+        token.text = after.into();
+        let expected = format!("{}:{}: {diagnosis}", reader.path.display(), token.line);
+        let (unused, errors) = word_errors(
+            &table().1,
+            &scripts,
+            &vocabulary(),
+            &ipc_shapes(),
+            &page_states(),
+        );
+        assert_eq!(errors, [expected]);
+        if before == "common.details" {
+            assert!(unused.is_empty(), "other pages still use this key");
+        }
+    }
+}
+
+#[test]
+fn wording_positions_ignore_selectors_attributes_and_template_holes() {
+    let script = script(
+        "js/pages/w1.js",
+        r#"
+        item("comon.details", { focus: "not-a-key", labelKey: "comon.play" });
+        say(el("p", { class: "not-a-key" }), state === "ready"
+            ? ["comon.close", `paeg.w7.go.${change === "add" ? "add" : "repair"}`]
+            : (other?.kind === "waiting" ? "comon.back" : "common.play"));
+        strings.pick("comon.about", `paeg.w3.title.${kind}`);
+        tech("not-a-key", "comon.technicalDetails");
+        dialog({ id: "not-a-key", title: "daialog.which.title",
+            body: { key: ["daialog.stop.body"] }, safe: "comon.close",
+            other: ready ? "comon.play" : "common.back" });
+        folder(path, { id: "not-a-key", labelKey: "paeg.w2.folder.label" });
+        notice(view, { titleKey: `paeg.w6.result.${kind}`, factsKey: "paeg.w5.older.facts" });
+        noticeDetails(view, { bodyKey: "noitce.protected.body" });
+        nav([{ id: "w5", key: "comon.expansions", focus: ready ? key : "not-a-key" }]);
+        rows.push({ label: "paeg.w2.details.size", value: pathSpan("not-a-key") });
+        const fonts = [{ name: "not-a-key", key: `paeg.w17.font.${font}`, file: "not-a-key" }];
+        say(node, `${prefix}.title`);
+        "#,
+    );
+    let keys = reader_keys(&script)
+        .into_iter()
+        .map(|(_, key)| key)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        keys,
+        BTreeSet::from([
+            "comon.details",
+            "comon.play",
+            "comon.close",
+            "comon.back",
+            "common.play",
+            "common.back",
+            "comon.about",
+            "comon.technicalDetails",
+            "paeg.w7.go.",
+            "paeg.w3.title.",
+            "daialog.which.title",
+            "daialog.stop.body",
+            "paeg.w2.folder.label",
+            "paeg.w6.result.",
+            "paeg.w5.older.facts",
+            "noitce.protected.body",
+            "comon.expansions",
+            "paeg.w2.details.size",
+            "paeg.w17.font.",
+        ])
+    );
 }
 
 #[test]

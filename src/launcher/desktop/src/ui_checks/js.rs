@@ -262,7 +262,7 @@ fn check_script(script: &Javascript, result: Result<(), (usize, &'static str)>) 
 }
 
 /// Wrapper declarations and the wrapper's native implementation are not page call sites.
-fn sites<'a>(script: &'a Javascript, wanted: &str) -> Vec<(usize, Vec<&'a [JsToken]>)> {
+pub(super) fn sites<'a>(script: &'a Javascript, wanted: &str) -> Vec<(usize, Vec<&'a [JsToken]>)> {
     let tokens = &script.tokens;
     let mut sites = Vec::new();
     for index in 0..tokens.len() {
