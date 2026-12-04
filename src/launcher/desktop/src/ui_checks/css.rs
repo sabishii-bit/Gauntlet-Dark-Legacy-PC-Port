@@ -1,6 +1,6 @@
 //! Holds lettering, geometry and paint effects to the embedded design values.
 
-use super::{stylesheet, stylesheets};
+use super::{CssRule, stylesheet, stylesheets};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -57,60 +57,133 @@ fn blending_is_the_floors_alone() {
     assert_eq!(floors, 1, "styles:1: expected one floor blend");
 }
 
-#[test]
-fn nothing_moves_but_the_pulse() {
+/// The pulse preserves the measured trough, with no other animated property.
+fn pulse_frames(rules: &[CssRule], keyframes: &CssRule) -> Result<(), (usize, &'static str)> {
+    const FRAMES: [(&str, &str); 4] = [("0%", "1"), ("47%", ".5"), ("53%", ".5"), ("100%", "1")];
+    let mut context = keyframes.contexts.clone();
+    context.push(keyframes.selector.clone());
+    let frames = rules
+        .iter()
+        .filter(|rule| rule.contexts.starts_with(&context))
+        .collect::<Vec<_>>();
+    if !keyframes.declarations.is_empty() || frames.len() != FRAMES.len() {
+        return Err((keyframes.line, "the pulse must have exactly four frames"));
+    }
+    let mut seen = BTreeSet::new();
+    for frame in frames {
+        let Some((_, opacity)) = FRAMES
+            .iter()
+            .find(|(selector, _)| *selector == frame.selector)
+        else {
+            return Err((frame.line, "unexpected pulse frame selector"));
+        };
+        if frame.contexts != context || !seen.insert(frame.selector.as_str()) {
+            return Err((frame.line, "nested or repeated pulse frame"));
+        }
+        if frame.declarations.len() != 1
+            || frame.declarations[0].name != "opacity"
+            || frame.declarations[0].value != *opacity
+        {
+            return Err((
+                frame.line,
+                "pulse frames must contain only the approved opacity",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Only a complete pulse shorthand may opt in to motion; overrides are refused.
+fn motion_rules(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
     let mut keyframes = 0;
-    for sheet in stylesheets() {
-        for rule in sheet.rules {
-            if rule.selector.contains("keyframes") {
-                assert_eq!(
-                    rule.selector,
-                    "@keyframes gdl-pulse",
-                    "{}:{}: unexpected keyframes",
-                    sheet.path.display(),
-                    rule.line
-                );
-                keyframes += 1;
+    for rule in rules {
+        if rule.selector.contains("keyframes") {
+            if rule.selector != "@keyframes gdl-pulse" {
+                return Err((rule.line, "unexpected keyframes"));
             }
-            for declaration in rule.declarations {
-                let name = declaration
-                    .name
-                    .trim_start_matches("-webkit-")
-                    .trim_start_matches("-moz-")
-                    .trim_start_matches("-o-");
-                assert!(
-                    !name.starts_with("transition"),
-                    "{}:{}: transitions are not permitted",
-                    sheet.path.display(),
-                    declaration.line
-                );
-                if name.starts_with("animation") {
-                    assert!(
-                        rule.contexts.iter().any(|context| collapsed(context)
-                            == "@media (prefers-reduced-motion: no-preference)"),
-                        "{}:{}: animation requires the reduced-motion opt-in",
-                        sheet.path.display(),
-                        declaration.line
-                    );
-                    if matches!(name, "animation" | "animation-name") {
-                        let parts = declaration.value.split_whitespace().collect::<Vec<_>>();
-                        assert!(
-                            !declaration.value.contains(',')
-                                && parts.contains(&"gdl-pulse")
-                                && parts.iter().all(|part| matches!(
-                                    *part,
-                                    "gdl-pulse" | "1.417s" | "linear" | "3"
-                                )),
-                            "{}:{}: only gdl-pulse may animate",
-                            sheet.path.display(),
-                            declaration.line
-                        );
-                    }
+            pulse_frames(rules, rule)?;
+            keyframes += 1;
+        }
+        for declaration in &rule.declarations {
+            let name = declaration
+                .name
+                .trim_start_matches("-webkit-")
+                .trim_start_matches("-moz-")
+                .trim_start_matches("-o-");
+            if name.starts_with("transition") {
+                return Err((declaration.line, "transitions are not permitted"));
+            }
+            if name.starts_with("animation") {
+                if !rule.contexts.iter().any(|context| {
+                    collapsed(context) == "@media (prefers-reduced-motion: no-preference)"
+                }) {
+                    return Err((
+                        declaration.line,
+                        "animation requires the reduced-motion opt-in",
+                    ));
+                }
+                if name != "animation"
+                    || collapsed(&declaration.value) != "gdl-pulse 1.417s linear 3"
+                {
+                    return Err((
+                        declaration.line,
+                        "only the complete pulse shorthand may animate",
+                    ));
                 }
             }
         }
     }
+    Ok(keyframes)
+}
+
+#[test]
+fn nothing_moves_but_the_pulse() {
+    let mut keyframes = 0;
+    for sheet in stylesheets() {
+        keyframes += motion_rules(&sheet.rules)
+            .unwrap_or_else(|(line, error)| panic!("{}:{line}: {error}", sheet.path.display()));
+    }
     assert_eq!(keyframes, 1, "styles:1: expected only gdl-pulse keyframes");
+}
+
+#[test]
+fn the_motion_guard_refuses_changed_frames_and_animation_overrides() {
+    const PULSE: &str = "@keyframes gdl-pulse {
+        0% { opacity: 1; }
+        47% { opacity: .5; }
+        53% { opacity: .5; }
+        100% { opacity: 1; }
+    }";
+    const ANIMATION: &str = "@media (prefers-reduced-motion: no-preference) {
+        .gdl-item:is(:hover,:focus-visible) .gdl-glow:not(.gdl-core) {
+            animation: gdl-pulse 1.417s linear 3;
+        }
+    }";
+    let approved = format!("{PULSE}\n{ANIMATION}");
+    assert_eq!(motion_rules(&super::read_css(&approved).unwrap()), Ok(1));
+    for changed in [
+        approved.replace("opacity: .5;", "opacity: .5; transform: translateX(100px);"),
+        approved.replace("opacity: .5;", "opacity: 0;"),
+        approved.replace("47%", "46%"),
+        approved.replace("53%", "47%"),
+        approved.replace("53% { opacity: .5; }", ""),
+        approved.replace(
+            "1.417s linear 3;",
+            "1.417s linear 3; animation-iteration-count: infinite;",
+        ),
+        approved.replace(
+            "1.417s linear 3;",
+            "1.417s linear 3; -webkit-animation-duration: 1s;",
+        ),
+        approved.replace("1.417s linear 3", "linear 3"),
+        approved.replace("1.417s linear 3", "1.417s linear infinite"),
+        approved.replace("no-preference", "reduce"),
+    ] {
+        assert!(
+            motion_rules(&super::read_css(&changed).unwrap()).is_err(),
+            "accepted altered motion: {changed}"
+        );
+    }
 }
 
 /// Each var() has a declared name or its own fallback; nested fallbacks are checked too.
