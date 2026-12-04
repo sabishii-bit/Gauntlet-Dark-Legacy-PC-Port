@@ -18,8 +18,9 @@ export function sheetFor(page, view) {
   if (page !== "w2") return SHEET.reading;
   if (view.ui?.detailsOpen) return SHEET.w2Details;
   const install = view.install ?? {};
-  if (install.status?.blockers?.length || install.plan?.blockers?.length
+  const findings = install.plan ?? install.status;
+  if (findings?.blockers?.length || install.error
       || install.source?.verdict === "refused") return SHEET.w2Refused;
-  if (install.status?.warnings?.length || install.plan?.warnings?.length) return SHEET.w2;
+  if (findings?.warnings?.length) return SHEET.w2;
   return SHEET.w2None;
 }

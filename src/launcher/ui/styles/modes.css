@@ -1,6 +1,28 @@
 /* The welcome page has a spacer in place of the shared header. */
 .gdl-bare > .gdl-spacer { width: var(--sheet-w); }
 
+/* Compact install keeps the primary choice in the same pinned row. */
+@media (max-width: 900px), (max-height: 620px) {
+  .gdl-w2-title-row { flex-direction: row; flex-wrap: wrap; justify-content: center; }
+  .gdl-w2-intro { text-align: left; flex: 0 1 auto; }
+  .gdl-w2-refusal { flex: 1 1 var(--w2-compact-refusal-width); margin-top: 0; }
+  .gdl-w2 .gdl-steps { row-gap: var(--w2-compact-gap); margin-top: var(--w2-compact-gap); }
+  .gdl-w2 .gdl-folder-path { line-height: 1.1; }
+  .gdl-w2-acts .gdl-sep { display: none; }
+  .gdl-w2-acts .gdl-need { display: block; }
+  .gdl-w2-refused .gdl-w2-intro, .gdl-w2-details-open .gdl-w2-intro {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+
 /* System colours must win over the selected and focused lettering. */
 @media (forced-colors: active) {
   .gdl-art, .gdl-glow, .gdl-soft, .gdl-floor::before { display: none !important; }
@@ -24,4 +46,5 @@
     outline: 3px solid Highlight !important;
   }
   .gdl-dialog { border: 2px solid CanvasText !important; }
+  .gdl-dragline { color: Highlight !important; text-shadow: none !important; }
 }

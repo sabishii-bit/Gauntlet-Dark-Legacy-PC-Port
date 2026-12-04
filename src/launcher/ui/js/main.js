@@ -8,9 +8,11 @@ import * as keys from "./keys.js";
 import * as check from "./check.js";
 import * as marble from "./marble.js";
 import * as w1 from "./pages/w1.js";
+import * as w2 from "./pages/w2.js";
 import * as w17 from "./pages/w17.js";
 
 router.register("w1", w1);
+router.register("w2", w2);
 router.register("w17", w17);
 
 const FONT_WAIT = 1_000;

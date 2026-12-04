@@ -123,8 +123,11 @@ export function event(name, payload) {
       break;
     case "tauri://drag-enter":
     case "tauri://drag-over": set({ install: { ...state.install, dragging: true } }); break;
-    case "tauri://drag-leave":
-    case "tauri://drag-drop": set({ install: { ...state.install, dragging: false } }); break;
+    case "tauri://drag-leave": set({ install: { ...state.install, dragging: false } }); break;
+    case "tauri://drag-drop":
+      set({ install: { ...state.install, dragging: false },
+        session: { ...state.session, paths: [...(state.session?.paths ?? []), ...(payload.paths ?? [])] } });
+      break;
   }
 }
 

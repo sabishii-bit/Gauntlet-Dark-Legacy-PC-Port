@@ -1,6 +1,6 @@
 /** Renders the shared shell, retaining the reader's place when its views change. */
 
-import { el, say, A } from "./dom.js";
+import { el, say, setText, A } from "./dom.js";
 import * as strings from "./strings.js";
 import * as store from "./store.js";
 import { sheetFor } from "./art.js";
@@ -44,7 +44,7 @@ function barButton(key, focus, action) {
 function header() {
   if (page.bare) return el("div", { class: "gdl-spacer", "aria-hidden": "true" });
   const head = el("header", { class: "gdl-head" }, say(el("span", { class: "gdl-wordmark" }), "common.wordmark"));
-  if (page.head === "back") head.append(barButton("common.back", "back", back));
+  if (page.head === "back") head.append(barButton("common.back", "back", page.back ?? back));
   return head;
 }
 
@@ -95,6 +95,7 @@ function focusPage() {
 function render(id, fresh) {
   const root = document.getElementById("gdl-root");
   const kept = fresh ? null : remember(root);
+  if (fresh) page?.leave?.();
   unmount?.();
   unmount = null;
   strings.resetUsed();
@@ -201,16 +202,16 @@ export function back() {
 /** The rendered page, including the focus target and header's navigation choice. */
 export function current() { return page; }
 
-function live(id, key, args) {
+function live(id, key, args, text = null) {
   const node = document.getElementById(id);
   clearTimeout(liveTasks.get(id));
   node.replaceChildren();
-  liveTasks.set(id, setTimeout(() => say(node, key, args), 0));
+  liveTasks.set(id, setTimeout(() => text === null ? say(node, key, args) : setText(node, text), 0));
 }
 
 /** Announces status in a fresh task so repeated wording is spoken again. */
 export function announce(key, args = {}) { live("gdl-live", key, args); }
 
 /** Announces a refusal in the assertive live region without a browser dialog. */
-function announceAlert(key, args = {}) { live("gdl-alert", key, args); }
+function announceAlert(key, args = {}, text = null) { live("gdl-alert", key, args, text); }
 export { announceAlert as alert };

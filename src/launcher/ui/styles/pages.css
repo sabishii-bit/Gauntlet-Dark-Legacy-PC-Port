@@ -20,6 +20,30 @@
   /* About separates sections more widely than the lines of one notice. */
   --about-section-gap: .75em;
   --about-line-gap: .4em;
+  /* Install's two steps share their reading width and keep actions beside space. */
+  --step-column: 250px;
+  --step-column-gap: clamp(20px, calc(40 * var(--t)), 40px);
+  --step-row-gap: clamp(4px, calc(10 * var(--t)), 10px);
+  --step-top-gap: clamp(4px, calc(9 * var(--t)), 9px);
+  --step-number-gap: clamp(13px, calc(19 * var(--t)), 19px);
+  --step-label-gap: 2px;
+  --step-choice-pad: 10px;
+  --step-inline-gap: 14px;
+  --folder-gap: 8px;
+  --folder-path-pad: 2px;
+  --w2-title-gap: clamp(2px, calc(4 * var(--t)), 4px);
+  --w2-title-column-gap: 18px;
+  --w2-details-gap: clamp(2px, calc(10 * var(--t)), 10px);
+  --w2-details-width: 40em;
+  --w2-detail-line-gap: .4em;
+  --w2-install-pad: clamp(12px, calc(22 * var(--t)), 22px);
+  --w2-install-bottom: clamp(2px, calc(4 * var(--t)), 4px);
+  --w2-compact-refusal-width: 300px;
+  --w2-compact-gap: 2px;
+  --w2-content-top: 4px;
+  --w2-content-bottom: 6px;
+  --w2-left-pad: 9%;
+  --w2-right-pad: 9.5%;
 }
 
 /* Welcome keeps its choices below either the introduction or its small print. */
@@ -54,6 +78,43 @@
 .gdl-w17-facts, .gdl-w17-notice, .gdl-w17-licences { display: flex; flex-direction: column; gap: var(--about-line-gap); }
 .gdl-w17-notice, .gdl-w17-licences { min-width: 0; }
 .gdl-w17 .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+
+/* Install's flexible blank space is shared above and below its choices. */
+.gdl-w2 { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.gdl-scroll:has(.gdl-w2) { --pad-l: var(--w2-left-pad); --pad-r: var(--w2-right-pad); }
+.gdl-scroll:has(.gdl-w2) .gdl-scroller { padding-top: var(--w2-content-top); padding-bottom: var(--w2-content-bottom); }
+.gdl-w2 p { margin: 0; }
+.gdl-w2-title-row { display: flex; flex-direction: column; align-items: center; gap: var(--w2-title-gap) var(--w2-title-column-gap); text-align: center; }
+.gdl-w2 .gdl-title { line-height: 1; letter-spacing: .06em; }
+.gdl-step-text { font-size: var(--size-step); line-height: 1.3; }
+.gdl-w2-refusal { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 0 var(--step-inline-gap); margin-top: var(--w2-title-gap); }
+.gdl-w2-refusal .gdl-item { --px: var(--step-choice-pad); }
+.gdl-other-blocker { flex-basis: 100%; }
+.gdl-w2-said { margin: auto 0; min-width: 0; }
+.gdl-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--step-column), 100%), 1fr)); gap: var(--step-row-gap) var(--step-column-gap); padding: 0; margin: var(--step-top-gap) 0 0; list-style: none; }
+.gdl-step { min-width: 0; }
+.gdl-step-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--step-label-gap) var(--step-number-gap); }
+.gdl-step-heading, .gdl-step-number { font-size: var(--size-item); }
+.gdl-step-number { font-family: var(--figs); line-height: 1; letter-spacing: 0; word-spacing: 0; }
+.gdl-disc-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--step-inline-gap); line-height: 1.3; }
+.gdl-disc-title { margin: 0; font-size: var(--size-step); overflow-wrap: anywhere; }
+.gdl-recognised { display: inline-flex; align-items: baseline; gap: .3em; line-height: 1.2; }
+.gdl-source-choices { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--step-inline-gap); margin-left: calc(-1 * var(--step-choice-pad)); }
+.gdl-source-choices .gdl-item { --px: var(--step-choice-pad); }
+.gdl-w2 .gdl-item, .gdl-w2 .gdl-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gdl-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label change" "path path" "checking checking"; gap: 0 var(--folder-gap); align-items: baseline; }
+.gdl-folder-label { grid-area: label; }
+.gdl-folder-change { --px: var(--step-choice-pad); grid-area: change; margin-right: calc(-1 * var(--step-choice-pad)); }
+.gdl-folder-path { grid-area: path; display: block; min-width: 0; padding: 0 var(--folder-path-pad) var(--folder-path-pad); overflow-wrap: anywhere; }
+.gdl-folder-checking { grid-area: checking; }
+.gdl-destination .gdl-notice { align-items: flex-start; }
+.gdl-destination .gdl-notice > p { font-size: var(--size-step); text-align: left; text-wrap: wrap; }
+.gdl-dragline { font-size: var(--size-step); color: var(--lit); text-shadow: var(--haze-core), var(--haze); }
+.gdl-w2-details { max-width: var(--w2-details-width); margin: var(--w2-details-gap) auto 0; }
+.gdl-w2-details > p, .gdl-w2-details > .gdl-floor { margin-top: var(--w2-detail-line-gap); }
+.gdl-w2-acts { width: 100%; flex-direction: row; justify-content: space-between; gap: 0 var(--folder-gap); }
+.gdl-w2-space { flex: 1; min-width: 0; text-align: left; margin: 0; }
+.gdl-w2-install { --px: var(--w2-install-pad); --pb: var(--w2-install-bottom); font-size: var(--size-install); }
 
 @media (max-width: 900px), (max-height: 620px) {
   .gdl-w1 .gdl-pair { flex-direction: row; gap: 0 var(--w1-compact-gap); }

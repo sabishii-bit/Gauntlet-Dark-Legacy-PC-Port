@@ -24,12 +24,15 @@ js/art.js
 js/check.js
 js/components/bar.js
 js/components/dialog.js
+js/components/drop.js
 js/components/error.js
 js/components/facts.js
+js/components/folder.js
 js/components/item.js
 js/components/marks.js
 js/components/notice.js
 js/components/stack.js
+js/components/steps.js
 js/components/tech.js
 js/components/word.js
 js/dom.js
@@ -40,6 +43,7 @@ js/main.js
 js/marble.js
 js/pages/w1.js
 js/pages/w17.js
+js/pages/w2.js
 js/router.js
 js/store.js
 js/strings.js

@@ -512,6 +512,648 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
 });
 
 window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const [store, ipc, install, art, router] = await Promise.all([
+    import(new URL("js/store.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+    import(new URL("js/pages/w2.js", location.href)),
+    import(new URL("js/art.js", location.href)),
+    import(new URL("js/router.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const welcome = states.find(view => view.id === "w1");
+  const empty = states.find(view => view.id === "w2-empty");
+  const ready = states.find(view => view.id === "w2-ready");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const root = () => document.getElementById("gdl-root");
+  const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const source = path => ({ ...copy(ready.source), path });
+  const status = path => ({ ...copy(ready.install), path });
+  const plan = (destination, planId = "synthetic-plan") => ({ ...copy(ready.installPlan), destination, planId });
+  const refusal = detail => ({ code: "internal", rule: "refused", args: {}, actions: ["retry"], detail });
+  const button = (key, host = root()) => [...host.querySelectorAll("button")]
+    .find(node => node.querySelector(".gdl-label")?.textContent === words(key)
+      || node.getAttribute("aria-label") === words(key)
+      || node.textContent === words(key));
+
+  function deferred() {
+    let resolve;
+    let reject;
+    const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+    return { promise, resolve, reject };
+  }
+
+  /** Isolates each controller's subscriptions and native answers from rendered fixtures. */
+  async function controlled(patch, answer, task, options = {}) {
+    await window.gdlCheck.show(welcome);
+    store.set({ install: { folder: empty.install.path, status: copy(empty.install), source: null,
+      plan: null, dragging: false, ...patch }, job: null });
+    const calls = [];
+    const routes = [];
+    const announcements = [];
+    const alerts = [];
+    const bridge = {
+      call: async (name, args = {}) => { calls.push({ name, args }); return answer(name, args); },
+      channel: onmessage => ({ onmessage }),
+    };
+    const { beforeMount, ...controllerOptions } = options;
+    const controller = install.createController({ bridge, checking: true,
+      navigate: (id, params) => routes.push({ id, params }),
+      announce: (...args) => announcements.push(args), alert: (...args) => alerts.push(args), ...controllerOptions });
+    beforeMount?.();
+    controller.mount();
+    try { await task({ controller, calls, routes, announcements, alerts }); }
+    finally { controller.dispose(); await window.gdlCheck.show(welcome); }
+  }
+
+  /** Uses ordinary router redraws with a synthetic bridge owned by this page visit. */
+  async function rendered(answer, task) {
+    const calls = [];
+    const bridge = {
+      call: async (name, args = {}) => { calls.push({ name, args }); return answer(name, args); },
+      channel: onmessage => ({ onmessage }),
+    };
+    const unregister = router.register("w2-test", { ...install,
+      render: context => ({ ...install.render({ ...context, bridge, checking: true }), id: "w2-test" }) });
+    try {
+      await window.gdlCheck.show(empty);
+      router.go("w1");
+      router.go("w2-test");
+      await task(calls);
+    }
+    finally {
+      router.go("w1");
+      unregister();
+      await window.gdlCheck.show(welcome);
+    }
+  }
+
+  for (const view of states.filter(view => view.page === "W2")) {
+    await test(`install.${view.id}_renders_without_native_work_or_broken_references`, async () => {
+      const before = ipc.calls().length;
+      await window.gdlCheck.show(view);
+      equal(ipc.calls().length, before);
+      equal(root().querySelectorAll("h1").length, 1);
+      assert(root().querySelectorAll(".is-sel").length <= 1, "Several actions were selected");
+      equal(window.gdlCheck.missingStrings(), []);
+      for (const node of root().querySelectorAll("[aria-describedby], [aria-controls], [aria-labelledby], [for]")) {
+        for (const name of ["aria-describedby", "aria-controls", "aria-labelledby", "for"]) {
+          for (const id of (node.getAttribute(name) ?? "").split(/\s+/).filter(Boolean)) {
+            assert(document.getElementById(id), `The ${name} reference ${id} is missing`);
+          }
+        }
+      }
+      const start = button("page.w2.install");
+      assert(start, "Install has no action");
+      equal(start.getAttribute("aria-disabled") === "true", !view.installPlan?.ready);
+      equal(start.disabled, false);
+      assert(start.tabIndex >= 0, "Waiting Install cannot receive keyboard focus");
+      if (!view.installPlan?.ready) {
+        const description = (start.getAttribute("aria-describedby") ?? "").split(/\s+/)
+          .map(id => document.getElementById(id)?.textContent ?? "").join(" ");
+        assert(description.includes("Install waits"), "Waiting Install has no reason");
+      }
+    });
+  }
+
+  await test("install.plan_findings_replace_the_earlier_folder_findings", async () => {
+    const view = copy(ready);
+    const previous = states.find(value => value.id === "w2-blocker-notWritable").install;
+    view.install.blockers = copy(previous.blockers);
+    view.install.ready = false;
+    view.install.warnings = copy(states.find(value => value.id === "w2-several-notices").install.warnings);
+    await window.gdlCheck.show(view);
+    equal(art.sheetFor("w2", store.state), art.SHEET.w2None);
+    equal(button("page.w2.install").getAttribute("aria-disabled"), null);
+    assert(!root().textContent.includes(words("page.w2.refusal")), "An obsolete folder refusal survived the plan");
+    equal(root().querySelectorAll(".gdl-notice").length, 0);
+  });
+
+  await test("install.free_space_is_shown_before_a_plan_and_unknown_space_is_not_zero", async () => {
+    for (const availableBytes of [empty.install.availableBytes, null]) {
+      const view = copy(empty);
+      view.install.availableBytes = availableBytes;
+      await window.gdlCheck.show(view);
+      const space = document.getElementById("w2-space");
+      const expected = availableBytes === null ? words("page.w2.space.unknown") : words("page.w2.space.free", {
+        free: dom.A.bytes(availableBytes, view.session.launcher.platform), volume: dom.A.path(view.install.volume),
+      });
+      assert(space.textContent.includes(expected), "Space before planning was omitted or invented");
+    }
+  });
+
+  await test("install.details_preserve_the_full_source_path_and_untrusted_title", async () => {
+    const view = copy(states.find(value => value.id === "w2-details"));
+    view.source.title = "<disc> synthetic title";
+    view.source.path = "C:\\synthetic\\<disc>\\a very long source name.iso";
+    await window.gdlCheck.show(view);
+    assert(root().textContent.includes(view.source.title), "Details lost the supplied disc title");
+    assert([...root().querySelectorAll(".gdl-path")].some(node => node.textContent === view.source.path),
+      "Details shortened or changed the source path");
+    equal(root().querySelector("disc"), null);
+    assert(root().textContent.includes(words("page.w2.details.read")), "Details lost the read-only explanation");
+    assert(!root().textContent.includes("undefined"), "Details exposed an absent value");
+    assert(!root().textContent.includes("null"), "Details exposed an absent value");
+  });
+
+  await test("install.details_omit_unknown_disc_metadata_and_size", async () => {
+    const view = copy(states.find(value => value.id === "w2-details"));
+    Object.assign(view.source, { title: null, console: null, region: null, serial: null, revision: null, sizeBytes: null });
+    await window.gdlCheck.show(view);
+    const labels = [...root().querySelectorAll("dt")].map(node => node.textContent);
+    assert(!labels.includes(words("page.w2.details.disc")), "Unknown disc facts acquired a row");
+    assert(!labels.includes(words("page.w2.details.size")), "Unknown size acquired a row");
+    assert(labels.includes(words("page.w2.details.file")), "Unknown metadata hid the supplied path");
+    assert(root().textContent.includes(words("page.w2.disc.untitled")), "A titleless disc has no honest fallback");
+    assert(!root().textContent.includes("undefined"), "Unknown metadata exposed undefined");
+    assert(!root().textContent.includes("null"), "Unknown metadata exposed null");
+  });
+
+  await test("install.dragging_changes_the_source_step_without_hiding_the_folder", async () => {
+    await window.gdlCheck.show(states.find(value => value.id === "w2-drag-over"));
+    assert(root().textContent.includes(words("page.w2.disc.dragOver")), "The dropped file has no release instruction");
+    assert([...root().querySelectorAll(".gdl-path")].some(node => node.textContent === empty.install.path),
+      "Dragging hid the destination");
+    assert(button("page.w2.folder.change"), "Dragging removed the destination chooser");
+    equal(button("page.w2.disc.choose"), undefined);
+  });
+
+  await test("install.only_the_file_refusals_that_need_guidance_offer_which_files", async () => {
+    for (const suffix of ["unsupportedContainer", "archive", "unrecognized", "otherGame", "hashMismatch"]) {
+      await window.gdlCheck.show(states.find(value => value.id === `w2-source-${suffix}`));
+      const guidance = [...root().querySelectorAll("button")]
+        .some(node => node.textContent === words("common.whichFiles"));
+      equal(guidance, ["unsupportedContainer", "archive", "unrecognized"].includes(suffix));
+    }
+  });
+
+  await test("install.destination_actions_keep_the_native_destination_rules", () => {
+    const cases = [
+      ["system.unsupported", "unsupported", []],
+      ["folder.alphaInstall", "alphaName", ["useDefaultFolder", "chooseFolder"]],
+      ["folder.alphaInstall", "alphaInstall", ["useDefaultFolder", "chooseFolder"]],
+      ["folder.collision", "collision", ["useSuggestedFolder", "useDefaultFolder", "chooseFolder"]],
+      ["folder.notDirectory", "unreachable", ["chooseFolder", "useDefaultFolder"]],
+      ["folder.notDirectory", "notDirectory", ["chooseFolder", "useDefaultFolder"]],
+      ["folder.notWritable", "notWritable", ["chooseFolder", "useDefaultFolder"]],
+      ["folder.links", "links", ["chooseFolder", "useDefaultFolder"]],
+      ["folder.ignoresCase", "ignoresCase", ["chooseFolder", "useDefaultFolder"]],
+      ["folder.noexec", "noexec", ["chooseFolder", "useDefaultFolder"]],
+      ["folder.insideInstallation", "insideInstallation", ["chooseFolder", "useDefaultFolder"]],
+      ["path.tooLong", "pathTooLong", ["chooseFolder", "useDefaultFolder"]],
+      ["space.insufficient", "space", ["chooseFolder", "retry"]],
+    ];
+    for (const [code, rule, actions] of cases) equal(install.destinationActions({ code, rule, args: {} }), actions);
+  });
+
+  await test("install.check_mode_mount_does_not_inspect_or_consume_forwarded_paths", async () => {
+    await controlled({}, () => { throw new Error("An automatic command escaped check mode"); }, async ({ controller, calls }) => {
+      store.event("open-paths", { paths: ["/synthetic/first.iso", "/synthetic/second.iso"], from: "secondStart" });
+      await settled();
+      controller.mount();
+      await settled();
+      equal(calls, []);
+      equal(store.state.install.source, null);
+    });
+  });
+
+  await test("install.source_selection_uses_the_native_slot_then_plans_its_exact_path", async () => {
+    const chosen = "/synthetic/<disc>.iso";
+    await controlled({}, (name, args) => {
+      if (name === "pick_source") return source(chosen);
+      if (name === "plan_install") return plan(args.folder);
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ controller, calls, announcements }) => {
+      await controller.chooseSource();
+      equal(calls, [{ name: "pick_source", args: { slot: "gamecube" } },
+        { name: "plan_install", args: { source: chosen, folder: empty.install.path } }]);
+      equal(store.state.install.source.path, chosen);
+      equal(store.state.install.plan.planId, "synthetic-plan");
+      assert(announcements.length > 0, "A recognised source was not announced");
+    });
+  });
+
+  await test("install.cancelled_pickers_keep_the_current_source_folder_and_plan", async () => {
+    const initial = { source: copy(ready.source), plan: copy(ready.installPlan) };
+    await controlled(initial, () => null, async ({ controller, calls }) => {
+      const before = copy(store.state.install);
+      await controller.chooseSource();
+      await controller.chooseFolder();
+      equal(calls, [{ name: "pick_source", args: { slot: "gamecube" } }, { name: "pick_folder", args: {} }]);
+      equal(store.state.install.source, before.source);
+      equal(store.state.install.folder, before.folder);
+      equal(store.state.install.plan, before.plan);
+    });
+  });
+
+  await test("install.repeated_picker_actions_open_one_dialog_until_it_returns", async () => {
+    for (const [method, command] of [["chooseSource", "pick_source"], ["chooseFolder", "pick_folder"]]) {
+      const pending = deferred();
+      await controlled({}, () => pending.promise, async ({ controller, calls }) => {
+        const first = controller[method]();
+        const second = controller[method]();
+        await settled();
+        equal(calls.map(call => call.name), [command]);
+        pending.resolve(null);
+        await Promise.all([first, second]);
+        await controller[method]();
+        equal(calls.map(call => call.name), [command, command]);
+      });
+    }
+  });
+
+  await test("install.a_newer_source_reply_wins_over_an_older_reply_and_rejection", async () => {
+    for (const fails of [false, true]) {
+      const old = deferred();
+      await controlled({}, (name, args) => {
+        if (name === "source_identify") return args.path.endsWith("old.iso") ? old.promise : source(args.path);
+        if (name === "plan_install") return plan(args.folder, "new-plan");
+        throw new Error(`Unexpected command ${name}`);
+      }, async ({ controller }) => {
+        const pending = controller.source("/synthetic/old.iso");
+        await settled();
+        await controller.source("/synthetic/new.iso");
+        if (fails) old.reject(refusal("old source failure")); else old.resolve(source("/synthetic/old.iso"));
+        await pending;
+        equal(store.state.install.source.path, "/synthetic/new.iso");
+        equal(store.state.install.plan.planId, "new-plan");
+        assert(!store.state.install.error, "An old source failure replaced a newer choice");
+      });
+    }
+  });
+
+  await test("install.a_closed_picker_allows_another_choice_while_its_plan_is_pending", async () => {
+    const oldPlan = deferred();
+    let picks = 0;
+    await controlled({}, (name, args) => {
+      if (name === "pick_source") return source(`/synthetic/choice-${++picks}.iso`);
+      if (name === "plan_install") return args.source.endsWith("choice-1.iso") ? oldPlan.promise : plan(args.folder, "second-plan");
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ controller }) => {
+      const first = controller.chooseSource();
+      await settled();
+      await controller.chooseSource();
+      equal(picks, 2);
+      oldPlan.resolve(plan(empty.install.path, "first-plan"));
+      await first;
+      equal(store.state.install.source.path, "/synthetic/choice-2.iso");
+      equal(store.state.install.plan.planId, "second-plan");
+    });
+  });
+
+  await test("install.source_and_folder_pickers_share_one_native_dialog_at_a_time", async () => {
+    const pending = deferred();
+    await controlled({}, () => pending.promise, async ({ controller, calls }) => {
+      const sourcePick = controller.chooseSource();
+      await controller.chooseFolder();
+      equal(calls.map(call => call.name), ["pick_source"]);
+      pending.resolve(null);
+      await sourcePick;
+      await controller.chooseFolder();
+      equal(calls.map(call => call.name), ["pick_source", "pick_folder"]);
+    });
+  });
+
+  await test("install.a_drop_supersedes_an_open_source_picker", async () => {
+    const chooser = deferred();
+    await controlled({}, (name, args) => {
+      if (name === "pick_source") return chooser.promise;
+      if (name === "source_identify") return source(args.path);
+      if (name === "plan_install") return plan(args.folder);
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ controller, calls }) => {
+      const pending = controller.chooseSource();
+      await settled();
+      await controller.source("/synthetic/drop.iso");
+      chooser.resolve(source("/synthetic/chosen.iso"));
+      await pending;
+      equal(store.state.install.source.path, "/synthetic/drop.iso");
+      equal(calls.filter(call => call.name === "source_identify"),
+        [{ name: "source_identify", args: { path: "/synthetic/drop.iso", slot: "gamecube" } }]);
+    });
+  });
+
+  await test("install.refused_sources_are_announced_without_starting_a_plan", async () => {
+    const refused = states.find(value => value.id === "w2-source-otherGame").source;
+    await controlled({}, () => copy(refused), async ({ controller, calls, alerts }) => {
+      await controller.source(refused.path);
+      equal(calls, [{ name: "source_identify", args: { path: refused.path, slot: "gamecube" } }]);
+      equal(store.state.install.source, refused);
+      equal(store.state.install.plan, null);
+      const error = refused.problem;
+      const title = words([`error.${error.code}.${error.rule}.title`, `error.${error.code}.title`], error.args);
+      const body = words([`error.${error.code}.${error.rule}.body`, `error.${error.code}.body`], error.args);
+      equal(alerts.length, 1);
+      equal(alerts[0][2], `${title} ${body}`);
+    });
+  });
+
+  await test("install.only_the_last_debounced_folder_is_inspected", async () => {
+    await controlled({}, (name, args) => {
+      assert(name === "install_inspect", "An empty source started another command");
+      return status(args.path);
+    }, async ({ controller, calls }) => {
+      const first = controller.inspect("/synthetic/first");
+      const second = controller.inspect("/synthetic/second");
+      await Promise.all([first, second]);
+      equal(calls, [{ name: "install_inspect", args: { path: "/synthetic/second" } }]);
+      equal(store.state.install.folder, "/synthetic/second");
+      equal(store.state.install.status.path, "/synthetic/second");
+    });
+  });
+
+  await test("install.a_late_folder_read_cannot_replace_a_later_picker_choice", async () => {
+    const old = deferred();
+    await controlled({}, (name, args) => {
+      if (name === "install_inspect") return old.promise;
+      if (name === "pick_folder") return status("/synthetic/new-folder");
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ controller, calls }) => {
+      const pending = controller.inspect("/synthetic/old-folder");
+      await new Promise(resolve => setTimeout(resolve, 450));
+      assert(calls.some(call => call.name === "install_inspect"), "The first inspection never began");
+      await controller.chooseFolder();
+      old.reject(refusal("old folder failure"));
+      await pending;
+      equal(store.state.install.folder, "/synthetic/new-folder");
+      equal(store.state.install.status.path, "/synthetic/new-folder");
+      assert(!store.state.install.error, "An old folder failure replaced the chosen folder");
+    });
+  });
+
+  await test("install.pending_plans_are_invalidated_when_the_source_changes", async () => {
+    const old = deferred();
+    await controlled({}, (name, args) => {
+      if (name === "source_identify") return source(args.path);
+      if (name === "plan_install") return args.source.endsWith("old.iso") ? old.promise : plan(args.folder, "new-plan");
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ controller }) => {
+      const pending = controller.source("/synthetic/old.iso");
+      await settled();
+      await controller.source("/synthetic/new.iso");
+      old.reject(refusal("old plan failure"));
+      await pending;
+      equal(store.state.install.plan.planId, "new-plan");
+      assert(!store.state.install.error, "An obsolete plan failure replaced the current plan");
+    });
+  });
+
+  await test("install.pending_plans_are_invalidated_when_the_folder_changes", async () => {
+    const old = deferred();
+    await controlled({}, (name, args) => {
+      if (name === "source_identify") return source(args.path);
+      if (name === "pick_folder") return status("/synthetic/new-folder");
+      if (name === "plan_install") return args.folder === empty.install.path ? old.promise : plan(args.folder, "new-folder-plan");
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ controller }) => {
+      const pending = controller.source("/synthetic/source.iso");
+      await settled();
+      await controller.chooseFolder();
+      old.resolve(plan(empty.install.path, "old-folder-plan"));
+      await pending;
+      equal(store.state.install.folder, "/synthetic/new-folder");
+      equal(store.state.install.plan.planId, "new-folder-plan");
+      equal(store.state.install.plan.destination, "/synthetic/new-folder");
+    });
+  });
+
+  await test("install.a_new_source_prevents_starting_the_old_plan_while_it_is_identified", async () => {
+    const pending = deferred();
+    await controlled({ source: copy(ready.source), plan: copy(ready.installPlan) }, () => pending.promise,
+      async ({ controller, calls }) => {
+        const read = controller.source("/synthetic/new.iso");
+        await settled();
+        equal(store.state.install.sourceReading, true);
+        await controller.start();
+        equal(calls.map(call => call.name), ["source_identify"]);
+        pending.resolve(copy(states.find(value => value.id === "w2-source-unrecognized").source));
+        await read;
+        equal(store.state.install.plan, null);
+      });
+  });
+
+  await test("install.details_changes_do_not_cancel_a_pending_source_read", async () => {
+    const pending = deferred();
+    await controlled({}, (name, args) => name === "source_identify" ? pending.promise : plan(args.folder),
+      async ({ controller }) => {
+        const read = controller.source("/synthetic/current.iso");
+        await settled();
+        store.set({ ui: { ...store.state.ui, detailsOpen: true } });
+        await settled();
+        pending.resolve(source("/synthetic/current.iso"));
+        await read;
+        equal(store.state.install.source.path, "/synthetic/current.iso");
+        equal(store.state.install.plan.planId, "synthetic-plan");
+      });
+  });
+
+  await test("install.router_redraws_keep_the_pending_picker_and_its_result", async () => {
+    const pending = deferred();
+    await rendered((name, args) => {
+      if (name === "pick_source") return pending.promise;
+      if (name === "plan_install") return plan(args.folder);
+      throw new Error(`Unexpected command ${name}`);
+    }, async calls => {
+      button("page.w2.disc.choose").click();
+      await settled();
+      assert(root().textContent.includes(words("page.w2.disc.reading")), "The pending picker never redrew its status");
+      button("common.details").click();
+      await settled();
+      pending.resolve(source("/synthetic/current.iso"));
+      await settled();
+      await settled();
+      equal(store.state.install.source.path, "/synthetic/current.iso");
+      equal(store.state.install.plan.planId, "synthetic-plan");
+      equal(button("page.w2.install").getAttribute("aria-disabled"), null);
+      equal(calls.map(call => call.name), ["pick_source", "plan_install"]);
+    });
+  });
+
+  await test("install.router_navigation_disposes_a_pending_picker", async () => {
+    const pending = deferred();
+    await rendered(() => pending.promise, async calls => {
+      button("page.w2.disc.choose").click();
+      await settled();
+      router.go("w1");
+      const before = copy(store.state.install);
+      pending.resolve(source("/synthetic/late.iso"));
+      await settled();
+      equal(router.current().id, "w1");
+      equal(store.state.install, before);
+      equal(calls.map(call => call.name), ["pick_source"]);
+    });
+  });
+
+  await test("install.disposal_discards_pending_reads_and_their_failures", async () => {
+    for (const fails of [false, true]) {
+      const pending = deferred();
+      await controlled({}, () => pending.promise, async ({ controller }) => {
+        const read = controller.source("/synthetic/late.iso");
+        await settled();
+        controller.dispose();
+        const before = copy(store.state.install);
+        if (fails) pending.reject(refusal("late source failure")); else pending.resolve(source("/synthetic/late.iso"));
+        await read;
+        equal(store.state.install, before);
+      });
+    }
+  });
+
+  await test("install.first_forwarded_and_dropped_paths_are_read_once", async () => {
+    await controlled({}, (name, args) => {
+      if (name === "install_inspect") return status(args.path);
+      if (name === "source_identify") return source(args.path);
+      if (name === "plan_install") return plan(args.folder);
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ calls }) => {
+      store.event("open-paths", { paths: ["/synthetic/first.iso", "/synthetic/ignored.iso"], from: "secondStart" });
+      await settled();
+      await settled();
+      store.event("tauri://drag-enter", { paths: ["/synthetic/drop.iso"], position: { x: 1, y: 2 } });
+      store.event("tauri://drag-drop", { paths: ["/synthetic/drop.iso", "/synthetic/ignored-drop.iso"], position: { x: 1, y: 2 } });
+      await settled();
+      await settled();
+      store.set({ ui: { ...store.state.ui, detailsOpen: true } });
+      await settled();
+      equal(calls.filter(call => call.name === "source_identify"), [
+        { name: "source_identify", args: { path: "/synthetic/first.iso", slot: "gamecube" } },
+        { name: "source_identify", args: { path: "/synthetic/drop.iso", slot: "gamecube" } },
+      ]);
+      equal(store.state.install.dragging, false);
+    }, { checking: false });
+  });
+
+  await test("install.entry_reads_only_the_first_native_forwarded_path", async () => {
+    await controlled({}, (name, args) => {
+      if (name === "source_identify") return source(args.path);
+      if (name === "plan_install") return plan(args.folder);
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ calls }) => {
+      await settled();
+      await settled();
+      equal(calls.filter(call => call.name === "source_identify"),
+        [{ name: "source_identify", args: { path: "/synthetic/entry.iso", slot: "gamecube" } }]);
+      equal(store.state.session.paths, []);
+    }, { checking: false, beforeMount: () => store.set({ session: { ...store.state.session,
+      paths: ["/synthetic/entry.iso", "/synthetic/ignored.iso"] } }) });
+  });
+
+  await test("install.the_default_folder_comes_from_native_code", async () => {
+    await controlled({}, (name, args) => {
+      if (name === "install_default") return { path: "/synthetic/native-default" };
+      if (name === "install_inspect") return status(args.path);
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ controller, calls }) => {
+      await controller.useDefault();
+      equal(calls, [{ name: "install_default", args: {} },
+        { name: "install_inspect", args: { path: "/synthetic/native-default" } }]);
+      equal(store.state.install.folder, "/synthetic/native-default");
+    });
+  });
+
+  await test("install.the_suggested_folder_is_used_exactly_as_native_code_supplied_it", async () => {
+    const collision = copy(states.find(value => value.id === "w2-blocker-collision").install);
+    collision.suggested = "/synthetic/native suggestion";
+    await controlled({ status: collision }, (name, args) => {
+      assert(name === "install_inspect", "Using a suggestion opened another command");
+      return args.path === collision.path ? collision : status(args.path);
+    }, async ({ controller, calls }) => {
+      await controller.useSuggested();
+      equal(calls, [{ name: "install_inspect", args: { path: collision.path } },
+        { name: "install_inspect", args: { path: collision.suggested } }]);
+      equal(store.state.install.folder, collision.suggested);
+    });
+  });
+
+  await test("install.wrong_slot_handover_is_gated_by_the_visible_expansions", async () => {
+    const wrong = copy(states.find(value => value.id === "w2-wrong-slot").source);
+    for (const expansionsShown of [false, true]) {
+      await controlled({ source: wrong }, () => { throw new Error("Handover started native work"); }, async ({ controller, routes }) => {
+        store.set({ session: { ...store.state.session, expansionsShown } });
+        await controller.otherSlot();
+        equal(routes.length, Number(expansionsShown));
+        if (expansionsShown) {
+          equal(routes[0].id, "w7");
+          equal(routes[0].params, { slot: "n64", path: wrong.path });
+          equal(store.state.expansion.expansion, "n64");
+          equal(store.state.expansion.source, null);
+        }
+      });
+    }
+  });
+
+  await test("install.a_current_ready_plan_starts_once_and_keeps_early_events", async () => {
+    const pending = deferred();
+    const events = copy(states.find(value => value.id === "w3-install").events);
+    await controlled({ source: copy(ready.source), plan: copy(ready.installPlan) }, (name, args) => {
+      assert(name === "job_start", "Starting an accepted plan made another command");
+      for (const event of events) args.events.onmessage(event);
+      return pending.promise;
+    }, async ({ controller, calls, routes }) => {
+      const first = controller.start();
+      const second = controller.start();
+      await settled();
+      equal(calls.length, 1);
+      equal(Object.keys(calls[0].args).sort(), ["events", "planId"]);
+      equal(calls[0].args.planId, ready.installPlan.planId);
+      pending.resolve({ jobId: events[0].jobId });
+      await Promise.all([first, second]);
+      equal(store.state.job.jobId, events[0].jobId);
+      equal(store.state.job.from, "w2");
+      equal(store.state.job.progress, events.at(-1));
+      equal(routes.map(route => route.id), ["w3"]);
+    });
+  });
+
+  await test("install.accepted_work_keeps_its_terminal_event_after_the_page_is_left", async () => {
+    const pending = deferred();
+    const events = copy(states.find(value => value.id === "w3-install").events);
+    const finished = copy(states.find(value => value.id === "w3-cancelled").events.find(event => event.kind === "finished"));
+    let channel;
+    await controlled({ source: copy(ready.source), plan: copy(ready.installPlan) }, (name, args) => {
+      assert(name === "job_start", "Accepting work started an unrelated command");
+      channel = args.events;
+      for (const event of [...events, finished]) channel.onmessage(event);
+      return pending.promise;
+    }, async ({ controller, routes }) => {
+      const start = controller.start();
+      await settled();
+      controller.dispose();
+      pending.resolve({ jobId: events[0].jobId });
+      await start;
+      equal(store.state.job.finished, finished);
+      equal(store.state.job.from, "w2");
+      equal(routes.map(route => route.id), ["w3"]);
+      const completed = copy(store.state.job);
+      channel.onmessage(events.at(-1));
+      equal(store.state.job, completed);
+    });
+  });
+
+  await test("install.failed_reads_keep_their_native_error_for_retry", async () => {
+    const failure = refusal("synthetic source refusal");
+    let attempts = 0;
+    await controlled({}, (name, args) => {
+      if (name === "source_identify") {
+        attempts += 1;
+        if (attempts === 1) throw failure;
+        return source(args.path);
+      }
+      if (name === "plan_install") return plan(args.folder);
+      throw new Error(`Unexpected command ${name}`);
+    }, async ({ controller }) => {
+      await controller.source("/synthetic/retry.iso");
+      equal(store.state.install.error, failure);
+      await controller.retry();
+      equal(attempts, 2);
+      equal(store.state.install.source.path, "/synthetic/retry.iso");
+      assert(!store.state.install.error, "A successful retry kept the old failure");
+    });
+  });
+  await window.gdlCheck.show(welcome);
+});
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
   const marble = await import(new URL("js/marble.js", location.href));
 
   await test("marble.crc32_of_123456789_is_cbf43926", () => {
