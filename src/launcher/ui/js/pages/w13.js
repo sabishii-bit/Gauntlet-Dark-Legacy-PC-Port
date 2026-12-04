@@ -272,7 +272,7 @@ function report(recovered, controller, platform) {
 }
 
 /** Renders native recovery outcomes without deciding which player files may be changed. */
-export function render({ session, folder, ui = {}, confirm, params = {}, bridge = ipc, navigate = router.go,
+export function render({ session, folder, game, ui = {}, confirm, params = {}, bridge = ipc, navigate = router.go,
   announce = router.announce, checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
   if (owner && (!owner.current() || ownerBridge !== bridge || ownerChecking !== checking)) { owner.dispose(); owner = null; }
   owner ??= createController({ bridge, navigate, announce, checking });
@@ -322,8 +322,15 @@ export function render({ session, folder, ui = {}, confirm, params = {}, bridge 
     body.append(stopped, problems);
     const controls = [item("action.retry", { focus: "w13-retry", selected: !problems.querySelector(".is-sel"),
       describedBy: stopped.id, onActivate: () => controller.recover() })];
-    if (folder?.canPlay) controls.push(item("common.play", { focus: "w13-play", onActivate: () => controller.play() }));
+    const running = game?.state === "running";
+    if (folder?.canPlay) controls.push(item("common.play", { focus: "w13-play", waiting: running,
+      describedBy: running ? "w13-running" : null, onActivate: () => controller.play() }));
     body.append(stack(controls));
+    if (running) {
+      const reason = line("page.w5.gameRunning", {}, true);
+      reason.id = "w13-running";
+      body.append(reason);
+    }
   } else if (end?.outcome === "failed") {
     addError({ ...end.error, changes: end.changes }, "w13-error");
     body.append(problems);

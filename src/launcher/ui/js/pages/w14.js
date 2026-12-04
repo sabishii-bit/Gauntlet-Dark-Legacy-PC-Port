@@ -162,7 +162,7 @@ export function reads(state) {
 }
 
 /** Uses native action lists even when Play is still possible in a refused folder. */
-export function render({ folder, session, ui = {}, bridge = ipc, navigate = router.go,
+export function render({ folder, session, game, ui = {}, bridge = ipc, navigate = router.go,
   checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
   if (!owner?.current() || owner.path !== folder?.path || ownerBridge !== bridge || ownerChecking !== checking) {
     owner?.dispose();
@@ -171,6 +171,7 @@ export function render({ folder, session, ui = {}, bridge = ipc, navigate = rout
     ownerChecking = checking;
   }
   const controller = owner;
+  const running = game?.state === "running";
   const body = el("section", { class: "gdl-w14" });
   const title = word("page.w14.title", { tag: "h1", id: "w14-title", className: "gdl-title", size: 42 });
   body.append(title);
@@ -190,12 +191,19 @@ export function render({ folder, session, ui = {}, bridge = ipc, navigate = rout
     }
     for (const action of block.querySelectorAll(".gdl-item")) {
       action.setAttribute("aria-busy", String(controller.snapshot().pending));
-      action.setAttribute("aria-describedby", `${id}-message`);
+      const waiting = running && action.dataset.focus === `${id}-play`;
+      if (waiting) action.setAttribute("aria-disabled", "true");
+      action.setAttribute("aria-describedby", `${id}-message${waiting ? " w14-running" : ""}`);
     }
     body.append(block);
   };
   addError(controller.snapshot().error, "w14-control-error");
   addError(folder?.problem, "w14-error", true);
+  if (running) {
+    const reason = line("page.w5.gameRunning", {}, true);
+    reason.id = "w14-running";
+    body.append(reason);
+  }
   body.append(line("page.w14.folder", { folder: A.path(folder?.path) }, true));
   if (folder?.retryAfterMs) body.append(line("page.w14.retrying", {}, true));
   if (ui.locate?.chosen && !ui.locate.found) {

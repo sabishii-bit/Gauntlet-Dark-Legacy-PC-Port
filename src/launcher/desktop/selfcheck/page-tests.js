@@ -6441,3 +6441,94 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     } finally { router.go("w1"); remove(); await window.gdlCheck.show(fixture("w1")); }
   });
 });
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const [store, router, ipc, recovery, folders] = await Promise.all([
+    import(new URL("js/store.js", location.href)), import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)), import(new URL("js/pages/w13.js", location.href)),
+    import(new URL("js/pages/w14.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const fixture = id => copy(states.find(view => view.id === id));
+  const control = id => document.querySelector(`#gdl-root [data-focus="${id}"]`);
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const runningWords = dom.say(dom.el("span"), "page.w5.gameRunning").textContent;
+  const assertWaiting = button => {
+    assert(button, "The offered Play action disappeared");
+    equal(button.getAttribute("aria-disabled"), "true");
+    assert(!button.disabled && button.tabIndex >= 0, "Waiting Play left the keyboard order");
+    const descriptions = (button.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean)
+      .map(id => document.getElementById(id)).filter(Boolean);
+    assert(descriptions.some(node => !node.hidden && node.textContent === runningWords), "Waiting Play lost the running-game reason");
+    button.focus();
+    assert(document.activeElement === button, "Waiting Play cannot receive keyboard focus");
+  };
+
+  await test("recovery.reopened_running_game_stays_waiting_after_held_work_is_stopped", async () => {
+    const view = fixture("w13-stopped");
+    view.folder = { ...view.session.start, canPlay: true };
+    const calls = [];
+    const bridge = { call: async (name, args) => {
+      calls.push({ name, args });
+      assert(name === "game_launch", "The test attempted unexpected native work");
+      return { state: "running", folder: args.folder, pid: 91, startedAt: "synthetic", log: null, exit: null };
+    } };
+    const id = "recovery-running-play-test";
+    const remove = router.register(id, { ...recovery,
+      render: state => ({ ...recovery.render({ ...state, bridge, checking: true }), id }) });
+    try {
+      await window.gdlCheck.show({ ...view, page: id });
+      control("w13-play").click();
+      await settled();
+      equal(store.state.game.state, "running");
+      const game = copy(store.state.game);
+      router.go("w1");
+      const reopened = fixture("w13-held");
+      reopened.folder = { ...reopened.session.start, canPlay: true };
+      reopened.game = game;
+      const hold = reopened.events.find(event => event.kind === "hold");
+      hold.resumesWhen = "gameClosed";
+      hold.error = { code: "game.running", rule: "running", args: {}, actions: ["stop"], detail: "Synthetic running game" };
+      await window.gdlCheck.show({ ...reopened, page: id });
+      assert(control("w13-stop"), "The rebuilt page did not reattach recovery");
+      store.jobEvent(copy(view.events.find(event => event.kind === "finished")));
+      await settled();
+      const play = control("w13-play");
+      assertWaiting(play);
+      play.click();
+      await settled();
+      equal(calls.map(call => call.name), ["game_launch"]);
+      equal(window.gdlCheck.audit().references, []);
+    } finally { router.go("w1"); remove(); await window.gdlCheck.show(fixture("w1")); }
+  });
+
+  await test("problem.reopened_running_game_keeps_play_focusable_with_its_reason", async () => {
+    const view = fixture("w14-newerLauncher");
+    const calls = [];
+    const bridge = { call: async (name, args) => {
+      calls.push({ name, args });
+      assert(name === "game_launch", "The test attempted unexpected native work");
+      return { state: "running", folder: args.folder, pid: 92, startedAt: "synthetic", log: null, exit: null };
+    } };
+    const id = "problem-running-play-test";
+    const remove = router.register(id, { ...folders,
+      render: state => ({ ...folders.render({ ...state, bridge, checking: true }), id }) });
+    try {
+      await window.gdlCheck.show({ ...view, page: id });
+      control("w14-error-play").click();
+      await settled();
+      equal(store.state.game.state, "running");
+      router.go("w1");
+      router.go(id);
+      await settled();
+      const play = control("w14-error-play");
+      assertWaiting(play);
+      play.click();
+      await settled();
+      equal(calls.map(call => call.name), ["game_launch"]);
+      assert(control("w14-error-openInstalledLauncher").getAttribute("aria-disabled") !== "true",
+        "A running game disabled another offered action");
+      equal(window.gdlCheck.audit().references, []);
+    } finally { router.go("w1"); remove(); await window.gdlCheck.show(fixture("w1")); }
+  });
+});
