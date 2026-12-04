@@ -6,18 +6,11 @@
 #[path = "../front_end_guard.rs"]
 mod front_end_guard;
 
-fn main() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
-        .plugin(tauri_plugin_dialog::init())
-        // Links and folders open from Rust; the page has no opener of its own.
-        .plugin(
-            tauri_plugin_opener::Builder::new()
-                .open_js_links_on_click(false)
-                .build(),
-        )
-        .run(context())
-        .expect("the launcher's window could not start");
+mod platform;
+mod startup;
+
+fn main() -> std::process::ExitCode {
+    startup::run()
 }
 
 /// What Tauri builds into the program: its configuration, front end, icons and package

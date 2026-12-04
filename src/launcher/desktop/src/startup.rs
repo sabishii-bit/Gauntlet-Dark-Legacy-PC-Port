@@ -1,0 +1,1069 @@
+//! Dispatches console work before checking whether the process may open a window.
+
+use std::ffi::OsString;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime};
+
+use gdl_install::{Previous, RetiredSweep, Unsupported};
+use gdl_release::{FeedConfig, Platform, Version};
+use gdl_session::handing_over::{self, AfterUpdate};
+use gdl_session::headless::{self, OwnFile};
+use gdl_session::log::{LauncherLog, Level};
+use gdl_session::privilege::{self, Privilege, StartMode};
+use gdl_session::session::{Session, SessionEnv, StartHint};
+use gdl_session::window_args::{self, WindowArgs};
+use gdl_session::window_start::{StartRefusal, WebviewVerdict, judge_webview};
+use tauri::Manager;
+
+const FEATURES: &[&str] = &[];
+/// An exact marker distinguishes a reusable scratch root from the player's other folders.
+const USER_FOLDERS_MARKER: &str = ".gdl-user-folders-v1";
+/// This environment override takes precedence over an explicit WebView2 profile directory.
+const WEBVIEW_PROFILE_OVERRIDE: &str = "WEBVIEW2_USER_DATA_FOLDER";
+
+type Environment = Vec<(OsString, OsString)>;
+type PanicLog = Arc<Mutex<Arc<LauncherLog>>>;
+
+/// The handle and environment survive dispatch and belong to the eventual session.
+struct Start {
+    args: Vec<OsString>,
+    own: OwnFile,
+    environment: Environment,
+    predecessor: Option<u32>,
+}
+
+struct WindowStart {
+    args: WindowArgs,
+    own: OwnFile,
+    environment: Environment,
+    hint: StartHint,
+    web_engine: Option<String>,
+    folders: Option<UserFolders>,
+    own_path: Option<PathBuf>,
+}
+
+/// Only these operations depend on this process or its window runtime. The dispatcher and
+/// refusals stay the same when tests supply answers without touching the desktop.
+trait System {
+    fn panic_hook(&mut self);
+    fn open_own_file(&mut self) -> OwnFile;
+    fn environment(&mut self) -> Environment;
+    fn args(&mut self) -> Vec<OsString>;
+    fn diagnostic(&mut self, path: Option<&Path>);
+    fn log(&mut self, level: Level, text: &str);
+    fn output(&mut self, text: &str, error: bool);
+    fn attach_console(&mut self);
+    fn headless(&mut self, args: &[OsString], own: &mut OwnFile) -> u8;
+    fn privilege(&mut self) -> io::Result<Privilege>;
+    fn host(&mut self) -> Result<(), Unsupported>;
+    fn web_engine(&mut self) -> (bool, Result<String, String>);
+    fn own_folder(&mut self) -> Result<PathBuf, String>;
+    fn own_path(&mut self) -> Option<PathBuf>;
+    fn wait_previous(&mut self, pid: u32, root: &Path) -> io::Result<Previous>;
+    fn sweep_retired(&mut self, root: &Path) -> Result<RetiredSweep, String>;
+    fn window(&mut self, start: WindowStart) -> Result<(), StartRefusal>;
+}
+
+pub(crate) fn run() -> ExitCode {
+    let mut system = Native {
+        log: Arc::new(Mutex::new(Arc::new(LauncherLog::new(Path::new(""))))),
+    };
+    ExitCode::from(dispatch(&mut system))
+}
+
+fn dispatch(system: &mut impl System) -> u8 {
+    system.panic_hook();
+    let mut own = system.open_own_file();
+    let environment = system.environment();
+    let args = system.args();
+    // Even a malformed window invocation can name the file that should explain its failure.
+    let diagnostic = diagnostic_path(&args);
+    system.diagnostic(diagnostic.as_deref());
+    let predecessor = handing_over::after_update_args(&args);
+    if predecessor.is_none() && headless::is_headless(&args) {
+        system.attach_console();
+        return system.headless(&args, &mut own);
+    }
+    window(
+        system,
+        Start {
+            args: if predecessor.is_some() {
+                Vec::new()
+            } else {
+                args
+            },
+            own,
+            environment,
+            predecessor,
+        },
+    )
+}
+
+fn diagnostic_path(args: &[OsString]) -> Option<PathBuf> {
+    args.windows(2)
+        .find(|pair| pair[0] == window_args::DIAGNOSTIC_LOG_OPTION)
+        .filter(|pair| !pair[1].is_empty() && !pair[1].to_string_lossy().starts_with("--"))
+        .and_then(|pair| std::path::absolute(Path::new(&pair[1])).ok())
+}
+
+fn window(system: &mut impl System, start: Start) -> u8 {
+    let mut args = match window_args::parse_window_args(&start.args, cfg!(debug_assertions)) {
+        Ok(args) => args,
+        Err(error) => {
+            let text = format!("start refused: {}: {error}", error.rule());
+            system.log(Level::Error, &text);
+            system.output(&text, true);
+            return headless::EXIT_USAGE;
+        }
+    };
+    args.diagnostic_log = diagnostic_path(&start.args);
+    if args.list_states {
+        system.attach_console();
+        for state in gdl_session::check_states::page_states() {
+            system.output(&state.id, false);
+        }
+        return headless::EXIT_OK;
+    }
+    if !args.check_window && args.preview.is_none() {
+        match system.privilege() {
+            Ok(privilege) => {
+                if let Some(reason) =
+                    privilege::refusal(privilege, StartMode::Window, args.allow_root)
+                {
+                    return refuse(system, StartRefusal::Privilege(reason));
+                }
+            }
+            Err(error) => system.log(Level::Warn, &format!("Privilege query failed: {error}")),
+        }
+    }
+    if let Err(host) = system.host() {
+        return refuse(system, StartRefusal::Unsupported(host));
+    }
+    let (windows, answer) = system.web_engine();
+    if windows {
+        match judge_webview(answer.as_deref().map_err(String::as_str)) {
+            WebviewVerdict::Missing => {
+                let detail = answer
+                    .err()
+                    .unwrap_or_else(|| "the loader returned no version".into());
+                return refuse(
+                    system,
+                    StartRefusal::WebviewMissing {
+                        detail: detail.into(),
+                    },
+                );
+            }
+            WebviewVerdict::TooOld(found) => {
+                return refuse(system, StartRefusal::WebviewTooOld { found });
+            }
+            WebviewVerdict::Unknown(text) => {
+                system.log(Level::Warn, &format!("Unknown WebView2 version: {text}"));
+            }
+            WebviewVerdict::Fits(_) => {}
+        }
+    } else if let Err(error) = &answer {
+        system.log(
+            Level::Warn,
+            &format!("WebKitGTK version unavailable: {error}"),
+        );
+    }
+    if args.user_folders.is_some()
+        && start.environment.iter().any(|(key, value)| {
+            key.to_string_lossy()
+                .eq_ignore_ascii_case(WEBVIEW_PROFILE_OVERRIDE)
+                && !value.is_empty()
+        })
+    {
+        return refuse(
+            system,
+            failed("a user-folders start cannot use WEBVIEW2_USER_DATA_FOLDER"),
+        );
+    }
+    // A privilege refusal must happen before creating even the scratch folders.
+    let folders = match args
+        .user_folders
+        .as_deref()
+        .map(UserFolders::prepare)
+        .transpose()
+    {
+        Ok(folders) => folders,
+        Err(error) => return refuse(system, failed(error)),
+    };
+    let own_path = system.own_path();
+    let hint = if let Some(pid) = start.predecessor {
+        let root = match system.own_folder() {
+            Ok(root) => root,
+            Err(error) => return refuse(system, failed(error)),
+        };
+        let waited_from = Instant::now();
+        let previous = match system.wait_previous(pid, &root) {
+            Ok(previous) => previous,
+            Err(error) => return refuse(system, failed(error)),
+        };
+        system.log(Level::Info, &format!("Previous launcher: {previous:?}"));
+        let swept = match system.sweep_retired(&root) {
+            Ok(swept) => Some(swept),
+            Err(error) => {
+                system.log(
+                    Level::Warn,
+                    &format!("Retired launcher sweep refused: {error}"),
+                );
+                None
+            }
+        };
+        StartHint::AfterUpdate(AfterUpdate {
+            previous,
+            swept,
+            waited_from,
+        })
+    } else {
+        StartHint::None
+    };
+    match system.window(WindowStart {
+        args,
+        own: start.own,
+        environment: start.environment,
+        hint,
+        web_engine: answer.ok(),
+        folders,
+        own_path,
+    }) {
+        Ok(()) => headless::EXIT_OK,
+        Err(error) => refuse(system, error),
+    }
+}
+
+fn failed(detail: impl std::fmt::Display) -> StartRefusal {
+    StartRefusal::WindowFailed {
+        detail: detail.to_string().into_boxed_str(),
+    }
+}
+
+fn refuse(system: &mut impl System, reason: StartRefusal) -> u8 {
+    let text = format!(
+        "start refused: {} ({}): {reason}",
+        gdl_session::codes::start_refusal(&reason),
+        reason.rule()
+    );
+    system.log(Level::Error, &text);
+    system.output(&text, true);
+    headless::EXIT_REFUSED
+}
+
+/// Explicit paths avoid changing process-wide environment after threads can exist.
+#[derive(Debug)]
+struct UserFolders {
+    home: PathBuf,
+    config: PathBuf,
+    local: PathBuf,
+    data: PathBuf,
+    cache: PathBuf,
+    log: PathBuf,
+}
+
+impl UserFolders {
+    fn prepare(root: &Path) -> io::Result<Self> {
+        let root = std::path::absolute(root)?;
+        check_directory(&root)?;
+        let marker = root.join(USER_FOLDERS_MARKER);
+        if fs::read_dir(&root)?.next().transpose()?.is_none() {
+            check_directory(&root)?;
+            fs::create_dir(&marker)?;
+        } else {
+            // A directory marker needs no content read, so a substituted pipe cannot stall
+            // startup and a substituted link cannot make it read another folder's files.
+            check_directory(&marker)?;
+        }
+        let folders = Self {
+            home: root.join("home"),
+            config: root.join("config"),
+            local: root.join("local-data"),
+            data: root.join("data"),
+            cache: root.join("cache"),
+            log: root.join("logs"),
+        };
+        for path in [
+            &folders.home,
+            &folders.config,
+            &folders.local,
+            &folders.data,
+            &folders.cache,
+            &folders.log,
+        ] {
+            check_directory(&root)?;
+            gdl_install::check_links(path).map_err(io::Error::other)?;
+            match fs::create_dir(path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+            check_directory(path)?;
+        }
+        Ok(folders)
+    }
+
+    fn apply(&self, context: &mut tauri::Context<tauri::Wry>) {
+        use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
+        context.config_mut().app.app_directories_override =
+            Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
+                config: Some(self.config.clone()),
+                data: Some(self.data.clone()),
+                local_data: Some(self.local.clone()),
+                cache: Some(self.cache.clone()),
+                log: Some(self.log.clone()),
+            }));
+        // An explicit configuration override must not escape a scratch start's profile root.
+        for window in &mut context.config_mut().app.windows {
+            window.data_directory = None;
+        }
+    }
+}
+
+fn check_directory(path: &Path) -> io::Result<()> {
+    gdl_install::check_links(path).map_err(io::Error::other)?;
+    if !fs::symlink_metadata(path)?.is_dir() {
+        return Err(io::Error::other("the user-folders path is not a directory"));
+    }
+    Ok(())
+}
+
+struct Native {
+    log: PanicLog,
+}
+
+impl System for Native {
+    fn panic_hook(&mut self) {
+        // The section reader runs before ordinary argument dispatch and can fail there too.
+        let diagnostic = diagnostic_path(&std::env::args_os().skip(1).collect::<Vec<_>>());
+        self.diagnostic(diagnostic.as_deref());
+        let log = self.log.clone();
+        let default = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            report_panic(&log, &info.to_string());
+            default(info);
+        }));
+    }
+
+    fn open_own_file(&mut self) -> OwnFile {
+        headless::open_own_file()
+    }
+    fn environment(&mut self) -> Environment {
+        std::env::vars_os().collect()
+    }
+    fn args(&mut self) -> Vec<OsString> {
+        std::env::args_os().skip(1).collect()
+    }
+    fn diagnostic(&mut self, path: Option<&Path>) {
+        if let Some(path) = path {
+            self.log
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .also_to(path);
+        }
+    }
+    fn log(&mut self, level: Level, text: &str) {
+        let log = self
+            .log
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        log.line(level, text);
+    }
+    fn output(&mut self, text: &str, error: bool) {
+        if error {
+            let _ = writeln!(io::stderr().lock(), "{text}");
+        } else {
+            let _ = writeln!(io::stdout().lock(), "{text}");
+        }
+    }
+    fn attach_console(&mut self) {
+        crate::platform::attach_parent_console();
+    }
+    fn headless(&mut self, args: &[OsString], own: &mut OwnFile) -> u8 {
+        let (mut out, mut err) = (io::stdout().lock(), io::stderr().lock());
+        console_run(args, own, &mut out, &mut err)
+    }
+    fn privilege(&mut self) -> io::Result<Privilege> {
+        gdl_native::privilege::current_privilege()
+    }
+    fn host(&mut self) -> Result<(), Unsupported> {
+        gdl_install::host_supported()
+    }
+    fn web_engine(&mut self) -> (bool, Result<String, String>) {
+        (
+            cfg!(windows),
+            tauri::webview_version().map_err(|error| error.to_string()),
+        )
+    }
+    fn own_folder(&mut self) -> Result<PathBuf, String> {
+        handing_over::own_folder().map_err(|error| error.to_string())
+    }
+    fn own_path(&mut self) -> Option<PathBuf> {
+        std::env::current_exe().ok()
+    }
+    fn wait_previous(&mut self, pid: u32, root: &Path) -> io::Result<Previous> {
+        handing_over::wait_previous(pid, root)
+    }
+    fn sweep_retired(&mut self, root: &Path) -> Result<RetiredSweep, String> {
+        handing_over::sweep_retired(root, &running()).map_err(|error| error.to_string())
+    }
+    fn window(&mut self, start: WindowStart) -> Result<(), StartRefusal> {
+        require_window_mode(&start.args)?;
+        let mut context = crate::context();
+        if let Some(folders) = &start.folders {
+            folders.apply(&mut context);
+        }
+        let panic_log = self.log.clone();
+        tauri::Builder::default()
+            .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
+            .plugin(tauri_plugin_dialog::init())
+            // Links and folders open from Rust; the page has no opener of its own.
+            .plugin(
+                tauri_plugin_opener::Builder::new()
+                    .open_js_links_on_click(false)
+                    .build(),
+            )
+            .setup(move |app| {
+                let (home, config_dir, local_data_dir) = match start.folders {
+                    Some(folders) => (folders.home, folders.config, folders.local),
+                    None => (
+                        app.path().home_dir()?,
+                        app.path().app_config_dir()?,
+                        app.path().app_local_data_dir()?,
+                    ),
+                };
+                let session = Session::new(
+                    SessionEnv {
+                        running: running(),
+                        commit: option_env!("GDL_COMMIT"),
+                        features: FEATURES,
+                        platform: Platform::of_this_build(),
+                        web_engine: start.web_engine,
+                        own: start.own,
+                        own_path: start.own_path,
+                        home,
+                        config_dir,
+                        local_data_dir,
+                        environment: start.environment,
+                        feed: FeedConfig::github(
+                            env!("GDL_VERSION"),
+                            gdl_session::updating::system_proxies(),
+                        ),
+                        now: SystemTime::now,
+                    },
+                    &start.args,
+                    start.hint,
+                );
+                *panic_log.lock().unwrap_or_else(|error| error.into_inner()) =
+                    session.log().clone();
+                app.manage(session);
+                Ok(())
+            })
+            .run(context)
+            .map_err(failed)
+    }
+}
+
+fn report_panic(log: &PanicLog, text: &str) {
+    // Do not hold the routing lock while writing the log or calling the old hook.
+    let target = log.try_lock().ok().map(|target| target.clone());
+    if let Some(target) = target {
+        target.line(Level::Error, &format!("Panic: {text}"));
+    }
+}
+
+fn console_run(
+    args: &[OsString],
+    own: &mut OwnFile,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
+    headless::run(
+        args,
+        &headless::Build {
+            version: env!("GDL_VERSION"),
+            features: FEATURES,
+        },
+        own,
+        out,
+        err,
+    )
+    .unwrap_or_else(|| headless::usage(err))
+}
+
+fn running() -> Version {
+    Version::parse(env!("GDL_VERSION")).expect("the build validated the launcher version")
+}
+
+fn require_window_mode(args: &WindowArgs) -> Result<(), StartRefusal> {
+    // These modes may skip the privilege guard only with their own temporary session/profile.
+    if args.check_window || args.preview.is_some() {
+        return Err(failed(
+            "the isolated check and preview windows are not available",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use gdl_session::privilege::TokenKind;
+
+    use super::*;
+
+    struct Recorded {
+        args: Vec<OsString>,
+        environment: Environment,
+        steps: Vec<&'static str>,
+        privilege: io::Result<Privilege>,
+        host: Result<(), Unsupported>,
+        windows: bool,
+        engine: Result<String, String>,
+        wait: io::Result<Previous>,
+        sweep: Result<RetiredSweep, String>,
+        logs: Vec<String>,
+        diagnostic: Option<PathBuf>,
+        out: Vec<u8>,
+        err: Vec<u8>,
+        opened: Option<WindowStart>,
+        window_error: bool,
+    }
+
+    impl Recorded {
+        fn new(args: &[&str]) -> Self {
+            Self {
+                args: args.iter().map(OsString::from).collect(),
+                environment: vec![("startup-capture".into(), "unchanged".into())],
+                steps: Vec::new(),
+                privilege: Ok(Privilege::Windows(TokenKind::Limited)),
+                host: Ok(()),
+                windows: true,
+                engine: Ok("145.0.3800.47".into()),
+                wait: Ok(Previous::Gone),
+                sweep: Ok(RetiredSweep {
+                    removed: Vec::new(),
+                    kept: Vec::new(),
+                    lock_busy: false,
+                }),
+                logs: Vec::new(),
+                diagnostic: None,
+                out: Vec::new(),
+                err: Vec::new(),
+                opened: None,
+                window_error: false,
+            }
+        }
+    }
+
+    impl System for Recorded {
+        fn panic_hook(&mut self) {
+            self.steps.push("panic");
+        }
+        fn open_own_file(&mut self) -> OwnFile {
+            self.steps.push("own");
+            Ok(None)
+        }
+        fn environment(&mut self) -> Environment {
+            self.steps.push("environment");
+            self.environment.clone()
+        }
+        fn args(&mut self) -> Vec<OsString> {
+            self.steps.push("args");
+            self.args.clone()
+        }
+        fn diagnostic(&mut self, path: Option<&Path>) {
+            self.diagnostic = path.map(Path::to_path_buf);
+        }
+        fn log(&mut self, _: Level, text: &str) {
+            self.logs.push(text.into());
+        }
+        fn output(&mut self, text: &str, error: bool) {
+            writeln!(if error { &mut self.err } else { &mut self.out }, "{text}").unwrap();
+        }
+        fn attach_console(&mut self) {
+            self.steps.push("console");
+        }
+        fn headless(&mut self, args: &[OsString], own: &mut OwnFile) -> u8 {
+            self.steps.push("headless");
+            console_run(args, own, &mut self.out, &mut self.err)
+        }
+        fn privilege(&mut self) -> io::Result<Privilege> {
+            self.steps.push("privilege");
+            std::mem::replace(
+                &mut self.privilege,
+                Err(io::Error::other("unexpected second query")),
+            )
+        }
+        fn host(&mut self) -> Result<(), Unsupported> {
+            self.steps.push("host");
+            self.host
+        }
+        fn web_engine(&mut self) -> (bool, Result<String, String>) {
+            self.steps.push("webview");
+            (self.windows, self.engine.clone())
+        }
+        fn own_folder(&mut self) -> Result<PathBuf, String> {
+            self.steps.push("own-folder");
+            Ok(PathBuf::from("synthetic-installation"))
+        }
+        fn own_path(&mut self) -> Option<PathBuf> {
+            self.steps.push("own-path");
+            Some(PathBuf::from("synthetic-launcher"))
+        }
+        fn wait_previous(&mut self, pid: u32, root: &Path) -> io::Result<Previous> {
+            assert_eq!(pid, predecessor());
+            assert_eq!(root, Path::new("synthetic-installation"));
+            self.steps.push("wait");
+            std::mem::replace(
+                &mut self.wait,
+                Err(io::Error::other("unexpected second wait")),
+            )
+        }
+        fn sweep_retired(&mut self, root: &Path) -> Result<RetiredSweep, String> {
+            assert_eq!(root, Path::new("synthetic-installation"));
+            self.steps.push("sweep");
+            std::mem::replace(&mut self.sweep, Err("unexpected second sweep".into()))
+        }
+        fn window(&mut self, start: WindowStart) -> Result<(), StartRefusal> {
+            self.steps.push("window");
+            self.opened = Some(start);
+            if self.window_error {
+                Err(failed("synthetic build refusal"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn predecessor() -> u32 {
+        std::process::id().checked_add(1).unwrap_or(1)
+    }
+
+    #[test]
+    fn the_start_order_is_kept() {
+        let mut system = Recorded::new(&[]);
+        assert_eq!(dispatch(&mut system), 0);
+        assert_eq!(
+            system.steps,
+            [
+                "panic",
+                "own",
+                "environment",
+                "args",
+                "privilege",
+                "host",
+                "webview",
+                "own-path",
+                "window"
+            ]
+        );
+        let start = system.opened.unwrap();
+        assert!(matches!(start.own, Ok(None)));
+        assert_eq!(start.environment, system.environment);
+        assert_eq!(start.web_engine.as_deref(), Some("145.0.3800.47"));
+    }
+
+    #[test]
+    fn check_window_and_preview_skip_the_privilege_refusal() {
+        for args in [vec!["--check-window"], vec!["--preview", "welcome.empty"]] {
+            let mut system = Recorded::new(&args);
+            system.privilege = Ok(Privilege::Windows(TokenKind::Full));
+            assert_eq!(dispatch(&mut system), 0);
+            assert!(!system.steps.contains(&"privilege"));
+            assert!(system.steps.contains(&"host"));
+            assert!(system.steps.contains(&"webview"));
+            let start = system.opened.unwrap();
+            // A native run cannot use the ordinary profile for a privileged special mode.
+            assert!(require_window_mode(&start.args).is_err());
+        }
+    }
+
+    #[test]
+    fn a_full_token_and_root_are_refused_and_logged() {
+        for (privilege, rule, code) in [
+            (
+                Privilege::Windows(TokenKind::Full),
+                "elevated",
+                "elevated.refused",
+            ),
+            (Privilege::Unix { effective_uid: 0 }, "root", "root.refused"),
+        ] {
+            let mut system = Recorded::new(&[]);
+            system.privilege = Ok(privilege);
+            assert_eq!(dispatch(&mut system), 1);
+            assert_eq!(system.steps.last(), Some(&"privilege"));
+            assert_eq!(system.logs.len(), 1);
+            assert!(system.logs[0].contains(&format!("({rule})")));
+            assert!(system.logs[0].contains(code), "{}", system.logs[0]);
+            assert_eq!(
+                String::from_utf8(system.err).unwrap(),
+                format!("{}\n", system.logs[0])
+            );
+        }
+    }
+
+    #[test]
+    fn allow_root_never_allows_an_elevated_windows_token() {
+        let mut system = Recorded::new(&["--allow-root"]);
+        system.privilege = Ok(Privilege::Windows(TokenKind::Full));
+        assert_eq!(dispatch(&mut system), 1);
+        system.privilege = Ok(Privilege::Unix { effective_uid: 0 });
+        assert_eq!(dispatch(&mut system), 0);
+    }
+
+    #[test]
+    fn a_privilege_query_failure_is_logged_and_the_window_continues() {
+        let mut system = Recorded::new(&[]);
+        system.privilege = Err(io::Error::other("synthetic token failure"));
+        assert_eq!(dispatch(&mut system), 0);
+        assert!(system.logs[0].contains("synthetic token failure"));
+        assert!(system.opened.is_some());
+    }
+
+    #[test]
+    fn an_unsupported_host_is_refused_before_the_webview_query() {
+        let mut system = Recorded::new(&[]);
+        system.host = Err(Unsupported {
+            native_machine: 0xaa64,
+        });
+        assert_eq!(dispatch(&mut system), 1);
+        assert_eq!(system.steps.last(), Some(&"host"));
+        assert!(system.logs[0].contains("system.unsupported (unsupported)"));
+    }
+
+    #[test]
+    fn a_webview2_below_the_floor_is_refused_and_one_unreadable_starts() {
+        for (answer, expected, word) in [
+            (Ok("145.0.3800.46"), 1, "webviewTooOld"),
+            (Ok(""), 1, "webviewMissing"),
+            (Err("synthetic loader error"), 1, "synthetic loader error"),
+            (Ok("not a four-part version"), 0, "Unknown WebView2"),
+        ] {
+            let mut system = Recorded::new(&[]);
+            system.engine = answer.map(str::to_owned).map_err(str::to_owned);
+            assert_eq!(dispatch(&mut system), expected);
+            assert!(
+                system.logs.iter().any(|line| line.contains(word)),
+                "{:?}",
+                system.logs
+            );
+            assert_eq!(system.opened.is_some(), expected == 0);
+        }
+    }
+
+    #[test]
+    fn webkit_is_recorded_without_applying_the_windows_floor() {
+        for answer in [Ok("2.48.1".to_owned()), Err("unreadable".to_owned())] {
+            let mut system = Recorded::new(&[]);
+            system.windows = false;
+            system.engine = answer.clone();
+            assert_eq!(dispatch(&mut system), 0);
+            assert_eq!(system.opened.unwrap().web_engine, answer.ok());
+        }
+    }
+
+    #[test]
+    fn a_window_misuse_exits_two() {
+        let root = tempfile::tempdir().unwrap();
+        let diagnostic = root.path().join("refusal.log");
+        let mut system = Recorded::new(&["--unknown", "--diagnostic-log"]);
+        system.args.push(diagnostic.clone().into());
+        assert_eq!(dispatch(&mut system), 2);
+        assert_eq!(system.steps, ["panic", "own", "environment", "args"]);
+        assert_eq!(system.diagnostic, Some(diagnostic));
+        assert!(system.logs[0].contains("windowArgs"));
+    }
+
+    #[test]
+    fn a_headless_mode_runs_without_tauri() {
+        for (args, expected) in [
+            (vec!["--version"], 0),
+            (vec!["--check-payload"], 1),
+            (vec!["--version", "--bad"], 2),
+        ] {
+            let mut system = Recorded::new(&args);
+            system.privilege = Ok(Privilege::Windows(TokenKind::Full));
+            assert_eq!(dispatch(&mut system), expected);
+            assert_eq!(
+                system.steps,
+                ["panic", "own", "environment", "args", "console", "headless"]
+            );
+            assert!(system.opened.is_none());
+            if expected == 0 {
+                assert!(
+                    String::from_utf8(system.out)
+                        .unwrap()
+                        .contains(env!("GDL_VERSION"))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn after_update_goes_on_to_the_window() {
+        let mut system = Recorded::new(&["--after-update", &predecessor().to_string()]);
+        assert_eq!(dispatch(&mut system), 0);
+        assert_eq!(
+            system.steps,
+            [
+                "panic",
+                "own",
+                "environment",
+                "args",
+                "privilege",
+                "host",
+                "webview",
+                "own-path",
+                "own-folder",
+                "wait",
+                "sweep",
+                "window"
+            ]
+        );
+        let StartHint::AfterUpdate(after) = system.opened.unwrap().hint else {
+            panic!("hand-over hint lost")
+        };
+        assert_eq!(after.previous, Previous::Gone);
+        assert!(after.swept.is_some());
+        assert!(after.waited_from <= Instant::now());
+    }
+
+    #[test]
+    fn a_failed_wait_stops_but_a_failed_sweep_keeps_the_hand_over() {
+        let mut system = Recorded::new(&["--after-update", &predecessor().to_string()]);
+        system.wait = Err(io::Error::other("synthetic wait failure"));
+        assert_eq!(dispatch(&mut system), 1);
+        assert!(!system.steps.contains(&"sweep"));
+        assert!(system.opened.is_none());
+        system.wait = Ok(Previous::Gone);
+        system.sweep = Err("synthetic sweep failure".into());
+        assert_eq!(dispatch(&mut system), 0);
+        let StartHint::AfterUpdate(after) = system.opened.unwrap().hint else {
+            panic!("hand-over hint lost")
+        };
+        assert_eq!(after.previous, Previous::Gone);
+        assert!(after.swept.is_none());
+        assert!(
+            system
+                .logs
+                .iter()
+                .any(|line| line.contains("synthetic sweep failure"))
+        );
+    }
+
+    #[test]
+    fn extra_after_update_arguments_stay_headless_usage() {
+        let mut system = Recorded::new(&["--after-update", &predecessor().to_string(), "--bad"]);
+        assert_eq!(dispatch(&mut system), 2);
+        assert_eq!(system.steps.last(), Some(&"headless"));
+        assert!(system.opened.is_none());
+    }
+
+    #[test]
+    fn list_states_prints_the_shared_ids_without_system_queries() {
+        let mut system = Recorded::new(&["--list-states"]);
+        assert_eq!(dispatch(&mut system), 0);
+        assert_eq!(
+            system.steps,
+            ["panic", "own", "environment", "args", "console"]
+        );
+        let expected: Vec<_> = gdl_session::check_states::page_states()
+            .into_iter()
+            .map(|state| state.id)
+            .collect();
+        assert_eq!(
+            String::from_utf8(system.out)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+
+    #[test]
+    fn user_folders_root_every_per_user_path() {
+        let root = tempfile::tempdir().unwrap();
+        let mut system = Recorded::new(&["--user-folders"]);
+        system.args.push(root.path().into());
+        assert_eq!(dispatch(&mut system), 0);
+        let folders = system.opened.unwrap().folders.unwrap();
+        let mut context = crate::context();
+        folders.apply(&mut context);
+        let Some(tauri::utils::config::AppDirectoriesOverride::Directories(overrides)) =
+            &context.config().app.app_directories_override
+        else {
+            panic!("app folders not overridden")
+        };
+        for path in [
+            &folders.home,
+            &folders.config,
+            &folders.local,
+            overrides.config.as_ref().unwrap(),
+            overrides.data.as_ref().unwrap(),
+            overrides.local_data.as_ref().unwrap(),
+            overrides.cache.as_ref().unwrap(),
+            overrides.log.as_ref().unwrap(),
+        ] {
+            assert!(path.starts_with(root.path()), "{}", path.display());
+            assert!(path.is_dir());
+        }
+        for window in &context.config().app.windows {
+            assert_eq!(window.data_directory, None);
+        }
+        fs::write(folders.home.join("kept.txt"), "keep").unwrap();
+        let again = UserFolders::prepare(root.path()).unwrap();
+        assert_eq!(again.home, folders.home);
+        assert_eq!(
+            fs::read_to_string(again.home.join("kept.txt")).unwrap(),
+            "keep"
+        );
+    }
+
+    #[test]
+    fn a_refused_privilege_does_not_create_scratch_files() {
+        let root = tempfile::tempdir().unwrap();
+        let mut system = Recorded::new(&["--user-folders"]);
+        system.args.push(root.path().into());
+        system.privilege = Ok(Privilege::Windows(TokenKind::Full));
+        assert_eq!(dispatch(&mut system), 1);
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn user_folders_refuses_foreign_missing_and_replaced_paths() {
+        let root = tempfile::tempdir().unwrap();
+        assert!(UserFolders::prepare(&root.path().join("absent")).is_err());
+        fs::write(root.path().join("players-file"), "keep").unwrap();
+        assert!(UserFolders::prepare(root.path()).is_err());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+        let root = tempfile::tempdir().unwrap();
+        let folders = UserFolders::prepare(root.path()).unwrap();
+        fs::remove_dir(root.path().join(USER_FOLDERS_MARKER)).unwrap();
+        fs::write(root.path().join(USER_FOLDERS_MARKER), "not the marker").unwrap();
+        assert!(UserFolders::prepare(root.path()).is_err());
+        fs::remove_file(root.path().join(USER_FOLDERS_MARKER)).unwrap();
+        fs::create_dir(root.path().join(USER_FOLDERS_MARKER)).unwrap();
+        fs::remove_dir(&folders.config).unwrap();
+        fs::write(&folders.config, "keep").unwrap();
+        assert!(UserFolders::prepare(root.path()).is_err());
+        assert_eq!(fs::read_to_string(&folders.config).unwrap(), "keep");
+    }
+
+    #[test]
+    fn linked_user_folders_are_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = root.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let link = root.path().join("link");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        #[cfg(windows)]
+        if let Err(error) = std::os::windows::fs::symlink_dir(&outside, &link) {
+            if error.raw_os_error() == Some(1314) {
+                eprintln!("directory symlink case unavailable: {error}");
+                return;
+            }
+            panic!("cannot make directory symlink: {error}");
+        }
+        assert!(UserFolders::prepare(&link).is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        let scratch = root.path().join("scratch");
+        fs::create_dir(&scratch).unwrap();
+        let folders = UserFolders::prepare(&scratch).unwrap();
+        fs::remove_dir(&folders.config).unwrap();
+        fs::rename(&link, &folders.config).unwrap();
+        assert!(UserFolders::prepare(&scratch).is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+        fs::remove_dir(scratch.join(USER_FOLDERS_MARKER)).unwrap();
+        fs::rename(&folders.config, scratch.join(USER_FOLDERS_MARKER)).unwrap();
+        assert!(UserFolders::prepare(&scratch).is_err());
+        assert!(!folders.config.exists());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_profile_environment_override_cannot_escape_user_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let mut system = Recorded::new(&["--user-folders"]);
+        system.args.push(root.path().into());
+        system.environment.push((
+            WEBVIEW_PROFILE_OVERRIDE.into(),
+            root.path().join("elsewhere").into(),
+        ));
+        assert_eq!(dispatch(&mut system), 1);
+        assert!(system.opened.is_none());
+        assert!(system.logs[0].contains(WEBVIEW_PROFILE_OVERRIDE));
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn window_build_errors_use_the_same_refusal_log() {
+        let mut system = Recorded::new(&[]);
+        system.window_error = true;
+        assert_eq!(dispatch(&mut system), 1);
+        assert!(system.logs[0].contains("windowFailed"));
+        assert!(system.logs[0].contains("synthetic build refusal"));
+    }
+
+    #[test]
+    fn early_diagnostics_and_panics_follow_the_session_log() {
+        let root = tempfile::tempdir().unwrap();
+        let diagnostic = root.path().join("diagnostic.log");
+        let mut native = Native {
+            log: Arc::new(Mutex::new(Arc::new(LauncherLog::new(Path::new(""))))),
+        };
+        native.diagnostic(Some(&diagnostic));
+        native.log(Level::Warn, "before session");
+        report_panic(&native.log, "early panic");
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+        let local = root.path().join("local");
+        fs::create_dir(&local).unwrap();
+        let log = Arc::new(LauncherLog::new(&local));
+        log.also_to(&diagnostic);
+        *native.log.lock().unwrap() = log;
+        report_panic(&native.log, "session panic");
+        let text = fs::read_to_string(&diagnostic).unwrap();
+        for line in ["before session", "early panic", "session panic"] {
+            assert!(text.contains(line));
+        }
+        let files: Vec<_> = fs::read_dir(local.join("logs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1);
+        assert!(
+            fs::read_to_string(&files[0])
+                .unwrap()
+                .contains("session panic")
+        );
+    }
+
+    #[test]
+    fn no_start_path_names_the_running_binary() {
+        fn check(folder: &Path, banned: &[String]) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if entry.file_type().unwrap().is_dir() {
+                    check(&path, banned);
+                } else if path.extension().is_some_and(|extension| extension == "rs") {
+                    let source = fs::read_to_string(&path).unwrap();
+                    for text in banned {
+                        assert!(!source.contains(text), "{} contains {text}", path.display());
+                    }
+                }
+            }
+        }
+        let banned = [
+            ["current_", "binary("],
+            ["resource_", "dir("],
+            [".re", "start("],
+        ]
+        .map(|parts| parts.concat());
+        check(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &banned);
+    }
+}
