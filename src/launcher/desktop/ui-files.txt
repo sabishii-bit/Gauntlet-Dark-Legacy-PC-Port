@@ -30,6 +30,7 @@ js/components/facts.js
 js/components/folder.js
 js/components/item.js
 js/components/marks.js
+js/components/notes.js
 js/components/notice.js
 js/components/phases.js
 js/components/progress.js
@@ -46,11 +47,13 @@ js/keys.js
 js/main.js
 js/marble.js
 js/pages/w1.js
+js/pages/w13.js
 js/pages/w17.js
 js/pages/w2.js
 js/pages/w3.js
 js/pages/w4.js
 js/pages/w5.js
+js/pages/w8.js
 js/router.js
 js/store.js
 js/strings.js

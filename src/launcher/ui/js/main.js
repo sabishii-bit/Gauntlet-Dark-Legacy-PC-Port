@@ -12,6 +12,8 @@ import * as w2 from "./pages/w2.js";
 import * as w3 from "./pages/w3.js";
 import * as w4 from "./pages/w4.js";
 import * as w5 from "./pages/w5.js";
+import * as w8 from "./pages/w8.js";
+import * as w13 from "./pages/w13.js";
 import * as w17 from "./pages/w17.js";
 
 router.register("w1", w1);
@@ -19,6 +21,8 @@ router.register("w2", w2);
 router.register("w3", w3);
 router.register("w4", w4);
 router.register("w5", w5);
+router.register("w8", w8);
+router.register("w13", w13);
 router.register("w17", w17);
 
 const FONT_WAIT = 1_000;
@@ -111,7 +115,9 @@ export async function start({ bridge = ipc, loadWords = strings.load, waitFonts 
     const session = { ...store.state.session, start: store.state.folder, game: store.state.game };
     if (store.state.game?.state === "exited" && store.state.game.exit?.unexpected) session.hint = "gameStopped";
     document.documentElement.style.setProperty("--z", String(session.prefs.textSize));
-    router.start(session);
+    // Recovery keeps its progress and report together, including an attachment replay.
+    if (store.state.job?.kind === "recover") router.go("w13", {}, false);
+    else router.start(session);
     window.addEventListener("focus", focused);
     for (const event of pending) {
       if (event.name === "install-changed") dispatch(event.name, event.payload, bridge);

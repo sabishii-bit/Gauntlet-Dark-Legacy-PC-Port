@@ -540,6 +540,38 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
     equal(store.state.job.closing, false);
   });
 
+  await test("render.a_recovery_attachment_opens_its_progress_or_report_on_recovery", async () => {
+    for (const id of ["w13-held", "w13-install-rolled-back"]) {
+      const view = copy(states.find(value => value.id === id));
+      const started = view.events[0];
+      const session = { ...view.session, job: { jobId: started.jobId, kind: "recover", progress: "phase",
+        phases: started.phases, phase: null, held: null } };
+      const calls = [];
+      const bridge = {
+        listen: async () => () => {}, channel: onmessage => ({ onmessage }),
+        call: async (name, args) => {
+          calls.push(name);
+          if (name === "session_open") return session;
+          if (name === "job_attach") {
+            equal(args.jobId, started.jobId);
+            for (const event of view.events) args.events.onmessage(event);
+            return { attached: true };
+          }
+          equal(name, "ui_ready");
+          return null;
+        },
+      };
+      const stop = await main.start({ bridge, loadWords: async () => {}, waitFonts: async () => {},
+        waitMarble: async () => {}, checking: false });
+      try {
+        equal(router.current().id, "w13");
+        assert(root().querySelector(id === "w13-held" ? '[data-focus="w13-stop"]' : '[data-focus="w13-continue"]'),
+          "The attached recovery lost its progress or report");
+        equal(calls, ["session_open", "job_attach", "ui_ready"]);
+      } finally { stop(); await window.gdlCheck.show(base); }
+    }
+  });
+
   await test("render.an_immediate_game_exit_wins_in_either_order", () => {
     const running = { state: "running", folder: "/synthetic/game", pid: 123, startedAt: "2026-12-01T10:00:00Z", exit: null };
     const exited = { ...running, state: "exited", exit: { unexpected: true } };
@@ -592,6 +624,420 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
     equal(samples, ["Gauntlet", "1036", "."]);
   });
   await window.gdlCheck.show(base);
+});
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const [store, router, ipc, recovery] = await Promise.all([
+    import(new URL("js/store.js", location.href)),
+    import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+    import(new URL("js/pages/w13.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const fixture = id => copy(states.find(view => view.id === id));
+  const root = () => document.getElementById("gdl-root");
+  const control = id => root().querySelector(`[data-focus="${id}"]`);
+  const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  const report = fixture("w13-install-rolled-back");
+  const stopped = fixture("w13-stopped");
+  const held = fixture("w13-held");
+  const done = view => view.events.find(event => event.kind === "finished");
+  const plan = { planId: "synthetic-recovery-plan", folder: report.session.start.path,
+    phases: held.events[0].phases };
+  const problem = { code: "recover.failed", rule: "failed", args: {},
+    actions: ["retry", "copyDetails"], detail: "synthetic refusal" };
+
+  /** Runs command continuations without letting a rendered check page start native work. */
+  async function controlled(view, answer, task) {
+    await window.gdlCheck.show(view);
+    router.go("w1");
+    const calls = [], routes = [], announcements = [];
+    const bridge = { channel: handler => ({ onmessage: handler }),
+      call: async (name, args) => { calls.push({ name, args }); return answer(name, args); } };
+    const controller = recovery.createController({ bridge, checking: false,
+      navigate: (id, params) => routes.push({ id, params }), announce: (...args) => announcements.push(args) });
+    try { await task({ controller, calls, routes, bridge, announcements }); }
+    finally { controller.dispose(); await window.gdlCheck.show(fixture("w1")); }
+  }
+
+  await test("recovery.every_preview_has_words_without_native_work", async () => {
+    const before = ipc.calls().length;
+    for (const view of states.filter(value => value.page === "W13")) {
+      await window.gdlCheck.show(view);
+      equal(window.gdlCheck.missingStrings(), []);
+      equal(root().querySelector("h1 .gdl-marble").textContent, words("page.w13.title"));
+      assert(root().querySelector("main").classList.contains("gdl-sheet-w2-details"), "Recovery lost its reading paper");
+      assert(root().querySelector(".gdl-w13"), "Recovery is only a shell");
+    }
+    equal(ipc.calls().length, before);
+  });
+  await test("recovery.reports_every_part_and_keeps_names_under_details", async () => {
+    const view = fixture("w13-install-finished");
+    const result = done(view).result.recovered;
+    Object.assign(result, { update: { kind: "rolledBack", kept: ["private-synthetic-note"], launcherRestored: true },
+      n64: { kind: "finished" }, dreamcast: { kind: "cleanedUp" }, swept: ["synthetic-swept"], left: ["synthetic-left"] });
+    view.recovered = copy(result);
+    await window.gdlCheck.show(view);
+    for (const [key, args] of [["recovery.install.finished", { version: dom.A.version(result.install.version) }],
+      ["recovery.update.rolledBackLauncher", {}], ["recovery.expansion.finished", { expansion: dom.A.value("expansion", "n64") }],
+      ["recovery.expansion.cleanedUp", { expansion: dom.A.value("expansion", "dreamcast") }]]) {
+      assert(root().textContent.includes(words(key, args)), `Missing ${key}`);
+    }
+    const technical = document.getElementById("w13-technical");
+    assert(technical.hidden, "Recovery names are not under Details");
+    for (const name of ["private-synthetic-note", "synthetic-swept", "synthetic-left"]) {
+      assert(technical.textContent.includes(name), "An exact name was lost");
+      assert(![...root().querySelectorAll("p")].some(node => node.textContent.includes(name)), "A private name leaked into prose");
+    }
+    control("w13-details").click();
+    equal(technical.hidden, false);
+    store.set({ folder: { ...store.state.folder, cleanupPending: true } });
+    await settled();
+    equal(document.getElementById("w13-technical").hidden, false);
+    assert(control("w13-continue").classList.contains("is-sel"), "Continue is not selected");
+  });
+  await test("recovery.a_refused_expansion_has_words_but_no_nested_actions", async () => {
+    await window.gdlCheck.show(fixture("w13-expansion-refused"));
+    const error = store.state.recovered.n64.error;
+    assert(root().textContent.includes(words("recovery.expansion.refused", { expansion: dom.A.value("expansion", "n64") })),
+      "The refused expansion is hidden");
+    assert(root().textContent.includes(words(`error.${error.code}.title`)), "The refusal lost its reason");
+    equal(root().querySelectorAll(".gdl-error").length, 0);
+    equal(control("w13-update"), null);
+    assert(document.getElementById("w13-technical").textContent.includes(error.detail), "Refusal detail was lost");
+  });
+  await test("recovery.cleanup_details_and_non_restored_updates_use_their_own_words", async () => {
+    const view = fixture("w13-update-rolled-back");
+    const result = done(view).result.recovered;
+    result.update.launcherRestored = false;
+    result.n64 = { kind: "cleanupLeft", detail: "synthetic-cleanup-detail" };
+    view.recovered = copy(result);
+    await window.gdlCheck.show(view);
+    assert(root().textContent.includes(words("recovery.update.rolledBack")), "Rollback wording implies a launcher restore");
+    assert(document.getElementById("w13-technical").textContent.includes("synthetic-cleanup-detail"), "Cleanup detail is absent");
+  });
+  await test("recovery.held_stop_survives_phase_and_resume_events", async () => {
+    await window.gdlCheck.show(held);
+    const stop = control("w13-stop");
+    stop.focus();
+    assert(!store.state.job.phase.cancellable, "The fixture must hold an uncancellable phase");
+    equal(stop.getAttribute("aria-disabled"), "false");
+    store.jobEvent({ kind: "phase", id: "recoverUpdate", cancellable: false, unit: "none" });
+    await settled();
+    assert(control("w13-stop") === stop && document.activeElement === stop, "A phase replaced the held Stop");
+    store.jobEvent({ kind: "resumed" });
+    await settled();
+    equal(stop.getAttribute("aria-disabled"), "true");
+    assert(document.getElementById(stop.getAttribute("aria-describedby")), "Waiting Stop lost its reason");
+  });
+  await test("recovery.stop_confirmation_survives_progress", async () => {
+    await window.gdlCheck.show(held);
+    control("w13-stop").click();
+    const modal = document.getElementById("w13-stop-dialog");
+    assert(modal?.open, "Stop did not ask for confirmation");
+    equal(document.activeElement.dataset.focus, "w13-stop-dialog-safe");
+    store.jobEvent({ kind: "notice", notice: fixture("w4-probe-failed").events.at(-1).result.notices[0] });
+    await settled();
+    assert(document.getElementById("w13-stop-dialog") === modal && modal.open, "An event replaced the confirmation");
+    modal.querySelector('[data-focus="w13-stop-dialog-safe"]').click();
+  });
+  await test("recovery.stopped_play_depends_on_the_current_folder", async () => {
+    for (const canPlay of [false, true]) {
+      const view = copy(stopped);
+      view.folder = { ...view.session.start, canPlay };
+      await window.gdlCheck.show(view);
+      assert(root().textContent.includes(words("page.w13.stopped")), "Stopped outcome is missing");
+      assert(control("w13-retry").classList.contains("is-sel"), "Retry is not selected");
+      equal(Boolean(control("w13-play")), canPlay);
+    }
+  });
+  await test("recovery.failed_work_keeps_the_native_actions_and_changes", async () => {
+    const view = copy(stopped);
+    Object.assign(done(view), { outcome: "failed", error: problem, changes: "kept" });
+    await window.gdlCheck.show(view);
+    assert(control("w13-error-retry").classList.contains("is-sel"), "The first native action is not selected");
+    assert(root().textContent.includes(words("changes.kept.recover.failed")), "Failure lost its recovery disposition");
+    equal(control("w13-continue"), null);
+  });
+  await test("recovery.a_pending_diagnostic_read_keeps_its_connected_target", async () => {
+    const view = copy(stopped);
+    Object.assign(done(view), { outcome: "failed", error: problem, changes: "kept" });
+    let finish;
+    const calls = [];
+    const bridge = { call: (name, args) => {
+      calls.push({ name, args });
+      return new Promise(resolve => { finish = resolve; });
+    } };
+    const remove = router.register("recovery-copy-test", { ...recovery,
+      render: state => ({ ...recovery.render({ ...state, bridge, checking: true }), id: "recovery-copy-test" }) });
+    try {
+      await window.gdlCheck.show({ ...view, page: "recovery-copy-test" });
+      await settled();
+      const button = control("w13-error-copyDetails");
+      const target = root().querySelector(".gdl-w13-problems");
+      button.click();
+      await settled();
+      equal(calls, [{ name: "diagnostics_copy", args: { folder: view.session.start.path,
+        lastError: { ...problem, changes: "kept" } } }]);
+      assert(target.isConnected && control("w13-error-copyDetails") === button,
+        "Reading diagnostics detached the copy target");
+      // A null synthetic reply exercises the wait without touching the system clipboard.
+      finish(null); await settled();
+      assert(target.isConnected, "Completing the diagnostic read detached its target");
+    } finally { finish?.(null); router.go("w1"); remove(); }
+  });
+  await test("recovery.start_plans_once_and_buffers_early_events", async () => {
+    const view = copy(held);
+    view.events = [];
+    view.session.job = null;
+    let finishStart;
+    await controlled(view, (name, args) => {
+      if (name === "plan_recover") return plan;
+      if (name === "job_start") {
+        for (const event of report.events) args.events.onmessage(copy(event));
+        return new Promise(resolve => { finishStart = resolve; });
+      }
+      throw new Error(`Unexpected ${name}`);
+    }, async ({ controller, calls, routes }) => {
+      controller.start(); controller.start();
+      await settled();
+      equal(calls.map(call => call.name), ["plan_recover", "job_start"]);
+      finishStart({ jobId: report.events[0].jobId });
+      await settled();
+      equal(store.state.job.finished.outcome, "succeeded");
+      equal(store.state.recovered.install.kind, "rolledBack");
+      equal(routes, []);
+    });
+  });
+  await test("recovery.leaving_during_planning_never_starts_the_job", async () => {
+    let finish;
+    await controlled(stopped, () => new Promise(resolve => { finish = resolve; }), async ({ controller, calls }) => {
+      const pending = controller.recover();
+      controller.dispose(); finish(plan); await pending;
+      equal(calls.map(call => call.name), ["plan_recover"]);
+    });
+  });
+  await test("recovery.retry_replaces_the_stopped_job_and_keeps_its_new_report", async () => {
+    await controlled(stopped, (name, args) => {
+      if (name === "plan_recover") return plan;
+      if (name === "job_start") {
+        for (const event of report.events) args.events.onmessage(event.kind === "started"
+          ? { ...copy(event), jobId: "synthetic-retried-job" } : copy(event));
+        return { jobId: "synthetic-retried-job" };
+      }
+      throw new Error(`Unexpected ${name}`);
+    }, async ({ controller, calls, routes }) => {
+      await controller.recover();
+      equal(calls.map(call => call.name), ["plan_recover", "job_start"]);
+      equal(store.state.job.jobId, "synthetic-retried-job");
+      equal(store.state.job.finished.outcome, "succeeded");
+      equal(store.state.recovered.install.kind, "rolledBack"); equal(routes, []);
+    });
+  });
+  await test("recovery.an_early_cleanup_finish_waits_for_start_to_settle_then_reopens", async () => {
+    await controlled(stopped, (name, args) => {
+      if (name === "plan_recover") return plan;
+      if (name === "folder_open") return { ...report.session.start, mode: "launch" };
+      if (name === "job_start") {
+        for (const event of report.events) {
+          const next = copy(event);
+          if (next.kind === "finished") {
+            next.result.recovered.install = { kind: "cleanedUp" };
+            next.result.recovered.worthTelling = false;
+          }
+          args.events.onmessage(next);
+        }
+        return { jobId: report.events[0].jobId };
+      }
+      throw new Error(`Unexpected ${name}`);
+    }, async ({ controller, calls, routes }) => {
+      await controller.recover(); await settled(); await settled();
+      equal(calls.map(call => call.name), ["plan_recover", "job_start", "folder_open"]);
+      equal(routes.map(route => route.id), ["w5"]);
+    });
+  });
+  await test("recovery.an_accepted_channel_keeps_work_finished_while_about_is_open", async () => {
+    let finish, channel;
+    await controlled(stopped, (name, args) => {
+      if (name === "plan_recover") return plan;
+      channel = args.events;
+      return new Promise(resolve => { finish = resolve; });
+    }, async ({ controller, routes }) => {
+      const pending = controller.recover(); await settled();
+      controller.dispose(); router.go("w17");
+      finish({ jobId: report.events[0].jobId }); await pending;
+      for (const event of report.events) channel.onmessage(copy(event));
+      await settled();
+      equal(router.current().id, "w17"); equal(routes, []);
+      router.go("w13"); await settled();
+      assert(control("w13-continue"), "Returning from About lost the recovery report");
+      equal(store.state.job.finished.outcome, "succeeded");
+    });
+  });
+  await test("recovery.folder_refresh_on_either_side_of_finish_keeps_the_report", async () => {
+    for (const refreshFirst of [true, false]) {
+      const view = copy(held);
+      await controlled(view, () => { throw new Error("A report must await Continue"); }, async ({ controller, calls, routes }) => {
+        controller.start();
+        const refresh = () => store.set({ folder: { ...store.state.folder, mode: "launch" } });
+        if (refreshFirst) refresh();
+        store.jobEvent(copy(done(report))); controller.sync(store.state.job);
+        if (!refreshFirst) refresh();
+        controller.sync(store.state.job); await settled();
+        equal(calls, []); equal(routes, []);
+        equal(store.state.recovered.install.kind, "rolledBack");
+      });
+    }
+  });
+  await test("recovery.cleanup_only_reopens_once_and_routes_without_a_loop", async () => {
+    const view = copy(report);
+    const recovered = done(view).result.recovered;
+    recovered.install = { kind: "cleanedUp" }; recovered.worthTelling = false;
+    recovered.update = { kind: "cleanupLeft", detail: "synthetic busy backup" };
+    view.recovered = copy(recovered);
+    await controlled(view, () => ({ ...view.session.start, mode: "launch", cleanupPending: true }),
+      async ({ controller, calls, routes }) => {
+        controller.start(); controller.sync(store.state.job); await settled(); await settled();
+        equal(calls.map(call => call.name), ["folder_open"]);
+        equal(routes.map(route => route.id), ["w5"]);
+        equal(store.state.job, null);
+      });
+  });
+  await test("recovery.continue_reopens_and_returns_a_rolled_back_install_to_its_folder", async () => {
+    await controlled(report, () => ({ ...report.session.start, mode: "install" }), async ({ controller, calls, routes }) => {
+      await controller.continue();
+      equal(calls, [{ name: "folder_open", args: { path: plan.folder, purpose: "installation" } }]);
+      equal(routes.map(route => route.id), ["w2"]);
+      equal(store.state.install.folder, plan.folder); equal(store.state.install.plan, null);
+    });
+  });
+  await test("recovery.try_update_reopens_before_returning_to_the_notes", async () => {
+    await controlled(fixture("w13-update-rolled-back"), () => ({ ...report.session.start, mode: "launch" }),
+      async ({ controller, calls, routes }) => {
+        await controller.continue(true);
+        equal(calls.map(call => call.name), ["folder_open"]);
+        equal(routes.map(route => route.id), ["w8"]);
+        equal(store.state.updatePlan, null);
+      });
+  });
+  await test("recovery.a_late_continue_does_not_replace_another_folder", async () => {
+    let finish;
+    await controlled(report, () => new Promise(resolve => { finish = resolve; }), async ({ controller, routes }) => {
+      const pending = controller.continue();
+      store.set({ folder: { ...store.state.folder, path: "/synthetic/other" } });
+      finish({ ...report.session.start, mode: "install" }); await pending;
+      equal(routes, []); equal(store.state.folder.path, "/synthetic/other");
+    });
+  });
+  await test("recovery.a_refused_continue_can_retry_the_read_without_recovering", async () => {
+    let attempts = 0;
+    await controlled(report, () => {
+      if (++attempts === 1) throw problem;
+      return { ...report.session.start, mode: "launch" };
+    }, async ({ controller, calls, routes }) => {
+      await controller.continue(); equal(controller.snapshot().error, problem);
+      await controller.action("retry", problem);
+      equal(calls.map(call => call.name), ["folder_open", "folder_open"]);
+      equal(routes.map(route => route.id), ["w5"]);
+    });
+  });
+  await test("recovery.hand_over_has_no_more_commands_or_actions", async () => {
+    const view = fixture("w13-hand-over");
+    await window.gdlCheck.show(view);
+    assert(root().textContent.includes(words("common.handOver")), "Hand-over is silent");
+    equal(root().querySelectorAll(".gdl-w13 button").length, 0);
+    await controlled(view, () => { throw new Error("Hand-over must not command anything"); }, async ({ controller, calls, routes }) => {
+      controller.start(); await controller.continue(); await controller.recover(); await controller.play();
+      await settled(); equal(calls, []); equal(routes, []);
+    });
+  });
+  await test("recovery.a_held_uncancellable_phase_can_stop_and_a_refusal_is_announced", async () => {
+    await controlled(held, () => ({ accepted: false }), async ({ controller, calls, announcements }) => {
+      await controller.cancel();
+      equal(calls.map(call => call.name), ["job_cancel"]);
+      assert(announcements.some(([key]) => key === "page.w3.cannotStop"), "Refused Stop was silent");
+      equal(store.state.job.finished, null);
+    });
+  });
+  await test("recovery.a_stop_confirmed_after_the_hold_ends_explains_why_it_cannot_stop", async () => {
+    await controlled(held, () => { throw new Error("An uncancellable phase received Stop"); },
+      async ({ controller, calls, announcements }) => {
+        const expected = store.state.job.jobId;
+        store.jobEvent({ kind: "resumed" });
+        await controller.cancel(expected);
+        equal(calls, []);
+        equal(announcements, [["page.w3.cannotStop"]]);
+      });
+  });
+  await test("recovery.repeated_cancel_and_play_requests_are_serialized", async () => {
+    let finish;
+    await controlled(held, () => new Promise(resolve => { finish = resolve; }), async ({ controller, calls }) => {
+      const pending = controller.cancel(); await controller.cancel();
+      equal(calls.length, 1); finish({ accepted: true }); await pending;
+    });
+    const playable = copy(stopped); playable.folder = { ...playable.session.start, canPlay: true };
+    await controlled(playable, () => new Promise(resolve => { finish = resolve; }), async ({ controller, calls }) => {
+      const pending = controller.play(); await controller.play();
+      equal(calls.map(call => call.name), ["game_launch"]);
+      finish({ state: "idle" }); await pending;
+    });
+  });
+  await test("recovery.a_previous_stop_reply_cannot_control_the_retried_job", async () => {
+    for (const refuses of [false, true]) {
+      const stops = [];
+      await controlled(held, (name, args) => {
+        if (name === "plan_recover") return plan;
+        if (name === "job_start") {
+          for (const event of held.events) args.events.onmessage(event.kind === "started"
+            ? { ...copy(event), jobId: "synthetic-new-recovery" } : copy(event));
+          return { jobId: "synthetic-new-recovery" };
+        }
+        if (name === "job_cancel") return new Promise((resolve, reject) => stops.push({ resolve, reject }));
+        throw new Error(`Unexpected ${name}`);
+      }, async ({ controller, calls, announcements }) => {
+        const oldStop = controller.cancel();
+        store.jobEvent(copy(done(stopped)));
+        await controller.recover();
+        const newStop = controller.cancel();
+        try {
+          equal(calls.filter(call => call.name === "job_cancel").map(call => call.args.jobId),
+            [held.events[0].jobId, "synthetic-new-recovery"]);
+          if (refuses) stops[0].reject(problem);
+          else stops[0].resolve({ accepted: false });
+          await oldStop;
+          equal(controller.snapshot().error, null);
+          assert(!announcements.some(([key]) => key === "page.w3.cannotStop"), "The old Stop spoke for the new job");
+          await controller.cancel();
+          equal(stops.length, 2);
+        } finally { for (const stop of stops) stop.resolve({ accepted: true }); await Promise.all([oldStop, newStop]); }
+      });
+    }
+  });
+  await test("recovery.folder_error_actions_use_the_injected_boundary", async () => {
+    await controlled(report, () => ({ chosen: "/synthetic/located", found: null }), async ({ controller, calls, routes }) => {
+      await controller.action("chooseFolder", { ...problem, actions: ["chooseFolder"] });
+      equal(calls.map(call => call.name), ["install_locate"]);
+      equal(routes.map(route => route.id), ["w1"]);
+      equal(store.state.ui.locate.chosen, "/synthetic/located");
+    });
+    await controlled(report, () => ({ path: "/synthetic/default" }), async ({ controller, calls, routes }) => {
+      await controller.action("useDefaultFolder", { ...problem, actions: ["useDefaultFolder"] });
+      equal(calls.map(call => call.name), ["install_default"]);
+      equal(routes.map(route => route.id), ["w2"]); equal(store.state.install.folder, "/synthetic/default");
+    });
+  });
+  await test("recovery.about_never_repeats_a_returned_action", async () => {
+    await controlled(report, () => ({ chosen: null, found: null }), async ({ controller, bridge, calls }) => {
+      const params = { action: "chooseFolder", error: { ...problem, actions: ["chooseFolder"] } };
+      controller.start(params); await settled(); controller.dispose();
+      const returned = recovery.createController({ bridge, checking: false, navigate: () => {}, announce: () => {} });
+      try { returned.start(params); await settled(); equal(calls.map(call => call.name), ["install_locate"]); }
+      finally { returned.dispose(); }
+    });
+  });
+  await window.gdlCheck.show(fixture("w1"));
 });
 
 window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
@@ -3439,4 +3885,332 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
     } finally { container.remove(); }
   });
   await window.gdlCheck.show(base);
+});
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const [store, router, ipc, updates, changes] = await Promise.all([
+    import(new URL("js/store.js", location.href)),
+    import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+    import(new URL("js/pages/w8.js", location.href)),
+    import(new URL("js/components/notes.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const welcome = states.find(view => view.id === "w1");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const root = () => document.getElementById("gdl-root");
+  const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
+  const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+  function live(view) {
+    const plan = view.updatePlan;
+    return { folder: view.folder.path, installed: view.folder.inspection.installation.version,
+      running: view.session.launcher.version, checkedAt: null, kept: true, rateLimitedUntil: null, error: null,
+      offer: { ...plan.source, version: plan.to, date: view.notes?.date } };
+  }
+  async function controlled(id, answer, task) {
+    const view = copy(states.find(value => value.id === id));
+    await window.gdlCheck.show(view);
+    router.go("w1");
+    store.set({ update: live(view) });
+    const calls = [];
+    const routes = [];
+    const controller = updates.createController({ checking: false, alert: () => {},
+      bridge: { call: async (name, args) => { calls.push({ name, args }); return answer(name, args, view); },
+        channel: onmessage => ({ onmessage }) }, navigate: (id, params) => routes.push({ id, params }) });
+    try { await task({ controller, calls, routes, view }); }
+    finally { controller.dispose(); await window.gdlCheck.show(welcome); }
+  }
+
+  await test("updates.the_three_sources_render_without_native_work", async () => {
+    const before = ipc.calls().length;
+    for (const [id, key] of [["w8", "page.w8.download"], ["w8-bundled", "page.w8.fromFile"],
+      ["w8-offered", "page.w8.fromOffered"]]) {
+      const view = states.find(value => value.id === id);
+      await window.gdlCheck.show(view);
+      equal(ipc.calls().length, before);
+      equal(root().querySelectorAll("h1").length, 1);
+      equal(root().querySelectorAll(".is-sel").length, 1);
+      assert(root().querySelector('[data-focus="w8-update"]').classList.contains("is-sel"), "Update lost selection");
+      assert(root().textContent.includes(words("page.w8.version", { version: dom.A.version(view.updatePlan.to) })), "The offered version is absent");
+      assert(root().textContent.includes(words(key, { size: dom.A.bytes(view.updatePlan.source.downloadBytes, "windows-x64") })), "The source was misreported");
+      assert(root().textContent.includes(words("page.w8.date", { date: dom.A.date(view.notes.date) })), "The release date is absent");
+      equal(window.gdlCheck.missingStrings(), []);
+      const audit = window.gdlCheck.audit();
+      equal(audit.wordsWithoutFloor, []);
+      equal(audit.scrollingFloors, []);
+      equal(audit.stackedFloors, []);
+    }
+  });
+
+  await test("updates.notes_are_named_plain_text_lists", () => {
+    const supplied = { added: ["A <synthetic> & addition 2", "Another addition"], fixed: ["A correction"] };
+    const node = changes.notes(supplied);
+    equal(node.tagName, "SECTION");
+    equal([...node.querySelectorAll("li > :last-child")].map(text => text.textContent), [...supplied.added, ...supplied.fixed]);
+    for (const marker of node.querySelectorAll("li > :first-child")) {
+      equal(marker.textContent, "·");
+      equal(marker.getAttribute("aria-hidden"), "true");
+      assert(marker.classList.contains("gdl-figs"), "A note marker lost the figures face");
+    }
+    assert([...node.querySelectorAll("ul")].every(list => list.classList.contains("gdl-small")), "Notes lost small print");
+    equal(node.querySelector("synthetic"), null);
+    equal([...node.querySelectorAll("ul")].map(list => list.getAttribute("role")), ["list", "list"]);
+    equal([...node.querySelectorAll("h2 .gdl-marble")].map(heading => heading.textContent),
+      [words("page.w8.added"), words("page.w8.fixed")]);
+  });
+
+  await test("updates.preview_update_records_its_plan_without_starting_native_work", async () => {
+    for (const id of ["w8", "w8-bundled", "w8-offered"]) {
+      const view = states.find(value => value.id === id);
+      await window.gdlCheck.show(view);
+      const before = ipc.calls().length;
+      root().querySelector('[data-focus="w8-update"]').click();
+      await settled();
+      equal(ipc.calls().slice(before), [{ name: "plan_update", args: {
+        folder: view.folder.path, from: id === "w8-offered" ? "offered" : "auto",
+      } }]);
+      equal(router.current().id, "w8");
+      equal(store.state.job, null);
+    }
+  });
+
+  await test("updates.empty_loading_and_failed_notes_are_distinct", () => {
+    for (const [status, key] of [["ready", "page.w8.noNotes"], ["reading", "page.w8.reading"], ["failed", "page.w8.notesFailed"]]) {
+      const node = changes.notes({ added: [], fixed: [] }, { status });
+      equal(node.textContent, words(key));
+      equal(node.querySelectorAll("ul").length, 0);
+    }
+    equal(changes.notes({ added: ["One addition"], fixed: [] }).querySelectorAll("h2").length, 1);
+  });
+
+  await test("updates.a_live_page_never_uses_a_preview_plan_as_its_offer", async () => {
+    const view = copy(states.find(value => value.id === "w8"));
+    await window.gdlCheck.show(view);
+    router.go("w1");
+    const page = updates.render({ ...store.state, checking: false, bridge: {}, navigate: () => {} });
+    try { equal(page.acts.querySelector('[data-focus="w8-update"]'), null); }
+    finally { page.leave(); await window.gdlCheck.show(welcome); }
+  });
+  await test("updates.a_missing_offer_reports_the_check_without_inventing_a_release", async () => {
+    const view = copy(states.find(value => value.id === "w8"));
+    for (const checking of [true, false]) {
+      await window.gdlCheck.show(view); router.go("w1");
+      store.set({ update: checking ? null : { ...live(view), offer: { kind: "none" } } });
+      const page = updates.render({ ...store.state, checking: false, bridge: {}, navigate: () => {} });
+      try {
+        assert(page.body.textContent.includes(words(checking ? "page.w5.status.checking" : "page.w5.status.upToDate")),
+          "A missing offer was described as a release");
+        equal(page.acts.querySelector('[data-focus="w8-update"]'), null);
+        equal(page.body.querySelector(".gdl-notes-section"), null);
+      } finally { page.leave(); }
+    }
+    await window.gdlCheck.show(welcome);
+  });
+
+  await test("updates.release_notes_are_read_for_the_exact_version", async () => {
+    let finish;
+    await controlled("w8", () => new Promise(resolve => { finish = resolve; }), async ({ controller, calls, view }) => {
+      store.set({ notes: null });
+      const pending = controller.readNotes();
+      equal(controller.snapshot().notesStatus, "reading");
+      equal(calls, [{ name: "release_notes", args: { version: view.updatePlan.to } }]);
+      finish(copy(view.notes));
+      await pending;
+      equal(controller.snapshot().notesStatus, "ready");
+      equal(store.state.notes, view.notes);
+    });
+  });
+
+  await test("updates.a_local_offer_does_not_guess_the_kept_notes_version", async () => {
+    for (const id of ["w8-bundled", "w8-offered"]) {
+      await controlled(id, () => { throw new Error("An unknown local note requested the feed"); }, async ({ controller, calls, view }) => {
+        store.set({ notes: { ...copy(view.notes), version: "0.0.0" } });
+        await controller.readNotes();
+        equal(calls, []);
+        equal(controller.snapshot().notesStatus, "ready");
+        store.set({ notes: copy(view.notes) });
+        await controller.readNotes();
+        equal(calls, []);
+      });
+    }
+  });
+
+  await test("updates.failed_or_mismatched_note_reads_are_not_empty_changes", async () => {
+    for (const throws of [false, true]) {
+      await controlled("w8", () => {
+        if (throws) throw new Error("synthetic note refusal");
+        return { version: "0.0.0", added: [], fixed: [], date: null };
+      }, async ({ controller }) => {
+        store.set({ notes: null });
+        await controller.readNotes();
+        equal(controller.snapshot().notesStatus, "failed");
+        equal(store.state.notes, null);
+      });
+    }
+  });
+
+  await test("updates.late_notes_cannot_replace_a_new_offer_or_another_page", async () => {
+    for (const leave of [false, true]) {
+      let finish;
+      await controlled("w8", () => new Promise(resolve => { finish = resolve; }), async ({ controller, view }) => {
+        store.set({ notes: null });
+        const pending = controller.readNotes();
+        if (leave) controller.dispose();
+        else store.set({ update: { ...store.state.update, offer: { ...store.state.update.offer, version: "1.0.2" } } });
+        finish(copy(view.notes));
+        await pending;
+        equal(store.state.notes, null);
+      });
+    }
+  });
+
+  await test("updates.an_update_plans_the_displayed_source_and_buffers_early_events", async () => {
+    for (const id of ["w8", "w8-bundled", "w8-offered"]) {
+      await controlled(id, (name, args, view) => {
+        if (name === "plan_update") return copy(view.updatePlan);
+        if (name === "job_start") {
+          args.events.onmessage({ kind: "started", jobId: "j-update", job: "update", progress: "phase", phases: view.updatePlan.phases });
+          args.events.onmessage({ kind: "phase", id: "checkInstalled", cancellable: true, unit: "none" });
+          return { jobId: "j-update" };
+        }
+        throw new Error(`Unexpected ${name}`);
+      }, async ({ controller, calls, routes, view }) => {
+        await controller.start();
+        equal(calls.map(call => call.name), ["plan_update", "job_start"]);
+        equal(calls[0].args, { folder: view.folder.path, from: id === "w8-offered" ? "offered" : "auto" });
+        equal(calls[1].args.planId, view.updatePlan.planId);
+        equal(store.state.job.jobId, "j-update");
+        equal(store.state.job.folder, view.updatePlan.folder);
+        equal(store.state.job.phase.id, "checkInstalled");
+        equal(store.state.job.from, "w8");
+        equal(routes.map(route => route.id), ["w3"]);
+      });
+    }
+  });
+
+  await test("updates.a_pending_plan_blocks_duplicate_starts_and_late_plans_do_not_start", async () => {
+    let finish;
+    await controlled("w8", () => new Promise(resolve => { finish = resolve; }), async ({ controller, calls, view }) => {
+      const pending = controller.start();
+      await controller.start();
+      equal(calls.map(call => call.name), ["plan_update"]);
+      controller.dispose();
+      finish(copy(view.updatePlan));
+      await pending;
+      equal(calls.map(call => call.name), ["plan_update"]);
+    });
+  });
+
+  await test("updates.a_changed_plan_requires_a_fresh_confirmation", async () => {
+    await controlled("w8", (name, args, view) => {
+      if (name === "plan_update") return { ...copy(view.updatePlan), to: "1.0.2" };
+      if (name === "update_check") return { ...live(view), offer: { ...live(view).offer, version: "1.0.2" } };
+      if (name === "release_notes") return { version: "1.0.2", date: null, added: [], fixed: [] };
+      throw new Error("A changed plan was started");
+    }, async ({ controller, calls, routes }) => {
+      await controller.start();
+      equal(calls.map(call => call.name), ["plan_update", "update_check", "release_notes"]);
+      equal(routes, []);
+      equal(store.state.update.offer.version, "1.0.2");
+    });
+  });
+
+  await test("updates.accepted_work_keeps_its_channel_after_leaving", async () => {
+    let finish;
+    let channel;
+    await controlled("w8", (name, args, view) => {
+      if (name === "plan_update") return copy(view.updatePlan);
+      channel = args.events;
+      return new Promise(resolve => { finish = resolve; });
+    }, async ({ controller, routes }) => {
+      const pending = controller.start();
+      await settled();
+      controller.dispose();
+      channel.onmessage({ kind: "started", jobId: "j-accepted", job: "update", progress: "phase", phases: [] });
+      finish({ jobId: "j-accepted" });
+      await pending;
+      equal(store.state.job.jobId, "j-accepted");
+      equal(routes.map(route => route.id), ["w3"]);
+    });
+  });
+
+  await test("updates.a_plan_refusal_keeps_its_error_and_retry_replans", async () => {
+    const failure = { code: "space.insufficient", rule: "space", args: { needed: 2, available: 1 },
+      actions: ["retry", "copyDetails"], detail: "synthetic refusal" };
+    let attempts = 0;
+    await controlled("w8", (name, args, view) => {
+      if (name === "plan_update") { if (++attempts === 1) throw failure; return copy(view.updatePlan); }
+      return { jobId: "j-retried" };
+    }, async ({ controller, calls }) => {
+      await controller.start();
+      equal(controller.snapshot().error, failure);
+      equal(controller.snapshot().pending, false);
+      await controller.action("retry", failure);
+      equal(calls.map(call => call.name), ["plan_update", "plan_update", "job_start"]);
+    });
+  });
+
+  await test("updates.later_never_starts_work", async () => {
+    await controlled("w8", () => { throw new Error("Later called native work"); }, async ({ controller, calls, routes }) => {
+      controller.later();
+      equal(calls, []);
+      equal(routes.map(route => route.id), ["w5"]);
+    });
+  });
+
+  await test("updates.escape_and_back_are_later_and_release_the_listener", async () => {
+    const view = states.find(value => value.id === "w8");
+    const before = ipc.calls().length;
+    await window.gdlCheck.show(view);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    equal(router.current().id, "w5");
+    router.go("w17");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+    equal(router.current().id, "w17");
+    await window.gdlCheck.show(view);
+    root().querySelector('[data-focus="back"]').click();
+    equal(router.current().id, "w5");
+    equal(ipc.calls().length, before);
+  });
+
+  await test("updates.check_retries_clear_their_error_without_hiding_a_newer_answer", async () => {
+    const failure = { code: "net.failed", rule: "request", args: {}, actions: ["retry", "copyDetails"], detail: "synthetic" };
+    let attempts = 0;
+    await controlled("w8", (name, args, view) => {
+      if (++attempts === 1) throw failure;
+      return live(view);
+    }, async ({ controller, calls }) => {
+      await controller.check(); equal(controller.snapshot().error, failure);
+      await controller.action("retry", failure); equal(controller.snapshot().error, null);
+      equal(calls.map(call => call.name), ["update_check", "update_check"]);
+    });
+  });
+
+  await test("updates.returning_from_about_never_repeats_a_folder_continuation", async () => {
+    const view = copy(states.find(value => value.id === "w8"));
+    await window.gdlCheck.show(view); router.go("w1");
+    store.set({ update: live(view) });
+    const calls = [];
+    const bridge = { call: async name => { calls.push(name); return { chosen: null, found: null }; } };
+    const params = { action: "chooseFolder" };
+    try {
+      for (let visit = 0; visit < 2; visit += 1) {
+        const controller = updates.createController({ bridge, checking: false, alert: () => {}, navigate: () => {} });
+        try { controller.mount(params); await settled(); } finally { controller.dispose(); }
+      }
+      equal(calls, ["install_locate"]);
+    } finally { await window.gdlCheck.show(welcome); }
+  });
+
+  await test("updates.choosing_another_folder_uses_the_native_locate_result", async () => {
+    const failure = { code: "journal.unreadable", rule: "journal", args: {}, actions: ["chooseFolder"], detail: "synthetic" };
+    await controlled("w8", (name, args, view) => ({ chosen: "/synthetic/other", found: { ...copy(view.folder), path: "/synthetic/other" } }),
+      async ({ controller, calls, routes }) => {
+        await controller.action("chooseFolder", failure);
+        equal(calls.map(call => call.name), ["install_locate"]);
+        equal(store.state.folder.path, "/synthetic/other");
+        equal(routes.map(route => route.id), ["w5"]);
+      });
+  });
+  await window.gdlCheck.show(welcome);
 });

@@ -66,7 +66,16 @@
   --home-gap-game: clamp(6px, calc(10 * var(--u)), 10px);
   --home-bottom: clamp(0px, calc(26 * var(--u) - 12px), 14px);
   --ready-gap: .6em;
+  /* Reports and release notes share a quiet reading column with distinct sections. */
+  --report-gap: .6em;
+  --report-action-gap: 1em;
 }
+
+.gdl-w8, .gdl-w13, .gdl-recovery-report, .gdl-notes-section { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; }
+.gdl-w8 .gdl-title, .gdl-w13 .gdl-title { text-align: center; }
+.gdl-w8 p, .gdl-w13 p { margin: 0; }
+.gdl-w8 .gdl-item, .gdl-w13 .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gdl-w8-acts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--report-action-gap); width: 100%; }
 
 /* Both installed pages present native paths without changing their copyable text. */
 .gdl-rows { margin: 0; padding: 0 0 var(--rows-bottom); display: grid; grid-template-columns: auto auto minmax(0, auto); justify-content: center; align-items: baseline; column-gap: var(--rows-column-gap); row-gap: var(--rows-gap); }

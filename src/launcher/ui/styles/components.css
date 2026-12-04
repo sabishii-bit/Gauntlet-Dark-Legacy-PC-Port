@@ -36,7 +36,15 @@
   --phase-gap: .3em;
   --phase-mark: 1em;
   --task-gap: .6em;
+  /* Note markers stay apart from long text without adding another scroller. */
+  --notes-marker-width: .6em;
+  --notes-gap: .3em;
 }
+
+.gdl-notes { list-style: none; margin: 0; padding: 0; }
+.gdl-notes > li { display: flex; align-items: baseline; gap: var(--notes-gap); overflow-wrap: anywhere; }
+.gdl-notes > li > .gdl-figs { flex: 0 0 var(--notes-marker-width); }
+.gdl-notes > li > :last-child { min-width: 0; }
 
 /* Only the reported share clips the fill; the page never animates a guess. */
 .gdl-progress-block { min-width: 0; }
