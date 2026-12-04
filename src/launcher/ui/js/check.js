@@ -12,7 +12,14 @@ const LAYOUT_SLOP = 1;
 const MIN_VISIBLE_LINES = 2;
 const FLOAT_BYTES = 8;
 const SCREEN_READER_BOX = 1;
+/** Match the native whole-second bounds; progress and focus have fixed sampling cues. */
+const MAX_MEASURE_SECONDS = 120;
+const SECOND = 1_000;
+const PROGRESS_TICK = 100;
+const LONG_FRAME = 50;
 const coordinateBits = new DataView(new ArrayBuffer(FLOAT_BYTES));
+let shownView = null;
+let cancelMeasure = null;
 
 function inward(value, centre) {
   if (value === centre) return value;
@@ -193,6 +200,8 @@ function audit() {
 }
 
 async function show(view) {
+  cancelMeasure?.(new Error("The measured state was replaced"));
+  shownView = view;
   strings.resetMissing();
   store.seed(view.session);
   store.set({
@@ -214,8 +223,98 @@ async function show(view) {
   await Promise.resolve();
 }
 
+/** Samples animation-frame intervals while synthetic progress preserves the job and its focused controls. */
+async function measure(seconds) {
+  if (!window.__GDL_CHECK__ && !window.__GDL_PREVIEW__) throw new Error("Measurement needs a check mode");
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > MAX_MEASURE_SECONDS) throw new Error("Invalid measurement duration");
+  if (!shownView?.id) throw new Error("No state is shown");
+  if (cancelMeasure) throw new Error("A measurement is already running");
+  const view = shownView;
+  const page = router.current();
+  const job = store.state.job;
+  const samples = !job || job.finished ? [] : (view.events ?? []).filter(event => event.kind === "progress" && event.unit === job.phase?.unit);
+  return new Promise((resolve, reject) => {
+    const intervals = [];
+    let previous = null;
+    let frame;
+    let deadline;
+    let focusTimer;
+    let progressTimer;
+    let observer;
+    let longFrames = null;
+    let sample = 0;
+    let finished = false;
+    const cleanup = () => {
+      window.cancelAnimationFrame(frame);
+      window.clearTimeout(deadline);
+      window.clearTimeout(focusTimer);
+      window.clearInterval(progressTimer);
+      observer?.disconnect();
+      window.removeEventListener("pagehide", leaving);
+      cancelMeasure = null;
+    };
+    const fail = error => {
+      if (finished) return;
+      finished = true;
+      cleanup();
+      reject(error);
+    };
+    const leaving = () => fail(new Error("The measured page was closed"));
+    const guarded = task => (...args) => {
+      if (finished) return;
+      try {
+        if (shownView !== view || router.current() !== page) throw new Error("The measured page changed");
+        task(...args);
+      } catch (error) { fail(error); }
+    };
+    const paint = guarded(time => {
+      if (!Number.isFinite(time) || (previous !== null && time < previous)) throw new Error("Invalid animation-frame timestamp");
+      if (previous !== null) intervals.push(time - previous);
+      previous = time;
+      frame = window.requestAnimationFrame(paint);
+    });
+    cancelMeasure = fail;
+    window.addEventListener("pagehide", leaving);
+    try {
+      const Observer = window.PerformanceObserver;
+      if (Observer?.supportedEntryTypes?.includes("long-animation-frame")) {
+        longFrames = 0;
+        observer = new Observer(list => { longFrames += list.getEntries().length; });
+        observer.observe({ type: "long-animation-frame" });
+      }
+      frame = window.requestAnimationFrame(paint);
+      if (samples.length) progressTimer = window.setInterval(guarded(() => {
+        if (store.state.job?.jobId !== job.jobId || store.state.job.finished) throw new Error("The measured job changed");
+        store.jobEvent(samples[sample++ % samples.length], job.jobId);
+      }), PROGRESS_TICK);
+      focusTimer = window.setTimeout(guarded(() => {
+        const root = document.getElementById("gdl-root");
+        const modal = [...root.querySelectorAll("dialog[open]")].at(-1);
+        const target = modal?.querySelector(".is-sel") ?? root.querySelector('[data-focus="w3-stop"]')
+          ?? root.querySelector(".is-sel") ?? page.focus;
+        if (!target?.isConnected || target.disabled || hidden(target)) throw new Error("The measurement focus target is unavailable");
+        target.focus({ preventScroll: true });
+        if (document.activeElement !== target) throw new Error("The measurement focus target did not receive focus");
+      }), SECOND);
+      deadline = window.setTimeout(guarded(() => {
+        if (!intervals.length) throw new Error("No animation-frame intervals were observed");
+        if (observer) longFrames += observer.takeRecords().length;
+        const sorted = intervals.slice().sort((a, b) => a - b);
+        // Nearest-rank percentiles retain observed intervals rather than interpolated timings.
+        const percentile = share => sorted[Math.ceil(sorted.length * share) - 1];
+        const result = { state: view.id, seconds, frames: intervals.length,
+          p50Ms: percentile(0.5), p95Ms: percentile(0.95), longestMs: sorted.at(-1),
+          over50Ms: intervals.filter(value => value > LONG_FRAME).length, longFrames };
+        finished = true;
+        cleanup();
+        resolve(result);
+      }), seconds * SECOND);
+    } catch (error) { fail(error); }
+  });
+}
+
 /** Makes the check surface available only when native startup selected a check mode. */
 export function install() {
   if (!window.__GDL_CHECK__ && !window.__GDL_PREVIEW__) return;
-  window.gdlCheck = Object.freeze({ show, missingStrings: strings.missingKeys, fontSamples: FONT_SAMPLES, audit });
+  window.gdlCheck = Object.freeze({ show, missingStrings: strings.missingKeys, fontSamples: FONT_SAMPLES, audit, measure });
 }

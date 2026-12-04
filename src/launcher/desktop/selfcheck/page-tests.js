@@ -52,6 +52,7 @@
 
   /** Returns checks with an individual deadline and a useful failure detail. */
   window.gdlPageTests = async () => {
+    const started = performance.now();
     const [format, strings, dom] = await Promise.all([
       import(new URL("js/format.js", location.href)),
       import(new URL("js/strings.js", location.href)),
@@ -90,6 +91,7 @@
     });
     const context = { test, assert, equal, rejects, format, strings, dom, taskTurn, selectionText };
     for (const group of window.gdlPageTestGroups) await group(context);
+    await test("page.elapsed_time", () => `${(performance.now() - started).toFixed(1)} ms`);
     return checks;
   };
 
@@ -6885,5 +6887,292 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
       await settled();
       assert(document.activeElement === control("about"), "Completion stole focus from a surviving control");
     } finally { router.go("w1"); await window.gdlCheck.show(fixture("w1")); }
+  });
+});
+
+/** Checks every supplied page state, including the active confirmation scroll. */
+window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
+  let states = [];
+  let store;
+  let router;
+  let art;
+  const loaded = await test("states.the_native_states_and_page_modules_are_available", async () => {
+    let ipc;
+    [store, router, art, ipc] = await Promise.all([
+      import(new URL("js/store.js", location.href)),
+      import(new URL("js/router.js", location.href)),
+      import(new URL("js/art.js", location.href)),
+      import(new URL("js/ipc.js", location.href)),
+    ]);
+    states = await ipc.call("selfcheck_states");
+    assert(Array.isArray(states) && states.length > 0, "No page states were supplied");
+    const ids = states.map(view => view.id);
+    assert(ids.every(id => typeof id === "string" && id.length > 0), "A page state has no id");
+    equal(new Set(ids).size, ids.length);
+  });
+  if (!loaded.passed) return;
+
+  const sheetClasses = [...new Set(Object.values(art.SHEET))];
+  for (const view of states) {
+    const prefix = `states.${view.id}`;
+    let audit;
+    const rendered = await test(`${prefix}.the_state_is_rendered`, async () => {
+      await window.gdlCheck.show(view);
+      await taskTurn();
+      equal(router.current()?.id, view.page.toLowerCase());
+      audit = window.gdlCheck.audit();
+      assert(audit && typeof audit === "object", "The rendered page supplied no audit");
+    });
+    const assertions = [
+      ["one_h1", () => equal(audit.h1, 1)],
+      ["at_most_one_selected", () => {
+        assert(Number.isInteger(audit.selected) && audit.selected >= 0 && audit.selected <= 1,
+          `${audit.selected} selected items were found`);
+      }],
+      ["every_item_has_a_name", () => equal(audit.unnamedItems, [])],
+      ["names_are_distinct", () => equal(audit.duplicateNames, [])],
+      ["every_reference_resolves", () => equal(audit.references, [])],
+      ["the_focus_target_is_focusable", () => equal(audit.focusable, true)],
+      ["words_stand_on_a_floor", () => equal(audit.wordsWithoutFloor, [])],
+      ["no_floor_scrolls", () => equal(audit.scrollingFloors, [])],
+      ["floors_blend_with_the_sheet", () => equal(audit.stackedFloors, [])],
+      ["the_sheet_is_the_maps", () => {
+        const root = document.getElementById("gdl-root");
+        const main = root.querySelector("main");
+        assert(main, "The page has no main sheet");
+        equal(sheetClasses.filter(name => main.classList.contains(name)),
+          [art.sheetFor(view.page.toLowerCase(), store.state)]);
+        for (const modal of root.querySelectorAll("dialog[open]")) {
+          const sheet = modal.querySelector(".gdl-dialog-scroll");
+          assert(sheet, `Dialog ${modal.id} has no scroll`);
+          equal(sheetClasses.filter(name => sheet.classList.contains(name)), [art.SHEET.reading]);
+        }
+      }],
+      ["focus_goes_to_the_h1_or_the_selected_item", () => {
+        const root = document.getElementById("gdl-root");
+        const active = document.activeElement;
+        const modal = [...root.querySelectorAll("dialog[open]")].at(-1);
+        assert(active && root.contains(active), "Focus left the rendered page");
+        if (modal) assert(modal.contains(active), "Focus escaped the open confirmation");
+        assert(active.matches("h1, .is-sel"),
+          `Focus is on ${active.id || active.dataset.focus || active.tagName}, not the heading or selected item`);
+      }],
+    ];
+    for (const [name, check] of assertions) {
+      await test(`${prefix}.${name}`, () => {
+        assert(rendered.passed, rendered.detail);
+        check();
+      });
+    }
+  }
+});
+
+/** Records engine facilities while requiring the blend that preserves the ink floor. */
+window.gdlPageTestGroups.push(async ({ test, assert }) => {
+  const css = (...args) => Boolean(window.CSS?.supports?.(...args));
+  const probes = [
+    ["supports.has_selector", () => css("selector(:has(*))")],
+    ["supports.text_wrap_balance", () => css("text-wrap", "balance")],
+    ["supports.mix_blend_mode_lighten", () => css("mix-blend-mode", "lighten"), true],
+    ["supports.background_clip_text", () => css("background-clip", "text")
+      || css("-webkit-background-clip", "text")],
+    ["secure_context", () => window.isSecureContext === true],
+    ["clipboard_present", () => Boolean(navigator.clipboard)],
+  ];
+  for (const [name, probe, required = false] of probes) {
+    await test(`engine.${name}`, () => {
+      const supported = probe();
+      if (required) assert(supported, `${name}: false; the ink floor requires this facility`);
+      return JSON.stringify({ supported });
+    });
+  }
+});
+
+/** Drives the paint sampler without depending on a hidden engine's frame or timer scheduling. */
+window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn }) => {
+  const [store, ipc] = await Promise.all([
+    import(new URL("js/store.js", location.href)), import(new URL("js/ipc.js", location.href)),
+  ]);
+  const states = await ipc.call("selfcheck_states");
+  const fixture = id => {
+    const view = states.find(state => state.id === id);
+    assert(view, `Missing measurement state ${id}`);
+    return view;
+  };
+
+  async function clock(task, supported = false, brokenObserver = false) {
+    const names = ["setTimeout", "clearTimeout", "setInterval", "clearInterval",
+      "requestAnimationFrame", "cancelAnimationFrame", "PerformanceObserver"];
+    const saved = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(window, name)]));
+    const timers = new Map();
+    const frames = new Map();
+    const observations = [];
+    let now = 0;
+    let serial = 0;
+    const schedule = (callback, delay, repeat = false) => {
+      const id = ++serial;
+      timers.set(id, { callback, due: now + delay, delay, repeat });
+      return id;
+    };
+    class Observer {
+      static supportedEntryTypes = supported ? ["long-animation-frame"] : [];
+      constructor(callback) { this.callback = callback; this.pending = []; this.disconnected = false; observations.push(this); }
+      observe(options) {
+        equal(options, { type: "long-animation-frame" });
+        if (brokenObserver) throw new Error("Synthetic observer refusal");
+      }
+      takeRecords() { const records = this.pending; this.pending = []; return records; }
+      disconnect() { this.disconnected = true; }
+    }
+    const replacements = {
+      setTimeout: (callback, delay) => schedule(callback, delay), clearTimeout: id => timers.delete(id),
+      setInterval: (callback, delay) => schedule(callback, delay, true), clearInterval: id => timers.delete(id),
+      requestAnimationFrame: callback => { const id = ++serial; frames.set(id, callback); return id; },
+      cancelAnimationFrame: id => frames.delete(id), PerformanceObserver: Observer,
+    };
+    for (const name of names) Object.defineProperty(window, name, { configurable: true, writable: true, value: replacements[name] });
+    try {
+      await task({
+        observations,
+        paint(time) {
+          const callbacks = [...frames.values()];
+          frames.clear();
+          for (const callback of callbacks) callback(time);
+        },
+        async advance(to) {
+          while (true) {
+            const next = [...timers].filter(([, timer]) => timer.due <= to)
+              .sort((a, b) => a[1].due - b[1].due || a[0] - b[0])[0];
+            if (!next) break;
+            const [id, timer] = next;
+            now = timer.due;
+            if (timer.repeat) timer.due += timer.delay;
+            else timers.delete(id);
+            timer.callback();
+            await taskTurn();
+          }
+          now = to;
+        },
+        clean() {
+          equal(timers.size, 0); equal(frames.size, 0);
+          assert(observations.every(observer => observer.disconnected), "A performance observer remained connected");
+        },
+      });
+    } finally {
+      // Even an assertion failure must release the sampler before the next check renders a page.
+      window.dispatchEvent(new Event("pagehide"));
+      for (const [name, descriptor] of saved) {
+        if (descriptor) Object.defineProperty(window, name, descriptor);
+        else delete window[name];
+      }
+    }
+  }
+
+  await test("measure.counts_frames_replays_progress_and_focuses_once", async () => {
+    const view = fixture("w3-install");
+    await window.gdlCheck.show(view);
+    const beforeCalls = ipc.calls();
+    const stop = document.querySelector('[data-focus="w3-stop"]');
+    const heading = document.activeElement;
+    const phase = store.state.job.phase;
+    const samples = view.events.filter(event => event.kind === "progress" && event.unit === phase.unit);
+    const events = [];
+    const unsubscribe = store.subscribeJobs(event => events.push(event));
+    const focus = stop.focus;
+    let focuses = 0;
+    stop.focus = function (...args) { focuses += 1; return focus.apply(this, args); };
+    try {
+      await clock(async timer => {
+        const result = window.gdlCheck.measure(2);
+        // Attach a failure handler before any synthetic callback can reject the run.
+        const outcome = result.then(value => ({ value }), error => ({ error }));
+        for (const time of [0, 10, 30, 80, 131, 231]) timer.paint(time);
+        await timer.advance(999);
+        equal(events.length, 9); equal(focuses, 0);
+        assert(document.activeElement === heading, "Focus moved before the one-second cue");
+        await timer.advance(1000);
+        equal(events.length, 10); equal(focuses, 1);
+        assert(document.activeElement === stop, "The Stop control did not receive focus");
+        for (let index = 0; index < events.length; index += 1) equal(events[index], samples[index % samples.length]);
+        assert(store.state.job.phase === phase, "Progress replay replaced the current phase");
+        assert(document.querySelector('[data-focus="w3-stop"]') === stop, "Progress replay replaced Stop");
+        await timer.advance(2000);
+        const answer = await outcome;
+        assert(!answer.error, String(answer.error));
+        equal(answer.value, { state: view.id, seconds: 2, frames: 5,
+          p50Ms: 50, p95Ms: 100, longestMs: 100, over50Ms: 2, longFrames: null });
+        equal(focuses, 1); equal(ipc.calls(), beforeCalls); timer.clean();
+      });
+    } finally { unsubscribe(); stop.focus = focus; }
+  });
+
+  for (const id of ["w5-update-release", "w6-confirm-remove"]) {
+    await test(`measure.${id}_focuses_its_selection_and_drains_long_frames`, async () => {
+      await window.gdlCheck.show(fixture(id));
+      const selected = document.querySelector(".is-sel");
+      assert(selected, "The measured page has no selected action");
+      const beforeCalls = ipc.calls();
+      await clock(async timer => {
+        const outcome = window.gdlCheck.measure(1).then(value => ({ value }), error => ({ error }));
+        timer.paint(10); timer.paint(26);
+        const observer = timer.observations[0];
+        observer.callback({ getEntries: () => [{}, {}] });
+        observer.pending.push({});
+        await timer.advance(1000);
+        const answer = await outcome;
+        assert(!answer.error, String(answer.error));
+        equal(answer.value, { state: id, seconds: 1, frames: 1,
+          p50Ms: 16, p95Ms: 16, longestMs: 16, over50Ms: 0, longFrames: 3 });
+        assert(document.activeElement === selected, "Focus missed the safe selected action");
+        equal(observer.pending, []); equal(ipc.calls(), beforeCalls); timer.clean();
+      }, true);
+    });
+  }
+
+  await test("measure.refuses_invalid_durations_and_overlapping_runs", async () => {
+    await window.gdlCheck.show(fixture("w1"));
+    await clock(async timer => {
+      for (const seconds of [undefined, null, "1", 0, -1, 1.5, 121, NaN, Infinity]) {
+        await rejects(() => window.gdlCheck.measure(seconds));
+        timer.clean();
+      }
+      const outcome = window.gdlCheck.measure(120).then(() => null, error => error);
+      await rejects(() => window.gdlCheck.measure(1));
+      await window.gdlCheck.show(fixture("w1"));
+      assert((await outcome)?.message.includes("replaced"), "Replacing a measured state was accepted");
+      // Rendering the replacement queues its own live-region announcement at zero delay.
+      await timer.advance(0);
+      timer.clean();
+    });
+  });
+
+  await test("measure.refuses_missing_or_invalid_frames_and_cleans_up", async () => {
+    for (const times of [[], [10], [10, 9], [NaN]]) {
+      await window.gdlCheck.show(fixture("w1"));
+      await clock(async timer => {
+        const outcome = window.gdlCheck.measure(1).then(() => null, error => error);
+        for (const time of times) timer.paint(time);
+        await timer.advance(1000);
+        const error = await outcome;
+        assert(error?.message.includes("animation-frame"), "Invalid frame evidence was accepted");
+        timer.clean();
+      });
+    }
+  });
+
+  await test("measure.closing_and_observer_failure_release_the_sampler", async () => {
+    await window.gdlCheck.show(fixture("w1"));
+    await clock(async timer => {
+      const outcome = window.gdlCheck.measure(1).then(() => null, error => error);
+      window.dispatchEvent(new Event("pagehide"));
+      assert((await outcome)?.message.includes("closed"), "Closing the page did not cancel measurement");
+      timer.clean();
+    });
+    await clock(async timer => {
+      const outcome = window.gdlCheck.measure(1).then(() => null, error => error);
+      equal((await outcome)?.message, "Synthetic observer refusal");
+      timer.clean();
+    }, true, true);
+    await window.gdlCheck.show(fixture("w1"));
   });
 });
