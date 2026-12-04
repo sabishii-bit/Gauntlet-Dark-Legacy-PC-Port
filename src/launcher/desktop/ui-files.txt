@@ -1,3 +1,7 @@
+fonts/AlmendraSC-Regular.ttf
 fonts/AuntJudy.ttf
+fonts/MedievalSharp.ttf
 fonts/NOTICE-AuntJudy.txt
+fonts/OFL-AlmendraSC-Regular.txt
+fonts/OFL-MedievalSharp.txt
 index.html

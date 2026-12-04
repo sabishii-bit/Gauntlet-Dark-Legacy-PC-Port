@@ -9,6 +9,9 @@ mod front_end_guard;
 mod platform;
 mod startup;
 
+#[cfg(test)]
+mod ui_checks;
+
 fn main() -> std::process::ExitCode {
     startup::run()
 }
