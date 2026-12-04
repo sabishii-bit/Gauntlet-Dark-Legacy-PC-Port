@@ -17,6 +17,8 @@ const MAX_MEASURE_SECONDS = 120;
 const SECOND = 1_000;
 const PROGRESS_TICK = 100;
 const LONG_FRAME = 50;
+/** A stalled frame stream must fail shortly after its requested sampling span. */
+const FRAME_WAIT = 1_000;
 const coordinateBits = new DataView(new ArrayBuffer(FLOAT_BYTES));
 let shownView = null;
 let cancelMeasure = null;
@@ -235,7 +237,9 @@ async function measure(seconds) {
   const samples = !job || job.finished ? [] : (view.events ?? []).filter(event => event.kind === "progress" && event.unit === job.phase?.unit);
   return new Promise((resolve, reject) => {
     const intervals = [];
-    let previous = null;
+    const started = performance.now();
+    const endpoint = started + seconds * SECOND;
+    let previous = started;
     let frame;
     let deadline;
     let focusTimer;
@@ -244,6 +248,7 @@ async function measure(seconds) {
     let longFrames = null;
     let sample = 0;
     let finished = false;
+    let focused = false;
     const cleanup = () => {
       window.cancelAnimationFrame(frame);
       window.clearTimeout(deadline);
@@ -268,9 +273,22 @@ async function measure(seconds) {
       } catch (error) { fail(error); }
     };
     const paint = guarded(time => {
-      if (!Number.isFinite(time) || (previous !== null && time < previous)) throw new Error("Invalid animation-frame timestamp");
-      if (previous !== null) intervals.push(time - previous);
+      if (!Number.isFinite(time) || time < previous) throw new Error("Invalid animation-frame timestamp");
+      if (time > previous) intervals.push(time - previous);
       previous = time;
+      if (time >= endpoint && focused) {
+        if (observer) longFrames += observer.takeRecords().length;
+        const sorted = intervals.slice().sort((a, b) => a - b);
+        // Nearest-rank percentiles retain observed intervals rather than interpolated timings.
+        const percentile = share => sorted[Math.ceil(sorted.length * share) - 1];
+        const result = { state: view.id, seconds, frames: intervals.length,
+          p50Ms: percentile(0.5), p95Ms: percentile(0.95), longestMs: sorted.at(-1),
+          over50Ms: intervals.filter(value => value > LONG_FRAME).length, longFrames };
+        finished = true;
+        cleanup();
+        resolve(result);
+        return;
+      }
       frame = window.requestAnimationFrame(paint);
     });
     cancelMeasure = fail;
@@ -295,20 +313,11 @@ async function measure(seconds) {
         if (!target?.isConnected || target.disabled || hidden(target)) throw new Error("The measurement focus target is unavailable");
         target.focus({ preventScroll: true });
         if (document.activeElement !== target) throw new Error("The measurement focus target did not receive focus");
+        focused = true;
       }), SECOND);
       deadline = window.setTimeout(guarded(() => {
-        if (!intervals.length) throw new Error("No animation-frame intervals were observed");
-        if (observer) longFrames += observer.takeRecords().length;
-        const sorted = intervals.slice().sort((a, b) => a - b);
-        // Nearest-rank percentiles retain observed intervals rather than interpolated timings.
-        const percentile = share => sorted[Math.ceil(sorted.length * share) - 1];
-        const result = { state: view.id, seconds, frames: intervals.length,
-          p50Ms: percentile(0.5), p95Ms: percentile(0.95), longestMs: sorted.at(-1),
-          over50Ms: intervals.filter(value => value > LONG_FRAME).length, longFrames };
-        finished = true;
-        cleanup();
-        resolve(result);
-      }), seconds * SECOND);
+        throw new Error("The animation-frame stream did not cover the measurement endpoint");
+      }), seconds * SECOND + FRAME_WAIT);
     } catch (error) { fail(error); }
   });
 }

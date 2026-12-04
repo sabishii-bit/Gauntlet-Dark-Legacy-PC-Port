@@ -7004,6 +7004,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn })
     const names = ["setTimeout", "clearTimeout", "setInterval", "clearInterval",
       "requestAnimationFrame", "cancelAnimationFrame", "PerformanceObserver"];
     const saved = new Map(names.map(name => [name, Object.getOwnPropertyDescriptor(window, name)]));
+    const savedNow = Object.getOwnPropertyDescriptor(performance, "now");
     const timers = new Map();
     const frames = new Map();
     const observations = [];
@@ -7031,6 +7032,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn })
       cancelAnimationFrame: id => frames.delete(id), PerformanceObserver: Observer,
     };
     for (const name of names) Object.defineProperty(window, name, { configurable: true, writable: true, value: replacements[name] });
+    Object.defineProperty(performance, "now", { configurable: true, value: () => now });
     try {
       await task({
         observations,
@@ -7065,6 +7067,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn })
         if (descriptor) Object.defineProperty(window, name, descriptor);
         else delete window[name];
       }
+      if (savedNow) Object.defineProperty(performance, "now", savedNow);
+      else delete performance.now;
     }
   }
 
@@ -7097,10 +7101,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn })
         assert(store.state.job.phase === phase, "Progress replay replaced the current phase");
         assert(document.querySelector('[data-focus="w3-stop"]') === stop, "Progress replay replaced Stop");
         await timer.advance(2000);
+        timer.paint(2001);
         const answer = await outcome;
         assert(!answer.error, String(answer.error));
-        equal(answer.value, { state: view.id, seconds: 2, frames: 5,
-          p50Ms: 50, p95Ms: 100, longestMs: 100, over50Ms: 2, longFrames: null });
+        equal(answer.value, { state: view.id, seconds: 2, frames: 6,
+          p50Ms: 50, p95Ms: 1770, longestMs: 1770, over50Ms: 3, longFrames: null });
         equal(focuses, 1); equal(ipc.calls(), beforeCalls); timer.clean();
       });
     } finally { unsubscribe(); stop.focus = focus; }
@@ -7119,10 +7124,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn })
         observer.callback({ getEntries: () => [{}, {}] });
         observer.pending.push({});
         await timer.advance(1000);
+        timer.paint(1000);
         const answer = await outcome;
         assert(!answer.error, String(answer.error));
-        equal(answer.value, { state: id, seconds: 1, frames: 1,
-          p50Ms: 16, p95Ms: 16, longestMs: 16, over50Ms: 0, longFrames: 3 });
+        equal(answer.value, { state: id, seconds: 1, frames: 3,
+          p50Ms: 16, p95Ms: 974, longestMs: 974, over50Ms: 1, longFrames: 3 });
         assert(document.activeElement === selected, "Focus missed the safe selected action");
         equal(observer.pending, []); equal(ipc.calls(), beforeCalls); timer.clean();
       }, true);
@@ -7152,12 +7158,57 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn })
       await clock(async timer => {
         const outcome = window.gdlCheck.measure(1).then(() => null, error => error);
         for (const time of times) timer.paint(time);
-        await timer.advance(1000);
+        await timer.advance(2000);
         const error = await outcome;
         assert(error?.message.includes("animation-frame"), "Invalid frame evidence was accepted");
         timer.clean();
       });
     }
+  });
+
+  await test("measure.two_early_frames_cannot_hide_a_stalled_tail", async () => {
+    await window.gdlCheck.show(fixture("w1"));
+    await clock(async timer => {
+      let completed = false;
+      const outcome = window.gdlCheck.measure(20).then(value => ({ value }), error => ({ error }))
+        .then(answer => { completed = true; return answer; });
+      timer.paint(10); timer.paint(26);
+      await timer.advance(20_000);
+      equal(completed, false);
+      await timer.advance(21_000);
+      const answer = await outcome;
+      assert(answer.error?.message.includes("animation-frame"), "A stalled frame stream reported timings");
+      timer.clean();
+    });
+  });
+
+  await test("measure.covers_the_initial_gap_and_the_frame_crossing_the_endpoint", async () => {
+    await window.gdlCheck.show(fixture("w1"));
+    await clock(async timer => {
+      let completed = false;
+      const outcome = window.gdlCheck.measure(1).then(value => { completed = true; return value; });
+      timer.paint(900); timer.paint(916);
+      await timer.advance(1000);
+      equal(completed, false);
+      timer.paint(1100);
+      equal(await outcome, { state: "w1", seconds: 1, frames: 3,
+        p50Ms: 184, p95Ms: 900, longestMs: 900, over50Ms: 2, longFrames: null });
+      timer.clean();
+    });
+  });
+
+  await test("measure.requires_a_frame_after_the_focus_cue", async () => {
+    await window.gdlCheck.show(fixture("w1"));
+    await clock(async timer => {
+      let completed = false;
+      const outcome = window.gdlCheck.measure(1).then(value => { completed = true; return value; });
+      timer.paint(10); timer.paint(1000);
+      await timer.advance(1000);
+      equal(completed, false);
+      timer.paint(1016);
+      equal((await outcome).longestMs, 990);
+      timer.clean();
+    });
   });
 
   await test("measure.closing_and_observer_failure_release_the_sampler", async () => {
