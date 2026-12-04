@@ -2133,6 +2133,20 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
     assert(region.getAttribute("aria-label"), "The region has no accessible name");
     await rejects(() => technical.tech("synthetic", ""));
   });
+  await test("marble.one_line_technical_regions_keep_a_full_keyboard_target", () => {
+    const frame = technical.tech("internal (refused)", "common.technicalDetails", { focus: "synthetic-one-line-tech" });
+    document.querySelector("#gdl-root .gdl-scroller").append(frame);
+    const region = frame.firstElementChild;
+    try {
+      assert(parseFloat(getComputedStyle(region).minHeight) >= 44, "A one-line technical region has no full target height");
+      equal(getComputedStyle(frame).overflow, "visible");
+      const audit = window.gdlCheck.audit();
+      if (audit.layout) {
+        assert(region.getBoundingClientRect().height >= 44, "A one-line technical region is too short");
+        assert(!audit.missedTargets.includes("synthetic-one-line-tech"), "The technical region failed its target probes");
+      }
+    } finally { frame.remove(); }
+  });
   await test("marble.marks_facts_and_navigation_keep_their_semantics", () => {
     for (const kind of ["tick", "ring", "wedge", "cross"]) {
       const mark = marks.mark(kind);

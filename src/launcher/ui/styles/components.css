@@ -198,6 +198,7 @@
 }
 .gdl-error > p { margin: 0 0 .5em; }
 .gdl-tech-frame { min-width: 0; }
+.gdl-tech { min-height: var(--control-target); }
 .gdl-tech-scroll { max-height: var(--technical-height); overflow-y: auto; }
 .gdl-facts {
   margin: 0;
