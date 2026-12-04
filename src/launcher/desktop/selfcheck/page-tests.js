@@ -380,6 +380,35 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
     } finally { remove(); }
   });
 
+  await test("render.target_probes_stay_inside_an_origin_aligned_44_pixel_target", async () => {
+    await window.gdlCheck.show(base);
+    const main = root().querySelector("main");
+    const target = dom.el("button", { id: "synthetic-target", class: "gdl-floor" }, "synthetic");
+    main.append(target);
+    const originalPoint = document.elementFromPoint;
+    const originalRect = main.getBoundingClientRect;
+    let size = 44;
+    const probes = [];
+    main.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 });
+    target.getBoundingClientRect = () => ({ left: 0, top: 0, right: size, bottom: size, width: size, height: size });
+    target.scrollIntoView = () => {};
+    document.elementFromPoint = (x, y) => {
+      probes.push([x, y]);
+      return x >= 0 && y >= 0 && x < size && y < size ? target : null;
+    };
+    try {
+      assert(!window.gdlCheck.audit().missedTargets.includes(target.id), "A 44-pixel target failed at its exclusive edge");
+      assert(probes.some(([x]) => x > 43 && x < 44), "The right-edge probe did not move inward");
+      assert(probes.some(([, y]) => y > 43 && y < 44), "The bottom-edge probe did not move inward");
+      size = 43.5;
+      assert(window.gdlCheck.audit().missedTargets.includes(target.id), "An undersized target escaped the audit");
+    } finally {
+      document.elementFromPoint = originalPoint;
+      main.getBoundingClientRect = originalRect;
+      target.remove();
+    }
+  });
+
   await test("render.startup_awaits_listeners_and_reconciles_snapshot_events", async () => {
     const listeners = new Map();
     const order = [];

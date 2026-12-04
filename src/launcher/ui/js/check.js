@@ -10,6 +10,17 @@ const CONTROLS = "button, input, select, textarea, [tabindex]";
 const TARGET_RADIUS = 22;
 const LAYOUT_SLOP = 1;
 const MIN_VISIBLE_LINES = 2;
+const FLOAT_BYTES = 8;
+const coordinateBits = new DataView(new ArrayBuffer(FLOAT_BYTES));
+
+function inward(value, centre) {
+  if (value === centre) return value;
+  if (value === 0) return centre > 0 ? Number.MIN_VALUE : -Number.MIN_VALUE;
+  coordinateBits.setFloat64(0, value);
+  const step = (value > 0) === (centre > value) ? 1n : -1n;
+  coordinateBits.setBigUint64(0, coordinateBits.getBigUint64(0) + step);
+  return coordinateBits.getFloat64(0);
+}
 
 function hidden(node) {
   for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
@@ -63,9 +74,8 @@ function layoutAudit(root, main, words, controls) {
       const x = (rect.left + rect.right) / 2;
       const y = (rect.top + rect.bottom) / 2;
       // The right and bottom edges are exclusive; move inward by floating-point precision only.
-      const inward = Math.max(Math.abs(x), Math.abs(y), TARGET_RADIUS) * Number.EPSILON;
-      const radius = TARGET_RADIUS - inward;
-      const probes = [[x, y], [x - radius, y], [x + radius, y], [x, y - radius], [x, y + radius]];
+      const probes = [[x, y], [inward(x - TARGET_RADIUS, x), y], [inward(x + TARGET_RADIUS, x), y],
+        [x, inward(y - TARGET_RADIUS, y)], [x, inward(y + TARGET_RADIUS, y)]];
       if (probes.some(([left, top]) => !node.contains(document.elementFromPoint(left, top)))) missedTargets.push(identity(node));
     } finally {
       for (const scroll of scrolls.reverse()) {
