@@ -1,2 +1,27 @@
 /* The welcome page has a spacer in place of the shared header. */
 .gdl-bare > .gdl-spacer { width: var(--sheet-w); }
+
+/* System colours must win over the selected and focused lettering. */
+@media (forced-colors: active) {
+  .gdl-art, .gdl-glow, .gdl-soft, .gdl-floor::before { display: none !important; }
+  .gdl-marble, .gdl-item .gdl-label, .gdl-runin .gdl-marble {
+    background: none !important;
+    color: CanvasText !important;
+    -webkit-text-fill-color: CanvasText !important;
+    -webkit-text-stroke: 0 !important;
+  }
+  .gdl-ink, .gdl-dark, .gdl-link, .gdl-wordmark, .gdl-bar-print {
+    -webkit-text-stroke-color: currentColor !important;
+  }
+  .gdl-item { border: 2px solid ButtonText !important; }
+  .gdl-item.is-sel { border-width: 4px !important; border-style: double !important; }
+  .gdl-item[aria-disabled="true"] { border-color: GrayText !important; }
+  .gdl-item[aria-disabled="true"] .gdl-label {
+    color: GrayText !important;
+    -webkit-text-fill-color: GrayText !important;
+  }
+  .gdl-item:focus-visible, .gdl-link:focus-visible, .gdl-dark:focus-visible, .gdl-tech:focus-visible {
+    outline: 3px solid Highlight !important;
+  }
+  .gdl-dialog { border: 2px solid CanvasText !important; }
+}

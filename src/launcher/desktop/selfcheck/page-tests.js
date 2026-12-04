@@ -400,7 +400,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
           return session;
         }
         equal(name, "ui_ready");
-        equal(store.state.session.paths, ["/synthetic/one.iso", "/synthetic/two.iso"]);
+        equal(store.state.session.paths, ["/synthetic/one.iso", "/synthetic/two.iso", "/synthetic/while-loading.iso"]);
         equal(store.state.session.offered.version, "2.0.0");
         equal(store.state.update.state, "checking");
         equal(order.at(-2), "fonts");
@@ -408,6 +408,12 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
       },
     };
     const stop = await main.start({ bridge, loadWords: async () => {}, checking: false,
+      waitMarble: async () => {
+        equal(order.at(-1), "session_open");
+        order.push("marble");
+        listeners.get("open-paths")({ paths: ["/synthetic/while-loading.iso"], from: "secondStart" });
+        await tick();
+      },
       waitFonts: async () => { order.push("fonts"); } });
     stop();
     equal(listeners.size, 0);
@@ -431,7 +437,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
           return null;
         },
       };
-      const stop = await main.start({ bridge, loadWords: async () => {}, waitFonts: async () => {}, checking: false });
+      const stop = await main.start({ bridge, loadWords: async () => {}, waitFonts: async () => {},
+        waitMarble: async () => {}, checking: false });
       equal(reads, 2); equal(store.state.job, null); equal(router.current().id, "w1"); stop();
     }
   });
@@ -502,4 +509,220 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom }) => {
     equal(samples, ["Gauntlet", "1036", "."]);
   });
   await window.gdlCheck.show(base);
+});
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
+  const marble = await import(new URL("js/marble.js", location.href));
+
+  await test("marble.crc32_of_123456789_is_cbf43926", () => {
+    equal(marble.crc32("123456789"), 0xcbf43926);
+  });
+  await test("marble.the_approved_words_sit_where_build8_put_them", async () => {
+    await marble.ready();
+    equal(marble.place("w1 Gauntlet", "Gauntlet", 64), { x: 298, y: 117 });
+    equal(marble.place("w1 Dark Legacy", "Dark Legacy", 34), { x: 267, y: 380 });
+    equal(marble.place("Install", "Install", 40), { x: 29, y: 338 });
+    equal(marble.place("Details", "Details", 34), { x: 13, y: 224 });
+  });
+  await test("marble.wording_keys_keep_the_approved_seeds", () => {
+    const approved = [
+      ["page.w1.title.top", "w1 Gauntlet", 64],
+      ["page.w1.title.bottom", "w1 Dark Legacy", 34],
+      ["page.w1.install", "Install", 40],
+      ["page.w1.installed", "I already have it installed", 34],
+      ["page.w2.title", "w2 Install title", 42],
+      ["page.w2.install", "Install", 38],
+      ["page.w2.step1", "step Your disc image", 34],
+      ["page.w2.step2", "step Where to install", 34],
+      ["page.w2.disc.chooseAnother", "Choose another...", 29],
+      ["page.w2.folder.change", "Change...", 29],
+      ["page.w2.refusal", "run-in Can&#39;t install here.", 30],
+      ["page.w5.yourGame", "w5 Your game", 46],
+      ["page.w5.update.seeNew", "See what's new", 34],
+      ["page.w5.older.open", "Open the installed launcher", 34],
+      ["page.w5.openFolder", "Open the game folder", 34],
+      ["page.w5.openSaves", "Open the saves folder", 34],
+      ["action.useDefaultFolder", "Use the default folder", 34],
+      ["common.play", "Play", 84],
+      ["common.details", "Details", 34],
+      ["common.note", "run-in Note.", 30],
+    ];
+    for (const [key, seed, size] of approved) {
+      const text = dom.say(dom.el("span"), key).textContent;
+      equal(marble.place(key, text, size), marble.place(seed, text, size));
+    }
+  });
+  await test("marble.the_same_key_sits_in_the_same_place", () => {
+    const first = marble.place("test.first", "synthetic", 34);
+    equal(marble.place("test.first", "synthetic", 34), first);
+  });
+  await test("marble.two_keys_sit_apart", () => {
+    const first = marble.place("test.first", "synthetic", 34);
+    const second = marble.place("test.second", "synthetic", 34);
+    assert(first.x !== second.x || first.y !== second.y, "Distinct seeds used the same place");
+  });
+  await test("marble.every_place_is_on_the_tile", () => {
+    for (const key of ["test.first", "test.second", "test.third", "é😀"]) {
+      const { x, y } = marble.place(key, "synthetic", 34);
+      assert(Number.isInteger(x) && Number.isInteger(y) && x >= 0 && x < 420 && y >= 0 && y < 420,
+        "A marble coordinate left the tile");
+    }
+  });
+  await test("marble.text_length_counts_unicode_characters", () => {
+    equal(marble.place("test.unicode", "😀", 34), marble.place("test.unicode", "x", 34));
+  });
+});
+
+window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
+  const [words, items, notices, errors, technical, dialogs, marks, facts, bars, stacks] = await Promise.all([
+    import(new URL("js/components/word.js", location.href)),
+    import(new URL("js/components/item.js", location.href)),
+    import(new URL("js/components/notice.js", location.href)),
+    import(new URL("js/components/error.js", location.href)),
+    import(new URL("js/components/tech.js", location.href)),
+    import(new URL("js/components/dialog.js", location.href)),
+    import(new URL("js/components/marks.js", location.href)),
+    import(new URL("js/components/facts.js", location.href)),
+    import(new URL("js/components/bar.js", location.href)),
+    import(new URL("js/components/stack.js", location.href)),
+  ]);
+  await test("marble.decorative_copies_leave_one_accessible_word", () => {
+    const heading = words.word("page.w1.title.top", { tag: "h1", size: 64 });
+    equal(heading.children.length, 2);
+    equal(heading.querySelector(".gdl-soft").getAttribute("aria-hidden"), "true");
+    equal(heading.querySelector(".gdl-marble").getAttribute("aria-hidden"), null);
+    equal(heading.style.getPropertyValue("--mx"), "298px");
+    equal(heading.style.getPropertyValue("--my"), "117px");
+    const button = items.item("common.details");
+    equal(button.type, "button");
+    equal(button.children.length, 4);
+    equal(button.querySelectorAll('[aria-hidden="true"]').length, 3);
+    for (const child of button.children) equal(child.textContent, "Details");
+    equal(button.querySelector(".gdl-label").getAttribute("aria-hidden"), null);
+    const runIn = notices.runIn("common.note");
+    equal(runIn.tagName, "STRONG");
+    equal(runIn.querySelectorAll('[aria-hidden="true"]').length, 1);
+  });
+  await test("marble.waiting_actions_are_focusable_and_never_activate", async () => {
+    let activated = 0;
+    const button = items.item("common.play", { waiting: true, describedBy: "synthetic-reason",
+      onActivate: () => { activated += 1; } });
+    equal(button.disabled, false);
+    equal(button.tabIndex, 0);
+    equal(button.getAttribute("aria-describedby"), "synthetic-reason");
+    button.click();
+    equal(activated, 0);
+    button.removeAttribute("aria-disabled");
+    button.click();
+    equal(activated, 1);
+    await rejects(() => items.item("common.play", { waiting: true }));
+    await rejects(() => items.item("common.details", { expanded: false }));
+  });
+  await test("marble.errors_offer_only_their_actions_and_keep_exact_details", () => {
+    let retried = 0;
+    const block = errors.errorBlock({ code: "folder.collision", rule: "present",
+      args: { path: "/synthetic/<file>" }, detail: "<b>exact diagnostic</b>", changes: "none", actions: ["retry"] }, {
+      context: { actions: { retry: () => { retried += 1; } } },
+    });
+    equal(block.querySelector('[role="alert"] .gdl-path').textContent, "/synthetic/<file>");
+    equal(block.querySelectorAll(".is-sel").length, 1);
+    equal(block.querySelectorAll("button").length, 2);
+    block.querySelector(".is-sel").click();
+    equal(retried, 1);
+    const region = block.querySelector(".gdl-tech");
+    equal(region.textContent, "folder.collision (present)\n<b>exact diagnostic</b>");
+    equal(region.querySelector("b"), null);
+    assert(region.parentElement.hidden, "Details started expanded");
+    const disclosure = block.querySelector('[aria-controls]');
+    disclosure.click();
+    equal(disclosure.getAttribute("aria-expanded"), "true");
+    equal(region.parentElement.hidden, false);
+  });
+  await test("marble.arguments_keep_the_type_of_their_rule", () => {
+    equal(errors.typedArguments({ code: "folder.protected", rule: "protected", args: { folder: "windows" } }).folder,
+      dom.A.value("knownFolder", "windows"));
+    equal(errors.typedArguments({ code: "internal", rule: "noGameLog", args: { folder: "/synthetic/game" } }).folder,
+      dom.A.path("/synthetic/game"));
+    equal(errors.typedArguments({ code: "payload.damaged", rule: "otherVersion", args: { found: "1.0.1" } }).found,
+      dom.A.version("1.0.1"));
+    equal(errors.typedArguments({ code: "source.wrongSlot", rule: "wrongSlot", args: { found: "n64" } }).found,
+      dom.A.value("console", "n64"));
+    equal(errors.typedArguments({ code: "space.insufficient", args: { needed: 1024 } }, "windows-x64").needed,
+      dom.A.bytes(1024, "windows-x64"));
+  });
+  await test("marble.probe_output_stays_in_technical_details", () => {
+    const note = notices.notice({ rule: "probeFailed", args: { status: 1,
+      startError: "synthetic start", firstLine: "<b>synthetic first</b>", stderrTail: "synthetic stderr" }, detail: "synthetic detail" });
+    const line = note.querySelector("p");
+    assert(!line.textContent.includes("synthetic"), "A raw probe message leaked into the short explanation");
+    const region = note.querySelector(".gdl-tech");
+    for (const text of ["synthetic detail", "synthetic start", "<b>synthetic first</b>", "synthetic stderr"]) {
+      assert(region.textContent.includes(text), "A probe diagnostic was lost");
+    }
+    equal(region.querySelector("b"), null);
+    assert(region.closest('[hidden]'), "The probe details were not behind the disclosure");
+  });
+  await test("marble.notice_values_use_their_readable_names", () => {
+    const shadowed = notices.noticeDetails({ rule: "shadowed", args: { place: "installationAssets" } });
+    equal(shadowed.textContent, "It plays the copy in the installation's assets folder, not this one.");
+    equal(shadowed.querySelector(".gdl-path"), null);
+    const path = notices.noticeDetails({ rule: "cloudSynced", args: { path: "/synthetic/game" } }, {
+      bodyKey: "error.folder.links.body",
+    });
+    equal(path.querySelector(".gdl-path").textContent, "/synthetic/game");
+  });
+  await test("marble.technical_regions_scroll_inside_their_named_floor", async () => {
+    const frame = technical.tech("synthetic\nlog", "page.w15a.log", { scroll: true });
+    assert(frame.classList.contains("gdl-floor"), "The stationary frame lacks its floor");
+    const region = frame.firstElementChild;
+    equal(region.getAttribute("role"), "region");
+    equal(region.tabIndex, 0);
+    equal(region.classList.contains("gdl-floor"), false);
+    equal(region.classList.contains("gdl-tech-scroll"), true);
+    assert(region.getAttribute("aria-label"), "The region has no accessible name");
+    await rejects(() => technical.tech("synthetic", ""));
+  });
+  await test("marble.marks_facts_and_navigation_keep_their_semantics", () => {
+    for (const kind of ["tick", "ring", "wedge", "cross"]) {
+      const mark = marks.mark(kind);
+      equal(mark.namespaceURI, "http://www.w3.org/2000/svg");
+      equal(mark.getAttribute("aria-hidden"), "true");
+      equal(mark.getAttribute("viewBox"), "0 0 20 20");
+      assert(mark.querySelector("path"), "A state mark has no drawing");
+    }
+    const list = facts.facts([{ label: "page.w5.folder", value: dom.pathSpan("/synthetic/game") }]);
+    equal(list.tagName, "DL");
+    equal(list.querySelector("dd .gdl-path").textContent, "/synthetic/game");
+    const ribbon = bars.nav([{ id: "play", key: "common.play" }, { id: "expansions", key: "common.expansions" }], "play");
+    equal(ribbon.querySelectorAll('[aria-current="page"]').length, 1);
+    equal(ribbon.querySelector('[aria-current="page"]').textContent, "Play");
+    equal(ribbon.querySelectorAll("a").length, 0);
+    assert(stacks.stack([items.item("common.play")]).classList.contains("gdl-floor"), "An action stack lacks its floor");
+  });
+  await test("marble.dialog_escape_chooses_safety_and_returns_focus", () => {
+    let safe = 0;
+    let other = 0;
+    const trigger = dom.el("button", { type: "button", class: "is-sel" }, "synthetic trigger");
+    const modal = dialogs.dialog({ id: "synthetic-dialog", title: "dialog.stop.title", body: "dialog.stop.body",
+      safe: "dialog.stop.keep", other: "dialog.stop.confirm", onSafe: () => { safe += 1; }, onOther: () => { other += 1; } });
+    const host = dom.el("div", { class: "gdl" }, [trigger, modal]);
+    document.body.append(host);
+    try {
+      equal(host.querySelectorAll(".is-sel").length, 1);
+      trigger.focus();
+      dialogs.showDialog(modal);
+      assert(document.activeElement === modal.querySelector(".is-sel"), "The dialog did not focus its safe action");
+      equal(host.querySelectorAll(".is-sel").length, 1);
+      equal(modal.querySelector(".gdl-dialog-scroll").classList.contains("gdl-sheet-w2-details"), true);
+      modal.dispatchEvent(new Event("cancel", { cancelable: true }));
+      equal(modal.open, false);
+      equal(safe, 1); equal(other, 0);
+      assert(document.activeElement === trigger, "The dialog lost its triggering action");
+      assert(trigger.classList.contains("is-sel"), "The page lost its selected action");
+      equal(host.querySelectorAll(".is-sel").length, 1);
+    } finally {
+      if (modal.open) modal.close();
+      host.remove();
+    }
+  });
 });

@@ -2,8 +2,11 @@
 
 use super::{CssRule, stylesheet, stylesheets};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+
+/// Marble's contrast relies on lettering staying in the large-text size range.
+const MARBLE_MIN_PX: f64 = 24.0;
 
 /// Whitespace changes may reflow source without changing the recorded shadows.
 fn collapsed(value: &str) -> String {
@@ -184,6 +187,312 @@ fn the_motion_guard_refuses_changed_frames_and_animation_overrides() {
             "accepted altered motion: {changed}"
         );
     }
+}
+
+fn compact_ascii(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !character.is_ascii_whitespace())
+        .map(|character| character.to_ascii_lowercase())
+        .collect()
+}
+
+fn without_important(value: &str) -> Option<&str> {
+    let (body, priority) = value.rsplit_once('!')?;
+    (compact_ascii(priority) == "important").then(|| body.trim())
+}
+
+/// Forced palettes must not depend on selector specificity or unforced glyph paint.
+fn forced_colours_rules(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
+    const ACTIVE: &str = "@media(forced-colors:active)";
+    const NONE: &str = "@media(forced-colors:none)";
+    let mut forced = 0;
+    for rule in rules {
+        let contexts = rule
+            .contexts
+            .iter()
+            .map(|context| compact_ascii(context))
+            .collect::<Vec<_>>();
+        if contexts.iter().any(|context| {
+            context.contains("forced-colors") && context != ACTIVE && context != NONE
+        }) {
+            return Err((rule.line, "forced-colour media queries must stand alone"));
+        }
+        let active = contexts.iter().any(|context| context == ACTIVE);
+        let none = contexts.iter().any(|context| context == NONE);
+        for declaration in &rule.declarations {
+            if active {
+                if without_important(&declaration.value).is_none() {
+                    return Err((
+                        declaration.line,
+                        "every forced-colour declaration must be important",
+                    ));
+                }
+                forced += 1;
+            } else if (declaration.name == "-webkit-text-fill-color"
+                || declaration.name.starts_with("-webkit-text-stroke"))
+                && !none
+            {
+                return Err((
+                    declaration.line,
+                    "glyph fills and strokes require forced-colors: none",
+                ));
+            }
+        }
+    }
+    Ok(forced)
+}
+
+#[test]
+fn the_forced_colours_block_wins() {
+    let mut declarations = 0;
+    for sheet in stylesheets() {
+        declarations += forced_colours_rules(&sheet.rules)
+            .unwrap_or_else(|(line, error)| panic!("{}:{line}: {error}", sheet.path.display()));
+    }
+    assert!(declarations > 0, "styles:1: missing forced-colour rules");
+}
+
+#[test]
+fn the_forced_colours_guard_refuses_lost_priority_and_unprotected_paint() {
+    const APPROVED: &str = "
+        @media (forced-colors: none) {
+            .gdl-item:is(.is-sel, :hover) .gdl-label {
+                -webkit-text-fill-color: white;
+                -webkit-text-stroke: .3px white;
+                -webkit-text-stroke-color: white;
+                -webkit-text-stroke-width: .3px;
+            }
+        }
+        @media (forced-colors: active) {
+            .gdl-label { color: CanvasText !important;
+                -webkit-text-fill-color: CanvasText !important; }
+            .gdl-item { border: 2px solid ButtonText !important; }
+        }";
+    assert_eq!(
+        forced_colours_rules(&super::read_css(APPROVED).unwrap()),
+        Ok(3)
+    );
+    for changed in [
+        APPROVED.replace(" !important", ""),
+        APPROVED.replace("ButtonText !important", "ButtonText"),
+        APPROVED.replace("(forced-colors: none)", "(min-width: 600px)"),
+        APPROVED.replace("(forced-colors: none)", "(forced-colors: none), screen"),
+        APPROVED.replace("(forced-colors: active)", "(forced-colors: active), screen"),
+        format!("{APPROVED}\n.gdl-link {{ -webkit-text-stroke-width: .3px; }}"),
+    ] {
+        assert!(
+            forced_colours_rules(&super::read_css(&changed).unwrap()).is_err(),
+            "accepted unprotected glyph paint: {changed}"
+        );
+    }
+    assert_eq!(
+        forced_colours_rules(
+            &super::read_css(&APPROVED.replace("!important", "! IMPORTANT")).unwrap()
+        ),
+        Ok(3)
+    );
+}
+
+fn function_arguments<'a>(value: &'a str, function: &str) -> Option<Vec<&'a str>> {
+    let body = value
+        .strip_prefix(function)?
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    let mut depth = 0;
+    let mut start = 0;
+    let mut arguments = Vec::new();
+    for (index, character) in body.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            ',' if depth == 0 => {
+                arguments.push(body[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    arguments.push(body[start..].trim());
+    Some(arguments)
+}
+
+/// A floor is proved from fixed lower bounds, never from the viewport's current size.
+fn size_floor(
+    value: &str,
+    tokens: &BTreeMap<&str, Vec<&str>>,
+    visiting: &mut BTreeSet<String>,
+) -> Option<f64> {
+    let value = without_important(value).unwrap_or(value).trim();
+    if let Some(pixels) = value.strip_suffix("px") {
+        return pixels.parse::<f64>().ok().filter(|value| value.is_finite());
+    }
+    if let Some(arguments) = function_arguments(value, "var") {
+        let name = *arguments.first()?;
+        if !visiting.insert(name.to_owned()) {
+            return None;
+        }
+        let floor = if let Some(values) = tokens.get(name) {
+            values
+                .iter()
+                .map(|value| size_floor(value, tokens, visiting))
+                .collect::<Option<Vec<_>>>()
+                .and_then(|floors| floors.into_iter().reduce(f64::min))
+        } else {
+            arguments
+                .get(1)
+                .and_then(|fallback| size_floor(fallback, tokens, visiting))
+        };
+        visiting.remove(name);
+        return floor;
+    }
+    if let Some(arguments) = function_arguments(value, "clamp") {
+        return (arguments.len() == 3)
+            .then(|| size_floor(arguments[0], tokens, visiting))
+            .flatten();
+    }
+    if let Some(arguments) = function_arguments(value, "max") {
+        return arguments
+            .iter()
+            .filter_map(|argument| size_floor(argument, tokens, visiting))
+            .reduce(f64::max);
+    }
+    if let Some(arguments) = function_arguments(value, "min") {
+        return arguments
+            .iter()
+            .map(|argument| size_floor(argument, tokens, visiting))
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .reduce(f64::min);
+    }
+    None
+}
+
+fn selector_names_class(selector: &str, class: &str) -> bool {
+    selector.match_indices(class).any(|(index, _)| {
+        selector[index + class.len()..]
+            .chars()
+            .next()
+            .is_none_or(|character| {
+                !character.is_ascii_alphanumeric() && character != '-' && character != '_'
+            })
+    })
+}
+
+/// Layout and paint rules inherit the four carriers' guarded size defaults.
+fn marble_sizes(rules: &[&CssRule]) -> Result<(), (usize, usize, &'static str)> {
+    const CARRIERS: [&str; 4] = [".gdl-marble", ".gdl-word", ".gdl-item", ".gdl-runin"];
+    let mut tokens = BTreeMap::<&str, Vec<&str>>::new();
+    for declaration in rules.iter().flat_map(|rule| &rule.declarations) {
+        if declaration.name.starts_with("--") {
+            tokens
+                .entry(&declaration.name)
+                .or_default()
+                .push(&declaration.value);
+        }
+    }
+    let mut defaults = BTreeSet::new();
+    for (index, rule) in rules.iter().enumerate() {
+        if !CARRIERS
+            .iter()
+            .chain([&".gdl-title"])
+            .any(|class| selector_names_class(&rule.selector, class))
+        {
+            continue;
+        }
+        let sizes = rule
+            .declarations
+            .iter()
+            .filter(|declaration| matches!(declaration.name.as_str(), "all" | "font" | "font-size"))
+            .collect::<Vec<_>>();
+        let important = sizes
+            .iter()
+            .any(|declaration| without_important(&declaration.value).is_some());
+        let size = sizes
+            .iter()
+            .rev()
+            .find(|declaration| !important || without_important(&declaration.value).is_some());
+        let Some(size) = size else { continue };
+        if size.name != "font-size"
+            || !size_floor(&size.value, &tokens, &mut BTreeSet::new())
+                .is_some_and(|floor| floor >= MARBLE_MIN_PX)
+        {
+            return Err((
+                index,
+                size.line,
+                "marble lettering needs a proved floor of 24px",
+            ));
+        }
+        if rule.contexts.is_empty() && CARRIERS.contains(&rule.selector.as_str()) {
+            defaults.insert(rule.selector.as_str());
+        }
+    }
+    if defaults.len() != CARRIERS.len() {
+        return Err((
+            0,
+            1,
+            "every marble carrier needs an unconditional size default",
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn every_marble_is_24px_or_more() {
+    let sheets = stylesheets();
+    let located = sheets
+        .iter()
+        .flat_map(|sheet| sheet.rules.iter().map(|rule| (&sheet.path, rule)))
+        .collect::<Vec<_>>();
+    let rules = located.iter().map(|(_, rule)| *rule).collect::<Vec<_>>();
+    if let Err((index, line, error)) = marble_sizes(&rules) {
+        panic!("{}:{line}: {error}", located[index].0.display());
+    }
+}
+
+#[test]
+fn the_marble_guard_refuses_small_missing_and_overridden_floors() {
+    const APPROVED: &str = "
+        :root { --size-heading: clamp(24px, 5vw, 30px);
+            --size-item: clamp(24px, 6vw, 34px); }
+        .gdl-marble { font-size: max(24px, 1em); }
+        .gdl-word { font-size: var(--size-heading); }
+        .gdl-word > span { grid-area: 1 / 1; }
+        .gdl-item { font: inherit; font-size: var(--size-item); }
+        .gdl-runin { font-size: max(24px, 1.12em); }
+        .gdl-item:hover .gdl-label { color: white; }";
+    let check = |css: &str| {
+        let rules = super::read_css(css).unwrap();
+        marble_sizes(&rules.iter().collect::<Vec<_>>())
+    };
+    assert_eq!(check(APPROVED), Ok(()));
+    for changed in [
+        APPROVED.replace("clamp(24px", "clamp(23px"),
+        APPROVED.replace("max(24px", "max(23px"),
+        APPROVED.replace("font-size: var(--size-heading);", "font-size: 1.2em;"),
+        APPROVED.replace("font-size: var(--size-heading);", ""),
+        APPROVED.replace("font-size: var(--size-item);", "font: inherit;"),
+        APPROVED.replace("font: inherit;", "font: inherit !important;"),
+        APPROVED.replace("font-size: var(--size-item);", "font-size: var(--missing);"),
+        format!("{APPROVED} @media (max-width: 400px) {{ .gdl-item {{ font-size: 23px; }} }}"),
+        format!("{APPROVED} .small {{ --size-item: clamp(23px, 5vw, 30px); }}"),
+        format!("{APPROVED} .small {{ --size-item: var(--size-item); }}"),
+        format!("{APPROVED} .gdl-item {{ all: initial; }}"),
+    ] {
+        assert!(check(&changed).is_err(), "accepted small marble: {changed}");
+    }
+    assert_eq!(
+        check(&format!(
+            "{APPROVED} .gdl-item {{ font-size: min(var(--size-item), max(24px, 1em)); }}"
+        )),
+        Ok(())
+    );
+    assert_eq!(
+        check(&format!(
+            "{APPROVED} .gdl-item-description {{ font-size: 12px; }}"
+        )),
+        Ok(())
+    );
 }
 
 /// Each var() has a declared name or its own fallback; nested fallbacks are checked too.

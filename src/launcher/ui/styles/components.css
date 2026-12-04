@@ -1,11 +1,191 @@
-.gdl-dark {
+/* Shared controls keep their targets and focus marks at fixed CSS-pixel sizes. */
+:root {
+  /* The pointer target stays reachable when the lettering is compact. */
+  --control-target: 44px;
+  /* The outline, its gap and its corners preserve the focus mark's area. */
+  --control-ring: 2px;
+  --control-ring-offset: 3px;
+  --control-radius: 6px;
+  --control-mark-height: 5px;
+  /* Bar controls keep room for their mark and an inset focus ring. */
   --bar-pad: 10px;
   --bar-gap: 6px;
-  --bar-target: 44px;
+  --bar-ring: 3px;
+  --bar-radius: 5px;
+  /* Facts keep labels apart from values while allowing the values to shrink. */
+  --facts-gap: 12px;
+  /* A notice's facts stay narrower than its main line on the home scroll. */
+  --notice-width: 840px;
+  --notice-facts-width: 700px;
+  --notice-facts-gap: 2px;
+  /* Long logs and licence text scroll inside their non-scrolling ink floor. */
+  --technical-height: 12em;
+  /* Dialogs leave a viewport edge and enough paper beneath the bottom roll. */
+  --dialog-edge: 16px;
+  --dialog-width: 640px;
+  --dialog-gutter: 32px;
+  --dialog-bottom: clamp(48px, calc(80 * var(--u)), 88px);
+}
+
+/* Keep the tile readable even when a word inherits a smaller surrounding face. */
+.gdl-marble { font-size: max(24px, 1em); }
+.gdl-word {
+  margin: 0;
+  font-family: var(--hand);
+  font-weight: var(--weight);
+  font-size: var(--size-heading);
+  line-height: 1.2;
+  letter-spacing: var(--mtrack);
+  word-spacing: var(--mwords);
+}
+.gdl-title { font-size: var(--size-title); }
+
+.gdl-item {
+  --px: 14px;
+  --pb: 0px;
+  --fy: 3px;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--control-target);
+  min-height: var(--control-target);
+  margin: 0;
+  padding: 0 var(--px) var(--pb);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--size-item);
+  line-height: 1.15;
+  text-decoration: none;
+  white-space: nowrap;
+  word-spacing: var(--mwords);
+  cursor: pointer;
+}
+.gdl-item > span { grid-area: 1 / 1; letter-spacing: var(--mtrack); }
+.gdl-item > .gdl-label { --ms: calc(.3px + .006em); position: relative; }
+.gdl-item.gdl-step-item { font-size: var(--size-step-item); }
+.gdl-item.gdl-details { --px: 12px; }
+.gdl-item.gdl-tight { min-height: 0; line-height: 1; }
+.gdl-glow { color: transparent; text-shadow: var(--haze); opacity: 0; pointer-events: none; }
+.gdl-glow.gdl-core { text-shadow: var(--haze-core); }
+.gdl-item:focus, .gdl-link:focus, .gdl-dark:focus { outline: none; }
+.gdl-item:focus-visible, .gdl-tech:focus-visible {
+  outline: var(--control-ring) solid var(--focus);
+  outline-offset: var(--control-ring-offset);
+  border-radius: var(--control-radius);
+}
+.gdl-item::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--px) + .1em);
+  right: calc(var(--px) + .1em);
+  bottom: var(--fy);
+  height: var(--control-mark-height);
+  background: radial-gradient(closest-side, var(--focus-mark) 74%, rgba(12, 6, 1, 0));
+  opacity: 0;
+  pointer-events: none;
+}
+.gdl-item:focus-visible::after { opacity: 1; }
+.gdl-item.gdl-tight::after {
+  left: 0;
+  right: 0;
+  top: calc((var(--control-target) - 100%) / -2);
+  bottom: calc((var(--control-target) - 100%) / -2);
+  height: auto;
+  background: none;
+  pointer-events: auto;
+}
+.gdl-item.gdl-tight:focus-visible .gdl-label::after {
+  content: "";
+  position: absolute;
+  left: .1em;
+  right: .1em;
+  bottom: -.36em;
+  height: var(--control-mark-height);
+  background: radial-gradient(closest-side, var(--focus-mark) 74%, rgba(12, 6, 1, 0));
+  pointer-events: none;
+}
+.gdl-item[aria-expanded="true"] .gdl-label {
+  text-decoration: underline var(--control-ring) var(--marble-face);
+  text-underline-offset: .16em;
+}
+.gdl-item[aria-expanded="true"]::after { bottom: 0; height: 4px; }
+.gdl-item[aria-disabled="true"] { cursor: not-allowed; }
+
+.gdl-stack { display: flex; flex-direction: column; align-items: center; }
+.gdl-runin {
+  display: inline-grid;
+  vertical-align: baseline;
+  font-size: max(24px, 1.12em);
+  letter-spacing: var(--mtrack);
+  text-shadow: none;
+  word-spacing: var(--mwords);
+}
+.gdl-runin > span { grid-area: 1 / 1; }
+.gdl-runin > .gdl-marble { --ms: calc(.3px + .007em); }
+.gdl-runin.gdl-refusal { letter-spacing: .08em; }
+.gdl-mark { flex: none; overflow: visible; fill: currentColor; }
+.gdl-notice {
+  width: 100%;
+  max-width: var(--notice-width);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.gdl-notice > p {
+  margin: 0;
+  text-align: center;
+  text-wrap: balance;
+  font-size: var(--size-notice);
+  line-height: 1.3;
+}
+.gdl-notice > p + p {
+  margin: var(--notice-facts-gap) auto 0;
+  max-width: var(--notice-facts-width);
+  font-size: var(--size-notice-small);
+  line-height: 1.38;
+}
+.gdl-error > p { margin: 0 0 .5em; }
+.gdl-tech-frame { min-width: 0; }
+.gdl-tech-scroll { max-height: var(--technical-height); overflow-y: auto; }
+.gdl-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 var(--facts-gap);
+}
+.gdl-facts > dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
+.gdl-link {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .22em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gdl-link::after {
+  content: "";
+  position: absolute;
+  inset: calc((var(--control-target) - 100%) / -2) -4px;
+}
+.gdl-link:focus-visible { outline: var(--control-ring) solid transparent; }
+.gdl-dark {
   display: inline-flex;
   align-items: center;
   gap: var(--bar-gap);
-  min-height: var(--bar-target);
+  min-height: var(--control-target);
+  margin: 0;
   padding: 0 var(--bar-pad);
   border: 0;
   background: transparent;
@@ -20,9 +200,35 @@
 }
 
 .gdl-dark:focus-visible {
-  outline: 2px solid var(--focus-dark);
-  outline-offset: 2px;
-  text-decoration-thickness: 2px;
+  outline: var(--bar-ring) solid var(--focus-dark);
+  outline-offset: calc(-1 * var(--bar-ring));
+  border-radius: var(--bar-radius);
+  text-decoration-thickness: var(--control-ring);
+}
+.gdl-nav > .gdl-dark[aria-current="page"] {
+  text-decoration-line: underline;
+  text-decoration-thickness: var(--control-ring);
+  text-underline-offset: .32em;
+}
+.gdl-nav { display: flex; align-items: center; }
+.gdl-nav > .gdl-dark { font-size: var(--size-nav); text-decoration-line: none; }
+
+.gdl-dialog {
+  padding: 0;
+  border: 0;
+  margin: auto;
+  background: transparent;
+  color: inherit;
+  max-width: none;
+  max-height: calc(100vh - var(--dialog-edge));
+  overflow-y: auto;
+}
+.gdl-dialog::backdrop { background: var(--scrim); }
+.gdl-dialog-scroll {
+  position: relative;
+  isolation: isolate;
+  width: min(var(--dialog-width), calc(100vw - var(--dialog-gutter)));
+  padding: calc(var(--lip-h) * .9) 9% var(--dialog-bottom);
 }
 
 .gdl-wordmark {
@@ -46,4 +252,51 @@
 @media (forced-colors: none) {
   .gdl-wordmark { -webkit-text-stroke: .3px var(--on-dark); }
   .gdl-bar-print { -webkit-text-stroke: .25px currentColor; }
+  .gdl-link { -webkit-text-stroke: var(--sw, .5px) currentColor; }
+  .gdl-runin { -webkit-text-stroke: 0 transparent; }
+  .gdl-item:is(.is-sel, :hover, :focus-visible) .gdl-glow { opacity: 1; }
+  .gdl-item:is(.is-sel, :hover, :focus-visible) .gdl-label {
+    background: none;
+    color: var(--lit);
+    -webkit-text-fill-color: var(--lit);
+    -webkit-text-stroke: var(--ws, .3px) var(--lit);
+  }
+  .gdl:has(.gdl-sel:is(:hover, :focus-visible)) .gdl-item.is-sel:not(:hover, :focus-visible) .gdl-glow { opacity: 0; }
+  .gdl:has(.gdl-sel:is(:hover, :focus-visible)) .gdl-item.is-sel:not(:hover, :focus-visible) .gdl-label {
+    color: var(--marble-face);
+    background: url(../art/marble.webp) calc(-1 * var(--mx, 0px)) calc(-1 * var(--my, 0px)) / 420px 420px, var(--marble-ground);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    -webkit-text-stroke: var(--ms, .5px) var(--mc, var(--marble-rim));
+  }
+  .gdl-item[aria-disabled="true"] .gdl-glow { opacity: 0; }
+  .gdl-item[aria-disabled="true"] :is(.gdl-label, .gdl-soft) { opacity: .48; }
+  .gdl-link:is(:hover, :focus-visible) {
+    color: var(--lit);
+    -webkit-text-stroke-color: var(--lit);
+    -webkit-text-stroke-width: .3px;
+    text-decoration-color: var(--lit);
+    text-shadow: var(--haze-sm-core), var(--haze-sm);
+  }
+  .gdl-dark:hover {
+    color: var(--lit);
+    text-decoration-line: underline;
+    text-shadow: var(--haze-dark);
+  }
+  .gdl-dark[aria-current="page"] {
+    color: var(--on-dark);
+  }
+  .gdl-dark:focus-visible {
+    color: var(--lit);
+    text-decoration-line: underline;
+    text-decoration-color: var(--lit);
+    text-shadow: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gdl-item:not([aria-disabled="true"]):is(:hover, :focus-visible) .gdl-glow:not(.gdl-core) {
+    animation: gdl-pulse 1.417s linear 3;
+  }
 }

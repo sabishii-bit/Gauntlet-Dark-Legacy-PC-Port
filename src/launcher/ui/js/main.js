@@ -6,6 +6,7 @@ import * as store from "./store.js";
 import * as router from "./router.js";
 import * as keys from "./keys.js";
 import * as check from "./check.js";
+import * as marble from "./marble.js";
 
 const FONT_WAIT = 1_000;
 const SNAPSHOT_ATTEMPTS = 3;
@@ -32,13 +33,14 @@ function dispatch(name, payload, bridge = ipc) {
 }
 
 /** Starts the page; injected boundaries let checks replay startup without native work. */
-export async function start({ bridge = ipc, loadWords = strings.load, waitFonts = fontsReady,
+export async function start({ bridge = ipc, loadWords = strings.load, waitFonts = fontsReady, waitMarble = marble.ready,
   checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) } = {}) {
   await loadWords();
   keys.install();
   if (checking) {
     bridge.stubbed(true);
     check.install();
+    await waitMarble();
     await waitFonts();
     window.dispatchEvent(new Event("gdl:ready"));
     return () => {};
@@ -89,6 +91,7 @@ export async function start({ bridge = ipc, loadWords = strings.load, waitFonts 
       if (attached.attached) break;
       if (attempt === SNAPSHOT_ATTEMPTS - 1) throw refused?.error ?? new Error("The running job changed during each session read");
     }
+    await waitMarble();
     // Forwarded paths are not part of a later snapshot; keep them across a re-read.
     for (const event of pending) store.event(event.name, event.payload);
     reading = false;
