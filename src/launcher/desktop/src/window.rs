@@ -470,7 +470,7 @@ pub(crate) fn build_window<R: Runtime>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gdl_fixtures::folder::link_folder;
+    use gdl_fixtures::link_folder;
 
     fn special_modes() -> [WindowArgs; 2] {
         [
@@ -803,6 +803,67 @@ mod tests {
                 deny_new_window::<tauri::Wry>(Url::parse(&url).unwrap()),
                 NewWindowResponse::Deny
             ));
+        }
+    }
+
+    fn production_window_source() -> String {
+        include_str!("window.rs")
+            .split_once("#[cfg(test)]")
+            .unwrap()
+            .0
+            .split_whitespace()
+            .collect()
+    }
+
+    /// The mock runtime discards callbacks, so their registration is checked at its source.
+    fn production_guards_are_wired(source: &str) -> bool {
+        source.matches("tauri::WebviewWindowBuilder::new(").count() == 1
+            && source.matches(".on_navigation(").count() == 1
+            && source.matches(".on_new_window(").count() == 1
+            && source.contains(concat!(
+                ".on_navigation(only_own_origin)",
+                ".on_new_window(|url,_|deny_new_window(url))",
+                ".build()"
+            ))
+    }
+
+    #[test]
+    fn the_production_builder_registers_the_tested_security_callbacks() {
+        assert!(production_guards_are_wired(&production_window_source()));
+    }
+
+    #[test]
+    fn the_builder_guard_detects_missing_changed_and_overridden_callbacks() {
+        let source = production_window_source();
+        for (registered, changed) in [
+            (".on_navigation(only_own_origin)", ""),
+            (
+                ".on_navigation(only_own_origin)",
+                ".on_navigation(|url|!only_own_origin(url))",
+            ),
+            (".on_new_window(|url,_|deny_new_window(url))", ""),
+            (
+                ".on_new_window(|url,_|deny_new_window(url))",
+                ".on_new_window(|url,_|ifonly_own_origin(&url){NewWindowResponse::Allow}else{deny_new_window(url)})",
+            ),
+            (
+                ".on_new_window(|url,_|deny_new_window(url)).build()",
+                ".on_new_window(|url,_|deny_new_window(url)).on_navigation(|_|true).build()",
+            ),
+            (
+                ".on_new_window(|url,_|deny_new_window(url)).build()",
+                ".on_new_window(|url,_|deny_new_window(url)).on_new_window(|_,_|NewWindowResponse::Allow).build()",
+            ),
+        ] {
+            let changed_source = source.replace(registered, changed);
+            assert_ne!(
+                changed_source, source,
+                "fixture did not change {registered}"
+            );
+            assert!(
+                !production_guards_are_wired(&changed_source),
+                "accepted changed registration: {changed}"
+            );
         }
     }
 
