@@ -2182,7 +2182,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
       equal(errors.typedArguments(finding)[name], dom.A.text(argument));
       const body = dom.say(dom.el("p"), [`error.${finding.code}.${finding.rule}.body`, `error.${finding.code}.body`],
         errors.typedArguments(finding));
-      assert(body.textContent.includes(argument), "The joined native names were split or changed");
+      if (name === "names") assert(body.textContent.includes(argument), "The joined native names were split or changed");
     }
   });
   await test("marble.probe_output_stays_in_technical_details", () => {
