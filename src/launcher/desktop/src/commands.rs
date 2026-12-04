@@ -1268,11 +1268,6 @@ mod tests {
                     entry["args"].clone(),
                 )
             })
-            .filter(|(command, _)| COMMANDS.contains(&command.as_str()))
-            .chain([
-                ("ui_ready".into(), json!({})),
-                ("selfcheck_states".into(), json!({})),
-            ])
             .collect()
     }
 

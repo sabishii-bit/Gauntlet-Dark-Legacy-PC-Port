@@ -194,6 +194,8 @@ pub(crate) mod tests {
     fn arguments() -> Value {
         json!([
             {"command": "session_open", "args": {}},
+            {"command": "ui_ready", "args": {}},
+            {"command": "selfcheck_states", "args": {}},
             {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::Installation}},
             {"command": "folder_open", "args": {"path": FOLDER, "purpose": Purpose::InstallDestination}},
             {"command": "pick_source", "args": {"slot": Slot::Gamecube}},
@@ -312,8 +314,10 @@ pub(crate) mod tests {
             let args = call["args"].as_object().unwrap();
             let keys: Vec<_> = args.keys().map(String::as_str).collect();
             match call["command"].as_str().unwrap() {
-                "session_open" | "game_status" | "install_default" | "install_locate"
-                | "pick_folder" | "license_texts" => assert!(keys.is_empty()),
+                "session_open" | "ui_ready" | "selfcheck_states" | "game_status"
+                | "install_default" | "install_locate" | "pick_folder" | "license_texts" => {
+                    assert!(keys.is_empty());
+                }
                 "install_inspect" => {
                     assert_eq!(keys, ["path"]);
                     let _: String = serde_json::from_value(args["path"].clone()).unwrap();

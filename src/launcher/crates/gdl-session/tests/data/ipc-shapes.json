@@ -3308,6 +3308,14 @@
       "command": "session_open"
     },
     {
+      "args": {},
+      "command": "ui_ready"
+    },
+    {
+      "args": {},
+      "command": "selfcheck_states"
+    },
+    {
       "args": {
         "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
         "purpose": "installation"
