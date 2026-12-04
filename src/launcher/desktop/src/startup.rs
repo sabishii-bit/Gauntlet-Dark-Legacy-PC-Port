@@ -89,6 +89,73 @@ struct WindowStart {
     own_path: Option<PathBuf>,
 }
 
+/// The context and session retain one folder choice across Tauri's setup boundary.
+struct PreparedWindow {
+    context: tauri::Context<tauri::Wry>,
+    session: WindowStart,
+}
+
+struct SessionFolders {
+    home: PathBuf,
+    config: PathBuf,
+    local: PathBuf,
+}
+
+fn prepare_window(
+    start: WindowStart,
+    context: impl FnOnce() -> tauri::Context<tauri::Wry>,
+) -> Result<PreparedWindow, StartRefusal> {
+    require_window_mode(&start.args)?;
+    let mut context = context();
+    if let Some(folders) = &start.folders {
+        folders.apply(&mut context);
+    }
+    Ok(PreparedWindow {
+        context,
+        session: start,
+    })
+}
+
+impl WindowStart {
+    /// Native paths are resolved only when no explicit scratch folders were selected.
+    fn into_session(
+        self,
+        fallback: impl FnOnce() -> tauri::Result<SessionFolders>,
+        feed: FeedConfig,
+        log: &PanicLog,
+    ) -> tauri::Result<Session> {
+        let folders = match self.folders {
+            Some(folders) => SessionFolders {
+                home: folders.home,
+                config: folders.config,
+                local: folders.local,
+            },
+            None => fallback()?,
+        };
+        let session = Session::new(
+            SessionEnv {
+                running: running(),
+                commit: option_env!("GDL_COMMIT"),
+                features: FEATURES,
+                platform: Platform::of_this_build(),
+                web_engine: self.web_engine,
+                own: self.own,
+                own_path: self.own_path,
+                home: folders.home,
+                config_dir: folders.config,
+                local_data_dir: folders.local,
+                environment: self.environment,
+                feed,
+                now: SystemTime::now,
+            },
+            &self.args,
+            self.hint,
+        );
+        install_session_log(log, session.log().clone());
+        Ok(session)
+    }
+}
+
 /// Only these operations depend on this process or its window runtime. The dispatcher and
 /// refusals stay the same when tests supply answers without touching the desktop.
 trait System {
@@ -462,11 +529,7 @@ impl System for Native {
         handing_over::sweep_retired(root, &running()).map_err(|error| error.to_string())
     }
     fn window(&mut self, start: WindowStart) -> Result<(), StartRefusal> {
-        require_window_mode(&start.args)?;
-        let mut context = crate::context();
-        if let Some(folders) = &start.folders {
-            folders.apply(&mut context);
-        }
+        let PreparedWindow { context, session } = prepare_window(start, crate::context)?;
         let panic_log = self.log.clone();
         tauri::Builder::default()
             .plugin(tauri_plugin_single_instance::init(|_app, _args, _cwd| {}))
@@ -478,37 +541,20 @@ impl System for Native {
                     .build(),
             )
             .setup(move |app| {
-                let (home, config_dir, local_data_dir) = match start.folders {
-                    Some(folders) => (folders.home, folders.config, folders.local),
-                    None => (
-                        app.path().home_dir()?,
-                        app.path().app_config_dir()?,
-                        app.path().app_local_data_dir()?,
-                    ),
-                };
-                let session = Session::new(
-                    SessionEnv {
-                        running: running(),
-                        commit: option_env!("GDL_COMMIT"),
-                        features: FEATURES,
-                        platform: Platform::of_this_build(),
-                        web_engine: start.web_engine,
-                        own: start.own,
-                        own_path: start.own_path,
-                        home,
-                        config_dir,
-                        local_data_dir,
-                        environment: start.environment,
-                        feed: FeedConfig::github(
-                            env!("GDL_VERSION"),
-                            gdl_session::updating::system_proxies(),
-                        ),
-                        now: SystemTime::now,
+                let session = session.into_session(
+                    || {
+                        Ok(SessionFolders {
+                            home: app.path().home_dir()?,
+                            config: app.path().app_config_dir()?,
+                            local: app.path().app_local_data_dir()?,
+                        })
                     },
-                    &start.args,
-                    start.hint,
-                );
-                install_session_log(&panic_log, session.log().clone());
+                    FeedConfig::github(
+                        env!("GDL_VERSION"),
+                        gdl_session::updating::system_proxies(),
+                    ),
+                    &panic_log,
+                )?;
                 app.manage(session);
                 Ok(())
             })
@@ -731,7 +777,9 @@ mod tests {
             assert!(system.steps.contains(&"webview"));
             let start = system.opened.unwrap();
             // A native run cannot use the ordinary profile for a privileged special mode.
-            assert!(require_window_mode(&start.args).is_err());
+            assert!(
+                prepare_window(start, || panic!("refused before context preparation")).is_err()
+            );
         }
     }
 
@@ -939,41 +987,150 @@ mod tests {
 
     #[test]
     fn user_folders_root_every_per_user_path() {
-        let root = tempfile::tempdir().unwrap();
+        use std::cell::Cell;
+
+        use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("scratch");
+        let fallback = temp.path().join("fallback");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&fallback).unwrap();
         let mut system = Recorded::new(&["--user-folders"]);
-        system.args.push(root.path().into());
+        system.args.push(root.clone().into());
         assert_eq!(dispatch(&mut system), 0);
-        let folders = system.opened.unwrap().folders.unwrap();
+
+        // A configured profile or app directory cannot displace the explicit scratch root.
         let mut context = crate::context();
-        folders.apply(&mut context);
-        let Some(tauri::utils::config::AppDirectoriesOverride::Directories(overrides)) =
+        context.config_mut().app.app_directories_override =
+            Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
+                config: Some(fallback.clone()),
+                data: Some(fallback.clone()),
+                local_data: Some(fallback.clone()),
+                cache: Some(fallback.clone()),
+                log: Some(fallback.clone()),
+            }));
+        for window in &mut context.config_mut().app.windows {
+            window.data_directory = Some("other-profile".into());
+        }
+        let PreparedWindow { context, session } =
+            prepare_window(system.opened.unwrap(), || context).unwrap();
+        let Some(AppDirectoriesOverride::Directories(overrides)) =
             &context.config().app.app_directories_override
         else {
             panic!("app folders not overridden")
         };
-        for path in [
-            &folders.home,
-            &folders.config,
-            &folders.local,
-            overrides.config.as_ref().unwrap(),
-            overrides.data.as_ref().unwrap(),
-            overrides.local_data.as_ref().unwrap(),
-            overrides.cache.as_ref().unwrap(),
-            overrides.log.as_ref().unwrap(),
+        let folders = session.folders.as_ref().unwrap();
+        for (path, name) in [
+            (&folders.home, "home"),
+            (&folders.config, "config"),
+            (&folders.local, "local-data"),
+            (overrides.config.as_ref().unwrap(), "config"),
+            (overrides.data.as_ref().unwrap(), "data"),
+            (overrides.local_data.as_ref().unwrap(), "local-data"),
+            (overrides.cache.as_ref().unwrap(), "cache"),
+            (overrides.log.as_ref().unwrap(), "logs"),
         ] {
-            assert!(path.starts_with(root.path()), "{}", path.display());
+            assert_eq!(path, &root.join(name));
             assert!(path.is_dir());
         }
+        // With no per-window override, Tauri uses the app local-data directory for its profile.
         for window in &context.config().app.windows {
             assert_eq!(window.data_directory, None);
         }
         fs::write(folders.home.join("kept.txt"), "keep").unwrap();
-        let again = UserFolders::prepare(root.path()).unwrap();
-        assert_eq!(again.home, folders.home);
+
+        let mut native = Native {
+            log: Arc::new(Mutex::new(StartupLog::new())),
+        };
+        native.log(Level::Warn, "before isolated session");
+        let used_fallback = Cell::new(false);
+        let session = session
+            .into_session(
+                || {
+                    used_fallback.set(true);
+                    Ok(SessionFolders {
+                        home: fallback.join("home"),
+                        config: fallback.join("config"),
+                        local: fallback.join("local-data"),
+                    })
+                },
+                FeedConfig::github(env!("GDL_VERSION"), gdl_release::ProxySettings::default()),
+                &native.log,
+            )
+            .unwrap();
+        assert!(!used_fallback.get());
+        assert!(
+            session
+                .prefs_set(gdl_session::view::input::PrefsPatch {
+                    text_size: Some(1.5),
+                })
+                .unwrap()
+                .writable
+        );
+        let prefs: serde_json::Value = serde_json::from_slice(
+            &fs::read(root.join("config").join(gdl_session::prefs::PREFS_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(prefs["textSize"], 1.5);
+        native.log(Level::Info, "after isolated session");
+        let logs: Vec<_> = fs::read_dir(root.join("local-data").join("logs"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(logs.len(), 1);
+        let text = fs::read_to_string(&logs[0]).unwrap();
+        for message in ["before isolated session", "after isolated session"] {
+            assert_eq!(text.matches(message).count(), 1, "{text}");
+        }
+        assert_eq!(fs::read_dir(&fallback).unwrap().count(), 0);
+
+        let again = UserFolders::prepare(&root).unwrap();
+        assert_eq!(again.home, root.join("home"));
         assert_eq!(
             fs::read_to_string(again.home.join("kept.txt")).unwrap(),
             "keep"
         );
+    }
+
+    #[test]
+    fn an_ordinary_start_uses_the_supplied_fallback_folders() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let config = root.path().join("config");
+        let local = root.path().join("local");
+        for path in [&home, &config, &local] {
+            fs::create_dir(path).unwrap();
+        }
+        let mut system = Recorded::new(&[]);
+        assert_eq!(dispatch(&mut system), 0);
+        let context = crate::context();
+        let before = serde_json::to_value(context.config()).unwrap();
+        let PreparedWindow { context, session } =
+            prepare_window(system.opened.unwrap(), || context).unwrap();
+        assert_eq!(serde_json::to_value(context.config()).unwrap(), before);
+        let log = Arc::new(Mutex::new(StartupLog::new()));
+        let session = session
+            .into_session(
+                || {
+                    Ok(SessionFolders {
+                        home,
+                        config: config.clone(),
+                        local: local.clone(),
+                    })
+                },
+                FeedConfig::github(env!("GDL_VERSION"), gdl_release::ProxySettings::default()),
+                &log,
+            )
+            .unwrap();
+        session
+            .prefs_set(gdl_session::view::input::PrefsPatch {
+                text_size: Some(1.25),
+            })
+            .unwrap();
+        session.log().line(Level::Info, "ordinary session");
+        assert!(config.join(gdl_session::prefs::PREFS_FILE).is_file());
+        assert_eq!(fs::read_dir(local.join("logs")).unwrap().count(), 1);
     }
 
     #[test]
