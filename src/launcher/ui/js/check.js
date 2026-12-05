@@ -8,9 +8,10 @@ import * as strings from "./strings.js";
 export const FONT_SAMPLES = Object.freeze({ "GDL AJ": "Gauntlet", "GDL Fig": "1036", "GDL Point": "." });
 const CONTROLS = "button, input, select, textarea, [tabindex]";
 const TARGET_RADIUS = 22;
+/** The engines lay out in 64ths of a device pixel and take a hit-test point to that grid. */
+const LAYOUT_UNIT = 1 / 64;
 const LAYOUT_SLOP = 1;
 const MIN_VISIBLE_LINES = 2;
-const FLOAT_BYTES = 8;
 const SCREEN_READER_BOX = 1;
 /** Match the native whole-second bounds; progress and focus have fixed sampling cues. */
 const MAX_MEASURE_SECONDS = 120;
@@ -19,18 +20,8 @@ const PROGRESS_TICK = 100;
 const LONG_FRAME = 50;
 /** A stalled frame stream must fail shortly after its requested sampling span. */
 const FRAME_WAIT = 1_000;
-const coordinateBits = new DataView(new ArrayBuffer(FLOAT_BYTES));
 let shownView = null;
 let cancelMeasure = null;
-
-function inward(value, centre) {
-  if (value === centre) return value;
-  if (value === 0) return centre > 0 ? Number.MIN_VALUE : -Number.MIN_VALUE;
-  coordinateBits.setFloat64(0, value);
-  const step = (value > 0) === (centre > value) ? 1n : -1n;
-  coordinateBits.setBigUint64(0, coordinateBits.getBigUint64(0) + step);
-  return coordinateBits.getFloat64(0);
-}
 
 function hidden(node) {
   for (let ancestor = node; ancestor; ancestor = ancestor.parentElement) {
@@ -76,6 +67,42 @@ function outside(rect, bounds) {
       || rect.top < bounds.top - LAYOUT_SLOP || rect.bottom > bounds.bottom + LAYOUT_SLOP);
 }
 
+/** The box that takes a target's pointer: its own, joined by an `::after` that extends it. */
+function hitBox(node, rect) {
+  const after = getComputedStyle(node, "::after");
+  if (after.content === "none" || after.display === "none" || after.pointerEvents === "none"
+      || after.position !== "absolute" || getComputedStyle(node).position === "static") return rect;
+  // The positioned target is the containing block, so the insets are from its padding box.
+  const style = getComputedStyle(node);
+  const left = rect.left + parseFloat(style.borderLeftWidth) + parseFloat(after.left);
+  const top = rect.top + parseFloat(style.borderTopWidth) + parseFloat(after.top);
+  const right = rect.right - parseFloat(style.borderRightWidth) - parseFloat(after.right);
+  const bottom = rect.bottom - parseFloat(style.borderBottomWidth) - parseFloat(after.bottom);
+  if (![left, top, right, bottom].every(Number.isFinite) || right <= left || bottom <= top) return rect;
+  return { left: Math.min(rect.left, left), top: Math.min(rect.top, top),
+    right: Math.max(rect.right, right), bottom: Math.max(rect.bottom, bottom) };
+}
+
+/** Whether a target takes the pointer over the whole square of `TARGET_RADIUS` about its centre. */
+function targetHolds(node) {
+  const rect = node.getBoundingClientRect();
+  if (!rect.width || !rect.height) return false;
+  const x = (rect.left + rect.right) / 2;
+  const y = (rect.top + rect.bottom) / 2;
+  const pixel = 1 / devicePixelRatio;
+  const unit = LAYOUT_UNIT * pixel;
+  // Layout decides the size: a hit test cannot see where a target's last pixel ends.
+  const box = hitBox(node, rect);
+  if (box.left > x - TARGET_RADIUS + unit || box.right < x + TARGET_RADIUS - unit
+      || box.top > y - TARGET_RADIUS + unit || box.bottom < y + TARGET_RADIUS - unit) return false;
+  // A point hit test answers for the device pixel whose top-left corner is the point, so each
+  // probe names one of the square's outermost pixels, a layout unit in from its neighbours.
+  const near = TARGET_RADIUS - unit;
+  const far = TARGET_RADIUS - pixel - unit;
+  const probes = [[x, y], [x - near, y], [x + far, y], [x, y - near], [x, y + far]];
+  return probes.every(([left, top]) => node.contains(document.elementFromPoint(left, top)));
+}
+
 function layoutAudit(root, main, sheets, words, controls) {
   const sheet = main?.getBoundingClientRect();
   if (!sheet?.width || !sheet.height) return { layout: false };
@@ -89,14 +116,7 @@ function layoutAudit(root, main, sheets, words, controls) {
     try {
       // Probe every active target, including those reached by scrolling a narrow page.
       node.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
-      const rect = node.getBoundingClientRect();
-      if (!rect.width || !rect.height) { missedTargets.push(identity(node)); continue; }
-      const x = (rect.left + rect.right) / 2;
-      const y = (rect.top + rect.bottom) / 2;
-      // The right and bottom edges are exclusive; move inward by floating-point precision only.
-      const probes = [[x, y], [inward(x - TARGET_RADIUS, x), y], [inward(x + TARGET_RADIUS, x), y],
-        [x, inward(y - TARGET_RADIUS, y)], [x, inward(y + TARGET_RADIUS, y)]];
-      if (probes.some(([left, top]) => !node.contains(document.elementFromPoint(left, top)))) missedTargets.push(identity(node));
+      if (!targetHolds(node)) missedTargets.push(identity(node));
     } finally {
       for (const scroll of scrolls.reverse()) {
         scroll.node.scrollLeft = scroll.left;

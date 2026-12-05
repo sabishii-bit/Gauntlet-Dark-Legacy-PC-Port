@@ -507,33 +507,83 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     }
   });
 
-  await test("render.target_probes_stay_inside_an_origin_aligned_44_pixel_target", async () => {
+  await test("render.target_probes_name_the_outermost_device_pixels_of_a_44_pixel_square", async () => {
     await window.gdlCheck.show(base);
     const main = root().querySelector("main");
     const target = dom.el("button", { id: "synthetic-target", class: "gdl-floor" }, "synthetic");
+    const later = dom.el("div");
     main.append(target);
     const originalPoint = document.elementFromPoint;
     const originalRect = main.getBoundingClientRect;
+    const originalRatio = Object.getOwnPropertyDescriptor(window, "devicePixelRatio");
     let size = 44;
-    const probes = [];
+    let ratio = 1;
+    let cover = null;
+    let probes = [];
+    const meets = (box, left, top, right, bottom) => left < box.right && right > box.left && top < box.bottom && bottom > box.top;
     main.getBoundingClientRect = () => ({ left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 });
     target.getBoundingClientRect = () => ({ left: 0, top: 0, right: size, bottom: size, width: size, height: size });
     target.scrollIntoView = () => {};
+    Object.defineProperty(window, "devicePixelRatio", { configurable: true, get: () => ratio });
+    // The engines' answer: the device pixel whose corner is the point, floored to their 1/64 grid,
+    // under boxes painted later across the target's right and bottom edges.
     document.elementFromPoint = (x, y) => {
       probes.push([x, y]);
-      return x >= 0 && y >= 0 && x < size && y < size ? target : null;
+      const [left, top] = [x, y].map(value => Math.floor(value * ratio * 64) / 64 / ratio);
+      const [right, bottom] = [left + 1 / ratio, top + 1 / ratio];
+      if (cover && meets(cover, left, top, right, bottom)) return later;
+      if (right > size || bottom > size) return later;
+      return meets({ left: 0, top: 0, right: size, bottom: size }, left, top, right, bottom) ? target : null;
+    };
+    const missed = () => {
+      probes = [];
+      return window.gdlCheck.audit().missedTargets.includes(target.id);
     };
     try {
-      assert(!window.gdlCheck.audit().missedTargets.includes(target.id), "A 44-pixel target failed at its exclusive edge");
-      assert(probes.some(([x]) => x > 43 && x < 44), "The right-edge probe did not move inward");
-      assert(probes.some(([, y]) => y > 43 && y < 44), "The bottom-edge probe did not move inward");
+      for (ratio of [1, 1.25, 2.25]) {
+        assert(!missed(), `A 44-pixel target beside later boxes failed at a device pixel ratio of ${ratio}`);
+        const pixel = 1 / ratio;
+        assert(probes.some(([x]) => x + pixel <= 44 && x + pixel > 44 - pixel / 2), "The right probe left the last pixel column");
+        assert(probes.some(([, y]) => y + pixel <= 44 && y + pixel > 44 - pixel / 2), "The bottom probe left the last pixel row");
+        assert(probes.some(([x]) => x >= 0 && x < pixel / 2), "The left probe left the first pixel column");
+      }
+      ratio = 1;
       size = 43.5;
-      assert(window.gdlCheck.audit().missedTargets.includes(target.id), "An undersized target escaped the audit");
+      assert(missed(), "An undersized target escaped the audit");
+      size = 44;
+      cover = { left: 43.5, top: 0, right: 44, bottom: 44 };
+      assert(missed(), "A target covered along its last pixel column escaped the audit");
+      cover = { left: 0, top: 0, right: 44, bottom: 0.5 };
+      assert(missed(), "A target covered along its first pixel row escaped the audit");
     } finally {
       document.elementFromPoint = originalPoint;
       main.getBoundingClientRect = originalRect;
+      if (originalRatio) Object.defineProperty(window, "devicePixelRatio", originalRatio);
+      else delete window.devicePixelRatio;
       target.remove();
     }
+  });
+
+  await test("render.adjacent_44_pixel_targets_hold_and_a_shorter_one_fails_in_the_engine", async () => {
+    await window.gdlCheck.show(base);
+    const scroller = root().querySelector(".gdl-scroller");
+    const styled = (node, declarations) => {
+      for (const [name, value] of Object.entries(declarations)) node.style.setProperty(name, value);
+      return node;
+    };
+    // A fractional start puts the shared edges between device pixels, as real stacks do.
+    const column = styled(dom.el("div"), { display: "flex", "flex-direction": "column", "align-items": "center",
+      "margin-top": "0.3px" });
+    const control = (id, height) => styled(dom.el("button", { id, type: "button" }, id), { flex: "none",
+      width: "120px", height: `${height}px`, margin: "0", padding: "0", border: "0" });
+    column.append(control("synthetic-upper", 44), control("synthetic-lower", 44), control("synthetic-short", 43.5));
+    scroller.append(column);
+    try {
+      const audit = window.gdlCheck.audit();
+      if (!audit.layout) return "skipped: no layout";
+      equal(["synthetic-upper", "synthetic-lower", "synthetic-short"].filter(id => audit.missedTargets.includes(id)),
+        ["synthetic-short"]);
+    } finally { column.remove(); }
   });
 
   await test("render.startup_awaits_listeners_and_reconciles_snapshot_events", async () => {
