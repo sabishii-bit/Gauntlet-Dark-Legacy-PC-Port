@@ -746,3 +746,15 @@ fn the_faces_are_declared_as_approved() {
         }
     }
 }
+
+#[test]
+fn the_dialog_art_never_widens_its_dialog() {
+    // The paper's overhang would otherwise widen every dialog into a sideways scroll.
+    let components = stylesheet("components.css");
+    assert_eq!(
+        components
+            .declaration(".gdl-dialog-scroll > .gdl-art", "overflow-x")
+            .value,
+        "clip"
+    );
+}

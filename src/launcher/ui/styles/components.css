@@ -288,6 +288,9 @@
   width: min(var(--dialog-width), calc(100vw - var(--dialog-gutter)));
   padding: calc(var(--lip-h) * .9) 9% var(--dialog-bottom);
 }
+/* The dialog already clips its paper's overhang at its sides; clipping the art itself keeps that
+   overhang from widening the dialog, which would otherwise scroll sideways and show a scrollbar. */
+.gdl-dialog-scroll > .gdl-art { overflow-x: clip; }
 
 .gdl-wordmark {
   font-size: var(--size-wordmark);
