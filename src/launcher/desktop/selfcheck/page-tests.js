@@ -3531,7 +3531,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
   });
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selectionText }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selectionText, waitForText }) => {
   const [store, router, ipc, welcome, about] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -3908,6 +3908,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selec
         await settled();
         equal(read.getAttribute("aria-expanded"), "true");
         const frame = document.getElementById(read.getAttribute("aria-controls"));
+        // A response body is read in tasks of the engine's own, so wait for the text itself.
+        await waitForText(frame, "  <notice>\nexact text\n");
         equal(frame.querySelector(".gdl-tech").textContent, "  <notice>\nexact text\n");
         equal(frame.querySelector("notice"), null);
       }
