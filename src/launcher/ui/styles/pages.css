@@ -209,6 +209,9 @@ span.gdl-status:hover { color: var(--on-dark); text-shadow: none; }
    whatever wraps under it starts on the words' own edge, inside their floor. */
 .gdl-source-choices > :first-child { margin-left: calc(-1 * var(--step-choice-pad)); }
 .gdl-source-choices .gdl-item { --px: var(--step-choice-pad); }
+/* A link among the choices keeps its whole target in flow, so it never reaches over the item
+   above it or the words below once it wraps. */
+.gdl-source-choices > .gdl-link { min-height: var(--control-target); }
 .gdl-w2 .gdl-item, .gdl-w2 .gdl-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .gdl-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label change" "path path" "checking checking"; gap: 0 var(--folder-gap); align-items: baseline; }
 .gdl-folder-label { grid-area: label; }
