@@ -410,6 +410,17 @@ fn window(system: &mut impl System, start: Start) -> u8 {
     }
 }
 
+/// An isolated run's result is its report's: a folder the system still held after the wait is
+/// logged as left behind, never reported as a window that failed to start.
+fn left_behind(root: &Path, finished: io::Result<()>, log: &mut impl FnMut(Level, &str)) {
+    if let Err(error) = finished {
+        log(
+            Level::Warn,
+            &format!("The check's folder was left behind: {error} at path {root:?}"),
+        );
+    }
+}
+
 fn failed(detail: impl std::fmt::Display) -> StartRefusal {
     StartRefusal::WindowFailed {
         detail: detail.to_string().into_boxed_str(),
@@ -706,18 +717,23 @@ impl System for Native {
                 forwarding.finish();
                 window_state.finish();
                 if let Some(check) = &check {
-                    check.finish().map_err(failed)?;
+                    left_behind(check.root(), check.finish(), &mut |level, text| {
+                        self.log(level, text);
+                    });
                 }
                 return Err(failed(error));
             }
         };
-        // Returning from the event loop releases the web view before its temporary profile.
+        // The folders the web view used are removed after the loop, once its window is gone and
+        // its processes let go of them.
         let code =
             u8::try_from(app.run_return(crate::window::on_event)).unwrap_or(headless::EXIT_REFUSED);
         forwarding.finish();
         window_state.finish();
         if let Some(check) = &check {
-            check.finish().map_err(failed)?;
+            left_behind(check.root(), check.finish(), &mut |level, text| {
+                self.log(level, text);
+            });
         }
         match refusal
             .lock()
@@ -963,6 +979,29 @@ mod tests {
             check.finish().unwrap();
             assert!(!check.root().exists());
         }
+    }
+
+    #[test]
+    fn a_check_folder_left_behind_is_a_warning_not_a_window_refusal() {
+        let root = Path::new("check-folder");
+        let mut lines = Vec::new();
+        left_behind(root, Ok(()), &mut |level, text: &str| {
+            lines.push((level, text.to_owned()));
+        });
+        assert!(lines.is_empty());
+        left_behind(
+            root,
+            Err(io::Error::from_raw_os_error(32)),
+            &mut |level, text: &str| lines.push((level, text.to_owned())),
+        );
+        assert_eq!(lines.len(), 1);
+        assert!(matches!(lines[0].0, Level::Warn));
+        assert!(lines[0].1.contains("check-folder"));
+        assert!(
+            lines[0]
+                .1
+                .contains(&io::Error::from_raw_os_error(32).to_string())
+        );
     }
 
     #[test]
