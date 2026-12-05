@@ -1641,7 +1641,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
             assert(host.querySelector(".gdl-error .gdl-tech").textContent.includes(failure.detail),
               "The original refusal disappeared after choosing");
             if (outcome === "empty") {
-              assert(host.textContent.includes(words("page.w1.locate.none", { folder: dom.A.path(chosen) })),
+              assert(host.textContent.includes(words("common.locate.none", { folder: dom.A.path(chosen) })),
                 "The empty location was not explained");
               action(`${errorId}-install-there`, host).click(); await settled();
               equal(store.state.install.folder, chosen); equal(routes, ["w2"]);
@@ -3357,7 +3357,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       ["page.w1.title.top", "w1 Gauntlet", 64],
       ["page.w1.title.bottom", "w1 Dark Legacy", 34],
       ["page.w1.install", "Install", 40],
-      ["page.w1.installed", "I already have it installed", 34],
       ["page.w2.title", "w2 Install title", 42],
       ["page.w2.install", "Install", 38],
       ["page.w2.step1", "step Your disc image", 34],
@@ -3587,11 +3586,12 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
 });
 
 window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTurn, selectionText, waitForText }) => {
-  const [store, router, ipc, welcome, about] = await Promise.all([
+  const [store, router, ipc, welcome, install, about] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
     import(new URL("js/ipc.js", location.href)),
     import(new URL("js/pages/w1.js", location.href)),
+    import(new URL("js/pages/w2.js", location.href)),
     import(new URL("js/pages/w17.js", location.href)),
   ]);
   const states = await ipc.call("selfcheck_states");
@@ -3686,18 +3686,23 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     }
   });
 
-  await test("welcome.a_cancelled_location_keeps_the_page_and_its_choice", async () => {
-    const calls = [];
-    await mounted(welcome, base, { bridge: { call: async (name, args = {}) => {
-      calls.push({ name, args }); return { chosen: null, found: null };
-    } } }, async host => {
-      const before = copy(store.state.ui.locate);
-      action("installed", host).click();
-      await settled();
-      equal(calls, [{ name: "install_locate", args: {} }]);
-      equal(router.current().id, "w1");
-      equal(store.state.ui.locate, before);
-    });
+  await test("welcome.offers_install_and_details_alone", async () => {
+    const removed = key => key === "page.w1.installed" || key.startsWith("page.w1.locate.")
+      || key.startsWith("common.locate.");
+    equal(["page.w1.installed", "page.w1.locate.none", "page.w1.locate.installThere"].filter(key => strings.has(key)), []);
+    equal(states.filter(view => view.id === "w1-locate-none"), []);
+    const chosen = "/synthetic/<chosen> folder";
+    for (const view of states.filter(view => view.page === "W1")) {
+      // Other pages still leave an empty folder choice behind; welcome offers nothing for it.
+      for (const locate of [null, { chosen, found: null }]) {
+        await window.gdlCheck.show({ ...copy(view), locate });
+        equal([...root().querySelectorAll("main button")].map(button => button.dataset.focus), ["install", "details"]);
+        equal(root().querySelectorAll("main .gdl-pair, main .gdl-path").length, 0);
+        assert(!root().querySelector("main").textContent.includes("/synthetic/"), "Welcome named a chosen folder");
+        equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(removed), []);
+      }
+    }
+    await window.gdlCheck.show(base);
   });
 
   await test("welcome.a_missing_suggestion_reads_the_default_before_leaving", async () => {
@@ -3715,67 +3720,33 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     });
   });
 
-  await test("welcome.a_refused_chooser_keeps_its_offered_retry", async () => {
-    let attempts = 0;
-    const failure = { code: "internal", rule: "refused", args: {}, actions: ["retry"], detail: "synthetic chooser refusal" };
-    await mounted(welcome, base, { bridge: { call: async () => {
-      attempts += 1;
-      if (attempts === 1) throw failure;
-      return { chosen: null, found: null };
-    } } }, async host => {
-      action("installed", host).click();
+  await test("welcome.choose_folder_opens_install_to_choose", async () => {
+    const view = copy(base);
+    view.session.start.suggested = null;
+    const failure = { code: "folder.notDirectory", rule: "notDirectory", args: { path: "/synthetic/default" },
+      actions: ["chooseFolder", "useDefaultFolder"], detail: "Synthetic default folder refusal" };
+    const calls = [];
+    const before = ipc.calls().length;
+    await mounted(welcome, view, { bridge: { call: async name => { calls.push(name); throw failure; } } }, async host => {
+      action("install", host).click();
       await settled();
-      assert(host.querySelector('[role="alert"]'), "A refused chooser remained silent");
+      assert(host.querySelector('[role="alert"]'), "A refused default folder remained silent");
       equal(host.querySelectorAll(".is-sel").length, 1);
-      action("w1-error-retry", host).click();
+      action("w1-error-chooseFolder", host).click();
       await settled();
-      equal(attempts, 2);
-      equal(host.querySelector('[role="alert"]'), null);
-      equal(router.current().id, "w1");
-    });
-  });
-
-  await test("welcome.a_chosen_empty_folder_offers_install_there", async () => {
-    const chosen = "/synthetic/<chosen> folder";
-    await mounted(welcome, base, { bridge: { call: async () => ({ chosen, found: null }) } }, async host => {
-      action("installed", host).click();
-      await settled();
-      equal(store.state.ui.locate, { chosen, found: null });
-      equal(root().querySelector(".gdl-path").textContent, chosen);
-      equal(root().querySelector("chosen"), null);
-      action("install-there").click();
+      equal(calls, ["install_default"]);
       equal(router.current().id, "w2");
-      equal(store.state.install.folder, chosen);
-    });
-  });
-
-  await test("welcome.a_found_installation_routes_every_folder_mode", async () => {
-    for (const [id, mode, destination] of [["w1", "install", "w1"], ["w5-update-bundled", "update", "w5"],
-      ["w5-older-launcher", "olderLauncher", "w5"], ["w5-launch", "launch", "w5"],
-      ["w13-install-rolled-back", "recover", "w13"], ["w14-receiptInvalid", "invalid", "w14"],
-      ["w14-alphaInstall", "alphaFolder", "w14"]]) {
-      const view = states.find(state => state.id === id);
-      const found = copy(view.folder ?? view.session.start);
-      equal(found.mode, mode);
-      await mounted(welcome, base, { bridge: { call: async () => ({ chosen: found.path, found }) } }, async host => {
-        action("installed", host).click();
-        await settled();
-        equal(router.current().id, destination);
-        equal(store.state.folder, found);
-      });
-    }
-  });
-
-  await test("welcome.a_late_location_cannot_replace_the_page_left_behind", async () => {
-    let finish;
-    await mounted(welcome, base, { bridge: { call: () => new Promise(resolve => { finish = resolve; }) } }, async host => {
-      action("installed", host).click();
       router.go("w17");
-      const folder = store.state.folder;
-      finish({ chosen: "/synthetic/late", found: { ...copy(folder), mode: "recover" } });
-      await settled();
-      equal(router.current().id, "w17");
-      assert(store.state.folder === folder, "A late folder reply replaced the current folder");
+      const asked = store.state.history.at(-1);
+      equal(asked, { id: "w2", params: { action: "chooseFolder" } });
+      equal(ipc.calls().slice(before).map(call => call.name)
+        .filter(name => ["install_default", "install_locate"].includes(name)), []);
+      // Install runs the request as its own Change..., never the default that was refused.
+      const picks = [];
+      const controller = install.createController({ checking: false,
+        bridge: { call: async name => { picks.push(name); return null; } } });
+      try { controller.mount(asked.params); await settled(); } finally { controller.dispose(); }
+      equal(picks, ["pick_folder"]);
     });
   });
 

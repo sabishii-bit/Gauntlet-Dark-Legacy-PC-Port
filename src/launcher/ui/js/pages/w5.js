@@ -215,8 +215,8 @@ export function errors(controller, body, id, platform) {
       [name, () => controller.action(name, error, body)])) } });
   const located = store.state.ui.locate;
   if (located?.chosen && !located.found) block.append(
-    say(el("p", { class: "gdl-ink gdl-small gdl-floor" }), "page.w1.locate.none", { folder: A.path(located.chosen) }),
-    stack([item("page.w1.locate.installThere", { focus: `${id}-install-there`,
+    say(el("p", { class: "gdl-ink gdl-small gdl-floor" }), "common.locate.none", { folder: A.path(located.chosen) }),
+    stack([item("common.locate.installThere", { focus: `${id}-install-there`,
       onActivate: () => controller.install(located.chosen) })]));
   return block;
 }

@@ -318,40 +318,29 @@ fn problem(
 }
 
 fn welcome_states() -> Vec<PageState> {
-    [
-        "w1",
-        "w1-details",
-        "w1-locate-none",
-        "w1-known-installations",
-    ]
-    .into_iter()
-    .map(|id| {
-        let mut state = page(id, PageId::W1, empty_folder());
-        match id {
-            "w1-details" => {
-                state.ui = Some(PageUi {
-                    details_open: Some(true),
-                    ..PageUi::default()
-                })
+    ["w1", "w1-details", "w1-known-installations"]
+        .into_iter()
+        .map(|id| {
+            let mut state = page(id, PageId::W1, empty_folder());
+            match id {
+                "w1-details" => {
+                    state.ui = Some(PageUi {
+                        details_open: Some(true),
+                        ..PageUi::default()
+                    })
+                }
+                "w1-known-installations" => {
+                    state.session.installations = vec![KnownInstallationView {
+                        path: FOLDER.into(),
+                        state: KnownState::Installed,
+                        last_used: Some(TIME.into()),
+                    }]
+                }
+                _ => {}
             }
-            "w1-locate-none" => {
-                state.locate = Some(LocateResult {
-                    chosen: Some(FOLDER.into()),
-                    found: None,
-                })
-            }
-            "w1-known-installations" => {
-                state.session.installations = vec![KnownInstallationView {
-                    path: FOLDER.into(),
-                    state: KnownState::Installed,
-                    last_used: Some(TIME.into()),
-                }]
-            }
-            _ => {}
-        }
-        state
-    })
-    .collect()
+            state
+        })
+        .collect()
 }
 
 fn source(slot: Slot) -> SourceReport {
@@ -2246,7 +2235,6 @@ mod tests {
         for id in [
             "w1",
             "w1-details",
-            "w1-locate-none",
             "w1-known-installations",
             "w2-empty",
             "w2-identifying",

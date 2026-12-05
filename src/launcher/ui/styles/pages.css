@@ -12,11 +12,9 @@
   --w1-bottom-track: .09em;
   --w1-said-gap: clamp(6px, calc(14 * var(--t)), 14px);
   --w1-alpha-gap: .55em;
-  --w1-pair-gap: clamp(4px, calc(10 * var(--t)), 10px);
-  --w1-compact-gap: 10px;
+  --w1-install-gap: clamp(4px, calc(10 * var(--t)), 10px);
   --w1-install-pad: clamp(14px, calc(24 * var(--t)), 24px);
   --w1-install-bottom: clamp(3px, calc(6 * var(--t)), 6px);
-  --w1-installed-pad: clamp(10px, calc(18 * var(--t)), 18px);
   /* About separates sections more widely than the lines of one notice. */
   --about-section-gap: .75em;
   --about-line-gap: .4em;
@@ -151,7 +149,7 @@ span.gdl-status:hover { color: var(--on-dark); text-shadow: none; }
   .gdl-w5:has(#w5-older) .gdl-heading-big { line-height: 1; }
 }
 
-/* Welcome keeps its choices below either the introduction or its small print. */
+/* Welcome keeps its choices below its title and any small print. */
 .gdl-w1 { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .gdl-w1-title { margin: auto 0 0; font-weight: var(--weight); line-height: 1; text-align: center; }
 .gdl-w1-top { font-size: var(--size-w1-top); line-height: 1; letter-spacing: var(--w1-top-track); }
@@ -161,20 +159,12 @@ span.gdl-status:hover { color: var(--on-dark); text-shadow: none; }
 .gdl-w1-details { max-width: var(--w1-details-width); margin: 0 auto; text-wrap: balance; }
 .gdl-w1-details .gdl-w1-alpha { margin-top: var(--w1-alpha-gap); }
 .gdl-w1-choices { margin-bottom: auto; }
-.gdl-w1 .gdl-pair {
-  display: flex;
-  flex-direction: column;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  margin-top: var(--w1-pair-gap);
-}
 .gdl-w1-install {
   --px: var(--w1-install-pad);
   --pb: var(--w1-install-bottom);
+  margin-top: var(--w1-install-gap);
   font-size: var(--size-w1-install);
 }
-.gdl-w1-installed { --px: var(--w1-installed-pad); }
 
 /* About remains a single reading column; each notice owns its disclosure. */
 .gdl-w17 { display: flex; flex-direction: column; gap: var(--about-section-gap); min-width: 0; }
@@ -226,12 +216,3 @@ span.gdl-status:hover { color: var(--on-dark); text-shadow: none; }
 .gdl-w2-acts { width: 100%; flex-direction: row; justify-content: space-between; gap: 0 var(--folder-gap); }
 .gdl-w2-space { flex: 1; min-width: 0; text-align: left; margin: 0; }
 .gdl-w2-install { --px: var(--w2-install-pad); --pb: var(--w2-install-bottom); font-size: var(--size-install); }
-
-@media (max-width: 900px), (max-height: 620px) {
-  .gdl-w1 .gdl-pair { flex-direction: row; gap: 0 var(--w1-compact-gap); }
-}
-
-@media (max-width: 600px), (max-height: 400px) {
-  .gdl-w1 .gdl-pair { flex-direction: column; }
-  .gdl-w1 .gdl-item, .gdl-w1 .gdl-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-}

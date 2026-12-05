@@ -1,6 +1,6 @@
-/** Offers a fresh installation or a player-chosen installation from the welcome scroll. */
+/** Offers a fresh installation from the welcome scroll. */
 
-import { A, el, say } from "../dom.js";
+import { el, say } from "../dom.js";
 import * as ipc from "../ipc.js";
 import * as store from "../store.js";
 import * as router from "../router.js";
@@ -13,10 +13,10 @@ import { errorBlock } from "../components/error.js";
 /** Only welcome's inputs can replace its nodes; jobs and footer metadata cannot. */
 export function reads(state) {
   return [state.session?.start.path, state.session?.start.suggested, state.session?.startedBy,
-    state.session?.expansionsShown, state.ui.detailsOpen, state.ui.locate];
+    state.session?.expansionsShown, state.ui.detailsOpen];
 }
 
-/** Builds the welcome choices without opening a native chooser until a player asks. */
+/** Builds the welcome choices without starting native work until a player asks. */
 export function render({ session, ui, bridge = ipc }) {
   let active = true;
   let pending = false;
@@ -38,7 +38,7 @@ export function render({ session, ui, bridge = ipc }) {
       for (const selected of body.querySelectorAll(".is-sel")) selected.classList.remove("is-sel");
     }
     problems.replaceChildren(errorBlock(error, { id: "w1-error", context: { actions: {
-      retry, chooseFolder: locate, useDefaultFolder: () => install(null),
+      retry, chooseFolder, useDefaultFolder: () => install(null),
       copyDetails,
     } } }));
   }
@@ -62,23 +62,12 @@ export function render({ session, ui, bridge = ipc }) {
     }, () => install(path));
   }
 
-  function locate() {
-    void perform(async () => {
-      const located = await bridge.call("install_locate");
-      if (!valid() || !located?.chosen) return;
-      if (located.found) {
-        store.set({ folder: located.found, ui: { ...store.state.ui, locate: null } });
-        router.go(router.route({ start: located.found, job: null, hint: null }));
-      } else {
-        store.set({ ui: { ...store.state.ui, locate: located } });
-      }
-    }, locate);
+  // Install's own Change... chooses the folder; opening it plainly would retry the default that failed.
+  function chooseFolder() {
+    if (!pending && valid()) router.go("w2", { action: "chooseFolder" });
   }
 
-  if (ui.locate?.chosen && !ui.locate.found) {
-    said.append(say(el("p", { class: "gdl-ink gdl-small" }), "page.w1.locate.none",
-      { folder: A.path(ui.locate.chosen) }));
-  } else if (ui.detailsOpen) {
+  if (ui.detailsOpen) {
     said.append(el("div", { class: "gdl-w1-details gdl-ink gdl-small" }, [
       say(el("p"), "page.w1.details.needs"),
       say(el("p", { class: "gdl-w1-alpha" }), "page.w1.details.alpha"),
@@ -89,18 +78,11 @@ export function render({ session, ui, bridge = ipc }) {
   const installButton = item("page.w1.install", { selected: true, size: 40,
     className: "gdl-w1-install", focus: "install", onActivate: () => install(
       session.startedBy === "directory" ? session.start.path : session.start.suggested) });
-  const pair = el("div", { class: "gdl-pair" }, [installButton,
-    item("page.w1.installed", { className: "gdl-w1-installed", focus: "installed", onActivate: locate }),
-  ]);
   const details = item("common.details", { className: "gdl-details", focus: "details",
     expanded: Boolean(ui.detailsOpen), controls: said.id, onActivate: () => {
-      store.set({ ui: { ...store.state.ui, detailsOpen: !store.state.ui.detailsOpen, locate: null } });
+      store.set({ ui: { ...store.state.ui, detailsOpen: !store.state.ui.detailsOpen } });
     } });
-  const choices = stack([pair, details], { className: "gdl-w1-choices" });
-  if (ui.locate?.chosen && !ui.locate.found) {
-    choices.append(item("page.w1.locate.installThere", { focus: "install-there",
-      onActivate: () => install(ui.locate.chosen) }));
-  }
+  const choices = stack([installButton, details], { className: "gdl-w1-choices" });
   body.append(title, said, choices, problems);
   return { id: "w1", name: "page.w1.name", head: "none", bare: true, sheet: SHEET.w1,
     body, focus: title,

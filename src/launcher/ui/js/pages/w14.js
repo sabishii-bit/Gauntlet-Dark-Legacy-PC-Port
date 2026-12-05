@@ -207,7 +207,7 @@ export function render({ folder, session, game, ui = {}, bridge = ipc, navigate 
   body.append(line("page.w14.folder", { folder: A.path(folder?.path) }, true));
   if (folder?.retryAfterMs) body.append(line("page.w14.retrying", {}, true));
   if (ui.locate?.chosen && !ui.locate.found) {
-    body.append(line("page.w1.locate.none", { folder: A.path(ui.locate.chosen) }),
+    body.append(line("common.locate.none", { folder: A.path(ui.locate.chosen) }),
       stack([item("page.w14.installThere", { focus: "w14-install-there",
         onActivate: () => controller.install(ui.locate.chosen) })]));
   }

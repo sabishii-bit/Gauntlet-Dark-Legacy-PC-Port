@@ -29,7 +29,6 @@ const APPROVED_SEEDS = Object.freeze({
   "page.w1.title.top": "w1 Gauntlet",
   "page.w1.title.bottom": "w1 Dark Legacy",
   "page.w1.install": "Install",
-  "page.w1.installed": "I already have it installed",
   "page.w2.title": "w2 Install title",
   "page.w2.install": "Install",
   "page.w2.step1": "step Your disc image",
