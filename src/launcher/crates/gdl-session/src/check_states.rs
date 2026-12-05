@@ -75,7 +75,6 @@ pub enum PageId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Confirm {
-    Which,
     Stop,
     Remove,
     Keep,
@@ -322,7 +321,6 @@ fn welcome_states() -> Vec<PageState> {
     [
         "w1",
         "w1-details",
-        "w1-which-files",
         "w1-locate-none",
         "w1-known-installations",
     ]
@@ -336,7 +334,6 @@ fn welcome_states() -> Vec<PageState> {
                     ..PageUi::default()
                 })
             }
-            "w1-which-files" => state.confirm = Some(Confirm::Which),
             "w1-locate-none" => {
                 state.locate = Some(LocateResult {
                     chosen: Some(FOLDER.into()),
@@ -2249,7 +2246,6 @@ mod tests {
         for id in [
             "w1",
             "w1-details",
-            "w1-which-files",
             "w1-locate-none",
             "w1-known-installations",
             "w2-empty",

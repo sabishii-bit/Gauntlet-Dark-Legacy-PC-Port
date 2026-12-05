@@ -2787,12 +2787,17 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     equal(button("page.w2.disc.choose"), undefined);
   });
 
-  await test("install.only_the_file_refusals_that_need_guidance_offer_which_files", async () => {
+  await test("install.file_refusals_say_what_to_use_without_a_which_link", async () => {
     for (const suffix of ["unsupportedContainer", "archive", "unrecognized", "otherGame", "hashMismatch"]) {
-      await window.gdlCheck.show(states.find(value => value.id === `w2-source-${suffix}`));
-      const guidance = [...root().querySelectorAll("button")]
-        .some(node => node.textContent === words("common.whichFiles"));
-      equal(guidance, ["unsupportedContainer", "archive", "unrecognized"].includes(suffix));
+      const view = copy(states.find(value => value.id === `w2-source-${suffix}`));
+      view.confirm = "which";
+      await window.gdlCheck.show(view);
+      await settled();
+      const refusal = document.getElementById("w2-source-refused");
+      assert(refusal?.textContent.includes(words("page.w2.discRefusal")), `${suffix} lost its refusal`);
+      assert(button("page.w2.disc.chooseAnother"), `${suffix} has no replacement chooser`);
+      equal(root().querySelector('[data-focus="which-files"], .gdl-source-choices .gdl-link'), null);
+      equal(document.querySelector("dialog[open]"), null);
     }
   });
 
@@ -3618,7 +3623,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     }
   });
 
-  await test("welcome.details_control_the_explanation_and_have_one_selected_action", async () => {
+  await test("welcome.details_explain_without_a_which_link", async () => {
     await window.gdlCheck.show(base);
     equal(root().querySelectorAll("header").length, 0);
     equal(root().querySelectorAll(".is-sel").length, 1);
@@ -3628,13 +3633,18 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     action("details").click();
     await settled();
     equal(action("details").getAttribute("aria-expanded"), "true");
-    assert(document.getElementById("w1-said").textContent.includes(words("page.w1.details.alpha")),
+    const said = document.getElementById("w1-said");
+    assert(said.textContent.includes(words("page.w1.details.needs")), "The expanded explanation lost what it needs");
+    assert(said.textContent.includes(words("page.w1.details.alpha")),
       "The expanded explanation lost its installation boundary");
-    assert(action("which-files"), "The expanded explanation has no file guidance");
+    equal(said.querySelectorAll("button").length, 0);
+    equal(action("which-files"), null);
+    equal(document.querySelector("dialog[open]"), null);
     action("details").click();
     await settled();
     equal(action("details").getAttribute("aria-expanded"), "false");
     equal(action("which-files"), null);
+    equal(document.querySelector("dialog[open]"), null);
   });
 
   await test("welcome.no_lede_is_drawn", async () => {
@@ -3769,40 +3779,25 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     });
   });
 
-  await test("welcome.which_files_lists_only_the_visible_expansions", async () => {
-    for (const expansionsShown of [false, true]) {
-      const view = copy(states.find(view => view.id === "w1-which-files"));
-      view.session.expansionsShown = expansionsShown;
-      await window.gdlCheck.show(view);
-      const modal = document.getElementById("which-files-dialog");
-      assert(modal?.open, "The requested file guidance did not open");
-      for (const key of ["gamecube", "never", "read"]) {
-        assert(modal.textContent.includes(words(`dialog.which.${key}`)), "A required file rule is missing");
+  await test("welcome.which_files_is_offered_on_no_page", async () => {
+    const which = key => key === "common.whichFiles" || key.startsWith("dialog.which.");
+    equal(["common.whichFiles", "dialog.which.title", "dialog.which.gamecube", "dialog.which.n64",
+      "dialog.which.dreamcast", "dialog.which.never", "dialog.which.read"].filter(key => strings.has(key)), []);
+    equal(states.filter(view => view.id === "w1-which-files"), []);
+    for (const view of states.filter(view => ["W1", "W2", "W7"].includes(view.page))) {
+      for (const detailsOpen of view.page === "W7" ? [false] : [false, true]) {
+        const shown = copy(view);
+        // The request that opened the guidance before now opens nothing.
+        shown.confirm = "which";
+        shown.ui = { ...shown.ui, detailsOpen };
+        await window.gdlCheck.show(shown);
+        await settled();
+        equal([router.current().id, action("which-files")], [view.page.toLowerCase(), null]);
+        equal(document.querySelector("dialog[open], #which-files-dialog, #w7-which"), null);
+        equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(which), []);
       }
-      for (const key of ["n64", "dreamcast"]) {
-        equal(modal.textContent.includes(words(`dialog.which.${key}`)), expansionsShown);
-      }
-      equal(root().querySelectorAll(".is-sel").length, 1);
-      assert(modal.contains(document.activeElement), "File guidance did not take safe focus");
-      modal.dispatchEvent(new Event("cancel", { cancelable: true }));
-      await settled();
-      equal(document.querySelector("dialog[open]"), null);
-      store.set({ update: { state: "checking" } });
-      await settled();
-      equal(document.querySelector("dialog[open]"), null);
     }
-  });
-
-  await test("welcome.which_files_returns_focus_to_the_trigger", async () => {
-    await window.gdlCheck.show(states.find(view => view.id === "w1-details"));
-    action("which-files").focus();
-    action("which-files").click();
-    await settled();
-    const modal = document.getElementById("which-files-dialog");
-    modal.querySelector(".is-sel").click();
-    await settled();
-    equal(document.activeElement.dataset.focus, "which-files");
-    equal(root().querySelectorAll(".is-sel").length, 1);
+    await window.gdlCheck.show(base);
   });
 
   await test("about.metadata_is_optional_and_technical_values_stay_literal", async () => {
@@ -5459,13 +5454,16 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     assert(opened && visible(opened), "Details did not show the exact source paths");
   });
 
-  await test("add_expansion.a_refused_dump_keeps_the_native_reason_and_file_help", async () => {
+  await test("add_expansion.a_refused_dump_keeps_the_native_reason_without_a_which_link", async () => {
     const view = fixture("w7-refused");
+    view.confirm = "which";
     await window.gdlCheck.show(view);
+    await settled();
     assert(root().textContent.includes(words("page.w2.discRefusal")), "The refusal lead-in is absent");
     assert(root().textContent.includes(words(`error.${view.source.problem.code}.body`)), "The native source refusal was replaced");
     assert(named("page.w7.chooseAnother"), "A refused dump has no replacement chooser");
-    assert(named("common.whichFiles"), "A refused dump has no file help");
+    equal(root().querySelector('[data-focus="which-files"], .gdl-source-choices .gdl-link'), null);
+    equal(document.querySelector("dialog[open]"), null);
   });
 
   await test("add_expansion.drag_feedback_uses_the_native_event_and_clears_on_leave", async () => {
@@ -6322,7 +6320,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   const zoom = () => document.documentElement.style.getPropertyValue("--z");
   const reply = textSize => ({ ...copy(store.state.session.prefs), textSize });
   const modalFor = onSafe => dialogs.dialog({ id: "keys-confirm", title: "page.w1.name",
-    safe: "common.close", other: "common.play", onSafe, onOther: () => { throw new Error("An unsafe choice ran"); } });
+    safe: "common.back", other: "common.play", onSafe, onOther: () => { throw new Error("An unsafe choice ran"); } });
 
   async function controlled(task, { id = "w1", answer } = {}) {
     keys.install()();
@@ -6414,7 +6412,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   await test("keys.arrows_move_within_a_stack_and_stop_at_its_ends", () => controlled(async () => {
     const first = items.item("common.play");
     const waiting = items.item("common.details", { waiting: true, describedBy: "keys-wait-reason" });
-    const last = items.item("common.close");
+    const last = items.item("common.back");
     const group = stacks.stack([first, waiting, last, dom.el("p", { id: "keys-wait-reason" }, "Synthetic wait")]);
     root().append(group);
     try {
@@ -6436,12 +6434,12 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   }));
 
   await test("keys.arrows_skip_hidden_controls_and_keep_nested_stacks_separate", () => controlled(async () => {
-    const first = items.item("common.play"), last = items.item("common.close");
+    const first = items.item("common.play"), last = items.item("common.back");
     const disabled = items.item("common.details"); disabled.disabled = true;
     const hidden = dom.el("div", { hidden: true }, items.item("common.details"));
     const inert = dom.el("div", {}, items.item("common.details")); inert.inert = true;
     const unspoken = dom.el("div", { "aria-hidden": "true" }, items.item("common.details"));
-    const innerFirst = items.item("common.play"), innerLast = items.item("common.close");
+    const innerFirst = items.item("common.play"), innerLast = items.item("common.back");
     const inner = stacks.stack([innerFirst, innerLast]);
     const group = stacks.stack([first, disabled, hidden, inert, unspoken, inner, last]);
     const outside = dom.el("button", { type: "button" }, "Synthetic outside");

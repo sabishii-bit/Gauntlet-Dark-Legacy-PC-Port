@@ -7,7 +7,6 @@ import * as router from "../router.js";
 import { sheetFor } from "../art.js";
 import { word } from "../components/word.js";
 import { item } from "../components/item.js";
-import { inkLink } from "../components/bar.js";
 import { stack } from "../components/stack.js";
 import { steps } from "../components/steps.js";
 import { folder } from "../components/folder.js";
@@ -17,11 +16,9 @@ import { facts } from "../components/facts.js";
 import { runIn, notice, noticeDetails } from "../components/notice.js";
 import { typedArguments } from "../components/error.js";
 import { tech } from "../components/tech.js";
-import { dialog, showDialog } from "../components/dialog.js";
 
 /** Rapid destination changes share one read, before any plan is requested. */
 const INSPECT_DELAY = 400;
-const WHICH_FILES = new Set(["source.unrecognized", "source.unsupportedContainer", "source.archive"]);
 let owner = null;
 let ownerBridge = null;
 let ownerChecking = null;
@@ -264,7 +261,7 @@ export function createController({ bridge = ipc, checking = Boolean(window.__GDL
 
 /** Install redraws only for its choices, disclosures and expansion permission. */
 export function reads(state) {
-  return [state.install, state.session?.expansionsShown, state.ui.detailsOpen, state.ui.dialog, state.confirm];
+  return [state.install, state.session?.expansionsShown, state.ui.detailsOpen];
 }
 
 function space(install, platform) {
@@ -294,7 +291,7 @@ function sourceTitle(source, tag = "span") {
 }
 
 /** Renders native findings as choices, keeping installation disabled until its plan is ready. */
-export function render({ install, session, ui, confirm, params = {}, bridge = ipc,
+export function render({ install, session, ui, params = {}, bridge = ipc,
   navigate = router.go, checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
   if (owner && (ownerBridge !== bridge || ownerChecking !== checking || ownerNavigate !== navigate)) { owner.dispose(); owner = null; }
   owner ??= createController({ bridge, checking, navigate });
@@ -327,7 +324,6 @@ export function render({ install, session, ui, confirm, params = {}, bridge = ip
     titleRow.append(row);
   }
   body.append(titleRow);
-  let which = null;
   const said = el("div", { id: "w2-said", class: "gdl-w2-said" });
   if (ui.detailsOpen) {
     const details = el("div", { class: "gdl-w2-details gdl-floor" });
@@ -369,11 +365,6 @@ export function render({ install, session, ui, confirm, params = {}, bridge = ip
       const choices = el("div", { class: "gdl-source-choices" }, item(source ? "page.w2.disc.chooseAnother" : "page.w2.disc.choose", {
         className: "gdl-step-item", size: 29, focus: "choose-source", onActivate: controller.chooseSource,
       }));
-      if (WHICH_FILES.has(source?.problem?.code)) {
-        which = inkLink("common.whichFiles", { className: "gdl-ink gdl-small", focus: "which-files",
-          onActivate: () => store.set({ confirm: "which" }) });
-        choices.append(which);
-      }
       if (session?.expansionsShown && source?.problem?.code === "source.wrongSlot"
           && ["n64", "dreamcast"].includes(source.problem.args.found)) choices.append(item("action.useInOtherSlot", {
         className: "gdl-step-item", size: 29, focus: "use-other-slot", onActivate: () => controller.otherSlot(),
@@ -401,22 +392,9 @@ export function render({ install, session, ui, confirm, params = {}, bridge = ip
     focus: "install", size: 38, waiting: !ready,
     describedBy: `${blockers.length ? "w2-refused " : ""}w2-space`, onActivate: controller.start });
   const acts = stack([details, spaceLine, installButton], { className: "gdl-w2-acts" });
-  let modal = null;
   return { id: "w2", name: "page.w2.name", head: "back", back: () => router.go("w1"),
     sheet: sheetFor("w2", { install, ui }), body, acts, focus: title,
     leave() { controller.dispose(); if (owner === controller) owner = null; },
-    mount() {
-      controller.mount(params);
-      if (confirm === "which" || ui.dialog === "which") {
-        const lines = ["dialog.which.gamecube"];
-        if (session.expansionsShown) lines.push("dialog.which.n64", "dialog.which.dreamcast");
-        lines.push("dialog.which.never", "dialog.which.read");
-        modal = dialog({ id: "which-files-dialog", title: "dialog.which.title", body: lines, safe: "common.close",
-          onSafe: () => store.set({ confirm: null, ui: { ...store.state.ui, dialog: null } }) });
-        body.closest(".gdl").append(modal);
-        showDialog(modal, which ?? details);
-      }
-      return () => { if (modal?.open) modal.close(); modal?.remove(); };
-    },
+    mount() { controller.mount(params); },
   };
 }

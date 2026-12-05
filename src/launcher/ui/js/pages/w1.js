@@ -7,22 +7,19 @@ import * as router from "../router.js";
 import { SHEET } from "../art.js";
 import { word } from "../components/word.js";
 import { item } from "../components/item.js";
-import { inkLink } from "../components/bar.js";
 import { stack } from "../components/stack.js";
-import { dialog, showDialog } from "../components/dialog.js";
 import { errorBlock } from "../components/error.js";
 
 /** Only welcome's inputs can replace its nodes; jobs and footer metadata cannot. */
 export function reads(state) {
   return [state.session?.start.path, state.session?.start.suggested, state.session?.startedBy,
-    state.session?.expansionsShown, state.ui.detailsOpen, state.ui.locate, state.ui.dialog, state.confirm];
+    state.session?.expansionsShown, state.ui.detailsOpen, state.ui.locate];
 }
 
 /** Builds the welcome choices without opening a native chooser until a player asks. */
-export function render({ session, ui, confirm, bridge = ipc }) {
+export function render({ session, ui, bridge = ipc }) {
   let active = true;
   let pending = false;
-  let modal = null;
   const body = el("section", { class: "gdl-w1" });
   const title = el("h1", { id: "w1-title", class: "gdl-w1-title gdl-floor" }, [
     word("page.w1.title.top", { tag: "span", className: "gdl-w1-top", floor: false, size: 64 }), " ",
@@ -78,17 +75,12 @@ export function render({ session, ui, confirm, bridge = ipc }) {
     }, locate);
   }
 
-  let which = null;
   if (ui.locate?.chosen && !ui.locate.found) {
     said.append(say(el("p", { class: "gdl-ink gdl-small" }), "page.w1.locate.none",
       { folder: A.path(ui.locate.chosen) }));
   } else if (ui.detailsOpen) {
-    const needs = say(el("p"), "page.w1.details.needs");
-    which = inkLink("common.whichFiles", { focus: "which-files", onActivate: () => {
-      store.set({ confirm: "which" });
-    } });
-    needs.append(" ", which);
-    said.append(el("div", { class: "gdl-w1-details gdl-ink gdl-small" }, [needs,
+    said.append(el("div", { class: "gdl-w1-details gdl-ink gdl-small" }, [
+      say(el("p"), "page.w1.details.needs"),
       say(el("p", { class: "gdl-w1-alpha" }), "page.w1.details.alpha"),
     ]));
   }
@@ -113,22 +105,7 @@ export function render({ session, ui, confirm, bridge = ipc }) {
   return { id: "w1", name: "page.w1.name", head: "none", bare: true, sheet: SHEET.w1,
     body, focus: title,
     mount() {
-      if (confirm === "which" || ui.dialog === "which") {
-        const lines = ["dialog.which.gamecube"];
-        if (session.expansionsShown) lines.push("dialog.which.n64", "dialog.which.dreamcast");
-        lines.push("dialog.which.never", "dialog.which.read");
-        modal = dialog({ id: "which-files-dialog", title: "dialog.which.title", body: lines,
-          safe: "common.close", onSafe: () => {
-            if (valid()) store.set({ confirm: null, ui: { ...store.state.ui, dialog: null } });
-          } });
-        body.closest(".gdl").append(modal);
-        showDialog(modal, which ?? details);
-      }
-      return () => {
-        active = false;
-        if (modal?.open) modal.close();
-        modal?.remove();
-      };
+      return () => { active = false; };
     },
   };
 }

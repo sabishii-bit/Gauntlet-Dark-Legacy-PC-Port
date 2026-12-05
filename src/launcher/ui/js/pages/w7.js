@@ -7,7 +7,6 @@ import { A, el, say, setText } from "../dom.js";
 import { SHEET } from "../art.js";
 import { word } from "../components/word.js";
 import { item } from "../components/item.js";
-import { inkLink } from "../components/bar.js";
 import { stack } from "../components/stack.js";
 import { steps } from "../components/steps.js";
 import { mark } from "../components/marks.js";
@@ -294,7 +293,6 @@ export function render({ expansion: input, folder, install, session, ui, confirm
     tag: "h1", id: "w7-title", className: "gdl-title", size: 42 });
   body.append(title, say(el("p", { class: "gdl-ink gdl-body gdl-floor" }), "page.w7.intro"));
   const disc = el("div", { class: "gdl-disc gdl-floor" });
-  let which = null;
   if (install.dragging) disc.append(dragLine("page.w7.dragOver"));
   else {
     if (input.sourceReading || source?.verdict === "unchecked") disc.append(say(el("p", { class: "gdl-ink gdl-body" }), "page.w7.reading"));
@@ -311,11 +309,6 @@ export function render({ expansion: input, folder, install, session, ui, confirm
     if (permitted) {
       const choices = el("div", { class: "gdl-source-choices" }, item(source ? "page.w7.chooseAnother" : "page.w7.choose",
         { focus: "choose-source", onActivate: controller.chooseSource }));
-      if (source?.verdict === "refused") {
-        which = inkLink("common.whichFiles", { className: "gdl-ink gdl-small", focus: "which-files",
-          onActivate: () => store.set({ confirm: "which" }) });
-        choices.append(which);
-      }
       if (otherSlot(source?.problem, input)) choices.append(item("action.useInOtherSlot", {
         focus: "use-other-slot", onActivate: () => controller.otherSlot(source.problem),
       }));
@@ -354,13 +347,10 @@ export function render({ expansion: input, folder, install, session, ui, confirm
     leave() { controller.dispose(); if (owner === controller) owner = null; },
     mount() {
       controller.mount(params);
-      if (confirm === "which") modal = dialog({ id: "w7-which", title: "dialog.which.title",
-        body: ["dialog.which.gamecube", ...(session.expansionsShown ? ["dialog.which.n64", "dialog.which.dreamcast"] : []),
-          "dialog.which.never", "dialog.which.read"], safe: "common.close", onSafe: controller.cancel });
-      else if (["replace", "removeThenAdd"].includes(confirm) && permitted) modal = dialog({ id: `w7-${confirm}`,
+      if (["replace", "removeThenAdd"].includes(confirm) && permitted) modal = dialog({ id: `w7-${confirm}`,
         title: `dialog.${confirm}.title`, body: [`dialog.${confirm}.body`], safe: `dialog.${confirm}.back`,
         other: `dialog.${confirm}.confirm`, onSafe: controller.cancel, onOther: controller.confirm });
-      if (modal) { body.closest(".gdl").append(modal); showDialog(modal, which ?? go ?? details); }
+      if (modal) { body.closest(".gdl").append(modal); showDialog(modal, go ?? details); }
       const keydown = event => {
         if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
         event.preventDefault();
