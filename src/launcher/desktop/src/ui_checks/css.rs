@@ -786,3 +786,20 @@ fn only_the_leading_choice_reaches_into_the_margin() {
         "calc(-1 * var(--step-choice-pad))"
     );
 }
+
+#[test]
+fn a_folder_name_wider_than_its_row_column_wraps_inside_it() {
+    let pages = stylesheet("pages.css");
+    for (name, value) in [
+        ("display", "inline-block"),
+        ("white-space", "normal"),
+        ("overflow-wrap", "anywhere"),
+    ] {
+        assert_eq!(
+            pages
+                .declaration(".gdl-row-path .gdl-path > span", name)
+                .value,
+            value
+        );
+    }
+}
