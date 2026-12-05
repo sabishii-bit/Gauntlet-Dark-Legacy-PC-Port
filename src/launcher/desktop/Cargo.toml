@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+gdl-files.workspace = true
 gdl-install.workspace = true
 gdl-native.workspace = true
 gdl-release.workspace = true

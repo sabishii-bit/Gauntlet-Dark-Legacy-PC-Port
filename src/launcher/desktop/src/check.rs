@@ -240,7 +240,7 @@ impl CheckRun {
                     if run.timeout(
                         began.elapsed(),
                         |report| run.complete(report),
-                        |code| app.exit(code.into()),
+                        |code| end_run(&app, code),
                     ) {
                         return;
                     }
@@ -371,10 +371,22 @@ impl CheckRun {
             denied.allow_writes()?;
         }
         if let Some(folder) = lock(&self.folder).take() {
-            folder.close()?;
+            crate::window::remove_web_view_folder(&folder.keep())?;
         }
         Ok(())
     }
+}
+
+/// Ends an isolated run with its window destroyed first: the web view lives as long as its window,
+/// which the event loop's end alone leaves standing, and its processes hold the temporary profile
+/// until it is gone.
+fn end_run<R: Runtime>(app: &AppHandle<R>, code: u8) {
+    if let Some(window) = app.get_webview_window(crate::window::WINDOW_LABEL) {
+        // A window that cannot be destroyed ends with the process; its folder is then logged as
+        // left behind.
+        let _ = window.destroy();
+    }
+    app.exit(code.into());
 }
 
 impl Drop for CheckRun {
@@ -513,7 +525,7 @@ pub(crate) async fn selfcheck_report<R: Runtime>(
     }
     crate::commands::off_thread(&s.session, move |_| {
         let code = run.complete(Some(report))?;
-        app.exit(code.into());
+        end_run(&app, code);
         Ok(())
     })
     .await?
@@ -1160,6 +1172,58 @@ mod tests {
         ] {
             assert!(layout(RunMode::Check, values.0, values.1, values.2).is_err());
         }
+    }
+
+    /// The mock runtime cannot exit, so the order of an isolated run's ending is checked at its
+    /// source.
+    #[test]
+    fn every_exit_of_an_isolated_run_destroys_its_window_first() {
+        let source: String = include_str!("check.rs")
+            .split_once("\nmod tests {")
+            .unwrap()
+            .0
+            .split_whitespace()
+            .collect();
+        assert_eq!(source.matches(".exit(").count(), 1);
+        assert_eq!(source.matches("end_run(&app,code)").count(), 2);
+        let ending = source
+            .split("fnend_run<R:Runtime>")
+            .nth(1)
+            .unwrap()
+            .split("implDropforCheckRun")
+            .next()
+            .unwrap();
+        let destroyed = ending.find("window.destroy()").unwrap();
+        assert!(ending.contains("get_webview_window(crate::window::WINDOW_LABEL)"));
+        assert!(destroyed < ending.find("app.exit(code.into())").unwrap());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn removal_waits_for_a_file_the_web_view_still_holds() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let run = CheckRun::new(&WindowArgs {
+            check_window: true,
+            ..Default::default()
+        })
+        .unwrap();
+        let held = run.root().join("profile").join("held");
+        fs::create_dir_all(held.parent().unwrap()).unwrap();
+        // No sharing at all, as a web view process holds its profile's files.
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(&held)
+            .unwrap();
+        let holder = thread::spawn(move || {
+            thread::sleep(gdl_files::RETRY_INTERVAL * 2);
+            drop(file);
+        });
+        run.finish().unwrap();
+        holder.join().unwrap();
+        assert!(!run.root().exists());
     }
 
     #[test]

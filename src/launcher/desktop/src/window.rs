@@ -203,6 +203,15 @@ fn prepare_profile(profile: &Path) -> io::Result<()> {
     real_directory(profile)
 }
 
+/// Removes a folder a web view used. Its processes outlive its window for a moment and hold the
+/// profile's files until they leave, so the removal waits for them as for any held file.
+pub(crate) fn remove_web_view_folder(path: &Path) -> io::Result<()> {
+    gdl_files::retry_locked(|| match fs::remove_dir_all(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        removed => removed,
+    })
+}
+
 fn temporary_profile(parent: &Path) -> io::Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(TEMPORARY_PROFILE_PREFIX);
@@ -1214,13 +1223,14 @@ impl WindowState {
         if let Some(worker) = lock(&self.worker).take() {
             let _ = worker.join();
         }
-        if let Some(profile) = lock(&self.temporary).take()
-            && let Err(error) = profile.close()
-        {
-            self.log.line(
-                Level::Warn,
-                &format!("Temporary web-view profile cleanup failed: {error}"),
-            );
+        if let Some(profile) = lock(&self.temporary).take() {
+            let path = profile.keep();
+            if let Err(error) = remove_web_view_folder(&path) {
+                self.log.line(
+                    Level::Warn,
+                    &format!("Temporary web-view profile cleanup failed: {error} at path {path:?}"),
+                );
+            }
         }
     }
 }
@@ -1503,6 +1513,36 @@ mod tests {
             temporary: Mutex::new(Some(profile)),
             log,
         })
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_temporary_profile_is_removed_once_the_web_view_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let log = Arc::new(LauncherLog::new(root.path()));
+        let profile = temporary_profile(root.path()).unwrap();
+        let path = profile.path().to_path_buf();
+        // No sharing at all, as a web view process holds its profile's files.
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(path.join("held"))
+            .unwrap();
+        let holder = thread::spawn(move || {
+            thread::sleep(gdl_files::RETRY_INTERVAL * 2);
+            drop(file);
+        });
+        held_window(profile, log.clone()).finish();
+        holder.join().unwrap();
+        assert!(!path.exists());
+        assert!(
+            !log.tail(usize::MAX)
+                .iter()
+                .any(|line| line.contains("profile cleanup failed"))
+        );
     }
 
     #[test]
