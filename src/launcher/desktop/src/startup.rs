@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
+use gdl_files::FilesError;
 use gdl_install::{Previous, RetiredSweep, Unsupported};
 use gdl_release::{FeedConfig, Platform, Version};
 use gdl_session::handing_over::{self, AfterUpdate};
@@ -22,6 +23,8 @@ use tauri::Manager;
 const FEATURES: &[&str] = &[];
 /// An exact marker distinguishes a reusable scratch root from the player's other folders.
 const USER_FOLDERS_MARKER: &str = ".gdl-user-folders-v1";
+/// The rule a `--user-folders` path that cannot be used is refused under, as misuse.
+const USER_FOLDERS_RULE: &str = "userFolders";
 /// This environment override takes precedence over an explicit WebView2 profile directory.
 const WEBVIEW_PROFILE_OVERRIDE: &str = "WEBVIEW2_USER_DATA_FOLDER";
 /// Bounds warnings retained before the session supplies a safe per-user log destination.
@@ -258,12 +261,7 @@ fn diagnostic_path(args: &[OsString]) -> Option<PathBuf> {
 fn window(system: &mut impl System, start: Start) -> u8 {
     let mut args = match window_args::parse_window_args(&start.args, cfg!(debug_assertions)) {
         Ok(args) => args,
-        Err(error) => {
-            let text = format!("start refused: {}: {error}", error.rule());
-            system.log(Level::Error, &text);
-            system.output(&text, true);
-            return headless::EXIT_USAGE;
-        }
+        Err(error) => return misuse(system, error.rule(), error),
     };
     args.diagnostic_log = diagnostic_path(&start.args);
     if args.list_states {
@@ -339,7 +337,7 @@ fn window(system: &mut impl System, start: Start) -> u8 {
         .transpose()
     {
         Ok(folders) => folders,
-        Err(error) => return refuse(system, failed(error)),
+        Err(error) => return misuse(system, USER_FOLDERS_RULE, error),
     };
     let own_path = system.own_path();
     let hint = if let Some(predecessor) = start.predecessor {
@@ -438,6 +436,68 @@ fn refuse(system: &mut impl System, reason: StartRefusal) -> u8 {
     headless::EXIT_REFUSED
 }
 
+/// An argument the caller got wrong is usage, under its rule, whatever the system answered.
+fn misuse(system: &mut impl System, rule: &str, error: impl std::fmt::Display) -> u8 {
+    let text = format!("start refused: {rule}: {error}");
+    system.log(Level::Error, &text);
+    system.output(&text, true);
+    headless::EXIT_USAGE
+}
+
+/// Why the `--user-folders` path could not be used, each naming the path.
+#[derive(Debug)]
+enum UserFoldersError {
+    /// The folder is missing, and so is the folder it would be made in.
+    Missing(PathBuf),
+    /// Something other than a folder stands at the path.
+    NotFolder(PathBuf),
+    /// The path is a link, or a folder above it is.
+    Linked(PathBuf),
+    /// The folder holds something, but not the marker a scratch root carries.
+    Foreign(PathBuf),
+    /// The system refused to make or look at the path.
+    Io(PathBuf, io::Error),
+}
+
+impl std::fmt::Display for UserFoldersError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing(path) => write!(
+                formatter,
+                "the {} folder {} is missing, and so is the folder it would be made in",
+                window_args::USER_FOLDERS_OPTION,
+                path.display()
+            ),
+            Self::NotFolder(path) => write!(
+                formatter,
+                "the {} path {} is not a folder",
+                window_args::USER_FOLDERS_OPTION,
+                path.display()
+            ),
+            Self::Linked(path) => write!(
+                formatter,
+                "the {} path {} is or passes through a link",
+                window_args::USER_FOLDERS_OPTION,
+                path.display()
+            ),
+            Self::Foreign(path) => write!(
+                formatter,
+                "the {} folder {} holds files but no {USER_FOLDERS_MARKER}",
+                window_args::USER_FOLDERS_OPTION,
+                path.display()
+            ),
+            Self::Io(path, error) => write!(
+                formatter,
+                "the {} folder {} could not be made or prepared: {error}",
+                window_args::USER_FOLDERS_OPTION,
+                path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UserFoldersError {}
+
 /// Explicit paths avoid changing process-wide environment after threads can exist.
 #[derive(Debug)]
 struct UserFolders {
@@ -450,17 +510,38 @@ struct UserFolders {
 }
 
 impl UserFolders {
-    fn prepare(root: &Path) -> io::Result<Self> {
-        let root = std::path::absolute(root)?;
+    /// Makes a missing root only inside a folder that stands, so a mistyped path never grows a
+    /// chain of folders, and marks a root it finds empty as its own.
+    fn prepare(root: &Path) -> Result<Self, UserFoldersError> {
+        let root = std::path::absolute(root)
+            .map_err(|error| UserFoldersError::Io(root.to_path_buf(), error))?;
+        match standing(&root)? {
+            Standing::Folder => {}
+            Standing::Other => return Err(UserFoldersError::NotFolder(root)),
+            Standing::Nothing => {
+                let parent = match root.parent() {
+                    Some(parent) => standing(parent)?,
+                    None => Standing::Nothing,
+                };
+                if !matches!(parent, Standing::Folder) {
+                    return Err(UserFoldersError::Missing(root));
+                }
+                fs::create_dir(&root).map_err(|error| UserFoldersError::Io(root.clone(), error))?;
+            }
+        }
         check_directory(&root)?;
         let marker = root.join(USER_FOLDERS_MARKER);
-        if fs::read_dir(&root)?.next().transpose()?.is_none() {
+        let empty = fs::read_dir(&root)
+            .and_then(|mut entries| entries.next().transpose())
+            .map_err(|error| UserFoldersError::Io(root.clone(), error))?
+            .is_none();
+        if empty {
             check_directory(&root)?;
-            fs::create_dir(&marker)?;
-        } else {
+            fs::create_dir(&marker).map_err(|error| UserFoldersError::Io(marker.clone(), error))?;
+        } else if !matches!(standing(&marker)?, Standing::Folder) {
             // A directory marker needs no content read, so a substituted pipe cannot stall
             // startup and a substituted link cannot make it read another folder's files.
-            check_directory(&marker)?;
+            return Err(UserFoldersError::Foreign(root));
         }
         let folders = Self {
             home: root.join("home"),
@@ -479,11 +560,11 @@ impl UserFolders {
             &folders.log,
         ] {
             check_directory(&root)?;
-            gdl_install::check_links(path).map_err(io::Error::other)?;
+            no_links(path)?;
             match fs::create_dir(path) {
                 Ok(()) => {}
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
+                Err(error) => return Err(UserFoldersError::Io(path.to_path_buf(), error)),
             }
             check_directory(path)?;
         }
@@ -507,12 +588,43 @@ impl UserFolders {
     }
 }
 
-fn check_directory(path: &Path) -> io::Result<()> {
-    gdl_install::check_links(path).map_err(io::Error::other)?;
-    if !fs::symlink_metadata(path)?.is_dir() {
-        return Err(io::Error::other("the user-folders path is not a directory"));
+/// What stands at a path that no link leads through.
+enum Standing {
+    Folder,
+    Nothing,
+    Other,
+}
+
+/// Refuses a path that is a link or lies under one.
+fn no_links(path: &Path) -> Result<(), UserFoldersError> {
+    gdl_install::check_links(path).map_err(|error| match error {
+        FilesError::Link { path: link } => UserFoldersError::Linked(link),
+        FilesError::Io { path: at, source } => UserFoldersError::Io(at, source),
+        error => UserFoldersError::Io(path.to_path_buf(), io::Error::other(error)),
+    })
+}
+
+/// What stands at `path`, looked at without following a link.
+fn standing(path: &Path) -> Result<Standing, UserFoldersError> {
+    no_links(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(Standing::Folder),
+        Ok(_) => Ok(Standing::Other),
+        Err(error) if gdl_files::is_absent(&error) => Ok(Standing::Nothing),
+        Err(error) => Err(UserFoldersError::Io(path.to_path_buf(), error)),
     }
-    Ok(())
+}
+
+/// Holds `path` to a real folder that no link leads through.
+fn check_directory(path: &Path) -> Result<(), UserFoldersError> {
+    match standing(path)? {
+        Standing::Folder => Ok(()),
+        Standing::Other => Err(UserFoldersError::NotFolder(path.to_path_buf())),
+        Standing::Nothing => Err(UserFoldersError::Io(
+            path.to_path_buf(),
+            io::ErrorKind::NotFound.into(),
+        )),
+    }
 }
 
 struct Native {
@@ -1500,30 +1612,95 @@ mod tests {
     #[test]
     fn a_refused_privilege_does_not_create_scratch_files() {
         let root = tempfile::tempdir().unwrap();
-        let mut system = Recorded::new(&["--user-folders"]);
-        system.args.push(root.path().into());
-        system.privilege = Ok(Privilege::Windows(TokenKind::Full));
-        assert_eq!(dispatch(&mut system), 1);
-        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        for folder in [root.path().to_path_buf(), root.path().join("missing")] {
+            let mut system = Recorded::new(&["--user-folders"]);
+            system.args.push(folder.into());
+            system.privilege = Ok(Privilege::Windows(TokenKind::Full));
+            assert_eq!(dispatch(&mut system), 1);
+            assert!(system.opened.is_none());
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+        }
     }
 
     #[test]
-    fn user_folders_refuses_foreign_missing_and_replaced_paths() {
+    fn a_missing_user_folders_folder_is_made_when_its_parent_stands() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("scratch");
+        let mut system = Recorded::new(&["--user-folders"]);
+        system.args.push(root.clone().into());
+        assert_eq!(dispatch(&mut system), 0);
+        assert_eq!(system.steps.last(), Some(&"window"));
+        let folders = system.opened.unwrap().folders.unwrap();
+        assert!(root.join(USER_FOLDERS_MARKER).is_dir());
+        for (path, name) in [
+            (&folders.home, "home"),
+            (&folders.config, "config"),
+            (&folders.local, "local-data"),
+            (&folders.data, "data"),
+            (&folders.cache, "cache"),
+            (&folders.log, "logs"),
+        ] {
+            assert_eq!(path, &root.join(name));
+            assert!(path.is_dir());
+        }
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 7);
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_missing_user_folders_parent_is_misuse_that_names_the_path() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("absent").join("scratch");
+        let mut system = Recorded::new(&["--user-folders"]);
+        system.args.push(root.clone().into());
+        assert_eq!(dispatch(&mut system), headless::EXIT_USAGE);
+        assert!(system.opened.is_none());
+        assert!(!system.steps.contains(&"window"));
+        let err = String::from_utf8(system.err).unwrap();
+        assert!(err.starts_with(&format!("start refused: {USER_FOLDERS_RULE}: ")));
+        assert!(err.contains(&root.display().to_string()), "{err}");
+        assert_eq!(system.logs, [err.trim_end()]);
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+        assert!(matches!(
+            UserFolders::prepare(&root),
+            Err(UserFoldersError::Missing(path)) if path == root
+        ));
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn user_folders_refuses_foreign_and_replaced_paths() {
         let root = tempfile::tempdir().unwrap();
-        assert!(UserFolders::prepare(&root.path().join("absent")).is_err());
         fs::write(root.path().join("players-file"), "keep").unwrap();
-        assert!(UserFolders::prepare(root.path()).is_err());
+        let refused = UserFolders::prepare(root.path()).unwrap_err();
+        assert!(matches!(&refused, UserFoldersError::Foreign(path) if path == root.path()));
+        assert!(
+            refused
+                .to_string()
+                .contains(&root.path().display().to_string())
+        );
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+        let players = root.path().join("players-file");
+        assert!(matches!(
+            UserFolders::prepare(&players),
+            Err(UserFoldersError::NotFolder(path)) if path == players
+        ));
         let root = tempfile::tempdir().unwrap();
         let folders = UserFolders::prepare(root.path()).unwrap();
         fs::remove_dir(root.path().join(USER_FOLDERS_MARKER)).unwrap();
         fs::write(root.path().join(USER_FOLDERS_MARKER), "not the marker").unwrap();
-        assert!(UserFolders::prepare(root.path()).is_err());
+        assert!(matches!(
+            UserFolders::prepare(root.path()),
+            Err(UserFoldersError::Foreign(_))
+        ));
         fs::remove_file(root.path().join(USER_FOLDERS_MARKER)).unwrap();
         fs::create_dir(root.path().join(USER_FOLDERS_MARKER)).unwrap();
         fs::remove_dir(&folders.config).unwrap();
         fs::write(&folders.config, "keep").unwrap();
-        assert!(UserFolders::prepare(root.path()).is_err());
+        assert!(matches!(
+            UserFolders::prepare(root.path()),
+            Err(UserFoldersError::NotFolder(path)) if path == folders.config
+        ));
         assert_eq!(fs::read_to_string(&folders.config).unwrap(), "keep");
     }
 
@@ -1543,18 +1720,31 @@ mod tests {
             }
             panic!("cannot make directory symlink: {error}");
         }
-        assert!(UserFolders::prepare(&link).is_err());
+        assert!(matches!(
+            UserFolders::prepare(&link),
+            Err(UserFoldersError::Linked(path)) if path == link
+        ));
+        assert!(matches!(
+            UserFolders::prepare(&link.join("missing")),
+            Err(UserFoldersError::Linked(path)) if path == link
+        ));
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
         let scratch = root.path().join("scratch");
         fs::create_dir(&scratch).unwrap();
         let folders = UserFolders::prepare(&scratch).unwrap();
         fs::remove_dir(&folders.config).unwrap();
         fs::rename(&link, &folders.config).unwrap();
-        assert!(UserFolders::prepare(&scratch).is_err());
+        assert!(matches!(
+            UserFolders::prepare(&scratch),
+            Err(UserFoldersError::Linked(path)) if path == folders.config
+        ));
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
         fs::remove_dir(scratch.join(USER_FOLDERS_MARKER)).unwrap();
         fs::rename(&folders.config, scratch.join(USER_FOLDERS_MARKER)).unwrap();
-        assert!(UserFolders::prepare(&scratch).is_err());
+        assert!(matches!(
+            UserFolders::prepare(&scratch),
+            Err(UserFoldersError::Linked(path)) if path == scratch.join(USER_FOLDERS_MARKER)
+        ));
         assert!(!folders.config.exists());
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     }
