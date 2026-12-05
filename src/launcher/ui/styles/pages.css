@@ -202,7 +202,10 @@ span.gdl-status:hover { color: var(--on-dark); text-shadow: none; }
 .gdl-disc-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--step-inline-gap); line-height: 1.3; }
 .gdl-disc-title { margin: 0; font-size: var(--size-step); overflow-wrap: anywhere; }
 .gdl-recognised { display: inline-flex; align-items: baseline; gap: .3em; line-height: 1.2; }
-.gdl-source-choices { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--step-inline-gap); margin-left: calc(-1 * var(--step-choice-pad)); }
+.gdl-source-choices { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--step-inline-gap); }
+/* Only the leading item reaches into the margin, so its label lines up with the words above;
+   whatever wraps under it starts on the words' own edge, inside their floor. */
+.gdl-source-choices > :first-child { margin-left: calc(-1 * var(--step-choice-pad)); }
 .gdl-source-choices .gdl-item { --px: var(--step-choice-pad); }
 .gdl-w2 .gdl-item, .gdl-w2 .gdl-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .gdl-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label change" "path path" "checking checking"; gap: 0 var(--folder-gap); align-items: baseline; }

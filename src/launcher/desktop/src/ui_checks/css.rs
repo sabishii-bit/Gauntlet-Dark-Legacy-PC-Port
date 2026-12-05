@@ -758,3 +758,31 @@ fn the_dialog_art_never_widens_its_dialog() {
         "clip"
     );
 }
+
+#[test]
+fn only_the_leading_choice_reaches_into_the_margin() {
+    // A link wrapped under the choices keeps to the words' edge, inside their floor.
+    let pages = stylesheet("pages.css");
+    for rule in pages
+        .rules
+        .iter()
+        .filter(|rule| rule.selector == ".gdl-source-choices")
+    {
+        for declaration in &rule.declarations {
+            assert!(
+                !declaration.name.starts_with("margin"),
+                "{}:{}: the whole choices row reaches past its floor",
+                pages.path.display(),
+                declaration.line
+            );
+        }
+    }
+    assert_eq!(
+        collapsed(
+            &pages
+                .declaration(".gdl-source-choices > :first-child", "margin-left")
+                .value
+        ),
+        "calc(-1 * var(--step-choice-pad))"
+    );
+}
