@@ -3581,7 +3581,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
   });
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selectionText, waitForText }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTurn, selectionText, waitForText }) => {
   const [store, router, ipc, welcome, about] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -3635,6 +3635,25 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selec
     await settled();
     equal(action("details").getAttribute("aria-expanded"), "false");
     equal(action("which-files"), null);
+  });
+
+  await test("welcome.no_lede_is_drawn", async () => {
+    const lede = key => key.startsWith("page.w1.lede.");
+    equal(["page.w1.lede.1", "page.w1.lede.2", "page.w1.lede.3"].filter(key => strings.has(key)), []);
+    for (const view of states.filter(view => view.page === "W1")) {
+      await window.gdlCheck.show(view);
+      equal(root().querySelector(".gdl-w1-lede"), null);
+      equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(lede), []);
+    }
+    await window.gdlCheck.show(base);
+    const said = document.getElementById("w1-said");
+    equal(said.childNodes.length, 0);
+    equal(said.classList.contains("gdl-floor"), false);
+    action("details").click();
+    await settled();
+    const opened = document.getElementById("w1-said");
+    assert(opened.textContent.trim(), "The opened details left the explanation empty");
+    equal(opened.classList.contains("gdl-floor"), true);
   });
 
   await test("welcome.remembered_installations_do_not_add_a_menu", async () => {

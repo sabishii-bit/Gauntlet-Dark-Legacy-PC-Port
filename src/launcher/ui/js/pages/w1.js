@@ -28,7 +28,7 @@ export function render({ session, ui, confirm, bridge = ipc }) {
     word("page.w1.title.top", { tag: "span", className: "gdl-w1-top", floor: false, size: 64 }), " ",
     word("page.w1.title.bottom", { tag: "span", className: "gdl-w1-bottom", floor: false, size: 34 }),
   ]);
-  const said = el("div", { id: "w1-said", class: "gdl-w1-said gdl-floor" });
+  const said = el("div", { id: "w1-said", class: "gdl-w1-said" });
   const problems = el("div", { class: "gdl-w1-problems" });
   const valid = () => active && body.isConnected;
 
@@ -91,10 +91,9 @@ export function render({ session, ui, confirm, bridge = ipc }) {
     said.append(el("div", { class: "gdl-w1-details gdl-ink gdl-small" }, [needs,
       say(el("p", { class: "gdl-w1-alpha" }), "page.w1.details.alpha"),
     ]));
-  } else {
-    said.append(el("div", { class: "gdl-w1-lede gdl-ink gdl-body" },
-      ["page.w1.lede.1", "page.w1.lede.2", "page.w1.lede.3"].map(key => say(el("p"), key))));
   }
+  // Only words get a floor: an empty one would still lift the paper below the title.
+  said.classList.toggle("gdl-floor", said.hasChildNodes());
   const installButton = item("page.w1.install", { selected: true, size: 40,
     className: "gdl-w1-install", focus: "install", onActivate: () => install(
       session.startedBy === "directory" ? session.start.path : session.start.suggested) });
