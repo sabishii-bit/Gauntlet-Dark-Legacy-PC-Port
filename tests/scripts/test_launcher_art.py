@@ -112,12 +112,14 @@ class ArtTests(unittest.TestCase):
         self.assertEqual(len(polygon.split(",")), POLYGON_POINTS)
         for point in polygon.split(","):
             self.assertRegex(point.strip(), r"^-?\d+(?:\.\d+)?% -?\d+(?:\.\d+)?%$")
-        expected = ".gdl-sheet { clip-path: polygon(" + polygon + "); }\n"
+        # The dialog's veil takes the sheet's outline, so a later run keeps its clip too.
+        expected = ".gdl-sheet, .gdl-veil { clip-path: polygon(" + polygon + "); }\n"
         # Exercise the authoring output without changing the embedded page's styles.
         with tempfile.TemporaryDirectory() as temporary:
             path = pathlib.Path(temporary) / "outline.css"
             launcher_art.write_outline(path, polygon)
             self.assertEqual(path.read_text(encoding="utf-8"), expected)
+        self.assertEqual(launcher_art.OUTLINE.read_text(encoding="utf-8"), expected)
 
     def test_the_zones_are_whole_rows(self):
         data = json.loads(ZONES.read_text(encoding="utf-8"))

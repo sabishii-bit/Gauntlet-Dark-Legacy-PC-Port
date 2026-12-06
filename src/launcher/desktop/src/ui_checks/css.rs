@@ -1,6 +1,6 @@
 //! Holds lettering, geometry and paint effects to the embedded design values.
 
-use super::{CssRule, Declaration, stylesheet, stylesheets};
+use super::{CssRule, Declaration, JsKind, stylesheet, stylesheets};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -1130,13 +1130,221 @@ fn the_faces_are_declared_as_approved() {
 
 #[test]
 fn the_dialog_art_never_widens_its_dialog() {
-    // The paper's overhang would otherwise widen every dialog into a sideways scroll.
+    // The rolls' overhang would otherwise reach past every dialog's paper at its sides.
     let components = stylesheet("components.css");
     assert_eq!(
         components
             .declaration(".gdl-dialog-scroll > .gdl-art", "overflow-x")
             .value,
         "clip"
+    );
+}
+
+/// The containers the page scrolls its words in. Their insets are margins, so each one's bar stands
+/// on the paper beside its words rather than at the sheet's torn edge.
+const SCROLL_CONTAINERS: [&str; 2] = [".gdl-scroller", ".gdl-dialog-body"];
+
+/// The only side padding a scroll container may keep: the room between its words and its own bar.
+const SCROLL_PAD: &str = "var(--scroll-pad)";
+
+/// A value's space-separated parts, keeping each function's arguments whole.
+fn value_parts(value: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0;
+    let mut start = None;
+    for (index, character) in value.char_indices() {
+        match character {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ if character.is_whitespace() && depth == 0 => {
+                if let Some(begun) = start.take() {
+                    parts.push(&value[begun..index]);
+                }
+                continue;
+            }
+            _ => {}
+        }
+        start.get_or_insert(index);
+    }
+    if let Some(begun) = start {
+        parts.push(&value[begun..]);
+    }
+    parts
+}
+
+/// The sides a padding declaration sets, or `None` when it sets only the top and bottom.
+fn side_padding<'a>(name: &str, value: &'a str) -> Option<Vec<&'a str>> {
+    let parts = value_parts(value);
+    match name {
+        "padding" => Some(match parts.len() {
+            1 => vec![parts[0]],
+            2 | 3 => vec![parts[1]],
+            4 => vec![parts[1], parts[3]],
+            _ => parts,
+        }),
+        "padding-left"
+        | "padding-right"
+        | "padding-inline"
+        | "padding-inline-start"
+        | "padding-inline-end" => Some(parts),
+        _ => None,
+    }
+}
+
+/// Every rule that styles a scroll container keeps its sides to `--scroll-pad` at most, wherever
+/// it stands, so its insets stay margins and its bar stays on the paper.
+fn scroll_padding(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
+    let mut held = 0;
+    for rule in rules {
+        let scrolls = selector_list(&rule.selector).iter().any(|selector| {
+            let styled = without_negations(subject(selector));
+            SCROLL_CONTAINERS
+                .iter()
+                .any(|class| selector_names_class(&styled, class))
+        });
+        if !scrolls {
+            continue;
+        }
+        for declaration in &rule.declarations {
+            let value = without_important(&declaration.value).unwrap_or(&declaration.value);
+            let Some(sides) = side_padding(&declaration.name, value) else {
+                continue;
+            };
+            if sides.iter().any(|side| *side != "0" && *side != SCROLL_PAD) {
+                return Err((
+                    declaration.line,
+                    "a scroll container's insets are margins: its sides keep --scroll-pad at most",
+                ));
+            }
+            held += 1;
+        }
+    }
+    Ok(held)
+}
+
+#[test]
+fn scroll_insets_are_margins() {
+    let tokens = stylesheet("tokens.css");
+    let pad = tokens.declaration(":root", "--scroll-pad");
+    // Room for a 46px heading's floor (.3em) and a ring 5px round a control reaching 10px into it.
+    assert_eq!(
+        pad.value,
+        "16px",
+        "{}:{}: the room beside a scroll container's bar changed",
+        tokens.path.display(),
+        pad.line
+    );
+    let mut held = 0;
+    for sheet in stylesheets() {
+        held += scroll_padding(&sheet.rules)
+            .unwrap_or_else(|(line, error)| panic!("{}:{line}: {error}", sheet.path.display()));
+    }
+    assert!(
+        held >= SCROLL_CONTAINERS.len(),
+        "styles:1: the scroll containers state no padding"
+    );
+    let frame = stylesheet("frame.css");
+    let components = stylesheet("components.css");
+    for (sheet, selector, margin) in [
+        (
+            &frame,
+            ".gdl-scroller",
+            "0 var(--pad-r, 9%) var(--content-bottom) var(--pad-l, 9%)",
+        ),
+        (&components, ".gdl-dialog-body", "0 var(--dialog-inset)"),
+    ] {
+        for (name, expected) in [
+            ("margin", margin),
+            ("padding", "0 var(--scroll-pad)"),
+            ("overflow-y", "auto"),
+            ("scrollbar-gutter", "stable"),
+        ] {
+            let declaration = sheet.declaration(selector, name);
+            assert_eq!(
+                collapsed(&declaration.value),
+                expected,
+                "{}:{}: {selector} {name} changed",
+                sheet.path.display(),
+                declaration.line
+            );
+        }
+    }
+    // The page itself never scrolls; only the scroll's containers do.
+    for (selector, name, expected) in [
+        ("html, body", "height", "100vh"),
+        ("html, body", "overflow", "hidden"),
+        (".gdl", "height", "100vh"),
+        (".gdl", "overflow", "hidden"),
+    ] {
+        let declaration = frame.declaration(selector, name);
+        assert_eq!(
+            collapsed(&declaration.value),
+            expected,
+            "{}:{}: {selector} {name} changed",
+            frame.path.display(),
+            declaration.line
+        );
+    }
+    // A dialog never scrolls: its words scroll inside its paper.
+    let dialog = components.declaration(".gdl-dialog", "overflow");
+    assert_eq!(
+        dialog.value,
+        "visible",
+        "{}:{}: the dialog scrolls",
+        components.path.display(),
+        dialog.line
+    );
+}
+
+#[test]
+fn the_scroll_padding_guard_refuses_side_insets_as_padding() {
+    const APPROVED: &str = "
+        .gdl-scroller { padding: 0 var(--scroll-pad); }
+        .gdl-scroll:has(.gdl-w2) .gdl-scroller { padding-top: 4px; padding-bottom: 6px; }
+        .gdl-scroller > .gdl-acts { padding: 0 9%; }
+        .gdl-dialog-body { padding: calc(1px + 2px) 0 !important; }
+    ";
+    assert_eq!(scroll_padding(&super::read_css(APPROVED).unwrap()), Ok(2));
+    for changed in [
+        ".gdl-scroller { padding: 0 9%; }",
+        ".gdl-scroller { padding: 0 var(--pad-r, 9%) 0 var(--pad-l, 9%); }",
+        ".gdl-scroller { padding: 4px; }",
+        ".gdl-scroll:has(.gdl-w2) .gdl-scroller { padding-left: 9%; }",
+        "@media (max-width: 600px) { .gdl-dialog-body { padding-inline: 1em; } }",
+        ".gdl-acts, .gdl-scroller:not(.gdl-w2) { padding-right: 12px; }",
+        ".gdl-dialog-body { padding: 0 0 0 calc(var(--scroll-pad) + 1px) !important; }",
+    ] {
+        assert!(
+            scroll_padding(&super::read_css(&format!("{APPROVED}\n{changed}")).unwrap()).is_err(),
+            "accepted side padding on a scroll container: {changed}"
+        );
+    }
+}
+
+#[test]
+fn the_router_moves_the_actions_by_the_narrow_class() {
+    // The router ends the words with the actions exactly where modes.css draws the narrow class.
+    let router = super::javascripts()
+        .into_iter()
+        .find(|script| script.path == super::ui().join("js/router.js"))
+        .expect("js/router.js:1: the page needs its router");
+    let query = router
+        .tokens
+        .windows(3)
+        .find(|tokens| {
+            tokens[0].is("NARROW_QUERY") && tokens[1].is("=") && tokens[2].kind == JsKind::String
+        })
+        .map(|tokens| tokens[2].text.clone())
+        .expect("js/router.js:1: the router names no narrow class");
+    let modes = stylesheet("modes.css");
+    let narrow = collapsed(&format!("@media {query}"));
+    assert!(
+        modes.rules.iter().any(|rule| rule
+            .contexts
+            .iter()
+            .any(|context| collapsed(context) == narrow)),
+        "{}:1: no window class matches the router's {query}",
+        modes.path.display()
     );
 }
 

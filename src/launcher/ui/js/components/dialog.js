@@ -16,19 +16,20 @@ function restoreSelection(state) {
   state.selection = [];
 }
 
-/** Builds a modal with the safe choice first; callers attach it before showing it. */
+/** Builds a modal with the safe choice first; callers attach it before showing it. Its title and
+ *  lines scroll inside its paper, above the choices, which stay in view. */
 export function dialog({ id, title, args = {}, body = [], safe, other, onSafe, onOther }) {
   if (!id || !title || !safe) throw new TypeError("A dialog needs its id, title and safe choice");
   const modal = el("dialog", { class: "gdl-dialog", id, "aria-labelledby": `${id}-title` });
   const art = el("div", { class: "gdl-art", "aria-hidden": "true" },
     [el("div", { class: "gdl-sheet" }), el("div", { class: "gdl-lip" }), el("div", { class: "gdl-roll" })]);
-  const scroll = el("div", { class: `gdl-dialog-scroll ${SHEET.reading}` },
-    [art, word(title, { args, id: `${id}-title` })]);
+  const words = el("div", { class: "gdl-dialog-body" }, [word(title, { args, id: `${id}-title` })]);
+  const scroll = el("div", { class: `gdl-dialog-scroll ${SHEET.reading}` }, [art, words]);
   for (const line of Array.isArray(body) ? body : [body]) {
-    if (line instanceof Node) scroll.append(el("div", { class: "gdl-floor" }, line));
+    if (line instanceof Node) words.append(el("div", { class: "gdl-floor" }, line));
     else {
       const key = typeof line === "string" ? line : line.key;
-      scroll.append(say(el("p", { class: "gdl-ink gdl-body gdl-floor" }), key,
+      words.append(say(el("p", { class: "gdl-ink gdl-body gdl-floor" }), key,
         typeof line === "string" ? args : line.args ?? args));
     }
   }

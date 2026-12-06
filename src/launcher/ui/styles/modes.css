@@ -20,7 +20,7 @@
   }
 }
 
-/* A narrow sheet grows with its words; the whole page keeps the actions reachable. */
+/* A narrow sheet wraps its words, and its scroller ends with the actions; the page itself never scrolls. */
 @media (max-width: 600px), (max-height: 400px) {
   .gdl { --narrow-marble-min: 24px; }
   .gdl-item { white-space: normal; text-align: center; max-width: 100%; overflow-wrap: anywhere; }
@@ -35,8 +35,10 @@
   .gdl-row-path { grid-column: 1 / -1; }
   .gdl-nav { flex-wrap: wrap; }
   .gdl-link, .gdl-bar-link { white-space: normal; overflow-wrap: anywhere; }
-  .gdl-scroll { height: auto; min-height: 100vh; }
-  .gdl-scroller { flex: none; overflow: visible; }
+  /* Home's status wraps its words beside About rather than taking a row of its own, and closer, so
+     the bar keeps near two rows and the scroller keeps room for two lines of the words. */
+  .gdl-bar-end { flex-wrap: nowrap; }
+  .gdl-status { line-height: 1.1; }
   .gdl-acts, .gdl-w2-acts { flex-direction: row; flex-wrap: wrap; }
 }
 
@@ -63,5 +65,6 @@
     outline: 3px solid Highlight !important;
   }
   .gdl-dialog { border: 2px solid CanvasText !important; }
+  .gdl-veil { display: none !important; }
   .gdl-dragline { color: Highlight !important; text-shadow: none !important; }
 }

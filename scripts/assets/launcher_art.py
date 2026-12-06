@@ -2045,8 +2045,9 @@ def decode_zones(document):
 
 
 def outline_css(polygon):
-    """Keep the clipping rule free of layout declarations."""
-    return f".gdl-sheet {{ clip-path: polygon({polygon}); }}\n"
+    """Keep the clipping rule free of layout declarations; the veil a dialog lays over the sheet
+    takes the same outline, so it never dims anything beyond the paper."""
+    return f".gdl-sheet, .gdl-veil {{ clip-path: polygon({polygon}); }}\n"
 
 
 def write_outline(path, polygon):

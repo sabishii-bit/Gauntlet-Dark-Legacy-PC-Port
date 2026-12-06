@@ -539,6 +539,57 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     }
   });
 
+  await test("dialog.its_body_scrolls_inside_its_paper", async () => {
+    await window.gdlCheck.show(base);
+    const dialogs = await import(new URL("js/components/dialog.js", location.href));
+    // More lines than any window holds, so the words must scroll.
+    const lines = Array.from({ length: 24 }, () => "dialog.stop.body");
+    const modal = dialogs.dialog({ id: "scrolling-dialog", title: "dialog.stop.title", body: lines,
+      safe: "dialog.stop.keep", other: "dialog.stop.confirm" });
+    const veil = root().querySelector(":scope > main > .gdl-veil");
+    assert(veil, "The sheet has no veil");
+    equal(veil.getAttribute("aria-hidden"), "true");
+    root().append(modal);
+    let layout = false;
+    try {
+      equal(getComputedStyle(veil).display, "none");
+      dialogs.showDialog(modal);
+      equal(getComputedStyle(veil).display, "block");
+      const paper = modal.querySelector(":scope > .gdl-dialog-scroll");
+      const words = paper.querySelector(":scope > .gdl-dialog-body");
+      assert(words, "The dialog has no body of its own to scroll");
+      assert(words.contains(document.getElementById("scrolling-dialog-title")), "The title scrolls apart from the words");
+      equal(words.querySelectorAll(".gdl-body").length, lines.length);
+      const choices = paper.querySelector(":scope > .gdl-stack");
+      assert(choices && words.nextElementSibling === choices, "The choices do not stay below the words");
+      assert(choices.contains(document.activeElement), "The safe choice lost its focus");
+      for (const axis of ["overflowX", "overflowY"]) equal(getComputedStyle(modal)[axis], "visible");
+      equal(getComputedStyle(words).overflowY, "auto");
+      layout = innerWidth > 0 && innerHeight > 0;
+      if (layout) {
+        // The paper's bottom roll hangs below it, so the dialog is tried rather than measured.
+        modal.scrollTop = modal.scrollHeight;
+        modal.scrollLeft = modal.scrollWidth;
+        equal([modal.scrollTop, modal.scrollLeft], [0, 0]);
+        assert(words.scrollHeight > words.clientHeight, "The long words do not scroll inside the paper");
+        words.scrollTop = words.scrollHeight;
+        assert(words.scrollTop > 0, "The long words cannot be scrolled to");
+        const box = words.getBoundingClientRect();
+        const sheet = paper.getBoundingClientRect();
+        assert(box.left >= sheet.left && box.right <= sheet.right && box.top >= sheet.top && box.bottom <= sheet.bottom,
+          "The words scroll outside their paper");
+        const audit = window.gdlCheck.audit();
+        equal(audit.scrollbarsOffPaper, []);
+        equal(audit.sidewaysScroll, []);
+      }
+    } finally {
+      if (modal.open) modal.close();
+      modal.remove();
+    }
+    equal(getComputedStyle(veil).display, "none");
+    if (!layout) return "skipped: no layout";
+  });
+
   await test("render.target_probes_name_the_outermost_device_pixels_of_a_44_pixel_square", async () => {
     await window.gdlCheck.show(base);
     const main = root().querySelector("main");
@@ -2057,6 +2108,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
     stop.focus();
     scroller.scrollTop = 17;
     const scrollTop = scroller.scrollTop;
+    // A hidden view without layout sets the words in no width, so every count reflows them and the
+    // engine moves a scroller that shows nothing; only a scroller with room keeps a reader's place.
+    const placed = scroller.clientHeight > 0;
     for (const done of [60, 70, 20]) {
       store.jobEvent({ kind: "progress", done, total: 100, unit: "bytes", item: "synthetic.bin" });
       await settled();
@@ -2065,11 +2119,12 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
       assert(root().querySelector(".gdl-phases") === list, "A progress event rebuilt the phase list");
       assert(bars(root())[0] === groove, "A progress event rebuilt the groove");
       assert(document.activeElement === stop, "Progress stole keyboard focus");
-      equal(scroller.scrollTop, scrollTop);
+      if (placed) equal(scroller.scrollTop, scrollTop);
       equal(share(root()), done);
       equal(Number(groove.getAttribute("aria-valuenow")), done);
       equal(Number(groove.getAttribute("aria-valuemax")), 100);
     }
+    if (!placed) return "scroll place skipped: no layout";
   });
 
   await test("task.overall_progress_drives_the_groove_while_counts_name_the_phase", () => {
@@ -6923,6 +6978,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
   const started = performance.now();
   const LAYOUT_SETTLE_WAIT = 500;
   const LAYOUT_SETTLE_TICK = 10;
+  /** The narrow window class of modes.css, where the actions end the words. */
+  const NARROW_QUERY = "(max-width: 600px), (max-height: 400px)";
   const ipc = await import(new URL("js/ipc.js", location.href));
   const passes = [
     { width: 1080, height: 700, zoom: 1 },
@@ -6966,8 +7023,30 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
     if (!loaded.passed) return;
     for (const pass of passes) {
       const prefix = `layout.${pass.width}x${pass.height}-z${String(pass.zoom).replace(".", "_")}`;
-      const resized = await test(`${prefix}.window_size_and_zoom_are_applied`, () => resize(pass));
-      if (matchMedia("(max-width: 600px), (max-height: 400px)").matches) {
+      const shownActs = () => document.querySelector("#gdl-root > main .gdl-acts");
+      let held = null;
+      const resized = await test(`${prefix}.window_size_and_zoom_are_applied`, async () => {
+        // A page with focused actions stays shown across the resize, which they must follow.
+        await window.gdlCheck.show(states.find(state => state.id === "w2-ready"));
+        const action = shownActs()?.querySelector("[data-focus]");
+        action?.focus({ preventScroll: true });
+        held = document.activeElement === action ? action.dataset.focus : null;
+        await resize(pass);
+      });
+      await test(`${prefix}.the_actions_follow_the_window_class`, async () => {
+        assert(resized.passed, resized.detail);
+        const acts = shownActs();
+        assert(acts && held, "The shown page has no focused actions");
+        const scroller = acts.closest("main").querySelector(":scope > .gdl-scroller");
+        const inside = () => acts.parentElement === scroller;
+        const deadline = performance.now() + LAYOUT_SETTLE_WAIT;
+        while (inside() !== matchMedia(NARROW_QUERY).matches && performance.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, LAYOUT_SETTLE_TICK));
+        }
+        equal(inside(), matchMedia(NARROW_QUERY).matches);
+        equal(document.activeElement?.dataset.focus, held);
+      });
+      if (matchMedia(NARROW_QUERY).matches) {
         await test(`${prefix}.a_number_leading_path_component_wraps`, async () => {
           assert(resized.passed, resized.detail);
           const view = JSON.parse(JSON.stringify(states.find(state => state.id === "w5-launch")));
@@ -7000,7 +7079,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
           if (skipped) return "skipped: no layout";
           audit = window.gdlCheck.audit();
           assert(audit.layout, `A ${innerWidth}×${innerHeight} viewport had no sheet layout`);
-          narrow = matchMedia("(max-width: 600px), (max-height: 400px)").matches;
+          narrow = matchMedia(NARROW_QUERY).matches;
           if (pass.zoom === 1) baselines.set(baselineKey, audit.bodySize);
         });
         const measurements = [
@@ -7017,14 +7096,22 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
               && Math.abs(audit.bodySize - baseline) <= 0.5,
             `Body size ${audit.bodySize}px differs from ${baseline}px at size one`);
           }],
+          ["the_document_never_scrolls", () => {
+            assert(audit.documentOverflow.width <= 1 && audit.documentOverflow.height <= 1,
+              `The page overflows its ${innerWidth}×${innerHeight} viewport by ${JSON.stringify(audit.documentOverflow)}`);
+          }],
+          ["scrollbars_stay_on_the_paper", () => equal(audit.scrollbarsOffPaper, [])],
           ["the_scroller_shows_two_lines", () => {
-            if (!narrow && audit.twoLines !== null) assert(Number.isFinite(audit.twoLines)
+            if (audit.twoLines !== null) assert(Number.isFinite(audit.twoLines)
               && audit.scrollerHeight >= audit.twoLines,
             `Scroller ${audit.scrollerHeight}px is shorter than two lines (${audit.twoLines}px)`);
           }],
           ["the_actions_stay_on_the_sheet", () => {
-            if (audit.actionsBottom !== null) assert(audit.actionsBottom <= audit.sheetBottom,
-              `Actions end at ${audit.actionsBottom}px, after the sheet's ${audit.sheetBottom}px`);
+            if (audit.actionsBottom === null) return;
+            // A narrow window ends the words with the actions rather than pinning them over the words.
+            equal(audit.actsInScroller, narrow);
+            assert(audit.actionsBottom <= audit.paperBottom,
+              `Actions end at ${audit.actionsBottom}px, after the paper's ${audit.paperBottom}px`);
           }],
           ["words_lie_inside_their_floor", () => equal(audit.wordsOutsideFloor, [])],
           ["every_marble_is_24px_or_more", () => {

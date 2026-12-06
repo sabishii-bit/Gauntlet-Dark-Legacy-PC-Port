@@ -1,11 +1,15 @@
-body {
+/* The page never scrolls: only the scroll's own containers do, on its paper. */
+html, body {
   margin: 0;
-  background: var(--backdrop);
+  height: 100vh;
+  overflow: hidden;
 }
 
+body { background: var(--backdrop); }
+
 .gdl {
-  min-height: 100vh;
-  overflow-x: hidden;
+  height: 100vh;
+  overflow: hidden;
   font-family: var(--hand);
   font-weight: var(--weight);
   font-variant-numeric: lining-nums;
@@ -17,9 +21,9 @@ body {
 
 /* The scroll is the whole page: its padding leaves the rolls' overhangs, so its content box is the sheet. */
 .gdl-scroll {
-  position: relative;
+  position: fixed;
+  inset: 0;
   isolation: isolate;
-  height: 100vh;
   padding: 0 var(--sheet-in-r) var(--roll-drop) var(--sheet-in-l);
   display: flex;
   flex-direction: column;
@@ -82,19 +86,22 @@ body {
   gap: 0 16px;
 }
 
+/* The words' insets are margins, so the scroller's bar stands on the paper beside them, and its
+   gutter is kept whether or not the words overflow, so they never shift when it appears. */
 .gdl-scroller {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  margin: 0 0 var(--content-bottom);
-  padding: 0 var(--pad-r, 9%) 0 var(--pad-l, 9%);
+  margin: 0 var(--pad-r, 9%) var(--content-bottom) var(--pad-l, 9%);
+  padding: 0 var(--scroll-pad);
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
 }
 
-.gdl-scroll.gdl-has-acts .gdl-scroller { margin-bottom: 0; }
+.gdl-scroll:has(> .gdl-acts) .gdl-scroller { margin-bottom: 0; }
 
 .gdl-acts {
   flex: none;
@@ -106,6 +113,28 @@ body {
   margin: var(--acts-gap) 0 var(--content-bottom);
   padding: 0 var(--pad-r, 9%) 0 var(--pad-l, 9%);
 }
+
+/* A narrow window ends the words with the actions instead of pinning them over the words. They line
+   up with the words and reach across the scroller's own room, so their floor stays inside them. */
+.gdl-scroller > .gdl-acts {
+  margin: var(--acts-gap) calc(-1 * var(--scroll-pad)) 0;
+  padding: 0 var(--scroll-pad);
+}
+
+/* A dialog's veil dims only the paper behind it, cut by the sheet's own outline. */
+.gdl-veil {
+  position: absolute;
+  left: var(--sheet-in-l);
+  right: var(--sheet-in-r);
+  top: 0;
+  bottom: var(--roll-drop);
+  z-index: 2;
+  display: none;
+  pointer-events: none;
+  background: var(--scrim);
+}
+
+.gdl:has(> .gdl-dialog[open]) .gdl-veil { display: block; }
 
 /* Both sizes stay in the stack so a missing image still leaves paper. */
 .gdl-sheet-w1 .gdl-sheet {

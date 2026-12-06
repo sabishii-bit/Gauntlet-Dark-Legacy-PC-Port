@@ -6,8 +6,12 @@ import * as store from "./store.js";
 import { sheetFor } from "./art.js";
 import { barButton } from "./components/bar.js";
 
+/** The narrow window class of modes.css, where the actions end the words instead of being pinned under them. */
+const NARROW_QUERY = "(max-width: 600px), (max-height: 400px)";
+
 const pages = new Map();
 const liveTasks = new Map();
+let narrow = null;
 let page = null;
 let params = {};
 let readKey = null;
@@ -70,6 +74,27 @@ function restore(root, kept) {
   }
 }
 
+/** Pins the actions under the words, or, in a narrow window, ends the words with them so that focus
+ *  is never covered and nothing is pinned over the words. */
+function placeActs(main) {
+  const scroller = main.querySelector(":scope > .gdl-scroller");
+  const acts = main.querySelector(":scope > .gdl-acts, :scope > .gdl-scroller > .gdl-acts");
+  if (!scroller || !acts) return;
+  if (narrow?.matches) {
+    if (acts.parentElement !== scroller) scroller.append(acts);
+  } else if (acts.previousElementSibling !== scroller) scroller.after(acts);
+}
+
+/** Moves the actions when the window crosses into or out of the narrow class, keeping focus and scrolling. */
+function narrowChanged() {
+  const root = document.getElementById("gdl-root");
+  const main = root?.querySelector(":scope > main.gdl-scroll");
+  if (!page || !main) return;
+  const kept = remember(root);
+  placeActs(main);
+  restore(root, kept);
+}
+
 /** Arrival focuses the page's heading, a visually hidden one too, so no action is marked until the player acts. */
 function focusPage() {
   (document.querySelector("#gdl-root h1") ?? page.focus)?.focus({ preventScroll: true });
@@ -90,13 +115,13 @@ function render(id, fresh) {
       el("div", { class: "gdl-sheet" }), el("div", { class: "gdl-lip" }), el("div", { class: "gdl-roll" }),
     ]);
     scroller = el("div", { class: "gdl-scroller", "data-focus": "scroller" });
-    main = el("main", {}, [art, el("div", { class: "gdl-bar" }), scroller]);
+    main = el("main", {}, [art, el("div", { class: "gdl-bar" }), scroller,
+      el("div", { class: "gdl-veil", "aria-hidden": "true" })]);
     root.replaceChildren(main);
   } else {
     scroller = main.querySelector(".gdl-scroller");
   }
   main.className = `gdl-scroll ${page.sheet ?? sheetFor(id, store.state)}`;
-  main.classList.toggle("gdl-has-acts", Boolean(page.acts));
   const heading = page.body.matches?.("h1") ? page.body : page.body.querySelector("h1");
   if (heading) {
     heading.id ||= `${id}-title`;
@@ -118,7 +143,10 @@ function render(id, fresh) {
   scroller.replaceChildren(page.body);
   if (retainedCopy) scroller.append(retainedCopy);
   main.querySelector(":scope > .gdl-acts")?.remove();
-  if (page.acts) main.append(el("div", { class: "gdl-acts" }, page.acts));
+  if (page.acts) {
+    scroller.after(el("div", { class: "gdl-acts" }, page.acts));
+    placeActs(main);
+  }
   main.querySelector(":scope > .gdl-bar").replaceWith(bar());
   document.title = strings.resolve(strings.pick("window.title"));
   readKey = keyFor(id);
@@ -130,6 +158,8 @@ function render(id, fresh) {
 
 function watch() {
   if (unsubscribe) return;
+  narrow = window.matchMedia(NARROW_QUERY);
+  narrow.addEventListener("change", narrowChanged);
   store.subscribeJobs((event, previous) => {
     if (!page) return;
     const wasCurrent = keyFor(page.id, previous) === readKey;

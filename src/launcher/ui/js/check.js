@@ -17,6 +17,12 @@ const LAYOUT_UNIT = 1 / 64;
 const LAYOUT_SLOP = 1;
 const MIN_VISIBLE_LINES = 2;
 const SCREEN_READER_BOX = 1;
+/** The sheet's torn edges lie outside these shares of its width over the words, so a scroll
+ *  container between them keeps its bar on the paper. */
+const PAPER_LEFT = 0.03;
+const PAPER_RIGHT = 0.955;
+/** The overflow values that give a box a scrollbar the player can see. */
+const SCROLLING = ["auto", "scroll"];
 /** Match the native whole-second bounds; progress and focus have fixed sampling cues. */
 const MAX_MEASURE_SECONDS = 120;
 const SECOND = 1_000;
@@ -107,6 +113,22 @@ function targetHolds(node) {
   return probes.every(([left, top]) => node.contains(document.elementFromPoint(left, top)));
 }
 
+/** Scroll containers whose border box reaches past the paper of their own sheet: the page's, or their dialog's. */
+function scrollbarsOffPaper(root, main) {
+  const containers = [main, ...root.querySelectorAll("dialog[open]")].flatMap(host => [...host.querySelectorAll("*")]);
+  return containers.filter(node => {
+    const style = getComputedStyle(node);
+    if (!SCROLLING.includes(style.overflowX) && !SCROLLING.includes(style.overflowY)) return false;
+    const rect = node.getBoundingClientRect();
+    if (!rect.width || !rect.height || hidden(node)) return false;
+    const paper = (node.closest(".gdl-dialog-scroll") ?? main).querySelector(":scope > .gdl-art > .gdl-sheet");
+    const sheet = paper?.getBoundingClientRect();
+    if (!sheet?.width) return true;
+    return rect.left < sheet.left + sheet.width * PAPER_LEFT - LAYOUT_SLOP
+      || rect.right > sheet.left + sheet.width * PAPER_RIGHT + LAYOUT_SLOP;
+  }).map(identity);
+}
+
 function layoutAudit(root, main, sheets, words, controls) {
   const sheet = main?.getBoundingClientRect();
   if (!sheet?.width || !sheet.height) return { layout: false };
@@ -128,7 +150,7 @@ function layoutAudit(root, main, sheets, words, controls) {
       }
     }
   }
-  const containers = [root, ...root.querySelectorAll(".gdl-scroller, .gdl-acts, dialog[open], dialog[open] .gdl-dialog-scroll")];
+  const containers = [root, ...root.querySelectorAll(".gdl-scroller, .gdl-acts, dialog[open], dialog[open] .gdl-dialog-scroll, dialog[open] .gdl-dialog-body")];
   const sidewaysScroll = containers.filter(node => node.scrollWidth > node.clientWidth + LAYOUT_SLOP).map(identity);
   const visibleWords = words.filter(node => !hidden(node) && !screenReaderOnly(node));
   const wordsOutsideSheet = visibleWords.filter(node => {
@@ -153,15 +175,24 @@ function layoutAudit(root, main, sheets, words, controls) {
       if ([...range.getClientRects()].some(box => outside(clipped(box, clip), bounds))) wordsOutsideFloor.push(identity(node));
     }
   }
-  const scroller = main.querySelector(".gdl-scroller");
+  const scroller = main.querySelector(":scope > .gdl-scroller");
   const body = main.querySelector(".gdl-body");
   const bodyStyle = body ? getComputedStyle(body) : null;
-  const acts = main.querySelector(".gdl-acts");
+  // Pinned actions end the column above the bottom roll; a narrow window's end the words instead,
+  // inside the scroller, which then ends the column itself.
+  const pinned = main.querySelector(":scope > .gdl-acts");
+  const acts = pinned ?? scroller?.querySelector(":scope > .gdl-acts") ?? null;
+  const last = pinned ?? scroller;
+  const contentBottom = last ? parseFloat(getComputedStyle(last).marginBottom) : 0;
+  const page = document.scrollingElement ?? document.documentElement;
   return { layout: true, missedTargets, sidewaysScroll, wordsOutsideSheet, wordsOutsideFloor,
+    documentOverflow: { width: page.scrollWidth - innerWidth, height: page.scrollHeight - innerHeight },
+    scrollbarsOffPaper: scrollbarsOffPaper(root, main),
     scrollerHeight: scroller?.clientHeight ?? 0,
     twoLines: bodyStyle ? MIN_VISIBLE_LINES * parseFloat(bodyStyle.lineHeight) : null,
     bodySize: bodyStyle ? parseFloat(bodyStyle.fontSize) : null,
-    actionsBottom: acts?.getBoundingClientRect().bottom ?? null, sheetBottom: sheet.bottom,
+    actsInScroller: acts ? acts !== pinned : null,
+    actionsBottom: acts ? last.getBoundingClientRect().bottom : null, paperBottom: sheet.bottom - contentBottom,
     marbleSizes: [...root.querySelectorAll(".gdl-marble")].map(node => ({ element: identity(node), size: parseFloat(getComputedStyle(node).fontSize) })),
   };
 }

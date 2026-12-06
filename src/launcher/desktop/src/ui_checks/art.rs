@@ -194,7 +194,15 @@ fn the_outline_is_the_published_polygon() {
         433,
         "scripts/assets/launcher_art.json:1: expected 433 outline points"
     );
-    let declaration = sheet.declaration(".gdl-sheet", "clip-path");
+    // A dialog's veil over the sheet takes the same outline, so it dims nothing beyond the paper.
+    assert_eq!(
+        sheet.rules[0].selector,
+        ".gdl-sheet, .gdl-veil",
+        "{}:{}: the outline clips the sheet and its veil alone",
+        sheet.path.display(),
+        sheet.rules[0].line
+    );
+    let declaration = sheet.declaration(".gdl-sheet, .gdl-veil", "clip-path");
     assert_eq!(
         declaration.value,
         format!("polygon({polygon})"),

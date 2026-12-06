@@ -48,6 +48,10 @@
   --content-top: calc(93 * var(--u));
   --content-bottom: calc(71.65 * var(--u));
   --acts-gap: calc(4 * var(--u));
+  /* A scroll container's insets are margins, so its bar lies on the paper beside the words; it keeps
+     only this much room of its own, which holds the words' floors (.3em of a 46px heading) and the
+     focus ring of a control reaching 10px into it, so neither scrolls sideways nor is cut. */
+  --scroll-pad: 16px;
 
   --size-body: clamp(21px, calc(32 * var(--t)), 32px);
   --size-small: clamp(15px, calc(20 * var(--t)), 20px);

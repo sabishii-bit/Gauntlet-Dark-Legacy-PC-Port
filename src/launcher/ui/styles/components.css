@@ -20,6 +20,8 @@
   --dialog-width: 640px;
   --dialog-gutter: 32px;
   --dialog-bottom: clamp(48px, calc(80 * var(--u)), 88px);
+  /* A dialog's words scroll this far inside its paper's own margins. */
+  --dialog-inset: 2%;
   /* Progress leaves a stable count width and enough space to distinguish steps. */
   --progress-width: 36em;
   --progress-count-width: 14em;
@@ -261,6 +263,8 @@ h1[tabindex="-1"]:focus { outline: none; }
   text-underline-offset: .32em;
 }
 
+/* A dialog never scrolls: its words scroll inside its paper, above choices that stay in view. The
+   page's veil dims the sheet behind it, so the backdrop paints nothing outside the scroll. */
 .gdl-dialog {
   padding: 0;
   border: 0;
@@ -269,17 +273,31 @@ h1[tabindex="-1"]:focus { outline: none; }
   color: inherit;
   max-width: none;
   max-height: calc(100vh - var(--dialog-edge));
-  overflow-y: auto;
+  overflow: visible;
 }
-.gdl-dialog::backdrop { background: var(--scrim); }
+.gdl-dialog::backdrop { background: transparent; }
 .gdl-dialog-scroll {
   position: relative;
   isolation: isolate;
+  display: flex;
+  flex-direction: column;
   width: min(var(--dialog-width), calc(100vw - var(--dialog-gutter)));
+  max-height: calc(100vh - var(--dialog-edge));
   padding: calc(var(--lip-h) * .9) 9% var(--dialog-bottom);
 }
-/* The dialog already clips its paper's overhang at its sides; clipping the art itself keeps that
-   overhang from widening the dialog, which would otherwise scroll sideways and show a scrollbar. */
+.gdl-dialog-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0 var(--dialog-inset);
+  padding: 0 var(--scroll-pad);
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar) transparent;
+}
+.gdl-dialog-scroll > .gdl-stack { flex: none; }
+/* Clipping the art at its sides keeps the rolls' overhang from widening the dialog past its paper,
+   which the page would otherwise have to make room for. */
 .gdl-dialog-scroll > .gdl-art { overflow-x: clip; }
 /* A confirmation's box is its paper, unlike the page's, so its rolls overhang that box by shares of it. */
 .gdl-dialog-scroll .gdl-sheet { left: 0; right: 0; bottom: 0; }
