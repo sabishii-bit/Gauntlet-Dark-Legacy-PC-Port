@@ -1578,16 +1578,16 @@ mod tests {
         let before = snapshot(harness.root.path()).unwrap();
         for args in [
             original,
-            json!({"width":720.0,"height":480.0,"zoom":1.0}),
+            json!({"width":720.0,"height":467.0,"zoom":1.0}),
             json!({"width":1920.0,"height":1200.0,"zoom":3.0}),
-            json!({"width":720.0,"height":480.0,"zoom":2.25}),
+            json!({"width":720.0,"height":467.0,"zoom":2.25}),
         ] {
             assert!(harness.call("selfcheck_layout", args).unwrap().is_null());
         }
         for (key, outside) in [
             ("width", 719.0),
             ("width", 1921.0),
-            ("height", 479.0),
+            ("height", 466.0),
             ("height", 1201.0),
             ("zoom", 0.99),
             ("zoom", 3.01),

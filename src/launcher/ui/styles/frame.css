@@ -1,15 +1,16 @@
-/* The page never scrolls: only the scroll's own containers do, on its paper. */
+/* The page never scrolls: only the scroll's own containers do, on its paper. The window is the
+   scroll, so the page paints nothing round it and the desktop shows through its margins. */
 html, body {
   margin: 0;
   height: 100vh;
   overflow: hidden;
+  background: transparent;
 }
-
-body { background: var(--backdrop); }
 
 .gdl {
   height: 100vh;
   overflow: hidden;
+  background: transparent;
   font-family: var(--hand);
   font-weight: var(--weight);
   font-variant-numeric: lining-nums;

@@ -294,6 +294,199 @@ fn the_forced_colours_guard_refuses_lost_priority_and_unprotected_paint() {
     );
 }
 
+/// The boxes that cover the whole window, or a whole dialog, round the scroll's own art: anything
+/// they paint would fill the transparent margins round the scroll.
+const WINDOW_BOXES: [&str; 9] = [
+    "html",
+    "body",
+    ":root",
+    "#gdl-root",
+    ".gdl",
+    ".gdl-scroll",
+    ".gdl-art",
+    ".gdl-dialog",
+    "::backdrop",
+];
+
+/// Whether a compound selector names `name`: a class, an id or a pseudo-element anywhere in it, or
+/// an element at its start.
+fn compound_names(compound: &str, name: &str) -> bool {
+    if name.starts_with(['.', '#', ':']) {
+        selector_names_class(compound, name)
+    } else {
+        compound.strip_prefix(name).is_some_and(|rest| {
+            rest.chars().next().is_none_or(|character| {
+                !character.is_ascii_alphanumeric() && character != '-' && character != '_'
+            })
+        })
+    }
+}
+
+/// Outside forced colours, the window's boxes paint no background and no shadow.
+fn window_paint(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
+    const FORCED: &str = "@media(forced-colors:active)";
+    let mut held = 0;
+    for rule in rules {
+        if rule
+            .contexts
+            .iter()
+            .any(|context| compact_ascii(context) == FORCED)
+        {
+            continue;
+        }
+        let covers = selector_list(&rule.selector).iter().any(|selector| {
+            let styled = without_negations(subject(selector));
+            WINDOW_BOXES
+                .iter()
+                .any(|name| compound_names(&styled, name))
+        });
+        if !covers {
+            continue;
+        }
+        for declaration in &rule.declarations {
+            let value =
+                compact_ascii(without_important(&declaration.value).unwrap_or(&declaration.value));
+            let paints = if declaration.name.starts_with("background") {
+                value != "transparent" && value != "none"
+            } else {
+                declaration.name == "box-shadow" && value != "none"
+            };
+            if paints {
+                return Err((
+                    declaration.line,
+                    "the window is the scroll: nothing round it paints",
+                ));
+            }
+            held += usize::from(declaration.name.starts_with("background"));
+        }
+    }
+    Ok(held)
+}
+
+#[test]
+fn the_page_paints_nothing_outside_the_scroll() {
+    let mut held = 0;
+    for sheet in stylesheets() {
+        held += window_paint(&sheet.rules)
+            .unwrap_or_else(|(line, error)| panic!("{}:{line}: {error}", sheet.path.display()));
+    }
+    let frame = stylesheet("frame.css");
+    let components = stylesheet("components.css");
+    for (sheet, selector) in [
+        (&frame, "html, body"),
+        (&frame, ".gdl"),
+        (&components, ".gdl-dialog"),
+        (&components, ".gdl-dialog::backdrop"),
+    ] {
+        let declaration = sheet.declaration(selector, "background");
+        assert_eq!(
+            declaration.value,
+            "transparent",
+            "{}:{}: {selector} paints round the scroll",
+            sheet.path.display(),
+            declaration.line
+        );
+    }
+    assert!(
+        held >= 4,
+        "styles:1: the window's boxes state no background"
+    );
+
+    const APPROVED: &str = "
+        html, body { background: transparent; }
+        .gdl { background: transparent; }
+        .gdl-sheet { background: #b09450; }
+        .gdl-scroll:has(> .gdl-acts) .gdl-scroller { background-image: none; }
+        .gdl:has(> .gdl-dialog[open]) .gdl-veil { background: rgba(12, 8, 5, .72); }
+        @media (forced-colors: active) {
+            html, body, .gdl { background: Canvas !important; }
+        }";
+    assert_eq!(window_paint(&super::read_css(APPROVED).unwrap()), Ok(2));
+    for changed in [
+        "body { background: #0c0805; }",
+        ":root { background-color: white; }",
+        ".gdl:not(.gdl-busy) { background: var(--sheet-under); }",
+        ".gdl-scroll { box-shadow: 0 0 8px black; }",
+        ".gdl-dialog::backdrop { background: rgba(12, 8, 5, .72); }",
+        "@media (max-width: 600px) { html { background: #0c0805 !important; } }",
+        "@media (forced-colors: none) { #gdl-root { background-image: url(x.png); } }",
+    ] {
+        assert!(
+            window_paint(&super::read_css(&format!("{APPROVED}\n{changed}")).unwrap()).is_err(),
+            "accepted paint round the scroll: {changed}"
+        );
+    }
+}
+
+#[test]
+fn forced_colours_give_the_window_a_canvas() {
+    // The art is hidden there, so without its own canvas the window would leave words over the
+    // desktop; each dialog's paper is a canvas of its own with the same edge.
+    let modes = stylesheet("modes.css");
+    let forced = |selector: &str, name: &str| {
+        let found = modes
+            .rules
+            .iter()
+            .filter(|rule| {
+                rule.selector == selector
+                    && rule
+                        .contexts
+                        .iter()
+                        .any(|context| compact_ascii(context) == "@media(forced-colors:active)")
+            })
+            .flat_map(|rule| &rule.declarations)
+            .filter(|declaration| declaration.name == name)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            found.len(),
+            1,
+            "{}:1: expected one forced {selector} declaration of {name}",
+            modes.path.display()
+        );
+        (collapsed(&found[0].value), found[0].line)
+    };
+    for (selector, name, expected) in [
+        ("html, body, .gdl", "background", "Canvas !important"),
+        (".gdl-scroll", "outline", "2px solid CanvasText !important"),
+        (".gdl-scroll", "outline-offset", "-2px !important"),
+        (".gdl-dialog-scroll", "background", "Canvas !important"),
+        (
+            ".gdl-dialog-scroll",
+            "border",
+            "2px solid CanvasText !important",
+        ),
+    ] {
+        let (value, line) = forced(selector, name);
+        assert_eq!(
+            value,
+            expected,
+            "{}:{line}: forced {selector} {name} changed",
+            modes.path.display()
+        );
+    }
+    let hidden = modes
+        .rules
+        .iter()
+        .find(|rule| {
+            selector_list(&rule.selector).contains(&".gdl-art")
+                && rule
+                    .contexts
+                    .iter()
+                    .any(|context| compact_ascii(context) == "@media(forced-colors:active)")
+        })
+        .expect("modes.css:1: forced colours keep the art");
+    assert!(
+        hidden
+            .declarations
+            .iter()
+            .any(|declaration| declaration.name == "display"
+                && collapsed(&declaration.value) == "none !important"),
+        "{}:{}: forced colours keep the art",
+        modes.path.display(),
+        hidden.line
+    );
+}
+
 fn function_arguments<'a>(value: &'a str, function: &str) -> Option<Vec<&'a str>> {
     let body = value
         .strip_prefix(function)?

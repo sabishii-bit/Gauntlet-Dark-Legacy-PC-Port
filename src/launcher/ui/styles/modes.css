@@ -42,8 +42,13 @@
   .gdl-acts, .gdl-w2-acts { flex-direction: row; flex-wrap: wrap; }
 }
 
-/* System colours must win over the lettering; only the pointer and the keyboard mark a control. */
+/* System colours must win over the lettering; only the pointer and the keyboard mark a control.
+   The art is hidden, so the window becomes an opaque canvas with an edge rather than words over the
+   desktop, and each dialog's paper the same. */
 @media (forced-colors: active) {
+  html, body, .gdl { background: Canvas !important; }
+  .gdl-scroll { outline: 2px solid CanvasText !important; outline-offset: -2px !important; }
+  .gdl-dialog-scroll { background: Canvas !important; border: 2px solid CanvasText !important; }
   .gdl-art, .gdl-glow, .gdl-soft, .gdl-floor::before { display: none !important; }
   .gdl-marble, .gdl-item .gdl-label, .gdl-runin .gdl-marble {
     background: none !important;
@@ -64,7 +69,6 @@
   .gdl-item:focus-visible, .gdl-link:focus-visible, .gdl-bar-link:focus-visible, .gdl-tech:focus-visible {
     outline: 3px solid Highlight !important;
   }
-  .gdl-dialog { border: 2px solid CanvasText !important; }
   .gdl-veil { display: none !important; }
   .gdl-dragline { color: Highlight !important; text-shadow: none !important; }
 }

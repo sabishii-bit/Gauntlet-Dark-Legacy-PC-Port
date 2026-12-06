@@ -19,22 +19,23 @@ use gdl_session::window_args::WindowArgs;
 use gdl_session::window_start::StartRefusal;
 use serde_json::Value;
 use tauri::webview::NewWindowResponse;
-use tauri::window::Color;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, Runtime, Url, WebviewUrl, WebviewWindow};
 
 use crate::events::{CopyStart, HandOver};
 use crate::strings::Strings;
 
-const BACKDROP: Color = Color(0x0c, 0x08, 0x05, 0xff);
 pub(crate) const WINDOW_LABEL: &str = "main";
+/// The window's opening size on a work area that has room for it, and the scroll's shape, which the
+/// window keeps at every size.
 const DEFAULT_SIZE: LogicalSize<f64> = LogicalSize {
     width: 1080.0,
     height: 700.0,
 };
-/// The native window's floor, which the isolated check's layouts share.
+/// The smallest layout the isolated check proves; the window opens smaller only on a smaller work
+/// area.
 pub(crate) const MIN_SIZE: LogicalSize<f64> = LogicalSize {
     width: 720.0,
-    height: 480.0,
+    height: 467.0,
 };
 /// The largest share of the monitor's logical work area used at startup.
 const MAX_WORK_AREA_SHARE: f64 = 0.9;
@@ -153,16 +154,40 @@ fn deny_new_window<R: Runtime>(_: Url) -> NewWindowResponse<R> {
     NewWindowResponse::Deny
 }
 
+/// The scroll's size: its default, scaled down at its own shape to fit the work area's share, in
+/// whole logical pixels. It has no floor: a centred window taller than the work area would put its
+/// top fold, the only handle that moves it, above the screen.
 fn window_size(work_area: Option<(tauri::PhysicalSize<u32>, f64)>) -> LogicalSize<f64> {
-    let Some((physical, scale)) = work_area.filter(|(_, scale)| scale.is_finite() && *scale > 0.0)
-    else {
+    let Some((physical, scale)) = work_area.filter(|(physical, scale)| {
+        scale.is_finite() && *scale > 0.0 && physical.width > 0 && physical.height > 0
+    }) else {
         return DEFAULT_SIZE;
     };
     let work: LogicalSize<f64> = physical.to_logical(scale);
-    // The readable minimum takes precedence when a monitor cannot fit both constraints.
+    let width = DEFAULT_SIZE
+        .width
+        .min(MAX_WORK_AREA_SHARE * work.width)
+        .min(MAX_WORK_AREA_SHARE * work.height * DEFAULT_SIZE.width / DEFAULT_SIZE.height)
+        .floor();
     LogicalSize {
-        width: (work.width * MAX_WORK_AREA_SHARE).clamp(MIN_SIZE.width, DEFAULT_SIZE.width),
-        height: (work.height * MAX_WORK_AREA_SHARE).clamp(MIN_SIZE.height, DEFAULT_SIZE.height),
+        width,
+        height: (width * DEFAULT_SIZE.height / DEFAULT_SIZE.width).floor(),
+    }
+}
+
+/// Leaves the system menu without the entries a fixed scroll cannot honour. The window goes on
+/// without it when the menu cannot be changed.
+#[cfg(windows)]
+fn trim_system_menu<R: Runtime>(window: &WebviewWindow<R>, log: &LauncherLog) {
+    let trimmed = window
+        .hwnd()
+        .map_err(io::Error::other)
+        .and_then(|hwnd| crate::platform::trim_system_menu(hwnd.0 as isize));
+    if let Err(error) = trimmed {
+        log.line(
+            Level::Warn,
+            &format!("Trimming the system menu failed: {error}"),
+        );
     }
 }
 
@@ -1347,9 +1372,13 @@ pub(crate) fn build_window<R: Runtime>(
         )
         .title(strings.window_title())
         .inner_size(size.width, size.height)
-        .min_inner_size(MIN_SIZE.width, MIN_SIZE.height)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(false)
+        .maximizable(false)
+        .center()
         .visible(args.preview.is_some())
-        .background_color(BACKDROP)
         .zoom_hotkeys_enabled(false)
         .data_directory(attempt.to_path_buf());
         if let Some(check) = &check {
@@ -1373,6 +1402,8 @@ pub(crate) fn build_window<R: Runtime>(
     match built {
         Ok((window, temporary)) => {
             *lock(&state.temporary) = temporary;
+            #[cfg(windows)]
+            trim_system_menu(&window, &log);
             if let Err(error) = window.set_zoom(zoom) {
                 log.line(
                     Level::Warn,
@@ -1894,18 +1925,135 @@ mod tests {
     }
 
     #[test]
-    fn the_size_is_clamped_to_the_work_area() {
+    fn the_size_keeps_the_scrolls_shape_within_the_work_area() {
         let size = |width, height, scale| {
             window_size(Some((tauri::PhysicalSize::new(width, height), scale)))
         };
         assert_eq!(window_size(None), DEFAULT_SIZE);
-        assert_eq!(size(1920, 1080, 1.0), DEFAULT_SIZE);
-        assert_eq!(size(1000, 700, 1.0), LogicalSize::new(900.0, 630.0));
-        assert_eq!(size(2000, 1400, 2.0), LogicalSize::new(900.0, 630.0));
-        assert_eq!(size(800, 600, 1.0), LogicalSize::new(720.0, 540.0));
-        assert_eq!(size(600, 400, 1.0), MIN_SIZE);
-        assert_eq!(size(1000, 700, 0.0), DEFAULT_SIZE);
-        assert_eq!(size(1000, 700, f64::NAN), DEFAULT_SIZE);
+        for (width, height, scale) in [(1000, 700, 0.0), (1000, 700, f64::NAN), (0, 0, 1.0)] {
+            assert_eq!(size(width, height, scale), DEFAULT_SIZE);
+        }
+        // A 1366x768 screen at 200% with a 40px taskbar has a 683x364 logical work area: the
+        // scroll is smaller than the check's layouts, and a centred window's top stays on it.
+        for (work, scale, expected) in [
+            ((1920, 1080), 1.0, DEFAULT_SIZE),
+            ((1366, 728), 1.0, LogicalSize::new(1010.0, 654.0)),
+            ((1366, 728), 2.0, LogicalSize::new(505.0, 327.0)),
+            ((2732, 1456), 2.0, LogicalSize::new(1010.0, 654.0)),
+            ((1000, 700), 1.0, LogicalSize::new(900.0, 583.0)),
+        ] {
+            let fitted = size(work.0, work.1, scale);
+            assert_eq!(fitted, expected, "{work:?} at {scale}");
+            let logical: LogicalSize<f64> =
+                tauri::PhysicalSize::new(work.0, work.1).to_logical(scale);
+            assert!(
+                fitted.width <= MAX_WORK_AREA_SHARE * logical.width,
+                "{work:?}"
+            );
+            assert!(
+                fitted.height <= MAX_WORK_AREA_SHARE * logical.height,
+                "{work:?}"
+            );
+            assert!(
+                (fitted.height - fitted.width * DEFAULT_SIZE.height / DEFAULT_SIZE.width).abs()
+                    <= 1.0,
+                "{work:?} lost the scroll's shape"
+            );
+            assert!(fitted.width <= DEFAULT_SIZE.width && fitted.height <= DEFAULT_SIZE.height);
+        }
+        assert!(size(1366, 728, 2.0).height < MIN_SIZE.height);
+    }
+
+    /// The production builder's chain, whitespace removed, from the builder to its build.
+    fn production_builder_chain(source: &str) -> &str {
+        let start = source
+            .find("tauri::WebviewWindowBuilder::new(")
+            .expect("the production builder");
+        let end = source[start..]
+            .find(".build()")
+            .expect("the builder's build")
+            + start;
+        &source[start..end]
+    }
+
+    /// The window is the scroll: frameless, transparent, unshadowed, fixed and centred, with no
+    /// colour of its own, and its system menu trimmed once it is built.
+    fn the_scroll_is_built(source: &str) -> bool {
+        let chain = production_builder_chain(source);
+        let built = source
+            .find(concat!(
+                ".on_navigation(only_own_origin)",
+                ".on_new_window(|url,_|deny_new_window(url))",
+                ".build()"
+            ))
+            .unwrap_or(usize::MAX);
+        let trimmed = source.find("trim_system_menu(&window,&log);");
+        [
+            ".decorations(false)",
+            ".transparent(true)",
+            ".shadow(false)",
+            ".resizable(false)",
+            ".maximizable(false)",
+            ".center()",
+        ]
+        .iter()
+        .all(|call| chain.matches(call).count() == 1)
+            && [
+                ".background_color(",
+                ".min_inner_size(",
+                ".decorations(true)",
+                ".transparent(false)",
+                ".shadow(true)",
+                ".resizable(true)",
+                ".maximizable(true)",
+                ".maximized(",
+            ]
+            .iter()
+            .all(|call| !source.contains(call))
+            && source.matches("trim_system_menu(&window,&log);").count() == 1
+            && trimmed.is_some_and(|at| at > built)
+            && source.contains("crate::platform::trim_system_menu(hwnd.0asisize)")
+    }
+
+    #[test]
+    fn the_window_is_the_scroll() {
+        let source = production_window_source();
+        assert!(the_scroll_is_built(&source));
+        for (kept, changed) in [
+            (".decorations(false)", ""),
+            (".decorations(false)", ".decorations(true)"),
+            (".transparent(true)", ""),
+            (".shadow(false)", ".shadow(true)"),
+            (
+                ".resizable(false)",
+                ".resizable(false).min_inner_size(720.0,467.0)",
+            ),
+            (".maximizable(false)", ""),
+            (".center()", ""),
+            (
+                ".zoom_hotkeys_enabled(false)",
+                ".background_color(Color(0,0,0,255)).zoom_hotkeys_enabled(false)",
+            ),
+            ("trim_system_menu(&window,&log);", ""),
+        ] {
+            let changed_source = source.replacen(kept, changed, 1);
+            assert_ne!(changed_source, source, "fixture did not change {kept}");
+            assert!(
+                !the_scroll_is_built(&changed_source),
+                "accepted a changed window: {changed}"
+            );
+        }
+        // A trim before the build has no window to trim.
+        let builder = "letmutbuilder=tauri::WebviewWindowBuilder::new(";
+        let early = source
+            .replacen("trim_system_menu(&window,&log);", "", 1)
+            .replacen(
+                builder,
+                &format!("trim_system_menu(&window,&log);{builder}"),
+                1,
+            );
+        assert!(early.contains(&format!("trim_system_menu(&window,&log);{builder}")));
+        assert!(!the_scroll_is_built(&early));
     }
 
     #[test]
@@ -2103,21 +2251,6 @@ mod tests {
         );
         assert_eq!(fs::read(current.join("keep")).unwrap(), b"current profile");
         assert!(log.tail(20).is_empty());
-    }
-
-    #[test]
-    fn the_backdrop_is_the_tokens_colour() {
-        let token = include_str!("../../ui/styles/tokens.css")
-            .lines()
-            .find_map(|line| line.trim().strip_prefix("--backdrop:"))
-            .unwrap()
-            .trim()
-            .trim_end_matches(';');
-        assert_eq!(
-            token,
-            format!("#{:02x}{:02x}{:02x}", BACKDROP.0, BACKDROP.1, BACKDROP.2)
-        );
-        assert_eq!(BACKDROP.3, 0xff);
     }
 
     #[test]

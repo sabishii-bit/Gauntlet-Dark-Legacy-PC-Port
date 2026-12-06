@@ -6987,8 +6987,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
     { width: 1080, height: 700, zoom: 1.5 },
     { width: 1080, height: 700, zoom: 1.75 },
     { width: 1080, height: 700, zoom: 2 },
-    { width: 720, height: 480, zoom: 1 },
-    { width: 720, height: 480, zoom: 2.25 },
+    { width: 720, height: 467, zoom: 1 },
+    { width: 720, height: 467, zoom: 2.25 },
   ];
   const initialZoom = Number(getComputedStyle(document.documentElement).getPropertyValue("--z")) || 1;
   const original = { width: Math.round(innerWidth * initialZoom) || passes[0].width,

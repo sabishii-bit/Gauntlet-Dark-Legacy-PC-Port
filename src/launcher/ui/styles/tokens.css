@@ -3,7 +3,6 @@
   --u: min(calc(100vw / 1080), calc(100vh / 700));
   --t: min(calc(100vw * var(--z) / 1080), calc(100vh * var(--z) / 700));
 
-  --backdrop: #0c0805;
   --sheet-wash: radial-gradient(ellipse 60% 58% at 50% 48%, #b09450 0 55%, #8d6a33 78%, #4f351a 92%, #120b06 100%);
   --sheet-under: #120b06;
   --ink: #160c03;

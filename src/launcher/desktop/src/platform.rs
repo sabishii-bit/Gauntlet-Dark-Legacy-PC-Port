@@ -1,8 +1,47 @@
-//! Console attachment and temporary profile permissions for the window program.
+//! Console attachment, temporary profile permissions and the system menu for the window program.
 
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
+
+/// Deletes Maximize and Size from a window's system menu: the scroll is never maximised or sized by
+/// the system. Restore, Move, Minimize and Close stay.
+#[cfg(windows)]
+pub(crate) fn trim_system_menu(hwnd: isize) -> io::Result<()> {
+    system_menu::trim(hwnd)
+}
+
+#[cfg(windows)]
+mod system_menu {
+    #![allow(unsafe_code)]
+
+    use std::io;
+
+    use windows_sys::Win32::Foundation::{ERROR_MENU_ITEM_NOT_FOUND, HWND};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DeleteMenu, GetSystemMenu, MF_BYCOMMAND, SC_MAXIMIZE, SC_SIZE,
+    };
+
+    pub(super) fn trim(hwnd: isize) -> io::Result<()> {
+        // The handle names this process's own window. Not reverting asks for the window's own copy
+        // of the menu, which the window then keeps and shows.
+        let menu = unsafe { GetSystemMenu(hwnd as HWND, 0) };
+        if menu.is_null() {
+            return Err(io::Error::other("the window has no system menu"));
+        }
+        for command in [SC_MAXIMIZE, SC_SIZE] {
+            // The menu handle came from the call above and the entry is named by its command.
+            if unsafe { DeleteMenu(menu, command, MF_BYCOMMAND) } == 0 {
+                let error = io::Error::last_os_error();
+                // An entry the system already left out is as good as one deleted.
+                if error.raw_os_error() != Some(ERROR_MENU_ITEM_NOT_FOUND as i32) {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 /// Opens an append handle without following a replaced name or blocking on a pipe. Missing
 /// names are created exclusively; checks of the ancestors belong to the diagnostic writer.
@@ -605,6 +644,57 @@ mod tests {
         attach(&mut console);
         assert_eq!(console.calls, [Call::Attach, Call::Open, Call::Open]);
         assert_eq!(console.handles, handles);
+    }
+
+    /// The system menu's module, whitespace removed; no test changes a real window's menu.
+    fn system_menu_module(source: &str) -> String {
+        source
+            .lines()
+            .skip_while(|line| line.trim_end() != "mod system_menu {")
+            .take_while(|line| line.trim_end() != "}")
+            .flat_map(str::split_whitespace)
+            .collect()
+    }
+
+    /// Maximize and Size are deleted from the window's own menu by command; Restore, which brings
+    /// a minimised window back from the taskbar, and Move, the keyboard's only way to move a
+    /// frameless window, stay.
+    fn trims_maximize_and_size_alone(module: &str) -> bool {
+        module.contains("GetSystemMenu(hwndasHWND,0)")
+            && module.matches("DeleteMenu(").count() == 1
+            && module.contains("forcommandin[SC_MAXIMIZE,SC_SIZE]{")
+            && module.contains("DeleteMenu(menu,command,MF_BYCOMMAND)")
+            && [
+                "SC_RESTORE",
+                "SC_MOVE",
+                "SC_MINIMIZE",
+                "SC_CLOSE",
+                "RemoveMenu(",
+            ]
+            .iter()
+            .all(|name| !module.contains(name))
+    }
+
+    #[test]
+    fn the_system_menu_loses_maximize_and_size() {
+        let module = system_menu_module(include_str!("platform.rs"));
+        assert!(trims_maximize_and_size_alone(&module), "{module}");
+        for (kept, changed) in [
+            ("[SC_MAXIMIZE,SC_SIZE]", "[SC_MAXIMIZE]"),
+            ("[SC_MAXIMIZE,SC_SIZE]", "[SC_SIZE]"),
+            ("[SC_MAXIMIZE,SC_SIZE]", "[SC_MAXIMIZE,SC_SIZE,SC_MOVE]"),
+            ("[SC_MAXIMIZE,SC_SIZE]", "[SC_MAXIMIZE,SC_SIZE,SC_RESTORE]"),
+            ("MF_BYCOMMAND)", "MF_BYPOSITION)"),
+            ("GetSystemMenu(hwndasHWND,0)", "GetSystemMenu(hwndasHWND,1)"),
+            ("Ok(())", "DeleteMenu(menu,SC_MOVE,MF_BYCOMMAND);Ok(())"),
+        ] {
+            let changed_module = module.replacen(kept, changed, 1);
+            assert_ne!(changed_module, module, "fixture did not change {kept}");
+            assert!(
+                !trims_maximize_and_size_alone(&changed_module),
+                "accepted a changed menu: {changed}"
+            );
+        }
     }
 
     #[test]
