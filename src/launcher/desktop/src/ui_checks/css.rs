@@ -803,15 +803,3 @@ fn a_folder_name_wider_than_its_row_column_wraps_inside_it() {
         );
     }
 }
-
-#[test]
-fn a_link_among_the_choices_keeps_its_target_in_flow() {
-    // Wrapped under an item, a link's target would otherwise reach over the item and the words.
-    let pages = stylesheet("pages.css");
-    assert_eq!(
-        pages
-            .declaration(".gdl-source-choices > .gdl-link", "min-height")
-            .value,
-        "var(--control-target)"
-    );
-}

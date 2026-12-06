@@ -79,7 +79,7 @@
 .gdl-w6, .gdl-w7 { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; }
 .gdl-w6 .gdl-title, .gdl-w7 .gdl-title { text-align: center; }
 .gdl-w6 p, .gdl-w7 p { margin: 0; }
-.gdl-w6 .gdl-item, .gdl-w7 .gdl-item, .gdl-w7 .gdl-link, .gdl-w7-acts .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gdl-w6 .gdl-item, .gdl-w7 .gdl-item, .gdl-w7-acts .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .gdl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--step-column), 100%), 1fr)); gap: var(--report-action-gap) var(--step-column-gap); }
 .gdl-card { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; overflow-wrap: anywhere; }
 .gdl-card-title { font-size: var(--size-heading); margin: 0; }
@@ -199,10 +199,7 @@ span.gdl-status:hover { color: var(--on-dark); text-shadow: none; }
    whatever wraps under it starts on the words' own edge, inside their floor. */
 .gdl-source-choices > :first-child { margin-left: calc(-1 * var(--step-choice-pad)); }
 .gdl-source-choices .gdl-item { --px: var(--step-choice-pad); }
-/* A link among the choices keeps its whole target in flow, so it never reaches over the item
-   above it or the words below once it wraps. */
-.gdl-source-choices > .gdl-link { min-height: var(--control-target); }
-.gdl-w2 .gdl-item, .gdl-w2 .gdl-link { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.gdl-w2 .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .gdl-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label change" "path path" "checking checking"; gap: 0 var(--folder-gap); align-items: baseline; }
 .gdl-folder-label { grid-area: label; }
 .gdl-folder-change { --px: var(--step-choice-pad); grid-area: change; margin-right: calc(-1 * var(--step-choice-pad)); }

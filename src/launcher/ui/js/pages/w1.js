@@ -13,7 +13,7 @@ import { errorBlock } from "../components/error.js";
 /** Only welcome's inputs can replace its nodes; jobs and footer metadata cannot. */
 export function reads(state) {
   return [state.session?.start.path, state.session?.start.suggested, state.session?.startedBy,
-    state.session?.expansionsShown, state.ui.detailsOpen];
+    state.ui.detailsOpen];
 }
 
 /** Builds the welcome choices without starting native work until a player asks. */
