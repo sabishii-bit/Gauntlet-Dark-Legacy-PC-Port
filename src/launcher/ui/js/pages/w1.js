@@ -70,6 +70,7 @@ export function render({ session, ui, bridge = ipc }) {
   if (ui.detailsOpen) {
     said.append(el("div", { class: "gdl-w1-details gdl-ink gdl-small" }, [
       say(el("p"), "page.w1.details.needs"),
+      say(el("p"), "common.legendsRecommended"),
     ]));
   }
   // Only words get a floor: an empty one would still lift the paper below the title.

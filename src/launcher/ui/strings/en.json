@@ -99,6 +99,7 @@
     "common.expansions": "Expansions",
     "common.handOver": "Opening the new launcher",
     "common.launcherVersion": "Launcher {version}",
+    "common.legendsRecommended": "Your own Nintendo 64 and Dreamcast copies of Gauntlet Legends are optional, but recommended: from them the launcher adds the Legends expansions.",
     "common.locate.installThere": "Install there",
     "common.locate.none": "No installation was found in {folder}, or in the folders inside it.",
     "common.note": "Note.",

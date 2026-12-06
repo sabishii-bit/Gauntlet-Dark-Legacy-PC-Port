@@ -2822,6 +2822,29 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     assert(!root().textContent.includes("null"), "Unknown metadata exposed null");
   });
 
+  await test("install.details_recommend_the_legends_copies", async () => {
+    const recommended = words("common.legendsRecommended");
+    const read = words("page.w2.details.read");
+    // A disc, no disc, a refused folder and a refused disc each build their details differently.
+    for (const id of ["w2-details", "w2-empty", "w2-blocker-space", "w2-source-hashMismatch"]) {
+      for (const expansionsShown of [false, true]) {
+        const view = copy(states.find(value => value.id === id));
+        view.session.expansionsShown = expansionsShown;
+        view.ui = { ...view.ui, detailsOpen: false };
+        await window.gdlCheck.show(view);
+        assert(!root().querySelector("main").textContent.includes(recommended),
+          `${id}: closed details recommend the Legends copies`);
+        view.ui.detailsOpen = true;
+        await window.gdlCheck.show(view);
+        const lines = [...root().querySelectorAll(".gdl-w2-details > p")].map(line => line.textContent);
+        assert(lines.includes(read), `${id}: the details lost the read-only explanation`);
+        equal(lines.filter(line => line === recommended).length, 1);
+        equal(lines[lines.indexOf(read) + 1], recommended);
+        equal(window.gdlCheck.missingStrings(), []);
+      }
+    }
+  });
+
   await test("install.dragging_changes_the_source_step_without_hiding_the_folder", async () => {
     await window.gdlCheck.show(states.find(value => value.id === "w2-drag-over"));
     assert(root().textContent.includes(words("page.w2.disc.dragOver")), "The dropped file has no release instruction");
@@ -3705,6 +3728,25 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
       assert(said.textContent.includes(words("page.w1.details.needs")), `${view.id}: the details lost what they need`);
       assert(!alpha(root().querySelector("main").textContent), `${view.id}: the welcome names the alpha`);
       equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(alpha), []);
+    }
+    await window.gdlCheck.show(base);
+  });
+
+  await test("welcome.details_recommend_the_legends_copies", async () => {
+    const recommended = words("common.legendsRecommended");
+    for (const view of states.filter(view => view.page === "W1")) {
+      // The line stands whatever the testers' switch says, so both settings are shown.
+      for (const expansionsShown of [false, true]) {
+        const shown = copy(view);
+        shown.session.expansionsShown = expansionsShown;
+        await window.gdlCheck.show({ ...shown, ui: { ...shown.ui, detailsOpen: false } });
+        assert(!root().querySelector("main").textContent.includes(recommended),
+          `${view.id}: closed details recommend the Legends copies`);
+        await window.gdlCheck.show({ ...shown, ui: { ...shown.ui, detailsOpen: true } });
+        const lines = [...document.getElementById("w1-said").querySelectorAll("p")].map(line => line.textContent);
+        equal(lines, [words("page.w1.details.needs"), recommended]);
+        equal(window.gdlCheck.missingStrings(), []);
+      }
     }
     await window.gdlCheck.show(base);
   });

@@ -342,7 +342,8 @@ export function render({ install, session, ui, params = {}, bridge = ipc,
       if (refused) rows.push({ label: "page.w2.details.space", value: space(install, platform) });
       details.append(facts(rows));
     } else if (refused) details.append(facts([{ label: "page.w2.details.space", value: space(install, platform) }]));
-    details.append(say(el("p", { class: "gdl-ink gdl-small" }), "page.w2.details.read"));
+    details.append(say(el("p", { class: "gdl-ink gdl-small" }), "page.w2.details.read"),
+      say(el("p", { class: "gdl-ink gdl-small" }), "common.legendsRecommended"));
     for (const warning of warnings) details.append(noticeDetails(warning));
     for (const [index, error] of [...blockers, ...(source?.problem ? [source.problem] : [])].entries()) {
       details.append(say(el("p", { class: "gdl-ink gdl-small" }), errorKey(error, "body"), typedArguments(error, platform)),
