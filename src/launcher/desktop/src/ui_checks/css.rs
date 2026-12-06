@@ -31,6 +31,48 @@ fn no_filter_and_no_backdrop_filter() {
     }
 }
 
+/// Whether a declaration names an app region, the engines' own way to move a window by its page.
+fn app_region(name: &str) -> bool {
+    name.ends_with("app-region")
+}
+
+/// No stylesheet declares an app region: the window moves only through the page's own fold, so the
+/// system's menu never opens over the page and the page always sees its own right-click.
+fn app_regions(rules: &[CssRule]) -> Result<(), (usize, &'static str)> {
+    for rule in rules {
+        for declaration in &rule.declarations {
+            if app_region(&declaration.name) {
+                return Err((declaration.line, "the page never declares a window region"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn no_app_region() {
+    for sheet in stylesheets() {
+        app_regions(&sheet.rules)
+            .unwrap_or_else(|(line, error)| panic!("{}:{line}: {error}", sheet.path.display()));
+    }
+    assert_eq!(
+        app_regions(&super::read_css(".gdl-fold { cursor: default; }").unwrap()),
+        Ok(())
+    );
+    for source in [
+        ".gdl-fold { app-region: drag; }",
+        ".gdl-fold { -webkit-app-region: drag; }",
+        ".gdl-fold { -WEBKIT-APP-REGION: drag; }",
+        ".gdl-bar { app-region: no-drag; }",
+        "@media (forced-colors: none) { .gdl-scroll { -webkit-app-region: drag !important; } }",
+    ] {
+        assert!(
+            app_regions(&super::read_css(source).unwrap()).is_err(),
+            "accepted {source}"
+        );
+    }
+}
+
 #[test]
 fn blending_is_the_floors_alone() {
     let mut floors = 0;
@@ -421,8 +463,9 @@ fn the_page_paints_nothing_outside_the_scroll() {
 #[test]
 fn forced_colours_give_the_window_a_canvas() {
     // The art is hidden there, so without its own canvas the window would leave words over the
-    // desktop; each dialog's paper is a canvas of its own with the same edge.
+    // desktop; each dialog's paper, and the window menu, is a canvas of its own with the same edge.
     let modes = stylesheet("modes.css");
+    let paper = ".gdl-dialog-scroll, .gdl-window-menu";
     let forced = |selector: &str, name: &str| {
         let found = modes
             .rules
@@ -449,12 +492,8 @@ fn forced_colours_give_the_window_a_canvas() {
         ("html, body, .gdl", "background", "Canvas !important"),
         (".gdl-scroll", "outline", "2px solid CanvasText !important"),
         (".gdl-scroll", "outline-offset", "-2px !important"),
-        (".gdl-dialog-scroll", "background", "Canvas !important"),
-        (
-            ".gdl-dialog-scroll",
-            "border",
-            "2px solid CanvasText !important",
-        ),
+        (paper, "background", "Canvas !important"),
+        (paper, "border", "2px solid CanvasText !important"),
     ] {
         let (value, line) = forced(selector, name);
         assert_eq!(
@@ -1003,7 +1042,7 @@ fn the_glow_answers_the_pointer_alone() {
 const FOCUS_RING: &str = "var(--control-ring) solid var(--focus)";
 
 /// Controls that keyboard focus marks with the shared ring.
-const RINGED: [&str; 3] = [".gdl-item", ".gdl-link", ".gdl-bar-link"];
+const RINGED: [&str; 4] = [".gdl-item", ".gdl-link", ".gdl-bar-link", ".gdl-menu-item"];
 
 /// Controls drawn as underlined ink, whose underline thickens under keyboard focus.
 const UNDERLINED: [&str; 2] = [".gdl-link", ".gdl-bar-link"];
@@ -1099,12 +1138,12 @@ fn keyboard_focus_has_its_own_mark() {
     }
 
     const APPROVED: &str = "
-        .gdl-item:focus, .gdl-link:focus, .gdl-bar-link:focus { outline: none; }
+        .gdl-item:focus, .gdl-link:focus, .gdl-bar-link:focus, .gdl-menu-item:focus { outline: none; }
         .gdl-item:focus-visible, .gdl-tech:focus-visible {
             outline: var(--control-ring) solid var(--focus);
         }
         .gdl-item:focus-visible::after { opacity: 1; }
-        .gdl-link:focus-visible, .gdl-bar-link:focus-visible {
+        .gdl-link:focus-visible, .gdl-bar-link:focus-visible, .gdl-menu-item:focus-visible {
             outline: var(--control-ring) solid var(--focus);
             text-decoration-thickness: var(--control-ring);
         }
@@ -1129,6 +1168,8 @@ fn keyboard_focus_has_its_own_mark() {
         APPROVED.replace("h1[tabindex=\"-1\"]:focus { outline: none; }", ""),
         format!("{APPROVED}\n.gdl-link:focus {{ outline: none; }}"),
         format!("{APPROVED}\n.gdl-bar-link:focus {{ outline: none; }}"),
+        format!("{APPROVED}\n.gdl-menu-item:focus {{ outline: none; }}"),
+        APPROVED.replace(", .gdl-menu-item:focus-visible {", " {"),
         format!("{APPROVED}\n.gdl-bar-link:focus-visible {{ text-decoration-thickness: 1px; }}"),
         format!("{APPROVED}\n.gdl-item:focus-visible {{ outline: 0; }}"),
     ] {
@@ -1582,6 +1623,48 @@ fn a_folder_name_wider_than_its_row_column_wraps_inside_it() {
                 .declaration(".gdl-row-path .gdl-path > span", name)
                 .value,
             value
+        );
+    }
+}
+
+#[test]
+fn the_window_menu_letters_link_ink_on_the_floor() {
+    // The link ink is held to 4.5:1 on the floor, so the menu stands on that floor and letters in
+    // it; script places the menu only through its two properties, and each item is a whole target.
+    let components = stylesheet("components.css");
+    for (selector, name, expected) in [
+        (".gdl-window-menu", "background", "var(--floor)"),
+        (".gdl-window-menu", "position", "fixed"),
+        (".gdl-window-menu", "left", "var(--menu-x, 0px)"),
+        (".gdl-window-menu", "top", "var(--menu-y, 0px)"),
+        (".gdl-menu-item", "color", "var(--link)"),
+        (".gdl-menu-item", "min-height", "var(--control-target)"),
+    ] {
+        let declaration = components.declaration(selector, name);
+        assert_eq!(
+            collapsed(&declaration.value),
+            expected,
+            "{}:{}: {selector} {name} changed",
+            components.path.display(),
+            declaration.line
+        );
+    }
+    // The fold covers the top roll down to the words and lies above the art alone.
+    let frame = stylesheet("frame.css");
+    for (name, expected) in [
+        ("position", "absolute"),
+        ("left", "var(--lip-in-l)"),
+        ("right", "0"),
+        ("top", "0"),
+        ("height", "var(--content-top)"),
+    ] {
+        let declaration = frame.declaration(".gdl-fold", name);
+        assert_eq!(
+            collapsed(&declaration.value),
+            expected,
+            "{}:{}: .gdl-fold {name} changed",
+            frame.path.display(),
+            declaration.line
         );
     }
 }

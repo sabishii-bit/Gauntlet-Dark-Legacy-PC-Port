@@ -9,7 +9,14 @@ use std::path::Path;
 
 /// XML namespace names identify elements; they are not fetched resources.
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
-const SCRIPT_PROPERTIES: [&str; 4] = ["--mx", "--my", "--z", "--done"];
+/// The custom properties script may set: the marble's offset, the text size, a progress share and
+/// the window menu's place.
+const SCRIPT_PROPERTIES: [&str; 6] = ["--mx", "--my", "--z", "--done", "--menu-x", "--menu-y"];
+/// Names by which the page could reach the window itself rather than its own commands.
+const WINDOW_GLOBALS: [&str; 3] = ["window", "globalThis", "self"];
+/// Window regions the page never declares: Tauri's drag region and the engines' app regions, which
+/// would move or maximise the window without the page's own commands.
+const WINDOW_REGIONS: [&str; 2] = ["tauri-drag-region", "app-region"];
 
 fn is(tokens: &[JsToken], index: usize, text: &str) -> bool {
     tokens.get(index).is_some_and(|token| token.is(text))
@@ -185,10 +192,30 @@ fn object_keys(tokens: &[JsToken]) -> Result<BTreeSet<String>, &'static str> {
 }
 
 fn forbidden(tokens: &[JsToken]) -> Result<(), (usize, &'static str)> {
+    for token in tokens {
+        if matches!(token.kind, JsKind::String | JsKind::Template)
+            && WINDOW_REGIONS
+                .iter()
+                .any(|region| token.text.to_ascii_lowercase().contains(region))
+        {
+            return Err((token.line, "the page never declares a window region"));
+        }
+    }
     for (index, token) in tokens.iter().enumerate() {
         let Some(word) = name(tokens, index) else {
             continue;
         };
+        if word == "tauriDragRegion" {
+            return Err((token.line, "the page never declares a window region"));
+        }
+        // Closing goes through the window's close request, which waits for a running job.
+        if word == "close"
+            && WINDOW_GLOBALS
+                .iter()
+                .any(|global| receiver_has(tokens, index, global))
+        {
+            return Err((token.line, "the page never closes its own window"));
+        }
         if matches!(
             word,
             "innerHTML" | "outerHTML" | "insertAdjacentHTML" | "cssText" | "eval" | "Function"
@@ -219,11 +246,14 @@ fn forbidden(tokens: &[JsToken]) -> Result<(), (usize, &'static str)> {
         }
         if matches!(word, "alert" | "confirm" | "prompt")
             && (!property(tokens, index)
-                || ["window", "globalThis", "self"]
+                || WINDOW_GLOBALS
                     .iter()
                     .any(|global| receiver_has(tokens, index, global)))
         {
             return Err((token.line, "native browser dialogs are forbidden"));
+        }
+        if word == "close" && !property(tokens, index) {
+            return Err((token.line, "the page never closes its own window"));
         }
         if word == "setAttribute" {
             let args = arguments(tokens, open).map_err(|error| (token.line, error))?;
@@ -528,14 +558,14 @@ fn properties(tokens: &[JsToken]) -> Result<(), (usize, &'static str)> {
             .and_then(|argument| literal(argument))
             .is_some_and(|name| SCRIPT_PROPERTIES.contains(&name))
         {
-            return Err((token.line, "only the four named CSS properties may be set"));
+            return Err((token.line, "only the named CSS properties may be set"));
         }
     }
     Ok(())
 }
 
 #[test]
-fn only_four_properties_are_set_from_script() {
+fn only_the_named_properties_are_set_from_script() {
     for script in javascripts() {
         check_script(&script, properties(&script.tokens));
     }
@@ -707,6 +737,20 @@ fn forbidden_constructs_cannot_hide_in_comments_spacing_or_templates() {
         "setTimeout('run()', 1);",
         "setInterval(`run()`, 1);",
         "`${`${document.write(text)}`}`",
+        "window.close();",
+        "window['close']();",
+        "window[`close`]();",
+        "window?.close();",
+        "globalThis.close();",
+        "self.close();",
+        "close();",
+        "const shut = window.close;",
+        "node.setAttribute('data-tauri-drag-region', '');",
+        "node[`setAttribute`](`DATA-TAURI-DRAG-REGION`, 'deep');",
+        "node.dataset.tauriDragRegion = '';",
+        "node.dataset['tauriDragRegion'] = 'deep';",
+        "const region = '-webkit-app-region';",
+        "const region = `app-region: ${kind}`;",
     ] {
         assert!(
             forbidden(&read_js(source).unwrap()).is_err(),
@@ -724,6 +768,11 @@ fn forbidden_constructs_cannot_hide_in_comments_spacing_or_templates() {
         "const target = node; const style = getComputedStyle(node);",
         "const same = location.href === path;",
         "value.replace(/a/g, 'b');",
+        "modal.close();",
+        "if (modal?.open) modal.close();",
+        "dialog['close']();",
+        "closeWindowMenu();",
+        "port1.close();",
     ] {
         assert!(
             forbidden(&read_js(source).unwrap()).is_ok(),
@@ -815,6 +864,9 @@ fn imports_urls_and_style_properties_refuse_obscured_or_nonlocal_values() {
         "node[`style`][`setProperty`](`--other`, value)",
         "node.style[`setProperty`](name, value)",
         "node.style.setProperty(`--${name}`, value)",
+        "menu.style.setProperty('--menu-z', value)",
+        "menu.style.setProperty('--menu', value)",
+        "menu.style.setProperty('--MENU-X', value)",
     ] {
         assert!(
             properties(&read_js(source).unwrap()).is_err(),

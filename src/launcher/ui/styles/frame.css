@@ -68,6 +68,18 @@ html, body {
   border-image-width: 0 var(--roll-end-r) 0 var(--roll-end-l);
 }
 
+/* The top roll is the window's fold: a press there moves the window and a right-click offers its menu.
+   It reaches down only to the words, so it covers none of them, and lies above the art alone. */
+.gdl-fold {
+  position: absolute;
+  left: var(--lip-in-l);
+  right: 0;
+  top: 0;
+  height: var(--content-top);
+  z-index: 1;
+  cursor: default;
+}
+
 /* One row under the top roll carries the page's way back or Home's own controls, and About. */
 .gdl-bar {
   flex: none;

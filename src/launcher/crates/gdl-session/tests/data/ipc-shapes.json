@@ -3642,6 +3642,18 @@
     },
     {
       "args": {},
+      "command": "window_minimize"
+    },
+    {
+      "args": {},
+      "command": "window_close"
+    },
+    {
+      "args": {},
+      "command": "window_drag"
+    },
+    {
+      "args": {},
       "command": "install_default"
     },
     {

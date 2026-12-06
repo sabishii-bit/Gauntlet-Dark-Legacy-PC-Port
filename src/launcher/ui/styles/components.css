@@ -123,7 +123,7 @@
 .gdl-item.gdl-tight { min-height: 0; line-height: 1; }
 .gdl-glow { color: transparent; text-shadow: var(--haze); opacity: 0; pointer-events: none; }
 .gdl-glow.gdl-core { text-shadow: var(--haze-core); }
-.gdl-item:focus, .gdl-link:focus, .gdl-bar-link:focus { outline: none; }
+.gdl-item:focus, .gdl-link:focus, .gdl-bar-link:focus, .gdl-menu-item:focus { outline: none; }
 .gdl-item:focus-visible, .gdl-tech:focus-visible {
   outline: var(--control-ring) solid var(--focus);
   outline-offset: var(--control-ring-offset);
@@ -247,7 +247,7 @@
   text-underline-offset: .24em;
 }
 /* Keyboard focus keeps a ring of its own; the glow answers only the pointer. */
-.gdl-link:focus-visible, .gdl-bar-link:focus-visible {
+.gdl-link:focus-visible, .gdl-bar-link:focus-visible, .gdl-menu-item:focus-visible {
   outline: var(--control-ring) solid var(--focus);
   outline-offset: var(--control-ring-offset);
   border-radius: var(--control-radius);
@@ -261,6 +261,39 @@ h1[tabindex="-1"]:focus { outline: none; }
   text-decoration-line: underline;
   text-decoration-thickness: var(--control-ring);
   text-underline-offset: .32em;
+}
+
+/* The window menu opens where the fold was asked, on the paper's own floor; its words are ink like a
+   link's, each item a whole target tall. Script places it, and only through its two properties. */
+.gdl-window-menu {
+  position: fixed;
+  left: var(--menu-x, 0px);
+  top: var(--menu-y, 0px);
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  min-width: var(--menu-width);
+  padding: 4px 0;
+  background: var(--floor);
+  border: 2px solid var(--groove);
+}
+.gdl-menu-item {
+  display: flex;
+  align-items: center;
+  min-height: var(--control-target);
+  margin: 0;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  font: inherit;
+  font-size: var(--size-bar);
+  line-height: 1.3;
+  letter-spacing: var(--track);
+  word-spacing: var(--words);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 /* A dialog never scrolls: its words scroll inside its paper, above choices that stay in view. The
@@ -310,7 +343,7 @@ h1[tabindex="-1"]:focus { outline: none; }
 }
 
 @media (forced-colors: none) {
-  .gdl-link, .gdl-bar-link { -webkit-text-stroke: var(--sw, .5px) currentColor; }
+  .gdl-link, .gdl-bar-link, .gdl-menu-item { -webkit-text-stroke: var(--sw, .5px) currentColor; }
   .gdl-runin { -webkit-text-stroke: 0 transparent; }
   /* Only the pointer lights a control: nothing glows on arrival, by selection or by keyboard focus. */
   .gdl-item:hover .gdl-glow { opacity: 1; }
@@ -322,7 +355,7 @@ h1[tabindex="-1"]:focus { outline: none; }
   }
   .gdl-item[aria-disabled="true"] .gdl-glow { opacity: 0; }
   .gdl-item[aria-disabled="true"] :is(.gdl-label, .gdl-soft) { opacity: .48; }
-  :is(.gdl-link, .gdl-bar-link):hover {
+  :is(.gdl-link, .gdl-bar-link, .gdl-menu-item):hover {
     color: var(--lit);
     -webkit-text-stroke-color: var(--lit);
     -webkit-text-stroke-width: .3px;

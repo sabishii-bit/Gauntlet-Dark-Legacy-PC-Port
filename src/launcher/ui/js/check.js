@@ -21,6 +21,9 @@ const SCREEN_READER_BOX = 1;
  *  container between them keeps its bar on the paper. */
 const PAPER_LEFT = 0.03;
 const PAPER_RIGHT = 0.955;
+/** The grid of points, across and down, at which the top roll is asked for the window menu. */
+const FOLD_COLUMNS = 8;
+const FOLD_ROWS = 3;
 /** The overflow values that give a box a scrollbar the player can see. */
 const SCROLLING = ["auto", "scroll"];
 /** Match the native whole-second bounds; progress and focus have fixed sampling cues. */
@@ -129,6 +132,35 @@ function scrollbarsOffPaper(root, main) {
   }).map(identity);
 }
 
+/** What a point hit names in a report: its id or focus name, else its element and classes. */
+function hitName(node) {
+  if (!node) return "nothing";
+  return node.id || node.dataset?.focus || [node.localName, ...node.classList].join(".");
+}
+
+/** Points of the top roll above the words that a pointer would not find the fold at, and the page's
+ *  own parts that reach up under it. The words begin with the bar, so the roll above it is the fold's. */
+function foldAudit(main) {
+  const fold = main.querySelector(":scope > .gdl-fold");
+  const lip = main.querySelector(":scope > .gdl-art > .gdl-lip")?.getBoundingClientRect();
+  const bar = main.querySelector(":scope > .gdl-bar")?.getBoundingClientRect();
+  if (!fold || !lip?.width || !bar) return { foldMisses: ["The sheet has no fold over its top roll"], underFold: [] };
+  const bottom = Math.min(lip.bottom, bar.top);
+  const foldMisses = [];
+  for (let column = 0; column < FOLD_COLUMNS; column += 1) {
+    for (let row = 0; row < FOLD_ROWS; row += 1) {
+      const x = lip.left + lip.width * (column + 0.5) / FOLD_COLUMNS;
+      const y = lip.top + (bottom - lip.top) * (row + 0.5) / FOLD_ROWS;
+      const hit = document.elementFromPoint(x, y);
+      if (hit !== fold) foldMisses.push(`${Math.round(x)},${Math.round(y)}: ${hitName(hit)}`);
+    }
+  }
+  const reach = fold.getBoundingClientRect().bottom;
+  const underFold = [...main.querySelectorAll(":scope > .gdl-bar, :scope > .gdl-scroller, :scope > .gdl-acts")]
+    .filter(node => node.getBoundingClientRect().top < reach - LAYOUT_SLOP).map(hitName);
+  return { foldMisses, underFold };
+}
+
 function layoutAudit(root, main, sheets, words, controls) {
   const sheet = main?.getBoundingClientRect();
   if (!sheet?.width || !sheet.height) return { layout: false };
@@ -185,7 +217,9 @@ function layoutAudit(root, main, sheets, words, controls) {
   const last = pinned ?? scroller;
   const contentBottom = last ? parseFloat(getComputedStyle(last).marginBottom) : 0;
   const page = document.scrollingElement ?? document.documentElement;
-  return { layout: true, missedTargets, sidewaysScroll, wordsOutsideSheet, wordsOutsideFloor,
+  // An open dialog holds the pointer, and the window menu waits until it closes.
+  const fold = modal ? { foldMisses: null, underFold: null } : foldAudit(main);
+  return { layout: true, missedTargets, sidewaysScroll, wordsOutsideSheet, wordsOutsideFloor, ...fold,
     documentOverflow: { width: page.scrollWidth - innerWidth, height: page.scrollHeight - innerHeight },
     scrollbarsOffPaper: scrollbarsOffPaper(root, main),
     scrollerHeight: scroller?.clientHeight ?? 0,

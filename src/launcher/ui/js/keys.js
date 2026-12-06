@@ -1,13 +1,16 @@
-/** Keeps navigation, disclosures and text size under the launcher's keyboard rules. */
+/** Keeps navigation, disclosures, the window menu and text size under the launcher's keyboard rules. */
 
 import * as ipc from "./ipc.js";
 import * as store from "./store.js";
 import * as router from "./router.js";
 import { typedArguments } from "./components/error.js";
+import { closeWindowMenu, openWindowMenu } from "./window-frame.js";
 
 const BROWSER_KEYS = new Set(["F3", "F5", "F7", "F12", "BrowserBack", "BrowserForward", "BrowserRefresh"]);
 const CONTROL_KEYS = new Set(["r", "p", "f", "g", "u", "s", "o", "n", "h", "j"]);
 const INSPECT_KEYS = new Set(["i", "j", "c"]);
+/** Keys that move within the window menu: to the next or previous item, round its ends, or to an end. */
+const MENU_KEYS = new Set(["ArrowUp", "ArrowDown", "Home", "End"]);
 let remove = null;
 
 /** Hidden engines still have focus; visibility must not depend on a layout rectangle. */
@@ -20,7 +23,25 @@ function available(node) {
   return !node.disabled;
 }
 
+/** The ContextMenu key, Shift+F10 and Alt+Space ask for the window menu, as the fold's right-click does. */
+function asksForMenu(event) {
+  if (event.ctrlKey || event.metaKey) return false;
+  return (event.key === "ContextMenu" && !event.altKey) || (event.shiftKey && !event.altKey && event.key === "F10")
+    || (event.altKey && !event.shiftKey && event.key === " ");
+}
+
+/** Moves focus among the open window menu's items, wrapping round its ends. */
+function moveInMenu(event, menu) {
+  const items = [...menu.querySelectorAll('[role="menuitem"]')].filter(available);
+  const index = items.indexOf(document.activeElement);
+  const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+    : (index + (event.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+  items[next]?.focus();
+}
+
 function escape() {
+  // An open window menu takes Escape alone: no disclosure closes and the page does not go back.
+  if (closeWindowMenu()) return;
   const modal = [...document.querySelectorAll("dialog[open]")].at(-1);
   if (modal) {
     // The dialog owns both the safe callback and restoration of its caller's focus.
@@ -77,6 +98,14 @@ export function install({ bridge = ipc, announce = router.announce, alert: annou
       return;
     }
     if (event.defaultPrevented || event.isComposing) return;
+    if (asksForMenu(event)) {
+      if (openWindowMenu(null, { bridge, report: announceError })) event.preventDefault();
+      return;
+    }
+    if (event.key === "Tab" && !event.ctrlKey && !event.altKey && !event.metaKey && closeWindowMenu()) {
+      event.preventDefault();
+      return;
+    }
     if (event.ctrlKey && !event.altKey && !event.metaKey && ["+", "=", "-", "0"].includes(key)) {
       event.preventDefault();
       // Repeated keys step from each confirmed reply, with only one write in flight.
@@ -99,6 +128,12 @@ export function install({ bridge = ipc, announce = router.announce, alert: annou
       escape();
       return;
     }
+    const menu = document.activeElement?.closest?.(".gdl-window-menu");
+    if (menu && MENU_KEYS.has(event.key)) {
+      event.preventDefault();
+      moveInMenu(event, menu);
+      return;
+    }
     if (["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"].includes(event.key)) {
       const focused = document.activeElement;
       const group = focused?.closest(".gdl-stack");
@@ -112,6 +147,7 @@ export function install({ bridge = ipc, announce = router.announce, alert: annou
       items[next]?.focus();
     }
   };
+  // The browser's menu never opens; the top fold's own listener offers the window menu after this one.
   const contextmenu = event => event.preventDefault();
   const mouseup = event => { if (event.button === 3 || event.button === 4) event.preventDefault(); };
   window.addEventListener("keydown", keydown, true);

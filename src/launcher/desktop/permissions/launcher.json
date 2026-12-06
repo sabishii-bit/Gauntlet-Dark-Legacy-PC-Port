@@ -33,6 +33,9 @@
         "allow-expansions-status",
         "allow-plan-expansion",
         "allow-plan-expansion-change",
+        "allow-window-minimize",
+        "allow-window-close",
+        "allow-window-drag",
         "allow-selfcheck-states",
         "allow-selfcheck-layout",
         "allow-selfcheck-report"
@@ -290,6 +293,33 @@
       "commands": {
         "allow": [
           "plan_expansion_change"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-window-minimize",
+      "description": "Allows window_minimize from the main launcher page",
+      "commands": {
+        "allow": [
+          "window_minimize"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-window-close",
+      "description": "Allows window_close from the main launcher page",
+      "commands": {
+        "allow": [
+          "window_close"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-window-drag",
+      "description": "Allows window_drag from the main launcher page",
+      "commands": {
+        "allow": [
+          "window_drag"
         ]
       }
     },

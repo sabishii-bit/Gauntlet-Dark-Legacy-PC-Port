@@ -91,6 +91,7 @@
     "changes.rolledBack": "Everything was put back as it was.",
     "common.about": "About",
     "common.back": "Back",
+    "common.close": "Close",
     "common.copied": "Copied.",
     "common.copyManually": "Select the text and press Ctrl+C to copy it.",
     "common.copyText": "The details to copy",
@@ -642,6 +643,8 @@
     "value.verified.fingerprints": "checked file by file against the known disc",
     "value.verified.identity": "identified by the disc's own record",
     "value.verified.manifests": "checked against its lists of files",
+    "window.menu.label": "Window",
+    "window.menu.minimise": "Minimise",
     "window.title": "Gauntlet Dark Legacy Launcher"
   }
 }

@@ -48,7 +48,7 @@
 @media (forced-colors: active) {
   html, body, .gdl { background: Canvas !important; }
   .gdl-scroll { outline: 2px solid CanvasText !important; outline-offset: -2px !important; }
-  .gdl-dialog-scroll { background: Canvas !important; border: 2px solid CanvasText !important; }
+  .gdl-dialog-scroll, .gdl-window-menu { background: Canvas !important; border: 2px solid CanvasText !important; }
   .gdl-art, .gdl-glow, .gdl-soft, .gdl-floor::before { display: none !important; }
   .gdl-marble, .gdl-item .gdl-label, .gdl-runin .gdl-marble {
     background: none !important;
@@ -56,7 +56,7 @@
     -webkit-text-fill-color: CanvasText !important;
     -webkit-text-stroke: 0 !important;
   }
-  .gdl-ink, .gdl-link, .gdl-bar-link {
+  .gdl-ink, .gdl-link, .gdl-bar-link, .gdl-menu-item {
     -webkit-text-stroke-color: currentColor !important;
   }
   .gdl-item { border: 2px solid ButtonText !important; }
@@ -65,8 +65,11 @@
     color: GrayText !important;
     -webkit-text-fill-color: GrayText !important;
   }
-  .gdl-item:hover, .gdl-link:hover, .gdl-bar-link:hover { outline: 2px solid Highlight !important; }
-  .gdl-item:focus-visible, .gdl-link:focus-visible, .gdl-bar-link:focus-visible, .gdl-tech:focus-visible {
+  .gdl-item:hover, .gdl-link:hover, .gdl-bar-link:hover, .gdl-menu-item:hover {
+    outline: 2px solid Highlight !important;
+  }
+  .gdl-item:focus-visible, .gdl-link:focus-visible, .gdl-bar-link:focus-visible, .gdl-menu-item:focus-visible,
+  .gdl-tech:focus-visible {
     outline: 3px solid Highlight !important;
   }
   .gdl-veil { display: none !important; }

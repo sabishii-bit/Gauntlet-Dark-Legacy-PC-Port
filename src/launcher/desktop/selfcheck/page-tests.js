@@ -6788,17 +6788,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     equal(router.current().id, "w1");
   }));
 
-  await test("keys.the_context_menu_is_cancelled", () => controlled(async () => {
-    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-    root().dispatchEvent(event);
-    equal(event.defaultPrevented, true);
-    for (const button of [0, 1, 2, 3, 4]) {
-      const mouse = new MouseEvent("mouseup", { bubbles: true, cancelable: true, button });
-      root().dispatchEvent(mouse);
-      equal(mouse.defaultPrevented, button === 3 || button === 4);
-    }
-  }));
-
   await test("keys.a_single_letter_does_nothing", () => controlled(async ({ calls }) => {
     const focused = document.activeElement;
     for (const key of "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") {
@@ -6974,6 +6963,206 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   });
 });
 
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
+  const [store, router, ipc, frame, dialogs] = await Promise.all([
+    import(new URL("js/store.js", location.href)),
+    import(new URL("js/router.js", location.href)),
+    import(new URL("js/ipc.js", location.href)),
+    import(new URL("js/window-frame.js", location.href)),
+    import(new URL("js/components/dialog.js", location.href)),
+  ]);
+  /** The pointer target every control keeps, here the window menu's items. */
+  const TARGET = 44;
+  const states = await ipc.call("selfcheck_states");
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const fixture = id => copy(states.find(view => view.id === id));
+  const root = () => document.getElementById("gdl-root");
+  const main = () => root().querySelector(":scope > main");
+  const fold = () => main().querySelector(":scope > .gdl-fold");
+  const menus = () => [...document.querySelectorAll(".gdl-window-menu")];
+  const items = () => [...(menus()[0]?.querySelectorAll('[role="menuitem"]') ?? [])];
+  const words = key => dom.say(dom.el("span"), key).textContent;
+  const noLayout = () => innerWidth === 0 && innerHeight === 0;
+  const settled = taskTurn;
+  const press = (key, options = {}) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...options });
+    window.dispatchEvent(event);
+    return event;
+  };
+  const rightClick = (target, clientX = 0, clientY = 0) => {
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX, clientY });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const pointerDown = (target, options) => {
+    const event = new PointerEvent("pointerdown", { bubbles: true, cancelable: true, pointerType: "mouse", ...options });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const asked = before => ipc.calls().slice(before).map(call => call.name);
+  /** Each test leaves no menu open and the welcome page shown. */
+  async function shown(id, task) {
+    await window.gdlCheck.show(fixture(id));
+    try { return await task(); }
+    finally {
+      frame.closeWindowMenu();
+      await window.gdlCheck.show(fixture("w1"));
+    }
+  }
+
+  await test("frame.right_click_on_the_fold_offers_minimise_and_close", () => shown("w1", () => {
+    const target = fold();
+    assert(target, "The sheet has no fold over its top roll");
+    equal(target.getAttribute("aria-hidden"), "true");
+    const box = target.getBoundingClientRect();
+    const event = rightClick(target, box.left + box.width / 2, box.top + box.height / 2);
+    assert(event.defaultPrevented, "The browser's own menu was not cancelled");
+    equal(menus().length, 1);
+    const menu = menus()[0];
+    equal(menu.getAttribute("role"), "menu");
+    equal(menu.getAttribute("aria-label"), words("window.menu.label"));
+    assert(menu.parentElement === root(), "The menu is not drawn beside the sheet");
+    equal(items().map(item => [item.localName, item.getAttribute("role"), item.textContent]),
+      [["button", "menuitem", words("window.menu.minimise")], ["button", "menuitem", words("common.close")]]);
+    assert(!/maxim/i.test(menu.textContent), "The menu offers to maximise");
+    assert(document.activeElement === items()[0], "The menu did not take focus");
+  }));
+
+  await test("frame.right_click_elsewhere_stays_cancelled", () => shown("w5-launch", () => {
+    const sheet = main();
+    for (const target of [document.body, root(), sheet, sheet.querySelector(":scope > .gdl-art > .gdl-lip"),
+      sheet.querySelector(":scope > .gdl-bar"), sheet.querySelector(":scope > .gdl-scroller")]) {
+      assert(target, "A part of the sheet is missing");
+      assert(rightClick(target).defaultPrevented, `The browser's menu opened over ${target.className || target.localName}`);
+      equal(menus().length, 0);
+    }
+    for (const button of [0, 1, 2, 3, 4]) {
+      const mouse = new MouseEvent("mouseup", { bubbles: true, cancelable: true, button });
+      root().dispatchEvent(mouse);
+      equal(mouse.defaultPrevented, button === 3 || button === 4);
+    }
+  }));
+
+  await test("frame.the_menu_follows_the_menu_pattern", () => shown("w2-details", () => {
+    const details = root().querySelector('.gdl-details[aria-expanded="true"]');
+    assert(details, "The open Details fixture is missing its control");
+    const open = () => {
+      details.focus();
+      rightClick(fold());
+      equal(menus().length, 1);
+      assert(document.activeElement === items()[0], "The menu did not take focus");
+    };
+    open();
+    const [minimise, close] = items();
+    if (!noLayout()) {
+      for (const item of items()) {
+        const box = item.getBoundingClientRect();
+        assert(box.height >= TARGET && box.width >= TARGET, `A menu item is ${box.width}×${box.height}`);
+      }
+    }
+    for (const [key, expected] of [["ArrowDown", close], ["ArrowDown", minimise], ["ArrowUp", close],
+      ["ArrowUp", minimise], ["End", close], ["Home", minimise]]) {
+      assert(press(key).defaultPrevented, `${key} reached the page`);
+      assert(document.activeElement === expected, `${key} did not reach the expected item`);
+    }
+    // Enter and Space are the buttons' own activation.
+    for (const key of ["Enter", " "]) equal(press(key).defaultPrevented, false);
+    equal(menus().length, 1);
+    assert(press("Escape").defaultPrevented, "Escape reached the browser");
+    equal(menus().length, 0);
+    assert(document.activeElement === details, "Escape did not return focus");
+    equal(router.current().id, "w2");
+    equal(store.state.ui.detailsOpen, true);
+    equal(details.getAttribute("aria-expanded"), "true");
+    for (const shiftKey of [false, true]) {
+      open();
+      assert(press("Tab", { shiftKey }).defaultPrevented, "Tab left the open menu");
+      equal(menus().length, 0);
+      assert(document.activeElement === details, "Tab did not return focus");
+    }
+    open();
+    pointerDown(items()[1], { button: 0, isPrimary: true });
+    equal(menus().length, 1);
+    pointerDown(main().querySelector(":scope > .gdl-scroller"), { button: 0, isPrimary: true });
+    equal(menus().length, 0);
+    assert(document.activeElement === details, "A press elsewhere did not return focus");
+    open();
+    router.go("w17");
+    equal(router.current().id, "w17");
+    equal(menus().length, 0);
+    if (noLayout()) return "item sizes skipped: no layout";
+  }));
+
+  await test("frame.its_items_ask_minimise_and_close", () => shown("w1", async () => {
+    const before = ipc.calls().length;
+    for (const index of [0, 1]) {
+      rightClick(fold());
+      items()[index].click();
+      equal(menus().length, 0);
+      await settled();
+    }
+    equal(ipc.calls().slice(before), [{ name: "window_minimize", args: {} }, { name: "window_close", args: {} }]);
+  }));
+
+  await test("frame.a_primary_press_on_the_fold_asks_to_move", () => shown("w5-launch", () => {
+    const before = ipc.calls().length;
+    assert(pointerDown(fold(), { button: 0, isPrimary: true }).defaultPrevented,
+      "The press kept its default and could select the page's words");
+    equal(asked(before), ["window_drag"]);
+    for (const options of [{ button: 2, isPrimary: true }, { button: 1, isPrimary: true },
+      { button: 0, isPrimary: false }]) equal(pointerDown(fold(), options).defaultPrevented, false);
+    for (const part of [":scope > .gdl-bar", ":scope > .gdl-scroller", ":scope > .gdl-art > .gdl-lip"]) {
+      pointerDown(main().querySelector(part), { button: 0, isPrimary: true });
+    }
+    // A double press is two presses: the window is never maximised from its fold.
+    fold().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, button: 0, detail: 2 }));
+    equal(asked(before), ["window_drag"]);
+  }));
+
+  await test("frame.the_keyboard_opens_the_menu_at_the_fold", () => shown("w1", () => {
+    const heading = root().querySelector("h1");
+    for (const [key, options] of [["ContextMenu", {}], ["F10", { shiftKey: true }], [" ", { altKey: true }]]) {
+      heading.focus();
+      assert(press(key, options).defaultPrevented, `${key} did not open the menu`);
+      equal(menus().length, 1);
+      assert(document.activeElement === items()[0], `${key} did not focus the first item`);
+      if (!noLayout()) {
+        const sheet = main().querySelector(":scope > .gdl-art > .gdl-sheet").getBoundingClientRect();
+        const box = menus()[0].getBoundingClientRect();
+        assert(box.left >= sheet.left && box.right <= sheet.right && box.top >= sheet.top && box.bottom <= sheet.bottom,
+          `${key} opened the menu off the sheet`);
+      }
+      press("Escape");
+      equal(menus().length, 0);
+      assert(document.activeElement === heading, `${key}'s menu did not return focus`);
+    }
+    for (const [key, options] of [["F10", {}], ["ContextMenu", { ctrlKey: true }], [" ", {}]]) {
+      equal(press(key, options).defaultPrevented, false);
+      equal(menus().length, 0);
+    }
+    equal(router.current().id, "w1");
+    if (noLayout()) return "menu place skipped: no layout";
+  }));
+
+  await test("frame.no_menu_while_a_dialog_is_open", () => shown("w1", () => {
+    const modal = dialogs.dialog({ id: "frame-confirm", title: "page.w1.name", safe: "common.back", onSafe: () => {} });
+    root().append(modal);
+    try {
+      dialogs.showDialog(modal);
+      const holding = document.activeElement;
+      assert(modal.contains(holding), "The dialog did not take focus");
+      assert(rightClick(fold()).defaultPrevented, "The browser's menu opened behind the dialog");
+      equal(menus().length, 0);
+      for (const [key, options] of [["ContextMenu", {}], ["F10", { shiftKey: true }], [" ", { altKey: true }]]) {
+        press(key, options);
+        equal(menus().length, 0);
+      }
+      assert(modal.open, "The dialog closed");
+      assert(document.activeElement === holding, "The dialog lost its focus");
+    } finally { if (modal.open) modal.close(); modal.remove(); }
+  }));
+});
+
 window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
   const started = performance.now();
   const LAYOUT_SETTLE_WAIT = 500;
@@ -7101,6 +7290,12 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
               `The page overflows its ${innerWidth}×${innerHeight} viewport by ${JSON.stringify(audit.documentOverflow)}`);
           }],
           ["scrollbars_stay_on_the_paper", () => equal(audit.scrollbarsOffPaper, [])],
+          ["the_top_roll_answers_the_window_menu", () => {
+            // An open dialog holds the pointer, and the menu is not offered behind it.
+            if (audit.foldMisses === null) return;
+            equal(audit.foldMisses, []);
+            equal(audit.underFold, []);
+          }],
           ["the_scroller_shows_two_lines", () => {
             if (audit.twoLines !== null) assert(Number.isFinite(audit.twoLines)
               && audit.scrollerHeight >= audit.twoLines,

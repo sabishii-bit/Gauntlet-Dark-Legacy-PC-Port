@@ -237,6 +237,9 @@ pub(crate) mod tests {
             {"command": "job_attach", "args": {"jobId": "j-1", "events": "__CHANNEL__:2"}},
             {"command": "game_launch", "args": {"folder": FOLDER}},
             {"command": "game_status", "args": {}},
+            {"command": "window_minimize", "args": {}},
+            {"command": "window_close", "args": {}},
+            {"command": "window_drag", "args": {}},
         ])
     }
 
@@ -324,7 +327,8 @@ pub(crate) mod tests {
             let keys: Vec<_> = args.keys().map(String::as_str).collect();
             match call["command"].as_str().unwrap() {
                 "session_open" | "ui_ready" | "selfcheck_states" | "game_status"
-                | "install_default" | "install_locate" | "pick_folder" | "license_texts" => {
+                | "install_default" | "install_locate" | "pick_folder" | "license_texts"
+                | "window_minimize" | "window_close" | "window_drag" => {
                     assert!(keys.is_empty());
                 }
                 "selfcheck_layout" => {

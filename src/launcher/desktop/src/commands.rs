@@ -32,9 +32,10 @@ use tauri::{Emitter, Manager, Runtime, State, WebviewWindow};
 
 use crate::dialogs::{Dialogs, RefusingDialogs};
 use crate::events::{ChannelSink, CopyStart, HandOver, UPDATE_STATUS, WindowJob, queue_hand_over};
+use crate::frame::{Frame, WindowFrame};
 use crate::opening::{self, Opening, RefusingOpening};
 
-pub(crate) const COMMANDS: [&str; 32] = [
+pub(crate) const COMMANDS: [&str; 35] = [
     "session_open",
     "ui_ready",
     "folder_open",
@@ -64,6 +65,9 @@ pub(crate) const COMMANDS: [&str; 32] = [
     "expansions_status",
     "plan_expansion",
     "plan_expansion_change",
+    "window_minimize",
+    "window_close",
+    "window_drag",
     "selfcheck_states",
     "selfcheck_layout",
     "selfcheck_report",
@@ -74,6 +78,8 @@ const CHECKING_COMMANDS: [&str; 4] = [
     "selfcheck_layout",
     "selfcheck_report",
 ];
+/// The window commands, allowed in a window and a preview, refused while checking.
+const FRAME_COMMANDS: [&str; 3] = ["window_minimize", "window_close", "window_drag"];
 
 /// Why the window runs; isolated modes cannot reach a player's installations or native dialogs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +109,7 @@ pub(crate) struct Services {
     opening: Arc<dyn Opening>,
     hand_over: Option<Arc<dyn HandOver>>,
     game_window: Option<Arc<dyn crate::window::GameWindow>>,
+    frame: Option<Arc<dyn Frame>>,
     jobs: Arc<Mutex<Jobs>>,
     preferences: Arc<Mutex<()>>,
     update_started: AtomicBool,
@@ -127,6 +134,7 @@ impl Services {
             opening,
             hand_over: None,
             game_window: None,
+            frame: None,
             jobs: Arc::new(Mutex::new(Jobs::default())),
             preferences: Arc::new(Mutex::new(())),
             update_started: AtomicBool::new(false),
@@ -135,11 +143,21 @@ impl Services {
 
     fn allow(&self, command: &str) -> Result<(), LauncherError> {
         debug_assert!(COMMANDS.contains(&command));
-        if self.mode == RunMode::Window || CHECKING_COMMANDS.contains(&command) {
+        // A preview is a window the player looks at, so it can be moved, minimised and closed.
+        if self.mode == RunMode::Window
+            || CHECKING_COMMANDS.contains(&command)
+            || (self.mode == RunMode::Preview && FRAME_COMMANDS.contains(&command))
+        {
             Ok(())
         } else {
             Err(problem(SessionError::Checking))
         }
+    }
+
+    fn frame<R: Runtime>(&self, window: &WebviewWindow<R>) -> Arc<dyn Frame> {
+        self.frame
+            .clone()
+            .unwrap_or_else(|| Arc::new(WindowFrame::new(window.clone())))
     }
 
     fn hand_over<R: Runtime>(&self, app: &tauri::AppHandle<R>) -> Arc<dyn HandOver> {
@@ -234,6 +252,9 @@ pub(crate) fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             expansions_status,
             plan_expansion,
             plan_expansion_change,
+            window_minimize,
+            window_close,
+            window_drag,
             selfcheck_states,
             crate::check::selfcheck_layout,
             crate::check::selfcheck_report,
@@ -875,6 +896,34 @@ async fn plan_expansion_change(
     .await?
 }
 
+// The window commands stay synchronous, so a move starts while the pointer is still held.
+#[tauri::command]
+fn window_minimize<R: Runtime>(
+    window: WebviewWindow<R>,
+    s: State<'_, Services>,
+) -> Result<(), LauncherError> {
+    s.allow("window_minimize")?;
+    s.frame(&window).minimize()
+}
+
+#[tauri::command]
+fn window_close<R: Runtime>(
+    window: WebviewWindow<R>,
+    s: State<'_, Services>,
+) -> Result<(), LauncherError> {
+    s.allow("window_close")?;
+    s.frame(&window).close()
+}
+
+#[tauri::command]
+fn window_drag<R: Runtime>(
+    window: WebviewWindow<R>,
+    s: State<'_, Services>,
+) -> Result<(), LauncherError> {
+    s.allow("window_drag")?;
+    s.frame(&window).drag()
+}
+
 #[tauri::command]
 async fn selfcheck_states(s: State<'_, Services>) -> Result<Vec<PageState>, LauncherError> {
     s.allow("selfcheck_states")?;
@@ -912,10 +961,11 @@ mod tests {
 
     use crate::dialogs::Dialogs;
     use crate::events::{CopyStart, HandOver};
+    use crate::frame::Frame;
     use crate::opening::Opening;
     use crate::window::game_tests::RecordedGameWindow;
 
-    use super::{CHECKING_COMMANDS, COMMANDS, RunMode, Services, register};
+    use super::{CHECKING_COMMANDS, COMMANDS, FRAME_COMMANDS, RunMode, Services, register};
 
     const VERSION: &str = "1.0.0-beta";
     const WAIT: Duration = Duration::from_secs(10);
@@ -962,6 +1012,41 @@ mod tests {
         fn link(&self, url: &str) -> io::Result<()> {
             self.0.lock().unwrap().push(("link".into(), url.into()));
             Ok(())
+        }
+    }
+
+    /// Records what the page asked of its window, refusing it when told to.
+    #[derive(Default)]
+    struct RecordingFrame {
+        calls: Mutex<Vec<&'static str>>,
+        refuse: Mutex<bool>,
+    }
+
+    impl RecordingFrame {
+        fn record(&self, call: &'static str) -> Result<(), LauncherError> {
+            self.calls.lock().unwrap().push(call);
+            if *self.refuse.lock().unwrap() {
+                return Err(LauncherError::io(&io::Error::other("the window refused")));
+            }
+            Ok(())
+        }
+
+        fn calls(&self) -> Vec<&'static str> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Frame for RecordingFrame {
+        fn minimize(&self) -> Result<(), LauncherError> {
+            self.record("minimize")
+        }
+
+        fn close(&self) -> Result<(), LauncherError> {
+            self.record("close")
+        }
+
+        fn drag(&self) -> Result<(), LauncherError> {
+            self.record("drag")
         }
     }
 
@@ -1058,6 +1143,7 @@ mod tests {
         messages: Arc<Messages>,
         hand_over: Arc<CommandHandOver>,
         game_window: Arc<RecordedGameWindow>,
+        frame: Arc<RecordingFrame>,
         game_hold: Option<StandInHold>,
         root: tempfile::TempDir,
     }
@@ -1273,6 +1359,8 @@ mod tests {
             services.hand_over = Some(hand_over.clone());
             let game_window = Arc::new(RecordedGameWindow::new(true));
             services.game_window = Some(game_window.clone());
+            let frame = Arc::new(RecordingFrame::default());
+            services.frame = Some(frame.clone());
             let messages = Arc::new(Messages::default());
             let capture = messages.clone();
             let slot = Arc::new(crate::window::WindowSlot::default());
@@ -1301,6 +1389,7 @@ mod tests {
                 messages,
                 hand_over,
                 game_window,
+                frame,
                 game_hold,
                 root,
             }
@@ -1530,18 +1619,61 @@ mod tests {
             let harness = Harness::new(mode);
             let before = snapshot(harness.root.path()).unwrap();
             for (command, args) in golden_arguments() {
-                if !CHECKING_COMMANDS.contains(&command.as_str()) {
-                    let error = assert_rule(harness.call(&command, args), "checking");
-                    assert_eq!(error["code"], "internal");
+                // A preview's window may still be moved, minimised and closed.
+                if CHECKING_COMMANDS.contains(&command.as_str())
+                    || (mode == RunMode::Preview && FRAME_COMMANDS.contains(&command.as_str()))
+                {
+                    continue;
                 }
+                let error = assert_rule(harness.call(&command, args), "checking");
+                assert_eq!(error["code"], "internal");
             }
             assert!(harness.dialogs.calls.lock().unwrap().is_empty());
             assert!(harness.opening.0.lock().unwrap().is_empty());
             assert!(harness.messages.values.lock().unwrap().is_empty());
             assert!(harness.hand_over.calls.lock().unwrap().is_empty());
             assert!(harness.game_window.calls().is_empty());
+            assert!(harness.frame.calls().is_empty());
             assert_eq!(snapshot(harness.root.path()).unwrap(), before);
         }
+    }
+
+    #[test]
+    fn frame_commands_act_in_a_window_and_a_preview() {
+        for mode in [RunMode::Window, RunMode::Preview] {
+            let harness = Harness::new(mode);
+            let before = snapshot(harness.root.path()).unwrap();
+            for command in FRAME_COMMANDS {
+                assert_eq!(harness.call(command, json!({})).unwrap(), Value::Null);
+            }
+            assert_eq!(harness.frame.calls(), ["minimize", "close", "drag"]);
+            // A refusal from the window reaches the page whole, as any native failure does.
+            *harness.frame.refuse.lock().unwrap() = true;
+            let error = assert_rule(harness.call("window_drag", json!({})), "io");
+            assert_eq!(error["code"], "io.failed");
+            assert!(
+                error["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains("the window refused")
+            );
+            assert_eq!(harness.frame.calls(), ["minimize", "close", "drag", "drag"]);
+            assert!(harness.dialogs.calls.lock().unwrap().is_empty());
+            assert!(harness.opening.0.lock().unwrap().is_empty());
+            assert!(harness.hand_over.calls.lock().unwrap().is_empty());
+            assert!(harness.game_window.calls().is_empty());
+            assert_eq!(snapshot(harness.root.path()).unwrap(), before);
+        }
+    }
+
+    #[test]
+    fn frame_commands_are_refused_while_checking() {
+        let harness = Harness::new(RunMode::Check);
+        for command in FRAME_COMMANDS {
+            let error = assert_rule(harness.call(command, json!({})), "checking");
+            assert_eq!(error["code"], "internal");
+        }
+        assert!(harness.frame.calls().is_empty());
     }
 
     #[test]
@@ -2732,6 +2864,11 @@ mod tests {
             assert!(entry.get("scope").is_none());
         }
         assert_eq!(commands, COMMANDS.iter().copied().collect());
+        // The window acts through the page's own commands, never through Tauri's window permissions.
+        for command in FRAME_COMMANDS {
+            let identifier = format!("allow-{}", command.replace('_', "-"));
+            assert!(identifiers.contains(identifier.as_str()), "{identifier}");
+        }
         let sets = permissions["set"].as_array().unwrap();
         assert_eq!(sets.len(), 1);
         assert_eq!(sets[0]["identifier"], "launcher");

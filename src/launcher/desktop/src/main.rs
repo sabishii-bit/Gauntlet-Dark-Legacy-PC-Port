@@ -10,6 +10,7 @@ mod check;
 mod commands;
 mod dialogs;
 mod events;
+mod frame;
 mod lifecycle;
 mod opening;
 mod platform;

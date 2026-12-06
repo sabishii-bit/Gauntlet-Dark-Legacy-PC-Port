@@ -5,6 +5,7 @@ import * as strings from "./strings.js";
 import * as store from "./store.js";
 import { sheetFor } from "./art.js";
 import { barButton } from "./components/bar.js";
+import { bindFold, closeWindowMenu } from "./window-frame.js";
 
 /** The narrow window class of modes.css, where the actions end the words instead of being pinned under them. */
 const NARROW_QUERY = "(max-width: 600px), (max-height: 400px)";
@@ -103,7 +104,10 @@ function focusPage() {
 function render(id, fresh) {
   const root = document.getElementById("gdl-root");
   const kept = fresh ? null : remember(root);
-  if (fresh) page?.leave?.();
+  if (fresh) {
+    page?.leave?.();
+    closeWindowMenu();
+  }
   unmount?.();
   unmount = null;
   strings.resetUsed();
@@ -115,9 +119,11 @@ function render(id, fresh) {
       el("div", { class: "gdl-sheet" }), el("div", { class: "gdl-lip" }), el("div", { class: "gdl-roll" }),
     ]);
     scroller = el("div", { class: "gdl-scroller", "data-focus": "scroller" });
-    main = el("main", {}, [art, el("div", { class: "gdl-bar" }), scroller,
-      el("div", { class: "gdl-veil", "aria-hidden": "true" })]);
+    // The top roll's fold moves the window and offers its menu; it lies over the roll, above the words.
+    main = el("main", {}, [art, el("div", { class: "gdl-fold", "aria-hidden": "true" }), el("div", { class: "gdl-bar" }),
+      scroller, el("div", { class: "gdl-veil", "aria-hidden": "true" })]);
     root.replaceChildren(main);
+    bindFold(main, { report: announceAlert });
   } else {
     scroller = main.querySelector(".gdl-scroller");
   }
