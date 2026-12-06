@@ -50,7 +50,8 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
   let retry = null;
   let unsubscribe = null;
   let observed = null;
-  let view = { error: null, pending: false, notesStatus: "ready" };
+  // A chosen folder without an installation is answered here, never handed to another page.
+  let view = { error: null, pending: false, notesStatus: "ready", located: null };
   const disclosures = new Map();
   const current = () => active && store.state.folder?.path === path;
   const offer = () => displayOffer(store.state, checking);
@@ -156,17 +157,21 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
       finally { starting = false; if (current()) change({ pending: false }); }
     },
     async chooseFolder() {
+      // A folder choice keeps its refusal in view beside its answer, as Home does.
       return perform(async () => {
         const located = await bridge.call("install_locate");
         if (!current() || !located?.chosen) return;
         if (located.found) {
           store.set({ folder: located.found });
           navigate(router.route({ start: located.found, job: null, hint: "none" }));
-        } else {
-          store.set({ ui: { ...store.state.ui, locate: located } });
-          navigate("w1");
-        }
-      }, () => controller.chooseFolder());
+        } else change({ located });
+      }, () => controller.chooseFolder(), true);
+    },
+    installThere() {
+      const chosen = view.located?.chosen;
+      if (!current() || !chosen) return;
+      store.set({ install: { ...store.state.install, folder: chosen, status: null, plan: null } });
+      navigate("w2");
     },
     async useFolder(suggested = false) {
       return perform(async () => {
@@ -262,6 +267,8 @@ export function render({ folder, update, notes: releaseNotes, updatePlan, sessio
     detailsOpen: controller.details("w8-error"), onDetails: open => controller.remember("w8-error", open),
     context: { actions: Object.fromEntries(local.error.actions.map(name =>
       [name, () => controller.action(name, local.error, body)])) } }));
+  if (local.located) body.append(line("common.locate.none", { folder: A.path(local.located.chosen) }),
+    stack([item("common.locate.installThere", { focus: "w8-install-there", onActivate: () => controller.installThere() })]));
   const later = item("page.w8.later", { focus: "w8-later", onActivate: () => controller.later() });
   const updateButton = offered ? item("page.w8.update", { focus: "w8-update",
     selected: !local.error?.actions?.length, onActivate: () => controller.start() }) : null;

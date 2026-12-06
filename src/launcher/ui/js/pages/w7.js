@@ -52,6 +52,8 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
   let unsubscribe = null;
   let retry = null;
   let approval = null;
+  // A chosen folder without an installation belongs to this visit, not to the shared selection.
+  let located = null;
   const disclosures = new Map();
   const current = () => active && store.state.folder?.path === path;
   const allowed = () => current() && store.state.session?.expansionsShown && store.state.folder?.canChange
@@ -158,6 +160,13 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
       await readSource(pathname);
     },
     back() { clearConfirmation(); navigate("w6"); },
+    located: () => located,
+    installThere() {
+      const chosen = located?.chosen;
+      if (!current() || starting || !chosen) return;
+      store.set({ install: { ...store.state.install, folder: chosen, status: null, plan: null } });
+      navigate("w2");
+    },
     async start() {
       const input = store.state.expansion;
       if (!allowed() || starting || busy(input) || input.error || input.source?.verdict !== "supported"
@@ -208,12 +217,15 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
           const game = await bridge.call("game_launch", { folder: path });
           if (current() && game) store.gameReply(game);
         } else if (name === "chooseFolder") {
-          const located = await bridge.call("install_locate");
-          if (!current() || !located?.chosen) return;
-          if (located.found) {
-            store.set({ folder: located.found });
-            navigate(router.route({ start: located.found, job: null, hint: "none" }));
-          } else { store.set({ ui: { ...store.state.ui, locate: located } }); navigate("w1"); }
+          const answer = await bridge.call("install_locate");
+          if (!current() || !answer?.chosen) return;
+          if (answer.found) {
+            store.set({ folder: answer.found });
+            navigate(router.route({ start: answer.found, job: null, hint: "none" }));
+          } else {
+            located = answer;
+            store.set({});
+          }
         } else if (["useDefaultFolder", "useSuggestedFolder"].includes(name)) {
           const answer = name === "useSuggestedFolder" ? await bridge.call("install_inspect", { path })
             : await bridge.call("install_default");
@@ -266,7 +278,7 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
 /** Includes the shared native drop state and retained confirmation in redraw decisions. */
 export function reads(state) {
   return [state.folder, state.expansion, state.install.dragging, state.confirm, state.ui.detailsOpen,
-    state.session?.expansionsShown, state.session?.launcher.platform];
+    state.session?.expansionsShown, state.session?.launcher.platform, owner?.located()];
 }
 
 /** Shows native dump facts and keeps Go waiting until a fitting plan has been read. */
@@ -324,6 +336,10 @@ export function render({ expansion: input, folder, install, session, ui, confirm
       detailsOpen: controller.details("error"), onDetails: open => controller.remember("error", open),
       context: { actions: Object.fromEntries(actions.map(name => [name, () => controller.action(name, error, body)])) } }));
   }
+  const located = controller.located();
+  if (located) body.append(say(el("p", { class: "gdl-ink gdl-body gdl-floor" }), "common.locate.none",
+    { folder: A.path(located.chosen) }), stack([item("common.locate.installThere", { focus: "w7-install-there",
+    onActivate: () => controller.installThere() })]));
   const detailsBody = el("div", { id: "w7-details", class: "gdl-w7-details" });
   detailsBody.hidden = !ui.detailsOpen;
   if (source) detailsBody.append(tech(source.files.join("\n"), "page.w7.step", { focus: "w7-files" }));

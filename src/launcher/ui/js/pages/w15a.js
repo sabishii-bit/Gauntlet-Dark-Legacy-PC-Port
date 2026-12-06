@@ -25,7 +25,8 @@ function startFailed(error) { return error?.code === "game.startFailed"; }
 export function createController({ bridge = ipc, navigate = router.go, path = gameFolder() } = {}) {
   let active = true;
   let retry = null;
-  let view = { error: null, pending: false };
+  // A chosen folder without an installation is answered here, never handed to another page.
+  let view = { error: null, pending: false, located: null };
   const disclosures = new Map();
   const current = () => active && gameFolder() === path;
   const change = patch => {
@@ -34,13 +35,13 @@ export function createController({ bridge = ipc, navigate = router.go, path = ga
     store.set({});
   };
   const fail = (error, again) => { retry = again; change({ error }); };
-  async function perform(work, again) {
+  async function perform(work, again, keepError = false) {
     if (!current() || view.pending) return;
     const previous = view.error;
     change({ pending: true });
     try {
       await work();
-      if (current() && view.error === previous) change({ error: null });
+      if (current() && !keepError && view.error === previous) change({ error: null });
     } catch (error) { if (current()) fail(error, again); }
     finally { change({ pending: false }); }
   }
@@ -74,6 +75,7 @@ export function createController({ bridge = ipc, navigate = router.go, path = ga
         }
         return;
       }
+      // A folder choice keeps its refusal in view beside its answer, as Home does.
       return perform(async () => {
         if (name === "chooseFolder") {
           const located = await bridge.call("install_locate");
@@ -82,11 +84,7 @@ export function createController({ bridge = ipc, navigate = router.go, path = ga
             store.set({ folder: located.found, ui: { ...store.state.ui, locate: null } });
             controller.dispose();
             navigate(router.route({ start: located.found, job: null, hint: null }));
-          } else {
-            store.set({ ui: { ...store.state.ui, locate: located } });
-            controller.dispose();
-            navigate("w1");
-          }
+          } else change({ located });
         } else if (name === "useDefaultFolder") {
           const chosen = await bridge.call("install_default");
           if (!current() || !chosen?.path) return;
@@ -96,7 +94,14 @@ export function createController({ bridge = ipc, navigate = router.go, path = ga
         } else if (name === "openInstalledLauncher") await bridge.call("open_installed_launcher", { folder: path });
         else if (name === "openReleases") await bridge.call("open_link", { id: "releases" });
         else await store.act(name, { error, bridge, folder: path, container, isCurrent: current });
-      }, () => controller.action(name, error, container));
+      }, () => controller.action(name, error, container), name === "chooseFolder");
+    },
+    installThere() {
+      const chosen = view.located?.chosen;
+      if (!current() || view.pending || !chosen) return;
+      store.set({ install: { ...store.state.install, folder: chosen, status: null, plan: null } });
+      controller.dispose();
+      navigate("w2");
     },
   };
   return controller;
@@ -133,6 +138,8 @@ export function render({ game, session, bridge = ipc, navigate = router.go }) {
       context: { actions: Object.fromEntries(actions.map(name =>
         [name, () => controller.action(name, controlError, body)])) } }));
   }
+  if (local.located) body.append(line("common.locate.none", { folder: A.path(local.located.chosen) }),
+    stack([item("common.locate.installThere", { focus: "w15a-install-there", onActivate: () => controller.installThere() })]));
   let failureBlock = null;
   if (failure) {
     failureBlock = errorBlock({ ...failure, actions: [] }, { id: "w15a-error", platform: session?.launcher.platform,

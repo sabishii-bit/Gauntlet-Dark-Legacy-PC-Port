@@ -1142,14 +1142,57 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     await controlled(report, () => ({ chosen: "/synthetic/located", found: null }), async ({ controller, calls, routes }) => {
       await controller.action("chooseFolder", { ...problem, actions: ["chooseFolder"] });
       equal(calls.map(call => call.name), ["install_locate"]);
-      equal(routes.map(route => route.id), ["w1"]);
-      equal(store.state.ui.locate.chosen, "/synthetic/located");
+      equal(routes, []);
+      equal(controller.snapshot().located, { chosen: "/synthetic/located", found: null });
+      equal(store.state.ui.locate, null);
     });
     await controlled(report, () => ({ path: "/synthetic/default" }), async ({ controller, calls, routes }) => {
       await controller.action("useDefaultFolder", { ...problem, actions: ["useDefaultFolder"] });
       equal(calls.map(call => call.name), ["install_default"]);
       equal(routes.map(route => route.id), ["w2"]); equal(store.state.install.folder, "/synthetic/default");
     });
+  });
+  await test("recovery.an_empty_folder_choice_is_answered_on_the_page", async () => {
+    const view = copy(stopped);
+    view.folder = { ...view.session.start, canPlay: true };
+    const chosen = "/synthetic/<empty> folder";
+    const refusal = { code: "game.missing", rule: "gameMissing", args: { executable: "/synthetic/game" },
+      actions: ["chooseFolder", "copyDetails"], detail: "the synthetic game was removed" };
+    const calls = [], routes = [];
+    const bridge = { channel: handler => ({ onmessage: handler }), call: async (name, args) => {
+      calls.push({ name, args });
+      if (name === "game_launch") throw refusal;
+      if (name === "install_locate") return { chosen, found: null };
+      throw new Error(`Unexpected ${name}`);
+    } };
+    await window.gdlCheck.show(view);
+    const unregister = router.register("recovery-locate-test", { ...recovery,
+      render: context => ({ ...recovery.render({ ...context, checking: true, bridge,
+        navigate: (id, params) => routes.push({ id, params }), announce: () => {} }), id: "recovery-locate-test" }) });
+    try {
+      router.go("recovery-locate-test");
+      await settled();
+      control("w13-play").click();
+      await settled();
+      control("w13-control-error-chooseFolder").click();
+      await settled();
+      equal(calls.map(call => call.name), ["game_launch", "install_locate"]);
+      equal(routes, []);
+      assert(root().textContent.includes(words("common.locate.none", { folder: dom.A.path(chosen) })),
+        "The empty folder choice was not answered on the recovery page");
+      assert(control("w13-control-error-chooseFolder"), "The refusal left with its folder choice");
+      equal(store.state.ui.locate, null);
+      equal(window.gdlCheck.audit().wordsWithoutFloor, []);
+      control("w13-install-there").click();
+      await settled();
+      equal(calls.length, 2);
+      equal([store.state.install.folder, store.state.install.status, store.state.install.plan], [chosen, null, null]);
+      equal(routes.map(route => route.id), ["w2"]);
+    } finally {
+      router.go("w1");
+      unregister();
+      await window.gdlCheck.show(fixture("w1"));
+    }
   });
   await test("recovery.about_never_repeats_a_returned_action", async () => {
     await controlled(report, () => ({ chosen: null, found: null }), async ({ controller, bridge, calls }) => {
@@ -3702,16 +3745,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
       || key.startsWith("common.locate.");
     equal(["page.w1.installed", "page.w1.locate.none", "page.w1.locate.installThere"].filter(key => strings.has(key)), []);
     equal(states.filter(view => view.id === "w1-locate-none"), []);
-    const chosen = "/synthetic/<chosen> folder";
     for (const view of states.filter(view => view.page === "W1")) {
-      // Other pages still leave an empty folder choice behind; welcome offers nothing for it.
-      for (const locate of [null, { chosen, found: null }]) {
-        await window.gdlCheck.show({ ...copy(view), locate });
-        equal([...root().querySelectorAll("main button")].map(button => button.dataset.focus), ["install", "details"]);
-        equal(root().querySelectorAll("main .gdl-pair, main .gdl-path").length, 0);
-        assert(!root().querySelector("main").textContent.includes("/synthetic/"), "Welcome named a chosen folder");
-        equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(removed), []);
-      }
+      await window.gdlCheck.show(view);
+      equal([...root().querySelectorAll("main button")].map(button => button.dataset.focus), ["install", "details"]);
+      equal(root().querySelectorAll("main .gdl-pair, main .gdl-path").length, 0);
+      equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(removed), []);
     }
     await window.gdlCheck.show(base);
   });
@@ -4492,6 +4530,49 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     } finally { await window.gdlCheck.show(welcome); }
   });
 
+  await test("updates.an_empty_folder_choice_is_answered_on_the_page", async () => {
+    const view = copy(states.find(value => value.id === "w8"));
+    const chosen = "/synthetic/<empty> folder";
+    const refusal = { code: "journal.unreadable", rule: "journal", args: {}, actions: ["chooseFolder", "copyDetails"],
+      detail: "synthetic" };
+    const calls = [], routes = [];
+    const bridge = { channel: onmessage => ({ onmessage }), call: async (name, args) => {
+      calls.push({ name, args });
+      if (name === "plan_update") throw refusal;
+      if (name === "install_locate") return { chosen, found: null };
+      throw new Error(`Unexpected ${name}`);
+    } };
+    const control = id => root().querySelector(`[data-focus="${id}"]`);
+    await window.gdlCheck.show(view);
+    const unregister = router.register("updates-locate-test", { ...updates,
+      render: context => ({ ...updates.render({ ...context, checking: true, bridge, alert: () => {},
+        navigate: (id, params) => routes.push({ id, params }) }), id: "updates-locate-test" }) });
+    try {
+      router.go("updates-locate-test");
+      await settled();
+      control("w8-update").click();
+      await settled();
+      control("w8-error-chooseFolder").click();
+      await settled();
+      equal(calls.map(call => call.name), ["plan_update", "install_locate"]);
+      equal(routes, []);
+      assert(root().textContent.includes(words("common.locate.none", { folder: dom.A.path(chosen) })),
+        "The empty folder choice was not answered on the update page");
+      assert(control("w8-error-chooseFolder"), "The refusal left with its folder choice");
+      equal(store.state.ui.locate, null);
+      equal(window.gdlCheck.audit().wordsWithoutFloor, []);
+      control("w8-install-there").click();
+      await settled();
+      equal(calls.length, 2);
+      equal([store.state.install.folder, store.state.install.status, store.state.install.plan], [chosen, null, null]);
+      equal(routes.map(route => route.id), ["w2"]);
+    } finally {
+      router.go("w1");
+      unregister();
+      await window.gdlCheck.show(welcome);
+    }
+  });
+
   await test("updates.choosing_another_folder_uses_the_native_locate_result", async () => {
     const failure = { code: "journal.unreadable", rule: "journal", args: {}, actions: ["chooseFolder"], detail: "synthetic" };
     await controlled("w8", (name, args, view) => ({ chosen: "/synthetic/other", found: { ...copy(view.folder), path: "/synthetic/other" } }),
@@ -5161,16 +5242,46 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selec
         equal(controller.snapshot().error, failure);
         await controller.action("chooseFolder", failure);
         equal(calls.map(call => call.name), ["game_launch", "install_locate"]);
-        if (outcome === "cancel") equal(routes, []);
-        else if (outcome === "found") {
+        if (outcome === "found") {
           equal(store.state.folder, found);
           equal(routes.map(route => route.id), ["w5"]);
         } else {
-          equal(store.state.ui.locate, located);
-          equal(routes.map(route => route.id), ["w1"]);
+          equal(routes, []);
+          equal(controller.snapshot().error, failure);
+          equal(controller.snapshot().located, outcome === "empty" ? located : null);
+          equal(store.state.ui.locate, null);
         }
       });
     }
+  });
+
+  await test("stopped.an_empty_folder_choice_is_answered_on_the_page", async () => {
+    const failure = { code: "game.missing", rule: "gameMissing", args: { executable: "/synthetic/game" },
+      actions: ["chooseFolder", "copyDetails"], detail: "the synthetic game was removed" };
+    const chosen = "/synthetic/<empty> folder";
+    await mounted(stopped, "w15a", name => {
+      if (name === "game_launch") throw failure;
+      if (name === "install_locate") return { chosen, found: null };
+      throw new Error(`Unexpected ${name}`);
+    }, async ({ calls, routes }) => {
+      const control = id => root().querySelector(`[data-focus="${id}"]`);
+      control("w15a-play").click();
+      await settled();
+      control("w15a-control-error-chooseFolder").click();
+      await settled();
+      equal(calls.map(call => call.name), ["game_launch", "install_locate"]);
+      equal(routes, []);
+      assert(root().textContent.includes(words("common.locate.none", { folder: dom.A.path(chosen) })),
+        "The empty folder choice was not answered on the game's report");
+      assert(control("w15a-control-error-chooseFolder"), "The refusal left with its folder choice");
+      equal(store.state.ui.locate, null);
+      equal(window.gdlCheck.audit().wordsWithoutFloor, []);
+      control("w15a-install-there").click();
+      await settled();
+      equal(calls.length, 2);
+      equal([store.state.install.folder, store.state.install.status, store.state.install.plan], [chosen, null, null]);
+      equal(routes.map(route => route.id), ["w2"]);
+    });
   });
 
   await test("stopped.copy_details_names_the_game_folder_and_last_exit_error", async () => {
@@ -5894,6 +6005,52 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
       equal(calls.map(call => call.name), ["job_start"]);
       equal(calls[0].args.planId, view.expansionPlan.planId);
       equal(routes.map(route => route.id), ["w3"]);
+    });
+  });
+
+  // Each expansion page answers a chosen folder without an installation itself; Welcome no longer can.
+  const emptyChoice = "/synthetic/<empty> folder";
+  const folderRefusal = { code: "journal.unreadable", rule: "journal", args: {}, actions: ["chooseFolder", "copyDetails"],
+    detail: "synthetic" };
+  async function answeredOnThePage({ calls, routes }, first, choose, installThere) {
+    const control = id => root().querySelector(`[data-focus="${id}"]`);
+    control(choose).click();
+    await settled();
+    equal(calls.map(call => call.name), [first, "install_locate"]);
+    equal(routes, []);
+    assert(root().textContent.includes(words("common.locate.none", { folder: dom.A.path(emptyChoice) })),
+      "The empty folder choice was not answered on its page");
+    assert(control(choose), "The refusal left with its folder choice");
+    equal(store.state.ui.locate, null);
+    equal(window.gdlCheck.audit().wordsWithoutFloor, []);
+    control(installThere).click();
+    await settled();
+    equal(calls.length, 2);
+    equal([store.state.install.folder, store.state.install.status, store.state.install.plan], [emptyChoice, null, null]);
+    equal(routes.map(route => route.id), ["w2"]);
+  }
+
+  await test("expansions.an_empty_folder_choice_is_answered_on_the_page", async () => {
+    await mounted(cards, "w6-on", name => {
+      if (name === "plan_expansion_change") throw folderRefusal;
+      if (name === "install_locate") return { chosen: emptyChoice, found: null };
+      throw new Error(`Unexpected ${name}`);
+    }, async record => {
+      named("card.action.check", cardNodes()[0]).click();
+      await settled();
+      await answeredOnThePage(record, "plan_expansion_change", "card-n64-error-chooseFolder", "w6-install-there");
+    });
+  });
+
+  await test("add_expansion.an_empty_folder_choice_is_answered_on_the_page", async () => {
+    await mounted(adding, "w7-fits", name => {
+      if (name === "job_start") throw folderRefusal;
+      if (name === "install_locate") return { chosen: emptyChoice, found: null };
+      throw new Error(`Unexpected ${name}`);
+    }, async record => {
+      named("page.w7.go.add").click();
+      await settled();
+      await answeredOnThePage(record, "job_start", "w7-error-chooseFolder", "w7-install-there");
     });
   });
 

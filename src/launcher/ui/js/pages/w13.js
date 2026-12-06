@@ -43,7 +43,8 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
   let seenHold = null;
   let seenFinish = null;
   let retry = null;
-  let view = { pending: false, error: null };
+  // A chosen folder without an installation is answered here, never handed to another page.
+  let view = { pending: false, error: null, located: null };
   const disclosures = new Map();
   const current = () => active && store.state.folder?.path === path
     && (jobId === null || store.state.job?.jobId === jobId);
@@ -157,11 +158,7 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
             store.set({ folder: located.found, job: null, recovered: null, result: null });
             controller.dispose();
             navigate(router.route({ start: located.found, job: null, hint: null }));
-          } else {
-            store.set({ ui: { ...store.state.ui, locate: located } });
-            controller.dispose();
-            navigate("w1");
-          }
+          } else change({ located });
         } else if (action === "useDefaultFolder" || action === "useSuggestedFolder") {
           const chosen = action === "useSuggestedFolder" ? (await bridge.call("install_inspect", { path }))?.suggested
             : (await bridge.call("install_default"))?.path;
@@ -175,6 +172,13 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
         else if (action === "openLog") await bridge.call("open_location", { kind: "gameLog", folder: path });
         else await store.act(action, { error, bridge, folder: path, container, isCurrent: current });
       }, () => controller.action(action, error, container));
+    },
+    installThere() {
+      const chosen = view.located?.chosen;
+      if (!current() || view.pending || !chosen) return;
+      store.set({ install: { ...store.state.install, folder: chosen, status: null, plan: null } });
+      controller.dispose();
+      navigate("w2");
     },
     sync(job) {
       if (!current() || !job) return;
@@ -398,6 +402,9 @@ export function render({ session, folder, game, ui = {}, confirm, params = {}, b
     paint(job);
     body.append(list, phase, meter, notices, hold, problems, noStop, stack([stop]), closing);
   }
+  const located = controller.snapshot().located;
+  if (!handOver && located) problems.append(line("common.locate.none", { folder: A.path(located.chosen) }),
+    stack([item("common.locate.installThere", { focus: "w13-install-there", onActivate: () => controller.installThere() })]));
   const binding = { jobId: job?.jobId, controller, paint };
   return { id: "w13", name: "page.w13.name", head: "none", sheet: SHEET.reading, body, focus: title,
     mount() {

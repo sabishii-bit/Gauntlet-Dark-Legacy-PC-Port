@@ -6,6 +6,8 @@ import * as router from "../router.js";
 import { A, el, say } from "../dom.js";
 import { SHEET } from "../art.js";
 import { word } from "../components/word.js";
+import { item } from "../components/item.js";
+import { stack } from "../components/stack.js";
 import { nav } from "../components/bar.js";
 import { card } from "../components/card.js";
 import { status, offerFor } from "../components/status.js";
@@ -54,7 +56,8 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
   let observedFolder = store.state.folder;
   let observedOffer = JSON.stringify(store.state.session?.offered);
   let heldPlan = null;
-  let view = { error: null, errorExpansion: null, pending: false, icon: null };
+  // A chosen folder without an installation is answered here, never handed to another page.
+  let view = { error: null, errorExpansion: null, pending: false, icon: null, located: null };
   const disclosures = new Map();
   const current = () => active && store.state.folder?.path === path;
   const permitted = () => current() && Boolean(store.state.session?.expansionsShown);
@@ -215,6 +218,8 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
       if (!current() || !error.actions?.includes(name)) return;
       if (name === "retry") return retry?.();
       if (name === "stop") { controller.cancel(); change({ error: null, errorExpansion: null }); return; }
+      // A folder choice keeps its refusal in view beside its answer, as Home does.
+      const keepError = ["copyDetails", "chooseFolder"].includes(name);
       return perform(async () => {
         if (name === "openReleases") await bridge.call("open_link", { id: "releases" });
         else if (name === "openInstalledLauncher") await bridge.call("open_installed_launcher", { folder: path });
@@ -226,14 +231,20 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
           const located = await bridge.call("install_locate");
           if (!current() || !located?.chosen) return;
           if (located.found) { store.set({ folder: located.found }); navigate(router.route({ start: located.found, job: null, hint: "none" })); }
-          else { store.set({ ui: { ...store.state.ui, locate: located } }); navigate("w1"); }
+          else change({ located });
         } else if (["useDefaultFolder", "useSuggestedFolder"].includes(name)) {
           const suggested = name === "useSuggestedFolder";
           const answer = suggested ? await bridge.call("install_inspect", { path }) : await bridge.call("install_default");
           const folder = suggested ? answer?.suggested : answer?.path;
           if (current() && folder) { store.set({ install: { ...store.state.install, folder, status: null, plan: null } }); navigate("w2"); }
         } else await store.act(name, { error, bridge, folder: path, container, isCurrent: current });
-      }, () => controller.action(name, error, container), view.errorExpansion, name === "copyDetails");
+      }, () => controller.action(name, error, container), view.errorExpansion, keepError);
+    },
+    installThere() {
+      const chosen = view.located?.chosen;
+      if (!current() || view.pending || !chosen) return;
+      store.set({ install: { ...store.state.install, folder: chosen, status: null, plan: null } });
+      navigate("w2");
     },
     mount(params = {}) {
       if (mounted || !current()) return;
@@ -354,6 +365,8 @@ export function render({ folder, cards = [], cardsFolder, result, resultFolder, 
     body.append(notice(value, { id, detailsOpen: controller.details(id), onDetails: open => controller.remember(id, open) }));
   }
   if (local.error && !local.errorExpansion) body.append(errors(controller, body, "w6-error", platform));
+  if (local.located) body.append(line("common.locate.none", { folder: A.path(local.located.chosen) }),
+    stack([item("common.locate.installThere", { focus: "w6-install-there", onActivate: () => controller.installThere() })]));
   const grid = el("div", { class: "gdl-cards" });
   let selected = false;
   for (const expansionId of session.expansionsShown ? ["n64", "dreamcast"] : []) {
