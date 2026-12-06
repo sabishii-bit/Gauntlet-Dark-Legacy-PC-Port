@@ -3885,14 +3885,50 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     });
   });
 
-  await test("about.links_are_fixed_command_ids", async () => {
+  await test("about.one_link_opens_the_project_page", async () => {
     const calls = [];
     await mounted(about, aboutView, { bridge: { call: async (name, args) => { calls.push({ name, args }); } } }, async host => {
-      action("open-source", host).click();
+      // Every other action of the page is a disclosure of a notice.
+      equal([...host.querySelectorAll(".gdl-item:not(.gdl-details)")].map(link => link.dataset.focus), ["open-project"]);
+      equal(action("open-project", host).classList.contains("is-sel"), true);
+      equal(action("open-source", host), null);
+      equal([strings.has("page.w17.openSource"), strings.has("page.w17.source")], [false, false]);
       action("open-project", host).click();
       await settled();
-      equal(calls, [{ name: "open_link", args: { id: "source" } }, { name: "open_link", args: { id: "project" } }]);
+      equal(calls, [{ name: "open_link", args: { id: "project" } }]);
     });
+  });
+
+  await test("about.licences_come_before_lettering", async () => {
+    await window.gdlCheck.show(copy(aboutView));
+    const page = root().querySelector(".gdl-w17");
+    const heading = key => [...page.querySelectorAll(":scope > h2")]
+      .find(h2 => h2.querySelector(".gdl-marble").textContent === words(key));
+    const part = child => {
+      if (child.matches("h1")) return "title";
+      if (child === heading("page.w17.licences")) return "licences";
+      if (child === heading("page.w17.lettering")) return "lettering";
+      for (const [name, selector] of [["facts", ".gdl-w17-facts"], ["link", ".gdl-stack"],
+        ["problems", ".gdl-w17-problems"], ["runtime", ".gdl-w17-licences"], ["font", ".gdl-w17-notice"]]) {
+        if (child.matches(selector)) return name;
+      }
+      return child.textContent === words("page.w17.free") ? "free" : `${child.localName}.${child.className}`;
+    };
+    equal([...page.children].map(part), ["title", "facts", "free", "link", "problems", "licences", "runtime",
+      "lettering", "font", "font", "font"]);
+    const follows = (first, second) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    assert(follows(action("read-licence-0"), action("read-font-0")), "A font notice is read before the runtime's licences");
+  });
+
+  await test("about.the_licence_line_keeps_the_credit_term", async () => {
+    await window.gdlCheck.show(copy(aboutView));
+    const free = [...root().querySelectorAll(".gdl-w17 > p")].filter(line => line.textContent === words("page.w17.free"));
+    equal(free.length, 1);
+    // The licence's added term binds the credit; About is one of the launcher's legal notices.
+    for (const term of ["GNU General Public License, version 3", "sabishii-bit et al."]) {
+      assert(free[0].textContent.includes(term), `The licence line lost "${term}"`);
+    }
+    assert(free[0].classList.contains("gdl-floor"), "The licence line lost its floor");
   });
 
   await test("about.a_retried_link_clears_the_refusal_and_restores_its_selected_action", async () => {
@@ -3903,16 +3939,16 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
       if (calls.length === 1) throw failure;
       return null;
     } } }, async host => {
-      action("open-source", host).click();
+      action("open-project", host).click();
       await settled();
       assert(host.querySelector('[role="alert"]'), "The link refusal was not shown");
       equal(host.querySelectorAll(".is-sel").length, 1);
       action("w17-error-retry", host).click();
       await settled();
-      equal(calls, [{ name: "open_link", args: { id: "source" } }, { name: "open_link", args: { id: "source" } }]);
+      equal(calls, [{ name: "open_link", args: { id: "project" } }, { name: "open_link", args: { id: "project" } }]);
       equal(host.querySelector('[role="alert"]'), null);
       equal(host.querySelectorAll(".is-sel").length, 1);
-      equal(action("open-source", host).classList.contains("is-sel"), true);
+      equal(action("open-project", host).classList.contains("is-sel"), true);
     });
   });
 
@@ -3933,7 +3969,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
       equal(host.querySelector('[role="alert"]'), null);
       assert(host.textContent.includes(words("page.w17.noLicences")), "The empty retry reply was not explained");
       equal(host.querySelectorAll(".is-sel").length, 1);
-      equal(action("open-source", host).classList.contains("is-sel"), true);
+      equal(action("open-project", host).classList.contains("is-sel"), true);
     });
   });
 

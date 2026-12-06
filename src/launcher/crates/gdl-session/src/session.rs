@@ -591,7 +591,7 @@ impl Session {
 
     /// Resolves only named, fixed destinations; the page never supplies an arbitrary URL.
     pub fn link_url(&self, id: &str) -> Result<String, LauncherError> {
-        crate::links::link_url(id, self.launcher.commit)
+        crate::links::link_url(id)
             .ok_or_else(|| problem(SessionError::LinkUnknown { id: id.into() }))
     }
 
@@ -2897,19 +2897,13 @@ pub(crate) mod tests {
             assert!(text.contains("WEBVIEW2_USER_DATA_FOLDER: ~"));
             assert!(text.contains("Last error code: io.failed"));
             assert!(!text.contains(&shown(&session.home)));
-            assert!(
-                session
-                    .link_url("source")
-                    .unwrap()
-                    .ends_with("/tree/test-commit")
-            );
             assert_eq!(
-                session
-                    .link_url("https://example.invalid")
-                    .unwrap_err()
-                    .rule,
-                "linkUnknown"
+                session.link_url("project").unwrap(),
+                crate::links::link_url("project").unwrap()
             );
+            for id in ["source", "https://example.invalid"] {
+                assert_eq!(session.link_url(id).unwrap_err().rule, "linkUnknown");
+            }
         }
     }
 

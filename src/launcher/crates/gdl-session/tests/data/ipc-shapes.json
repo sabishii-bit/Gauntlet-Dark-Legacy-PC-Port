@@ -3713,12 +3713,6 @@
     },
     {
       "args": {
-        "id": "source"
-      },
-      "command": "open_link"
-    },
-    {
-      "args": {
         "id": "webview2"
       },
       "command": "open_link"

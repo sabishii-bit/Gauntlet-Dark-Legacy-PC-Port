@@ -130,18 +130,13 @@ export function render({ session, folder, licences, bridge = ipc, fetchText = fe
   }
 
   const links = stack([
-    item("page.w17.openSource", { selected: true, focus: "open-source", onActivate: () => openLink("source") }),
-    item("page.w17.openProject", { focus: "open-project", onActivate: () => openLink("project") }),
+    item("page.w17.openProject", { selected: true, focus: "open-project", onActivate: () => openLink("project") }),
   ]);
   function selectPrimary() {
     if (!body.querySelector(".is-sel")) links.firstElementChild.classList.add("is-sel");
   }
-  body.append(title, metadata, line("page.w17.free"), line("page.w17.source"), links, problems,
-    word("page.w17.lettering", { tag: "h2" }));
-  for (const [index, font] of FONTS.entries()) {
-    const [read, block] = disclosure(font.name, font.label, `font-${index}`, () => fontText(font.file));
-    body.append(el("div", { class: "gdl-w17-notice" }, [line(font.key), stack([read]), block]));
-  }
+  // The licence line carries the credit the licence requires, so it stands with the facts, ahead of the link.
+  body.append(title, metadata, line("page.w17.free"), links, problems);
   const runtime = el("div", { class: "gdl-w17-licences", id: "w17-licences" });
   function showLicences(texts) {
     runtime.replaceChildren();
@@ -156,7 +151,11 @@ export function render({ session, folder, licences, bridge = ipc, fetchText = fe
     selectPrimary();
   }
   if (licences !== null && licences !== undefined) showLicences(licences);
-  body.append(word("page.w17.licences", { tag: "h2" }), runtime);
+  body.append(word("page.w17.licences", { tag: "h2" }), runtime, word("page.w17.lettering", { tag: "h2" }));
+  for (const [index, font] of FONTS.entries()) {
+    const [read, block] = disclosure(font.name, font.label, `font-${index}`, () => fontText(font.file));
+    body.append(el("div", { class: "gdl-w17-notice" }, [line(font.key), stack([read]), block]));
+  }
 
   function loadLicences() {
     if (loadingLicences) return;

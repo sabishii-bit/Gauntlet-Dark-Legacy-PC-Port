@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn an_approved_link_is_sent_to_the_opener() {
         let opening = RecordingOpening::default();
-        let url = gdl_session::links::link_url("project", None).unwrap();
+        let url = gdl_session::links::link_url("project").unwrap();
         open_link(&opening, &url).unwrap();
         assert_eq!(*opening.links.lock().unwrap(), [url]);
     }

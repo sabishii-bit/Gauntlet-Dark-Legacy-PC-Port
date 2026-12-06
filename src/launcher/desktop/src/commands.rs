@@ -2140,9 +2140,9 @@ mod tests {
         assert_eq!(calls.len(), gdl_session::links::LINKS.len());
         for ((kind, actual), (id, _)) in calls.iter().zip(gdl_session::links::LINKS) {
             assert_eq!(kind, "link");
-            assert_eq!(actual, &gdl_session::links::link_url(id, None).unwrap());
+            assert_eq!(actual, &gdl_session::links::link_url(id).unwrap());
         }
-        for id in ["https://example.invalid/", "file:///a", "unknown"] {
+        for id in ["https://example.invalid/", "file:///a", "unknown", "source"] {
             assert_rule(harness.call("open_link", json!({"id":id})), "linkUnknown");
         }
         assert_eq!(*harness.opening.0.lock().unwrap(), calls);

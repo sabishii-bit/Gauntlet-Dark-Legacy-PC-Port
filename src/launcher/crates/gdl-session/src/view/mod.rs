@@ -254,7 +254,6 @@ pub(crate) mod tests {
             {"command": "open_location", "args": {"kind": LocationKind::LauncherLogs, "folder": FOLDER}},
             {"command": "open_link", "args": {"id": "project"}},
             {"command": "open_link", "args": {"id": "releases"}},
-            {"command": "open_link", "args": {"id": "source"}},
             {"command": "open_link", "args": {"id": "webview2"}},
             {"command": "open_link", "args": {"id": "webview2Standalone"}},
             {"command": "diagnostics_copy", "args": {"folder": FOLDER, "lastError": {
@@ -383,7 +382,7 @@ pub(crate) mod tests {
                 "open_link" => {
                     assert_eq!(keys, ["id"]);
                     let id: String = serde_json::from_value(args["id"].clone()).unwrap();
-                    assert!(crate::links::link_url(&id, None).is_some());
+                    assert!(crate::links::link_url(&id).is_some());
                 }
                 "diagnostics_copy" => {
                     assert_eq!(keys, ["folder", "lastError"]);
