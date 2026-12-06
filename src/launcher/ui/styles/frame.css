@@ -5,49 +5,22 @@ body {
 
 .gdl {
   min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
   overflow-x: hidden;
   font-family: var(--hand);
   font-weight: var(--weight);
   font-variant-numeric: lining-nums;
   color: var(--ink);
   word-spacing: .14em;
-  background: var(--backdrop-glow) var(--backdrop);
-  --top: var(--top-page);
-  --head: var(--head-h);
-  --sheet-w: min(var(--sheet-max), calc(100% - var(--sheet-gutter)), calc((100vh - var(--top) - var(--head) - var(--foot-h)) * 1.8));
-  --sheet-h: min(calc(100vh - var(--top) - var(--head) - var(--foot-h)), calc(min(var(--sheet-max), 100vw - var(--sheet-gutter)) * .68));
-  --content-bottom: calc(var(--sheet-h) * .0966 + 5px);
 }
 
 .gdl * { box-sizing: border-box; }
-.gdl.gdl-bare { --top: var(--top-w1); --head: 0px; }
-.gdl-spacer { flex: none; height: var(--top-w1); }
 
-.gdl-head {
-  flex: none;
-  width: var(--sheet-w);
-  min-height: var(--head-h);
-  margin-top: var(--top-page);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding: 0 4px;
-}
-
-.gdl-head.gdl-tight { flex-wrap: nowrap; gap: 0 12px; }
-
+/* The scroll is the whole page: its padding leaves the rolls' overhangs, so its content box is the sheet. */
 .gdl-scroll {
   position: relative;
   isolation: isolate;
-  flex: none;
-  width: var(--sheet-w);
-  height: var(--sheet-h);
-  margin: auto 0;
+  height: 100vh;
+  padding: 0 var(--sheet-in-r) var(--roll-drop) var(--sheet-in-l);
   display: flex;
   flex-direction: column;
 }
@@ -60,12 +33,18 @@ body {
   will-change: transform;
 }
 
-.gdl-sheet { position: absolute; inset: 0; }
+.gdl-sheet {
+  position: absolute;
+  left: var(--sheet-in-l);
+  right: var(--sheet-in-r);
+  top: 0;
+  bottom: var(--roll-drop);
+}
 
 .gdl-lip {
   position: absolute;
-  left: -0.9%;
-  right: -0.6%;
+  left: var(--lip-in-l);
+  right: 0;
   top: 0;
   height: var(--lip-h);
   border: 0 solid transparent;
@@ -75,13 +54,32 @@ body {
 
 .gdl-roll {
   position: absolute;
-  left: -1.2%;
-  right: 1%;
-  bottom: calc(-1 * var(--roll-drop));
-  height: calc(14.6% + var(--roll-drop));
+  left: 0;
+  right: var(--roll-in-r);
+  bottom: 0;
+  height: var(--roll-h);
   border: 0 solid transparent;
   border-image: url(../art/roll.webp) 0 300 0 180 fill / 0 200px 0 120px / 0 stretch;
   border-image-width: 0 var(--roll-end-r) 0 var(--roll-end-l);
+}
+
+/* One row under the top roll carries the page's way back or Home's own controls, and About. */
+.gdl-bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  min-height: var(--control-target);
+  margin: var(--content-top) var(--pad-r, 9%) 0 var(--pad-l, 9%);
+}
+
+.gdl-bar-end {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
 }
 
 .gdl-scroller {
@@ -90,7 +88,7 @@ body {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  margin: var(--content-top) 0 var(--content-bottom);
+  margin: 0 0 var(--content-bottom);
   padding: 0 var(--pad-r, 9%) 0 var(--pad-l, 9%);
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
@@ -105,20 +103,8 @@ body {
   justify-content: center;
   align-items: center;
   gap: 0 14px;
-  margin: var(--top-page) 0 var(--content-bottom);
+  margin: var(--acts-gap) 0 var(--content-bottom);
   padding: 0 var(--pad-r, 9%) 0 var(--pad-l, 9%);
-}
-
-.gdl-foot {
-  flex: none;
-  width: var(--sheet-w);
-  height: var(--foot-h);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 0 4px;
-  color: var(--on-dark-2);
 }
 
 /* Both sizes stay in the stack so a missing image still leaves paper. */

@@ -1,6 +1,3 @@
-/* The welcome page has a spacer in place of the shared header. */
-.gdl-bare > .gdl-spacer { width: var(--sheet-w); }
-
 /* Compact install keeps the primary choice in the same pinned row. */
 @media (max-width: 900px), (max-height: 620px) {
   .gdl-w2-title-row { flex-direction: row; flex-wrap: wrap; justify-content: center; }
@@ -25,10 +22,7 @@
 
 /* A narrow sheet grows with its words; the whole page keeps the actions reachable. */
 @media (max-width: 600px), (max-height: 400px) {
-  .gdl {
-    --narrow-marble-min: 24px;
-    --sheet-w: min(var(--sheet-max), calc(100% - var(--sheet-gutter)));
-  }
+  .gdl { --narrow-marble-min: 24px; }
   .gdl-item { white-space: normal; text-align: center; max-width: 100%; overflow-wrap: anywhere; }
   .gdl-path > span, .gdl-path .gdl-keep { white-space: normal; overflow-wrap: anywhere; }
   .gdl-title, .gdl-w1-top {
@@ -39,11 +33,9 @@
   }
   .gdl-rows { grid-template-columns: minmax(0, 1fr) auto; }
   .gdl-row-path { grid-column: 1 / -1; }
-  .gdl-head, .gdl-head.gdl-tight, .gdl-home-brand, .gdl-nav { flex-wrap: wrap; }
-  .gdl-home-brand { min-width: 0; max-width: 100%; }
-  .gdl-wordmark, .gdl-dark, .gdl-link { white-space: normal; overflow-wrap: anywhere; }
-  .gdl-foot { flex-wrap: wrap; height: auto; min-height: var(--foot-h); }
-  .gdl-scroll { height: auto; min-height: var(--sheet-h); }
+  .gdl-nav { flex-wrap: wrap; }
+  .gdl-link, .gdl-bar-link { white-space: normal; overflow-wrap: anywhere; }
+  .gdl-scroll { height: auto; min-height: 100vh; }
   .gdl-scroller { flex: none; overflow: visible; }
   .gdl-acts, .gdl-w2-acts { flex-direction: row; flex-wrap: wrap; }
 }
@@ -57,7 +49,7 @@
     -webkit-text-fill-color: CanvasText !important;
     -webkit-text-stroke: 0 !important;
   }
-  .gdl-ink, .gdl-dark, .gdl-link, .gdl-wordmark, .gdl-bar-print {
+  .gdl-ink, .gdl-link, .gdl-bar-link {
     -webkit-text-stroke-color: currentColor !important;
   }
   .gdl-item { border: 2px solid ButtonText !important; }
@@ -66,8 +58,8 @@
     color: GrayText !important;
     -webkit-text-fill-color: GrayText !important;
   }
-  .gdl-item:hover, .gdl-link:hover { outline: 2px solid Highlight !important; }
-  .gdl-item:focus-visible, .gdl-link:focus-visible, .gdl-dark:focus-visible, .gdl-tech:focus-visible {
+  .gdl-item:hover, .gdl-link:hover, .gdl-bar-link:hover { outline: 2px solid Highlight !important; }
+  .gdl-item:focus-visible, .gdl-link:focus-visible, .gdl-bar-link:focus-visible, .gdl-tech:focus-visible {
     outline: 3px solid Highlight !important;
   }
   .gdl-dialog { border: 2px solid CanvasText !important; }

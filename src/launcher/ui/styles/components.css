@@ -7,11 +7,6 @@
   --control-ring-offset: 3px;
   --control-radius: 6px;
   --control-mark-height: 5px;
-  /* Bar controls keep room for their mark and an inset focus ring. */
-  --bar-pad: 10px;
-  --bar-gap: 6px;
-  --bar-ring: 3px;
-  --bar-radius: 5px;
   /* Facts keep labels apart from values while allowing the values to shrink. */
   --facts-gap: 12px;
   /* A notice's facts stay narrower than its main line on the home scroll. */
@@ -126,7 +121,7 @@
 .gdl-item.gdl-tight { min-height: 0; line-height: 1; }
 .gdl-glow { color: transparent; text-shadow: var(--haze); opacity: 0; pointer-events: none; }
 .gdl-glow.gdl-core { text-shadow: var(--haze-core); }
-.gdl-item:focus, .gdl-link:focus, .gdl-dark:focus { outline: none; }
+.gdl-item:focus, .gdl-link:focus, .gdl-bar-link:focus { outline: none; }
 .gdl-item:focus-visible, .gdl-tech:focus-visible {
   outline: var(--control-ring) solid var(--focus);
   outline-offset: var(--control-ring-offset);
@@ -216,7 +211,7 @@
 }
 .gdl-facts > dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
-.gdl-link {
+.gdl-link, .gdl-bar-link {
   position: relative;
   margin: 0;
   padding: 0;
@@ -232,13 +227,25 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.gdl-link::after {
+.gdl-link::after, .gdl-bar-link::after {
   content: "";
   position: absolute;
   inset: calc((var(--control-target) - 100%) / -2) -4px;
 }
+/* The bar's links are ink on the paper like any other, at the bar's own size; each is a whole
+   target tall, so a row the bar wraps onto never lies under the one above it. */
+.gdl-bar-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-target);
+  font-size: var(--size-bar);
+  line-height: 1.3;
+  letter-spacing: var(--track);
+  word-spacing: var(--words);
+  text-underline-offset: .24em;
+}
 /* Keyboard focus keeps a ring of its own; the glow answers only the pointer. */
-.gdl-link:focus-visible {
+.gdl-link:focus-visible, .gdl-bar-link:focus-visible {
   outline: var(--control-ring) solid var(--focus);
   outline-offset: var(--control-ring-offset);
   border-radius: var(--control-radius);
@@ -246,38 +253,13 @@
 }
 /* A heading takes focus on arrival so that nothing is marked until the player acts. */
 h1[tabindex="-1"]:focus { outline: none; }
-.gdl-dark {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--bar-gap);
-  min-height: var(--control-target);
-  margin: 0;
-  padding: 0 var(--bar-pad);
-  border: 0;
-  background: transparent;
-  color: var(--on-dark);
-  font: inherit;
-  font-size: var(--size-back);
-  letter-spacing: var(--track);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: .24em;
-  cursor: pointer;
-}
-
-.gdl-dark:focus-visible {
-  outline: var(--bar-ring) solid var(--focus-dark);
-  outline-offset: calc(-1 * var(--bar-ring));
-  border-radius: var(--bar-radius);
-  text-decoration-thickness: var(--control-ring);
-}
-.gdl-nav > .gdl-dark[aria-current="page"] {
+.gdl-nav { display: flex; align-items: center; gap: 0 16px; }
+.gdl-nav > .gdl-bar-link { font-size: var(--size-nav); text-decoration-line: none; }
+.gdl-nav > .gdl-bar-link[aria-current="page"] {
   text-decoration-line: underline;
   text-decoration-thickness: var(--control-ring);
   text-underline-offset: .32em;
 }
-.gdl-nav { display: flex; align-items: center; }
-.gdl-nav > .gdl-dark { font-size: var(--size-nav); text-decoration-line: none; }
 
 .gdl-dialog {
   padding: 0;
@@ -299,29 +281,18 @@ h1[tabindex="-1"]:focus { outline: none; }
 /* The dialog already clips its paper's overhang at its sides; clipping the art itself keeps that
    overhang from widening the dialog, which would otherwise scroll sideways and show a scrollbar. */
 .gdl-dialog-scroll > .gdl-art { overflow-x: clip; }
-
-.gdl-wordmark {
-  font-size: var(--size-wordmark);
-  letter-spacing: .08em;
-  color: var(--on-dark);
-  white-space: nowrap;
+/* A confirmation's box is its paper, unlike the page's, so its rolls overhang that box by shares of it. */
+.gdl-dialog-scroll .gdl-sheet { left: 0; right: 0; bottom: 0; }
+.gdl-dialog-scroll .gdl-lip { left: -0.9%; right: -0.6%; }
+.gdl-dialog-scroll .gdl-roll {
+  left: -1.2%;
+  right: 1%;
+  bottom: calc(-1 * var(--roll-drop));
+  height: calc(14.6% + var(--roll-drop));
 }
-
-.gdl-bar-print {
-  font-family: var(--hand);
-  font-weight: var(--weight);
-  letter-spacing: var(--bar-track);
-  word-spacing: var(--bar-words);
-}
-
-.gdl-foot > .gdl-dark { margin-left: -10px; font-size: var(--size-about); }
-.gdl-draft { font-size: var(--size-draft); letter-spacing: .14em; text-transform: uppercase; }
-.gdl-version { font-size: var(--size-foot); }
 
 @media (forced-colors: none) {
-  .gdl-wordmark { -webkit-text-stroke: .3px var(--on-dark); }
-  .gdl-bar-print { -webkit-text-stroke: .25px currentColor; }
-  .gdl-link { -webkit-text-stroke: var(--sw, .5px) currentColor; }
+  .gdl-link, .gdl-bar-link { -webkit-text-stroke: var(--sw, .5px) currentColor; }
   .gdl-runin { -webkit-text-stroke: 0 transparent; }
   /* Only the pointer lights a control: nothing glows on arrival, by selection or by keyboard focus. */
   .gdl-item:hover .gdl-glow { opacity: 1; }
@@ -333,20 +304,12 @@ h1[tabindex="-1"]:focus { outline: none; }
   }
   .gdl-item[aria-disabled="true"] .gdl-glow { opacity: 0; }
   .gdl-item[aria-disabled="true"] :is(.gdl-label, .gdl-soft) { opacity: .48; }
-  .gdl-link:hover {
+  :is(.gdl-link, .gdl-bar-link):hover {
     color: var(--lit);
     -webkit-text-stroke-color: var(--lit);
     -webkit-text-stroke-width: .3px;
     text-decoration-color: var(--lit);
     text-shadow: var(--haze-sm-core), var(--haze-sm);
-  }
-  .gdl-dark:hover {
-    color: var(--lit);
-    text-decoration-line: underline;
-    text-shadow: var(--haze-dark);
-  }
-  .gdl-dark[aria-current="page"] {
-    color: var(--on-dark);
   }
 }
 

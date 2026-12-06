@@ -13,7 +13,7 @@ export function offerFor(folder, update) {
   return answerFor(folder, update)?.offer ?? null;
 }
 
-/** Names both status parts and the action, while an older launcher offers no feed check. */
+/** Names both status parts and the action; an older launcher's status is plain ink with no feed check. */
 export function status(folder, update, { onCheck, onOffer } = {}) {
   const offer = offerFor(folder, update);
   const answer = answerFor(folder, update);
@@ -26,12 +26,12 @@ export function status(folder, update, { onCheck, onOffer } = {}) {
   else if (answer?.rateLimitedUntil) { key = "page.w5.status.waitUntil"; args = { time: A.clock(answer.rateLimitedUntil) }; }
   else if (answer?.error) key = "page.w5.status.couldNotCheck";
   else if (offer?.kind === "none") key = "page.w5.status.upToDate";
-  const game = say(el("span", { class: "gdl-u" }), "page.w5.status.game",
+  const game = say(el("span", { class: "gdl-u gdl-floor" }), "page.w5.status.game",
     { version: A.version(folder?.inspection.installation?.version ?? "") });
-  const state = say(el("span", { class: "gdl-u" }), key, args);
-  const control = el(older ? "span" : "button", { class: "gdl-dark gdl-status",
+  const state = say(el("span", { class: "gdl-u gdl-floor" }), key, args);
+  const control = el(older ? "span" : "button", { class: `${older ? "gdl-ink" : "gdl-bar-link"} gdl-status`,
     type: older ? null : "button", "data-focus": older ? null : "w5-status" },
-  [game, el("span", { class: "gdl-dot", "aria-hidden": "true" }, "·"), state]);
+  [game, el("span", { class: "gdl-dot gdl-floor", "aria-hidden": "true" }, "·"), state]);
   if (!older) {
     const action = say(el("span"), available ? "page.w5.status.toSeeNew" : "page.w5.status.toCheck");
     control.setAttribute("aria-label", say(el("span"), "page.w5.status.name", {

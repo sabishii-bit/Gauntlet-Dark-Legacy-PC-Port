@@ -543,7 +543,7 @@ fn nested_variable_fallbacks_are_not_skipped() {
 
 #[test]
 fn the_glows_are_the_approved_ones() {
-    const GLOWS: [(&str, &str); 5] = [
+    const GLOWS: [(&str, &str); 4] = [
         (
             "--haze",
             "1c2fe3a256f136ba461b7c26a8036c0258c71ad7e83621d5d4d812d2396314d1",
@@ -559,10 +559,6 @@ fn the_glows_are_the_approved_ones() {
         (
             "--haze-sm-core",
             "5b8780e900eabf762a4e1c7483f422bda92a4b29a259d40223f78e6ba5beca84",
-        ),
-        (
-            "--haze-dark",
-            "9b0ae0c16b440cca6631cc922facba15781e873bf8f9ba772ed76439d94c1ad1",
         ),
     ];
     let sheet = stylesheet("tokens.css");
@@ -814,7 +810,10 @@ fn the_glow_answers_the_pointer_alone() {
 const FOCUS_RING: &str = "var(--control-ring) solid var(--focus)";
 
 /// Controls that keyboard focus marks with the shared ring.
-const RINGED: [&str; 2] = [".gdl-item", ".gdl-link"];
+const RINGED: [&str; 3] = [".gdl-item", ".gdl-link", ".gdl-bar-link"];
+
+/// Controls drawn as underlined ink, whose underline thickens under keyboard focus.
+const UNDERLINED: [&str; 2] = [".gdl-link", ".gdl-bar-link"];
 
 /// The last unconditional value of a property among rules that list one of the selectors.
 fn last_unconditional<'a>(
@@ -836,7 +835,7 @@ fn last_unconditional<'a>(
 }
 
 /// Keyboard focus draws its ring on items and links, an item's ink mark too, and a link a thicker
-/// underline; a heading focused on arrival draws nothing.
+/// underline, on the bar too; a heading focused on arrival draws nothing.
 fn focus_marks(rules: &[CssRule]) -> Result<(), (usize, &'static str)> {
     for control in RINGED {
         // A later `:focus` rule of the same weight would take the ring away again.
@@ -856,13 +855,15 @@ fn focus_marks(rules: &[CssRule]) -> Result<(), (usize, &'static str)> {
         Some(opacity) => return Err((opacity.line, "a focused item must show its ink mark")),
         None => return Err((1, "a focused item has no ink mark")),
     }
-    let underline = [".gdl-link:focus-visible".to_owned()];
-    match last_unconditional(rules, &underline, "text-decoration-thickness") {
-        Some(thickness) if collapsed(&thickness.value) == "var(--control-ring)" => {}
-        Some(thickness) => {
-            return Err((thickness.line, "a focused link must thicken its underline"));
+    for link in UNDERLINED {
+        let underline = [format!("{link}:focus-visible")];
+        match last_unconditional(rules, &underline, "text-decoration-thickness") {
+            Some(thickness) if collapsed(&thickness.value) == "var(--control-ring)" => {}
+            Some(thickness) => {
+                return Err((thickness.line, "a focused link must thicken its underline"));
+            }
+            None => return Err((1, "a focused link keeps its thin underline")),
         }
-        None => return Err((1, "a focused link keeps its thin underline")),
     }
     let heading = ["h1[tabindex=\"-1\"]:focus".to_owned()];
     match last_unconditional(rules, &heading, "outline") {
@@ -905,12 +906,12 @@ fn keyboard_focus_has_its_own_mark() {
     }
 
     const APPROVED: &str = "
-        .gdl-item:focus, .gdl-link:focus { outline: none; }
+        .gdl-item:focus, .gdl-link:focus, .gdl-bar-link:focus { outline: none; }
         .gdl-item:focus-visible, .gdl-tech:focus-visible {
             outline: var(--control-ring) solid var(--focus);
         }
         .gdl-item:focus-visible::after { opacity: 1; }
-        .gdl-link:focus-visible {
+        .gdl-link:focus-visible, .gdl-bar-link:focus-visible {
             outline: var(--control-ring) solid var(--focus);
             text-decoration-thickness: var(--control-ring);
         }
@@ -934,6 +935,8 @@ fn keyboard_focus_has_its_own_mark() {
         ),
         APPROVED.replace("h1[tabindex=\"-1\"]:focus { outline: none; }", ""),
         format!("{APPROVED}\n.gdl-link:focus {{ outline: none; }}"),
+        format!("{APPROVED}\n.gdl-bar-link:focus {{ outline: none; }}"),
+        format!("{APPROVED}\n.gdl-bar-link:focus-visible {{ text-decoration-thickness: 1px; }}"),
         format!("{APPROVED}\n.gdl-item:focus-visible {{ outline: 0; }}"),
     ] {
         assert!(
@@ -943,22 +946,48 @@ fn keyboard_focus_has_its_own_mark() {
     }
 }
 
+/// The scroll's frame at the approved 1080x700, where `--u` is one pixel: every length is a share
+/// of the page, so the art fills it at any size and only the words keep floors.
+const FRAME: [(&str, &str); 12] = [
+    ("--sheet-in-l", "calc(12.73 * var(--u))"),
+    ("--sheet-in-r", "calc(6.37 * var(--u))"),
+    ("--lip-in-l", "calc(3.18 * var(--u))"),
+    ("--roll-in-r", "calc(16.98 * var(--u))"),
+    ("--lip-h", "calc(100 * var(--u))"),
+    ("--roll-drop", "calc(10 * var(--u))"),
+    (
+        "--roll-h",
+        "calc(14.6 * (100vh - var(--roll-drop)) / 100 + var(--roll-drop))",
+    ),
+    ("--roll-end-r", "calc(200 * var(--u))"),
+    ("--roll-end-l", "calc(120 * var(--u))"),
+    ("--content-top", "calc(93 * var(--u))"),
+    ("--content-bottom", "calc(71.65 * var(--u))"),
+    ("--acts-gap", "calc(4 * var(--u))"),
+];
+
+/// Where the art's three pieces and the scroll's content box stand, by the frame's tokens alone.
+const PLACEMENT: [(&str, &str, &str); 12] = [
+    (
+        ".gdl-scroll",
+        "padding",
+        "0 var(--sheet-in-r) var(--roll-drop) var(--sheet-in-l)",
+    ),
+    (".gdl-sheet", "left", "var(--sheet-in-l)"),
+    (".gdl-sheet", "right", "var(--sheet-in-r)"),
+    (".gdl-sheet", "top", "0"),
+    (".gdl-sheet", "bottom", "var(--roll-drop)"),
+    (".gdl-lip", "left", "var(--lip-in-l)"),
+    (".gdl-lip", "right", "0"),
+    (".gdl-lip", "height", "var(--lip-h)"),
+    (".gdl-roll", "left", "0"),
+    (".gdl-roll", "right", "var(--roll-in-r)"),
+    (".gdl-roll", "bottom", "0"),
+    (".gdl-roll", "height", "var(--roll-h)"),
+];
+
 #[test]
 fn the_frame_is_the_approved_geometry() {
-    const FRAME: [(&str, &str); 9] = [
-        ("--top-w1", "clamp(12px, calc(24 * var(--u)), 24px)"),
-        ("--top-page", "clamp(2px, calc((100vh - 560px) / 35), 4px)"),
-        ("--head-h", "clamp(44px, calc(52 * var(--u)), 52px)"),
-        ("--foot-h", "clamp(46px, calc(54 * var(--u)), 54px)"),
-        ("--lip-h", "clamp(52px, calc(138 * var(--u) - 38px), 110px)"),
-        ("--roll-drop", "clamp(7px, calc(10 * var(--u)), 10px)"),
-        ("--roll-end-r", "clamp(132px, calc(200 * var(--u)), 240px)"),
-        ("--roll-end-l", "clamp(80px, calc(120 * var(--u)), 144px)"),
-        (
-            "--content-top",
-            "clamp(46px, calc(129 * var(--u) - 36px), 103px)",
-        ),
-    ];
     let sheet = stylesheet("tokens.css");
     for (name, expected) in FRAME {
         let declaration = sheet.declaration(":root", name);
@@ -983,6 +1012,17 @@ fn the_frame_is_the_approved_geometry() {
             expected,
             "{}:{}: {name} scale changed",
             sheet.path.display(),
+            declaration.line
+        );
+    }
+    let frame = stylesheet("frame.css");
+    for (selector, name, expected) in PLACEMENT {
+        let declaration = frame.declaration(selector, name);
+        assert_eq!(
+            collapsed(&declaration.value),
+            expected,
+            "{}:{}: {selector} {name} changed",
+            frame.path.display(),
             declaration.line
         );
     }

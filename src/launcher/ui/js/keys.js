@@ -85,7 +85,7 @@ export function install({ bridge = ipc, announce = router.announce, alert: annou
     }
     if (event.ctrlKey && !event.altKey && !event.metaKey && ["PageUp", "PageDown"].includes(event.key)) {
       const page = router.current();
-      const ribbon = document.querySelector(".gdl-head .gdl-nav");
+      const ribbon = document.querySelector(".gdl-bar .gdl-nav");
       if (!document.querySelector("dialog[open]") && ribbon && available(ribbon)
           && ["w5", "w6"].includes(page?.id)) {
         const next = ribbon.querySelector(`[data-focus="${page.id === "w5" ? "nav-expansions" : "nav-play"}"]`);

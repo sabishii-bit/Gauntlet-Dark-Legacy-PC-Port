@@ -2,18 +2,13 @@
   --z: 1;
   --u: min(calc(100vw / 1080), calc(100vh / 700));
   --t: min(calc(100vw * var(--z) / 1080), calc(100vh * var(--z) / 700));
-  --sheet-max: 1000px;
-  --sheet-gutter: 32px;
 
   --backdrop: #0c0805;
-  --backdrop-glow: radial-gradient(ellipse 72% 62% at 50% 44%, #24170d 0%, #150e08 55%, #0a0604 100%);
   --sheet-wash: radial-gradient(ellipse 60% 58% at 50% 48%, #b09450 0 55%, #8d6a33 78%, #4f351a 92%, #120b06 100%);
   --sheet-under: #120b06;
   --ink: #160c03;
   --ink-bleed: rgba(22, 12, 3, .4);
   --link: #140200;
-  --on-dark: #e9d7aa;
-  --on-dark-2: #c4af88;
   --floor: #967c3e;
   --marble-face: #3f0800;
   --marble-ground: #2e0400;
@@ -21,7 +16,6 @@
   --lit: #fff;
   --focus: #24054a;
   --focus-mark: #0c0601;
-  --focus-dark: #dcc6ff;
   --groove: rgba(22, 12, 3, .7);
   --scrollbar: #6b4a22;
   --scrim: rgba(12, 8, 5, .72);
@@ -34,24 +28,26 @@
   --track: .11em;         --words: .18em;
   --small-track: .095em;  --small-words: .16em;
   --mtrack: .05em;        --mwords: .30em;
-  --bar-track: .07em;     --bar-words: .12em;
 
   --haze: 0 0 calc(0.14em + 3px) rgba(130,0,234,0.5),0 0 calc(0.28em + 4px) rgba(130,0,234,0.38),0 0 calc(0.48em + 5px) rgba(130,0,234,0.24);
   --haze-core: calc(0.0000em + 0.800px) calc(0.0000em + 0.000px) calc(0.0000em + 0.400px) rgba(130,0,234,0.95),calc(0.0000em + 0.566px) calc(0.0000em + 0.566px) calc(0.0000em + 0.400px) rgba(130,0,234,0.95),calc(0.0000em + 0.000px) calc(0.0000em + 0.800px) calc(0.0000em + 0.400px) rgba(130,0,234,0.95),calc(-0.0000em + -0.566px) calc(0.0000em + 0.566px) calc(0.0000em + 0.400px) rgba(130,0,234,0.95),calc(-0.0000em + -0.800px) calc(0.0000em + 0.000px) calc(0.0000em + 0.400px) rgba(130,0,234,0.95),calc(-0.0000em + -0.566px) calc(-0.0000em + -0.566px) calc(0.0000em + 0.400px) rgba(130,0,234,0.95),calc(-0.0000em + -0.000px) calc(-0.0000em + -0.800px) calc(0.0000em + 0.400px) rgba(130,0,234,0.95),calc(0.0000em + 0.566px) calc(-0.0000em + -0.566px) calc(0.0000em + 0.400px) rgba(130,0,234,0.95),calc(0.0300em + 1.400px) calc(0.0000em + 0.000px) calc(0.0200em + 0.600px) rgba(130,0,234,0.9),calc(0.0212em + 0.990px) calc(0.0212em + 0.990px) calc(0.0200em + 0.600px) rgba(130,0,234,0.9),calc(0.0000em + 0.000px) calc(0.0300em + 1.400px) calc(0.0200em + 0.600px) rgba(130,0,234,0.9),calc(-0.0212em + -0.990px) calc(0.0212em + 0.990px) calc(0.0200em + 0.600px) rgba(130,0,234,0.9),calc(-0.0300em + -1.400px) calc(0.0000em + 0.000px) calc(0.0200em + 0.600px) rgba(130,0,234,0.9),calc(-0.0212em + -0.990px) calc(-0.0212em + -0.990px) calc(0.0200em + 0.600px) rgba(130,0,234,0.9),calc(-0.0000em + -0.000px) calc(-0.0300em + -1.400px) calc(0.0200em + 0.600px) rgba(130,0,234,0.9),calc(0.0212em + 0.990px) calc(-0.0212em + -0.990px) calc(0.0200em + 0.600px) rgba(130,0,234,0.9),calc(0.0323em + 2.495px) calc(0.0134em + 1.033px) calc(0.0250em + 1.000px) rgba(130,0,234,0.88),calc(0.0134em + 1.033px) calc(0.0323em + 2.495px) calc(0.0250em + 1.000px) rgba(130,0,234,0.88),calc(-0.0134em + -1.033px) calc(0.0323em + 2.495px) calc(0.0250em + 1.000px) rgba(130,0,234,0.88),calc(-0.0323em + -2.495px) calc(0.0134em + 1.033px) calc(0.0250em + 1.000px) rgba(130,0,234,0.88),calc(-0.0323em + -2.495px) calc(-0.0134em + -1.033px) calc(0.0250em + 1.000px) rgba(130,0,234,0.88),calc(-0.0134em + -1.033px) calc(-0.0323em + -2.495px) calc(0.0250em + 1.000px) rgba(130,0,234,0.88),calc(0.0134em + 1.033px) calc(-0.0323em + -2.495px) calc(0.0250em + 1.000px) rgba(130,0,234,0.88),calc(0.0323em + 2.495px) calc(-0.0134em + -1.033px) calc(0.0250em + 1.000px) rgba(130,0,234,0.88),calc(0.0600em + 3.300px) calc(0.0000em + 0.000px) calc(0.0350em + 1.500px) rgba(130,0,234,0.4),calc(0.0424em + 2.333px) calc(0.0424em + 2.333px) calc(0.0350em + 1.500px) rgba(130,0,234,0.4),calc(0.0000em + 0.000px) calc(0.0600em + 3.300px) calc(0.0350em + 1.500px) rgba(130,0,234,0.4),calc(-0.0424em + -2.333px) calc(0.0424em + 2.333px) calc(0.0350em + 1.500px) rgba(130,0,234,0.4),calc(-0.0600em + -3.300px) calc(0.0000em + 0.000px) calc(0.0350em + 1.500px) rgba(130,0,234,0.4),calc(-0.0424em + -2.333px) calc(-0.0424em + -2.333px) calc(0.0350em + 1.500px) rgba(130,0,234,0.4),calc(-0.0000em + -0.000px) calc(-0.0600em + -3.300px) calc(0.0350em + 1.500px) rgba(130,0,234,0.4),calc(0.0424em + 2.333px) calc(-0.0424em + -2.333px) calc(0.0350em + 1.500px) rgba(130,0,234,0.4);
   --haze-sm: 2.500px 0.000px 1.25px rgba(130,0,234,0.3),1.768px 1.768px 1.25px rgba(130,0,234,0.3),0.000px 2.500px 1.25px rgba(130,0,234,0.3),-1.768px 1.768px 1.25px rgba(130,0,234,0.3),-2.500px 0.000px 1.25px rgba(130,0,234,0.3),-1.768px -1.768px 1.25px rgba(130,0,234,0.3),-0.000px -2.500px 1.25px rgba(130,0,234,0.3),1.768px -1.768px 1.25px rgba(130,0,234,0.3),5.000px 0.000px 2.5px rgba(130,0,234,0.25),3.536px 3.536px 2.5px rgba(130,0,234,0.25),0.000px 5.000px 2.5px rgba(130,0,234,0.25),-3.536px 3.536px 2.5px rgba(130,0,234,0.25),-5.000px 0.000px 2.5px rgba(130,0,234,0.25),-3.536px -3.536px 2.5px rgba(130,0,234,0.25),-0.000px -5.000px 2.5px rgba(130,0,234,0.25),3.536px -3.536px 2.5px rgba(130,0,234,0.25),0 0 3px rgba(130,0,234,0.4);
   --haze-sm-core: 0 0 1px #4a0c96,0 0 1px #4a0c96,1.000px 0.000px 1px #4a0c96,0.707px 0.707px 1px #4a0c96,0.000px 1.000px 1px #4a0c96,-0.707px 0.707px 1px #4a0c96,-1.000px 0.000px 1px #4a0c96,-0.707px -0.707px 1px #4a0c96,-0.000px -1.000px 1px #4a0c96,0.707px -0.707px 1px #4a0c96,1.900px 0.000px 1px #560eaa,1.344px 1.344px 1px #560eaa,0.000px 1.900px 1px #560eaa,-1.344px 1.344px 1px #560eaa,-1.900px 0.000px 1px #560eaa,-1.344px -1.344px 1px #560eaa,-0.000px -1.900px 1px #560eaa,1.344px -1.344px 1px #560eaa,2.800px 0.000px 1.4px #5a0fb0,1.980px 1.980px 1.4px #5a0fb0,0.000px 2.800px 1.4px #5a0fb0,-1.980px 1.980px 1.4px #5a0fb0,-2.800px 0.000px 1.4px #5a0fb0,-1.980px -1.980px 1.4px #5a0fb0,-0.000px -2.800px 1.4px #5a0fb0,1.980px -1.980px 1.4px #5a0fb0,3.500px 0.000px 1.6px rgba(92,16,180,.85),2.475px 2.475px 1.6px rgba(92,16,180,.85),0.000px 3.500px 1.6px rgba(92,16,180,.85),-2.475px 2.475px 1.6px rgba(92,16,180,.85),-3.500px 0.000px 1.6px rgba(92,16,180,.85),-2.475px -2.475px 1.6px rgba(92,16,180,.85),-0.000px -3.500px 1.6px rgba(92,16,180,.85),2.475px -2.475px 1.6px rgba(92,16,180,.85);
-  --haze-dark: 0 0 2px rgba(201,162,255,.55),0 0 6px rgba(201,162,255,.5),0 0 12px rgba(201,162,255,.32);
   --soft: 0 0 calc(.6px + .03em) rgba(56,6,1,.56),0 0 calc(1.2px + .06em) rgba(56,6,1,.3);
 
-  --top-w1: clamp(12px, calc(24 * var(--u)), 24px);
-  --top-page: clamp(2px, calc((100vh - 560px) / 35), 4px);
-  --head-h: clamp(44px, calc(52 * var(--u)), 52px);
-  --foot-h: clamp(46px, calc(54 * var(--u)), 54px);
-  --lip-h: clamp(52px, calc(138 * var(--u) - 38px), 110px);
-  --roll-drop: clamp(7px, calc(10 * var(--u)), 10px);
-  --roll-end-r: clamp(132px, calc(200 * var(--u)), 240px);
-  --roll-end-l: clamp(80px, calc(120 * var(--u)), 144px);
-  --content-top: clamp(46px, calc(129 * var(--u) - 36px), 103px);
+  /* The scroll fills the page, so every length of its frame scales with the page. */
+  --sheet-in-l: calc(12.73 * var(--u));
+  --sheet-in-r: calc(6.37 * var(--u));
+  --lip-in-l: calc(3.18 * var(--u));
+  --roll-in-r: calc(16.98 * var(--u));
+  --lip-h: calc(100 * var(--u));
+  --roll-drop: calc(10 * var(--u));
+  --roll-h: calc(14.6 * (100vh - var(--roll-drop)) / 100 + var(--roll-drop));
+  --roll-end-r: calc(200 * var(--u));
+  --roll-end-l: calc(120 * var(--u));
+  --content-top: calc(93 * var(--u));
+  --content-bottom: calc(71.65 * var(--u));
+  --acts-gap: calc(4 * var(--u));
 
   --size-body: clamp(21px, calc(32 * var(--t)), 32px);
   --size-small: clamp(15px, calc(20 * var(--t)), 20px);
@@ -71,14 +67,9 @@
   --size-row: clamp(21px, calc(31.82 * var(--t) - .82px), 31px);
   --size-row-path: clamp(15px, calc(12.73 * var(--t) + 6.27px), 19px);
   --size-heading-big: clamp(26px, calc(63.64 * var(--t) - 17.64px), 46px);
-  --size-wordmark: clamp(16px, calc(19 * var(--t)), 19px);
-  --size-wordmark-home: clamp(16px, calc(22 * var(--t)), 22px);
   --size-nav: clamp(17px, calc(22 * var(--t)), 22px);
-  --size-back: clamp(16px, calc(19 * var(--t)), 19px);
+  --size-bar: clamp(16px, calc(19 * var(--t)), 19px);
   --size-status: clamp(15px, calc(16 * var(--t)), 16px);
-  --size-about: clamp(16px, calc(18 * var(--t)), 18px);
-  --size-draft: 14px;
-  --size-foot: 15px;
   --size-tech: clamp(13px, calc(16 * var(--t)), 16px);
   --size-heading: clamp(24px, calc(30 * var(--t)), 30px);
 }

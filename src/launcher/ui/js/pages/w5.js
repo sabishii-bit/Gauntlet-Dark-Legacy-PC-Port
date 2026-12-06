@@ -224,7 +224,7 @@ export function errors(controller, body, id, platform) {
 function iconCanvas(icon) {
   if (!icon || !Number.isInteger(icon.width) || !Number.isInteger(icon.height)
       || icon.width <= 0 || icon.height <= 0 || icon.rgba.length !== icon.width * icon.height * ICON_CHANNELS) return null;
-  // Native frames retain their dimensions; CSS gives each frame the same header footprint.
+  // Native frames retain their dimensions; CSS gives each frame the same footprint on the bar.
   const canvas = el("canvas", { class: "gdl-disc-icon", width: icon.width, height: icon.height, "aria-hidden": "true" });
   canvas.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(icon.rgba), icon.width, icon.height), 0, 0);
   return canvas;
@@ -283,16 +283,15 @@ export function render({ folder, update, game, session, ui, bridge = ipc, naviga
   if (ui?.textSizeNotKept) body.append(say(el("p", { class: "gdl-small gdl-ink gdl-floor", role: "status" }), "common.textSizeNotKept"));
   body.append(el("div", { class: "gdl-home-space gdl-home-bottom", "aria-hidden": "true" }));
   return { id: "w5", name: "page.w5.name", head: "home", sheet: SHEET.w5, body, focus: play,
-    header() {
-      const left = el("div", { class: "gdl-home-brand" }, [iconCanvas(local.icon),
-        say(el("span", { class: "gdl-wordmark" }), "common.wordmark")]);
-      if (session.expansionsShown) left.append(nav([
+    bar() {
+      const brand = el("div", { class: "gdl-home-brand" }, iconCanvas(local.icon));
+      if (session.expansionsShown) brand.append(nav([
         { id: "w5", key: "common.play", focus: "nav-play" },
         { id: "w6", key: "common.expansions", focus: "nav-expansions" },
       ], "w5", { onSelect: id => navigate(id) }));
-      return el("header", { class: "gdl-head gdl-tight gdl-home-head" }, [left,
-        status(folder, update, { onOffer: seeNew, onCheck: () => controller.check(true) })]);
+      return brand;
     },
+    barEnd() { return status(folder, update, { onOffer: seeNew, onCheck: () => controller.check(true) }); },
     mount() { void controller.start(); },
     leave() { controller.dispose(); },
   };

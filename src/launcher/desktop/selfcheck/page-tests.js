@@ -397,14 +397,17 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     } finally { remove(); }
   });
 
-  await test("render.footer_changes_keep_the_pages_nodes", async () => {
+  await test("render.bar_changes_keep_the_pages_nodes", async () => {
     await window.gdlCheck.show(base);
     const heading = root().querySelector("h1");
+    const scroller = root().querySelector(".gdl-scroller");
+    const bar = root().querySelector("main > .gdl-bar");
     root().querySelector('[data-focus="about"]').focus();
     store.set({ session: { ...store.state.session, launcher: { ...store.state.session.launcher, version: "2.0.0" } } });
     await tick();
-    assert(heading === root().querySelector("h1"), "A footer change replaced the page");
-    assert(root().querySelector("footer").textContent.includes("2.0.0"), "The footer kept its old version");
+    assert(heading === root().querySelector("h1"), "A launcher change replaced the page");
+    assert(scroller === root().querySelector(".gdl-scroller"), "A launcher change replaced the scroller");
+    assert(bar !== root().querySelector("main > .gdl-bar"), "A launcher change kept the old bar");
     equal(document.activeElement.dataset.focus, "about");
   });
 
@@ -418,16 +421,42 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     } finally { remove(); strings.resetMissing(); }
   });
 
-  await test("strings.a_held_key_brings_the_stamp", async () => {
-    const table = await (await fetch("strings/en.json")).json();
+  await test("shell.the_sheet_carries_every_control", async () => {
+    for (const view of states) {
+      await window.gdlCheck.show(view);
+      const main = root().querySelector(":scope > main");
+      assert(main, `${view.id}: the page has no sheet`);
+      equal([...root().children].filter(node => node !== main && node.localName !== "dialog")
+        .map(node => node.localName), []);
+      const bar = main.querySelector(":scope > .gdl-bar");
+      assert(bar, `${view.id}: the sheet has no bar`);
+      assert(bar.querySelector('[data-focus="about"]'), `${view.id}: the bar has no About`);
+      equal(Boolean(bar.querySelector('[data-focus="back"]')), router.current().head === "back");
+      equal(root().querySelectorAll('[data-focus="about"], [data-focus="back"]').length,
+        bar.querySelectorAll('[data-focus="about"], [data-focus="back"]').length);
+    }
+  });
+
+  await test("shell.no_wordmark_stamp_or_version_is_drawn", async () => {
+    // Every wording is a draft and card.reach is held, so a stamp would show on any page; a version
+    // no fixture carries can only come from the launcher's own.
+    const version = "97.98.99-synthetic";
+    const removed = ["common.wordmark", "common.draft", "common.launcherVersion"];
     const remove = fixture({ held: true });
     try {
-      await strings.load(async () => new Response(JSON.stringify({ ...table, meta: { ...table.meta, draft: false } }), {
-        headers: { "Content-Type": "application/json" },
-      }));
-      router.go("render-test", {}, false, true);
-      equal(root().querySelector(".gdl-draft").textContent, table.strings["common.draft"]);
-    } finally { remove(); await strings.load(); }
+      assert(strings.meta.draft && strings.meta.held.includes("card.reach"), "The table no longer drafts or holds");
+      const shown = [];
+      for (const view of [...states, { ...base, id: "render-test", page: "render-test" }]) {
+        const shownView = copy(view);
+        shownView.session.launcher.version = version;
+        await window.gdlCheck.show(shownView);
+        equal(strings.usedKeys().filter(key => removed.includes(key)), []);
+        equal(root().querySelectorAll(".gdl-wordmark, .gdl-draft, .gdl-version").length, 0);
+        if (root().textContent.includes(version) !== (router.current().id === "w17")) shown.push(view.id);
+      }
+      equal(shown, []);
+      assert(states.some(view => view.page === "W17"), "No About state shows the version");
+    } finally { remove(); }
   });
 
   await test("render.check_states_only_render_views", async () => {
@@ -1433,14 +1462,15 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     }
   });
 
-  await test("home.only_the_expansion_flag_adds_navigation_and_home_owns_its_header", async () => {
+  await test("home.only_the_expansion_flag_adds_navigation_and_home_owns_its_bar", async () => {
     for (const id of ["w5-launch", "w5-expansions-shown"]) {
       const view = states.find(value => value.id === id);
       await window.gdlCheck.show(view);
-      const header = root().querySelector("header");
-      assert(header.contains(action("w5-status")), "Home status is outside its header");
-      equal(Boolean(header.querySelector("nav")), view.session.expansionsShown);
-      if (view.session.expansionsShown) equal(header.querySelectorAll('[aria-current="page"]').length, 1);
+      const bar = root().querySelector("main > .gdl-bar");
+      assert(bar.contains(action("w5-status")), "Home status is outside its bar");
+      equal([...bar.querySelector(".gdl-bar-end").children].map(node => node.dataset.focus), ["w5-status", "about"]);
+      equal(Boolean(bar.querySelector("nav")), view.session.expansionsShown);
+      if (view.session.expansionsShown) equal(bar.querySelectorAll('[aria-current="page"]').length, 1);
       equal(root().querySelector("h1").classList.contains("gdl-sr"), true);
     }
   });
@@ -1729,7 +1759,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
         return icon;
       } } }, async host => {
         equal(calls, [{ name: "disc_icon", args: { folder: pathOf(launch) } }]);
-        const canvas = host.querySelector("header canvas");
+        const canvas = host.querySelector(".gdl-bar canvas");
         equal(Boolean(canvas), icon !== null);
         if (canvas) {
           equal([canvas.width, canvas.height], [2, 1]);
@@ -2167,7 +2197,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
     assert(root().textContent.includes(words("page.w3.closing")), "Closing has no waiting explanation");
     equal(store.state.job.finished, null);
     equal(control("w3-continue"), null);
-    equal(root().querySelector('header [data-focus="back"]'), null);
+    equal(root().querySelector('.gdl-bar [data-focus="back"]'), null);
   });
 
   await test("task.stop_confirmation_keeps_going_on_escape_and_survives_progress", async () => {
@@ -2225,7 +2255,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
       assert(next?.classList.contains("is-sel"), "Continue is not the stopped job's selected action");
       assert(document.activeElement === next, "Stopped work did not focus its next action");
       equal(control("w3-stop"), null);
-      assert(root().querySelector('header [data-focus="back"]'), "Finished work has no Back action");
+      assert(root().querySelector('.gdl-bar [data-focus="back"]'), "Finished work has no Back action");
     }
   });
 
@@ -3702,7 +3732,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
 
   await test("welcome.details_explain_without_a_which_link", async () => {
     await window.gdlCheck.show(base);
-    equal(root().querySelectorAll("header").length, 0);
+    equal([...root().querySelectorAll(".gdl-bar [data-focus]")].map(node => node.dataset.focus), ["about"]);
     equal(root().querySelectorAll(".is-sel").length, 1);
     equal(action("install").classList.contains("is-sel"), true);
     equal(action("details").getAttribute("aria-controls"), "w1-said");
@@ -3814,7 +3844,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     equal(states.filter(view => view.id === "w1-locate-none"), []);
     for (const view of states.filter(view => view.page === "W1")) {
       await window.gdlCheck.show(view);
-      equal([...root().querySelectorAll("main button")].map(button => button.dataset.focus), ["install", "details"]);
+      equal([...root().querySelectorAll("main button")].filter(button => !button.closest(".gdl-bar"))
+        .map(button => button.dataset.focus), ["install", "details"]);
       equal(root().querySelectorAll("main .gdl-pair, main .gdl-path").length, 0);
       equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(removed), []);
     }
@@ -5192,8 +5223,10 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selec
   await test("stopped.play_again_is_the_first_control_after_the_heading", async () => {
     for (const id of ["w15a", "w15a-start-failed"]) {
       await window.gdlCheck.show(fixture(id));
+      const heading = root().querySelector("main h1");
       const first = [...root().querySelectorAll("main button, main [tabindex]")]
-        .find(node => node.tabIndex >= 0 && !node.disabled && visible(node));
+        .find(node => node.tabIndex >= 0 && !node.disabled && visible(node)
+          && heading.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING);
       assert(first === named("page.w15a.playAgain"), `${id} put a technical region before its primary action`);
     }
   });
@@ -5364,7 +5397,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selec
   await window.gdlCheck.show(fixture("w1"));
 });
 
-window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTurn }) => {
+window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
   const [store, router, ipc, cards, adding, marks] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
@@ -5556,20 +5589,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     assert(text.includes(words("card.unknown", { names: dom.A.list(view.cards[0].unknownNames) })), "Unmanaged names are absent");
     assert(text.includes(words("card.variants", { names: dom.A.list(view.cards[0].variants) })), "Case variants are absent");
     assert(text.includes(words("card.cleanupPending")), "Pending cleanup is absent");
-  });
-
-  await test("expansions.the_reach_line_alone_keeps_its_draft_stamp", async () => {
-    const table = await (await fetch("strings/en.json")).json();
-    try {
-      await strings.load(async () => new Response(JSON.stringify({ ...table, meta: { ...table.meta, draft: false } }),
-        { headers: { "Content-Type": "application/json" } }));
-      await window.gdlCheck.show(fixture("w6-on"));
-      equal(root().querySelector(".gdl-draft")?.textContent, words("common.draft"));
-      const absent = fixture("w6-absent");
-      absent.cards = absent.cards.map(card => ({ ...copy(absent.cards[0]), expansion: card.expansion }));
-      await window.gdlCheck.show(absent);
-      equal(root().querySelector(".gdl-draft"), null);
-    } finally { await strings.load(); }
   });
 
   await test("expansions.every_confirmation_selects_and_focuses_its_safe_choice", async () => {
@@ -6777,7 +6796,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     equal(router.current().id, "w5");
     press("PageUp", { ctrlKey: true }); equal(router.current().id, "w6");
     press("PageDown", { ctrlKey: true }); equal(router.current().id, "w5");
-    const ribbon = root().querySelector(".gdl-nav");
+    const ribbon = root().querySelector(".gdl-bar .gdl-nav");
     ribbon.hidden = true;
     equal(press("PageDown", { ctrlKey: true }).defaultPrevented, false);
     equal(router.current().id, "w5");

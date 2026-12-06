@@ -382,16 +382,15 @@ export function render({ folder, cards = [], cardsFolder, result, resultFolder, 
   body.append(grid);
   let modal = null;
   return { id: "w6", name: "page.w6.name", head: "home", sheet: SHEET.reading, body, focus: title,
-    header() {
-      const brand = el("div", { class: "gdl-home-brand" }, [iconCanvas(local.icon),
-        say(el("span", { class: "gdl-wordmark" }), "common.wordmark")]);
+    bar() {
+      const brand = el("div", { class: "gdl-home-brand" }, iconCanvas(local.icon));
       if (session.expansionsShown) brand.append(nav([
         { id: "w5", key: "common.play", focus: "nav-play" },
         { id: "w6", key: "common.expansions", focus: "nav-expansions" },
       ], "w6", { onSelect: id => navigate(id) }));
-      return el("header", { class: "gdl-head gdl-tight gdl-home-head" }, [brand,
-        status(folder, update, { onOffer: () => navigate("w8"), onCheck: () => controller.check(true) })]);
+      return brand;
     },
+    barEnd() { return status(folder, update, { onOffer: () => navigate("w8"), onCheck: () => controller.check(true) }); },
     mount() {
       controller.mount(params);
       const plan = expansion?.plan;

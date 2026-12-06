@@ -1,4 +1,4 @@
-//! Keeps ink and focus legible on the paper and the dark bars.
+//! Keeps ink, links and focus legible on the paper, the bar's links among them.
 
 use super::{Stylesheet, art_manifest, stylesheet};
 
@@ -118,12 +118,46 @@ fn require_contrast(sheet: &Stylesheet, foreground: &str, background: Colour, mi
     );
 }
 
+/// Links in the words and the bar's links, which all letter in the link ink.
+const LINKS: [&str; 2] = [".gdl-link", ".gdl-bar-link"];
+
 #[test]
 fn ink_and_link_keep_4_5_on_the_floor() {
     let sheet = stylesheet("tokens.css");
     let floor = token(&sheet, "--floor");
     for foreground in ["--ink", "--link"] {
         require_contrast(&sheet, foreground, floor, TEXT_CONTRAST);
+    }
+    // The bar's links stand on the paper too, so the link ink's measure holds for them only while
+    // they are lettered in it.
+    let components = stylesheet("components.css");
+    for link in LINKS {
+        let colour = components
+            .rules
+            .iter()
+            .rev()
+            .filter(|rule| {
+                rule.contexts.is_empty()
+                    && rule
+                        .selector
+                        .split(',')
+                        .any(|selector| selector.trim() == link)
+            })
+            .flat_map(|rule| rule.declarations.iter().rev())
+            .find(|declaration| declaration.name == "color")
+            .unwrap_or_else(|| {
+                panic!(
+                    "{}:1: {link} has no colour of its own",
+                    components.path.display()
+                )
+            });
+        assert_eq!(
+            colour.value,
+            "var(--link)",
+            "{}:{}: {link} must be lettered in the link ink",
+            components.path.display(),
+            colour.line
+        );
     }
 }
 
@@ -159,50 +193,6 @@ fn the_floor_is_at_least_the_sheets_floor() {
         sheet.path.display(),
         declaration.line
     );
-}
-
-#[test]
-fn bar_lettering_keeps_4_5_and_its_focus_3_on_every_backdrop_stop() {
-    let sheet = stylesheet("tokens.css");
-    let declaration = sheet.declaration(":root", "--backdrop-glow");
-    let mut backgrounds = vec![token(&sheet, "--backdrop")];
-    let gradient = declaration
-        .value
-        .strip_prefix("radial-gradient(")
-        .and_then(|value| value.strip_suffix(')'))
-        .unwrap_or_else(|| {
-            panic!(
-                "{}:{}: the backdrop glow must be a radial gradient",
-                sheet.path.display(),
-                declaration.line
-            )
-        });
-    for stop in gradient.split(',').skip(1) {
-        let value = stop.split_whitespace().next().unwrap_or("");
-        let colour = Colour::parse(value)
-            .filter(|_| value.starts_with('#'))
-            .unwrap_or_else(|| {
-                panic!(
-                    "{}:{}: backdrop stops must be hex colours",
-                    sheet.path.display(),
-                    declaration.line
-                )
-            });
-        backgrounds.push(colour);
-    }
-    assert_eq!(
-        backgrounds.len(),
-        4,
-        "{}:{}: the backdrop must have its three gradient stops and base colour",
-        sheet.path.display(),
-        declaration.line
-    );
-    for background in backgrounds {
-        for foreground in ["--on-dark", "--on-dark-2"] {
-            require_contrast(&sheet, foreground, background, TEXT_CONTRAST);
-        }
-        require_contrast(&sheet, "--focus-dark", background, CONTROL_CONTRAST);
-    }
 }
 
 #[test]

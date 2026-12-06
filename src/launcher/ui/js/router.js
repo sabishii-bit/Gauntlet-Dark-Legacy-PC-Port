@@ -1,9 +1,10 @@
 /** Renders the shared shell, retaining the reader's place when its views change. */
 
-import { el, say, setText, A } from "./dom.js";
+import { el, say, setText } from "./dom.js";
 import * as strings from "./strings.js";
 import * as store from "./store.js";
 import { sheetFor } from "./art.js";
+import { barButton } from "./components/bar.js";
 
 const pages = new Map();
 const liveTasks = new Map();
@@ -24,7 +25,7 @@ export function register(id, module) {
 function shellPage(id) {
   const heading = say(el("h1", { id: `${id}-title`, tabindex: "-1", class: "gdl-floor gdl-ink gdl-shell-title" }), `page.${id}.name`);
   return { id, name: `page.${id}.name`, head: "none", sheet: sheetFor(id, store.state),
-    body: heading, focus: heading, bare: id === "w1" };
+    body: heading, focus: heading };
 }
 
 function moduleFor(id) {
@@ -35,29 +36,13 @@ function keyFor(id, state = store.state) {
   return JSON.stringify([moduleFor(id).reads(state), params]);
 }
 
-function barButton(key, focus, action) {
-  const button = say(el("button", { type: "button", class: "gdl-dark", "data-focus": focus }), key);
-  button.addEventListener("click", action);
-  return button;
-}
-
-function header() {
-  if (page.bare) return el("div", { class: "gdl-spacer", "aria-hidden": "true" });
-  if (page.head === "home") return page.header();
-  const head = el("header", { class: "gdl-head" }, say(el("span", { class: "gdl-wordmark" }), "common.wordmark"));
-  if (page.head === "back") head.append(barButton("common.back", "back", page.back ?? back));
-  return head;
-}
-
-function footer() {
-  const foot = el("footer", { class: "gdl-foot" });
-  foot.append(barButton("common.about", "about", () => go("w17")));
-  if (strings.meta.draft || strings.usedKeys().some(key => strings.meta.held.includes(key))) {
-    foot.append(say(el("span", { class: "gdl-bar-print gdl-draft" }), "common.draft"));
-  }
-  foot.append(say(el("span", { class: "gdl-bar-print gdl-version" }), "common.launcherVersion",
-    { version: A.version(store.state.session?.launcher.version ?? "") }));
-  return foot;
+/** The row on the sheet under the top roll: Back or Home's own controls first, About last on every page. */
+function bar() {
+  const start = page.head === "back" ? barButton("common.back", { focus: "back", onActivate: page.back ?? back })
+    : page.head === "home" ? page.bar() : null;
+  const end = el("div", { class: "gdl-bar-end" }, [page.head === "home" ? page.barEnd?.() : null,
+    barButton("common.about", { focus: "about", onActivate: () => go("w17") })]);
+  return el("div", { class: "gdl-bar" }, [start, end]);
 }
 
 function remember(root) {
@@ -98,7 +83,6 @@ function render(id, fresh) {
   unmount = null;
   strings.resetUsed();
   page = moduleFor(id).render({ ...store.state, params, act: store.act });
-  root.classList.toggle("gdl-bare", Boolean(page.bare));
   let main = root.querySelector("main.gdl-scroll");
   let scroller;
   if (fresh || !main) {
@@ -106,8 +90,8 @@ function render(id, fresh) {
       el("div", { class: "gdl-sheet" }), el("div", { class: "gdl-lip" }), el("div", { class: "gdl-roll" }),
     ]);
     scroller = el("div", { class: "gdl-scroller", "data-focus": "scroller" });
-    main = el("main", {}, [art, scroller]);
-    root.replaceChildren(header(), main, footer());
+    main = el("main", {}, [art, el("div", { class: "gdl-bar" }), scroller]);
+    root.replaceChildren(main);
   } else {
     scroller = main.querySelector(".gdl-scroller");
   }
@@ -135,8 +119,7 @@ function render(id, fresh) {
   if (retainedCopy) scroller.append(retainedCopy);
   main.querySelector(":scope > .gdl-acts")?.remove();
   if (page.acts) main.append(el("div", { class: "gdl-acts" }, page.acts));
-  root.firstElementChild.replaceWith(header());
-  root.querySelector(":scope > footer").replaceWith(footer());
+  main.querySelector(":scope > .gdl-bar").replaceWith(bar());
   document.title = strings.resolve(strings.pick("window.title"));
   readKey = keyFor(id);
   shellKey = JSON.stringify(store.state.session?.launcher);
@@ -158,7 +141,7 @@ function watch() {
     else if (JSON.stringify(store.state.session?.launcher) !== shellKey) {
       const root = document.getElementById("gdl-root");
       const kept = remember(root);
-      root.querySelector(":scope > footer").replaceWith(footer());
+      root.querySelector("main > .gdl-bar").replaceWith(bar());
       restore(root, kept);
       shellKey = JSON.stringify(store.state.session?.launcher);
     }
@@ -201,7 +184,7 @@ export function back() {
   go(previous.id, previous.params, false);
 }
 
-/** The rendered page, including the focus target and header's navigation choice. */
+/** The rendered page, including the focus target and the bar's navigation choice. */
 export function current() { return page; }
 
 function live(id, key, args, text = null) {

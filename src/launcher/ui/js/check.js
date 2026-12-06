@@ -7,8 +7,10 @@ import * as strings from "./strings.js";
 /** Each sample uses glyphs covered by the corresponding shipped face. */
 export const FONT_SAMPLES = Object.freeze({ "GDL AJ": "Gauntlet", "GDL Fig": "1036", "GDL Point": "." });
 const CONTROLS = "button, input, select, textarea, [tabindex]";
-/** Links and the bars' controls, which glow by a text shadow of their own over their parent's ink. */
-const LINKS = ".gdl-link, .gdl-dark";
+/** Links in the words and on the bar, which glow by a text shadow of their own over their parent's ink. */
+const LINKS = ".gdl-link, .gdl-bar-link";
+/** Where a control's name must be its own: the ribbon's landmark keeps its page names apart from the page's. */
+const NAME_REGIONS = "main, nav, section, dialog, [role=region]";
 const TARGET_RADIUS = 22;
 /** The engines lay out in 64ths of a device pixel and take a hit-test point to that grid. */
 const LAYOUT_UNIT = 1 / 64;
@@ -213,7 +215,7 @@ function audit() {
     const node = controls[index];
     for (const other of controls.slice(index + 1)) {
       if (nameOf(node) && nameOf(node) === nameOf(other)
-          && node.closest("header, main, footer, section, dialog, [role=region]") === other.closest("header, main, footer, section, dialog, [role=region]")
+          && node.closest(NAME_REGIONS) === other.closest(NAME_REGIONS)
           && !node.hasAttribute("aria-describedby") && !other.hasAttribute("aria-describedby")) duplicateNames.push(nameOf(node));
     }
   }

@@ -1,13 +1,13 @@
-/** Provides button semantics for links and controls on the dark bars. */
+/** Provides button semantics for links in the words and for the controls on the scroll's bar. */
 
 import { el, say } from "../dom.js";
 import { act } from "../store.js";
 
 function button(kind, key, options) {
-  const { args = {}, className = "", focus = key, labelKey, labelArgs = args,
+  const { args = {}, className = "", labelClass = "gdl-u", focus = key, labelKey, labelArgs = args,
     describedBy, onActivate, action, context = {} } = options;
-  const label = say(el("span", { class: "gdl-u" }), key, args);
-  const control = el("button", { type: "button", class: `${kind} gdl-sel ${className}`.trim(),
+  const label = say(el("span", { class: labelClass }), key, args);
+  const control = el("button", { type: "button", class: `${kind} ${className}`.trim(),
     "data-focus": focus, "aria-describedby": describedBy,
     "aria-label": labelKey ? say(el("span"), labelKey, labelArgs).textContent : null }, label);
   control.addEventListener("click", event => {
@@ -22,9 +22,9 @@ export function inkLink(key, options = {}) {
   return button("gdl-link", key, options);
 }
 
-/** Makes a control with the dark bar's focus and lettering treatment. */
+/** Makes an ink control for the bar whose words stand on a floor, like every word on the paper. */
 export function barButton(key, options = {}) {
-  return button("gdl-dark", key, options);
+  return button("gdl-bar-link", key, { ...options, labelClass: "gdl-u gdl-floor" });
 }
 
 /** Names the page ribbon and identifies its current page without relying on colour. */
