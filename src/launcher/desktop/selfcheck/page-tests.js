@@ -386,11 +386,14 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     } finally { window.getSelection().removeAllRanges(); remove(); }
   });
 
-  await test("render.a_hidden_heading_uses_the_pages_focus_target", () => {
+  await test("render.a_hidden_heading_takes_focus_without_a_ring", () => {
     const remove = fixture({ hiddenHeading: true });
     try {
       router.go("render-test", {}, false, true);
-      assert(document.activeElement === root().querySelector(".gdl-tech"), "A hidden heading took focus");
+      const heading = root().querySelector("h1");
+      assert(heading.classList.contains("gdl-sr"), "The fixture's heading is not visually hidden");
+      assert(document.activeElement === heading, "Arrival did not focus the hidden heading");
+      equal(getComputedStyle(heading).outlineStyle, "none");
     } finally { remove(); }
   });
 
@@ -3717,6 +3720,20 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     equal(action("details").getAttribute("aria-expanded"), "false");
     equal(action("which-files"), null);
     equal(document.querySelector("dialog[open]"), null);
+  });
+
+  await test("welcome.install_is_not_lit_on_arrival", async () => {
+    await window.gdlCheck.show(base);
+    const install = action("install");
+    // Install stays the page's primary action, but only the pointer lights it.
+    equal(install.classList.contains("is-sel"), true);
+    const glows = [...install.querySelectorAll(".gdl-glow")];
+    assert(glows.length > 0, "Install has no glow to keep unlit");
+    equal(glows.map(glow => Number(getComputedStyle(glow).opacity)), glows.map(() => 0));
+    const label = install.querySelector(".gdl-label");
+    assert(getComputedStyle(label).getPropertyValue("-webkit-text-fill-color") !== "rgb(255, 255, 255)",
+      "Install's label is lit white");
+    assert(document.activeElement === root().querySelector("h1"), "Arrival did not focus the heading");
   });
 
   await test("welcome.details_name_no_alpha", async () => {
@@ -7297,14 +7314,27 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
           equal(sheetClasses.filter(name => sheet.classList.contains(name)), [art.SHEET.reading]);
         }
       }],
-      ["focus_goes_to_the_h1_or_the_selected_item", () => {
+      ["focus_goes_to_the_heading_a_dialogs_choice_or_an_ended_jobs_action", () => {
         const root = document.getElementById("gdl-root");
         const active = document.activeElement;
         const modal = [...root.querySelectorAll("dialog[open]")].at(-1);
         assert(active && root.contains(active), "Focus left the rendered page");
-        if (modal) assert(modal.contains(active), "Focus escaped the open confirmation");
-        assert(active.matches("h1, .is-sel"),
-          `Focus is on ${active.id || active.dataset.focus || active.tagName}, not the heading or selected item`);
+        const named = active.id || active.dataset.focus || active.tagName;
+        if (modal) {
+          assert(modal.contains(active), "Focus escaped the open confirmation");
+          assert(active.matches(".is-sel"), `Focus is on ${named}, not the confirmation's safe choice`);
+          return;
+        }
+        // Arrival marks nothing; only a job that ended while the player watched moves on to what comes next.
+        const ended = router.current()?.id === "w3" && Boolean(store.state.job?.finished);
+        assert(active.matches(ended ? 'h1, .gdl-item.is-sel, [data-focus="w3-continue"]' : "h1"),
+          `Focus is on ${named}, not the heading${ended ? " or the ended job's next action" : ""}`);
+      }],
+      ["nothing_glows_without_the_pointer", () => {
+        equal(audit.litGlows, []);
+        equal(audit.litLinks, []);
+        // The drag line answers a file held over the window, so only the drag states draw it.
+        equal(audit.draglines > 0, Boolean(view.ui?.dragOver));
       }],
     ];
     for (const [name, check] of assertions) {

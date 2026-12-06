@@ -85,13 +85,9 @@ function restore(root, kept) {
   }
 }
 
+/** Arrival focuses the page's heading, a visually hidden one too, so no action is marked until the player acts. */
 function focusPage() {
-  const heading = document.querySelector("#gdl-root h1");
-  const style = heading ? getComputedStyle(heading) : null;
-  const target = heading && !heading.hidden && !heading.classList.contains("gdl-sr")
-    && style.display !== "none" && style.visibility !== "hidden"
-    ? heading : page.focus;
-  target?.focus({ preventScroll: true });
+  (document.querySelector("#gdl-root h1") ?? page.focus)?.focus({ preventScroll: true });
 }
 
 function render(id, fresh) {

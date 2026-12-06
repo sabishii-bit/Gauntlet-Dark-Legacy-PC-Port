@@ -237,7 +237,15 @@
   position: absolute;
   inset: calc((var(--control-target) - 100%) / -2) -4px;
 }
-.gdl-link:focus-visible { outline: var(--control-ring) solid transparent; }
+/* Keyboard focus keeps a ring of its own; the glow answers only the pointer. */
+.gdl-link:focus-visible {
+  outline: var(--control-ring) solid var(--focus);
+  outline-offset: var(--control-ring-offset);
+  border-radius: var(--control-radius);
+  text-decoration-thickness: var(--control-ring);
+}
+/* A heading takes focus on arrival so that nothing is marked until the player acts. */
+h1[tabindex="-1"]:focus { outline: none; }
 .gdl-dark {
   display: inline-flex;
   align-items: center;
@@ -315,25 +323,17 @@
   .gdl-bar-print { -webkit-text-stroke: .25px currentColor; }
   .gdl-link { -webkit-text-stroke: var(--sw, .5px) currentColor; }
   .gdl-runin { -webkit-text-stroke: 0 transparent; }
-  .gdl-item:is(.is-sel, :hover, :focus-visible) .gdl-glow { opacity: 1; }
-  .gdl-item:is(.is-sel, :hover, :focus-visible) .gdl-label {
+  /* Only the pointer lights a control: nothing glows on arrival, by selection or by keyboard focus. */
+  .gdl-item:hover .gdl-glow { opacity: 1; }
+  .gdl-item:hover .gdl-label {
     background: none;
     color: var(--lit);
     -webkit-text-fill-color: var(--lit);
     -webkit-text-stroke: var(--ws, .3px) var(--lit);
   }
-  .gdl:has(.gdl-sel:is(:hover, :focus-visible)) .gdl-item.is-sel:not(:hover, :focus-visible) .gdl-glow { opacity: 0; }
-  .gdl:has(.gdl-sel:is(:hover, :focus-visible)) .gdl-item.is-sel:not(:hover, :focus-visible) .gdl-label {
-    color: var(--marble-face);
-    background: url(../art/marble.webp) calc(-1 * var(--mx, 0px)) calc(-1 * var(--my, 0px)) / 420px 420px, var(--marble-ground);
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    -webkit-text-stroke: var(--ms, .5px) var(--mc, var(--marble-rim));
-  }
   .gdl-item[aria-disabled="true"] .gdl-glow { opacity: 0; }
   .gdl-item[aria-disabled="true"] :is(.gdl-label, .gdl-soft) { opacity: .48; }
-  .gdl-link:is(:hover, :focus-visible) {
+  .gdl-link:hover {
     color: var(--lit);
     -webkit-text-stroke-color: var(--lit);
     -webkit-text-stroke-width: .3px;
@@ -348,16 +348,10 @@
   .gdl-dark[aria-current="page"] {
     color: var(--on-dark);
   }
-  .gdl-dark:focus-visible {
-    color: var(--lit);
-    text-decoration-line: underline;
-    text-decoration-color: var(--lit);
-    text-shadow: none;
-  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .gdl-item:not([aria-disabled="true"]):is(:hover, :focus-visible) .gdl-glow:not(.gdl-core) {
+  .gdl-item:not([aria-disabled="true"]):hover .gdl-glow:not(.gdl-core) {
     animation: gdl-pulse 1.417s linear 3;
   }
 }

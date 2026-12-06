@@ -7,6 +7,8 @@ import * as strings from "./strings.js";
 /** Each sample uses glyphs covered by the corresponding shipped face. */
 export const FONT_SAMPLES = Object.freeze({ "GDL AJ": "Gauntlet", "GDL Fig": "1036", "GDL Point": "." });
 const CONTROLS = "button, input, select, textarea, [tabindex]";
+/** Links and the bars' controls, which glow by a text shadow of their own over their parent's ink. */
+const LINKS = ".gdl-link, .gdl-dark";
 const TARGET_RADIUS = 22;
 /** The engines lay out in 64ths of a device pixel and take a hit-test point to that grid. */
 const LAYOUT_UNIT = 1 / 64;
@@ -162,6 +164,17 @@ function layoutAudit(root, main, sheets, words, controls) {
   };
 }
 
+/** What is lit with no pointer over it: an item's glow, or a link's own shadow over its ink. */
+function lit(root) {
+  return {
+    litGlows: [...root.querySelectorAll(".gdl-glow")].filter(node => Number(getComputedStyle(node).opacity) !== 0)
+      .map(node => identity(node.closest(".gdl-item") ?? node)),
+    litLinks: [...root.querySelectorAll(LINKS)].filter(node => node.parentElement
+      && getComputedStyle(node).textShadow !== getComputedStyle(node.parentElement).textShadow).map(identity),
+    draglines: root.querySelectorAll(".gdl-dragline").length,
+  };
+}
+
 function audit() {
   const root = document.getElementById("gdl-root");
   const main = root.querySelector("main");
@@ -207,6 +220,7 @@ function audit() {
   const focus = router.current()?.focus;
   return {
     ...layoutAudit(root, main, sheets, words, controls),
+    ...lit(root),
     h1: root.querySelectorAll("h1").length, selected: root.querySelectorAll(".is-sel").length,
     wordsWithoutFloor: words.filter(node => !sheets.find(sheet => sheet.contains(node)).contains(node.closest(".gdl-floor")))
       .map(identity),

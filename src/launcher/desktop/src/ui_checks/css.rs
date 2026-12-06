@@ -1,6 +1,6 @@
 //! Holds lettering, geometry and paint effects to the embedded design values.
 
-use super::{CssRule, stylesheet, stylesheets};
+use super::{CssRule, Declaration, stylesheet, stylesheets};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -158,7 +158,7 @@ fn the_motion_guard_refuses_changed_frames_and_animation_overrides() {
         100% { opacity: 1; }
     }";
     const ANIMATION: &str = "@media (prefers-reduced-motion: no-preference) {
-        .gdl-item:is(:hover,:focus-visible) .gdl-glow:not(.gdl-core) {
+        .gdl-item:hover .gdl-glow:not(.gdl-core) {
             animation: gdl-pulse 1.417s linear 3;
         }
     }";
@@ -257,7 +257,7 @@ fn the_forced_colours_block_wins() {
 fn the_forced_colours_guard_refuses_lost_priority_and_unprotected_paint() {
     const APPROVED: &str = "
         @media (forced-colors: none) {
-            .gdl-item:is(.is-sel, :hover) .gdl-label {
+            .gdl-item:hover .gdl-label {
                 -webkit-text-fill-color: white;
                 -webkit-text-stroke: .3px white;
                 -webkit-text-stroke-color: white;
@@ -599,6 +599,347 @@ fn the_glows_are_the_approved_ones() {
                 }
             }
         }
+    }
+}
+
+/// Splits a selector list at its top-level commas, leaving those inside `:is()` and the like.
+fn selector_list(selector: &str) -> Vec<&str> {
+    let mut selectors = Vec::new();
+    let mut depth = 0;
+    let mut start = 0;
+    for (index, character) in selector.char_indices() {
+        match character {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ',' if depth == 0 => {
+                selectors.push(selector[start..index].trim());
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    selectors.push(selector[start..].trim());
+    selectors
+}
+
+/// A selector without its negations, since what a `:not()` names is what the rule does not match.
+fn without_negations(selector: &str) -> String {
+    let mut kept = String::new();
+    let mut rest = selector;
+    while let Some(start) = rest.find(":not(") {
+        kept.push_str(&rest[..start]);
+        let mut depth = 0;
+        let mut end = rest.len();
+        for (index, character) in rest[start..].char_indices() {
+            match character {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = start + index + 1;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        rest = &rest[end..];
+    }
+    kept.push_str(rest);
+    kept
+}
+
+/// The compound a complex selector styles: what follows its last top-level combinator.
+fn subject(selector: &str) -> &str {
+    let mut depth = 0;
+    let mut start = 0;
+    for (index, character) in selector.char_indices() {
+        match character {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth -= 1,
+            ' ' | '>' | '+' | '~' if depth == 0 => start = index + 1,
+            _ => {}
+        }
+    }
+    selector[start..].trim()
+}
+
+/// The drag line is drawn only while a file is dragged over the window, so it answers the pointer
+/// by being there at all.
+const DRAG_LINE: &str = ".gdl-dragline";
+
+/// Values that light a control: the white lettering and the hazes.
+const LIT_VALUES: [&str; 2] = ["var(--lit)", "var(--haze"];
+
+/// The line of the declaration with which a rule lights a control, if it does: the glow shown, the
+/// white label, a haze, or the pulse. The glow's own haze is its hidden paint, shown only by its
+/// opacity.
+fn lighting(rule: &CssRule) -> Option<usize> {
+    let glow = selector_list(&rule.selector)
+        .iter()
+        .any(|selector| selector_names_class(&without_negations(subject(selector)), ".gdl-glow"));
+    rule.declarations
+        .iter()
+        .find(|declaration| {
+            if declaration
+                .name
+                .trim_start_matches("-webkit-")
+                .starts_with("animation")
+            {
+                return true;
+            }
+            if glow {
+                return declaration.name == "opacity"
+                    && declaration
+                        .value
+                        .parse::<f64>()
+                        .ok()
+                        .is_none_or(|opacity| opacity != 0.0);
+            }
+            LIT_VALUES
+                .iter()
+                .any(|value| declaration.value.contains(value))
+        })
+        .map(|declaration| declaration.line)
+}
+
+/// Every rule that lights a control holds it under the pointer, and none lights it for being
+/// selected or focused.
+fn glow_rules(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
+    let mut lit = 0;
+    for rule in rules {
+        if rule.selector.starts_with('@')
+            || rule.selector == DRAG_LINE
+            || rule
+                .contexts
+                .iter()
+                .any(|context| context.starts_with("@keyframes"))
+        {
+            continue;
+        }
+        let Some(line) = lighting(rule) else {
+            continue;
+        };
+        for selector in selector_list(&rule.selector) {
+            if selector_names_class(selector, ".is-sel") || selector.contains(":focus") {
+                return Err((
+                    line,
+                    "only the pointer may light a control, never selection or focus",
+                ));
+            }
+            if !without_negations(selector).contains(":hover") {
+                return Err((line, "a control is lit only under the pointer"));
+            }
+        }
+        lit += 1;
+    }
+    Ok(lit)
+}
+
+#[test]
+fn the_glow_answers_the_pointer_alone() {
+    let mut lit = 0;
+    for sheet in stylesheets() {
+        lit += glow_rules(&sheet.rules)
+            .unwrap_or_else(|(line, error)| panic!("{}:{line}: {error}", sheet.path.display()));
+    }
+    assert!(
+        lit > 0,
+        "styles:1: no rule lights a control under the pointer"
+    );
+    let components = stylesheet("components.css");
+    let hidden = components.declaration(".gdl-glow", "opacity");
+    assert_eq!(
+        hidden.value,
+        "0",
+        "{}:{}: the glow must be hidden until the pointer shows it",
+        components.path.display(),
+        hidden.line
+    );
+
+    const APPROVED: &str = "
+        .gdl-glow { color: transparent; text-shadow: var(--haze); opacity: 0; }
+        .gdl-glow.gdl-core { text-shadow: var(--haze-core); }
+        .gdl-dragline { color: var(--lit); text-shadow: var(--haze-core), var(--haze); }
+        @media (forced-colors: none) {
+            .gdl-item:hover .gdl-glow { opacity: 1; }
+            .gdl-item:hover .gdl-label { color: var(--lit); -webkit-text-stroke: .3px var(--lit); }
+            .gdl-item[aria-disabled=\"true\"] .gdl-glow { opacity: 0; }
+            :is(.gdl-link, .gdl-other-link):hover { text-shadow: var(--haze-sm-core), var(--haze-sm); }
+        }
+        @media (prefers-reduced-motion: no-preference) {
+            .gdl-item:not([aria-disabled=\"true\"]):hover .gdl-glow:not(.gdl-core) {
+                animation: gdl-pulse 1.417s linear 3;
+            }
+        }";
+    assert_eq!(glow_rules(&super::read_css(APPROVED).unwrap()), Ok(4));
+    for changed in [
+        APPROVED.replace(
+            ".gdl-item:hover .gdl-glow",
+            ".gdl-item:is(.is-sel, :hover) .gdl-glow",
+        ),
+        APPROVED.replace(".gdl-item:hover .gdl-glow", ".gdl-item.is-sel .gdl-glow"),
+        APPROVED.replace(
+            ".gdl-item:hover .gdl-glow",
+            ".gdl-item:hover .gdl-glow, .gdl-item:focus-visible .gdl-glow",
+        ),
+        APPROVED.replace(
+            ".gdl-item:hover .gdl-label",
+            ".gdl-item:focus-within .gdl-label",
+        ),
+        APPROVED.replace(
+            "-other-link):hover",
+            "-other-link):is(:hover, :focus-visible)",
+        ),
+        APPROVED.replace(
+            ".gdl-item:hover .gdl-glow",
+            ".gdl-item:not(:hover) .gdl-glow",
+        ),
+        APPROVED.replace(
+            "):hover .gdl-glow:not(.gdl-core)",
+            ") .gdl-glow:not(.gdl-core)",
+        ),
+        APPROVED.replace(".gdl-dragline {", ".gdl-dragline:focus {"),
+        format!("{APPROVED}\n.gdl-item.is-sel {{ text-shadow: var(--haze-sm); }}"),
+        format!("{APPROVED}\n.gdl-glow {{ opacity: .5; }}"),
+    ] {
+        assert!(
+            glow_rules(&super::read_css(&changed).unwrap()).is_err(),
+            "accepted a glow the pointer does not ask for: {changed}"
+        );
+    }
+}
+
+/// The ring keyboard focus draws on every control, of the focus colour held at 3:1 on the floor.
+const FOCUS_RING: &str = "var(--control-ring) solid var(--focus)";
+
+/// Controls that keyboard focus marks with the shared ring.
+const RINGED: [&str; 2] = [".gdl-item", ".gdl-link"];
+
+/// The last unconditional value of a property among rules that list one of the selectors.
+fn last_unconditional<'a>(
+    rules: &'a [CssRule],
+    selectors: &[String],
+    name: &str,
+) -> Option<&'a Declaration> {
+    rules
+        .iter()
+        .rev()
+        .filter(|rule| {
+            rule.contexts.is_empty()
+                && selector_list(&rule.selector)
+                    .iter()
+                    .any(|selector| selectors.iter().any(|wanted| wanted == selector))
+        })
+        .flat_map(|rule| rule.declarations.iter().rev())
+        .find(|declaration| declaration.name == name)
+}
+
+/// Keyboard focus draws its ring on items and links, an item's ink mark too, and a link a thicker
+/// underline; a heading focused on arrival draws nothing.
+fn focus_marks(rules: &[CssRule]) -> Result<(), (usize, &'static str)> {
+    for control in RINGED {
+        // A later `:focus` rule of the same weight would take the ring away again.
+        let focused = [
+            format!("{control}:focus"),
+            format!("{control}:focus-visible"),
+        ];
+        match last_unconditional(rules, &focused, "outline") {
+            Some(outline) if collapsed(&outline.value) == FOCUS_RING => {}
+            Some(outline) => return Err((outline.line, "keyboard focus must keep its ring")),
+            None => return Err((1, "a control draws no ring under keyboard focus")),
+        }
+    }
+    let mark = [".gdl-item:focus-visible::after".to_owned()];
+    match last_unconditional(rules, &mark, "opacity") {
+        Some(opacity) if opacity.value == "1" => {}
+        Some(opacity) => return Err((opacity.line, "a focused item must show its ink mark")),
+        None => return Err((1, "a focused item has no ink mark")),
+    }
+    let underline = [".gdl-link:focus-visible".to_owned()];
+    match last_unconditional(rules, &underline, "text-decoration-thickness") {
+        Some(thickness) if collapsed(&thickness.value) == "var(--control-ring)" => {}
+        Some(thickness) => {
+            return Err((thickness.line, "a focused link must thicken its underline"));
+        }
+        None => return Err((1, "a focused link keeps its thin underline")),
+    }
+    let heading = ["h1[tabindex=\"-1\"]:focus".to_owned()];
+    match last_unconditional(rules, &heading, "outline") {
+        Some(outline) if outline.value == "none" => Ok(()),
+        Some(outline) => Err((
+            outline.line,
+            "a heading focused on arrival must draw no ring",
+        )),
+        None => Err((1, "a heading focused on arrival keeps the engine's ring")),
+    }
+}
+
+#[test]
+fn keyboard_focus_has_its_own_mark() {
+    let components = stylesheet("components.css");
+    if let Err((line, error)) = focus_marks(&components.rules) {
+        panic!("{}:{line}: {error}", components.path.display());
+    }
+    // The marks are the components' alone: no other sheet may restyle them outside forced colours.
+    let focused = RINGED
+        .iter()
+        .flat_map(|control| {
+            [
+                format!("{control}:focus"),
+                format!("{control}:focus-visible"),
+            ]
+        })
+        .collect::<Vec<_>>();
+    for sheet in stylesheets() {
+        if sheet.path == components.path {
+            continue;
+        }
+        if let Some(outline) = last_unconditional(&sheet.rules, &focused, "outline") {
+            panic!(
+                "{}:{}: keyboard focus rings belong to components.css",
+                sheet.path.display(),
+                outline.line
+            );
+        }
+    }
+
+    const APPROVED: &str = "
+        .gdl-item:focus, .gdl-link:focus { outline: none; }
+        .gdl-item:focus-visible, .gdl-tech:focus-visible {
+            outline: var(--control-ring) solid var(--focus);
+        }
+        .gdl-item:focus-visible::after { opacity: 1; }
+        .gdl-link:focus-visible {
+            outline: var(--control-ring) solid var(--focus);
+            text-decoration-thickness: var(--control-ring);
+        }
+        h1[tabindex=\"-1\"]:focus { outline: none; }
+        @media (forced-colors: active) {
+            .gdl-link:focus-visible { outline: 3px solid Highlight !important; }
+        }";
+    assert_eq!(focus_marks(&super::read_css(APPROVED).unwrap()), Ok(()));
+    for changed in [
+        APPROVED.replacen(
+            "solid var(--focus);\n            text-decoration",
+            "solid transparent;\n            text-decoration",
+            1,
+        ),
+        APPROVED.replacen("solid var(--focus);", "solid transparent;", 1),
+        APPROVED.replace("{ opacity: 1; }", "{ opacity: 0; }"),
+        APPROVED.replace(".gdl-item:focus-visible::after { opacity: 1; }", ""),
+        APPROVED.replace(
+            "text-decoration-thickness: var(--control-ring);",
+            "text-decoration-thickness: 1px;",
+        ),
+        APPROVED.replace("h1[tabindex=\"-1\"]:focus { outline: none; }", ""),
+        format!("{APPROVED}\n.gdl-link:focus {{ outline: none; }}"),
+        format!("{APPROVED}\n.gdl-item:focus-visible {{ outline: 0; }}"),
+    ] {
+        assert!(
+            focus_marks(&super::read_css(&changed).unwrap()).is_err(),
+            "accepted keyboard focus without its mark: {changed}"
+        );
     }
 }
 
