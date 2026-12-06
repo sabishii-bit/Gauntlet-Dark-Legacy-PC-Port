@@ -26,7 +26,8 @@ pub use dreamcast::{
 };
 pub use error::{ExtractError, FingerprintRule, NativeRule, TreeRule};
 pub use fingerprints::{
-    FINGERPRINTS_FORMAT, FINGERPRINTS_VERSION, Fingerprints, FingerprintsError, MAX_FINGERPRINTS,
+    DigestTable, FINGERPRINTS_FORMAT, FINGERPRINTS_VERSION, FingerprintRow, Fingerprints,
+    FingerprintsError, MAX_FINGERPRINTS,
 };
 pub use n64::{
     CheckedRom, MAP_OBJECTS, MAP_PREFIX, MAP_WORLD_SUFFIX, MapRow, N64_FORMAT, N64_MANIFEST,

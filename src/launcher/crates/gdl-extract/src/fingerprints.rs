@@ -3,7 +3,9 @@
 //! path in the tree beside the SHA-256 digest of its bytes. They hold no name, no size and no byte
 //! of the disc, only digests and the identity of the disc they are for, and a file's fingerprint is
 //! found by the digest of the path the extraction gives it. They are read as the fingerprint
-//! writer, scripts/assets/legends_fingerprints.py, writes them.
+//! writer, scripts/assets/legends_fingerprints.py, writes them. The table they are kept in,
+//! [`DigestTable`], serves every reader of fingerprints written as rows of two digests, so that
+//! each refuses a malformed row, a path given twice and too many rows alike.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -38,7 +40,26 @@ const COMMITTED: &str = include_str!(concat!(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fingerprints {
     /// Each file's digest, under its path's digest.
+    files: DigestTable,
+}
+
+/// Content digests kept under the digest of each file's path, as fingerprints are written:
+/// bounded, with no path twice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DigestTable {
+    /// Each file's digest, under its path's digest.
     files: BTreeMap<Sha256Digest, Sha256Digest>,
+}
+
+/// A fingerprint as a writer writes one: two digests in lowercase hexadecimal. Keys it does not
+/// know are passed over.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FingerprintRow {
+    /// The digest of the file's path.
+    pub path_sha256: String,
+    /// The digest of the file's bytes.
+    pub sha256: String,
 }
 
 /// Fingerprints as the fingerprint writer writes them. Keys it does not know are passed over.
@@ -58,17 +79,7 @@ struct Written {
     /// The areas the boot area names, without their padding.
     area: String,
     /// The fingerprints, in the order of their path digests.
-    files: Vec<WrittenRow>,
-}
-
-/// A fingerprint as the writer writes one: two digests in lowercase hexadecimal.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WrittenRow {
-    /// The digest of the file's tree path.
-    path_sha256: String,
-    /// The digest of the file's bytes.
-    sha256: String,
+    files: Vec<FingerprintRow>,
 }
 
 impl Fingerprints {
@@ -100,17 +111,8 @@ impl Fingerprints {
         if written.expansion != EXPANSION || !for_the_disc {
             return Err(FingerprintsError::Identity);
         }
-        if written.files.len() > MAX_FINGERPRINTS {
-            return Err(FingerprintsError::TooMany);
-        }
-        let mut files = BTreeMap::new();
-        for (row, fingerprint) in written.files.iter().enumerate() {
-            let digests = Sha256Digest::from_hex(&fingerprint.path_sha256)
-                .zip(Sha256Digest::from_hex(&fingerprint.sha256));
-            let (key, digest) = digests.ok_or(FingerprintsError::Digest { row })?;
-            hold(&mut files, key, digest)?;
-        }
-        if !files.contains_key(&Fingerprints::path_key(IP_BIN)) {
+        let files = DigestTable::from_rows(&written.files, MAX_FINGERPRINTS)?;
+        if files.get(IP_BIN).is_none() {
             return Err(FingerprintsError::NoBootArea);
         }
         Ok(Fingerprints { files })
@@ -129,12 +131,14 @@ impl Fingerprints {
     pub fn from_files(
         files: impl IntoIterator<Item = (String, Sha256Digest)>,
     ) -> Result<Fingerprints, FingerprintsError> {
-        let mut held = BTreeMap::new();
+        let mut held = DigestTable {
+            files: BTreeMap::new(),
+        };
         for (index, (path, digest)) in files.into_iter().enumerate() {
             if index == MAX_FINGERPRINTS {
                 return Err(FingerprintsError::TooMany);
             }
-            hold(&mut held, Fingerprints::path_key(&path), digest)?;
+            held.hold(DigestTable::path_key(&path), digest)?;
         }
         Ok(Fingerprints { files: held })
     }
@@ -142,12 +146,12 @@ impl Fingerprints {
     /// The key a file's fingerprint is found by: the SHA-256 digest of its tree path's UTF-8
     /// bytes, its components joined by `/` in their exact letter case.
     pub fn path_key(path: &str) -> Sha256Digest {
-        Sha256Digest::of(path.as_bytes())
+        DigestTable::path_key(path)
     }
 
     /// The digest the file at the tree path `path` had, when the fingerprints hold one for it.
     pub fn get(&self, path: &str) -> Option<Sha256Digest> {
-        self.files.get(&Fingerprints::path_key(path)).copied()
+        self.files.get(path)
     }
 
     /// Every path digest the fingerprints are kept under, in the digests' order.
@@ -166,20 +170,73 @@ impl Fingerprints {
     }
 }
 
-/// Keeps `digest` under `key` in `files`, refused when a fingerprint is kept there already.
-fn hold(
-    files: &mut BTreeMap<Sha256Digest, Sha256Digest>,
-    key: Sha256Digest,
-    digest: Sha256Digest,
-) -> Result<(), FingerprintsError> {
-    match files.entry(key) {
-        Entry::Vacant(slot) => {
-            slot.insert(digest);
-            Ok(())
+impl DigestTable {
+    /// The table `rows` give, held to at most `max` rows, each two digests of 64 lowercase
+    /// hexadecimal digits, and to no path digest twice. Refused by the first of these the rows
+    /// break, in that order: more rows than `max` before any row is looked at, then the first row
+    /// that is not two such digests or repeats a path digest.
+    pub fn from_rows(
+        rows: &[FingerprintRow],
+        max: usize,
+    ) -> Result<DigestTable, FingerprintsError> {
+        if rows.len() > max {
+            return Err(FingerprintsError::TooMany);
         }
-        Entry::Occupied(_) => Err(FingerprintsError::Duplicate {
-            key: key.hex().into(),
-        }),
+        let mut table = DigestTable {
+            files: BTreeMap::new(),
+        };
+        for (row, fingerprint) in rows.iter().enumerate() {
+            let digests = Sha256Digest::from_hex(&fingerprint.path_sha256)
+                .zip(Sha256Digest::from_hex(&fingerprint.sha256));
+            let (key, digest) = digests.ok_or(FingerprintsError::Digest { row })?;
+            table.hold(key, digest)?;
+        }
+        Ok(table)
+    }
+
+    /// The key a file's digest is kept under: the SHA-256 digest of its path's UTF-8 bytes,
+    /// exactly as written, letter case included.
+    pub fn path_key(path: &str) -> Sha256Digest {
+        Sha256Digest::of(path.as_bytes())
+    }
+
+    /// The digest the file at `path` had, when the table holds one for it.
+    pub fn get(&self, path: &str) -> Option<Sha256Digest> {
+        self.files.get(&DigestTable::path_key(path)).copied()
+    }
+
+    /// Every path digest the table keeps a digest under, in the digests' order.
+    pub fn keys(&self) -> impl Iterator<Item = &Sha256Digest> {
+        self.files.keys()
+    }
+
+    /// Every path digest with the file's digest kept under it, in the path digests' order, as a
+    /// writer writes its rows.
+    pub fn iter(&self) -> impl Iterator<Item = (&Sha256Digest, &Sha256Digest)> {
+        self.files.iter()
+    }
+
+    /// How many digests the table holds.
+    pub fn len(&self) -> usize {
+        self.files.len()
+    }
+
+    /// Whether it holds none.
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// Keeps `digest` under `key`, refused when a digest is kept there already.
+    fn hold(&mut self, key: Sha256Digest, digest: Sha256Digest) -> Result<(), FingerprintsError> {
+        match self.files.entry(key) {
+            Entry::Vacant(slot) => {
+                slot.insert(digest);
+                Ok(())
+            }
+            Entry::Occupied(_) => Err(FingerprintsError::Duplicate {
+                key: key.hex().into(),
+            }),
+        }
     }
 }
 
@@ -217,7 +274,8 @@ pub enum FingerprintsError {
         /// That digest, in lowercase hexadecimal.
         key: Box<str>,
     },
-    /// There are more fingerprints than [`MAX_FINGERPRINTS`].
+    /// There are more fingerprints than the set may hold: [`MAX_FINGERPRINTS`] for the Dreamcast
+    /// disc's, or the bound another reader gives [`DigestTable::from_rows`].
     #[error("there are more than {most} fingerprints", most = MAX_FINGERPRINTS)]
     TooMany,
     /// None of the fingerprints is IP.BIN's.
@@ -233,8 +291,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        COMMITTED, FINGERPRINTS_FORMAT, FINGERPRINTS_VERSION, Fingerprints, FingerprintsError,
-        MAX_FINGERPRINTS,
+        COMMITTED, DigestTable, FINGERPRINTS_FORMAT, FINGERPRINTS_VERSION, FingerprintRow,
+        Fingerprints, FingerprintsError, MAX_FINGERPRINTS,
     };
     use crate::vectors::{
         FULL_FINGERPRINTS, Folders, array, dreamcast_root, fingerprints_of, quiet, stage_dreamcast,
@@ -471,6 +529,56 @@ mod tests {
         let one = one.unwrap();
         assert!(!one.is_empty());
         assert_eq!(one.len(), 1);
+    }
+
+    #[test]
+    fn a_digest_table_is_held_to_its_readers_bound() {
+        // The full set's rows, as a reader of another format takes them from its own document.
+        let rows = || -> Vec<FingerprintRow> {
+            serde_json::from_value(written()["files"].clone()).unwrap()
+        };
+        let given = rows();
+        assert_eq!(given.len(), FULL_SET_FINGERPRINTS);
+        let table = DigestTable::from_rows(&given, FULL_SET_FINGERPRINTS).unwrap();
+        // It is the table the Dreamcast reader keeps, and it gives its rows back as the writer
+        // wrote them, in the order of their path digests.
+        assert_eq!(table, Fingerprints::parse(FULL_FINGERPRINTS).unwrap().files);
+        let written_rows: Vec<(String, String)> = given
+            .iter()
+            .map(|row| (row.path_sha256.clone(), row.sha256.clone()))
+            .collect();
+        let kept: Vec<(String, String)> = table
+            .iter()
+            .map(|(key, digest)| (key.hex(), digest.hex()))
+            .collect();
+        assert_eq!(kept, written_rows);
+        assert_eq!(table.len(), FULL_SET_FINGERPRINTS);
+        assert!(!table.is_empty());
+        assert_eq!(table.keys().count(), FULL_SET_FINGERPRINTS);
+        assert!(table.keys().any(|key| key.hex() == IP_BIN_KEY));
+        assert!(table.get(IP_BIN).is_some());
+        assert_eq!(table.get("ip.bin"), None);
+
+        // The bound is the reader's own: one row over it is refused before any row is looked at,
+        // so a broken first row is the reason only once the rows are within it.
+        let error = DigestTable::from_rows(&given, FULL_SET_FINGERPRINTS - 1).unwrap_err();
+        assert!(matches!(error, FingerprintsError::TooMany), "{error:?}");
+        let mut broken = rows();
+        broken[0].sha256.clear();
+        let error = DigestTable::from_rows(&broken, FULL_SET_FINGERPRINTS - 1).unwrap_err();
+        assert!(matches!(error, FingerprintsError::TooMany), "{error:?}");
+        let error = DigestTable::from_rows(&broken, FULL_SET_FINGERPRINTS).unwrap_err();
+        assert!(
+            matches!(error, FingerprintsError::Digest { row: 0 }),
+            "{error:?}"
+        );
+
+        // No rows make an empty table.
+        let empty = DigestTable::from_rows(&[], 0).unwrap();
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert_eq!(empty.iter().count(), 0);
+        assert_eq!(empty.get(IP_BIN), None);
     }
 
     #[test]
