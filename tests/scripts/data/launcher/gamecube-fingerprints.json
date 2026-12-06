@@ -1,0 +1,25 @@
+{
+  "format": "gdl-gamecube-fingerprints",
+  "version": 1,
+  "gameId": "GUNE5D",
+  "discNumber": 0,
+  "sets": [
+    {
+      "revision": 1,
+      "files": [
+        {
+          "pathSha256": "5826dd382a0ecab71a3c5da72a22dd0337c2048cb6e36c348f832733264bd149",
+          "sha256": "ad2015263f339bff96818238148b790bd02be561472f4ea7db44498caa0b6558"
+        },
+        {
+          "pathSha256": "b7cd3d8c78068832868a68af3b27d8005517548e7a75e21d05d72cfcf557a90b",
+          "sha256": "c35e4f503d52e9d3477d1c0366e628ab3aaa4202ee48b06fb52a271fc7f1cc51"
+        },
+        {
+          "pathSha256": "dffcb02423c5ecfaa8f7499ef6cf5df839098a977bf671bc9511d25cd8c18e25",
+          "sha256": "b8d54eaff3a13e8a1a22f4823b9c54a0471c3cfb3396ca1580642449b3af0103"
+        }
+      ]
+    }
+  ]
+}
