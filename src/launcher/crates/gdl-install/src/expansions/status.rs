@@ -1670,7 +1670,7 @@ pub(in crate::expansions) mod tests {
         make_alpha_markers(&alpha, &["installation.json"]).unwrap();
         // Even a tree the launcher would own, in a folder that is no installation of its own.
         install(&alpha, Expansion::N64, TreeName::On);
-        for (root, state) in [(&empty, "empty"), (&alpha, "alphaInstall")] {
+        for (root, state) in [(&empty, "empty"), (&alpha, "otherInstaller")] {
             for expansion in Expansion::ALL {
                 assert_eq!(
                     judged(root, expansion),

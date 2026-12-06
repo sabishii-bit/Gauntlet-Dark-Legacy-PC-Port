@@ -485,7 +485,7 @@
       "detail": "Unsafe disc path component: \"CON .tpl\""
     },
     {
-      "name": "alphaName",
+      "name": "reservedName",
       "base": "iso",
       "edits": [
         {

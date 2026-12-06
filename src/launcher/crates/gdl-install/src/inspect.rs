@@ -91,8 +91,8 @@ pub enum FolderState {
     /// journals' folder belongs is neither a folder nor a link. It is left for the launcher that
     /// wrote it.
     JournalUnreadable,
-    /// The folder holds an alpha installation, known by its names.
-    AlphaInstall,
+    /// The folder holds an installation another installer, the alpha's, made, known by its names.
+    OtherInstaller,
     /// The folder holds nothing.
     Empty,
     /// The folder holds something, but no installation, job or alpha installation.
@@ -122,7 +122,7 @@ impl FolderState {
             FolderState::Links => "links",
             FolderState::Unreadable => "unreadable",
             FolderState::JournalUnreadable => "journalUnreadable",
-            FolderState::AlphaInstall => "alphaInstall",
+            FolderState::OtherInstaller => "otherInstaller",
             FolderState::Empty => "empty",
             FolderState::NotInstalled => "notInstalled",
             FolderState::Pending => "pending",
@@ -406,7 +406,7 @@ impl Listing {
     /// The state of the folder when neither a journal nor a receipt decides it.
     fn state(&self) -> FolderState {
         if !self.alpha_markers.is_empty() {
-            FolderState::AlphaInstall
+            FolderState::OtherInstaller
         } else if self.empty {
             FolderState::Empty
         } else {
@@ -749,7 +749,7 @@ mod tests {
         (FolderState::Links, "links"),
         (FolderState::Unreadable, "unreadable"),
         (FolderState::JournalUnreadable, "journalUnreadable"),
-        (FolderState::AlphaInstall, "alphaInstall"),
+        (FolderState::OtherInstaller, "otherInstaller"),
         (FolderState::Empty, "empty"),
         (FolderState::NotInstalled, "notInstalled"),
         (FolderState::Pending, "pending"),
@@ -964,7 +964,11 @@ mod tests {
         );
         let (_alpha, root) = bare_folder();
         make_alpha_markers(&root, &["installation.json"]).unwrap();
-        check(inspect(&root), FolderState::AlphaInstall, "an alpha folder");
+        check(
+            inspect(&root),
+            FolderState::OtherInstaller,
+            "an alpha folder",
+        );
 
         // Jobs.
         let (_job, root) = bare_folder();
@@ -2159,7 +2163,7 @@ mod tests {
                 FolderState::JournalUnreadable,
                 FolderState::NewerLauncher,
                 FolderState::ReceiptInvalid,
-                FolderState::AlphaInstall,
+                FolderState::OtherInstaller,
                 FolderState::Empty,
                 FolderState::Links,
                 FolderState::NotDirectory,
@@ -2182,7 +2186,7 @@ mod tests {
     }
 
     #[test]
-    fn an_alpha_folder_inspects_as_alpha_install() {
+    fn an_alpha_folder_inspects_as_other_installer() {
         let upper: Vec<String> = ALPHA_NAMES
             .iter()
             .map(|name| name.to_ascii_uppercase())
@@ -2208,7 +2212,7 @@ mod tests {
             drop(held);
             let what = format!("{made:?}");
             assert_eq!(proven, binds, "{what}");
-            assert_state(&inspection, FolderState::AlphaInstall, &what);
+            assert_state(&inspection, FolderState::OtherInstaller, &what);
             assert_eq!(inspection.alpha_markers, found, "{what}");
             assert_eq!(inspection.detail, None, "{what}");
             assert_eq!(inspection.installation, None, "{what}");

@@ -783,8 +783,8 @@ mod tests {
         assert_eq!(discs["pspCso"].len(), CISO_HEADER_LEN);
         assert_eq!(discs["name"][0x86D], b'/');
         assert_eq!(word_at(&discs["fst"], 0x424), 0xFFFF_FF00);
-        assert_eq!(&discs["alphaName"][0x8AC..0x8BE], b"installation.json\0");
-        assert_eq!(word_at(&discs["alphaName"], 0x428), 190);
+        assert_eq!(&discs["reservedName"][0x8AC..0x8BE], b"installation.json\0");
+        assert_eq!(word_at(&discs["reservedName"], 0x428), 190);
         assert_eq!(discs["trimmedToLastByte"].len(), ICON_DATA_AT + 4);
         assert_eq!(discs["trimmedOneShort"].len(), ICON_DATA_AT + 3);
         assert_eq!(discs["cisoMap"][8], 2);

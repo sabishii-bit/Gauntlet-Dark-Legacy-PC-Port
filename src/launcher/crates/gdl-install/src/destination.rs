@@ -122,12 +122,13 @@ pub enum Blocker {
         /// The system's own machine, as a program's header names one: 0xAA64 for ARM64.
         native_machine: u16,
     },
-    /// A folder on the destination's path has one of the alpha installer's names, which the
-    /// launcher would write in making the folders down to the destination or the files below: in
-    /// any ASCII letter case, as Windows would make the folder, and, for a folder that is there,
-    /// by its full name where the path names it by a short alias.
-    AlphaName {
-        /// The name, as the alpha installer spells it.
+    /// A folder on the destination's path has one of another installer's names, the alpha's
+    /// [`ALPHA_NAMES`], which the launcher would write in making the folders down to the
+    /// destination or the files below: in any ASCII letter case, as Windows would make the
+    /// folder, and, for a folder that is there, by its full name where the path names it by a
+    /// short alias.
+    ReservedName {
+        /// The name, as that installer spells it.
         name: &'static str,
     },
     /// Nothing on the destination's path is there, its root included, as on a drive that does not
@@ -152,8 +153,9 @@ pub enum Blocker {
         /// The installation's folder, the nearest above the destination.
         path: PathBuf,
     },
-    /// The destination holds the alpha installer's names, by which a folder it installed is known.
-    AlphaInstall {
+    /// The destination holds another installer's names, the alpha's, by which a folder it installed
+    /// is known.
+    OtherInstaller {
         /// The names it holds, as [`alpha_markers`](crate::alpha_markers) gives them.
         markers: Vec<&'static str>,
     },
@@ -201,12 +203,12 @@ impl Blocker {
     pub fn rule(&self) -> &'static str {
         match self {
             Blocker::Unsupported { .. } => "unsupported",
-            Blocker::AlphaName { .. } => "alphaName",
+            Blocker::ReservedName { .. } => "reservedName",
             Blocker::Unreachable { .. } => "unreachable",
             Blocker::NotDirectory { .. } => "notDirectory",
             Blocker::Links { .. } => "links",
             Blocker::InsideInstallation { .. } => "insideInstallation",
-            Blocker::AlphaInstall { .. } => "alphaInstall",
+            Blocker::OtherInstaller { .. } => "otherInstaller",
             Blocker::Collision { .. } => "collision",
             Blocker::TooLong { .. } => "tooLong",
             Blocker::NotWritable { .. } => "notWritable",
@@ -234,9 +236,9 @@ impl fmt::Display for Blocker {
                 "This system runs x64 programs only through emulation: native machine \
                  0x{native_machine:04X}"
             ),
-            Blocker::AlphaName { name } => write!(
+            Blocker::ReservedName { name } => write!(
                 formatter,
-                "The destination's path holds the alpha installer's name {name}, which the \
+                "The destination's path holds another installer's name {name}, which the \
                  launcher never writes"
             ),
             Blocker::Unreachable { path } => write!(
@@ -257,9 +259,9 @@ impl fmt::Display for Blocker {
                 "The destination lies inside an installation, whose folder holds {STATE_DIR}: {}",
                 path.display()
             ),
-            Blocker::AlphaInstall { markers } => write!(
+            Blocker::OtherInstaller { markers } => write!(
                 formatter,
-                "The folder holds an alpha installation: {}",
+                "The folder holds another installer's installation: {}",
                 markers.join(", ")
             ),
             Blocker::Collision { names } => write!(
@@ -628,7 +630,7 @@ fn judge_into(
 ) -> Result<(), DestinationError> {
     let path = report.path.clone();
     if let Some(name) = alpha_name_in(&path) {
-        report.blockers.push(Blocker::AlphaName { name });
+        report.blockers.push(Blocker::ReservedName { name });
         return Ok(());
     }
     let nearest = match nearest_existing(&path) {
@@ -668,7 +670,7 @@ fn judge_into(
         let full = platform::long_path(&nearest)
             .map_err(|source| DestinationError::io(&nearest, source))?;
         if let Some(name) = alpha_name_in(&full) {
-            report.blockers.push(Blocker::AlphaName { name });
+            report.blockers.push(Blocker::ReservedName { name });
             return Ok(());
         }
     }
@@ -682,7 +684,7 @@ fn judge_into(
         let held = names_in(&path).map_err(|source| DestinationError::io(&path, source))?;
         let markers = markers_among(&held);
         if !markers.is_empty() {
-            report.blockers.push(Blocker::AlphaInstall { markers });
+            report.blockers.push(Blocker::OtherInstaller { markers });
             return Ok(());
         }
         let held: Vec<String> = held.iter().map(|name| upper_case(name)).collect();
@@ -1523,7 +1525,7 @@ mod tests {
                 install_game(&plan, &mut image, &mut launcher, &mut told, &job).unwrap_err();
             let recovered = recover_install(&destination, &running, &mut told, &job).unwrap();
             drop(held);
-            let blocker = Blocker::AlphaInstall {
+            let blocker = Blocker::OtherInstaller {
                 markers: vec![name],
             };
             assert_eq!(report.blockers, slice::from_ref(&blocker), "{odd}");
@@ -1572,7 +1574,7 @@ mod tests {
         let cases = [
             (
                 alpha.clone(),
-                Blocker::AlphaInstall {
+                Blocker::OtherInstaller {
                     markers: vec!["installation.json"],
                 },
             ),
@@ -1649,7 +1651,7 @@ mod tests {
             let report = judge(&destination);
             assert_eq!(
                 report.blockers,
-                [Blocker::AlphaName { name }],
+                [Blocker::ReservedName { name }],
                 "{}",
                 destination.display()
             );
@@ -1719,7 +1721,7 @@ mod tests {
             let report = judge(&destination);
             assert_eq!(
                 report.blockers,
-                [Blocker::AlphaName {
+                [Blocker::ReservedName {
                     name: ".gdl-update"
                 }],
                 "{}",
@@ -2578,11 +2580,11 @@ mod tests {
                     .to_owned(),
             ),
             (
-                Blocker::AlphaName {
+                Blocker::ReservedName {
                     name: ".gdl-update",
                 },
-                "alphaName",
-                "The destination's path holds the alpha installer's name .gdl-update, which the \
+                "reservedName",
+                "The destination's path holds another installer's name .gdl-update, which the \
                  launcher never writes"
                     .to_owned(),
             ),
@@ -2610,11 +2612,13 @@ mod tests {
                 ),
             ),
             (
-                Blocker::AlphaInstall {
+                Blocker::OtherInstaller {
                     markers: vec!["installation.json", ".gdl-update"],
                 },
-                "alphaInstall",
-                "The folder holds an alpha installation: installation.json, .gdl-update".to_owned(),
+                "otherInstaller",
+                "The folder holds another installer's installation: installation.json, \
+                 .gdl-update"
+                    .to_owned(),
             ),
             (
                 Blocker::Collision {

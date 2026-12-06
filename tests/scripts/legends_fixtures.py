@@ -425,7 +425,7 @@ N64_PATH_CASES = [
     # Taken by the extractor, refused by the launcher.
     ("/a\x7fb", "unsafePath", "control", 1),
     ("/CON .txt", "unsafePath", "deviceName", 4),
-    ("/x/installation.json", "unsafePath", "alphaName", 3),
+    ("/x/installation.json", "unsafePath", "reservedName", 3),
     ("/" + "a" * 201, "unsafePath", "componentTooLong", 2),
     ("/" + "a" * 115 + "/" + "b" * 115, "unsafePath", "pathTooLong", 2),
     # Refused by both.
@@ -553,8 +553,8 @@ DREAMCAST_NAME_CASES = [
     # Taken by the extractor, refused by the launcher.
     ("a\x7fb", "control", 1),
     ("a" * 201, "componentTooLong", 2),
-    ("INSTALLATION.JSON", "alphaName", 3),
-    (".gdl-update", "alphaName", 3),
+    ("INSTALLATION.JSON", "reservedName", 3),
+    (".gdl-update", "reservedName", 3),
     ("CON .bin", "deviceName", 4),
     ("CON .X", "deviceName", 4),
     ("COM\u00b9.bin", "deviceName", 5),

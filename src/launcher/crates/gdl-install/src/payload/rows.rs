@@ -509,7 +509,7 @@ mod tests {
             (b"data/aux.json", ("data/aux.json", NameRule::DeviceName)),
             (
                 b"lib/.gdl-update.lock",
-                ("lib/.gdl-update.lock", NameRule::AlphaName),
+                ("lib/.gdl-update.lock", NameRule::ReservedName),
             ),
         ] {
             let mut entry = RawEntry::stored("x", b"");

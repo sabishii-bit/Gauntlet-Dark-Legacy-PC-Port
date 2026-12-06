@@ -141,7 +141,7 @@ fn inspected_default(
 }
 
 fn has_alpha(inspection: &Inspection) -> bool {
-    inspection.state == FolderState::AlphaInstall || !inspection.alpha_markers.is_empty()
+    inspection.state == FolderState::OtherInstaller || !inspection.alpha_markers.is_empty()
 }
 
 fn free(inspection: &Inspection) -> bool {
@@ -304,7 +304,7 @@ mod tests {
         .unwrap();
         assert_eq!(chosen.folder, explicit);
         assert_eq!(chosen.by, StartedBy::Directory);
-        assert_mode(&chosen, None, Mode::AlphaFolder);
+        assert_mode(&chosen, None, Mode::OtherInstallerFolder);
     }
 
     #[test]
@@ -515,7 +515,7 @@ mod tests {
             let mut inspection = seed.clone();
             inspection.path = folder.to_str().unwrap().into();
             if folder != numbered(dir.path(), MAX_DEFAULT_NUMBER) {
-                inspection.state = FolderState::AlphaInstall;
+                inspection.state = FolderState::OtherInstaller;
                 inspection.alpha_markers.push("installation.json");
             }
             inspection
@@ -528,7 +528,7 @@ mod tests {
         calls.borrow_mut().clear();
         let full = |folder: &Path| {
             let mut inspection = look(folder);
-            inspection.state = FolderState::AlphaInstall;
+            inspection.state = FolderState::OtherInstaller;
             inspection.alpha_markers = vec!["installation.json"];
             inspection
         };
@@ -555,7 +555,7 @@ mod tests {
             (FolderState::Absent, false),
             (FolderState::Empty, false),
             (FolderState::NotInstalled, false),
-            (FolderState::AlphaInstall, false),
+            (FolderState::OtherInstaller, false),
             (FolderState::Links, false),
             (FolderState::Unreadable, false),
             (FolderState::NotDirectory, false),
@@ -583,7 +583,7 @@ mod tests {
                     inspection
                 })
                 .unwrap();
-                let expected = if (holds || journals) && state != FolderState::AlphaInstall {
+                let expected = if (holds || journals) && state != FolderState::OtherInstaller {
                     StartedBy::OwnFolder
                 } else {
                     StartedBy::Default

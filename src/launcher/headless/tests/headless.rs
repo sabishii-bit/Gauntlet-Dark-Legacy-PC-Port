@@ -413,10 +413,10 @@ fn inspect_reports_json() {
     fs::create_dir(&alpha).unwrap();
     make_alpha_markers(&alpha, &["installation.json", ".gdl-update.lock"]).unwrap();
     let report = inspect_json(&alpha);
-    assert_eq!(report["state"], "alphaInstall");
-    assert_eq!(report["code"], "folder.alphaInstall");
+    assert_eq!(report["state"], "otherInstaller");
+    assert_eq!(report["code"], "folder.otherInstaller");
     assert_eq!(
-        report["alphaMarkers"],
+        report["otherInstallerMarkers"],
         json!(["installation.json", ".gdl-update.lock"])
     );
 }
@@ -563,9 +563,10 @@ fn check_folder_reports_an_alpha_folder_and_a_file() {
     for (folder, code, rule, detail) in [
         (
             &alpha,
-            "folder.alphaInstall",
-            "alphaInstall",
-            "The folder holds an alpha installation: installation.json, .gdl-update.lock",
+            "folder.otherInstaller",
+            "otherInstaller",
+            "The folder holds another installer's installation: installation.json, \
+             .gdl-update.lock",
         ),
         (
             &file,

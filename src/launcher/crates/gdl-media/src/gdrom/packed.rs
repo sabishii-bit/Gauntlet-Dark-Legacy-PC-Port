@@ -620,7 +620,7 @@ mod tests {
             ("", "empty"),
             ("a\tb", "control"),
             ("a\u{7f}b", "control"),
-            ("installation.json", "alphaName"),
+            ("installation.json", "reservedName"),
             ("aux.wad", "deviceName"),
             ("a.", "trailingDotOrSpace"),
         ];

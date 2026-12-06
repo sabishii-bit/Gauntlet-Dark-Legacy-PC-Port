@@ -28,7 +28,7 @@ pub enum Mode {
     Launch,
     Recover,
     Invalid,
-    AlphaFolder,
+    OtherInstallerFolder,
 }
 
 /// What the session knows of a folder besides its inspection.
@@ -114,8 +114,8 @@ fn classify(
         FolderState::Absent | FolderState::Empty | FolderState::NotInstalled => {
             (Mode::Install, false, None)
         }
-        FolderState::AlphaInstall => (
-            Mode::AlphaFolder,
+        FolderState::OtherInstaller => (
+            Mode::OtherInstallerFolder,
             false,
             Some(state_problem(inspection, facts, context)),
         ),
@@ -285,7 +285,7 @@ fn state_problem(
         }
     }
     let args = match inspection.state {
-        FolderState::AlphaInstall => BTreeMap::from([(
+        FolderState::OtherInstaller => BTreeMap::from([(
             "markers",
             ArgValue::Text(inspection.alpha_markers.join(", ")),
         )]),
@@ -376,9 +376,9 @@ mod tests {
                 (FolderState::Pending, Mode::Recover, None, true, false),
                 (FolderState::Installed, Mode::Launch, None, true, true),
                 (
-                    FolderState::AlphaInstall,
-                    Mode::AlphaFolder,
-                    Some("folder.alphaInstall"),
+                    FolderState::OtherInstaller,
+                    Mode::OtherInstallerFolder,
+                    Some("folder.otherInstaller"),
                     false,
                     false,
                 ),
@@ -869,15 +869,15 @@ mod tests {
 
     #[test]
     fn an_alpha_folder_chosen_as_an_installation_is_w14_and_as_a_destination_a_notice() {
-        let mut inspection = inspection(FolderState::AlphaInstall);
+        let mut inspection = inspection(FolderState::OtherInstaller);
         inspection.alpha_markers = vec!["installation.json", ".gdl-update.lock"];
         for purpose in PURPOSES {
             let view = folder_view(&inspection, &FolderFacts::default(), purpose);
-            assert_eq!(view.mode, Mode::AlphaFolder);
+            assert_eq!(view.mode, Mode::OtherInstallerFolder);
             assert!(!view.can_play && !view.can_change);
             let problem = view.problem.unwrap();
-            assert_eq!(problem.code, "folder.alphaInstall");
-            assert_eq!(problem.rule, "alphaInstall");
+            assert_eq!(problem.code, "folder.otherInstaller");
+            assert_eq!(problem.rule, "otherInstaller");
             assert_eq!(
                 problem.args,
                 BTreeMap::from([(

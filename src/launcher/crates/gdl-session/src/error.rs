@@ -525,7 +525,7 @@ impl LauncherError {
                 "nativeMachine",
                 ArgValue::Number(i64::from(*native_machine)),
             )]),
-            Blocker::AlphaName { name } => {
+            Blocker::ReservedName { name } => {
                 BTreeMap::from([("name", ArgValue::Text((*name).into()))])
             }
             Blocker::Unreachable { path }
@@ -535,7 +535,7 @@ impl LauncherError {
             | Blocker::NotWritable { path }
             | Blocker::IgnoresCase { path }
             | Blocker::Noexec { path } => BTreeMap::from([("path", ArgValue::Text(shown(path)))]),
-            Blocker::AlphaInstall { markers } => {
+            Blocker::OtherInstaller { markers } => {
                 BTreeMap::from([("markers", ArgValue::Text(markers.join(", ")))])
             }
             Blocker::Collision { names } => {
@@ -2576,11 +2576,11 @@ pub(crate) mod tests {
                 }),
             ),
             (
-                Blocker::AlphaName {
+                Blocker::ReservedName {
                     name: "installation.json",
                 },
                 json!({
-                    "code": "folder.alphaInstall", "rule": "alphaName", "args": {"name": "installation.json"},
+                    "code": "folder.otherInstaller", "rule": "reservedName", "args": {"name": "installation.json"},
                 }),
             ),
             (
@@ -2608,11 +2608,11 @@ pub(crate) mod tests {
                 }),
             ),
             (
-                Blocker::AlphaInstall {
+                Blocker::OtherInstaller {
                     markers: vec!["installation.json", ".gdl-update.lock"],
                 },
                 json!({
-                    "code": "folder.alphaInstall", "rule": "alphaInstall",
+                    "code": "folder.otherInstaller", "rule": "otherInstaller",
                     "args": {"markers": "installation.json, .gdl-update.lock"},
                 }),
             ),

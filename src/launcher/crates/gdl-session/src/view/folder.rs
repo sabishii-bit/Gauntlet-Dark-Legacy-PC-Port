@@ -75,7 +75,7 @@ pub struct InspectionView {
     pub path: String,
     pub state: &'static str,
     pub detail: Option<String>,
-    pub alpha_markers: Vec<&'static str>,
+    pub other_installer_markers: Vec<&'static str>,
     pub journals: Vec<String>,
     pub cleanup_pending: bool,
     pub expansion_jobs: Vec<&'static str>,
@@ -89,7 +89,7 @@ impl From<&Inspection> for InspectionView {
             path: shown(Path::new(&inspection.path)),
             state: inspection.state.as_str(),
             detail: inspection.detail.clone(),
-            alpha_markers: inspection.alpha_markers.clone(),
+            other_installer_markers: inspection.alpha_markers.clone(),
             journals: inspection.journals.clone(),
             cleanup_pending: inspection.cleanup_pending,
             expansion_jobs: inspection
@@ -193,7 +193,7 @@ mod tests {
             (Mode::Launch, "launch"),
             (Mode::Recover, "recover"),
             (Mode::Invalid, "invalid"),
-            (Mode::AlphaFolder, "alphaFolder"),
+            (Mode::OtherInstallerFolder, "otherInstallerFolder"),
         ] {
             assert_eq!(serde_json::to_value(mode).unwrap(), name);
         }
@@ -247,7 +247,7 @@ mod tests {
                 },
                 "inspection": {
                     "path": path, "state": "absent", "detail": null,
-                    "alphaMarkers": [], "journals": [], "cleanupPending": false,
+                    "otherInstallerMarkers": [], "journals": [], "cleanupPending": false,
                     "expansionJobs": [], "unknownNames": [], "installation": null,
                 },
             }),
@@ -280,7 +280,7 @@ mod tests {
                 "folders": null,
                 "inspection": {
                     "path": path, "state": "empty", "detail": null,
-                    "alphaMarkers": [], "journals": [], "cleanupPending": false,
+                    "otherInstallerMarkers": [], "journals": [], "cleanupPending": false,
                     "expansionJobs": [], "unknownNames": [], "installation": null,
                 },
             }),
@@ -423,7 +423,7 @@ mod tests {
             (FolderState::Links, "links"),
             (FolderState::Unreadable, "unreadable"),
             (FolderState::JournalUnreadable, "journalUnreadable"),
-            (FolderState::AlphaInstall, "alphaInstall"),
+            (FolderState::OtherInstaller, "otherInstaller"),
             (FolderState::Empty, "empty"),
             (FolderState::NotInstalled, "notInstalled"),
             (FolderState::Pending, "pending"),
@@ -462,7 +462,7 @@ mod tests {
                 "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
                 "state": "newerLauncher",
                 "detail": "receipt.json: minLauncher 9.0.0, schema 1",
-                "alphaMarkers": ["installation.json"],
+                "otherInstallerMarkers": ["installation.json"],
                 "journals": ["update.json"],
                 "cleanupPending": true,
                 "expansionJobs": ["n64", "dreamcast"],
@@ -482,7 +482,7 @@ mod tests {
             serde_json::to_value(InspectionView::from(&inspection(FolderState::Absent))).unwrap(),
             json!({
                 "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
-                "state": "absent", "detail": null, "alphaMarkers": [], "journals": [],
+                "state": "absent", "detail": null, "otherInstallerMarkers": [], "journals": [],
                 "cleanupPending": false, "expansionJobs": [], "unknownNames": [],
                 "installation": null,
             }),

@@ -79,10 +79,10 @@ const FOLDER_IGNORES_CASE: &str = "folder.ignoresCase";
 /// mount does.
 const FOLDER_NOEXEC: &str = "folder.noexec";
 
-/// The folder holds an installation that the alpha's installer made, which the launcher leaves as
-/// it is, or the path chosen holds one of the names by which the launcher knows such an
+/// The folder holds an installation that another installer, the alpha's, made, which the launcher
+/// leaves as it is, or the path chosen holds one of the names by which the launcher knows such an
 /// installation, which it never writes.
-const FOLDER_ALPHA_INSTALL: &str = "folder.alphaInstall";
+const FOLDER_OTHER_INSTALLER: &str = "folder.otherInstaller";
 
 /// Something is already where the launcher was to put what it made, and the launcher never
 /// replaces what it did not make. An expansion's install shows it too when a name the launcher
@@ -347,7 +347,7 @@ pub const CODES: [&str; 66] = [
     FOLDER_NOT_WRITABLE,
     FOLDER_IGNORES_CASE,
     FOLDER_NOEXEC,
-    FOLDER_ALPHA_INSTALL,
+    FOLDER_OTHER_INSTALLER,
     FOLDER_COLLISION,
     FOLDER_INSIDE_INSTALLATION,
     PATH_TOO_LONG,
@@ -474,7 +474,7 @@ pub fn actions(code: &str, rule: &str, context: ActionContext) -> &'static [Acti
             _,
             _,
         ) => &[ChooseFolder, UseDefaultFolder],
-        (FOLDER_ALPHA_INSTALL, _, _) => &[UseDefaultFolder, ChooseFolder],
+        (FOLDER_OTHER_INSTALLER, _, _) => &[UseDefaultFolder, ChooseFolder],
         (FOLDER_COLLISION, _, _) => &[UseSuggestedFolder, UseDefaultFolder, ChooseFolder],
         (LOCK_BUSY | GAME_RUNNING, _, _) => &[Stop],
         (
@@ -575,10 +575,10 @@ pub(crate) const ARGUMENT_SCHEMAS: &[ArgumentSchema] = &[
         "unsupported",
         &[("nativeMachine", ArgType::Count)],
     ),
-    arguments(FOLDER_ALPHA_INSTALL, "alphaName", NAME_ARGS),
+    arguments(FOLDER_OTHER_INSTALLER, "reservedName", NAME_ARGS),
     arguments(
-        FOLDER_ALPHA_INSTALL,
-        "alphaInstall",
+        FOLDER_OTHER_INSTALLER,
+        "otherInstaller",
         &[("markers", ArgType::Names)],
     ),
     arguments(FOLDER_NOT_DIRECTORY, "unreachable", PATH_ARGS),
@@ -997,16 +997,16 @@ pub fn folder(error: &FolderError) -> &'static str {
 }
 
 /// The code of what refuses an install into a folder. A path that holds one of the names by which
-/// the launcher knows an alpha installation is `folder.alphaInstall`, as a folder that holds such
-/// an installation is, since the launcher writes none of those names; a path with nothing on it
-/// there, its drive included, is `folder.notDirectory`, as one that leads to a file is; and a
-/// volume found too small before anything is written is `space.insufficient`, where a write that
-/// found no room is `space.ranOut`. A system that runs the launcher only by emulating it, which a
-/// plan lists among the folder's findings, is `system.unsupported`.
+/// the launcher knows another installer's installation is `folder.otherInstaller`, as a folder
+/// that holds such an installation is, since the launcher writes none of those names; a path with
+/// nothing on it there, its drive included, is `folder.notDirectory`, as one that leads to a file
+/// is; and a volume found too small before anything is written is `space.insufficient`, where a
+/// write that found no room is `space.ranOut`. A system that runs the launcher only by emulating
+/// it, which a plan lists among the folder's findings, is `system.unsupported`.
 pub fn blocker(blocker: &Blocker) -> &'static str {
     match blocker {
         Blocker::Unsupported { .. } => SYSTEM_UNSUPPORTED,
-        Blocker::AlphaName { .. } | Blocker::AlphaInstall { .. } => FOLDER_ALPHA_INSTALL,
+        Blocker::ReservedName { .. } | Blocker::OtherInstaller { .. } => FOLDER_OTHER_INSTALLER,
         Blocker::Unreachable { .. } | Blocker::NotDirectory { .. } => FOLDER_NOT_DIRECTORY,
         Blocker::Links { .. } => FOLDER_LINKS,
         Blocker::InsideInstallation { .. } => FOLDER_INSIDE_INSTALLATION,
@@ -1251,7 +1251,7 @@ pub fn state(state: FolderState) -> Option<&'static str> {
         FolderState::Links => Some(FOLDER_LINKS),
         FolderState::Unreadable => Some(IO_FAILED),
         FolderState::JournalUnreadable => Some(JOURNAL_UNREADABLE),
-        FolderState::AlphaInstall => Some(FOLDER_ALPHA_INSTALL),
+        FolderState::OtherInstaller => Some(FOLDER_OTHER_INSTALLER),
         FolderState::ReceiptInvalid => Some(INSTALL_RECEIPT_INVALID),
         FolderState::OtherPlatform => Some(INSTALL_OTHER_PLATFORM),
         FolderState::GameMissing => Some(GAME_MISSING),
@@ -1379,11 +1379,11 @@ pub fn extract(error: &ExtractError) -> Report {
 /// launcher takes, or whose folder is not there or is no folder, is `folder.notDirectory`; one
 /// that is there already `folder.collision`; one with a link on its path `folder.links`; one in an
 /// installation, or in a folder being made into one, `folder.insideInstallation`, and one in an
-/// alpha installation `folder.alphaInstall`; and a failure to look at its path, or at what a
-/// folder above it holds, `io.failed`. A dump for another console than the expansion's is
-/// `source.wrongSlot`, and one refused for its container reports what [`dump_refusal`] gives the
-/// refusal. A reader's failure reports what [`media`] gives it, the extraction's what [`extract`]
-/// gives it, and the staging's what [`files`] gives it.
+/// installation another installer made `folder.otherInstaller`; and a failure to look at its
+/// path, or at what a folder above it holds, `io.failed`. A dump for another console than the
+/// expansion's is `source.wrongSlot`, and one refused for its container reports what
+/// [`dump_refusal`] gives the refusal. A reader's failure reports what [`media`] gives it, the
+/// extraction's what [`extract`] gives it, and the staging's what [`files`] gives it.
 pub fn extraction(error: &ExtractionError) -> Report {
     match error {
         ExtractionError::OutputName { .. } | ExtractionError::OutputParent { .. } => {
@@ -1392,7 +1392,7 @@ pub fn extraction(error: &ExtractionError) -> Report {
         ExtractionError::OutputExists { .. } => Report::Error(FOLDER_COLLISION),
         ExtractionError::OutputLinks { .. } => Report::Error(FOLDER_LINKS),
         ExtractionError::InsideInstallation { .. } => Report::Error(FOLDER_INSIDE_INSTALLATION),
-        ExtractionError::AlphaInstallation { .. } => Report::Error(FOLDER_ALPHA_INSTALL),
+        ExtractionError::OtherInstallation { .. } => Report::Error(FOLDER_OTHER_INSTALLER),
         ExtractionError::Io { .. } => Report::Error(IO_FAILED),
         ExtractionError::WrongSlot { .. } => Report::Error(SOURCE_WRONG_SLOT),
         ExtractionError::Refused { refusal } => Report::Error(dump_refusal(*refusal)),
@@ -2039,7 +2039,7 @@ pub(crate) mod tests {
         (FolderState::Links, Some("folder.links")),
         (FolderState::Unreadable, Some("io.failed")),
         (FolderState::JournalUnreadable, Some("journal.unreadable")),
-        (FolderState::AlphaInstall, Some("folder.alphaInstall")),
+        (FolderState::OtherInstaller, Some("folder.otherInstaller")),
         (FolderState::Empty, None),
         (FolderState::NotInstalled, None),
         (FolderState::Pending, None),
@@ -2720,7 +2720,10 @@ pub(crate) mod tests {
                 ],
                 &[ChooseFolder, UseDefaultFolder],
             ),
-            (&["folder.alphaInstall"], &[UseDefaultFolder, ChooseFolder]),
+            (
+                &["folder.otherInstaller"],
+                &[UseDefaultFolder, ChooseFolder],
+            ),
             (
                 &["folder.collision"],
                 &[UseSuggestedFolder, UseDefaultFolder, ChooseFolder],
@@ -2937,10 +2940,10 @@ pub(crate) mod tests {
         vec![
             (Blocker::from(unsupported), "system.unsupported"),
             (
-                Blocker::AlphaName {
+                Blocker::ReservedName {
                     name: ALPHA_NAMES[0],
                 },
-                "folder.alphaInstall",
+                "folder.otherInstaller",
             ),
             (Blocker::Unreachable { path: path() }, "folder.notDirectory"),
             (
@@ -2953,10 +2956,10 @@ pub(crate) mod tests {
                 "folder.insideInstallation",
             ),
             (
-                Blocker::AlphaInstall {
+                Blocker::OtherInstaller {
                     markers: vec![ALPHA_NAMES[0]],
                 },
-                "folder.alphaInstall",
+                "folder.otherInstaller",
             ),
             (
                 Blocker::Collision {
@@ -3534,11 +3537,11 @@ pub(crate) mod tests {
                 Report::Error("folder.insideInstallation"),
             ),
             (
-                ExtractionError::AlphaInstallation {
+                ExtractionError::OtherInstallation {
                     path: path(),
                     name: "installation.json",
                 },
-                Report::Error("folder.alphaInstall"),
+                Report::Error("folder.otherInstaller"),
             ),
             (
                 ExtractionError::Io {
@@ -4851,9 +4854,9 @@ pub(crate) mod tests {
                 "an alpha installer's name",
                 top.join(ALPHA_NAMES[2]).join("game"),
                 0,
-                "folder.alphaInstall",
+                "folder.otherInstaller",
             ),
-            ("an alpha installation", alpha, 0, "folder.alphaInstall"),
+            ("an alpha installation", alpha, 0, "folder.otherInstaller"),
             ("a file", file, 0, "folder.notDirectory"),
             ("a link", link.join("game"), 0, "folder.links"),
             (

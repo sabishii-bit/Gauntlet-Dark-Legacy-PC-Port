@@ -409,7 +409,7 @@ fn blockers() -> Vec<Blocker> {
         Blocker::Unsupported {
             native_machine: 0xaa64,
         },
-        Blocker::AlphaName {
+        Blocker::ReservedName {
             name: ".gdl-install.lock",
         },
         Blocker::Unreachable {
@@ -424,7 +424,7 @@ fn blockers() -> Vec<Blocker> {
         Blocker::InsideInstallation {
             path: FOLDER.into(),
         },
-        Blocker::AlphaInstall {
+        Blocker::OtherInstaller {
             markers: vec!["installation.json"],
         },
         Blocker::Collision {
@@ -1310,7 +1310,7 @@ fn problem_states() -> Vec<PageState> {
         ("links", FolderState::Links),
         ("notDirectory", FolderState::NotDirectory),
         ("missingDrive", FolderState::Absent),
-        ("alphaInstall", FolderState::AlphaInstall),
+        ("otherInstaller", FolderState::OtherInstaller),
         ("olderRecoverUpdate", FolderState::Pending),
     ] {
         let mut inspection = inspection(kind);
@@ -1329,7 +1329,7 @@ fn problem_states() -> Vec<PageState> {
                     executable: format!(r"{FOLDER}\GauntletDarkLegacy.exe").into(),
                 })
             }
-            FolderState::AlphaInstall => inspection.alpha_markers = vec!["installation.json"],
+            FolderState::OtherInstaller => inspection.alpha_markers = vec!["installation.json"],
             FolderState::Pending => {
                 inspection.installation = installed_inspection().installation;
                 let installed = inspection.installation.as_mut().unwrap();
@@ -1942,7 +1942,10 @@ pub fn vocabulary() -> Value {
         ("folder.notDirectory", &["unreachable"][..]),
         ("launcher.older", &["recoverUpdate"][..]),
         ("source.damaged", &["tooManyTracks"][..]),
-        ("folder.alphaInstall", &["alphaName", "alphaInstall"][..]),
+        (
+            "folder.otherInstaller",
+            &["reservedName", "otherInstaller"][..],
+        ),
         ("io.failed", &["otherVolume", "prefsBusy"][..]),
         ("payload.damaged", &["noRuntime"][..]),
         ("folder.collision", &["collision", "present", "exists"][..]),
@@ -2051,7 +2054,7 @@ pub fn vocabulary() -> Value {
         "knownFolders": ([KnownFolder::Documents, KnownFolder::Desktop, KnownFolder::Pictures,
             KnownFolder::Videos, KnownFolder::Music].map(KnownFolder::as_str)),
         "modes": [Mode::Install, Mode::Update, Mode::OlderLauncher, Mode::Launch, Mode::Recover,
-            Mode::Invalid, Mode::AlphaFolder],
+            Mode::Invalid, Mode::OtherInstallerFolder],
         "holds": ([Hold::GameRunning, Hold::LockBusy].map(Hold::resumes_when)),
         "args": args,
         "noticeArgs": notice_args,
@@ -2074,6 +2077,10 @@ mod tests {
 
     const STATES_GOLDEN: &str = include_str!("../tests/data/page-states.json");
     const VOCABULARY_GOLDEN: &str = include_str!("../tests/data/vocabulary.json");
+    const IPC_SHAPES_GOLDEN: &str = include_str!("../tests/data/ipc-shapes.json");
+
+    /// The word no machine name the window can print may hold, in any letter case.
+    const UNPRINTED_WORD: &str = "alpha";
 
     fn golden<T: Serialize>(value: &T, expected: &str, name: &str) {
         let actual = format!("{}\n", serde_json::to_string_pretty(value).unwrap());
@@ -2098,6 +2105,58 @@ mod tests {
     #[test]
     fn the_vocabulary_is_the_committed_golden() {
         golden(&vocabulary(), VOCABULARY_GOLDEN, "vocabulary");
+    }
+
+    /// Every key and every text of `value`, at any depth, that holds [`UNPRINTED_WORD`] in any
+    /// letter case, each by its trail below `trail`.
+    fn naming_the_alpha(value: &Value, trail: &str, found: &mut Vec<String>) {
+        let names = |text: &str| text.to_ascii_lowercase().contains(UNPRINTED_WORD);
+        match value {
+            Value::String(text) if names(text) => found.push(format!("{trail}: {text}")),
+            Value::Array(values) => {
+                for (index, value) in values.iter().enumerate() {
+                    naming_the_alpha(value, &format!("{trail}[{index}]"), found);
+                }
+            }
+            Value::Object(object) => {
+                for (key, value) in object {
+                    let trail = format!("{trail}.{key}");
+                    if names(key) {
+                        found.push(trail.clone());
+                    }
+                    naming_the_alpha(value, &trail, found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn no_wire_name_names_the_alpha() {
+        // The page prints codes, rules, states, modes and an inspection's keys in its technical
+        // details, so none of the machine words it is given, nor any value of a state or a
+        // command's shape, names the alpha.
+        for (name, golden) in [
+            ("vocabulary", VOCABULARY_GOLDEN),
+            ("page-states", STATES_GOLDEN),
+            ("ipc-shapes", IPC_SHAPES_GOLDEN),
+        ] {
+            let value: Value = serde_json::from_str(golden).unwrap();
+            let mut found = Vec::new();
+            naming_the_alpha(&value, name, &mut found);
+            assert!(found.is_empty(), "{name} names the alpha: {found:?}");
+        }
+        // The walk finds the word in a key and in a text at any depth, in any letter case.
+        let mut found = Vec::new();
+        let named = json!({"rules": [{"Alpha": 1}, "folder.ALPHAInstall"], "mode": "launch"});
+        naming_the_alpha(&named, "named", &mut found);
+        assert_eq!(
+            found,
+            [
+                "named.rules[0].Alpha",
+                "named.rules[1]: folder.ALPHAInstall"
+            ]
+        );
     }
 
     #[test]
@@ -2176,7 +2235,7 @@ mod tests {
             Mode::Launch,
             Mode::Recover,
             Mode::Invalid,
-            Mode::AlphaFolder,
+            Mode::OtherInstallerFolder,
         ] {
             assert!(
                 states.iter().any(|state| state.session.start.mode == mode
@@ -2298,7 +2357,7 @@ mod tests {
             "w14-links",
             "w14-notDirectory",
             "w14-missingDrive",
-            "w14-alphaInstall",
+            "w14-otherInstaller",
             "w14-olderRecoverUpdate",
             "w14-locate-none",
             "w15a",

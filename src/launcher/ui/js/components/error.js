@@ -59,13 +59,6 @@ const ARGUMENT_TYPES = Object.freeze({
     common: {"available": "bytes", "freed": "bytes", "needed": "bytes"},
     rules: {},
   },
-  "folder.alphaInstall": {
-    common: {},
-    rules: {
-      "alphaInstall": {"markers": "names"},
-      "alphaName": {"name": "text"},
-    },
-  },
   "folder.cloudSynced": {
     common: {"path": "path"},
     rules: {},
@@ -108,6 +101,13 @@ const ARGUMENT_TYPES = Object.freeze({
     common: {"path": "path"},
     rules: {
       "executableNotWritable": {"path": "path"},
+    },
+  },
+  "folder.otherInstaller": {
+    common: {},
+    rules: {
+      "otherInstaller": {"markers": "names"},
+      "reservedName": {"name": "text"},
     },
   },
   "folder.protected": {

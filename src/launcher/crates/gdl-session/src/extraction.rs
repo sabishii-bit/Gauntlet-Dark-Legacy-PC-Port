@@ -160,16 +160,16 @@ pub enum ExtractionError {
         /// The installation's folder.
         path: PathBuf,
     },
-    /// A folder above the output holds a name the alpha installer leaves, by which a folder it
-    /// installed into is known.
+    /// A folder above the output holds a name another installer, the alpha's, leaves, by which a
+    /// folder it installed into is known.
     #[error(
-        "the output lies in an alpha installation, whose folder holds {name}: {}",
+        "the output lies in another installer's installation, whose folder holds {name}: {}",
         .path.display()
     )]
-    AlphaInstallation {
+    OtherInstallation {
         /// The installation's folder.
         path: PathBuf,
-        /// The alpha installer's name it holds.
+        /// That installer's name it holds.
         name: &'static str,
     },
     /// Looking at the output's path, or at what a folder above it holds, failed.
@@ -225,7 +225,7 @@ impl ExtractionError {
             ExtractionError::OutputExists { .. } => "outputExists",
             ExtractionError::OutputLinks { .. } => "outputLinks",
             ExtractionError::InsideInstallation { .. } => "insideInstallation",
-            ExtractionError::AlphaInstallation { .. } => "alphaInstallation",
+            ExtractionError::OtherInstallation { .. } => "otherInstallation",
             ExtractionError::Io { .. } => "io",
             ExtractionError::WrongSlot { .. } => "wrongSlot",
             ExtractionError::Refused { refusal } => refusal.as_str(),
@@ -493,7 +493,7 @@ fn nothing_installed_above(
             source,
         })?;
         if let Some(&name) = markers.first() {
-            return Err(ExtractionError::AlphaInstallation {
+            return Err(ExtractionError::OtherInstallation {
                 path: shown(folder),
                 name,
             });
@@ -1030,7 +1030,7 @@ mod tests {
             ("x ", NameRule::TrailingDotOrSpace),
             (".gdl-launcher", NameRule::Reserved),
             (".GDL-Launcher", NameRule::Reserved),
-            ("installation.json", NameRule::AlphaName),
+            ("installation.json", NameRule::ReservedName),
             ("CON", NameRule::DeviceName),
             ("a\tb", NameRule::Control),
             (long.as_str(), NameRule::PathTooLong),
@@ -1194,13 +1194,13 @@ mod tests {
         for output in [alpha.join("legends"), alpha.join("sub").join("legends")] {
             let error = extract_as_script(Expansion::Dreamcast, &dump, &output).unwrap_err();
             match &error {
-                ExtractionError::AlphaInstallation { path, name } => {
+                ExtractionError::OtherInstallation { path, name } => {
                     assert_eq!((path, *name), (&alpha, "installation.json"));
                 }
                 other => panic!("{}: {other:?}", output.display()),
             }
-            assert_eq!(error.rule(), "alphaInstallation");
-            assert_eq!(code_of(&error), Report::Error("folder.alphaInstall"));
+            assert_eq!(error.rule(), "otherInstallation");
+            assert_eq!(code_of(&error), Report::Error("folder.otherInstaller"));
         }
         assert!(
             snapshot(&alpha).unwrap() == alpha_before,
@@ -1245,7 +1245,7 @@ mod tests {
         let sub = alpha.join("sub");
         let error = outside_installations(&given, |_| Ok(sub.clone())).unwrap_err();
         match &error {
-            ExtractionError::AlphaInstallation { path, name } => {
+            ExtractionError::OtherInstallation { path, name } => {
                 assert_eq!(
                     (path, *name),
                     (&strip_verbatim(&alpha), "installation.json")
@@ -1832,11 +1832,11 @@ mod tests {
                 "insideInstallation",
             ),
             (
-                ExtractionError::AlphaInstallation {
+                ExtractionError::OtherInstallation {
                     path: path.clone(),
                     name: "installation.json",
                 },
-                "alphaInstallation",
+                "otherInstallation",
             ),
             (
                 ExtractionError::Io {

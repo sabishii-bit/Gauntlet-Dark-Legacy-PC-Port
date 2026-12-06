@@ -2623,8 +2623,9 @@ struct InspectionView<'a> {
     /// What decided the state, as the inspection gives it: the refusal's text, paths and all, or
     /// the later launcher's state file with its stamp.
     detail: Option<&'a str>,
-    /// The alpha installer's names at the folder's top.
-    alpha_markers: &'a [&'static str],
+    /// Another installer's names at the folder's top: the alpha's, by which a folder it
+    /// installed is known.
+    other_installer_markers: &'a [&'static str],
     /// The journals of the jobs left unfinished in the folder.
     journals: &'a [String],
     /// Whether an update stands with its cleanup still to be finished, which the next start tries
@@ -2667,7 +2668,7 @@ impl<'a> InspectionView<'a> {
             state: inspection.state.as_str(),
             code: codes::state(inspection.state),
             detail: inspection.detail.as_deref(),
-            alpha_markers: &inspection.alpha_markers,
+            other_installer_markers: &inspection.alpha_markers,
             journals: &inspection.journals,
             cleanup_pending: inspection.cleanup_pending,
             unknown_names: &inspection.unknown_names,
@@ -2686,8 +2687,11 @@ impl<'a> InspectionView<'a> {
         ];
         lines.extend(self.code.map(|code| ("code", code.to_owned())));
         lines.extend(self.detail.map(|detail| ("detail", detail.to_owned())));
-        if !self.alpha_markers.is_empty() {
-            lines.push(("alphaMarkers", self.alpha_markers.join(LIST_SEPARATOR)));
+        if !self.other_installer_markers.is_empty() {
+            lines.push((
+                "otherInstallerMarkers",
+                self.other_installer_markers.join(LIST_SEPARATOR),
+            ));
         }
         if !self.journals.is_empty() {
             lines.push(("journals", self.journals.join(LIST_SEPARATOR)));
@@ -3079,7 +3083,7 @@ mod tests {
         "state",
         "code",
         "detail",
-        "alphaMarkers",
+        "otherInstallerMarkers",
         "journals",
         "cleanupPending",
         "unknownNames",
@@ -4778,7 +4782,7 @@ mod tests {
                 "state": "installed",
                 "code": null,
                 "detail": null,
-                "alphaMarkers": [],
+                "otherInstallerMarkers": [],
                 "journals": [],
                 "cleanupPending": false,
                 "unknownNames": [],
@@ -4916,16 +4920,16 @@ mod tests {
         assert_eq!(
             inspected(&alpha, false),
             format!(
-                "state: alphaInstall\npath: {}\ncode: folder.alphaInstall\n\
-                 alphaMarkers: installation.json, .gdl-update\ncleanupPending: no\n",
+                "state: otherInstaller\npath: {}\ncode: folder.otherInstaller\n\
+                 otherInstallerMarkers: installation.json, .gdl-update\ncleanupPending: no\n",
                 alpha.display()
             )
         );
         let parsed: Value = serde_json::from_str(&inspected(&alpha, true)).unwrap();
-        assert_eq!(parsed["state"], "alphaInstall");
-        assert_eq!(parsed["code"], "folder.alphaInstall");
+        assert_eq!(parsed["state"], "otherInstaller");
+        assert_eq!(parsed["code"], "folder.otherInstaller");
         assert_eq!(
-            parsed["alphaMarkers"],
+            parsed["otherInstallerMarkers"],
             json!(["installation.json", ".gdl-update"])
         );
         assert_eq!(parsed["installation"], Value::Null);
@@ -6353,7 +6357,7 @@ mod tests {
         // nearest entry included; one that found nothing on the path looked for that entry.
         let alpha = games.join(".gdl-update").join("game");
         let ended = DestinationReport {
-            blockers: vec![Blocker::AlphaName {
+            blockers: vec![Blocker::ReservedName {
                 name: ".gdl-update",
             }],
             ..blank_report(alpha.clone())
@@ -6363,7 +6367,7 @@ mod tests {
             report_lines(
                 &unprobed_head(&alpha, "unknown", "unknown".to_owned()),
                 &[
-                    "folder.alphaInstall (alphaName): The destination's path holds the alpha \
+                    "folder.otherInstaller (reservedName): The destination's path holds another \
                    installer's name .gdl-update, which the launcher never writes"
                 ]
             )
@@ -6546,8 +6550,8 @@ mod tests {
             (
                 &alpha,
                 there(&alpha),
-                "folder.alphaInstall (alphaInstall): The folder holds an alpha installation: \
-                 installation.json, .gdl-update",
+                "folder.otherInstaller (otherInstaller): The folder holds another installer's \
+                 installation: installation.json, .gdl-update",
             ),
             (
                 &file,
@@ -6557,7 +6561,7 @@ mod tests {
             (
                 &named,
                 unprobed_head(&named, "unknown", "unknown".to_owned()),
-                "folder.alphaInstall (alphaName): The destination's path holds the alpha \
+                "folder.otherInstaller (reservedName): The destination's path holds another \
                  installer's name .gdl-update, which the launcher never writes",
             ),
         ];

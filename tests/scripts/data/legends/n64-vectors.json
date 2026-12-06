@@ -240,7 +240,7 @@
       "path": "/x/installation.json",
       "python": null,
       "rule": "unsafePath",
-      "nameRule": "alphaName",
+      "nameRule": "reservedName",
       "deviation": 3
     },
     {

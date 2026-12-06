@@ -4688,7 +4688,7 @@ pub(crate) mod tests {
             ),
         ] {
             let context = destination.display().to_string();
-            let blocker = Blocker::AlphaName { name };
+            let blocker = Blocker::ReservedName { name };
             let plan = inputs.plan(&destination);
             assert_eq!(plan.blockers, slice::from_ref(&blocker), "{context}");
             let mut record = Heard::default();

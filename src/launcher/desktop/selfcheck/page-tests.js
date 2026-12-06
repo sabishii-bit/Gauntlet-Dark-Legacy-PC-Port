@@ -1775,7 +1775,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
 
   await test("home.folder_mode_changes_route_even_when_the_game_remains_playable", async () => {
     for (const [mode, destination] of [["recover", "w13"], ["invalid", "w14"],
-      ["install", "w1"], ["alphaFolder", "w14"]]) {
+      ["install", "w1"], ["otherInstallerFolder", "w14"]]) {
       await controlled(launch, () => null, async ({ controller, routes }) => {
         await controller.start();
         store.set({ folder: { ...copy(launch.folder), mode, canPlay: true } });
@@ -2804,8 +2804,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   await test("install.destination_actions_keep_the_native_destination_rules", () => {
     const cases = [
       ["system.unsupported", "unsupported", []],
-      ["folder.alphaInstall", "alphaName", ["useDefaultFolder", "chooseFolder"]],
-      ["folder.alphaInstall", "alphaInstall", ["useDefaultFolder", "chooseFolder"]],
+      ["folder.otherInstaller", "reservedName", ["useDefaultFolder", "chooseFolder"]],
+      ["folder.otherInstaller", "otherInstaller", ["useDefaultFolder", "chooseFolder"]],
       ["folder.collision", "collision", ["useSuggestedFolder", "useDefaultFolder", "chooseFolder"]],
       ["folder.notDirectory", "unreachable", ["chooseFolder", "useDefaultFolder"]],
       ["folder.notDirectory", "notDirectory", ["chooseFolder", "useDefaultFolder"]],
@@ -3484,7 +3484,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
     const findings = [
       [{ code: "folder.collision", rule: "collision", args: { names: "Gauntlet, gauntlet.exe" } }, "names"],
       [states.find(view => view.id === "w2-blocker-collision").install.blockers[0], "names"],
-      [states.find(view => view.id === "w2-blocker-alphaInstall").install.blockers[0], "markers"],
+      [states.find(view => view.id === "w2-blocker-otherInstaller").install.blockers[0], "markers"],
     ];
     for (const [finding, name] of findings) {
       const argument = finding.args[name];
@@ -3635,8 +3635,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     equal(action("details").getAttribute("aria-expanded"), "true");
     const said = document.getElementById("w1-said");
     assert(said.textContent.includes(words("page.w1.details.needs")), "The expanded explanation lost what it needs");
-    assert(said.textContent.includes(words("page.w1.details.alpha")),
-      "The expanded explanation lost its installation boundary");
     equal(said.querySelectorAll("button").length, 0);
     equal(action("which-files"), null);
     equal(document.querySelector("dialog[open]"), null);
@@ -3645,6 +3643,19 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     equal(action("details").getAttribute("aria-expanded"), "false");
     equal(action("which-files"), null);
     equal(document.querySelector("dialog[open]"), null);
+  });
+
+  await test("welcome.details_name_no_alpha", async () => {
+    const alpha = text => /alpha/i.test(text);
+    equal(strings.has("page.w1.details.alpha"), false);
+    for (const view of states.filter(view => view.page === "W1")) {
+      await window.gdlCheck.show({ ...copy(view), ui: { ...view.ui, detailsOpen: true } });
+      const said = document.getElementById("w1-said");
+      assert(said.textContent.includes(words("page.w1.details.needs")), `${view.id}: the details lost what they need`);
+      assert(!alpha(root().querySelector("main").textContent), `${view.id}: the welcome names the alpha`);
+      equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(alpha), []);
+    }
+    await window.gdlCheck.show(base);
   });
 
   await test("welcome.no_lede_is_drawn", async () => {
@@ -4578,7 +4589,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selec
     const view = copy(fixture("w14-newerLauncher"));
     Object.assign(view.folder.inspection, {
       detail: "synthetic <detail> & refusal", journals: ["synthetic-journal.json"],
-      unknownNames: ["synthetic-unknown.bin"], alphaMarkers: ["synthetic-marker"],
+      unknownNames: ["synthetic-unknown.bin"], otherInstallerMarkers: ["synthetic-marker"],
       expansionJobs: ["n64"],
     });
     await window.gdlCheck.show(view);
@@ -4849,7 +4860,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn, selec
   });
 
   await test("problem.the_default_folder_action_uses_the_native_suggestion", async () => {
-    await controlled(folders, "w14-alphaInstall", () => ({ path: "/synthetic/default" }),
+    await controlled(folders, "w14-otherInstaller", () => ({ path: "/synthetic/default" }),
       async ({ controller, calls, routes, view }) => {
         await controller.action("useDefaultFolder", view.folder.problem);
         equal(calls.map(call => call.name), ["install_default"]);
@@ -6957,6 +6968,31 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
       await settled();
       assert(document.activeElement === control("about"), "Completion stole focus from a surviving control");
     } finally { router.go("w1"); await window.gdlCheck.show(fixture("w1")); }
+  });
+});
+
+/** Reads every supplied state with its details open: nothing the window can show names the alpha. */
+window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
+  const ipc = await import(new URL("js/ipc.js", location.href));
+  const states = await ipc.call("selfcheck_states");
+  await test("details.no_state_shows_the_alpha", async () => {
+    const shown = [];
+    let inspections = 0;
+    for (const view of states) {
+      // The pages' own Details are built only when open; technical details, W14's inspection
+      // among them, are built hidden until their disclosure opens.
+      await window.gdlCheck.show({ ...view, ui: { ...view.ui, detailsOpen: true } });
+      // The page's whole text, hidden regions included, since a hidden view has no layout for
+      // innerText to read.
+      const text = document.body.textContent;
+      if (/alpha/i.test(text)) shown.push(view.id);
+      if (text.includes("otherInstallerMarkers")) inspections += 1;
+    }
+    await window.gdlCheck.show(states.find(view => view.id === "w1"));
+    equal(shown, []);
+    // The folder inspections, where the alpha's names were printed, are among the text read.
+    assert(inspections > 0, "No state's text held a folder's inspection");
+    return `${states.length} states, ${inspections} holding an inspection`;
   });
 });
 

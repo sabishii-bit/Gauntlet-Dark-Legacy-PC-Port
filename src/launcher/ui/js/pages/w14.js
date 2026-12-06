@@ -40,7 +40,7 @@ export function createController({ bridge = ipc, navigate = router.go, path = st
   };
   const fail = (error, again) => { retry = again; change({ error }); };
   const route = folder => {
-    if (!checking && !["invalid", "alphaFolder"].includes(folder.mode)) {
+    if (!checking && !["invalid", "otherInstallerFolder"].includes(folder.mode)) {
       controller.dispose();
       navigate(router.route({ start: folder, job: null, hint: null }));
     }

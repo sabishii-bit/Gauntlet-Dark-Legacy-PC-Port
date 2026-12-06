@@ -11,7 +11,7 @@
   --w1-top-track: .08em;
   --w1-bottom-track: .09em;
   --w1-said-gap: clamp(6px, calc(14 * var(--t)), 14px);
-  --w1-alpha-gap: .55em;
+  --w1-details-gap: .55em;
   --w1-install-gap: clamp(4px, calc(10 * var(--t)), 10px);
   --w1-install-pad: clamp(14px, calc(24 * var(--t)), 24px);
   --w1-install-bottom: clamp(3px, calc(6 * var(--t)), 6px);
@@ -157,7 +157,7 @@ span.gdl-status:hover { color: var(--on-dark); text-shadow: none; }
 .gdl-w1-said { margin: var(--w1-said-gap) 0 0; text-align: center; }
 .gdl-w1-said p { margin: 0; }
 .gdl-w1-details { max-width: var(--w1-details-width); margin: 0 auto; text-wrap: balance; }
-.gdl-w1-details .gdl-w1-alpha { margin-top: var(--w1-alpha-gap); }
+.gdl-w1-details p + p { margin-top: var(--w1-details-gap); }
 .gdl-w1-choices { margin-bottom: auto; }
 .gdl-w1-install {
   --px: var(--w1-install-pad);

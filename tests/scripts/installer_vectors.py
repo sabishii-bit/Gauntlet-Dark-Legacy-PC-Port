@@ -177,8 +177,8 @@ DISC_CASES = [
     ("deviceWithSpace", "iso", [put(0x8A3, b"CON .tpl".hex())], "unsafeName",
      'Unsafe disc path component: "CON .tpl"'),
     # The icon's row names a new name after the table's last, and the table grows to hold it.
-    ("alphaName", "iso", [u32(0x860, 0x40), put(0x8AC, b"installation.json\0".hex()),
-                          u32(0x428, 190)], "unsafeName",
+    ("reservedName", "iso", [u32(0x860, 0x40), put(0x8AC, b"installation.json\0".hex()),
+                             u32(0x428, 190)], "unsafeName",
      'Unsafe disc path component: "installation.json"'),
     ("rootFile", "iso", [byte(0x80C, 0)], "rootNotFolder", None),
     ("missingCarddemo", "iso", [byte(0x8A1, ord("x"))], "missingRoots", None),

@@ -138,8 +138,9 @@ pub enum NameRule {
     TrailingDotOrSpace,
     /// A component names a Windows device.
     DeviceName,
-    /// A component is one of the alpha installer's names.
-    AlphaName,
+    /// A component is one of another installer's names, the alpha's [`ALPHA_NAMES`], which the
+    /// launcher never writes.
+    ReservedName,
     /// The first component is a name its kind keeps for the launcher's own files.
     Reserved,
     /// The name is one a set holds already, in this or another ASCII letter case.
@@ -161,7 +162,7 @@ impl NameRule {
             NameRule::PathTooLong => "pathTooLong",
             NameRule::TrailingDotOrSpace => "trailingDotOrSpace",
             NameRule::DeviceName => "deviceName",
-            NameRule::AlphaName => "alphaName",
+            NameRule::ReservedName => "reservedName",
             NameRule::Reserved => "reserved",
             NameRule::Duplicate => "duplicate",
             NameRule::Conflict => "conflict",
@@ -228,7 +229,7 @@ fn broken_rule(name: &str, rules: &NameRules) -> Option<NameRule> {
         .iter()
         .any(|alpha| alpha.eq_ignore_ascii_case(name))
     {
-        NameRule::AlphaName
+        NameRule::ReservedName
     } else {
         return None;
     };
@@ -500,7 +501,7 @@ mod tests {
             ("x\0y", NameRule::Control),
             ("a\u{7f}b", NameRule::Control),
             ("CON .txt", NameRule::DeviceName),
-            ("installation.json", NameRule::AlphaName),
+            ("installation.json", NameRule::ReservedName),
         ] {
             assert_eq!(component_rule(name, &DISC_NAMES), Some(rule), "{name:?}");
             // Below a folder of the disc a component is refused for the same rule, where it is
@@ -648,7 +649,7 @@ mod tests {
             "lib/.GDL-INSTALL.LOCK",
         ] {
             let rule = path_rule(text, &PAYLOAD_NAMES);
-            assert_eq!(rule, Some(NameRule::AlphaName), "{text:?}");
+            assert_eq!(rule, Some(NameRule::ReservedName), "{text:?}");
         }
         for alpha in ALPHA_NAMES {
             for name in [
@@ -657,10 +658,10 @@ mod tests {
                 alpha.to_ascii_lowercase(),
             ] {
                 let rule = component_rule(&name, &PAYLOAD_NAMES);
-                assert_eq!(rule, Some(NameRule::AlphaName), "{name:?}");
+                assert_eq!(rule, Some(NameRule::ReservedName), "{name:?}");
                 for text in [format!("data/{name}"), format!("a/b/{name}/c"), name] {
                     let rule = path_rule(&text, &PAYLOAD_NAMES);
-                    assert_eq!(rule, Some(NameRule::AlphaName), "{text:?}");
+                    assert_eq!(rule, Some(NameRule::ReservedName), "{text:?}");
                 }
             }
         }
@@ -872,7 +873,7 @@ mod tests {
             (NameRule::PathTooLong, "pathTooLong"),
             (NameRule::TrailingDotOrSpace, "trailingDotOrSpace"),
             (NameRule::DeviceName, "deviceName"),
-            (NameRule::AlphaName, "alphaName"),
+            (NameRule::ReservedName, "reservedName"),
             (NameRule::Reserved, "reserved"),
             (NameRule::Duplicate, "duplicate"),
             (NameRule::Conflict, "conflict"),

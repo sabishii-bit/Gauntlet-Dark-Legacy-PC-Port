@@ -1862,20 +1862,6 @@
     "tree": "extracted"
   },
   "Finding": {
-    "alphaInstall": {
-      "args": {
-        "markers": "installation.json, .gdl-update.lock"
-      },
-      "code": "folder.alphaInstall",
-      "rule": "alphaInstall"
-    },
-    "alphaName": {
-      "args": {
-        "name": "installation.json"
-      },
-      "code": "folder.alphaInstall",
-      "rule": "alphaName"
-    },
     "cloudSynced": {
       "args": {
         "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
@@ -1947,6 +1933,13 @@
       "code": "folder.notWritable",
       "rule": "notWritable"
     },
+    "otherInstaller": {
+      "args": {
+        "markers": "installation.json, .gdl-update.lock"
+      },
+      "code": "folder.otherInstaller",
+      "rule": "otherInstaller"
+    },
     "protected": {
       "args": {
         "folder": "documents",
@@ -1954,6 +1947,13 @@
       },
       "code": "folder.protected",
       "rule": "protected"
+    },
+    "reservedName": {
+      "args": {
+        "name": "installation.json"
+      },
+      "code": "folder.otherInstaller",
+      "rule": "reservedName"
     },
     "space": {
       "args": {
@@ -2077,9 +2077,6 @@
     "state": "exited"
   },
   "InspectionView": {
-    "alphaMarkers": [
-      "installation.json"
-    ],
     "cleanupPending": true,
     "detail": "receipt.json: minLauncher 9.0.0, schema 1",
     "expansionJobs": [
@@ -2098,6 +2095,9 @@
     },
     "journals": [
       "update.json"
+    ],
+    "otherInstallerMarkers": [
+      "installation.json"
     ],
     "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
     "state": "newerLauncher",
@@ -2157,8 +2157,8 @@
         "args": {
           "name": "installation.json"
         },
-        "code": "folder.alphaInstall",
-        "rule": "alphaName"
+        "code": "folder.otherInstaller",
+        "rule": "reservedName"
       },
       {
         "args": {
@@ -2192,8 +2192,8 @@
         "args": {
           "markers": "installation.json, .gdl-update.lock"
         },
-        "code": "folder.alphaInstall",
-        "rule": "alphaInstall"
+        "code": "folder.otherInstaller",
+        "rule": "otherInstaller"
       },
       {
         "args": {
@@ -2344,8 +2344,8 @@
         "args": {
           "name": "installation.json"
         },
-        "code": "folder.alphaInstall",
-        "rule": "alphaName"
+        "code": "folder.otherInstaller",
+        "rule": "reservedName"
       },
       {
         "args": {
@@ -2379,8 +2379,8 @@
         "args": {
           "markers": "installation.json, .gdl-update.lock"
         },
-        "code": "folder.alphaInstall",
-        "rule": "alphaInstall"
+        "code": "folder.otherInstaller",
+        "rule": "otherInstaller"
       },
       {
         "args": {
@@ -2428,9 +2428,6 @@
       }
     ],
     "inspection": {
-      "alphaMarkers": [
-        "installation.json"
-      ],
       "cleanupPending": true,
       "detail": "receipt.json: minLauncher 9.0.0, schema 1",
       "expansionJobs": [
@@ -2449,6 +2446,9 @@
       },
       "journals": [
         "update.json"
+      ],
+      "otherInstallerMarkers": [
+        "installation.json"
       ],
       "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
       "state": "newerLauncher",
@@ -2917,9 +2917,6 @@
       "cleanupPending": true,
       "folders": null,
       "inspection": {
-        "alphaMarkers": [
-          "installation.json"
-        ],
         "cleanupPending": true,
         "detail": "receipt.json: minLauncher 9.0.0, schema 1",
         "expansionJobs": [
@@ -2938,6 +2935,9 @@
         },
         "journals": [
           "update.json"
+        ],
+        "otherInstallerMarkers": [
+          "installation.json"
         ],
         "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
         "state": "newerLauncher",

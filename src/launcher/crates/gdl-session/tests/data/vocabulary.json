@@ -125,17 +125,6 @@
       "common": {},
       "rules": {}
     },
-    "folder.alphaInstall": {
-      "common": {},
-      "rules": {
-        "alphaInstall": {
-          "markers": "names"
-        },
-        "alphaName": {
-          "name": "text"
-        }
-      }
-    },
     "folder.cloudSynced": {
       "common": {
         "path": "path"
@@ -203,6 +192,17 @@
       "rules": {
         "executableNotWritable": {
           "path": "path"
+        }
+      }
+    },
+    "folder.otherInstaller": {
+      "common": {},
+      "rules": {
+        "otherInstaller": {
+          "markers": "names"
+        },
+        "reservedName": {
+          "name": "text"
         }
       }
     },
@@ -704,7 +704,7 @@
     "folder.notWritable",
     "folder.ignoresCase",
     "folder.noexec",
-    "folder.alphaInstall",
+    "folder.otherInstaller",
     "folder.collision",
     "folder.insideInstallation",
     "path.tooLong",
@@ -801,7 +801,7 @@
     "launch",
     "recover",
     "invalid",
-    "alphaFolder"
+    "otherInstallerFolder"
   ],
   "noticeArgs": {
     "cleanupLeft": {},
@@ -972,10 +972,6 @@
       "savesInside",
       "settingsUnread"
     ],
-    "folder.alphaInstall": [
-      "alphaName",
-      "alphaInstall"
-    ],
     "folder.collision": [
       "collision",
       "present",
@@ -986,6 +982,10 @@
     ],
     "folder.notWritable": [
       "executableNotWritable"
+    ],
+    "folder.otherInstaller": [
+      "reservedName",
+      "otherInstaller"
     ],
     "game.missing": [
       "gameMissing"

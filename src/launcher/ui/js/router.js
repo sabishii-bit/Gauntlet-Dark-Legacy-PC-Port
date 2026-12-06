@@ -178,7 +178,7 @@ export function route(session) {
     case "install": return "w1";
     case "recover": return "w13";
     case "invalid":
-    case "alphaFolder": return "w14";
+    case "otherInstallerFolder": return "w14";
     default: return "w5";
   }
 }

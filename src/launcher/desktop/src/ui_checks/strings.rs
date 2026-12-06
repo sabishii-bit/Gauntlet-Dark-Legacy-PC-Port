@@ -8,6 +8,9 @@ use serde_json::{Map, Value, json};
 use super::{ui, vocabulary};
 
 const TABLE_PATH: &str = "src/launcher/ui/strings/en.json";
+/// The word no key or value of the table may hold, in any letter case: the player is never told
+/// of the alpha.
+const UNSAID_WORD: &str = "alpha";
 /// The categories returned by Intl.PluralRules.
 const PLURAL_CATEGORIES: &[&str] = &["zero", "one", "two", "few", "many", "other"];
 /// These controls open a dialog or ask the player for a file.
@@ -416,6 +419,62 @@ fn values_are_plain_ascii_and_the_middle_dot() {
             "{TABLE_PATH}:{line}: {key} contains a character outside the lettering's range"
         );
     }
+}
+
+/// Every key and text of `value`, at any depth below `path`, that holds [`UNSAID_WORD`] in any
+/// letter case, each by its path.
+fn naming_the_alpha(value: &Value, path: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
+    let names = |text: &str| text.to_ascii_lowercase().contains(UNSAID_WORD);
+    match value {
+        Value::String(text) if names(text) => found.push(path.clone()),
+        Value::Array(values) => {
+            for (index, value) in values.iter().enumerate() {
+                path.push(index.to_string());
+                naming_the_alpha(value, path, found);
+                path.pop();
+            }
+        }
+        Value::Object(object) => {
+            for (key, value) in object {
+                path.push(key.clone());
+                if names(key) {
+                    found.push(path.clone());
+                }
+                naming_the_alpha(value, path, found);
+                path.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn no_value_names_the_alpha() {
+    // No word the player reads names the alpha, and no key does, so no page asks for one.
+    let table = table();
+    let mut found = Vec::new();
+    naming_the_alpha(&table.value, &mut Vec::new(), &mut found);
+    let named: Vec<String> = found
+        .iter()
+        .map(|path| {
+            let line = table.lines.get(path).copied().unwrap_or(1);
+            format!("{TABLE_PATH}:{line}: {} names the alpha", path.join("."))
+        })
+        .collect();
+    assert!(named.is_empty(), "{}", named.join("\n"));
+    // The walk finds the word in a key, a text and a plural form, in any letter case.
+    let mut found = Vec::new();
+    let named =
+        json!({"strings": {"a.Alpha": "x", "b": "an ALPHA build", "c": {"other": "alpha"}}});
+    naming_the_alpha(&named, &mut Vec::new(), &mut found);
+    assert_eq!(
+        found,
+        [
+            vec!["strings", "a.Alpha"],
+            vec!["strings", "b"],
+            vec!["strings", "c", "other"],
+        ]
+    );
 }
 
 #[test]

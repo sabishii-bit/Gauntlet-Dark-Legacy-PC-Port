@@ -39,7 +39,7 @@ export function destinationActions(finding) {
   if (["space.insufficient", "space.ranOut"].includes(code)) return ["chooseFolder", "retry"];
   if (["folder.links", "folder.notDirectory", "folder.notWritable", "folder.ignoresCase", "folder.noexec",
     "folder.insideInstallation", "path.tooLong"].includes(code)) return ["chooseFolder", "useDefaultFolder"];
-  if (code === "folder.alphaInstall") return ["useDefaultFolder", "chooseFolder"];
+  if (code === "folder.otherInstaller") return ["useDefaultFolder", "chooseFolder"];
   if (code === "folder.collision") return ["useSuggestedFolder", "useDefaultFolder", "chooseFolder"];
   if (["game.missing", "install.receiptInvalid", "install.otherPlatform", "journal.unreadable"].includes(code)) return ["chooseFolder", "copyDetails"];
   if (["payload.damaged", "release.incomplete", "release.signatureInvalid", "download.corrupt"].includes(code)) return ["retry", "openReleases", "copyDetails"];

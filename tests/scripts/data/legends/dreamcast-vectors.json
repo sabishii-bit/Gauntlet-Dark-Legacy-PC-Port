@@ -486,19 +486,19 @@
       "track": {
         "python": null,
         "rule": "trackName",
-        "nameRule": "alphaName",
+        "nameRule": "reservedName",
         "deviation": 3
       },
       "iso": {
         "python": null,
         "rule": "entryName",
-        "nameRule": "alphaName",
+        "nameRule": "reservedName",
         "deviation": 3
       },
       "sizes": {
         "python": null,
         "rule": "sizesNameUnsafe",
-        "nameRule": "alphaName",
+        "nameRule": "reservedName",
         "deviation": 3
       }
     },
@@ -507,19 +507,19 @@
       "track": {
         "python": null,
         "rule": "trackName",
-        "nameRule": "alphaName",
+        "nameRule": "reservedName",
         "deviation": 3
       },
       "iso": {
         "python": null,
         "rule": "entryName",
-        "nameRule": "alphaName",
+        "nameRule": "reservedName",
         "deviation": 3
       },
       "sizes": {
         "python": null,
         "rule": "sizesNameUnsafe",
-        "nameRule": "alphaName",
+        "nameRule": "reservedName",
         "deviation": 3
       }
     },
