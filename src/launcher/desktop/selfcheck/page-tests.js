@@ -2556,12 +2556,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
 });
 
 window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
-  const [store, ipc, install, art, router] = await Promise.all([
+  const [store, ipc, install, art, router, errors] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/ipc.js", location.href)),
     import(new URL("js/pages/w2.js", location.href)),
     import(new URL("js/art.js", location.href)),
     import(new URL("js/router.js", location.href)),
+    import(new URL("js/components/error.js", location.href)),
   ]);
   const states = await ipc.call("selfcheck_states");
   const welcome = states.find(view => view.id === "w1");
@@ -2838,6 +2839,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       await settled();
       const refusal = document.getElementById("w2-source-refused");
       assert(refusal?.textContent.includes(words("page.w2.discRefusal")), `${suffix} lost its refusal`);
+      // With no help link left, the refusal's own words must still say what to use instead.
+      const problem = view.source.problem;
+      const args = errors.typedArguments(problem, view.session.launcher.platform);
+      for (const part of ["title", "body"]) {
+        const said = words([`error.${problem.code}.${problem.rule}.${part}`, `error.${problem.code}.${part}`], args);
+        assert(said && refusal.textContent.includes(said), `${suffix} lost its ${part}`);
+      }
       assert(button("page.w2.disc.chooseAnother"), `${suffix} has no replacement chooser`);
       equal(root().querySelector('[data-focus="which-files"], .gdl-source-choices .gdl-link'), null);
       equal(document.querySelector("dialog[open]"), null);
