@@ -135,7 +135,7 @@ fn prepare_window(
                 ));
             }
             let check = Arc::new(crate::check::CheckRun::new(&start.args).map_err(failed)?);
-            start.folders = Some(UserFolders::prepare(check.root()).map_err(failed)?);
+            start.folders = Some(scratch_folders(check.root())?);
             start.own_path = None;
             Some(check)
         } else {
@@ -337,7 +337,10 @@ fn window(system: &mut impl System, start: Start) -> u8 {
         .transpose()
     {
         Ok(folders) => folders,
-        Err(error) => return misuse(system, USER_FOLDERS_RULE, error),
+        Err(error) => {
+            let named = format!("{}: {error}", window_args::USER_FOLDERS_OPTION);
+            return misuse(system, USER_FOLDERS_RULE, named);
+        }
     };
     let own_path = system.own_path();
     let hint = if let Some(predecessor) = start.predecessor {
@@ -444,7 +447,13 @@ fn misuse(system: &mut impl System, rule: &str, error: impl std::fmt::Display) -
     headless::EXIT_USAGE
 }
 
-/// Why the `--user-folders` path could not be used, each naming the path.
+/// An isolated start's own scratch root, refused in words that name no option, since none gave it.
+fn scratch_folders(root: &Path) -> Result<UserFolders, StartRefusal> {
+    UserFolders::prepare(root)
+        .map_err(|error| failed(format!("the isolated start's scratch root: {error}")))
+}
+
+/// Why a scratch root could not be used, each naming the path; the caller names whose root it is.
 #[derive(Debug)]
 enum UserFoldersError {
     /// The folder is missing, and so is the folder it would be made in.
@@ -464,32 +473,25 @@ impl std::fmt::Display for UserFoldersError {
         match self {
             Self::Missing(path) => write!(
                 formatter,
-                "the {} folder {} is missing, and so is the folder it would be made in",
-                window_args::USER_FOLDERS_OPTION,
+                "the folder {} is missing, and so is the folder it would be made in",
                 path.display()
             ),
-            Self::NotFolder(path) => write!(
-                formatter,
-                "the {} path {} is not a folder",
-                window_args::USER_FOLDERS_OPTION,
-                path.display()
-            ),
+            Self::NotFolder(path) => {
+                write!(formatter, "the path {} is not a folder", path.display())
+            }
             Self::Linked(path) => write!(
                 formatter,
-                "the {} path {} is or passes through a link",
-                window_args::USER_FOLDERS_OPTION,
+                "the path {} is or passes through a link",
                 path.display()
             ),
             Self::Foreign(path) => write!(
                 formatter,
-                "the {} folder {} holds files but no {USER_FOLDERS_MARKER}",
-                window_args::USER_FOLDERS_OPTION,
+                "the folder {} holds files but no {USER_FOLDERS_MARKER}",
                 path.display()
             ),
             Self::Io(path, error) => write!(
                 formatter,
-                "the {} folder {} could not be made or prepared: {error}",
-                window_args::USER_FOLDERS_OPTION,
+                "the folder {} could not be made or prepared: {error}",
                 path.display()
             ),
         }
@@ -1657,7 +1659,10 @@ mod tests {
         assert!(system.opened.is_none());
         assert!(!system.steps.contains(&"window"));
         let err = String::from_utf8(system.err).unwrap();
-        assert!(err.starts_with(&format!("start refused: {USER_FOLDERS_RULE}: ")));
+        assert!(err.starts_with(&format!(
+            "start refused: {USER_FOLDERS_RULE}: {}: ",
+            window_args::USER_FOLDERS_OPTION
+        )));
         assert!(err.contains(&root.display().to_string()), "{err}");
         assert_eq!(system.logs, [err.trim_end()]);
         assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
@@ -1666,6 +1671,26 @@ mod tests {
             Err(UserFoldersError::Missing(path)) if path == root
         ));
         assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_isolated_starts_scratch_root_is_refused_without_naming_the_option() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("scratch");
+        fs::write(&root, "not a folder").unwrap();
+        let Err(StartRefusal::WindowFailed { detail }) = scratch_folders(&root) else {
+            panic!("a file was taken as an isolated start's scratch root");
+        };
+        assert!(
+            detail.starts_with("the isolated start's scratch root: "),
+            "{detail}"
+        );
+        assert!(detail.contains(&root.display().to_string()), "{detail}");
+        assert!(
+            !detail.contains(window_args::USER_FOLDERS_OPTION),
+            "{detail}"
+        );
+        assert_eq!(fs::read(&root).unwrap(), b"not a folder");
     }
 
     #[test]
