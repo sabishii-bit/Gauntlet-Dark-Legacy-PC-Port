@@ -28,6 +28,13 @@ pub const MAX_FINGERPRINT_SETS: usize = 4;
 /// The disc number the USA disc's header gives: the game's one disc.
 const US_DISC_NUMBER: u64 = 0;
 
+/// The USA disc's fingerprints the launcher carries, as the fingerprint writer took them from a
+/// trusted extraction of the disc.
+const COMMITTED: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/fingerprints/gamecube-us.json"
+));
+
 /// What a disc's files are held to: one table per pressing, each of the SHA-256 of every file the
 /// install copies under the SHA-256 of its disc path. A disc matches when its files match one
 /// table entirely.
@@ -112,6 +119,12 @@ impl DiscTrust {
             })
             .collect::<Result<Arc<[DigestTable]>, DiscTrustError>>()?;
         Ok(DiscTrust { sets })
+    }
+
+    /// The USA disc's sets, which the launcher carries. Panics only when the file it carries them
+    /// in is malformed, which a test rules out.
+    pub fn committed() -> DiscTrust {
+        DiscTrust::parse(COMMITTED).expect("the committed fingerprints are well formed")
     }
 
     /// The one set of the disc a test installs, read from the image itself: the digest of every
@@ -236,18 +249,22 @@ impl DiscTrustError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
+    use std::path::{Path, PathBuf};
 
-    use gdl_extract::{DigestTable, FingerprintsError};
+    use gdl_extract::{DigestTable, FingerprintRow, FingerprintsError};
+    use gdl_files::{Cancel, Job, NoProgress, retry_locked};
     use gdl_fixtures::{
-        GAMECUBE_FIXTURE_FINGERPRINTS, ICON_DISC_FILES, icon_iso, synthetic_ciso, synthetic_iso,
+        GAMECUBE_FIXTURE_FINGERPRINTS, ICON_DISC_FILES, icon_iso, players_gamecube_image,
+        repository_root, synthetic_ciso, synthetic_iso,
     };
-    use gdl_media::{GameCubeImage, MAX_DISC_ENTRIES, Sha256Digest};
+    use gdl_media::{DiscEntryKind, GameCubeImage, MAX_DISC_ENTRIES, Sha256Digest};
     use serde_json::{Value, json};
 
     use super::{
-        DiscTrust, DiscTrustError, GAMECUBE_FINGERPRINTS_FORMAT, GAMECUBE_FINGERPRINTS_VERSION,
-        MAX_FINGERPRINT_SETS,
+        COMMITTED, DiscTrust, DiscTrustError, GAMECUBE_FINGERPRINTS_FORMAT,
+        GAMECUBE_FINGERPRINTS_VERSION, MAX_FINGERPRINT_SETS,
     };
 
     /// The fingerprint writer's output for the icon disc's tree, which the reader is held to.
@@ -259,12 +276,24 @@ mod tests {
     /// The most bytes a refusal may take, so that returning one by value stays cheap.
     const MOST_ERROR_BYTES: usize = 128;
 
-    /// The files the tests' discs hold, each by its disc path.
+    /// The files the tests' discs hold, each by its disc path: the files the game cannot start
+    /// without, as the USA disc spells them.
     const DISC_FILES: [&str; 3] = [
         "Gauntlet/PDATA/WAR.WAD",
         "Gauntlet/WDATA/TOWER.WAD",
         "carddemo/icon.tpl",
     ];
+
+    /// How many files the USA disc keeps in its `Gauntlet` and `carddemo` trees, each of which the
+    /// committed set holds a fingerprint of.
+    const US_DISC_FILES: usize = 2_483;
+
+    /// Where in the repository the player's disc's files are copied to be fingerprinted, and
+    /// taken away once they are.
+    const PLAYERS_COPY: &str = "build/launcher-disc-fingerprints";
+
+    /// The most paths a failure of the player's disc names for each set.
+    const MOST_NAMED: usize = 8;
 
     /// The trust the image `disc` gives, read as [`DiscTrust::of_image`] reads the disc a test
     /// installs, from a file of the image's bytes.
@@ -381,6 +410,164 @@ mod tests {
             .map(|(key, digest)| (key.hex(), digest.hex()))
             .collect();
         assert_eq!(rows, kept);
+    }
+
+    #[test]
+    fn the_committed_sets_parse() {
+        let committed = DiscTrust::committed();
+        assert_eq!(DiscTrust::parse(COMMITTED).unwrap(), committed);
+        // One set, taken from the trusted machine's disc: a fingerprint for each file the disc
+        // keeps, those the game cannot start without among them, each under its path as the disc
+        // spells it.
+        let set = only_set(&committed);
+        assert_eq!(set.len(), US_DISC_FILES);
+        for path in DISC_FILES {
+            assert!(set.get(path).is_some(), "{path}");
+        }
+        assert!(set.get("gauntlet/pdata/war.wad").is_none());
+        // Its rows are written in the order of their path digests, as the table keeps them, and
+        // the file as the writer renders it: in ASCII, with LF line ends and a final newline.
+        let document: Value = serde_json::from_str(COMMITTED).unwrap();
+        let rows: Vec<String> = document["sets"][0]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["pathSha256"].as_str().unwrap().to_owned())
+            .collect();
+        let kept: Vec<String> = set.keys().map(|key| key.hex()).collect();
+        assert_eq!(rows, kept);
+        assert!(COMMITTED.is_ascii());
+        assert!(COMMITTED.ends_with('\n') && !COMMITTED.contains('\r'));
+        // The file holds digests and the disc's identity alone: no path, no name and no size.
+        for word in [
+            "Gauntlet", "carddemo", "WAR.WAD", "icon.tpl", "\"size\"", "\"path\"", "\"name\"",
+        ] {
+            assert!(!COMMITTED.contains(word), "the fingerprints hold {word}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the player's disc image"]
+    fn the_committed_set_is_the_players_disc() {
+        // The player's disc's kept files, copied as an install copies them into a folder of the
+        // repository's build folder, match exactly one committed set: the digests the copy
+        // returns, which an install holds the disc to, each under its path as the disc spells it.
+        // The folder is taken away afterwards, as it is first when an earlier run left it. A
+        // failure names paths and counts, never what a file holds.
+        let destination = repository_root().join(PLAYERS_COPY);
+        remove_folder(&destination);
+        let removed = RemovedAfter(destination.clone());
+        let mut image = GameCubeImage::open(&players_gamecube_image())
+            .unwrap_or_else(|error| panic!("the image is refused: {}", error.rule()));
+        fs::create_dir_all(&destination)
+            .unwrap_or_else(|error| panic!("{}: {}", destination.display(), error.kind()));
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        let entries = image.entries().to_vec();
+        let mut copied = BTreeMap::new();
+        for entry in &entries {
+            let path = entry.path.as_str();
+            let place = entry.path.path_under(&destination);
+            let DiscEntryKind::File { size, .. } = entry.kind else {
+                fs::create_dir(&place).unwrap_or_else(|error| panic!("{path}: {}", error.kind()));
+                continue;
+            };
+            let mut file =
+                fs::File::create(&place).unwrap_or_else(|error| panic!("{path}: {}", error.kind()));
+            let digest = image
+                .copy(entry, &mut file, &job)
+                .unwrap_or_else(|error| panic!("{path}: {}", error.rule()));
+            drop(file);
+            let written = fs::metadata(&place)
+                .unwrap_or_else(|error| panic!("{path}: {}", error.kind()))
+                .len();
+            assert_eq!(written, size, "{path}");
+            assert!(
+                copied.insert(path.to_owned(), digest).is_none(),
+                "{path}: a file listed twice"
+            );
+        }
+        drop(image);
+        assert_eq!(copied.len(), US_DISC_FILES);
+        let rows: Vec<FingerprintRow> = copied
+            .iter()
+            .map(|(path, digest)| FingerprintRow {
+                path_sha256: DigestTable::path_key(path).hex(),
+                sha256: digest.hex(),
+            })
+            .collect();
+        let read = DigestTable::from_rows(&rows, MAX_DISC_ENTRIES)
+            .expect("a disc's files are within a set's bounds and each has a path of its own");
+        let committed = DiscTrust::committed();
+        let matching = committed.sets.iter().filter(|set| **set == read).count();
+        assert_eq!(
+            matching,
+            1,
+            "the disc's {} files match {matching} committed sets: {}",
+            copied.len(),
+            differences(&committed, &copied, &read)
+        );
+
+        remove_folder(&destination);
+        drop(removed);
+        assert!(fs::symlink_metadata(&destination).is_err());
+    }
+
+    /// How each set of `trust` differs from the player's disc, whose files `copied` holds by their
+    /// paths and `read` by their path digests, each with its digest: how many of the disc's files
+    /// the set holds another digest of or none, the first [`MOST_NAMED`] of them by path, and how
+    /// many of the set's fingerprints are of no file of the disc.
+    fn differences(
+        trust: &DiscTrust,
+        copied: &BTreeMap<String, Sha256Digest>,
+        read: &DigestTable,
+    ) -> String {
+        let on_the_disc: BTreeSet<&Sha256Digest> = read.keys().collect();
+        let told: Vec<String> = trust
+            .sets
+            .iter()
+            .enumerate()
+            .map(|(index, set)| {
+                let differing: Vec<&str> = copied
+                    .iter()
+                    .filter(|(path, digest)| set.get(path) != Some(**digest))
+                    .map(|(path, _)| path.as_str())
+                    .collect();
+                let lacked = set.keys().filter(|key| !on_the_disc.contains(key)).count();
+                format!(
+                    "set {index}: {} of the disc's files differ or are not held {:?}, {lacked} of \
+                     its fingerprints are of no file of the disc",
+                    differing.len(),
+                    &differing[..differing.len().min(MOST_NAMED)]
+                )
+            })
+            .collect();
+        told.join("; ")
+    }
+
+    /// Takes the folder at `path` away with everything in it, when it is there, trying again
+    /// while something such as a scanner holds a file just written in it, as the launcher's own
+    /// removals do; fails naming the folder and the error's kind when it cannot.
+    fn remove_folder(path: &Path) {
+        if fs::symlink_metadata(path).is_ok() {
+            retry_locked(|| fs::remove_dir_all(path))
+                .unwrap_or_else(|error| panic!("{}: {}", path.display(), error.kind()));
+        }
+    }
+
+    /// A folder the test made, taken away with everything in it when this goes, so that a test
+    /// that fails leaves nothing in the repository's build folder.
+    struct RemovedAfter(PathBuf);
+
+    impl Drop for RemovedAfter {
+        fn drop(&mut self) {
+            // Its error is dropped: it comes after the failure that matters, or after the
+            // folder's removal was checked.
+            let _ = retry_locked(|| fs::remove_dir_all(&self.0));
+        }
     }
 
     #[test]
