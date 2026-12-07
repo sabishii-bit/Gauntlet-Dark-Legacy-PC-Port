@@ -41,6 +41,9 @@ pub(crate) const MIN_SIZE: LogicalSize<f64> = LogicalSize {
 const MAX_WORK_AREA_SHARE: f64 = 0.9;
 /// A page that never answers must not leave its window hidden indefinitely.
 const UI_READY_WAIT: Duration = Duration::from_secs(5);
+/// The ground a window is shown on when its page never reported ready: the scroll is transparent and
+/// frameless, so a page that never drew it would leave a window no one sees and no one can close.
+const STALLED_BACKGROUND: tauri::window::Color = tauri::window::Color(0x0c, 0x08, 0x05, 0xff);
 /// A blocked native build must still leave a diagnostic before it returns.
 const BUILD_WATCH: Duration = Duration::from_secs(5);
 /// The replacement page should arrive within the hand-over's startup budget.
@@ -1207,7 +1210,7 @@ impl WindowState {
                             let shown_log = log.clone();
                             if let Err(error) = app.run_on_main_thread(move || {
                                 if let Some(window) = shown_app.get_webview_window(WINDOW_LABEL)
-                                    && let Err(error) = show(&window)
+                                    && let Err(error) = show_stalled(&window)
                                 {
                                     shown_log.line(
                                         Level::Error,
@@ -1264,6 +1267,14 @@ fn show<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
     window.show()?;
     window.unminimize()?;
     window.set_focus()
+}
+
+/// Shows a window whose page never reported ready, on a dark ground of its own and with the
+/// system's frame, so that the player sees it and can close it.
+fn show_stalled<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
+    window.set_background_color(Some(STALLED_BACKGROUND))?;
+    window.set_decorations(true)?;
+    show(window)
 }
 
 /// Called after page listeners are installed; repeated readiness never replays second starts.
@@ -2013,6 +2024,64 @@ mod tests {
             && source.matches("trim_system_menu(&window,&log);").count() == 1
             && trimmed.is_some_and(|at| at > built)
             && source.contains("crate::platform::trim_system_menu(hwnd.0asisize)")
+    }
+
+    #[test]
+    fn a_page_that_never_draws_is_shown_framed_on_a_dark_ground() {
+        // The ready page is shown as the scroll, with no frame and no colour of its own; only the
+        // watchdog's reveal, of a page that never reported ready, gives the window both.
+        let source = production_window_source();
+        let watchdog = |source: &str| {
+            let start = source
+                .find("WatchAction::Show=>{")
+                .expect("the watchdog's reveal");
+            let end = source[start..]
+                .find("WatchAction::None=>{")
+                .expect("the watchdog's wait")
+                + start;
+            source[start..end].to_owned()
+        };
+        let framed = |source: &str| {
+            watchdog(source).contains("letErr(error)=show_stalled(&window)")
+                && source.contains(concat!(
+                    "fnshow_stalled<R:Runtime>(window:&WebviewWindow<R>)->tauri::Result<()>{",
+                    "window.set_background_color(Some(STALLED_BACKGROUND))?;",
+                    "window.set_decorations(true)?;",
+                    "show(window)}"
+                ))
+                && source.matches("show_stalled(").count() == 1
+                && source.matches("set_decorations(").count() == 1
+                && source.matches("set_background_color(").count() == 1
+        };
+        assert!(framed(&source));
+        assert_eq!(
+            STALLED_BACKGROUND.3,
+            u8::MAX,
+            "the stalled ground is opaque"
+        );
+        for (kept, changed) in [
+            (
+                "letErr(error)=show_stalled(&window)",
+                "letErr(error)=show(&window)",
+            ),
+            ("window.set_decorations(true)?;", ""),
+            (
+                "window.set_background_color(Some(STALLED_BACKGROUND))?;",
+                "",
+            ),
+            (
+                "if reveal && let Err(error) = show(&window)",
+                "if reveal && let Err(error) = show_stalled(&window)",
+            ),
+        ] {
+            let changed_source =
+                source.replacen(&kept.replace(' ', ""), &changed.replace(' ', ""), 1);
+            assert_ne!(changed_source, source, "fixture did not change {kept}");
+            assert!(
+                !framed(&changed_source),
+                "accepted a changed reveal: {changed}"
+            );
+        }
     }
 
     #[test]
