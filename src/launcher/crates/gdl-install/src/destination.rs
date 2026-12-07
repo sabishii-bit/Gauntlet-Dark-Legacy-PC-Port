@@ -988,8 +988,8 @@ mod tests {
     use crate::folder::STATE_DIR;
     use crate::host::Unsupported;
     use crate::install::{
-        Changes, FolderRecord, InstallError, RecoveryOutcome, install_game, plan_install,
-        recover_install,
+        Changes, DiscTrust, FolderRecord, InstallError, RecoveryOutcome, install_game,
+        plan_install, recover_install,
     };
     use crate::sections::{RUNTIME_SECTION, Sections};
     use crate::test_platform::this_platform;
@@ -1495,6 +1495,7 @@ mod tests {
         let binds = holds_bind(probe.path()).unwrap();
         let source = tempfile::tempdir().unwrap();
         let (mut image, mut launcher) = install_sources(source.path());
+        let trust = DiscTrust::of_image(&mut image);
         let running = Version::parse(MIN_LAUNCHER).unwrap();
         let cancel = Cancel::default();
         let job = Job {
@@ -1519,7 +1520,14 @@ mod tests {
             // The folder judged, an install into it planned and then made as planned, and the
             // folder recovered as a start recovers one, all while the marker is held.
             let report = judge(&destination);
-            let plan = plan_install(&mut image, &mut launcher, &destination, MIN_LAUNCHER).unwrap();
+            let plan = plan_install(
+                &mut image,
+                &mut launcher,
+                &destination,
+                MIN_LAUNCHER,
+                &trust,
+            )
+            .unwrap();
             let mut told = Told::default();
             let refused =
                 install_game(&plan, &mut image, &mut launcher, &mut told, &job).unwrap_err();

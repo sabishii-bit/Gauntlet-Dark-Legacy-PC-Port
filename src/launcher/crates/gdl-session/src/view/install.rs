@@ -297,7 +297,10 @@ pub(crate) mod tests {
     use std::path::Path;
 
     use gdl_files::{PAYLOAD_NAMES, RelPath};
-    use gdl_install::{Blocker, DiscSummary, InstallNotice, InstallPlan, RuntimeSummary};
+    use gdl_fixtures::GAMECUBE_FIXTURE_FINGERPRINTS;
+    use gdl_install::{
+        Blocker, DiscSummary, DiscTrust, InstallNotice, InstallPlan, RuntimeSummary,
+    };
     use gdl_media::Container;
     use gdl_release::Platform;
     use serde_json::{Value, json};
@@ -339,6 +342,7 @@ pub(crate) mod tests {
             blockers: report.blockers.clone(),
             warnings: report.warnings.clone(),
             destination_report: report,
+            disc_trust: DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap(),
         }
     }
 

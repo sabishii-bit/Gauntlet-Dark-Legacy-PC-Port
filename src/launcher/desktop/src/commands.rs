@@ -947,7 +947,9 @@ mod tests {
         InstallFixture, RuntimeFiles, StandInAsk, StandInHold, StandInRecord, place_stand_in,
         pretty_json, snapshot, synthetic_iso,
     };
-    use gdl_install::{InstallFolder, JOURNAL_DIR, JOURNAL_SCHEMA, MIN_LAUNCHER, STATE_DIR};
+    use gdl_install::{
+        DiscTrust, InstallFolder, JOURNAL_DIR, JOURNAL_SCHEMA, MIN_LAUNCHER, STATE_DIR,
+    };
     use gdl_release::{FeedConfig, Platform, ProxySettings, Version};
     use gdl_session::error::{LauncherError, SessionError};
     use gdl_session::session::{Session, SessionEnv, StartHint};
@@ -1336,6 +1338,7 @@ mod tests {
                     environment,
                     feed: FeedConfig::github(VERSION, ProxySettings::none()),
                     now,
+                    disc_trust: DiscTrust::shipped(),
                 },
                 &WindowArgs {
                     directory: Some(root.path().join("initial")),

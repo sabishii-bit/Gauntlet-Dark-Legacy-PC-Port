@@ -12,9 +12,9 @@ use gdl_extract::Expansion;
 use gdl_files::{Cancel, Hold, Job, NoProgress, PhaseId, Progress, RelPath, no_links};
 use gdl_install::expansions::{self, ChangeRequest, ExpansionFailure, PlannedChange};
 use gdl_install::{
-    ExpansionRecovery, FolderRecord, InstallError, InstallFailure, InstallFolder, InstallPlan,
-    Installed, PlanSource, Probed, RecoverError, Recovered, RecoveryOutcome, Sections, UpdateError,
-    UpdateFailure, UpdateOutcome, UpdateRecovery, UpdateRequest, UpdateSource,
+    DiscTrust, ExpansionRecovery, FolderRecord, InstallError, InstallFailure, InstallFolder,
+    InstallPlan, Installed, PlanSource, Probed, RecoverError, Recovered, RecoveryOutcome, Sections,
+    UpdateError, UpdateFailure, UpdateOutcome, UpdateRecovery, UpdateRequest, UpdateSource,
 };
 use gdl_media::GameCubeImage;
 use gdl_release::{
@@ -66,6 +66,8 @@ pub struct SessionEnv {
     pub environment: Vec<(OsString, OsString)>,
     pub feed: FeedConfig,
     pub now: fn() -> SystemTime,
+    /// What a GameCube disc's files are held to as an install plans and copies them.
+    pub disc_trust: DiscTrust,
 }
 
 /// Why the window opened; the hand-over result belongs to this run alone.
@@ -80,8 +82,13 @@ pub trait GameWatcher: Send + Sync {
     fn ended(&self, game: &GameState);
 }
 
-type Planner =
-    fn(&mut GameCubeImage, &mut Sections<File>, &Path, &str) -> Result<InstallPlan, InstallError>;
+type Planner = fn(
+    &mut GameCubeImage,
+    &mut Sections<File>,
+    &Path,
+    &str,
+    &DiscTrust,
+) -> Result<InstallPlan, InstallError>;
 type Installer = fn(
     &InstallPlan,
     &mut GameCubeImage,
@@ -110,6 +117,7 @@ struct Shared {
     feed: FeedConfig,
     check: Mutex<Option<UpdateCheck>>,
     notes: Mutex<Option<(u64, Box<gdl_release::Release>)>>,
+    disc_trust: DiscTrust,
 }
 
 /// Blocking operations used by the window, independent of any window runtime.
@@ -168,6 +176,7 @@ impl Session {
                 feed: env.feed,
                 check: Mutex::new(check),
                 notes: Mutex::new(None),
+                disc_trust: env.disc_trust,
             }),
             launcher,
             home: env.home,
@@ -949,7 +958,9 @@ impl Session {
         Ok(view)
     }
 
-    /// Checks the source and destination and keeps the actual library plan behind a one-use id.
+    /// Checks the source and destination and keeps the actual library plan behind a one-use id. The
+    /// disc's files are held to the session's GameCube fingerprints, by their names here and by
+    /// their bytes as the install copies them.
     pub fn plan_install(
         &self,
         source: &Path,
@@ -967,6 +978,7 @@ impl Session {
             sections,
             folder.as_path(),
             &self.shared.running.to_string(),
+            &self.shared.disc_trust,
         )
         .map_err(|error| LauncherError::install_plan(&error))?;
         let view = InstallPlanView::from_plan(String::new(), &plan, install_phases());
@@ -2025,8 +2037,8 @@ pub(crate) mod tests {
     use std::time::{Instant, UNIX_EPOCH};
 
     use gdl_fixtures::{
-        FixtureParts, InstallFixture, RuntimeFiles, append_sections, link_folder, pretty_json,
-        snapshot, synthetic_iso, tiny_elf, tiny_pe,
+        FixtureParts, GAMECUBE_FIXTURE_FINGERPRINTS, InstallFixture, RuntimeFiles, append_sections,
+        link_folder, pretty_json, snapshot, synthetic_iso, tiny_elf, tiny_pe,
     };
     use gdl_install::{
         DestinationReport, DiscSummary, FolderState, INSTALL_JOURNAL, InstallPhase, JOURNAL_DIR,
@@ -2075,6 +2087,7 @@ pub(crate) mod tests {
             environment: Vec::new(),
             feed: FeedConfig::github(VERSION, ProxySettings::none()),
             now,
+            disc_trust: DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap(),
         }
     }
 
@@ -4732,6 +4745,7 @@ pub(crate) mod tests {
         _: &mut Sections<File>,
         folder: &Path,
         version: &str,
+        trust: &DiscTrust,
     ) -> Result<InstallPlan, InstallError> {
         let destination_report = DestinationReport {
             path: folder.into(),
@@ -4770,6 +4784,7 @@ pub(crate) mod tests {
             blockers: Vec::new(),
             warnings: Vec::new(),
             destination_report,
+            disc_trust: trust.clone(),
         })
     }
 

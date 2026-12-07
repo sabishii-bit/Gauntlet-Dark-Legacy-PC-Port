@@ -12,13 +12,13 @@ use std::sync::Mutex;
 
 use gdl_files::{Cancel, Job, NoProgress, PhaseId, Progress, RelPath, STAGING_RANDOM_CHARS};
 use gdl_fixtures::{
-    ICON_DISC_FILES, RuntimeFiles, append_sections, folder_names, icon_disc_receipt, icon_iso,
-    pretty_json, tpl, tree_entries,
+    GAMECUBE_FIXTURE_FINGERPRINTS, ICON_DISC_FILES, RuntimeFiles, append_sections, folder_names,
+    icon_disc_receipt, icon_iso, pretty_json, tpl, tree_entries,
 };
 use gdl_install::{
-    CHECK_DISC, CHECK_GAME, COPY_DISC_FILES, COPY_LAUNCHER, DISC_FILES, DISC_ICON, FolderRecord,
-    GET_RUNTIME, GUNE5D, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX, InstallPlan, Installed,
-    JOURNAL_DIR, JOURNAL_SCHEMA, LOCK_FILE, MIN_LAUNCHER, PERSONALISE, PREPARE, PUBLISH,
+    CHECK_DISC, CHECK_GAME, COPY_DISC_FILES, COPY_LAUNCHER, DISC_FILES, DISC_ICON, DiscTrust,
+    FolderRecord, GET_RUNTIME, GUNE5D, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX, InstallPlan,
+    Installed, JOURNAL_DIR, JOURNAL_SCHEMA, LOCK_FILE, MIN_LAUNCHER, PERSONALISE, PREPARE, PUBLISH,
     RECEIPT_FILE, RUNTIME_SECTION, RecoveryOutcome, STATE_DIR, Sections, Unrecorded, install_game,
     installed_launcher_name, plan_install, probe_game_version, recover_install,
 };
@@ -95,10 +95,10 @@ impl Inputs {
         self.source.path().join(Self::LAUNCHER)
     }
 
-    /// Plans and installs the inputs into `destination` as the launcher does, with the system's
-    /// own probe and, on Windows, its own icon edit and shell, telling `record` and `progress`, and
-    /// gives back the plan and what the install gave. The plan must be ready and the install must
-    /// stand.
+    /// Plans and installs the inputs into `destination` as the launcher does, the disc held to the
+    /// fingerprints of the tests' own discs, with the system's own probe and, on Windows, its own
+    /// icon edit and shell, telling `record` and `progress`, and gives back the plan and what the
+    /// install gave. The plan must be ready and the install must stand.
     fn install(
         &self,
         destination: &Path,
@@ -109,7 +109,8 @@ impl Inputs {
         let mut launcher = Sections::of_path(&self.launcher_path())
             .unwrap()
             .expect("the launcher file carries sections");
-        let plan = plan_install(&mut image, &mut launcher, destination, VERSION)
+        let trust = DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap();
+        let plan = plan_install(&mut image, &mut launcher, destination, VERSION, &trust)
             .unwrap_or_else(|error| panic!("{error:?}"));
         assert!(plan.is_ready(), "{:?}", plan.blockers);
         let cancel = Cancel::default();

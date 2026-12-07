@@ -2290,8 +2290,10 @@ fn refuse_expansion(err: &mut dyn Write, error: &ExpansionError, changes: Option
 /// The program's own file is looked at first, since it is already open: one whose sections could
 /// not be found, or that carries none, is refused before the image is read. The image is judged
 /// whole as it is opened, and the plan reads the runtime, the disc and the folder before anything
-/// is written; the first of what refuses the install there refuses it, as the window refuses to
-/// start one. What a plan only warns of goes unsaid, since nobody here is asked whether to go on.
+/// is written, the disc's files held to the fingerprints the build ships, which in a build with
+/// the test hooks are the tests' own discs'; the first of what refuses the install there refuses
+/// it, as the window refuses to start one. What a plan only warns of goes unsaid, since nobody
+/// here is asked whether to go on.
 #[cfg(feature = "test-hooks")]
 fn install_mode(
     image: &Path,
@@ -2316,7 +2318,8 @@ fn install_mode(
         Ok(image) => image,
         Err(error) => return refuse(err, codes::media(&error), error.rule(), &error),
     };
-    let plan = match plan_install(&mut image, launcher, folder, build.version) {
+    let trust = gdl_install::DiscTrust::shipped();
+    let plan = match plan_install(&mut image, launcher, folder, build.version, &trust) {
         Ok(plan) => plan,
         Err(error) => return refuse(err, codes::install(&error), error.rule(), &error),
     };
@@ -4157,6 +4160,26 @@ mod tests {
             "error: payload.damaged (otherVersion): The runtime's version \"1.0.1\" is not the \
              launcher's version \"1.0.0-beta\"\n",
         );
+
+        // A disc with a file the build's fingerprints hold in no set: the icon disc with its war's
+        // WAD named in another letter case, which the disc's reader takes and the fingerprints,
+        // each kept under its path as the disc spells it, do not; refused by that name as the plan
+        // reads it, and nothing is made.
+        let mut renamed = gdl_fixtures::icon_iso();
+        let name = renamed
+            .windows(b"WAR.WAD".len())
+            .position(|bytes| bytes == b"WAR.WAD")
+            .expect("the icon disc names its war's WAD");
+        renamed[name..name + b"WAR.WAD".len()].copy_from_slice(b"WAR.wad");
+        fs::write(&image, &renamed).unwrap();
+        let before = folder_names(dir.path()).unwrap();
+        assert_refused(
+            &run_as(&args, &RELEASE, &mut Sections::of_path(&own)),
+            "error: dump.hashMismatch (fingerprintMissing): Gauntlet/PDATA/WAR.wad: \
+             fingerprintMissing\n",
+        );
+        assert_eq!(folder_names(dir.path()).unwrap(), before);
+        fs::write(&image, gdl_fixtures::icon_iso()).unwrap();
 
         // A folder the plan finds a file at: what refuses the install there refuses it, and
         // nothing is made.

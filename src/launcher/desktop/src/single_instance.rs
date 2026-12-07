@@ -290,7 +290,7 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use gdl_fixtures::{RuntimeFiles, append_sections, link_folder, tiny_elf, tiny_pe};
-    use gdl_install::{Linger, RUNTIME_SECTION};
+    use gdl_install::{DiscTrust, Linger, RUNTIME_SECTION};
     use gdl_release::{FeedConfig, Platform, ProxySettings, Version};
     use gdl_session::handing_over::AfterUpdate;
     use gdl_session::session::SessionEnv;
@@ -322,6 +322,7 @@ mod tests {
                 // Constructing the feed does not read it; forwarding never checks online.
                 feed: FeedConfig::github(RUNNING, ProxySettings::none()),
                 now: SystemTime::now,
+                disc_trust: DiscTrust::shipped(),
             },
             &WindowArgs {
                 directory: Some(root.join("install")),

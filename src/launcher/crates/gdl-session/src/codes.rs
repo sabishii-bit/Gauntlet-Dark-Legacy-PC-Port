@@ -1150,14 +1150,16 @@ pub(crate) fn io(_error: &io::Error) -> &'static str {
 /// `io.failed`. A disc icon that is no TPL the launcher decodes reports what [`media`] gives it, a
 /// frame that is no icon's is `source.damaged`, and the system's refusal to set the icon into the
 /// game's executable, which rewrites it, or to read it back and write it through to its disk,
-/// reports what the system answered as the install's own writes do. A record of installations
-/// that would not take the folder is `io.failed`.
+/// reports what the system answered as the install's own writes do. A disc whose files do not
+/// match the fingerprints the install is held to, by their names or their bytes, is
+/// `dump.hashMismatch`. A record of installations that would not take the folder is `io.failed`.
 pub fn install(error: &InstallError) -> Report {
     match error {
         InstallError::Cancelled => Report::Cancelled,
         InstallError::Blocked(finding) => Report::Error(blocker(finding)),
         InstallError::Destination(error) => Report::Error(destination(error)),
         InstallError::Image(error) => media(error),
+        InstallError::Fingerprint { .. } => Report::Error(DUMP_HASH_MISMATCH),
         InstallError::Icon(error) => icon(error),
         InstallError::Runtime(PayloadError::Io(source)) => Report::Error(written(source)),
         InstallError::Runtime(error) => payload(error),
@@ -1833,9 +1835,9 @@ pub(crate) mod tests {
         MAX_JSON_LEN, NoProgress, PAYLOAD_NAMES, RelPath,
     };
     use gdl_fixtures::{
-        InstallFixture, RuntimeFiles, append_sections, expansion_rom, icon_iso, link_folder,
-        make_alpha_markers, pretty_json, sign_with_test_key, synthetic_ciso, synthetic_iso,
-        test_public_key, tiny_elf, tiny_pe, tpl,
+        GAMECUBE_FIXTURE_FINGERPRINTS, InstallFixture, RuntimeFiles, append_sections,
+        expansion_rom, icon_iso, link_folder, make_alpha_markers, pretty_json, sign_with_test_key,
+        synthetic_ciso, synthetic_iso, test_public_key, tiny_elf, tiny_pe, tpl,
     };
     #[cfg(windows)]
     use gdl_fixtures::{fake_sign, long_root};
@@ -1845,14 +1847,14 @@ pub(crate) mod tests {
         ExpansionNotice, ExpansionRefusal, ExpansionState, PlayerFiles,
     };
     use gdl_install::{
-        Blocker, BuildInfo, Changes, DestinationError, ExpansionRecovery, FolderError, FolderState,
-        GameStartError, GameUseError, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX, IconError,
-        InstallError, InstallFailure, InstallFolder, InstallNotice, JOURNAL_DIR, JOURNAL_NAMES,
-        JOURNAL_SCHEMA, KnownFolder, LockError, MIN_LAUNCHER, PayloadError, RECEIPT_FILE,
-        RUNTIME_SECTION, ReceiptError, RecoverError, RecoveryError, STATE_DIR, Sections,
-        SectionsError, UPDATE_JOURNAL, UPDATE_STAGING_PREFIX, Unrecorded, Unsupported, UpdateError,
-        UpdateFailure, UpdateNotice, UpdateRequest, UpdateSource, Warning, install_game,
-        judge_destination, plan_install, recover_install,
+        Blocker, BuildInfo, Changes, DestinationError, DiscTrust, ExpansionRecovery, FolderError,
+        FolderState, GameStartError, GameUseError, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX,
+        IconError, InstallError, InstallFailure, InstallFolder, InstallNotice, JOURNAL_DIR,
+        JOURNAL_NAMES, JOURNAL_SCHEMA, KnownFolder, LockError, MIN_LAUNCHER, PayloadError,
+        RECEIPT_FILE, RUNTIME_SECTION, ReceiptError, RecoverError, RecoveryError, STATE_DIR,
+        Sections, SectionsError, UPDATE_JOURNAL, UPDATE_STAGING_PREFIX, Unrecorded, Unsupported,
+        UpdateError, UpdateFailure, UpdateNotice, UpdateRequest, UpdateSource, Warning,
+        install_game, judge_destination, plan_install, recover_install,
     };
     use gdl_media::{
         Console, DiscRule, DumpRefusal, GameCubeImage, GameCubeRule, MediaError, RomRule, TplRule,
@@ -2006,6 +2008,13 @@ pub(crate) mod tests {
         (GameCubeRule::TotalSize, "source.damaged"),
         (GameCubeRule::MissingRoots, "source.damaged"),
         (GameCubeRule::MissingData, "source.damaged"),
+    ];
+
+    /// Every rule a disc's files may break against the fingerprints it is held to.
+    const FINGERPRINT_RULES: [FingerprintRule; 3] = [
+        FingerprintRule::Missing,
+        FingerprintRule::Unexpected,
+        FingerprintRule::Digest,
     ];
 
     /// Every rule of a disc icon's TPL, with its code.
@@ -3051,6 +3060,13 @@ pub(crate) mod tests {
                 .into_iter()
                 .map(|(error, report)| (InstallError::Image(error), report)),
         );
+        failures.extend(FINGERPRINT_RULES.map(|rule| {
+            let error = InstallError::Fingerprint {
+                path: "Gauntlet/PDATA/WAR.WAD".into(),
+                rule,
+            };
+            (error, Report::Error("dump.hashMismatch"))
+        }));
         failures.extend(TPL_RULES.into_iter().map(|(rule, code)| {
             let error = MediaError::Tpl {
                 rule,
@@ -3270,7 +3286,8 @@ pub(crate) mod tests {
         std::fs::write(&path, icon_iso()).unwrap();
         let mut image = GameCubeImage::open(&path).unwrap();
         let mut launcher = launcher();
-        let plan = plan_install(&mut image, &mut launcher, destination, VERSION).unwrap();
+        let trust = DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap();
+        let plan = plan_install(&mut image, &mut launcher, destination, VERSION, &trust).unwrap();
         let cancel = Cancel::default();
         if cancelled {
             cancel.cancel();
@@ -3472,12 +3489,7 @@ pub(crate) mod tests {
             let detail = detail();
             (ExtractError::Native { rule, detail }, damaged)
         }));
-        let fingerprints = [
-            FingerprintRule::Missing,
-            FingerprintRule::Unexpected,
-            FingerprintRule::Digest,
-        ];
-        refusals.extend(fingerprints.map(|rule| {
+        refusals.extend(FINGERPRINT_RULES.map(|rule| {
             let path = "disc/DISK.ROM".into();
             (ExtractError::Fingerprint { path, rule }, mismatch)
         }));
@@ -4966,6 +4978,73 @@ pub(crate) mod tests {
         assert_eq!(install(&failure.error), Report::Cancelled);
         assert_eq!(failure.changes, Changes::None);
         assert!(!fresh.exists());
+    }
+
+    /// Where the icon disc keeps the first byte of its war's WAD.
+    const ICON_DISC_WAR_AT: usize = 0x1FF0;
+
+    #[test]
+    fn install_fingerprint_refusals_report_dump_hash_mismatch_with_the_path() {
+        // A disc whose files the fingerprints do not hold, by a name or by the bytes of a file, is
+        // a dump the launcher does not take: the file's path, or the path digest of a file the
+        // disc lacks, goes with it, and the player is offered another dump, whether the plan or
+        // the copy found it.
+        let named = "Gauntlet/PDATA/WAR.WAD";
+        for rule in FINGERPRINT_RULES {
+            let error = InstallError::Fingerprint {
+                path: named.into(),
+                rule,
+            };
+            assert_eq!(install(&error), Report::Error("dump.hashMismatch"));
+            let planned = LauncherError::install_plan(&error);
+            assert_eq!(
+                (planned.code, planned.rule),
+                ("dump.hashMismatch", rule.as_str())
+            );
+            assert_eq!(
+                serde_json::to_value(&planned.args).unwrap(),
+                json!({"path": named})
+            );
+            assert_eq!(planned.actions, [Action::ChooseSource]);
+            assert_eq!(planned.detail, format!("{named}: {}", rule.as_str()));
+            assert_eq!(planned.changes, None);
+        }
+
+        // The icon disc with one byte of its war's WAD changed, installed: the copy refuses the
+        // file and takes back what the install made, and the problem says so.
+        let source = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("game");
+        let mut disc = icon_iso();
+        assert_eq!(disc[ICON_DISC_WAR_AT], b'A');
+        disc[ICON_DISC_WAR_AT] = b'B';
+        let path = source.path().join("game.iso");
+        std::fs::write(&path, &disc).unwrap();
+        let mut image = GameCubeImage::open(&path).unwrap();
+        let mut launcher = launcher();
+        let trust = DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap();
+        let plan = plan_install(&mut image, &mut launcher, &destination, VERSION, &trust).unwrap();
+        assert!(plan.is_ready(), "{:?}", plan.blockers);
+        let cancel = Cancel::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &NoProgress,
+        };
+        let failure =
+            install_game(&plan, &mut image, &mut launcher, &mut Unrecorded, &job).unwrap_err();
+        assert_eq!(failure.changes, Changes::RolledBack, "{failure:?}");
+        assert!(!destination.exists());
+        let problem = LauncherError::install(&failure);
+        assert_eq!(
+            (problem.code, problem.rule),
+            ("dump.hashMismatch", "fingerprintDigest")
+        );
+        assert_eq!(
+            serde_json::to_value(&problem.args).unwrap(),
+            json!({"path": named})
+        );
+        assert_eq!(problem.actions, [Action::ChooseSource]);
+        assert_eq!(problem.changes, Some(ChangesView::RolledBack));
     }
 
     #[test]

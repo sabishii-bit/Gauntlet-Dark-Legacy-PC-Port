@@ -17,7 +17,7 @@ use gdl_release::Version;
 
 use super::recover::recover_install_with;
 use super::settings::InstallSettings;
-use super::tests::{answering, standing_in};
+use super::tests::{answering, fixtures_trust, standing_in};
 use super::{
     FolderRecord, RecoveryError, RecoveryOutcome, Unrecorded, install_game_with, plan_install,
 };
@@ -85,10 +85,11 @@ fn recovered(
 }
 
 /// A child's part of the kill tests, which does nothing unless [`KILL`] names a pass: plans and
-/// installs into the folder [`KILL_DESTINATION`] names from what [`KILL_ROOT`] holds, or recovers
-/// that folder when [`RECOVER`] is set, with the tests' stand-ins, failing at the pass [`FAIL`]
-/// names when it names one, and killed at the pass [`KILL`] names. A job that runs past that pass
-/// fails the test, so that the child ends with the kill's own code only when the kill came.
+/// installs into the folder [`KILL_DESTINATION`] names from what [`KILL_ROOT`] holds, the disc held
+/// to the fingerprints of the tests' own discs, or recovers that folder when [`RECOVER`] is set,
+/// with the tests' stand-ins, failing at the pass [`FAIL`] names when it names one, and killed at
+/// the pass [`KILL`] names. A job that runs past that pass fails the test, so that the child ends
+/// with the kill's own code only when the kill came.
 #[test]
 fn killed_install() {
     let Some((point, at)) = pass_given(KILL) else {
@@ -114,7 +115,14 @@ fn killed_install() {
     let mut launcher = Sections::of_path(&root.join(LAUNCHER))
         .unwrap()
         .expect("the launcher file carries sections");
-    let plan = plan_install(&mut image, &mut launcher, &destination, VERSION).unwrap();
+    let plan = plan_install(
+        &mut image,
+        &mut launcher,
+        &destination,
+        VERSION,
+        &fixtures_trust(),
+    )
+    .unwrap();
     assert!(plan.is_ready(), "{plan:?}");
     let cancel = Cancel::default();
     let job = Job {

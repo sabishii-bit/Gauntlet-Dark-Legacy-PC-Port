@@ -2,19 +2,23 @@
 //! disc, the SHA-256 of every file under `Gauntlet` and `carddemo` beside the SHA-256 of its disc
 //! path. They hold no name, size or byte of the disc. They are read as the fingerprint writer,
 //! scripts/assets/gamecube_fingerprints.py, writes them, each set's rows held in the
-//! [`DigestTable`] every reader of such rows keeps them in.
+//! [`DigestTable`] every reader of such rows keeps them in. A plan holds the disc's files to them
+//! by their names, and the copy each file's bytes as it is made.
 
+use std::collections::BTreeSet;
 #[cfg(any(test, feature = "test-hooks"))]
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use gdl_extract::{DigestTable, FingerprintRow, FingerprintsError};
+use gdl_extract::{DigestTable, FingerprintRow, FingerprintRule, FingerprintsError};
 #[cfg(any(test, feature = "test-hooks"))]
 use gdl_files::{Cancel, Job, NoProgress};
 #[cfg(any(test, feature = "test-hooks"))]
 use gdl_media::{DiscEntryKind, GameCubeImage};
-use gdl_media::{MAX_DISC_ENTRIES, MAX_REVISION, US_GAME_ID};
+use gdl_media::{MAX_DISC_ENTRIES, MAX_REVISION, Sha256Digest, US_GAME_ID};
 use serde::Deserialize;
+
+use super::InstallError;
 
 /// The format GameCube fingerprints are written in.
 pub const GAMECUBE_FINGERPRINTS_FORMAT: &str = "gdl-gamecube-fingerprints";
@@ -121,10 +125,29 @@ impl DiscTrust {
         Ok(DiscTrust { sets })
     }
 
-    /// The USA disc's sets, which the launcher carries. Panics only when the file it carries them
-    /// in is malformed, which a test rules out.
+    /// The USA disc's sets, which the launcher carries, read once. Panics only when the file it
+    /// carries them in is malformed, which a test rules out.
     pub fn committed() -> DiscTrust {
-        DiscTrust::parse(COMMITTED).expect("the committed fingerprints are well formed")
+        static TRUST: OnceLock<DiscTrust> = OnceLock::new();
+        TRUST
+            .get_or_init(|| {
+                DiscTrust::parse(COMMITTED).expect("the committed fingerprints are well formed")
+            })
+            .clone()
+    }
+
+    /// The sets the launcher holds a player's disc to: the committed ones, and in a build with
+    /// the test hooks the fixtures' discs' instead, which no player's disc matches.
+    pub fn shipped() -> DiscTrust {
+        #[cfg(feature = "test-hooks")]
+        {
+            DiscTrust::parse(gdl_fixtures::GAMECUBE_FIXTURE_FINGERPRINTS)
+                .expect("the fixtures' fingerprints are well formed")
+        }
+        #[cfg(not(feature = "test-hooks"))]
+        {
+            DiscTrust::committed()
+        }
     }
 
     /// The one set of the disc a test installs, read from the image itself: the digest of every
@@ -157,6 +180,93 @@ impl DiscTrust {
         DiscTrust {
             sets: Arc::from([table]),
         }
+    }
+
+    /// The sets whose files are exactly those the disc's file paths `paths` name, each held by
+    /// the digest of its path, from which an install's copy then holds each file's digest. With
+    /// none, the disc is refused as the first of these finds it: the first of `paths` that no set
+    /// holds, as [`FingerprintRule::Missing`] naming it; else the first fingerprint, set by set,
+    /// of a file the disc lacks, as [`FingerprintRule::Unexpected`] naming its path digest in
+    /// lowercase hexadecimal; else, every set's files being the disc's but none holding them all,
+    /// the first of `paths` that the first set does not hold, as [`FingerprintRule::Missing`].
+    pub fn candidates<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Candidates, InstallError> {
+        let paths: Vec<&str> = paths.into_iter().collect();
+        let keys: BTreeSet<Sha256Digest> = paths
+            .iter()
+            .map(|path| DigestTable::path_key(path))
+            .collect();
+        let sets: Vec<usize> = self
+            .sets
+            .iter()
+            .enumerate()
+            .filter(|(_, set)| set.keys().eq(keys.iter()))
+            .map(|(index, _)| index)
+            .collect();
+        if !sets.is_empty() {
+            return Ok(Candidates { sets });
+        }
+        let held_by_none = paths
+            .iter()
+            .copied()
+            .find(|path| self.sets.iter().all(|set| set.get(path).is_none()));
+        if let Some(path) = held_by_none {
+            return Err(refused(FingerprintRule::Missing, path));
+        }
+        let lacked = self
+            .sets
+            .iter()
+            .flat_map(DigestTable::keys)
+            .find(|key| !keys.contains(key));
+        if let Some(key) = lacked {
+            return Err(refused(FingerprintRule::Unexpected, &key.hex()));
+        }
+        // Each set's files are all on the disc, so the first set, which is not the disc's, lacks
+        // one of the disc's files.
+        let first = &self.sets[0];
+        let path = paths
+            .iter()
+            .copied()
+            .find(|path| first.get(path).is_none())
+            .expect("a set of the disc's files but not all of them lacks one");
+        Err(refused(FingerprintRule::Missing, path))
+    }
+}
+
+/// The sets of a [`DiscTrust`] that a disc still matches as its files are copied: made from the
+/// trust by an install for each run, and never kept in a plan.
+#[derive(Debug)]
+pub struct Candidates {
+    /// Where each set still matched stands among the trust's sets, in their order.
+    sets: Vec<usize>,
+}
+
+impl Candidates {
+    /// Keeps the sets of `trust`, the trust these were made from, in which the file at the disc
+    /// path `path` has the digest `digest`. Refused as [`FingerprintRule::Digest`] naming `path`
+    /// when none is left.
+    pub fn hold(
+        &mut self,
+        trust: &DiscTrust,
+        path: &str,
+        digest: Sha256Digest,
+    ) -> Result<(), InstallError> {
+        self.sets
+            .retain(|&set| trust.sets.get(set).and_then(|table| table.get(path)) == Some(digest));
+        if self.sets.is_empty() {
+            return Err(refused(FingerprintRule::Digest, path));
+        }
+        Ok(())
+    }
+}
+
+/// A disc refused by the fingerprint rule `rule` at `path`: a file's disc path, or a path digest.
+fn refused(rule: FingerprintRule, path: &str) -> InstallError {
+    InstallError::Fingerprint {
+        path: path.into(),
+        rule,
     }
 }
 
@@ -252,8 +362,9 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::sync::Arc;
 
-    use gdl_extract::{DigestTable, FingerprintRow, FingerprintsError};
+    use gdl_extract::{DigestTable, FingerprintRow, FingerprintRule, FingerprintsError};
     use gdl_files::{Cancel, Job, NoProgress, retry_locked};
     use gdl_fixtures::{
         GAMECUBE_FIXTURE_FINGERPRINTS, ICON_DISC_FILES, icon_iso, players_gamecube_image,
@@ -266,6 +377,7 @@ mod tests {
         COMMITTED, DiscTrust, DiscTrustError, GAMECUBE_FINGERPRINTS_FORMAT,
         GAMECUBE_FINGERPRINTS_VERSION, MAX_FINGERPRINT_SETS,
     };
+    use crate::install::InstallError;
 
     /// The fingerprint writer's output for the icon disc's tree, which the reader is held to.
     const WRITER_GOLDEN: &str = include_str!(concat!(
@@ -416,6 +528,8 @@ mod tests {
     fn the_committed_sets_parse() {
         let committed = DiscTrust::committed();
         assert_eq!(DiscTrust::parse(COMMITTED).unwrap(), committed);
+        // The file is read once, and its sets shared by every trust it gives.
+        assert!(Arc::ptr_eq(&committed.sets, &DiscTrust::committed().sets));
         // One set, taken from the trusted machine's disc: a fingerprint for each file the disc
         // keeps, those the game cannot start without among them, each under its path as the disc
         // spells it.
@@ -444,6 +558,158 @@ mod tests {
         ] {
             assert!(!COMMITTED.contains(word), "the fingerprints hold {word}");
         }
+    }
+
+    #[test]
+    fn the_shipped_sets_are_the_committed_ones_or_with_the_hooks_the_fixtures() {
+        let shipped = DiscTrust::shipped();
+        #[cfg(feature = "test-hooks")]
+        assert_eq!(
+            shipped,
+            DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap()
+        );
+        #[cfg(not(feature = "test-hooks"))]
+        assert_eq!(shipped, DiscTrust::committed());
+    }
+
+    /// The fingerprint rule `error` refuses a disc by, and the path or path digest it names.
+    fn refusal(error: InstallError) -> (FingerprintRule, String) {
+        match error {
+            InstallError::Fingerprint { path, rule } => (rule, path.into()),
+            error => panic!("{error:?}"),
+        }
+    }
+
+    /// A trust of one set for each of `sets`, each a list of a file's disc path beside its bytes.
+    fn trust_of_sets(sets: &[&[(&str, &[u8])]]) -> DiscTrust {
+        let mut document = written();
+        let written_sets: Vec<Value> = sets
+            .iter()
+            .map(|files| {
+                let rows: Vec<Value> = files
+                    .iter()
+                    .map(|(path, bytes)| {
+                        json!({
+                            "pathSha256": DigestTable::path_key(path).hex(),
+                            "sha256": Sha256Digest::of(bytes).hex(),
+                        })
+                    })
+                    .collect();
+                json!({"revision": 1, "files": rows})
+            })
+            .collect();
+        document["sets"] = Value::Array(written_sets);
+        DiscTrust::parse(&document.to_string()).unwrap()
+    }
+
+    #[test]
+    fn a_disc_keeps_the_sets_of_its_names_while_its_files_match_them() {
+        // The fixtures' two sets name the same files, which differ in the icon alone, so a disc
+        // of those files matches both until its icon is copied.
+        let trust = DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap();
+        let synthetic = only_set(&trust_of(&synthetic_iso())).clone();
+        let icon = only_set(&trust_of(&icon_iso())).clone();
+        let digest = |table: &DigestTable, path: &str| table.get(path).unwrap();
+        for (disc, other) in [(&synthetic, &icon), (&icon, &synthetic)] {
+            let mut candidates = trust.candidates(DISC_FILES).unwrap();
+            assert_eq!(candidates.sets, [0, 1]);
+            for path in DISC_FILES[..2].iter().copied() {
+                candidates.hold(&trust, path, digest(disc, path)).unwrap();
+                assert_eq!(candidates.sets, [0, 1], "{path}");
+            }
+            candidates
+                .hold(&trust, DISC_FILES[2], digest(disc, DISC_FILES[2]))
+                .unwrap();
+            let kept = usize::from(*disc == icon);
+            assert_eq!(candidates.sets, [kept]);
+            // The other disc's icon is no longer one the disc may have.
+            let refused = candidates
+                .hold(&trust, DISC_FILES[2], digest(other, DISC_FILES[2]))
+                .unwrap_err();
+            assert_eq!(
+                refusal(refused),
+                (FingerprintRule::Digest, DISC_FILES[2].to_owned())
+            );
+            assert!(candidates.sets.is_empty());
+        }
+        // Bytes of no set are refused at once, naming the file, and a file of no set too.
+        let mut candidates = trust.candidates(DISC_FILES).unwrap();
+        let refused = candidates
+            .hold(&trust, DISC_FILES[0], Sha256Digest::of(b"other bytes"))
+            .unwrap_err();
+        assert_eq!(
+            refusal(refused),
+            (FingerprintRule::Digest, DISC_FILES[0].to_owned())
+        );
+        let mut candidates = trust.candidates(DISC_FILES).unwrap();
+        let refused = candidates
+            .hold(&trust, "carddemo/other.tpl", digest(&icon, DISC_FILES[2]))
+            .unwrap_err();
+        assert_eq!(
+            refusal(refused).0,
+            FingerprintRule::Digest,
+            "a file the disc's names left out"
+        );
+        // The order the disc lists its files in does not matter.
+        let mut reversed = DISC_FILES;
+        reversed.reverse();
+        assert_eq!(trust.candidates(reversed).unwrap().sets, [0, 1]);
+    }
+
+    #[test]
+    fn a_disc_of_other_names_is_refused_by_the_first_name_it_breaks() {
+        let trust = DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap();
+        // A file of no set is named, the first in the disc's order, before anything else.
+        let extra = [
+            DISC_FILES[0],
+            "Gauntlet/PDATA/NONE.WAD",
+            DISC_FILES[1],
+            "carddemo/extra.tpl",
+            DISC_FILES[2],
+        ];
+        assert_eq!(
+            refusal(trust.candidates(extra).unwrap_err()),
+            (
+                FingerprintRule::Missing,
+                "Gauntlet/PDATA/NONE.WAD".to_owned()
+            )
+        );
+        // A path differs in its letter case as the disc spells it.
+        let cased = ["gauntlet/pdata/war.wad", DISC_FILES[1], DISC_FILES[2]];
+        assert_eq!(
+            refusal(trust.candidates(cased).unwrap_err()),
+            (FingerprintRule::Missing, cased[0].to_owned())
+        );
+        // A file the sets hold that the disc lacks is named by its path digest.
+        for lacked in DISC_FILES {
+            let kept = DISC_FILES.into_iter().filter(|path| *path != lacked);
+            assert_eq!(
+                refusal(trust.candidates(kept).unwrap_err()),
+                (
+                    FingerprintRule::Unexpected,
+                    DigestTable::path_key(lacked).hex()
+                ),
+                "{lacked}"
+            );
+        }
+        // A disc of no files lacks the first file of the first set, by its digest's order.
+        let first = *trust.sets[0].keys().next().unwrap();
+        assert_eq!(
+            refusal(trust.candidates([]).unwrap_err()),
+            (FingerprintRule::Unexpected, first.hex())
+        );
+        // Every file is some set's and every set's files are the disc's, but no set holds them
+        // all: the first set is told by the first of the disc's files it lacks.
+        let halves = trust_of_sets(&[
+            &[("Gauntlet/A.WAD", &b"a"[..])],
+            &[("Gauntlet/B.WAD", &b"b"[..])],
+        ]);
+        let both = ["Gauntlet/A.WAD", "Gauntlet/B.WAD"];
+        assert_eq!(
+            refusal(halves.candidates(both).unwrap_err()),
+            (FingerprintRule::Missing, "Gauntlet/B.WAD".to_owned())
+        );
+        assert_eq!(halves.candidates(["Gauntlet/B.WAD"]).unwrap().sets, [1]);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime};
 
 use gdl_files::FilesError;
-use gdl_install::{Previous, RetiredSweep, Unsupported};
+use gdl_install::{DiscTrust, Previous, RetiredSweep, Unsupported};
 use gdl_release::{FeedConfig, Platform, Version};
 use gdl_session::handing_over::{self, AfterUpdate};
 use gdl_session::headless::{self, OwnFile};
@@ -183,6 +183,7 @@ impl WindowStart {
                 environment: self.environment,
                 feed,
                 now: SystemTime::now,
+                disc_trust: DiscTrust::shipped(),
             },
             &self.args,
             self.hint,

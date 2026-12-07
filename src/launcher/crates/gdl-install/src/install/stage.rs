@@ -29,9 +29,9 @@ use super::rollback::{
 };
 use super::settings::InstallSettings;
 use super::{
-    CHECK_DISC, CHECK_GAME, CONFIG_FOLDER, COPY_DISC_FILES, COPY_LAUNCHER, Changes, FolderRecord,
-    GET_RUNTIME, INSTALL_STAGING_PREFIX, InstallError, InstallFailure, InstallNotice, InstallPlan,
-    Installed, PREPARE, PUBLISH, SAVES_FOLDER, install_name,
+    CHECK_DISC, CHECK_GAME, CONFIG_FOLDER, COPY_DISC_FILES, COPY_LAUNCHER, Candidates, Changes,
+    FolderRecord, GET_RUNTIME, INSTALL_STAGING_PREFIX, InstallError, InstallFailure, InstallNotice,
+    InstallPlan, Installed, PREPARE, PUBLISH, SAVES_FOLDER, disc_files_of, install_name,
 };
 #[cfg(windows)]
 use super::{PERSONALISE, icon_entry};
@@ -166,10 +166,11 @@ impl<'a> Install<'a> {
         launcher: &mut Sections<R>,
         record: &mut dyn FolderRecord,
     ) -> Result<Installed, InstallFailure> {
-        self.check_disc()
+        let mut candidates = self
+            .check_disc(image)
             .map_err(|error| judging_failed(error, &self.plan.destination))?;
         let prepared = self.prepare(record)?;
-        match self.stage(image, launcher, &prepared) {
+        match self.stage(image, launcher, &prepared, &mut candidates) {
             Ok(staged) => self.publish(prepared, staged, record),
             Err(error) => {
                 let Prepared {
@@ -187,14 +188,16 @@ impl<'a> Install<'a> {
         }
     }
 
-    /// Stages everything the install puts in place: the runtime, the disc's trees, on Windows the
-    /// disc's icon in the game's executable, and the launcher's copy; then probes the staged game
-    /// and builds the receipt.
+    /// Stages everything the install puts in place: the runtime, the disc's trees, each file held
+    /// to the sets of fingerprints `candidates` still names, on Windows the disc's icon in the
+    /// game's executable, and the launcher's copy; then probes the staged game and builds the
+    /// receipt.
     fn stage<R: Read + Seek>(
         &self,
         image: &mut GameCubeImage,
         launcher: &mut Sections<R>,
         prepared: &Prepared<'_>,
+        candidates: &mut Candidates,
     ) -> Result<Staged, InstallError> {
         let sections: u64 = launcher.sections().iter().map(|section| section.size).sum();
         let mut tally = Tally {
@@ -205,7 +208,7 @@ impl<'a> Install<'a> {
                 .saturating_add(launcher.file_len()),
         };
         let runtime = self.get_runtime(launcher, &prepared.staging, sections, &mut tally)?;
-        self.copy_disc_files(image, prepared, &mut tally)?;
+        self.copy_disc_files(image, prepared, candidates, &mut tally)?;
         #[cfg(windows)]
         let icon = self.personalise(image, &prepared.staging, &runtime)?;
         // Only Windows shows a program by an icon it carries.
@@ -357,14 +360,18 @@ impl<'a> Install<'a> {
         }
     }
 
-    /// Judges the destination again, as the plan judged it, for the plan's roots and the state
-    /// folder: the folder may have changed since. The host's finding, which cannot have, is taken
-    /// from the plan, before the folder's. The first finding refuses the install. Only what
-    /// refuses it is read, so the game's search for Legends copies, which only warns and which
-    /// the plan already made, is not made again.
-    fn check_disc(&self) -> Result<(), InstallError> {
+    /// Holds the files of the disc in `image`, which need not be the one the plan read, by their
+    /// names to the fingerprints the plan was made against, as the plan held them, and gives the
+    /// sets its files' bytes are then held to as they are copied. Then judges the destination
+    /// again, as the plan judged it, for the plan's roots and the state folder: the folder may have
+    /// changed since. The host's finding, which cannot have, is taken from the plan, before the
+    /// folder's. The first finding refuses the install. Only what refuses it is read, so the
+    /// game's search for Legends copies, which only warns and which the plan already made, is not
+    /// made again.
+    fn check_disc(&self, image: &GameCubeImage) -> Result<Candidates, InstallError> {
         self.begin(CHECK_DISC)?;
         let plan = self.plan;
+        let candidates = plan.disc_trust.candidates(disc_files_of(image))?;
         let mut names = plan.roots.clone();
         names.push(install_name(STATE_DIR));
         let folders = FolderChecks {
@@ -379,7 +386,7 @@ impl<'a> Install<'a> {
             .filter(|blocker| matches!(blocker, Blocker::Unsupported { .. }));
         match host.chain(&report.blockers).next() {
             Some(blocker) => Err(InstallError::Blocked(blocker.clone())),
-            None => Ok(()),
+            None => Ok(candidates),
         }
     }
 
@@ -634,14 +641,16 @@ impl<'a> Install<'a> {
     }
 
     /// Stages the disc's `Gauntlet` and `carddemo` trees, every entry in the file table's order:
-    /// a folder made, its empty ones included, a file copied and synced. The cancel is looked at
-    /// before every entry, as the installer looks, and a file of no bytes, which no block tells,
-    /// is told once as it is made, so that every file the install makes is named in its progress.
-    /// Then the list of what was copied is written into the state folder.
+    /// a folder made, its empty ones included, a file copied, its digest held to the sets of
+    /// fingerprints `candidates` still names, and synced. The cancel is looked at before every
+    /// entry, as the installer looks, and a file of no bytes, which no block tells, is told once
+    /// as it is made, so that every file the install makes is named in its progress. Then the list
+    /// of what was copied is written into the state folder.
     fn copy_disc_files(
         &self,
         image: &mut GameCubeImage,
         prepared: &Prepared<'_>,
+        candidates: &mut Candidates,
         tally: &mut Tally,
     ) -> Result<(), InstallError> {
         self.begin(COPY_DISC_FILES)?;
@@ -672,6 +681,7 @@ impl<'a> Install<'a> {
                     },
                 )
                 .map_err(media_error)?;
+            candidates.hold(&self.plan.disc_trust, entry.path.as_str(), sha256)?;
             if size == 0 {
                 told_empty(&told, &entry.path);
             }

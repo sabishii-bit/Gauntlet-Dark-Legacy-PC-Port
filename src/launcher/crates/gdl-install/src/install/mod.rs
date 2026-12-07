@@ -2,14 +2,15 @@
 //! of the player's GameCube disc, the runtime the launcher file carries, a copy of the launcher
 //! file and the two folders the game keeps the player's saves and settings in. An install is
 //! planned before anything is written: the plan reads the disc's image, judged whole when it was
-//! opened, the runtime's central directory and release record, and the folder, and lists what
-//! refuses an install there, so that a disc, a runtime or a folder an install would fail on is
-//! refused before a file is made. The install then makes everything in a staging folder of its
-//! own inside the launcher's state folder, under a journal that records how far it has come, and
-//! puts each finished root in place by a rename; its receipt, written once every root is in place,
-//! is the point from which the installation stands. A failure or a cancel before it takes back
-//! what the install made, and the next start finishes or takes back what a crash or a power cut
-//! left of one.
+//! opened, its files held by their names to the fingerprints of the disc's pressings, the
+//! runtime's central directory and release record, and the folder, and lists what refuses an
+//! install there, so that a disc, a runtime or a folder an install would fail on is refused before
+//! a file is made. The install then makes everything in a staging folder of its own inside the
+//! launcher's state folder, under a journal that records how far it has come, each of the disc's
+//! files held to its fingerprint as it is copied, and puts each finished root in place by a
+//! rename; its receipt, written once every root is in place, is the point from which the
+//! installation stands. A failure or a cancel before it takes back what the install made, and the
+//! next start finishes or takes back what a crash or a power cut left of one.
 
 mod disc_files;
 mod fingerprints;
@@ -25,6 +26,7 @@ use std::collections::BTreeSet;
 use std::io::{self, Read, Seek};
 use std::path::{Path, PathBuf};
 
+use gdl_extract::FingerprintRule;
 use gdl_files::{DISC_NAMES, FilesError, Job, NameRules, PAYLOAD_NAMES, PhaseId, RelPath};
 #[cfg(windows)]
 use gdl_media::DiscEntry;
@@ -35,8 +37,8 @@ use gdl_release::Platform;
 
 pub use disc_files::{CopiedFile, DISC_FILES, DISC_FILES_SCHEMA, DiscFiles};
 pub use fingerprints::{
-    DiscTrust, DiscTrustError, GAMECUBE_FINGERPRINTS_FORMAT, GAMECUBE_FINGERPRINTS_VERSION,
-    MAX_FINGERPRINT_SETS,
+    Candidates, DiscTrust, DiscTrustError, GAMECUBE_FINGERPRINTS_FORMAT,
+    GAMECUBE_FINGERPRINTS_VERSION, MAX_FINGERPRINT_SETS,
 };
 pub use journal::{INSTALL_JOURNAL, InstallPhase};
 pub(crate) use journal::{InstallJournal, remove_if_there};
@@ -166,6 +168,9 @@ pub struct InstallPlan {
     pub warnings: Vec<Warning>,
     /// What judging the folder found, its findings among it.
     pub destination_report: DestinationReport,
+    /// The fingerprints the plan held the disc's files to by their names, which the install holds
+    /// each file's bytes to as it copies them.
+    pub disc_trust: DiscTrust,
 }
 
 impl InstallPlan {
@@ -188,6 +193,16 @@ pub enum InstallError {
     /// The disc's image could not be read.
     #[error(transparent)]
     Image(MediaError),
+    /// A file of the disc does not match the fingerprints the install is held to, or they hold
+    /// one for a file the disc lacks.
+    #[error("{path}: {}", .rule.as_str())]
+    Fingerprint {
+        /// The file's disc path, or, for a fingerprint of no file of the disc, the digest of the
+        /// path it is kept under, in lowercase hexadecimal.
+        path: Box<str>,
+        /// The rule the disc breaks.
+        rule: FingerprintRule,
+    },
     /// The disc's icon cannot be made into the icon of the game's Windows executable.
     #[error(transparent)]
     Icon(IconError),
@@ -227,12 +242,14 @@ pub enum InstallError {
 
 impl InstallError {
     /// The failure's stable machine name, in camelCase, for reports and logs: the finding's that
-    /// refuses the install, the rule the inner error gives, `io`, `record` or `cancelled`.
+    /// refuses the install, the rule the inner error gives, the fingerprint rule the disc breaks,
+    /// `io`, `record` or `cancelled`.
     pub fn rule(&self) -> &'static str {
         match self {
             InstallError::Blocked(blocker) => blocker.rule(),
             InstallError::Destination(error) => error.rule(),
             InstallError::Image(error) => error.rule(),
+            InstallError::Fingerprint { rule, .. } => rule.as_str(),
             InstallError::Icon(error) => error.rule(),
             InstallError::Runtime(error) => error.rule(),
             InstallError::Launcher(error) => error.rule(),
@@ -362,16 +379,19 @@ impl InstallFailure {
 
 /// Plans a fresh install into `destination` of the disc in `image`, which was judged whole when it
 /// was opened, and of the runtime the launcher file `launcher` carries, for a launcher of
-/// `launcher_version`.
+/// `launcher_version`, the disc's files held to the fingerprints `trust` holds.
 ///
 /// In order: the system, which refuses the install when it runs the game only by emulating it,
 /// the first of the plan's blockers; the runtime, held to the one this launcher installs, of its
 /// platform and version, its files read no further than its release record; on Windows the disc's
 /// icon, read no further than [`MAX_TPL_LEN`](gdl_media::MAX_TPL_LEN) and one byte and made into
-/// the game's icon, so that an icon the install could not set refuses it now; then the folder,
-/// judged for the names the install puts at its top and its state folder, and for the room it
-/// needs. A runtime refused, an icon that cannot be made, an image that cannot be read or a folder
-/// that cannot be judged is an error; what the judging finds is listed in the plan.
+/// the game's icon, so that an icon the install could not set refuses it now; the disc's files,
+/// held by their names to the sets of `trust`, as [`DiscTrust::candidates`] holds them, so that a
+/// disc of other files is refused before any is read, their bytes being held as the install copies
+/// them; then the folder, judged for the names the install puts at its top and its state folder,
+/// and for the room it needs. A runtime refused, an icon that cannot be made, a disc of files no
+/// set holds, an image that cannot be read or a folder that cannot be judged is an error; what
+/// the judging finds is listed in the plan, which keeps `trust` for the install.
 ///
 /// Nothing is written but the entries the folder's probe makes and removes at once, and the
 /// removal of those an earlier probe left in the folder it probes.
@@ -380,12 +400,14 @@ pub fn plan_install<R: Read + Seek>(
     launcher: &mut Sections<R>,
     destination: &Path,
     launcher_version: &str,
+    trust: &DiscTrust,
 ) -> Result<InstallPlan, InstallError> {
     plan_with(
         image,
         launcher,
         destination,
         launcher_version,
+        trust,
         host_supported(),
         &FolderChecks::SHIPPED,
     )
@@ -398,6 +420,7 @@ pub(crate) fn plan_with<R: Read + Seek>(
     launcher: &mut Sections<R>,
     destination: &Path,
     launcher_version: &str,
+    trust: &DiscTrust,
     host: Result<(), Unsupported>,
     checks: &FolderChecks<'_>,
 ) -> Result<InstallPlan, InstallError> {
@@ -405,6 +428,7 @@ pub(crate) fn plan_with<R: Read + Seek>(
     #[cfg(windows)]
     check_icon(image)?;
     let disc = disc_of(image);
+    trust.candidates(disc_files_of(image))?;
     let roots = roots_of(image, runtime_roots, runtime.platform);
     let mut names = roots.clone();
     names.push(install_name(STATE_DIR));
@@ -428,6 +452,7 @@ pub(crate) fn plan_with<R: Read + Seek>(
         blockers,
         warnings: report.warnings.clone(),
         destination_report: report,
+        disc_trust: trust.clone(),
     })
 }
 
@@ -435,20 +460,23 @@ pub(crate) fn plan_with<R: Read + Seek>(
 /// `launcher` the plan was made of, telling `record` of the folder as the install goes, its
 /// progress and cancel taken from `job`. The system is kept out of idle sleep while it runs.
 ///
-/// In phases, each told before it begins: [`CHECK_DISC`], the folder judged again, its first
-/// finding refusing the install as [`InstallError::Blocked`]; [`PREPARE`], the record told, the
-/// folder and the missing folders above it made, then the launcher's state folder, which no other
-/// launcher may have made meanwhile, the lock taken, the folder judged again under it, the staging
-/// made and the journal written; [`GET_RUNTIME`], every section of the launcher file read against
-/// its table and the runtime staged, each file against its release record; [`COPY_DISC_FILES`],
-/// the disc's trees staged and listed with their digests; on Windows [`PERSONALISE`], the disc's
-/// icon set into the staged executable; [`COPY_LAUNCHER`], the launcher file copied whole beside
-/// the folders for saves and settings; [`CHECK_GAME`], the staged game asked for its version,
-/// whose failure is only a notice; and [`PUBLISH`], every root put in place by a rename that never
-/// replaces anything, then the receipt written. The progress counts the bytes of every part
-/// together, the sections read and the runtime, the disc and the launcher's copy written, and ends
-/// at its total. The cancel is looked at as each phase but the publish begins, and before every
-/// block and every entry within one.
+/// In phases, each told before it begins: [`CHECK_DISC`], the disc's files held by their names
+/// again to the fingerprints the plan was made against, which refuse a disc of other files as
+/// [`InstallError::Fingerprint`], then the folder judged again, its first finding refusing the
+/// install as [`InstallError::Blocked`]; [`PREPARE`], the record told, the folder and the missing
+/// folders above it made, then the launcher's state folder, which no other launcher may have made
+/// meanwhile, the lock taken, the folder judged again under it, the staging made and the journal
+/// written; [`GET_RUNTIME`], every section of the launcher file read against its table and the
+/// runtime staged, each file against its release record; [`COPY_DISC_FILES`], the disc's trees
+/// staged and listed with their digests, each file's digest held to the fingerprints as it is
+/// copied, a file that matches none refusing the install as [`InstallError::Fingerprint`]; on
+/// Windows [`PERSONALISE`], the disc's icon set into the staged executable; [`COPY_LAUNCHER`], the
+/// launcher file copied whole beside the folders for saves and settings; [`CHECK_GAME`], the staged
+/// game asked for its version, whose failure is only a notice; and [`PUBLISH`], every root put in
+/// place by a rename that never replaces anything, then the receipt written. The progress counts
+/// the bytes of every part together, the sections read and the runtime, the disc and the launcher's
+/// copy written, and ends at its total. The cancel is looked at as each phase but the publish
+/// begins, and before every block and every entry within one.
 ///
 /// The receipt in place is the point from which the installation stands: a write of it that
 /// succeeded, or one that failed and left it there. What fails after it, in cleaning up, is a
@@ -590,6 +618,16 @@ fn icon_entry(entries: &[DiscEntry]) -> Option<&DiscEntry> {
         .find(|entry| entry.path.as_str().eq_ignore_ascii_case(DISC_ICON))
 }
 
+/// The disc paths of the files of the disc in `image`, as the disc spells them, in its file
+/// table's order: those an install copies, and its fingerprints are held by.
+fn disc_files_of(image: &GameCubeImage) -> impl Iterator<Item = &str> {
+    image
+        .entries()
+        .iter()
+        .filter(|entry| matches!(entry.kind, DiscEntryKind::File { .. }))
+        .map(|entry| entry.path.as_str())
+}
+
 /// What a plan records of the disc in `image`.
 fn disc_of(image: &GameCubeImage) -> DiscSummary {
     let folders = image
@@ -648,6 +686,7 @@ pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
+    use gdl_extract::{DigestTable, FingerprintRule};
     use gdl_files::{
         ALPHA_NAMES, BLOCK_LEN, Cancel, FilesError, FolderProbe, Job, NoProgress, PAYLOAD_NAMES,
         PENDING_SUFFIX, PROBE_PREFIX, PhaseId, ProbedFolder, Progress, RelPath, Volume, fill_from,
@@ -656,12 +695,12 @@ pub(crate) mod tests {
     #[cfg(windows)]
     use gdl_files::{MAX_INSTALL_ROOT_UTF16, root_utf16_len};
     use gdl_fixtures::{
-        EntryState, FstEntry, ICON_DATA_AT, ICON_DISC_FILES, PLAYERS_GAMECUBE_TREE_VARIABLE,
-        RawEntry, RawZip, RuntimeFiles, SYNTHETIC_ISO_LEN, WritesDenied, append_sections, backdate,
-        deny_writes, folder_names, fst, icon_disc_receipt, icon_iso, iso_of,
-        players_gamecube_image, players_gamecube_tree, repository_root, sha256_hex, snapshot,
-        snapshot_outside, symlink_file, symlink_file_where_allowed, synthetic_ciso, synthetic_iso,
-        tiny_elf, tiny_pe, tree_entries,
+        EntryState, FstEntry, GAMECUBE_FIXTURE_FINGERPRINTS, ICON_DATA_AT, ICON_DISC_FILES,
+        PLAYERS_GAMECUBE_TREE_VARIABLE, RawEntry, RawZip, RuntimeFiles, SYNTHETIC_ISO_LEN,
+        WritesDenied, append_sections, backdate, deny_writes, folder_names, fst, icon_disc_receipt,
+        icon_iso, iso_of, players_gamecube_image, players_gamecube_tree, repository_root,
+        sha256_hex, snapshot, snapshot_outside, symlink_file, symlink_file_where_allowed,
+        synthetic_ciso, synthetic_iso, tiny_elf, tiny_pe, tree_entries,
     };
     #[cfg(windows)]
     use gdl_fixtures::{deny_writes_below, fake_sign, long_root};
@@ -675,11 +714,11 @@ pub(crate) mod tests {
     use super::settings::{InstallSettings, ProbeFn};
     use super::{
         CHECK_DISC, CHECK_GAME, CONFIG_FOLDER, COPY_DISC_FILES, COPY_LAUNCHER, Changes, CopiedFile,
-        DISC_FILES, DISC_ROOTS, DiscFiles, DiscSummary, FolderRecord, GET_RUNTIME, INSTALL_JOURNAL,
-        INSTALL_STAGING_PREFIX, InstallError, InstallFailure, InstallNotice, InstallPlan,
-        Installed, PREPARE, PUBLISH, RecoveryError, RecoveryOutcome, RuntimeSummary, SAVES_FOLDER,
-        SPACE_MARGIN, Unrecorded, install_game_with, install_names, is_install_root, plan_install,
-        plan_with,
+        DISC_FILES, DISC_ROOTS, DiscFiles, DiscSummary, DiscTrust, FolderRecord, GET_RUNTIME,
+        INSTALL_JOURNAL, INSTALL_STAGING_PREFIX, InstallError, InstallFailure, InstallNotice,
+        InstallPlan, Installed, PREPARE, PUBLISH, RecoveryError, RecoveryOutcome, RuntimeSummary,
+        SAVES_FOLDER, SPACE_MARGIN, Unrecorded, install_game_with, install_names, is_install_root,
+        plan_install, plan_with,
     };
     use crate::catalog::LegendsCopy;
     use crate::compat::{FIXED_NAMES, JOURNAL_NAMES, RANDOM_PREFIXES, RETIRED_PREFIX};
@@ -808,9 +847,9 @@ pub(crate) mod tests {
         names.iter().map(RelPath::as_str).collect()
     }
 
-    /// Plans the install of the disc `disc` and of `runtime` into `destination`, on a system that
-    /// `host` judged, with a folder probe that finds the folder `probe` and a volume of
-    /// `available` bytes that runs programs.
+    /// Plans the install of the disc `disc` and of `runtime` into `destination`, the disc held to
+    /// its own fingerprints, on a system that `host` judged, with a folder probe that finds the
+    /// folder `probe` and a volume of `available` bytes that runs programs.
     fn plan_standing_in(
         disc: &[u8],
         runtime: &RuntimeFiles,
@@ -821,6 +860,7 @@ pub(crate) mod tests {
     ) -> Result<InstallPlan, InstallError> {
         let source = tempfile::tempdir().unwrap();
         let mut image = opened(source.path(), disc);
+        let trust = DiscTrust::of_image(&mut image);
         let mut launcher = launcher_carrying(runtime);
         let probe =
             move |_: &Path, _: ProbedFolder| -> Result<FolderProbe, FilesError> { Ok(probe) };
@@ -841,6 +881,7 @@ pub(crate) mod tests {
             &mut launcher,
             destination,
             VERSION,
+            &trust,
             host,
             &checks,
         )
@@ -858,10 +899,19 @@ pub(crate) mod tests {
         let mut launcher = launcher_of(file);
         let destination = top.path().join("Games").join("Gauntlet Dark Legacy");
 
-        let plan = plan_install(&mut image, &mut launcher, &destination, VERSION).unwrap();
+        let plan = plan_install(
+            &mut image,
+            &mut launcher,
+            &destination,
+            VERSION,
+            &fixtures_trust(),
+        )
+        .unwrap();
         assert!(plan.is_ready(), "{plan:?}");
         assert!(plan.blockers.is_empty(), "{plan:?}");
         assert_eq!(plan.destination, destination);
+        // The plan keeps the fingerprints it held the disc's files to, for the install.
+        assert_eq!(plan.disc_trust, fixtures_trust());
         assert_eq!(plan.launcher_version, VERSION);
         let expected = match platform {
             Platform::WindowsX64 => WINDOWS_ROOTS,
@@ -1028,7 +1078,14 @@ pub(crate) mod tests {
         let other = other_platform();
         let mut image = opened(source.path(), &icon_iso());
         let mut launcher = launcher_carrying(&standard_runtime(other));
-        let refused = plan_install(&mut image, &mut launcher, &destination, VERSION).unwrap_err();
+        let refused = plan_install(
+            &mut image,
+            &mut launcher,
+            &destination,
+            VERSION,
+            &fixtures_trust(),
+        )
+        .unwrap_err();
         assert!(
             matches!(
                 refused,
@@ -1070,8 +1127,14 @@ pub(crate) mod tests {
         ];
         for (file, rule) in cases {
             let mut launcher = launcher_of(file);
-            let refused =
-                plan_install(&mut image, &mut launcher, &destination, VERSION).unwrap_err();
+            let refused = plan_install(
+                &mut image,
+                &mut launcher,
+                &destination,
+                VERSION,
+                &fixtures_trust(),
+            )
+            .unwrap_err();
             assert!(matches!(refused, InstallError::Runtime(_)), "{refused:?}");
             assert_eq!(refused.rule(), rule, "{refused:?}");
             assert!(folder_names(top.path()).unwrap().is_empty(), "{rule}");
@@ -1100,8 +1163,14 @@ pub(crate) mod tests {
         for (disc, expected) in cases {
             let mut image = opened(source.path(), &disc);
             let mut launcher = launcher_carrying(&runtime);
-            let refused =
-                plan_install(&mut image, &mut launcher, &destination, VERSION).unwrap_err();
+            let refused = plan_install(
+                &mut image,
+                &mut launcher,
+                &destination,
+                VERSION,
+                &fixtures_trust(),
+            )
+            .unwrap_err();
             assert!(
                 matches!(
                     refused,
@@ -1150,7 +1219,14 @@ pub(crate) mod tests {
         let before = folder_names(destination).unwrap();
         let mut image = opened(source.path(), &icon_iso());
         let mut launcher = launcher_carrying(&standard_runtime(this_platform()));
-        let plan = plan_install(&mut image, &mut launcher, destination, VERSION).unwrap();
+        let plan = plan_install(
+            &mut image,
+            &mut launcher,
+            destination,
+            VERSION,
+            &fixtures_trust(),
+        )
+        .unwrap();
         assert!(!plan.is_ready());
         // Each named as the install spells it, in byte order. Names are compared in upper case on
         // every system, so on Linux the game's executable, `gauntlet`, is taken by the disc's
@@ -1178,7 +1254,14 @@ pub(crate) mod tests {
         let mut image = opened(source.path(), &icon_iso());
         let mut launcher = launcher_carrying(&standard_runtime(this_platform()));
         // An empty path names no folder, and cannot be made absolute.
-        let refused = plan_install(&mut image, &mut launcher, Path::new(""), VERSION).unwrap_err();
+        let refused = plan_install(
+            &mut image,
+            &mut launcher,
+            Path::new(""),
+            VERSION,
+            &fixtures_trust(),
+        )
+        .unwrap_err();
         assert!(
             matches!(
                 refused,
@@ -1347,6 +1430,22 @@ pub(crate) mod tests {
                 "cancelled".to_owned(),
             ),
             (
+                InstallError::Fingerprint {
+                    path: "Gauntlet/PDATA/WAR.WAD".into(),
+                    rule: FingerprintRule::Digest,
+                },
+                "fingerprintDigest",
+                "Gauntlet/PDATA/WAR.WAD: fingerprintDigest".to_owned(),
+            ),
+            (
+                InstallError::Fingerprint {
+                    path: "ab".repeat(32).into(),
+                    rule: FingerprintRule::Unexpected,
+                },
+                "fingerprintUnexpected",
+                format!("{}: fingerprintUnexpected", "ab".repeat(32)),
+            ),
+            (
                 InstallError::Icon(IconError::Decoded),
                 "decoded",
                 "Invalid decoded icon".to_owned(),
@@ -1413,6 +1512,11 @@ pub(crate) mod tests {
         assert!(size_of::<super::rollback::RollbackError>() <= MOST_ERROR_BYTES);
     }
 
+    /// The fingerprints of the tests' own discs: the synthetic disc's set, then the icon disc's.
+    pub(super) fn fixtures_trust() -> DiscTrust {
+        DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap()
+    }
+
     /// The SHA-256 digest of no bytes.
     const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
@@ -1461,15 +1565,27 @@ pub(crate) mod tests {
             launcher_of(self.launcher.clone())
         }
 
-        /// The install of the inputs into `destination`, planned.
+        /// The install of the inputs into `destination`, planned, the disc held to its own
+        /// fingerprints, so that any disc a test builds installs.
         fn plan(&self, destination: &Path) -> InstallPlan {
+            let mut image = self.image();
+            let trust = DiscTrust::of_image(&mut image);
+            self.plan_held(destination, &trust).unwrap()
+        }
+
+        /// The install of the inputs into `destination`, planned, the disc held to `trust`.
+        fn plan_held(
+            &self,
+            destination: &Path,
+            trust: &DiscTrust,
+        ) -> Result<InstallPlan, InstallError> {
             plan_install(
                 &mut self.image(),
                 &mut self.sections(),
                 destination,
                 VERSION,
+                trust,
             )
-            .unwrap()
         }
 
         /// Installs the inputs as `plan` planned, telling `record`, with `job`'s cancel and
@@ -1750,7 +1866,14 @@ pub(crate) mod tests {
     fn install_from_file(inputs: &Inputs, file: &Path, destination: &Path) -> Installed {
         let mut launcher = Sections::of_path(file).unwrap().unwrap();
         let mut image = inputs.image();
-        let plan = plan_install(&mut image, &mut launcher, destination, VERSION).unwrap();
+        let plan = plan_install(
+            &mut image,
+            &mut launcher,
+            destination,
+            VERSION,
+            &fixtures_trust(),
+        )
+        .unwrap();
         install_with(&plan, &mut image, &mut launcher).unwrap()
     }
 
@@ -1843,6 +1966,252 @@ pub(crate) mod tests {
             b"tower"
         );
         assert_eq!(tree_entries(&from_ciso), tree_entries(&from_iso));
+    }
+
+    /// Where the icon disc keeps its war's WAD: 16 bytes of `A`, then 16 zeros.
+    const ICON_DISC_WAR_AT: usize = 0x1FF0;
+
+    /// What the icon disc's war's WAD begins with.
+    const WAR_WAD_START: [u8; 16] = [b'A'; 16];
+
+    /// The icon disc's files laid out elsewhere on a disc of the same tree: the icon first, then
+    /// the tower's WAD, then the war's, each at another offset than the icon disc gives it.
+    fn relaid_icon_disc() -> Vec<u8> {
+        const ICON_AT: usize = 0x1000;
+        const TOWER_AT: usize = 0x2000;
+        const WAR_AT: usize = 0x3000;
+        const WAR_LEN: u32 = 32;
+        let icon = built(ICON_DISC_TPL);
+        let table = fst(&[
+            FstEntry::folder("Gauntlet", 0, 7),
+            FstEntry::folder("PDATA", 1, 4),
+            FstEntry::file("WAR.WAD", WAR_AT as u32, WAR_LEN),
+            FstEntry::folder("WDATA", 1, 6),
+            FstEntry::file("TOWER.WAD", TOWER_AT as u32, 5),
+            FstEntry::folder("EMPTY", 1, 7),
+            FstEntry::folder("carddemo", 0, 9),
+            FstEntry::file("icon.tpl", ICON_AT as u32, icon.len() as u32),
+        ]);
+        iso_of(
+            &table,
+            &[
+                (ICON_AT, &icon[..]),
+                (TOWER_AT, &b"tower"[..]),
+                (WAR_AT, &WAR_WAD_START[..]),
+            ],
+            SYNTHETIC_ISO_LEN,
+        )
+    }
+
+    #[test]
+    fn an_iso_its_ciso_a_trimmed_copy_and_a_relaid_copy_all_install() {
+        // The icon disc as a player may keep it: as an ISO, as the ISO's sparse CISO, as the ISO
+        // cut short after its last file's last byte, as a trimmer leaves it, and as the same files
+        // laid out elsewhere. Each is held to the tests' fingerprints, not to its own, and each
+        // installs the same tree.
+        let iso = icon_iso();
+        let icon = built(ICON_DISC_TPL);
+        let icon_end = ICON_DATA_AT + icon.len();
+        assert_eq!(
+            &iso[ICON_DATA_AT..icon_end],
+            icon,
+            "the icon is the disc's last file"
+        );
+        assert!(iso[icon_end..].iter().all(|&byte| byte == 0));
+        let discs = [
+            ("iso", iso.clone()),
+            ("ciso", synthetic_ciso(&iso)),
+            ("trimmed", iso[..icon_end].to_vec()),
+            ("relaid", relaid_icon_disc()),
+        ];
+        let top = tempfile::tempdir().unwrap();
+        let trust = fixtures_trust();
+        let mut trees = Vec::new();
+        for (name, disc) in discs {
+            let destination = top.path().join(name);
+            let inputs = Inputs::of(&disc);
+            let plan = inputs
+                .plan_held(&destination, &trust)
+                .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+            assert!(plan.is_ready(), "{name}: {:?}", plan.blockers);
+            assert_eq!(plan.disc_trust, trust, "{name}");
+            let cancel = Cancel::default();
+            let job = Job {
+                cancel: &cancel,
+                progress: &NoProgress,
+            };
+            inputs
+                .install(
+                    &plan,
+                    &mut Unrecorded,
+                    &job,
+                    &standing_in(&NoFaults, &answering),
+                )
+                .unwrap_or_else(|failure| panic!("{name}: {failure:?}"));
+            trees.push((name, tree_entries(&destination)));
+        }
+        let (_, first) = &trees[0];
+        for (name, tree) in &trees[1..] {
+            assert_eq!(tree, first, "{name}");
+        }
+    }
+
+    #[test]
+    fn one_changed_byte_is_refused_naming_the_file_and_rolled_back() {
+        // The icon disc with one byte of its war's WAD changed: it holds the files the tests'
+        // fingerprints name, so the plan stands, and the copy refuses the file whose bytes no set
+        // holds, taking back everything the install made.
+        let mut disc = icon_iso();
+        assert_eq!(
+            disc[ICON_DISC_WAR_AT..ICON_DISC_WAR_AT + WAR_WAD_START.len()],
+            WAR_WAD_START
+        );
+        disc[ICON_DISC_WAR_AT] = b'B';
+        let inputs = Inputs::of(&disc);
+        let top = tempfile::tempdir().unwrap();
+        let destination = destination_in(top.path(), true);
+        let as_it_was = AsItWas::of(top.path(), &destination);
+        let plan = inputs.plan_held(&destination, &fixtures_trust()).unwrap();
+        assert!(plan.is_ready(), "{:?}", plan.blockers);
+        let mut record = Heard::default();
+        let cancel = Cancel::default();
+        let told = Told::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &told,
+        };
+        let failure = inputs
+            .install(
+                &plan,
+                &mut record,
+                &job,
+                &standing_in(&NoFaults, &answering),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                &failure.error,
+                InstallError::Fingerprint { path, rule: FingerprintRule::Digest }
+                    if &**path == "Gauntlet/PDATA/WAR.WAD"
+            ),
+            "{failure:?}"
+        );
+        assert_eq!(failure.rule(), "fingerprintDigest");
+        assert_eq!(
+            failure.to_string(),
+            "Gauntlet/PDATA/WAR.WAD: fingerprintDigest"
+        );
+        assert_eq!(failure.changes, Changes::RolledBack);
+        as_it_was.holds("a changed byte");
+        assert_eq!(record.calls, heard_of(&destination, &["pending", "forget"]));
+        // The copy stopped at the file, the first it copies: no phase came after it, and no file
+        // after it was copied.
+        assert_eq!(told.phases().last(), Some(&COPY_DISC_FILES.0));
+        assert!(
+            told.advances()
+                .iter()
+                .all(|(_, _, item)| item.as_deref() != Some("Gauntlet/WDATA/TOWER.WAD")),
+            "{:?}",
+            told.advances()
+        );
+
+        // Held to its own fingerprints, the same disc installs: what refused it was the trust.
+        let elsewhere = top.path().join("elsewhere");
+        inputs.install_into(&elsewhere).unwrap();
+        assert_eq!(
+            fs::read(elsewhere.join("Gauntlet/PDATA/WAR.WAD")).unwrap()[0],
+            b'B'
+        );
+    }
+
+    #[test]
+    fn an_extra_file_is_refused_at_plan_naming_it() {
+        // A disc with a file the tests' fingerprints hold in no set is refused by its name before
+        // any file is read, naming the file, and nothing is made.
+        const EXTRA: &str = "Gauntlet/PDATA/NONE.WAD";
+        let top = tempfile::tempdir().unwrap();
+        let destination = top.path().join("game");
+        let inputs = Inputs::of(&disc_with_an_empty_file());
+        let refused = inputs
+            .plan_held(&destination, &fixtures_trust())
+            .unwrap_err();
+        assert!(
+            matches!(
+                &refused,
+                InstallError::Fingerprint { path, rule: FingerprintRule::Missing }
+                    if &**path == EXTRA
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(refused.rule(), "fingerprintMissing");
+        assert_eq!(refused.to_string(), format!("{EXTRA}: fingerprintMissing"));
+        assert!(folder_names(top.path()).unwrap().is_empty());
+
+        // The install holds the disc it is given to the plan's fingerprints again: a plan made of
+        // the icon disc refuses the disc with the extra file, before anything is made.
+        let plan = Inputs::of(&icon_iso())
+            .plan_held(&destination, &fixtures_trust())
+            .unwrap();
+        let mut record = Heard::default();
+        let cancel = Cancel::default();
+        let told = Told::default();
+        let job = Job {
+            cancel: &cancel,
+            progress: &told,
+        };
+        let failure = inputs
+            .install(
+                &plan,
+                &mut record,
+                &job,
+                &standing_in(&NoFaults, &answering),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                &failure.error,
+                InstallError::Fingerprint { path, rule: FingerprintRule::Missing }
+                    if &**path == EXTRA
+            ),
+            "{failure:?}"
+        );
+        assert_eq!(failure.changes, Changes::None);
+        assert_eq!(told.phases(), [CHECK_DISC.0]);
+        assert!(record.calls.is_empty(), "{:?}", record.calls);
+        assert!(folder_names(top.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_missing_file_is_refused_at_plan_by_its_digest() {
+        // The icon disc held to the fingerprints of the disc with an empty file, whose files are
+        // the icon disc's by their names and one more: the disc lacks that one, and is refused
+        // before any file is read, by the digest of the missing file's path, the fingerprints'
+        // own key, and nothing is made. A disc lacking a file the reader needs is refused as its
+        // image is opened, before any fingerprint is looked at.
+        let top = tempfile::tempdir().unwrap();
+        let destination = top.path().join("game");
+        let trust = DiscTrust::of_image(&mut Inputs::of(&disc_with_an_empty_file()).image());
+        let inputs = Inputs::of(&icon_iso());
+        let refused = inputs.plan_held(&destination, &trust).unwrap_err();
+        let key = DigestTable::path_key("Gauntlet/PDATA/NONE.WAD").hex();
+        assert!(
+            matches!(
+                &refused,
+                InstallError::Fingerprint { path, rule: FingerprintRule::Unexpected }
+                    if **path == *key
+            ),
+            "{refused:?}"
+        );
+        assert_eq!(refused.rule(), "fingerprintUnexpected");
+        assert_eq!(refused.to_string(), format!("{key}: fingerprintUnexpected"));
+        assert!(folder_names(top.path()).unwrap().is_empty());
+        // Held to the tests' fingerprints, the disc plans: what refused it was the trust.
+        assert!(
+            inputs
+                .plan_held(&destination, &fixtures_trust())
+                .unwrap()
+                .is_ready()
+        );
     }
 
     #[test]
@@ -3145,7 +3514,14 @@ pub(crate) mod tests {
         fs::write(&file, &inputs.launcher).unwrap();
         let mut launcher = Sections::of_path(&file).unwrap().unwrap();
         let mut image = inputs.image();
-        let plan = plan_install(&mut image, &mut launcher, destination, VERSION).unwrap();
+        let plan = plan_install(
+            &mut image,
+            &mut launcher,
+            destination,
+            VERSION,
+            &fixtures_trust(),
+        )
+        .unwrap();
         assert!(plan.is_ready(), "{:?}", plan.blockers);
         let receipt = destination.join(STATE_DIR).join(RECEIPT_FILE);
         let told = RefCell::new(Vec::new());
@@ -3409,8 +3785,14 @@ pub(crate) mod tests {
         let tree = players_tree();
         let (tree_folders, tree_files) = extracted(&tree, &kept_roots(&image));
         let mut launcher = launcher_carrying(&standard_runtime(this_platform()));
-        let plan = plan_install(&mut image, &mut launcher, &destination, VERSION)
-            .unwrap_or_else(|error| panic!("the install is refused: {}", error.rule()));
+        let plan = plan_install(
+            &mut image,
+            &mut launcher,
+            &destination,
+            VERSION,
+            &DiscTrust::committed(),
+        )
+        .unwrap_or_else(|error| panic!("the install is refused: {}", error.rule()));
         assert!(plan.is_ready(), "{:?}", plan.blockers);
         let installed = install_with(&plan, &mut image, &mut launcher)
             .unwrap_or_else(|failure| panic!("the install failed: {}", failure.rule()));

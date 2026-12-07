@@ -749,6 +749,7 @@ fn install_args(error: &InstallError) -> BTreeMap<&'static str, ArgValue> {
             files_args(error)
         }
         InstallError::Image(error) | InstallError::Icon(IconError::Tpl(error)) => media_args(error),
+        InstallError::Fingerprint { path, .. } => text_arg("path", path),
         InstallError::Runtime(error) => payload_args(error),
         InstallError::Launcher(error) => sections_args(error),
         InstallError::Lock(error) => lock_args(error),
