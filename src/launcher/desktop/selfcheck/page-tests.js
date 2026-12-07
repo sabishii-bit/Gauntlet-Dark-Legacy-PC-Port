@@ -413,6 +413,12 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
       const heading = root().querySelector("h1");
       assert(heading.classList.contains("gdl-sr"), "The fixture's heading is not visually hidden");
       assert(document.activeElement === heading, "Arrival did not focus the hidden heading");
+      // A hidden window's frame may hold no focus, and then no heading matches :focus at all, so the
+      // rule that takes the engine's ring away is read from the loaded sheets as well.
+      const rules = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]);
+      assert(rules.some(rule => rule.selectorText === 'h1[tabindex="-1"]:focus' && rule.style.outlineStyle === "none"),
+        "No loaded rule takes the engine's ring from a focused heading");
+      if (!heading.matches(":focus")) return "computed outline skipped: the frame has no focus";
       equal(getComputedStyle(heading).outlineStyle, "none");
     } finally { remove(); }
   });
@@ -450,6 +456,10 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
         .map(node => node.localName), []);
       const bar = main.querySelector(":scope > .gdl-bar");
       assert(bar, `${view.id}: the sheet has no bar`);
+      // Under the top roll's fold, before the words.
+      assert(bar.previousElementSibling?.classList.contains("gdl-fold"), `${view.id}: the bar is not under the fold`);
+      assert(bar.nextElementSibling === main.querySelector(":scope > .gdl-scroller"),
+        `${view.id}: the bar does not stand before the words`);
       assert(bar.querySelector('[data-focus="about"]'), `${view.id}: the bar has no About`);
       equal(Boolean(bar.querySelector('[data-focus="back"]')), router.current().head === "back");
       equal(root().querySelectorAll('[data-focus="about"], [data-focus="back"]').length,
@@ -469,8 +479,14 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     const version = "97.98.99-synthetic";
     const removed = ["common.wordmark", "common.draft", "common.launcherVersion"];
     const remove = fixture({ held: true });
+    // A table that drafts its words and holds one shown, whatever the shipped table's state.
+    const table = await (await fetch("strings/en.json")).json();
+    const held = [...new Set([...table.meta.held, "card.reach"])];
     try {
-      assert(strings.meta.draft && strings.meta.held.includes("card.reach"), "The table no longer drafts or holds");
+      await strings.load(async () => new Response(JSON.stringify({ ...table, meta: { ...table.meta, draft: true, held } }), {
+        headers: { "Content-Type": "application/json" },
+      }));
+      assert(strings.meta.draft && strings.meta.held.includes("card.reach"), "The synthetic table neither drafts nor holds");
       const shown = [];
       for (const view of [...states, { ...base, id: "render-test", page: "render-test" }]) {
         const shownView = copy(view);
@@ -482,7 +498,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
       }
       equal(shown, []);
       assert(states.some(view => view.page === "W17"), "No About state shows the version");
-    } finally { remove(); }
+    } finally { remove(); await strings.load(); }
   });
 
   await test("render.check_states_only_render_views", async () => {
@@ -7487,6 +7503,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
           assert(focused.top >= view.top - 1 && focused.bottom <= view.bottom + 1,
             `The focused action lies at ${focused.top}-${focused.bottom}px, outside the scroller's ${view.top}-${view.bottom}px`);
         }
+        // A view with no size always matches the narrow class, so no change of class is tried there.
+        if (noLayout()) return "class change skipped: no layout";
       });
       if (matchMedia(NARROW_QUERY).matches) {
         await test(`${prefix}.a_number_leading_path_component_wraps`, async () => {
