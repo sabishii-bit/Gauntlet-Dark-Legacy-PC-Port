@@ -136,7 +136,9 @@ impl Fingerprints {
         };
         for (index, (path, digest)) in files.into_iter().enumerate() {
             if index == MAX_FINGERPRINTS {
-                return Err(FingerprintsError::TooMany);
+                return Err(FingerprintsError::TooMany {
+                    most: MAX_FINGERPRINTS,
+                });
             }
             held.hold(DigestTable::path_key(&path), digest)?;
         }
@@ -180,7 +182,7 @@ impl DigestTable {
         max: usize,
     ) -> Result<DigestTable, FingerprintsError> {
         if rows.len() > max {
-            return Err(FingerprintsError::TooMany);
+            return Err(FingerprintsError::TooMany { most: max });
         }
         let mut table = DigestTable {
             files: BTreeMap::new(),
@@ -276,8 +278,11 @@ pub enum FingerprintsError {
     },
     /// There are more fingerprints than the set may hold: [`MAX_FINGERPRINTS`] for the Dreamcast
     /// disc's, or the bound another reader gives [`DigestTable::from_rows`].
-    #[error("there are more than {most} fingerprints", most = MAX_FINGERPRINTS)]
-    TooMany,
+    #[error("there are more than {most} fingerprints")]
+    TooMany {
+        /// The most the set may hold.
+        most: usize,
+    },
     /// None of the fingerprints is IP.BIN's.
     #[error("no fingerprint is {name}'s", name = IP_BIN)]
     NoBootArea,
@@ -515,7 +520,23 @@ mod tests {
         let text = without_rows.replacen(r#""files":[]"#, &format!(r#""files":[{rows}]"#), 1);
         assert_ne!(text, without_rows);
         let error = Fingerprints::parse(&text).unwrap_err();
-        assert!(matches!(error, FingerprintsError::TooMany), "{error:?}");
+        assert!(
+            matches!(
+                error,
+                FingerprintsError::TooMany {
+                    most: MAX_FINGERPRINTS
+                }
+            ),
+            "{error:?}"
+        );
+        // As many rows as the bound are looked at, the first of these empty ones refused.
+        let rows = vec![r#"{"pathSha256":"","sha256":""}"#; MAX_FINGERPRINTS].join(",");
+        let text = without_rows.replacen(r#""files":[]"#, &format!(r#""files":[{rows}]"#), 1);
+        let error = Fingerprints::parse(&text).unwrap_err();
+        assert!(
+            matches!(error, FingerprintsError::Digest { row: 0 }),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -561,12 +582,23 @@ mod tests {
 
         // The bound is the reader's own: one row over it is refused before any row is looked at,
         // so a broken first row is the reason only once the rows are within it.
-        let error = DigestTable::from_rows(&given, FULL_SET_FINGERPRINTS - 1).unwrap_err();
-        assert!(matches!(error, FingerprintsError::TooMany), "{error:?}");
+        let bound = FULL_SET_FINGERPRINTS - 1;
+        let error = DigestTable::from_rows(&given, bound).unwrap_err();
+        assert!(
+            matches!(error, FingerprintsError::TooMany { most } if most == bound),
+            "{error:?}"
+        );
+        assert_eq!(
+            error.to_string(),
+            format!("there are more than {bound} fingerprints")
+        );
         let mut broken = rows();
         broken[0].sha256.clear();
-        let error = DigestTable::from_rows(&broken, FULL_SET_FINGERPRINTS - 1).unwrap_err();
-        assert!(matches!(error, FingerprintsError::TooMany), "{error:?}");
+        let error = DigestTable::from_rows(&broken, bound).unwrap_err();
+        assert!(
+            matches!(error, FingerprintsError::TooMany { most } if most == bound),
+            "{error:?}"
+        );
         let error = DigestTable::from_rows(&broken, FULL_SET_FINGERPRINTS).unwrap_err();
         assert!(
             matches!(error, FingerprintsError::Digest { row: 0 }),
@@ -606,7 +638,15 @@ mod tests {
         let most = Fingerprints::from_files(paths(MAX_FINGERPRINTS)).unwrap();
         assert_eq!(most.len(), MAX_FINGERPRINTS);
         let error = Fingerprints::from_files(paths(MAX_FINGERPRINTS + 1)).unwrap_err();
-        assert!(matches!(error, FingerprintsError::TooMany), "{error:?}");
+        assert!(
+            matches!(
+                error,
+                FingerprintsError::TooMany {
+                    most: MAX_FINGERPRINTS
+                }
+            ),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -636,7 +676,9 @@ mod tests {
                  e60b7f339972edaa3a7a242795ff7dbf098d6c5f565b1e4c4ceed4469aa67814",
             ),
             (
-                FingerprintsError::TooMany,
+                FingerprintsError::TooMany {
+                    most: MAX_FINGERPRINTS,
+                },
                 "there are more than 100001 fingerprints",
             ),
             (FingerprintsError::NoBootArea, "no fingerprint is IP.BIN's"),

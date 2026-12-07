@@ -1190,6 +1190,28 @@ mod tests {
         assert!(tree.contains(&row), "{tree:?}");
     }
 
+    /// A tree's listing without its disc manifest, the one file a GDI's tree and a cue set's differ
+    /// in.
+    fn without_disc_manifest(listing: &[Listed]) -> Vec<Listed> {
+        let rows = listing.iter();
+        rows.filter(|(path, _, _)| path != DISC_MANIFEST)
+            .cloned()
+            .collect()
+    }
+
+    /// The data tracks a GDI set's case in the vectors lists.
+    fn gdi_data_tracks(case: &Value) -> Vec<DataTrack> {
+        array(&case["dataTracks"])
+            .iter()
+            .map(|row| DataTrack {
+                file: text(&row[0]).to_owned(),
+                index: row[1].as_u64().unwrap(),
+                first_lba: row[2].as_i64().unwrap(),
+                sectors: row[3].as_u64().unwrap(),
+            })
+            .collect()
+    }
+
     #[test]
     fn a_gdi_set_writes_the_cue_sets_files() {
         let vectors = dreamcast_vectors();
@@ -1198,25 +1220,14 @@ mod tests {
         let cue = extract_set(&DiscSet::full(Edc::Zero));
         let gdi = extract_set(&DiscSet::full_gdi(Edc::Zero));
         // Every file is the cue set's, but the disc manifest.
-        let others = |written: &Written| -> Vec<Listed> {
-            let rows = written.listing.iter();
-            rows.filter(|(path, _, _)| path != DISC_MANIFEST)
-                .cloned()
-                .collect()
-        };
-        assert_eq!(others(&gdi), others(&cue));
+        assert_eq!(
+            without_disc_manifest(&gdi.listing),
+            without_disc_manifest(&cue.listing)
+        );
         assert_eq!(gdi.extraction.native, cue.extraction.native);
         // The disc manifest is the cue set's to the byte but for its data tracks, which are the
         // GDI's own, each from its file's first sector.
-        let tracks: Vec<DataTrack> = array(&gdi_case["dataTracks"])
-            .iter()
-            .map(|row| DataTrack {
-                file: text(&row[0]).to_owned(),
-                index: row[1].as_u64().unwrap(),
-                first_lba: row[2].as_i64().unwrap(),
-                sectors: row[3].as_u64().unwrap(),
-            })
-            .collect();
+        let tracks = gdi_data_tracks(gdi_case);
         assert_eq!(gdi.extraction.disc.data_tracks, tracks);
         let mut expected = cue.extraction.disc.clone();
         expected.data_tracks = tracks;
@@ -1248,23 +1259,12 @@ mod tests {
         let root = dreamcast_root();
         let extraction = extract_dreamcast(&mut checked, &staging, &root, &job).unwrap();
         let listing = tree_listing(&root.path_under(staging.path()));
-        let others = |listing: &[Listed]| -> Vec<Listed> {
-            let rows = listing.iter();
-            rows.filter(|(path, _, _)| path != DISC_MANIFEST)
-                .cloned()
-                .collect()
-        };
-        assert_eq!(others(&listing), others(&golden));
+        assert_eq!(
+            without_disc_manifest(&listing),
+            without_disc_manifest(&golden)
+        );
         assert!(listing.iter().any(|(path, _, _)| path == DISC_MANIFEST));
-        let tracks: Vec<DataTrack> = array(&vectors["sets"]["fullGdi"]["dataTracks"])
-            .iter()
-            .map(|row| DataTrack {
-                file: text(&row[0]).to_owned(),
-                index: row[1].as_u64().unwrap(),
-                first_lba: row[2].as_i64().unwrap(),
-                sectors: row[3].as_u64().unwrap(),
-            })
-            .collect();
+        let tracks = gdi_data_tracks(&vectors["sets"]["fullGdi"]);
         assert_eq!(extraction.disc.data_tracks, tracks);
         assert_eq!(extraction.bytes, measured);
         folders.assert_outside_unchanged(&before);

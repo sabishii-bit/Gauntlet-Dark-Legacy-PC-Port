@@ -347,7 +347,7 @@ impl DiscTrustError {
         match error {
             FingerprintsError::Digest { row } => DiscTrustError::Digest { set, row },
             FingerprintsError::Duplicate { key } => DiscTrustError::Duplicate { set, key },
-            FingerprintsError::TooMany
+            FingerprintsError::TooMany { .. }
             | FingerprintsError::Json { .. }
             | FingerprintsError::Format
             | FingerprintsError::Version
@@ -1032,7 +1032,7 @@ mod tests {
             DiscTrustError::Digest { set: 3, row: 7 }
         ));
         assert!(matches!(
-            DiscTrustError::of_rows(2, FingerprintsError::TooMany),
+            DiscTrustError::of_rows(2, FingerprintsError::TooMany { most: 4 }),
             DiscTrustError::TooMany
         ));
         match DiscTrustError::of_rows(
