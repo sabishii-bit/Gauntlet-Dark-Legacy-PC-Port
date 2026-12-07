@@ -616,10 +616,10 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     const main = root().querySelector(":scope > main");
     const sheet = main.querySelector(":scope > .gdl-art > .gdl-sheet").getBoundingClientRect();
     const box = main.getBoundingClientRect();
-    // A word on the scroll's box but past the paper's left edge, over the rolls' overhang.
+    // A word on the scroll's box but past the paper's left edge, half way into the rolls' overhang.
     const word = dom.el("span", { class: "gdl-floor", id: "beside-the-paper" }, "synthetic");
     word.style.setProperty("position", "absolute");
-    word.style.setProperty("left", `${sheet.left - box.left - 60}px`);
+    word.style.setProperty("left", `${(sheet.left - box.left) / 2}px`);
     word.style.setProperty("top", `${sheet.height / 2}px`);
     main.append(word);
     try {
