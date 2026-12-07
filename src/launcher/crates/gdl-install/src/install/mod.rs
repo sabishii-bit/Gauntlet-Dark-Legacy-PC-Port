@@ -1972,24 +1972,17 @@ pub(crate) mod tests {
         assert_eq!(tree_entries(&from_ciso), tree_entries(&from_iso));
     }
 
-    /// Where the icon disc keeps its war's WAD: 16 bytes of `A`, then 16 zeros.
-    const ICON_DISC_WAR_AT: usize = 0x1FF0;
-
-    /// What the icon disc's war's WAD begins with.
-    const WAR_WAD_START: [u8; 16] = [b'A'; 16];
-
     /// The icon disc's files laid out elsewhere on a disc of the same tree: the icon first, then
     /// the tower's WAD, then the war's, each at another offset than the icon disc gives it.
     fn relaid_icon_disc() -> Vec<u8> {
         const ICON_AT: usize = 0x1000;
         const TOWER_AT: usize = 0x2000;
         const WAR_AT: usize = 0x3000;
-        const WAR_LEN: u32 = 32;
         let icon = built(ICON_DISC_TPL);
         let table = fst(&[
             FstEntry::folder("Gauntlet", 0, 7),
             FstEntry::folder("PDATA", 1, 4),
-            FstEntry::file("WAR.WAD", WAR_AT as u32, WAR_LEN),
+            FstEntry::file("WAR.WAD", WAR_AT as u32, gdl_fixtures::WAR_WAD_LEN),
             FstEntry::folder("WDATA", 1, 6),
             FstEntry::file("TOWER.WAD", TOWER_AT as u32, 5),
             FstEntry::folder("EMPTY", 1, 7),
@@ -2001,7 +1994,7 @@ pub(crate) mod tests {
             &[
                 (ICON_AT, &icon[..]),
                 (TOWER_AT, &b"tower"[..]),
-                (WAR_AT, &WAR_WAD_START[..]),
+                (WAR_AT, gdl_fixtures::WAR_WAD_DATA),
             ],
             SYNTHETIC_ISO_LEN,
         )
@@ -2067,10 +2060,11 @@ pub(crate) mod tests {
         // holds, taking back everything the install made.
         let mut disc = icon_iso();
         assert_eq!(
-            disc[ICON_DISC_WAR_AT..ICON_DISC_WAR_AT + WAR_WAD_START.len()],
-            WAR_WAD_START
+            &disc[gdl_fixtures::WAR_WAD_AT
+                ..gdl_fixtures::WAR_WAD_AT + gdl_fixtures::WAR_WAD_DATA.len()],
+            gdl_fixtures::WAR_WAD_DATA
         );
-        disc[ICON_DISC_WAR_AT] = b'B';
+        disc[gdl_fixtures::WAR_WAD_AT] = b'B';
         let inputs = Inputs::of(&disc);
         let top = tempfile::tempdir().unwrap();
         let destination = destination_in(top.path(), true);

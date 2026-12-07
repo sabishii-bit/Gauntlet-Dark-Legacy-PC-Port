@@ -138,15 +138,15 @@ const FOLDER_KIND: u32 = 0x0100_0000;
 /// The largest offset into the names the low 24 bits of a row's first word can give.
 const MAX_NAME_OFFSET: u32 = 0x00FF_FFFF;
 
-/// Where [`synthetic_iso`] keeps the war's WAD: 16 bytes before a block's end, so the file runs
-/// on into a block that holds only zeros and that a sparse CISO leaves out.
-const WAR_WAD_AT: usize = 0x1FF0;
+/// Where [`synthetic_iso`] and [`icon_iso`] keep the war's WAD: 16 bytes before a block's end, so
+/// the file runs on into a block that holds only zeros and that a sparse CISO leaves out.
+pub const WAR_WAD_AT: usize = 0x1FF0;
 
 /// The war's WAD's length on the disc: its 16 written bytes and the 16 zeros after them.
-const WAR_WAD_LEN: u32 = 32;
+pub const WAR_WAD_LEN: u32 = 32;
 
 /// The bytes written at the start of the war's WAD.
-const WAR_WAD_DATA: &[u8] = b"AAAAAAAAAAAAAAAA";
+pub const WAR_WAD_DATA: &[u8] = b"AAAAAAAAAAAAAAAA";
 
 /// Where [`synthetic_iso`] keeps the tower's WAD.
 const TOWER_WAD_AT: usize = 0x2800;

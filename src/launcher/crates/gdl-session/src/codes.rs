@@ -4980,9 +4980,6 @@ pub(crate) mod tests {
         assert!(!fresh.exists());
     }
 
-    /// Where the icon disc keeps the first byte of its war's WAD.
-    const ICON_DISC_WAR_AT: usize = 0x1FF0;
-
     #[test]
     fn install_fingerprint_refusals_report_dump_hash_mismatch_with_the_path() {
         // A disc whose files the fingerprints do not hold, by a name or by the bytes of a file, is
@@ -5016,8 +5013,8 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let destination = dir.path().join("game");
         let mut disc = icon_iso();
-        assert_eq!(disc[ICON_DISC_WAR_AT], b'A');
-        disc[ICON_DISC_WAR_AT] = b'B';
+        assert_eq!(disc[gdl_fixtures::WAR_WAD_AT], b'A');
+        disc[gdl_fixtures::WAR_WAD_AT] = b'B';
         let path = source.path().join("game.iso");
         std::fs::write(&path, &disc).unwrap();
         let mut image = GameCubeImage::open(&path).unwrap();
