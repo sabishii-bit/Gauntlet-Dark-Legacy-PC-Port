@@ -11,6 +11,25 @@ pub(crate) fn trim_system_menu(hwnd: isize) -> io::Result<()> {
     system_menu::trim(hwnd)
 }
 
+/// Deletes each of `entries` with `delete`, every one tried whatever the others gave: an entry the
+/// system reports as `absent` counts as deleted, and the first other failure is answered.
+#[cfg(any(windows, test))]
+fn delete_each<E: Copy>(
+    entries: &[E],
+    absent: i32,
+    mut delete: impl FnMut(E) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut first = None;
+    for &entry in entries {
+        if let Err(error) = delete(entry)
+            && error.raw_os_error() != Some(absent)
+        {
+            first.get_or_insert(error);
+        }
+    }
+    first.map_or(Ok(()), Err)
+}
+
 #[cfg(windows)]
 mod system_menu {
     #![allow(unsafe_code)]
@@ -29,17 +48,19 @@ mod system_menu {
         if menu.is_null() {
             return Err(io::Error::other("the window has no system menu"));
         }
-        for command in [SC_MAXIMIZE, SC_SIZE] {
-            // The menu handle came from the call above and the entry is named by its command.
-            if unsafe { DeleteMenu(menu, command, MF_BYCOMMAND) } == 0 {
-                let error = io::Error::last_os_error();
-                // An entry the system already left out is as good as one deleted.
-                if error.raw_os_error() != Some(ERROR_MENU_ITEM_NOT_FOUND as i32) {
-                    return Err(error);
+        // An entry the system already left out is as good as one deleted.
+        super::delete_each(
+            &[SC_MAXIMIZE, SC_SIZE],
+            ERROR_MENU_ITEM_NOT_FOUND as i32,
+            |command| {
+                // The menu handle came from the call above and the entry is named by its command.
+                if unsafe { DeleteMenu(menu, command, MF_BYCOMMAND) } == 0 {
+                    Err(io::Error::last_os_error())
+                } else {
+                    Ok(())
                 }
-            }
-        }
-        Ok(())
+            },
+        )
     }
 }
 
@@ -494,6 +515,7 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
+    use std::io;
 
     use super::{Console, Stream, attach};
 
@@ -662,8 +684,14 @@ mod tests {
     fn trims_maximize_and_size_alone(module: &str) -> bool {
         module.contains("GetSystemMenu(hwndasHWND,0)")
             && module.matches("DeleteMenu(").count() == 1
-            && module.contains("forcommandin[SC_MAXIMIZE,SC_SIZE]{")
-            && module.contains("DeleteMenu(menu,command,MF_BYCOMMAND)")
+            && module.contains(concat!(
+                "super::delete_each(&[SC_MAXIMIZE,SC_SIZE],ERROR_MENU_ITEM_NOT_FOUNDasi32,",
+                "|command|{"
+            ))
+            && module.contains(concat!(
+                "ifunsafe{DeleteMenu(menu,command,MF_BYCOMMAND)}==0{",
+                "Err(io::Error::last_os_error())}else{Ok(())}"
+            ))
             && [
                 "SC_RESTORE",
                 "SC_MOVE",
@@ -681,12 +709,17 @@ mod tests {
         assert!(trims_maximize_and_size_alone(&module), "{module}");
         for (kept, changed) in [
             ("[SC_MAXIMIZE,SC_SIZE]", "[SC_MAXIMIZE]"),
+            ("}==0{", "}!=0{"),
+            ("ERROR_MENU_ITEM_NOT_FOUNDasi32", "0"),
             ("[SC_MAXIMIZE,SC_SIZE]", "[SC_SIZE]"),
             ("[SC_MAXIMIZE,SC_SIZE]", "[SC_MAXIMIZE,SC_SIZE,SC_MOVE]"),
             ("[SC_MAXIMIZE,SC_SIZE]", "[SC_MAXIMIZE,SC_SIZE,SC_RESTORE]"),
             ("MF_BYCOMMAND)", "MF_BYPOSITION)"),
             ("GetSystemMenu(hwndasHWND,0)", "GetSystemMenu(hwndasHWND,1)"),
-            ("Ok(())", "DeleteMenu(menu,SC_MOVE,MF_BYCOMMAND);Ok(())"),
+            (
+                "}else{Ok(())}",
+                "}else{DeleteMenu(menu,SC_MOVE,MF_BYCOMMAND);Ok(())}",
+            ),
         ] {
             let changed_module = module.replacen(kept, changed, 1);
             assert_ne!(changed_module, module, "fixture did not change {kept}");
@@ -695,6 +728,35 @@ mod tests {
                 "accepted a changed menu: {changed}"
             );
         }
+    }
+
+    #[test]
+    fn every_menu_entry_is_tried_and_an_absent_one_counts_as_deleted() {
+        const ABSENT: i32 = 1456;
+        const DENIED: i32 = 5;
+        let attempt = |answers: [Option<i32>; 2]| {
+            let mut tried = Vec::new();
+            let result = super::delete_each(&[61488_u32, 61440], ABSENT, |entry| {
+                tried.push(entry);
+                let answer = answers[tried.len() - 1];
+                answer.map_or(Ok(()), |code| Err(io::Error::from_raw_os_error(code)))
+            });
+            (tried, result.map_err(|error| error.raw_os_error()))
+        };
+        assert_eq!(attempt([None, None]), (vec![61488, 61440], Ok(())));
+        // An entry the system already left out is as good as one deleted.
+        assert_eq!(attempt([Some(ABSENT), None]), (vec![61488, 61440], Ok(())));
+        assert_eq!(attempt([Some(ABSENT), Some(ABSENT)]).1, Ok(()));
+        // A failure still leaves the next entry tried, and the first failure is answered.
+        assert_eq!(
+            attempt([Some(DENIED), None]),
+            (vec![61488, 61440], Err(Some(DENIED)))
+        );
+        assert_eq!(attempt([None, Some(DENIED)]).1, Err(Some(DENIED)));
+        assert_eq!(
+            attempt([Some(DENIED), Some(DENIED + 1)]).1,
+            Err(Some(DENIED))
+        );
     }
 
     #[test]
