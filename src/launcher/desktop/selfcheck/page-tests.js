@@ -559,6 +559,31 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     }
   });
 
+  await test("dialog.the_rolls_stand_over_its_veil", async () => {
+    await window.gdlCheck.show(base);
+    const dialogs = await import(new URL("js/components/dialog.js", location.href));
+    const modal = dialogs.dialog({ id: "rolls-dialog", title: "dialog.stop.title", safe: "dialog.stop.keep" });
+    const main = root().querySelector(":scope > main");
+    const sheet = main.querySelector(":scope > .gdl-art > .gdl-sheet");
+    const rolls = main.querySelector(":scope > .gdl-rolls");
+    const veil = main.querySelector(":scope > .gdl-veil");
+    assert(sheet && rolls && veil, "The sheet's art, rolls or veil is missing");
+    equal([...rolls.children].map(node => node.className), ["gdl-lip", "gdl-roll"]);
+    equal(rolls.getAttribute("aria-hidden"), "true");
+    const layer = node => Number(getComputedStyle(node).zIndex);
+    assert(layer(rolls) < 0, "The rolls stand over the words while no dialog is open");
+    root().append(modal);
+    try {
+      dialogs.showDialog(modal);
+      // The veil dims the paper; the rolls stay whole above it.
+      assert(layer(rolls) > layer(veil), "The veil dims the rolls");
+    } finally {
+      if (modal.open) modal.close();
+      modal.remove();
+    }
+    assert(layer(rolls) < 0, "The rolls stayed over the words after the dialog closed");
+  });
+
   await test("dialog.its_body_scrolls_inside_its_paper", async () => {
     await window.gdlCheck.show(base);
     const dialogs = await import(new URL("js/components/dialog.js", location.href));

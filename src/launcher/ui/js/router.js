@@ -115,13 +115,15 @@ function render(id, fresh) {
   let main = root.querySelector("main.gdl-scroll");
   let scroller;
   if (fresh || !main) {
-    const art = el("div", { class: "gdl-art", "aria-hidden": "true" }, [
-      el("div", { class: "gdl-sheet" }), el("div", { class: "gdl-lip" }), el("div", { class: "gdl-roll" }),
+    const art = el("div", { class: "gdl-art", "aria-hidden": "true" }, [el("div", { class: "gdl-sheet" })]);
+    // The rolls lie apart from the sheet, so that they rise over a dialog's veil, which dims the paper alone.
+    const rolls = el("div", { class: "gdl-art gdl-rolls", "aria-hidden": "true" }, [
+      el("div", { class: "gdl-lip" }), el("div", { class: "gdl-roll" }),
     ]);
     scroller = el("div", { class: "gdl-scroller", "data-focus": "scroller" });
     // The top roll's fold moves the window and offers its menu; it lies over the roll, above the words.
-    main = el("main", {}, [art, el("div", { class: "gdl-fold", "aria-hidden": "true" }), el("div", { class: "gdl-bar" }),
-      scroller, el("div", { class: "gdl-veil", "aria-hidden": "true" })]);
+    main = el("main", {}, [art, rolls, el("div", { class: "gdl-fold", "aria-hidden": "true" }),
+      el("div", { class: "gdl-bar" }), scroller, el("div", { class: "gdl-veil", "aria-hidden": "true" })]);
     root.replaceChildren(main);
     bindFold(main, { report: announceAlert });
   } else {

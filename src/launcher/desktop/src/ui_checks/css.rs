@@ -1668,3 +1668,29 @@ fn the_window_menu_letters_link_ink_on_the_floor() {
         );
     }
 }
+
+#[test]
+fn the_rolls_rise_over_a_dialogs_veil() {
+    // The veil dims the paper behind a dialog; the rolls stand over it then, so neither is dimmed,
+    // and under the words otherwise, as the sheet's art.
+    let frame = stylesheet("frame.css");
+    let layer = |selector: &str| {
+        let declaration = frame.declaration(selector, "z-index");
+        let value = declaration.value.parse::<i32>().unwrap_or_else(|_| {
+            panic!(
+                "{}:{}: {selector} z-index is not a number",
+                frame.path.display(),
+                declaration.line
+            )
+        });
+        (value, declaration.line)
+    };
+    let (art, _) = layer(".gdl-art");
+    let (veil, _) = layer(".gdl-veil");
+    let (rolls, line) = layer(".gdl:has(> .gdl-dialog[open]) .gdl-rolls");
+    assert!(
+        art < 0 && rolls > veil,
+        "{}:{line}: the rolls lie under the veil while a dialog is open",
+        frame.path.display()
+    );
+}

@@ -134,7 +134,8 @@ html, body {
   padding: 0 var(--scroll-pad);
 }
 
-/* A dialog's veil dims only the paper behind it, cut by the sheet's own outline. */
+/* A dialog's veil dims only the paper behind it, cut by the sheet's own outline; the rolls rise over
+   it, so they are drawn whole and undimmed, their soft edges over the dimmed paper. */
 .gdl-veil {
   position: absolute;
   left: var(--sheet-in-l);
@@ -148,6 +149,7 @@ html, body {
 }
 
 .gdl:has(> .gdl-dialog[open]) .gdl-veil { display: block; }
+.gdl:has(> .gdl-dialog[open]) .gdl-rolls { z-index: 3; }
 
 /* Both sizes stay in the stack so a missing image still leaves paper. */
 .gdl-sheet-w1 .gdl-sheet {
