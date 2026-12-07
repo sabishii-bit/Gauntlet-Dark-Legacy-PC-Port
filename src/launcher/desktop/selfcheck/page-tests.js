@@ -454,6 +454,12 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
       equal(Boolean(bar.querySelector('[data-focus="back"]')), router.current().head === "back");
       equal(root().querySelectorAll('[data-focus="about"], [data-focus="back"]').length,
         bar.querySelectorAll('[data-focus="about"], [data-focus="back"]').length);
+      // Keyboard focus rings a bar control's one floor, which holds all its words.
+      for (const control of bar.querySelectorAll(".gdl-bar-link")) {
+        const floors = control.querySelectorAll(":scope > .gdl-floor");
+        equal(floors.length, 1);
+        equal(floors[0].textContent, control.textContent);
+      }
     }
   });
 

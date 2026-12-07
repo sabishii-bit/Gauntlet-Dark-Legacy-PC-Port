@@ -26,12 +26,14 @@ export function status(folder, update, { onCheck, onOffer } = {}) {
   else if (answer?.rateLimitedUntil) { key = "page.w5.status.waitUntil"; args = { time: A.clock(answer.rateLimitedUntil) }; }
   else if (answer?.error) key = "page.w5.status.couldNotCheck";
   else if (offer?.kind === "none") key = "page.w5.status.upToDate";
-  const game = say(el("span", { class: "gdl-u gdl-floor" }), "page.w5.status.game",
+  const game = say(el("span", { class: "gdl-u" }), "page.w5.status.game",
     { version: A.version(folder?.inspection.installation?.version ?? "") });
-  const state = say(el("span", { class: "gdl-u gdl-floor" }), key, args);
+  const state = say(el("span", { class: "gdl-u" }), key, args);
+  // One floor under both parts, so a keyboard's ring round it lies on the floor throughout.
+  const words = el("span", { class: "gdl-status-words gdl-floor" },
+    [game, el("span", { class: "gdl-dot", "aria-hidden": "true" }, "·"), state]);
   const control = el(older ? "span" : "button", { class: `${older ? "gdl-ink" : "gdl-bar-link"} gdl-status`,
-    type: older ? null : "button", "data-focus": older ? null : "w5-status" },
-  [game, el("span", { class: "gdl-dot gdl-floor", "aria-hidden": "true" }, "·"), state]);
+    type: older ? null : "button", "data-focus": older ? null : "w5-status" }, words);
   if (!older) {
     const action = say(el("span"), available ? "page.w5.status.toSeeNew" : "page.w5.status.toCheck");
     control.setAttribute("aria-label", say(el("span"), "page.w5.status.name", {

@@ -249,11 +249,19 @@
   text-underline-offset: .24em;
 }
 /* Keyboard focus keeps a ring of its own; the glow answers only the pointer. */
-.gdl-link:focus-visible, .gdl-bar-link:focus-visible, .gdl-menu-item:focus-visible {
+.gdl-link:focus-visible, .gdl-menu-item:focus-visible {
   outline: var(--control-ring) solid var(--focus);
   outline-offset: var(--control-ring-offset);
   border-radius: var(--control-radius);
   text-decoration-thickness: var(--control-ring);
+}
+/* A bar control is a whole target tall but its words' floor is not, and the paper round the floor
+   may be dark: its ring is drawn round the floor, where its contrast is held. */
+.gdl-bar-link:focus-visible { text-decoration-thickness: var(--control-ring); }
+.gdl-bar-link:focus-visible > .gdl-floor {
+  outline: var(--control-ring) solid var(--focus);
+  outline-offset: var(--control-ring-offset);
+  border-radius: var(--control-radius);
 }
 /* A heading takes focus on arrival so that nothing is marked until the player acts. */
 h1[tabindex="-1"]:focus { outline: none; }

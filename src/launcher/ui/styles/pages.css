@@ -121,7 +121,9 @@
 /* Home's bar holds its disc's icon and the page ribbon, then the update status before About. */
 .gdl-home-brand { flex: none; display: flex; align-items: center; gap: 0 var(--home-brand-gap); }
 .gdl-disc-icon { flex: none; width: var(--home-icon-size); height: var(--home-icon-size); image-rendering: pixelated; }
-.gdl-status { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; gap: 0 var(--home-status-gap); font-size: var(--size-status); line-height: 1.3; text-align: right; text-decoration: none; }
+.gdl-status { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; font-size: var(--size-status); line-height: 1.3; text-align: right; text-decoration: none; }
+/* The status's words stand on one floor, which keyboard focus rings as a whole. */
+.gdl-status-words { display: inline-flex; align-items: center; flex: 0 1 auto; min-width: 0; flex-wrap: wrap; justify-content: flex-end; gap: 0 var(--home-status-gap); }
 .gdl-status .gdl-u { border-bottom: 1px solid currentColor; padding-bottom: .05em; }
 .gdl-status:focus-visible .gdl-u { border-bottom-width: var(--control-ring); }
 span.gdl-status { cursor: default; }
@@ -131,7 +133,7 @@ span.gdl-status { cursor: default; }
   .gdl-w5 .gdl-notice > .gdl-notice-facts { order: 3; flex: 1 1 100%; }
   #w5-older > .gdl-notice-facts { order: 0; }
   .gdl-home-gap-notice { min-height: var(--home-gap-compact); }
-  .gdl-status { flex-direction: column; align-items: flex-end; }
+  .gdl-status-words { flex-direction: column; align-items: flex-end; }
   .gdl-status .gdl-dot { display: none; }
   .gdl-row dt { line-height: 1; }
   .gdl-row-path { line-height: 1.1; }
