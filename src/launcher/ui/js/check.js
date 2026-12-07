@@ -219,11 +219,16 @@ function layoutAudit(root, main, sheets, words, controls) {
   const page = document.scrollingElement ?? document.documentElement;
   // An open dialog holds the pointer, and the window menu waits until it closes.
   const fold = modal ? { foldMisses: null, underFold: null } : foldAudit(main);
+  // A dialog's words, its title alone or its lines, keep two lines in view as the page's do.
+  const dialogWords = modal?.querySelector(":scope > .gdl-dialog-scroll > .gdl-dialog-body") ?? null;
+  const dialogLine = dialogWords?.querySelector(".gdl-body") ?? dialogWords?.firstElementChild ?? null;
   return { layout: true, missedTargets, sidewaysScroll, wordsOutsideSheet, wordsOutsideFloor, ...fold,
     documentOverflow: { width: page.scrollWidth - innerWidth, height: page.scrollHeight - innerHeight },
     scrollbarsOffPaper: scrollbarsOffPaper(root, main),
     scrollerHeight: scroller?.clientHeight ?? 0,
     twoLines: bodyStyle ? MIN_VISIBLE_LINES * parseFloat(bodyStyle.lineHeight) : null,
+    dialogHeight: dialogWords?.clientHeight ?? null,
+    dialogTwoLines: dialogLine ? MIN_VISIBLE_LINES * parseFloat(getComputedStyle(dialogLine).lineHeight) : null,
     bodySize: bodyStyle ? parseFloat(bodyStyle.fontSize) : null,
     actsInScroller: acts ? acts !== pinned : null,
     actionsBottom: acts ? last.getBoundingClientRect().bottom : null, paperBottom: sheet.bottom - contentBottom,

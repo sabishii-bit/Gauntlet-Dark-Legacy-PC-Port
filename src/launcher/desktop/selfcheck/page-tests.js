@@ -605,13 +605,40 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
       assert(words, "The dialog has no body of its own to scroll");
       assert(words.contains(document.getElementById("scrolling-dialog-title")), "The title scrolls apart from the words");
       equal(words.querySelectorAll(".gdl-body").length, lines.length);
-      const choices = paper.querySelector(":scope > .gdl-stack");
-      assert(choices && words.nextElementSibling === choices, "The choices do not stay below the words");
-      assert(choices.contains(document.activeElement), "The safe choice lost its focus");
+      const choices = paper.querySelector(":scope > .gdl-stack, :scope > .gdl-dialog-body > .gdl-stack");
+      // A narrow window ends the words with the choices; elsewhere they stay below the words.
+      if (matchMedia(router.NARROW_QUERY).matches) {
+        assert(choices && words.lastElementChild === choices, "A narrow window's choices do not end the words");
+      } else assert(choices && words.nextElementSibling === choices, "The choices do not stay below the words");
+      const safe = document.activeElement;
+      assert(choices.contains(safe), "The safe choice lost its focus");
       for (const axis of ["overflowX", "overflowY"]) equal(getComputedStyle(modal)[axis], "visible");
       equal(getComputedStyle(words).overflowY, "auto");
+      // The page keys read the words while focus stays on a choice outside them.
+      const key = (name, options = {}) => {
+        const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...options });
+        safe.dispatchEvent(event);
+        return event;
+      };
+      for (const name of ["PageDown", "PageUp", "End", "Home"]) {
+        assert(key(name).defaultPrevented, `${name} did not scroll the dialog's words`);
+        assert(document.activeElement === safe, `${name} moved focus from the safe choice`);
+      }
+      for (const options of [{ ctrlKey: true }, { altKey: true }, { shiftKey: true }]) {
+        equal(key("PageDown", options).defaultPrevented, false);
+      }
       layout = innerWidth > 0 && innerHeight > 0;
       if (layout) {
+        words.scrollTop = 0;
+        key("PageDown");
+        assert(words.scrollTop > 0, "PageDown did not scroll the words");
+        key("PageUp");
+        equal(words.scrollTop, 0);
+        key("End");
+        assert(words.scrollTop >= words.scrollHeight - words.clientHeight - 1, "End did not reach the words' end");
+        key("Home");
+        equal(words.scrollTop, 0);
+        assert(document.activeElement === safe, "Reading the words moved focus");
         // The paper's bottom roll hangs below it, so the dialog is tried rather than measured.
         modal.scrollTop = modal.scrollHeight;
         modal.scrollLeft = modal.scrollWidth;
@@ -7381,6 +7408,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
             if (audit.twoLines !== null) assert(Number.isFinite(audit.twoLines)
               && audit.scrollerHeight >= audit.twoLines,
             `Scroller ${audit.scrollerHeight}px is shorter than two lines (${audit.twoLines}px)`);
+          }],
+          ["a_dialog_shows_two_lines_of_its_words", () => {
+            if (audit.dialogTwoLines !== null) assert(Number.isFinite(audit.dialogTwoLines)
+              && audit.dialogHeight >= audit.dialogTwoLines,
+            `The dialog's words have ${audit.dialogHeight}px, less than two lines (${audit.dialogTwoLines}px)`);
           }],
           ["the_actions_stay_on_the_sheet", () => {
             if (audit.actionsBottom === null) return;

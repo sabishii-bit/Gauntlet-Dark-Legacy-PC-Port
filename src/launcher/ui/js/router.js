@@ -7,8 +7,9 @@ import { sheetFor } from "./art.js";
 import { barButton } from "./components/bar.js";
 import { bindFold, closeWindowMenu } from "./window-frame.js";
 
-/** The narrow window class of modes.css, where the actions end the words instead of being pinned under them. */
-const NARROW_QUERY = "(max-width: 600px), (max-height: 400px)";
+/** The narrow window class of modes.css, where the actions end the words instead of being pinned under them,
+ *  as a dialog's choices end its words. */
+export const NARROW_QUERY ="(max-width: 600px), (max-height: 400px)";
 
 const pages = new Map();
 const liveTasks = new Map();
