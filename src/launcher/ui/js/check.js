@@ -161,9 +161,19 @@ function foldAudit(main) {
   return { foldMisses, underFold };
 }
 
+/** The page's paper: the scroll's content box, where its sheet stands inside the rolls' overhangs,
+ *  which forced colours keep when they hide the art. */
+function paperOf(main) {
+  const box = main.getBoundingClientRect();
+  const style = getComputedStyle(main);
+  return { left: box.left + parseFloat(style.paddingLeft), right: box.right - parseFloat(style.paddingRight),
+    top: box.top + parseFloat(style.paddingTop), bottom: box.bottom - parseFloat(style.paddingBottom) };
+}
+
 function layoutAudit(root, main, sheets, words, controls) {
   const sheet = main?.getBoundingClientRect();
   if (!sheet?.width || !sheet.height) return { layout: false };
+  const paper = paperOf(main);
   const missedTargets = [];
   const modal = [...root.querySelectorAll("dialog[open]")].at(-1);
   for (const node of controls.filter(control => !modal || modal.contains(control))) {
@@ -185,9 +195,11 @@ function layoutAudit(root, main, sheets, words, controls) {
   const containers = [root, ...root.querySelectorAll(".gdl-scroller, .gdl-acts, dialog[open], dialog[open] .gdl-dialog-scroll, dialog[open] .gdl-dialog-body")];
   const sidewaysScroll = containers.filter(node => node.scrollWidth > node.clientWidth + LAYOUT_SLOP).map(identity);
   const visibleWords = words.filter(node => !hidden(node) && !screenReaderOnly(node));
+  // A dialog's box is its paper; the page's paper lies inside the scroll's box.
   const wordsOutsideSheet = visibleWords.filter(node => {
     const rect = node.getBoundingClientRect();
-    const boundary = sheets.find(sheet => sheet.contains(node)).getBoundingClientRect();
+    const host = sheets.find(sheet => sheet.contains(node));
+    const boundary = host === main ? paper : host.getBoundingClientRect();
     return rect.width && (rect.left < boundary.left - LAYOUT_SLOP || rect.right > boundary.right + LAYOUT_SLOP);
   }).map(identity);
   const wordsOutsideFloor = [];
@@ -231,7 +243,7 @@ function layoutAudit(root, main, sheets, words, controls) {
     dialogTwoLines: dialogLine ? MIN_VISIBLE_LINES * parseFloat(getComputedStyle(dialogLine).lineHeight) : null,
     bodySize: bodyStyle ? parseFloat(bodyStyle.fontSize) : null,
     actsInScroller: acts ? acts !== pinned : null,
-    actionsBottom: acts ? last.getBoundingClientRect().bottom : null, paperBottom: sheet.bottom - contentBottom,
+    actionsBottom: acts ? last.getBoundingClientRect().bottom : null, paperBottom: paper.bottom - contentBottom,
     marbleSizes: [...root.querySelectorAll(".gdl-marble")].map(node => ({ element: identity(node), size: parseFloat(getComputedStyle(node).fontSize) })),
   };
 }

@@ -565,6 +565,26 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     }
   });
 
+  await test("render.page_words_are_audited_against_the_paper", async () => {
+    await window.gdlCheck.show(base);
+    if (!innerWidth || !innerHeight) return "skipped: no layout";
+    const main = root().querySelector(":scope > main");
+    const sheet = main.querySelector(":scope > .gdl-art > .gdl-sheet").getBoundingClientRect();
+    const box = main.getBoundingClientRect();
+    // A word on the scroll's box but past the paper's left edge, over the rolls' overhang.
+    const word = dom.el("span", { class: "gdl-floor", id: "beside-the-paper" }, "synthetic");
+    word.style.setProperty("position", "absolute");
+    word.style.setProperty("left", `${sheet.left - box.left - 60}px`);
+    word.style.setProperty("top", `${sheet.height / 2}px`);
+    main.append(word);
+    try {
+      assert(word.getBoundingClientRect().left >= box.left, "The fixture's word lies outside the scroll");
+      assert(window.gdlCheck.audit().wordsOutsideSheet.includes(word.id), "A word beside the paper was ignored");
+      word.style.setProperty("left", `${sheet.left - box.left + 20}px`);
+      assert(!window.gdlCheck.audit().wordsOutsideSheet.includes(word.id), "A word on the paper was refused");
+    } finally { word.remove(); }
+  });
+
   await test("dialog.the_rolls_stand_over_its_veil", async () => {
     await window.gdlCheck.show(base);
     const dialogs = await import(new URL("js/components/dialog.js", location.href));
@@ -7514,7 +7534,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
             if (audit.actionsBottom === null) return;
             // A narrow window ends the words with the actions rather than pinning them over the words.
             equal(audit.actsInScroller, narrow);
-            assert(audit.actionsBottom <= audit.paperBottom,
+            // They end exactly at the inset above the paper's bottom; layout rounds to its own grid.
+            assert(audit.actionsBottom <= audit.paperBottom + 1,
               `Actions end at ${audit.actionsBottom}px, after the paper's ${audit.paperBottom}px`);
           }],
           ["words_lie_inside_their_floor", () => equal(audit.wordsOutsideFloor, [])],
