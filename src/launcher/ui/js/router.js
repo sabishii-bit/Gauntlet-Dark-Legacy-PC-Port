@@ -94,6 +94,11 @@ function narrowChanged() {
   const kept = remember(root);
   placeActs(main);
   restore(root, kept);
+  // Actions moved to the words' end may lie past what the scroller shows; keyboard focus stays in view.
+  const focused = document.activeElement;
+  if (main.querySelector(":scope > .gdl-scroller")?.contains(focused)) {
+    focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
 }
 
 /** Arrival focuses the page's heading, a visually hidden one too, so no action is marked until the player acts. */

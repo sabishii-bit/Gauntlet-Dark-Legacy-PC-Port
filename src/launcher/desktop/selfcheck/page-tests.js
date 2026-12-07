@@ -7306,6 +7306,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
         }
         equal(inside(), matchMedia(NARROW_QUERY).matches);
         equal(document.activeElement?.dataset.focus, held);
+        if (inside() && !noLayout()) {
+          // Moved to the words' end, the focused action is scrolled into the scroller's view.
+          const focused = document.activeElement.getBoundingClientRect();
+          const view = scroller.getBoundingClientRect();
+          assert(focused.top >= view.top - 1 && focused.bottom <= view.bottom + 1,
+            `The focused action lies at ${focused.top}-${focused.bottom}px, outside the scroller's ${view.top}-${view.bottom}px`);
+        }
       });
       if (matchMedia(NARROW_QUERY).matches) {
         await test(`${prefix}.a_number_leading_path_component_wraps`, async () => {
