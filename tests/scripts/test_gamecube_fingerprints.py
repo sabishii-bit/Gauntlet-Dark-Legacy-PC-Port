@@ -101,8 +101,10 @@ def write_over_header(offset: int, data: bytes):
 # Disc headers of another disc than the USA one, by what each is, with what the refusal says.
 HEADER_CHANGES = [
     ("no GameCube mark", 0x1C, bytes(4), "is not a GameCube disc's header"),
+    ("a GameCube mark a byte off at its end", 0x1F, b"\x3c", "is not a GameCube disc's header"),
     ("another game", 0, b"GLGE5D", "of another game than GUNE5D"),
     ("the game of another region", 3, b"P", "of another game than GUNE5D"),
+    ("the game of another publisher", 4, b"01", "of another game than GUNE5D"),
     ("another of the game's discs", 6, b"\x01", "of disc 1, not of the game's one disc, 0"),
     ("a revision the game was not pressed as", 7, b"\x02",
      "of revision 2, later than any the game was pressed as"),
@@ -162,6 +164,8 @@ NOT_ASCII = "Gauntlet/PDATA/WAR\u00c9.WAD"
 # names and what it says.
 TREE_CHANGES = [
     ("no disc header", "sys/boot.bin", "", remove("sys/boot.bin")),
+    ("no disc header's folder", "sys", "", remove("sys")),
+    ("a disc header's folder that is a file", "sys", "is not a folder", file_in_place_of("sys")),
     ("a disc header a byte short", "sys/boot.bin",
      f"is shorter than the {HEADER_LEN} bytes of a disc's header", cut_header),
     ("a disc header that is a folder", "sys/boot.bin", "is not a file",
@@ -319,7 +323,8 @@ class FingerprintTests(unittest.TestCase):
         cases = [("a file", "Gauntlet/PDATA/WAR.WAD", outside / "WAR.WAD"),
                  ("a folder", "Gauntlet/PDATA", outside),
                  ("a kept folder", "carddemo", outside),
-                 ("the disc header", "sys/boot.bin", outside / "boot.bin")]
+                 ("the disc header", "sys/boot.bin", outside / "boot.bin"),
+                 ("the disc header's folder", "sys", outside)]
         for name, linked, target in cases:
             with self.subTest(link=name):
                 tree = extracted_tree(self.root)
@@ -334,7 +339,8 @@ class FingerprintTests(unittest.TestCase):
         outside = self.root / "outside"
         outside.mkdir()
         (outside / "WAR.WAD").write_bytes(b"A" * 16 + bytes(16))
-        for linked in ("Gauntlet/PDATA", "Gauntlet", "carddemo"):
+        (outside / "boot.bin").write_bytes((self.tree / "sys" / "boot.bin").read_bytes())
+        for linked in ("Gauntlet/PDATA", "Gauntlet", "carddemo", "sys"):
             with self.subTest(junction=linked):
                 tree = extracted_tree(self.root)
                 remove(linked)(tree)
@@ -392,10 +398,91 @@ class FingerprintTests(unittest.TestCase):
 
     def test_hashes_a_file_a_block_at_a_time(self):
         self.assertEqual(gamecube_fingerprints.HASH_BLOCK, 1 << 20)
-        # Blocks shorter than every file still give each file's whole digest.
-        with mock.patch.object(gamecube_fingerprints, "HASH_BLOCK", 5):
+        kept = [self.tree / name for name in ("Gauntlet", "carddemo")]
+        reads = {}
+        opened = Path.open
+
+        def opening(path, mode="r", *arguments, **options):
+            stream = opened(path, mode, *arguments, **options)
+            if not any(folder in path.parents for folder in kept):
+                return stream
+            sizes = reads.setdefault(path.relative_to(self.tree).as_posix(), [])
+            read = stream.read
+
+            def recorded(size=-1):
+                sizes.append(size)
+                return read(size)
+
+            stream.read = recorded
+            return stream
+
+        # Blocks shorter than every file still give each file's whole digest, each read bounded.
+        with mock.patch.object(gamecube_fingerprints, "HASH_BLOCK", 5), \
+                mock.patch.object(Path, "open", opening):
             self.assertEqual(self.run_script()[0], 0)
         self.assertEqual(self.output.read_bytes(), self.golden)
+        self.assertEqual(sorted(reads), ICON_FILES)
+        for name, sizes in reads.items():
+            with self.subTest(file=name):
+                self.assertEqual(set(sizes), {5})
+        # The icon, 192 bytes, took a read per block and one more to find its end.
+        self.assertEqual(len(reads["carddemo/icon.tpl"]),
+                         (self.tree / "carddemo" / "icon.tpl").stat().st_size // 5 + 2)
+
+    def test_reads_the_header_a_file_names_and_nothing_else_of_it(self):
+        # An extraction that kept no sys folder, with the header read from the disc's own image,
+        # gives the same fingerprints; so does a boot.bin elsewhere.
+        image = self.root / "disc.iso"
+        image.write_bytes(ICON_ISO)
+        boot = self.root / "boot.bin"
+        boot.write_bytes(ICON_ISO[:HEADER_LEN])
+        remove("sys")(self.tree)
+        opened = Path.open
+        sizes = []
+
+        def opening(path, mode="r", *arguments, **options):
+            stream = opened(path, mode, *arguments, **options)
+            if path == image:
+                read = stream.read
+                stream.read = lambda size=-1: sizes.append(size) or read(size)
+            return stream
+
+        for header in (image, boot):
+            with self.subTest(header=header.name):
+                with mock.patch.object(Path, "open", opening):
+                    self.assertEqual(self.run_script("--header", str(header), "--replace"),
+                                     (0, f"Wrote 3 fingerprints to {self.output}\n", ""))
+                self.assertEqual(self.output.read_bytes(), self.golden)
+                self.assertEqual(self.run_script("--header", str(header), "--check")[0], 0)
+        # The image's header alone was read.
+        self.assertEqual(sizes, [HEADER_LEN])
+
+    def test_a_header_a_file_names_wins_over_the_trees_own(self):
+        boot = self.root / "boot.bin"
+        boot.write_bytes(ICON_ISO[:HEADER_LEN])
+        write_over_header(0, b"GLGE5D")(self.tree)
+        self.assertEqual(self.run_script("--header", str(boot))[0], 0)
+        self.assertEqual(self.output.read_bytes(), self.golden)
+
+    def test_refuses_a_header_a_file_names_that_is_not_the_discs(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        cases = [("missing", lambda path: None, ""),
+                 ("a byte short", lambda path: path.write_bytes(ICON_ISO[:HEADER_LEN - 1]),
+                  f"is shorter than the {HEADER_LEN} bytes of a disc's header"),
+                 ("a folder", lambda path: path.mkdir(), "is not a file"),
+                 ("another game's", lambda path: path.write_bytes(
+                     b"GLGE5D" + ICON_ISO[6:HEADER_LEN]), "of another game than GUNE5D")]
+        for name, make, says in cases:
+            with self.subTest(header=name):
+                header = outside / f"{name}.bin"
+                make(header)
+                self.assert_refused(self.run_script("--header", str(header)), str(header), says)
+        target = outside / "boot.bin"
+        target.write_bytes(ICON_ISO[:HEADER_LEN])
+        link = outside / "linked.bin"
+        self.link_or_skip(link, target)
+        self.assert_refused(self.run_script("--header", str(link)), f"{link} is a link")
 
     def test_refuses_an_existing_file_unless_replace(self):
         self.output.parent.mkdir()

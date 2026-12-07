@@ -2,12 +2,13 @@
 """Write the fingerprints the launcher holds a GameCube disc's installed files to, from a trusted
 extraction.
 
-    python scripts/assets/gamecube_fingerprints.py [--tree <GUNE5D>] [--output <file>]
-                                                   [--check | --replace]
+    python scripts/assets/gamecube_fingerprints.py [--tree <GUNE5D>] [--header <file>]
+                                                   [--output <file>] [--check | --replace]
 
-The tree is the player's own USA disc extracted whole, by default assets/GUNE5D: its sys/boot.bin
-is the disc's header, and its Gauntlet and carddemo folders hold the files an install copies. A
-fingerprint is the SHA-256 of a file's disc path, "/" between its components in the letters the
+The tree is the player's own USA disc extracted, by default assets/GUNE5D: its Gauntlet and
+carddemo folders hold the files an install copies. The disc's header is its sys/boot.bin, or the
+file --header names: a boot.bin, or a plain image of the same disc, whose first bytes are its
+header and which is read no further. A fingerprint is the SHA-256 of a file's disc path, "/" between its components in the letters the
 tree stores, beside the SHA-256 of the file's bytes. The output, by default the launcher's copy in
 src/launcher/crates/gdl-install/fingerprints, holds one set of those digests, for the revision the
 header gives, and the identity of the disc they are for: no name, no size and no other byte of the
@@ -54,8 +55,8 @@ GAMECUBE_MARK_AT, GAMECUBE_MARK = 0x1C, bytes([0xC2, 0x33, 0x9F, 0x3D])
 # whatever their letter case, as the launcher finds the disc's, and keep the letters it stores.
 KEPT_ROOTS = ("Gauntlet", "carddemo")
 
-# The most files the kept folders may hold together: as many as the launcher reads of a disc's
-# entries under them.
+# The most files the kept folders may hold together. The launcher bounds a disc's entries under them
+# by the same number, counting their folders as well, so a disc it reads never holds more files.
 MAX_FILES = 10_000
 
 # How many bytes of a file are hashed at a time.
@@ -95,11 +96,27 @@ def listing(folder: Path) -> list[os.DirEntry]:
         raise io_refusal(folder, error) from error
 
 
-def disc_revision(tree: Path) -> int:
-    """The revision the tree's disc header gives, once the header is the USA disc's: a regular file
-    of at least HEADER_LEN bytes, with the GameCube mark, the game's ID, its one disc's number and
-    a revision the game was pressed as."""
-    path = tree / BOOT_BIN
+def header_file(tree: Path, header: Path | None) -> Path:
+    """The file whose first HEADER_LEN bytes are the disc's header: the one given, or else the
+    tree's own sys/boot.bin, its folder reached through no link."""
+    if header is not None:
+        return header
+    folder = tree / BOOT_BIN.parent
+    try:
+        info = folder.lstat()
+    except OSError as error:
+        raise io_refusal(folder, error) from error
+    if is_link(info):
+        raise Refused(f"{folder} is a link")
+    if not stat.S_ISDIR(info.st_mode):
+        raise Refused(f"{folder} is not a folder")
+    return tree / BOOT_BIN
+
+
+def disc_revision(path: Path) -> int:
+    """The revision the disc header at the start of `path` gives, once the header is the USA
+    disc's: a regular file of at least HEADER_LEN bytes, with the GameCube mark, the game's ID, its
+    one disc's number and a revision the game was pressed as."""
     try:
         info = path.lstat()
     except OSError as error:
@@ -199,10 +216,11 @@ def path_digest(path: str) -> str:
     return hashlib.sha256(path.encode("ascii")).hexdigest()
 
 
-def fingerprints_of(tree: Path) -> dict:
-    """The output for a tree: its format, the disc it is for, and one set, of the header's
-    revision, holding a fingerprint for each kept file in the order of their keys."""
-    revision = disc_revision(tree)
+def fingerprints_of(tree: Path, header: Path | None = None) -> dict:
+    """The output for a tree: its format, the disc it is for, and one set, of the revision of the
+    header (the tree's own unless one is given), holding a fingerprint for each kept file in the
+    order of their keys."""
+    revision = disc_revision(header_file(tree, header))
     files = kept_files(tree)
     if not files:
         raise Refused(f"{tree} holds no file in its {' and '.join(KEPT_ROOTS)} folders")
@@ -276,7 +294,11 @@ def replace(output: Path, data: bytes) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--tree", type=Path, default=DEFAULT_TREE,
-                        help="a trusted USA disc extracted whole (default: assets/GUNE5D)")
+                        help="a trusted USA disc extracted (default: assets/GUNE5D)")
+    parser.add_argument("--header", type=Path,
+                        help="the disc's header: a boot.bin, or a plain image of the disc, read "
+                             f"only as far as its first {HEADER_LEN:#x} bytes (default: the "
+                             "tree's sys/boot.bin)")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT,
                         help="the fingerprint file (default: the launcher's copy)")
     mode = parser.add_mutually_exclusive_group()
@@ -286,7 +308,7 @@ def main(argv: list[str] | None = None) -> int:
                       help="write over an output that is there already")
     args = parser.parse_args(argv)
     try:
-        document = fingerprints_of(args.tree)
+        document = fingerprints_of(args.tree, args.header)
         data = rendered(document)
         count = len(document["sets"][0]["files"])
         if args.check:
