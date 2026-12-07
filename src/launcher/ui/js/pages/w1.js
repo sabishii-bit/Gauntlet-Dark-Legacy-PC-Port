@@ -10,7 +10,7 @@ import { item } from "../components/item.js";
 import { stack } from "../components/stack.js";
 import { errorBlock } from "../components/error.js";
 
-/** Only welcome's inputs can replace its nodes; jobs and footer metadata cannot. */
+/** Only welcome's inputs can replace its nodes; jobs and the bar's launcher metadata cannot. */
 export function reads(state) {
   return [state.session?.start.path, state.session?.start.suggested, state.session?.startedBy,
     state.ui.detailsOpen];
@@ -84,7 +84,7 @@ export function render({ session, ui, bridge = ipc }) {
     } });
   const choices = stack([installButton, details], { className: "gdl-w1-choices" });
   body.append(title, said, choices, problems);
-  return { id: "w1", name: "page.w1.name", head: "none", bare: true, sheet: SHEET.w1,
+  return { id: "w1", name: "page.w1.name", head: "none", sheet: SHEET.w1,
     body, focus: title,
     mount() {
       return () => { active = false; };
