@@ -61,6 +61,56 @@ pub const ICON_DISC_FILES: &str = r#"{
 }
 "#;
 
+/// The fingerprints of the files of [`synthetic_iso`] and of [`icon_iso`], in that order, a set
+/// for each, as scripts/assets/gamecube_fingerprints.py writes a set: the disc's game ID and
+/// number, then for each set the disc's revision and, in the order of their path digests, the
+/// SHA-256 digest of each file's disc path beside that of its bytes; JSON indented by two spaces,
+/// with a line end after it. What a build with the test hooks, and every test that means the
+/// tests' own discs, holds a GameCube disc's files to.
+pub const GAMECUBE_FIXTURE_FINGERPRINTS: &str = r#"{
+  "format": "gdl-gamecube-fingerprints",
+  "version": 1,
+  "gameId": "GUNE5D",
+  "discNumber": 0,
+  "sets": [
+    {
+      "revision": 1,
+      "files": [
+        {
+          "pathSha256": "5826dd382a0ecab71a3c5da72a22dd0337c2048cb6e36c348f832733264bd149",
+          "sha256": "ad2015263f339bff96818238148b790bd02be561472f4ea7db44498caa0b6558"
+        },
+        {
+          "pathSha256": "b7cd3d8c78068832868a68af3b27d8005517548e7a75e21d05d72cfcf557a90b",
+          "sha256": "c35e4f503d52e9d3477d1c0366e628ab3aaa4202ee48b06fb52a271fc7f1cc51"
+        },
+        {
+          "pathSha256": "dffcb02423c5ecfaa8f7499ef6cf5df839098a977bf671bc9511d25cd8c18e25",
+          "sha256": "c2d4b446a44ce54fab8e01150e24dd24f3d850c7c14dcfe31f6321341dd86874"
+        }
+      ]
+    },
+    {
+      "revision": 1,
+      "files": [
+        {
+          "pathSha256": "5826dd382a0ecab71a3c5da72a22dd0337c2048cb6e36c348f832733264bd149",
+          "sha256": "ad2015263f339bff96818238148b790bd02be561472f4ea7db44498caa0b6558"
+        },
+        {
+          "pathSha256": "b7cd3d8c78068832868a68af3b27d8005517548e7a75e21d05d72cfcf557a90b",
+          "sha256": "c35e4f503d52e9d3477d1c0366e628ab3aaa4202ee48b06fb52a271fc7f1cc51"
+        },
+        {
+          "pathSha256": "dffcb02423c5ecfaa8f7499ef6cf5df839098a977bf671bc9511d25cd8c18e25",
+          "sha256": "b8d54eaff3a13e8a1a22f4823b9c54a0471c3cfb3396ca1580642449b3af0103"
+        }
+      ]
+    }
+  ]
+}
+"#;
+
 /// The game ID a disc's header begins with: the US release of the game.
 const GAME_ID: &[u8; 6] = b"GUNE5D";
 
@@ -473,9 +523,10 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{
-        CISO_HEADER_LEN, FST_AT, FstEntry, ICON_DATA_AT, ICON_DISC_FILES, ICON_SIZE_FIELD,
-        ICON_STAND_IN, SYNTHETIC_CISO_BLOCK, SYNTHETIC_ISO_LEN, edited, first_frame_only_tpl, fst,
-        icon_iso, iso_of, iso_with_icon, synthetic_ciso, synthetic_iso, tpl,
+        CISO_HEADER_LEN, FST_AT, FST_ROW_LEN, FstEntry, GAMECUBE_FIXTURE_FINGERPRINTS,
+        ICON_DATA_AT, ICON_DISC_FILES, ICON_SIZE_FIELD, ICON_STAND_IN, REVISION_AT,
+        SYNTHETIC_CISO_BLOCK, SYNTHETIC_ISO_LEN, edited, first_frame_only_tpl, fst, icon_iso,
+        iso_of, iso_with_icon, synthetic_ciso, synthetic_iso, tpl,
     };
     use crate::runtime::{hex, sha256_hex, unhex};
 
@@ -498,8 +549,73 @@ mod tests {
         "/../../../../tests/scripts/data/launcher/rehearsal-vectors.json"
     ));
 
+    /// The fingerprint writer's output for the icon disc's tree, which the fixtures' fingerprints
+    /// are written as.
+    const WRITER_FINGERPRINTS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../tests/scripts/data/launcher/gamecube-fingerprints.json"
+    ));
+
     /// The libraries the icon vectors give by encoding and size, by their names there.
     const BUILT_TPLS: [&str; 3] = ["rgb5a3", "rgb565", "rgba8"];
+
+    /// A disc's set of fingerprints: its revision, then for each file the SHA-256 digest of its
+    /// path and that of its bytes, in lowercase hexadecimal and in the order of the path digests.
+    type FingerprintSet = (u8, Vec<(String, String)>);
+
+    /// The fingerprints of the files of `disc`, a disc of these builders whose file table holds
+    /// `entries`, the GameCube vectors' entries, in their order: each file's bytes taken where its
+    /// row of the table says, which the entry's own offset must agree with.
+    fn fingerprints_of(disc: &[u8], entries: &[Value]) -> FingerprintSet {
+        let mut rows: Vec<(String, String)> = entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| entry["folder"] == false)
+            .map(|(position, entry)| {
+                // The root's row comes first, so an entry's row is the one after its place.
+                let row = FST_AT + (position + 1) * FST_ROW_LEN;
+                let at = word_at(disc, row + 4) as usize;
+                let size = word_at(disc, row + 8) as usize;
+                assert_eq!(at, index(&entry["offset"]), "{entry}");
+                let path = entry["path"].as_str().unwrap();
+                (
+                    sha256_hex(path.as_bytes()),
+                    sha256_hex(&disc[at..at + size]),
+                )
+            })
+            .collect();
+        rows.sort_unstable();
+        (disc[REVISION_AT], rows)
+    }
+
+    /// `sets` written as scripts/assets/gamecube_fingerprints.py writes its output: the format,
+    /// its version, the US disc's game ID and number, then each set's revision and rows; JSON
+    /// indented by two spaces, with a line end after it.
+    fn written_as_the_writer_writes(sets: &[FingerprintSet]) -> String {
+        let sets: Vec<String> = sets
+            .iter()
+            .map(|(revision, rows)| {
+                let rows: Vec<String> = rows
+                    .iter()
+                    .map(|(key, digest)| {
+                        format!(
+                            "        {{\n          \"pathSha256\": \"{key}\",\n          \
+                             \"sha256\": \"{digest}\"\n        }}"
+                        )
+                    })
+                    .collect();
+                format!(
+                    "    {{\n      \"revision\": {revision},\n      \"files\": [\n{}\n      ]\n    }}",
+                    rows.join(",\n")
+                )
+            })
+            .collect();
+        format!(
+            "{{\n  \"format\": \"gdl-gamecube-fingerprints\",\n  \"version\": 1,\n  \
+             \"gameId\": \"GUNE5D\",\n  \"discNumber\": 0,\n  \"sets\": [\n{}\n  ]\n}}\n",
+            sets.join(",\n")
+        )
+    }
 
     fn gamecube_vectors() -> Value {
         let vectors: Value =
@@ -683,6 +799,46 @@ mod tests {
             vectors["iconIsoSha256"], digest,
             "the icon disc's SHA-256 is {digest}"
         );
+    }
+
+    #[test]
+    fn the_fixture_fingerprints_are_the_two_discs_files() {
+        let vectors = gamecube_vectors();
+        let entries = vectors["entries"].as_array().unwrap();
+        let synthetic = fingerprints_of(&synthetic_iso(), entries);
+        let icon = fingerprints_of(&icon_iso(), entries);
+        // A row for each of the discs' three files, the two discs differing in the icon's alone.
+        let files = entries
+            .iter()
+            .filter(|entry| entry["folder"] == false)
+            .count();
+        assert_eq!(files, 3);
+        assert_eq!(synthetic.1.len(), files);
+        assert_eq!(icon.1.len(), files);
+        let differing: Vec<&String> = synthetic
+            .1
+            .iter()
+            .zip(&icon.1)
+            .filter(|(plain, iconed)| plain != iconed)
+            .map(|((key, _), _)| key)
+            .collect();
+        assert_eq!(differing, [&sha256_hex(b"carddemo/icon.tpl")]);
+        let icon_row = icon.1.iter().find(|(key, _)| key == differing[0]).unwrap();
+        assert_eq!(icon_row.1, sha256_hex(&tpl(5, 8, 8)));
+        assert_eq!((synthetic.0, icon.0), (1, 1));
+
+        // The fixtures' fingerprints are the synthetic disc's set, then the icon disc's, written
+        // as the fingerprint writer writes them.
+        assert!(
+            GAMECUBE_FIXTURE_FINGERPRINTS.ends_with("}\n")
+                && !GAMECUBE_FIXTURE_FINGERPRINTS.contains('\r')
+        );
+        assert_eq!(
+            written_as_the_writer_writes(&[synthetic, icon.clone()]),
+            GAMECUBE_FIXTURE_FINGERPRINTS
+        );
+        // The writer's own output for the icon disc's tree is the icon disc's set, written so.
+        assert_eq!(written_as_the_writer_writes(&[icon]), WRITER_FINGERPRINTS);
     }
 
     #[test]

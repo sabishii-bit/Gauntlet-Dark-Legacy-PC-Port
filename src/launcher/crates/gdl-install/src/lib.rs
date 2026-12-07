@@ -1,8 +1,9 @@
 //! The install folder: its receipt, payload policy, embedded sections, lock and probes; installing
-//! the game, updating it and the launcher, the hand-over to the launcher copy an update put in
-//! place and starting that copy on its own, recovering interrupted work, the expansions and where
-//! the game finds their maps, the disc icon and launching; and the proxy the system's settings
-//! name. Only its `platform` module may call the OS directly.
+//! the game and the fingerprints its disc's files are held to, updating it and the launcher, the
+//! hand-over to the launcher copy an update put in place and starting that copy on its own,
+//! recovering interrupted work, the expansions and where the game finds their maps, the disc icon
+//! and launching; and the proxy the system's settings name. Only its `platform` module may call
+//! the OS directly.
 #![deny(unsafe_code)]
 
 mod awake;
@@ -70,11 +71,12 @@ pub use icon::{Personalised, personalise};
 pub use inspect::{FolderState, INSPECTION_SCHEMA, Inspection, InstallationSummary, Relation};
 pub use install::{
     CHECK_DISC, CHECK_GAME, CONFIG_FOLDER, COPY_DISC_FILES, COPY_LAUNCHER, Changes, CopiedFile,
-    DISC_FILES, DISC_FILES_SCHEMA, DiscFiles, DiscSummary, FolderRecord, GET_RUNTIME,
-    INSTALL_JOURNAL, INSTALL_STAGING_PREFIX, InstallError, InstallFailure, InstallNotice,
-    InstallPhase, InstallPlan, Installed, PERSONALISE, PREPARE, PUBLISH, RECOVER_INSTALL,
-    RecoveryError, RecoveryOutcome, RuntimeSummary, SAVES_FOLDER, SPACE_MARGIN, Unrecorded,
-    install_game, install_names, plan_install, recover_install,
+    DISC_FILES, DISC_FILES_SCHEMA, DiscFiles, DiscSummary, DiscTrust, DiscTrustError, FolderRecord,
+    GAMECUBE_FINGERPRINTS_FORMAT, GAMECUBE_FINGERPRINTS_VERSION, GET_RUNTIME, INSTALL_JOURNAL,
+    INSTALL_STAGING_PREFIX, InstallError, InstallFailure, InstallNotice, InstallPhase, InstallPlan,
+    Installed, MAX_FINGERPRINT_SETS, PERSONALISE, PREPARE, PUBLISH, RECOVER_INSTALL, RecoveryError,
+    RecoveryOutcome, RuntimeSummary, SAVES_FOLDER, SPACE_MARGIN, Unrecorded, install_game,
+    install_names, plan_install, recover_install,
 };
 pub use launch::{
     GAME_LOG_PREFIX, GAME_LOG_SUFFIX, GAME_LOGS_KEPT, GameProcess, LOGS_DIR, LaunchError,

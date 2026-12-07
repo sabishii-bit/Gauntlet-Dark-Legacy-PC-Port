@@ -12,6 +12,7 @@
 //! left of one.
 
 mod disc_files;
+mod fingerprints;
 mod journal;
 #[cfg(test)]
 mod kill;
@@ -33,6 +34,10 @@ use gdl_media::{MAX_TPL_LEN, first_frame};
 use gdl_release::Platform;
 
 pub use disc_files::{CopiedFile, DISC_FILES, DISC_FILES_SCHEMA, DiscFiles};
+pub use fingerprints::{
+    DiscTrust, DiscTrustError, GAMECUBE_FINGERPRINTS_FORMAT, GAMECUBE_FINGERPRINTS_VERSION,
+    MAX_FINGERPRINT_SETS,
+};
 pub use journal::{INSTALL_JOURNAL, InstallPhase};
 pub(crate) use journal::{InstallJournal, remove_if_there};
 pub(crate) use recover::{Found, judge_stamps, recover_install_held};
