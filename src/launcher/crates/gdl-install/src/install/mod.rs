@@ -383,12 +383,12 @@ impl InstallFailure {
 ///
 /// In order: the system, which refuses the install when it runs the game only by emulating it,
 /// the first of the plan's blockers; the runtime, held to the one this launcher installs, of its
-/// platform and version, its files read no further than its release record; on Windows the disc's
-/// icon, read no further than [`MAX_TPL_LEN`](gdl_media::MAX_TPL_LEN) and one byte and made into
-/// the game's icon, so that an icon the install could not set refuses it now; the disc's files,
+/// platform and version, its files read no further than its release record; the disc's files,
 /// held by their names to the sets of `trust`, as [`DiscTrust::candidates`] holds them, so that a
-/// disc of other files is refused before any is read, their bytes being held as the install copies
-/// them; then the folder, judged for the names the install puts at its top and its state folder,
+/// disc of other files is refused before any is read, on every system alike, their bytes being
+/// held as the install copies them; on Windows the disc's icon, read no further than
+/// [`MAX_TPL_LEN`](gdl_media::MAX_TPL_LEN) and one byte and made into the game's icon, so that an
+/// icon the install could not set refuses it now; then the folder, judged for the names the install puts at its top and its state folder,
 /// and for the room it needs. A runtime refused, an icon that cannot be made, a disc of files no
 /// set holds, an image that cannot be read or a folder that cannot be judged is an error; what
 /// the judging finds is listed in the plan, which keeps `trust` for the install.
@@ -425,10 +425,10 @@ pub(crate) fn plan_with<R: Read + Seek>(
     checks: &FolderChecks<'_>,
 ) -> Result<InstallPlan, InstallError> {
     let (runtime, runtime_roots) = runtime_of(launcher, launcher_version)?;
+    trust.candidates(disc_files_of(image))?;
     #[cfg(windows)]
     check_icon(image)?;
     let disc = disc_of(image);
-    trust.candidates(disc_files_of(image))?;
     let roots = roots_of(image, runtime_roots, runtime.platform);
     let mut names = roots.clone();
     names.push(install_name(STATE_DIR));
@@ -1837,9 +1837,13 @@ pub(crate) mod tests {
 
     /// The icon disc with an empty file, `Gauntlet/PDATA/NONE.WAD`, right after `WAR.WAD`.
     fn disc_with_an_empty_file() -> Vec<u8> {
+        disc_with_an_empty_file_and_icon(&built(ICON_DISC_TPL))
+    }
+
+    /// The disc of [`disc_with_an_empty_file`], with `icon` as its icon's bytes.
+    fn disc_with_an_empty_file_and_icon(icon: &[u8]) -> Vec<u8> {
         const WAR_AT: usize = 0x2000;
         const TOWER_AT: usize = 0x2800;
-        let icon = built(ICON_DISC_TPL);
         let war = [b'A'; 16];
         let table = fst(&[
             FstEntry::folder("Gauntlet", 0, 7),
@@ -1856,7 +1860,7 @@ pub(crate) mod tests {
             &[
                 (WAR_AT, &war[..]),
                 (TOWER_AT, b"tower"),
-                (ICON_DATA_AT, &icon),
+                (ICON_DATA_AT, icon),
             ],
             SYNTHETIC_ISO_LEN,
         )
@@ -2144,6 +2148,17 @@ pub(crate) mod tests {
             "{refused:?}"
         );
         assert_eq!(refused.rule(), "fingerprintMissing");
+        assert_eq!(refused.to_string(), format!("{EXTRA}: fingerprintMissing"));
+        assert!(folder_names(top.path()).unwrap().is_empty());
+
+        // Its names are held before its icon is read, so a disc of other files whose icon does
+        // not decode is refused for its names, on every system alike.
+        let damaged = Inputs::of(&disc_with_an_empty_file_and_icon(&gdl_fixtures::tpl(
+            9, 8, 8,
+        )));
+        let refused = damaged
+            .plan_held(&destination, &fixtures_trust())
+            .unwrap_err();
         assert_eq!(refused.to_string(), format!("{EXTRA}: fingerprintMissing"));
         assert!(folder_names(top.path()).unwrap().is_empty());
 
