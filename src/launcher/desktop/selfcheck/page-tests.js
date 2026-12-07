@@ -8044,7 +8044,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn })
         const answer = await outcome;
         assert(!answer.error, String(answer.error));
         equal(answer.value, { state: view.id, seconds: 2, frames: 6,
-          p50Ms: 50, p95Ms: 1770, longestMs: 1770, over50Ms: 3, longFrames: null });
+          p50Ms: 50, p95Ms: 1770, longestMs: 1770, over50Ms: 3, longFrames: null, litGlows: 0 });
         equal(focuses, 1); equal(ipc.calls(), beforeCalls); timer.clean();
       });
     } finally { unsubscribe(); stop.focus = focus; }
@@ -8067,7 +8067,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn })
         const answer = await outcome;
         assert(!answer.error, String(answer.error));
         equal(answer.value, { state: id, seconds: 1, frames: 3,
-          p50Ms: 16, p95Ms: 974, longestMs: 974, over50Ms: 1, longFrames: 3 });
+          p50Ms: 16, p95Ms: 974, longestMs: 974, over50Ms: 1, longFrames: 3, litGlows: 0 });
         assert(document.activeElement === selected, "Focus missed the safe selected action");
         equal(observer.pending, []); equal(ipc.calls(), beforeCalls); timer.clean();
       }, true);
@@ -8131,7 +8131,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, taskTurn })
       equal(completed, false);
       timer.paint(1100);
       equal(await outcome, { state: "w1", seconds: 1, frames: 3,
-        p50Ms: 184, p95Ms: 900, longestMs: 900, over50Ms: 2, longFrames: null });
+        p50Ms: 184, p95Ms: 900, longestMs: 900, over50Ms: 2, longFrames: null, litGlows: 0 });
       timer.clean();
     });
   });

@@ -401,9 +401,11 @@ async function measure(seconds) {
         const sorted = intervals.slice().sort((a, b) => a - b);
         // Nearest-rank percentiles retain observed intervals rather than interpolated timings.
         const percentile = share => sorted[Math.ceil(sorted.length * share) - 1];
+        // The glow and its pulse answer only the pointer: a run that never lit one never painted them.
+        const litGlows = lit(document.getElementById("gdl-root")).litGlows.length;
         const result = { state: view.id, seconds, frames: intervals.length,
           p50Ms: percentile(0.5), p95Ms: percentile(0.95), longestMs: sorted.at(-1),
-          over50Ms: intervals.filter(value => value > LONG_FRAME).length, longFrames };
+          over50Ms: intervals.filter(value => value > LONG_FRAME).length, longFrames, litGlows };
         finished = true;
         cleanup();
         resolve(result);

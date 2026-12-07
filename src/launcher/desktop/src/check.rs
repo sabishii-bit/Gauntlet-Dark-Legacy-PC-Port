@@ -76,6 +76,9 @@ struct Measure {
     longest_ms: f64,
     over50_ms: u64,
     long_frames: Option<u64>,
+    /// How many glows were lit as the sampling ended: none unless the pointer rested on a control,
+    /// so a run measured without it shows that it never painted the glow or its pulse.
+    lit_glows: u64,
 }
 
 /// An empty or invalid report cannot certify a page that never ran its checks.

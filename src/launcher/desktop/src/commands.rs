@@ -1815,7 +1815,7 @@ mod tests {
         original["report"]["measure"] = json!([{
             "state":"w1", "seconds":1.0, "frames":60,
             "p50Ms":16.0, "p95Ms":17.0, "longestMs":18.0,
-            "over50Ms":0, "longFrames":null,
+            "over50Ms":0, "longFrames":null, "litGlows":0,
         }]);
         let before = snapshot(harness.root.path()).unwrap();
         for pointer in [
