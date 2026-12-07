@@ -178,6 +178,21 @@ fn window_size(work_area: Option<(tauri::PhysicalSize<u32>, f64)>) -> LogicalSiz
     }
 }
 
+/// The size a window opens at: the scroll fitted to the work area, or, for the hidden check, the
+/// scroll's own size. The check is never shown, its layouts set their own sizes, and it returns to
+/// its opening size at the end, which must lie within the bounds those layouts are proved in on any
+/// monitor, a small one too.
+fn opening_size(
+    work_area: Option<(tauri::PhysicalSize<u32>, f64)>,
+    checking: bool,
+) -> LogicalSize<f64> {
+    if checking {
+        DEFAULT_SIZE
+    } else {
+        window_size(work_area)
+    }
+}
+
 /// Leaves the system menu without the entries a fixed scroll cannot honour. The window goes on
 /// without it when the menu cannot be changed.
 #[cfg(windows)]
@@ -1361,7 +1376,7 @@ pub(crate) fn build_window<R: Runtime>(
         .primary_monitor()
         .map_err(failed)?
         .map(|monitor| (monitor.work_area().size, monitor.scale_factor()));
-    let size = window_size(work_area);
+    let size = opening_size(work_area, check.is_some());
     let zoom = session
         .prefs_set(PrefsPatch { text_size: None })
         .map_err(|error| failed(error.detail))?
@@ -1973,6 +1988,31 @@ mod tests {
             assert!(fitted.width <= DEFAULT_SIZE.width && fitted.height <= DEFAULT_SIZE.height);
         }
         assert!(size(1366, 728, 2.0).height < MIN_SIZE.height);
+    }
+
+    #[test]
+    fn the_hidden_check_opens_at_a_size_its_layouts_return_to() {
+        // A 1366x768 screen at 200%, and a 1920x1080 one at 200% with its taskbar: the scroll fits
+        // them below the check's smallest layout, which the check could not return to.
+        for (width, height, scale) in [(1366, 728, 2.0), (1920, 1000, 2.0), (1920, 1040, 1.0)] {
+            let work = Some((tauri::PhysicalSize::new(width, height), scale));
+            let checked = opening_size(work, true);
+            assert_eq!(checked, DEFAULT_SIZE);
+            assert!(checked.width >= MIN_SIZE.width && checked.height >= MIN_SIZE.height);
+            assert_eq!(opening_size(work, false), window_size(work));
+        }
+        assert_eq!(opening_size(None, true), DEFAULT_SIZE);
+        let small = Some((tauri::PhysicalSize::new(1920, 1000), 2.0));
+        assert!(window_size(small).height < MIN_SIZE.height);
+        // Every mode but the check opens at the fitted size.
+        let source = production_window_source();
+        assert_eq!(
+            source
+                .matches("opening_size(work_area,check.is_some())")
+                .count(),
+            1
+        );
+        assert_eq!(source.matches("window_size(").count(), 2);
     }
 
     /// The production builder's chain, whitespace removed, from the builder to its build.
