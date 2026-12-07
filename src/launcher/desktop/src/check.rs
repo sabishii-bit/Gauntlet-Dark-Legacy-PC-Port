@@ -3,7 +3,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -112,6 +112,10 @@ struct UnwritableProfile {
 /// Elapsed time is supplied by the caller, so the deadline needs no sleeping test.
 struct ReportClock {
     wait: Option<Duration>,
+    /// When the page's window was last built, from the run's start. The page's wait counts from
+    /// there; until a window is built it counts from the start, which bounds a build that never
+    /// returns.
+    built: Option<Duration>,
     terminal: Option<u8>,
     stopped: bool,
 }
@@ -125,13 +129,31 @@ impl ReportClock {
                 args.measure
                     .map(|seconds| CHECK_REPORT_WAIT + Duration::from_secs(seconds.into()))
             },
+            built: None,
             terminal: None,
             stopped: false,
         }
     }
 
+    /// The time from the run's start by which the page must report.
+    fn deadline(&self) -> Option<Duration> {
+        self.wait
+            .map(|wait| self.built.unwrap_or_default().saturating_add(wait))
+    }
+
     fn expired(&self, elapsed: Duration) -> bool {
-        !self.stopped && self.terminal.is_none() && self.wait.is_some_and(|wait| elapsed >= wait)
+        !self.stopped
+            && self.terminal.is_none()
+            && self.deadline().is_some_and(|deadline| elapsed >= deadline)
+    }
+
+    /// A window built while the run still waits gives its page the whole wait again, so the time a
+    /// refused or slow build took never counts against the page. One built after the wait ran out
+    /// is too late to change it.
+    fn built(&mut self, elapsed: Duration) {
+        if self.deadline().is_some_and(|deadline| elapsed < deadline) {
+            self.built = Some(elapsed);
+        }
     }
 }
 
@@ -143,6 +165,8 @@ pub(crate) struct CheckRun {
     denied: Mutex<Option<crate::platform::DeniedWrites>>,
     profile: Mutex<Option<UnwritableProfile>>,
     clock: (Mutex<ReportClock>, Condvar),
+    /// When the report's wait began; a built window's restart is measured from it.
+    began: OnceLock<Instant>,
     worker: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -175,6 +199,7 @@ impl CheckRun {
             denied: Mutex::new(None),
             profile: Mutex::new(args.profile_unwritable.then(UnwritableProfile::default)),
             clock: (Mutex::new(ReportClock::new(args)), Condvar::new()),
+            began: OnceLock::new(),
             worker: Mutex::new(None),
         })
     }
@@ -222,20 +247,31 @@ impl CheckRun {
         Ok(())
     }
 
+    /// Records the profile the page's window was built on, and gives the page its whole wait from
+    /// now.
     pub(crate) fn built(&self, retried: bool) {
+        self.built_after(retried, self.began.get().map(Instant::elapsed));
+    }
+
+    /// The time since the wait began is supplied, so the restart needs no sleeping test.
+    fn built_after(&self, retried: bool, elapsed: Option<Duration>) {
         if let Some(profile) = lock(&self.profile).as_mut() {
             profile.first_build_failed = retried;
             profile.retried_with_temporary_profile = retried;
         }
+        if let Some(elapsed) = elapsed {
+            lock(&self.clock.0).built(elapsed);
+            self.clock.1.notify_all();
+        }
     }
 
     pub(crate) fn start<R: Runtime>(self: &Arc<Self>, app: &AppHandle<R>) -> io::Result<()> {
-        let Some(wait) = lock(&self.clock.0).wait else {
+        if lock(&self.clock.0).wait.is_none() {
             return Ok(());
-        };
+        }
+        let began = *self.began.get_or_init(Instant::now);
         let run = self.clone();
         let app = app.clone();
-        let began = Instant::now();
         let worker = thread::Builder::new()
             .name("window-check".into())
             .spawn(move || {
@@ -251,10 +287,14 @@ impl CheckRun {
                     if clock.stopped || clock.terminal.is_some() {
                         return;
                     }
+                    // A window built meanwhile moves the deadline and wakes this wait.
+                    let Some(deadline) = clock.deadline() else {
+                        return;
+                    };
                     drop(
                         run.clock
                             .1
-                            .wait_timeout(clock, wait.saturating_sub(began.elapsed()))
+                            .wait_timeout(clock, deadline.saturating_sub(began.elapsed()))
                             .unwrap_or_else(|error| error.into_inner()),
                     );
                 }
@@ -1036,6 +1076,125 @@ mod tests {
             |code| exits.push(code),
         ));
         assert_eq!(exits, [CHECK_SILENT]);
+    }
+
+    fn timed_runs() -> [(WindowArgs, Duration); 2] {
+        [
+            (
+                WindowArgs {
+                    check_window: true,
+                    ..Default::default()
+                },
+                CHECK_REPORT_WAIT,
+            ),
+            (
+                WindowArgs {
+                    preview: Some("w1".into()),
+                    measure: Some(120),
+                    ..Default::default()
+                },
+                CHECK_REPORT_WAIT + Duration::from_secs(120),
+            ),
+        ]
+    }
+
+    /// Whether the run's timeout fires at `elapsed`, and with which exit code.
+    fn timed_out(run: &CheckRun, elapsed: Duration) -> Option<u8> {
+        let mut exits = Vec::new();
+        let fired = run.timeout(
+            elapsed,
+            |report| run.complete_to(report, None, &mut Vec::new(), &mut Vec::new()),
+            |code| exits.push(code),
+        );
+        assert_eq!(usize::from(fired), exits.len());
+        exits.pop()
+    }
+
+    #[test]
+    fn the_wait_restarts_when_the_pages_window_is_built() {
+        // The version profile's window built at once, or refused after 65 s and its temporary
+        // profile's retry built two seconds later, as on a slow web engine.
+        for (retried, built) in [
+            (false, Duration::from_secs(2)),
+            (true, Duration::from_secs(67)),
+        ] {
+            for (args, wait) in timed_runs() {
+                let run = CheckRun::new(&args).unwrap();
+                run.built_after(retried, Some(built));
+                // The time the build took is not the page's.
+                assert_eq!(timed_out(&run, wait), None);
+                assert_eq!(
+                    timed_out(&run, built + wait - Duration::from_nanos(1)),
+                    None
+                );
+                assert_eq!(timed_out(&run, built + wait), Some(CHECK_SILENT));
+                assert_eq!(timed_out(&run, Duration::MAX), None);
+            }
+        }
+    }
+
+    #[test]
+    fn each_built_window_restarts_the_wait_from_its_own_build() {
+        for (args, wait) in timed_runs() {
+            let run = CheckRun::new(&args).unwrap();
+            let first = Duration::from_secs(2);
+            let retry = Duration::from_secs(67);
+            run.built_after(false, Some(first));
+            run.built_after(true, Some(retry));
+            assert_eq!(timed_out(&run, first + wait), None);
+            assert_eq!(
+                timed_out(&run, retry + wait - Duration::from_nanos(1)),
+                None
+            );
+            assert_eq!(timed_out(&run, retry + wait), Some(CHECK_SILENT));
+        }
+    }
+
+    #[test]
+    fn a_window_never_built_or_built_too_late_ends_at_the_original_wait() {
+        for (args, wait) in timed_runs() {
+            // No window: a build that never returns is still bounded by the wait from the start.
+            let run = CheckRun::new(&args).unwrap();
+            assert_eq!(timed_out(&run, wait - Duration::from_nanos(1)), None);
+            assert_eq!(timed_out(&run, wait), Some(CHECK_SILENT));
+            // A window built once the wait ran out cannot give the page another.
+            for late in [wait, wait + Duration::from_secs(1)] {
+                let run = CheckRun::new(&args).unwrap();
+                run.built_after(true, Some(late));
+                assert_eq!(timed_out(&run, late), Some(CHECK_SILENT));
+            }
+            // A run whose wait never began has nothing to restart.
+            let run = CheckRun::new(&args).unwrap();
+            run.built(true);
+            assert_eq!(timed_out(&run, wait), Some(CHECK_SILENT));
+        }
+    }
+
+    #[test]
+    fn a_built_window_never_revives_a_finished_run_or_gives_a_preview_a_deadline() {
+        for completed in [false, true] {
+            let run = CheckRun::new(&WindowArgs {
+                check_window: true,
+                ..Default::default()
+            })
+            .unwrap();
+            if completed {
+                run.complete_to(Some(report()), None, &mut Vec::new(), &mut Vec::new())
+                    .unwrap();
+            } else {
+                run.finish().unwrap();
+            }
+            run.built_after(true, Some(Duration::from_secs(1)));
+            assert_eq!(timed_out(&run, Duration::MAX), None);
+        }
+        let preview = CheckRun::new(&WindowArgs {
+            preview: Some("w1".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        preview.built_after(false, Some(Duration::from_secs(1)));
+        assert_eq!(timed_out(&preview, Duration::MAX), None);
+        assert_eq!(lock(&preview.clock.0).deadline(), None);
     }
 
     #[test]

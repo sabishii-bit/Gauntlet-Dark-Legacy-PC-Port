@@ -1388,9 +1388,6 @@ pub(crate) fn build_window<R: Runtime>(
         .as_ref()
         .map_or_else(std::env::temp_dir, |run| run.root().to_owned());
     let built = build_with_retry(&profile, &temporary_parent, &log, |attempt| {
-        if let Some(check) = &check {
-            check.built(attempt != profile);
-        }
         let mut builder = tauri::WebviewWindowBuilder::new(
             app,
             WINDOW_LABEL,
@@ -1419,11 +1416,17 @@ pub(crate) fn build_window<R: Runtime>(
                 "--disable-gpu --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
             );
         }
-        builder
+        let window = builder
             .on_navigation(only_own_origin)
             .on_new_window(|url, _| deny_new_window(url))
             .build()
-            .map_err(failed)
+            .map_err(failed)?;
+        // The page's report wait starts with the window that runs it, so a refused or slow build
+        // on either profile is never counted against the page.
+        if let Some(check) = &check {
+            check.built(attempt != profile);
+        }
+        Ok(window)
     });
     match built {
         Ok((window, temporary)) => {
@@ -2347,6 +2350,54 @@ mod tests {
             assert!(
                 !production_guards_are_wired(&changed_source),
                 "accepted changed registration: {changed}"
+            );
+        }
+    }
+
+    /// The mock runtime cannot refuse a build, so the hidden check's restart is checked at its
+    /// source: the closure the retry calls for the version profile and for the temporary one
+    /// restarts the page's report wait only once its window is built.
+    fn the_report_wait_follows_each_built_window(source: &str) -> bool {
+        let Some(closure) = source
+            .split_once("build_with_retry(&profile,&temporary_parent,&log,|attempt|{")
+            .and_then(|(_, rest)| rest.split_once("matchbuilt{"))
+            .map(|(closure, _)| closure)
+        else {
+            return false;
+        };
+        let built = closure.find(".build().map_err(failed)?;");
+        let restarted = closure.find("ifletSome(check)=&check{check.built(attempt!=profile);}");
+        source.matches("check.built(").count() == 1
+            && built
+                .zip(restarted)
+                .is_some_and(|(built, restarted)| built < restarted)
+            && closure.ends_with("Ok(window)});")
+    }
+
+    #[test]
+    fn the_checks_report_wait_restarts_once_its_window_is_built() {
+        let source = production_window_source();
+        assert!(the_report_wait_follows_each_built_window(&source));
+        let restart = "ifletSome(check)=&check{check.built(attempt!=profile);}";
+        let builder = "letmutbuilder=tauri::WebviewWindowBuilder::new(";
+        let removed = source.replacen(restart, "", 1);
+        for (label, changed) in [
+            ("removed", removed.clone()),
+            // Before the build, a refused build's time would count against the page.
+            (
+                "before the build",
+                removed.replacen(builder, &format!("{restart}{builder}"), 1),
+            ),
+            // After the retry returns, outside the closure each built window passes through.
+            (
+                "after the retry",
+                removed.replacen("matchbuilt{", &format!("{restart}matchbuilt{{"), 1),
+            ),
+        ] {
+            assert_ne!(changed, source, "fixture did not change: {label}");
+            assert!(
+                !the_report_wait_follows_each_built_window(&changed),
+                "accepted a changed restart: {label}"
             );
         }
     }
