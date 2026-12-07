@@ -3084,7 +3084,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     const recommended = words("common.legendsRecommended");
     const read = words("page.w2.details.read");
     // A disc, no disc, a refused folder and a refused disc each build their details differently.
-    for (const id of ["w2-details", "w2-empty", "w2-blocker-space", "w2-source-hashMismatch"]) {
+    for (const id of ["w2-details", "w2-empty", "w2-blocker-space", "w2-source-otherGame"]) {
       for (const expansionsShown of [false, true]) {
         const view = copy(states.find(value => value.id === id));
         view.session.expansionsShown = expansionsShown;
@@ -3113,7 +3113,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   });
 
   await test("install.file_refusals_say_what_to_use_without_a_which_link", async () => {
-    for (const suffix of ["unsupportedContainer", "archive", "unrecognized", "otherGame", "hashMismatch"]) {
+    for (const suffix of ["unsupportedContainer", "archive", "unrecognized", "otherGame", "otherRevision"]) {
       const view = copy(states.find(value => value.id === `w2-source-${suffix}`));
       view.confirm = "which";
       await window.gdlCheck.show(view);

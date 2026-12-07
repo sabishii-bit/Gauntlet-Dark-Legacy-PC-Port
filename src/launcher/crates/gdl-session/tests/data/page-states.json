@@ -1715,138 +1715,6 @@
     }
   },
   {
-    "id": "w2-source-hashMismatch",
-    "page": "W2",
-    "session": {
-      "launcher": {
-        "version": "1.0.0-beta",
-        "commit": "0123456789abcdef",
-        "platform": "windows-x64",
-        "webEngine": "145.0.3800.47",
-        "features": []
-      },
-      "prefs": {
-        "writable": true,
-        "readOnly": false,
-        "textSize": 1.0,
-        "textSizes": [
-          1.0,
-          1.25,
-          1.5,
-          1.75,
-          2.0
-        ],
-        "showExpansions": false
-      },
-      "installations": [],
-      "start": {
-        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
-        "mode": "install",
-        "problem": null,
-        "canPlay": false,
-        "canChange": false,
-        "installedLauncher": false,
-        "cleanupPending": false,
-        "retryAfterMs": null,
-        "suggested": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
-        "folders": null,
-        "inspection": {
-          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
-          "state": "absent",
-          "detail": null,
-          "otherInstallerMarkers": [],
-          "journals": [],
-          "cleanupPending": false,
-          "expansionJobs": [],
-          "unknownNames": [],
-          "installation": null
-        }
-      },
-      "startedBy": "default",
-      "hint": "none",
-      "afterUpdate": null,
-      "paths": [],
-      "expansionsShown": false,
-      "game": {
-        "state": "idle",
-        "folder": null,
-        "pid": null,
-        "startedAt": null,
-        "log": null,
-        "exit": null
-      },
-      "job": null,
-      "offered": null
-    },
-    "folder": {
-      "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
-      "mode": "install",
-      "problem": null,
-      "canPlay": false,
-      "canChange": false,
-      "installedLauncher": false,
-      "cleanupPending": false,
-      "retryAfterMs": null,
-      "suggested": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
-      "folders": null,
-      "inspection": {
-        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
-        "state": "absent",
-        "detail": null,
-        "otherInstallerMarkers": [],
-        "journals": [],
-        "cleanupPending": false,
-        "expansionJobs": [],
-        "unknownNames": [],
-        "installation": null
-      }
-    },
-    "install": {
-      "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
-      "inspection": {
-        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
-        "state": "absent",
-        "detail": null,
-        "otherInstallerMarkers": [],
-        "journals": [],
-        "cleanupPending": false,
-        "expansionJobs": [],
-        "unknownNames": [],
-        "installation": null
-      },
-      "blockers": [],
-      "warnings": [],
-      "availableBytes": 227633266688,
-      "ready": true,
-      "suggested": null,
-      "volume": "C:"
-    },
-    "source": {
-      "path": "C:\\Users\\Player\\Dumps\\synthetic.iso",
-      "slot": "gamecube",
-      "console": "gamecube",
-      "container": "gameCubeIso",
-      "title": "Synthetic disc",
-      "serial": "GUNE5D",
-      "revision": "0",
-      "region": "northAmerica",
-      "verdict": "refused",
-      "problem": {
-        "code": "dump.hashMismatch",
-        "rule": "hashMismatch",
-        "args": {},
-        "actions": [
-          "chooseSource"
-        ],
-        "detail": "The dump is refused: hashMismatch"
-      },
-      "sizeBytes": 1073741824,
-      "files": [
-        "C:\\Users\\Player\\Dumps\\synthetic.iso"
-      ]
-    }
-  },
-  {
     "id": "w2-source-unsupportedContainer",
     "page": "W2",
     "session": {
@@ -23319,6 +23187,199 @@
     "ui": {
       "expansion": {
         "expansion": "dreamcast",
+        "change": "add"
+      }
+    }
+  },
+  {
+    "id": "w7-refused-cartridge",
+    "page": "W7",
+    "session": {
+      "launcher": {
+        "version": "1.0.0-beta",
+        "commit": "0123456789abcdef",
+        "platform": "windows-x64",
+        "webEngine": "145.0.3800.47",
+        "features": []
+      },
+      "prefs": {
+        "writable": true,
+        "readOnly": false,
+        "textSize": 1.0,
+        "textSizes": [
+          1.0,
+          1.25,
+          1.5,
+          1.75,
+          2.0
+        ],
+        "showExpansions": true
+      },
+      "installations": [],
+      "start": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "mode": "launch",
+        "problem": null,
+        "canPlay": true,
+        "canChange": true,
+        "installedLauncher": true,
+        "cleanupPending": false,
+        "retryAfterMs": null,
+        "suggested": null,
+        "folders": {
+          "game": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+          "saves": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\saves",
+          "settings": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\config"
+        },
+        "inspection": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+          "state": "installed",
+          "detail": null,
+          "otherInstallerMarkers": [],
+          "journals": [],
+          "cleanupPending": false,
+          "expansionJobs": [],
+          "unknownNames": [],
+          "installation": {
+            "version": "1.0.0-beta",
+            "commit": "0123456789abcdef",
+            "platform": "windows-x64",
+            "disc": "GUNE5D",
+            "discRevision": 0,
+            "launcher": "1.0.0-beta",
+            "relation": "same",
+            "access": "writable"
+          }
+        }
+      },
+      "startedBy": "default",
+      "hint": "none",
+      "afterUpdate": null,
+      "paths": [],
+      "expansionsShown": true,
+      "game": {
+        "state": "idle",
+        "folder": null,
+        "pid": null,
+        "startedAt": null,
+        "log": null,
+        "exit": null
+      },
+      "job": null,
+      "offered": null
+    },
+    "folder": {
+      "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "mode": "launch",
+      "problem": null,
+      "canPlay": true,
+      "canChange": true,
+      "installedLauncher": true,
+      "cleanupPending": false,
+      "retryAfterMs": null,
+      "suggested": null,
+      "folders": {
+        "game": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "saves": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\saves",
+        "settings": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\config"
+      },
+      "inspection": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "state": "installed",
+        "detail": null,
+        "otherInstallerMarkers": [],
+        "journals": [],
+        "cleanupPending": false,
+        "expansionJobs": [],
+        "unknownNames": [],
+        "installation": {
+          "version": "1.0.0-beta",
+          "commit": "0123456789abcdef",
+          "platform": "windows-x64",
+          "disc": "GUNE5D",
+          "discRevision": 0,
+          "launcher": "1.0.0-beta",
+          "relation": "same",
+          "access": "writable"
+        }
+      }
+    },
+    "source": {
+      "path": "C:\\Users\\Player\\Dumps\\synthetic.z64",
+      "slot": "n64",
+      "console": "n64",
+      "container": "n64Rom",
+      "title": "Synthetic expansion",
+      "serial": "NGUE",
+      "revision": "0",
+      "region": "northAmerica",
+      "verdict": "refused",
+      "problem": {
+        "code": "dump.hashMismatch",
+        "rule": "hashMismatch",
+        "args": {},
+        "actions": [
+          "chooseSource"
+        ],
+        "detail": "The dump is refused: hashMismatch"
+      },
+      "sizeBytes": 33554432,
+      "files": [
+        "C:\\Users\\Player\\Dumps\\synthetic.z64"
+      ]
+    },
+    "cards": [
+      {
+        "expansion": "n64",
+        "state": "absent",
+        "reason": null,
+        "code": null,
+        "trees": [],
+        "receipt": null,
+        "unknownNames": [],
+        "variants": [],
+        "used": null,
+        "cleanupPending": false,
+        "sizes": null,
+        "actions": [
+          "add"
+        ],
+        "detail": null
+      },
+      {
+        "expansion": "dreamcast",
+        "state": "off",
+        "reason": null,
+        "code": null,
+        "trees": [
+          "extracted.off"
+        ],
+        "receipt": {
+          "layout": 1,
+          "verified": "fingerprints",
+          "installed": "2026-12-01T12:00:00Z",
+          "checked": "2026-12-01T12:00:00Z",
+          "intact": true,
+          "sourceName": "synthetic.gdi",
+          "remembersDump": true
+        },
+        "unknownNames": [],
+        "variants": [],
+        "used": null,
+        "cleanupPending": false,
+        "sizes": null,
+        "actions": [
+          "on",
+          "check",
+          "remove",
+          "forget"
+        ],
+        "detail": null
+      }
+    ],
+    "ui": {
+      "expansion": {
+        "expansion": "n64",
         "change": "add"
       }
     }

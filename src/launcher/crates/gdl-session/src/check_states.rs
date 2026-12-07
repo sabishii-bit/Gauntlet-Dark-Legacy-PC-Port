@@ -522,10 +522,11 @@ fn install_states() -> Vec<PageState> {
         }
         states.push(state);
     }
+    // Only what a GameCube source can be refused for: a cartridge's mismatch is the Legends page's,
+    // and a disc whose files the fingerprints do not hold is refused by its plan or its copy.
     for refusal in [
         DumpRefusal::OtherGame,
         DumpRefusal::OtherRevision,
-        DumpRefusal::HashMismatch,
         DumpRefusal::UnsupportedContainer,
         DumpRefusal::Cdi,
         DumpRefusal::Archive,
@@ -1792,6 +1793,7 @@ fn expansion_source_states() -> Vec<PageState> {
         "w7-remove-first",
         "w7-short",
         "w7-refused",
+        "w7-refused-cartridge",
         "w7-drag-over",
         "w7-replace",
         "w7-remove-then-add",
@@ -1848,6 +1850,13 @@ fn expansion_source_states() -> Vec<PageState> {
                 report.problem = Some(LauncherError::dump_refusal(
                     DumpRefusal::Cdi,
                     Some(Container::Cdi.as_str()),
+                ));
+            } else if id == "w7-refused-cartridge" {
+                // The game's cartridge, dumped, whose bytes are not the known USA cartridge's.
+                report.verdict = "refused";
+                report.problem = Some(LauncherError::dump_refusal(
+                    DumpRefusal::HashMismatch,
+                    Some(Container::N64Rom.as_str()),
                 ));
             } else {
                 let space = match id {
@@ -2401,6 +2410,7 @@ mod tests {
             "w7-remove-first",
             "w7-short",
             "w7-refused",
+            "w7-refused-cartridge",
             "w7-drag-over",
             "w7-replace",
             "w7-remove-then-add",
@@ -2420,8 +2430,15 @@ mod tests {
             .into_iter()
             .filter(|code| code.starts_with("source.") || code.starts_with("dump."))
         {
+            // A cartridge's mismatch is refused as the Legends page reads its dump; a GameCube
+            // source is never refused for it.
+            let page = if code == "dump.hashMismatch" {
+                PageId::W7
+            } else {
+                PageId::W2
+            };
             assert!(
-                states.iter().any(|state| state.page == PageId::W2
+                states.iter().any(|state| state.page == page
                     && state
                         .source
                         .as_ref()
