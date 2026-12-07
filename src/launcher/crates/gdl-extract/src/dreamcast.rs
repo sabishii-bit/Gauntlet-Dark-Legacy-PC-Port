@@ -792,9 +792,9 @@ mod tests {
     use crate::vectors::{
         CancelAt, ChangedAtUnpack, DISC_SWEEP, Folders, Listed, PanicAt, Recorded, STAGING_PREFIX,
         Told, array, assert_injected_panic, bytes_under, disc_file_lba, disc_trust,
-        dreamcast_golden, dreamcast_root, dreamcast_vectors, full_golden, installable_disc,
-        items_of, listed, phases_of, quiet, sector_place, stage_dreamcast, text, tree_listing,
-        written_after_each_advance,
+        dreamcast_golden, dreamcast_root, dreamcast_vectors, fingerprint_files, full_golden,
+        installable_disc, items_of, listed, phases_of, quiet, sector_place, stage_dreamcast, text,
+        tree_listing, written_after_each_advance,
     };
     use crate::{
         CHECK, ExtractError, ExtractSettings, Fingerprints, READ_DISC, Strictness, Trust, UNPACK,
@@ -1224,6 +1224,68 @@ mod tests {
             gdi.disc_manifest == render(&expected.to_json()),
             "the GDI set's disc manifest is not the cue set's with its own tracks"
         );
+    }
+
+    #[test]
+    fn a_gdi_installs_under_install_strictness() {
+        // The disc as a pressed disc's dump holds it, behind a GDI instead of a cue sheet: every
+        // sector keeping its code and a file for its audio track. The container is not the disc,
+        // so an installation's rules and the fingerprints of the tree the cue set extracts to take
+        // it, and it writes that tree but for its disc manifest, which records the GDI's tracks.
+        let vectors = dreamcast_vectors();
+        let golden = listed(&vectors["sets"]["full"]["tree"]);
+        let set = DiscSet::full_gdi(Edc::Computed).with_audio_files();
+        let trust = disc_trust();
+        let install = Strictness::Install(&trust);
+        let folders = Folders::new();
+        let cancel = Cancel::default();
+        let job = quiet(&cancel);
+        let sheet = folders.disc(&set);
+        let before = folders.before();
+        let measured = measure_dreamcast(&sheet, &install, &job).unwrap();
+        let mut checked = check_dreamcast(&sheet, &install, &job).unwrap();
+        let staging = Staging::create_in(&folders.parent, STAGING_PREFIX).unwrap();
+        let root = dreamcast_root();
+        let extraction = extract_dreamcast(&mut checked, &staging, &root, &job).unwrap();
+        let listing = tree_listing(&root.path_under(staging.path()));
+        let others = |listing: &[Listed]| -> Vec<Listed> {
+            let rows = listing.iter();
+            rows.filter(|(path, _, _)| path != DISC_MANIFEST)
+                .cloned()
+                .collect()
+        };
+        assert_eq!(others(&listing), others(&golden));
+        assert!(listing.iter().any(|(path, _, _)| path == DISC_MANIFEST));
+        let tracks: Vec<DataTrack> = array(&vectors["sets"]["fullGdi"]["dataTracks"])
+            .iter()
+            .map(|row| DataTrack {
+                file: text(&row[0]).to_owned(),
+                index: row[1].as_u64().unwrap(),
+                first_lba: row[2].as_i64().unwrap(),
+                sectors: row[3].as_u64().unwrap(),
+            })
+            .collect();
+        assert_eq!(extraction.disc.data_tracks, tracks);
+        assert_eq!(extraction.bytes, measured);
+        folders.assert_outside_unchanged(&before);
+        drop(staging);
+        drop(checked);
+        folders.assert_staging_gone(&before);
+
+        // The installation's check read the GDI's files against the fingerprints: held to a
+        // trust without DISK.ROM's, the same disc is refused, naming the file, before anything is
+        // written.
+        let held: Vec<_> = fingerprint_files(&golden)
+            .into_iter()
+            .filter(|(path, _)| path != "disc/DISK.ROM")
+            .collect();
+        let partial = Trust {
+            fingerprints: Some(Fingerprints::from_files(held).unwrap()),
+            ..disc_trust()
+        };
+        let error = folders.refused_disc(&set, &Strictness::Install(&partial));
+        assert_eq!(error.rule(), "fingerprintMissing", "{error}");
+        assert_eq!(error.to_string(), "disc/DISK.ROM: fingerprintMissing");
     }
 
     #[test]

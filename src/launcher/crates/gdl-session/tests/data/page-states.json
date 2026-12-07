@@ -8933,6 +8933,329 @@
     ]
   },
   {
+    "id": "w3-install-fingerprint-refused",
+    "page": "W3",
+    "session": {
+      "launcher": {
+        "version": "1.0.0-beta",
+        "commit": "0123456789abcdef",
+        "platform": "windows-x64",
+        "webEngine": "145.0.3800.47",
+        "features": []
+      },
+      "prefs": {
+        "writable": true,
+        "readOnly": false,
+        "textSize": 1.0,
+        "textSizes": [
+          1.0,
+          1.25,
+          1.5,
+          1.75,
+          2.0
+        ],
+        "showExpansions": false
+      },
+      "installations": [],
+      "start": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "mode": "install",
+        "problem": null,
+        "canPlay": false,
+        "canChange": false,
+        "installedLauncher": false,
+        "cleanupPending": false,
+        "retryAfterMs": null,
+        "suggested": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "folders": null,
+        "inspection": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+          "state": "absent",
+          "detail": null,
+          "otherInstallerMarkers": [],
+          "journals": [],
+          "cleanupPending": false,
+          "expansionJobs": [],
+          "unknownNames": [],
+          "installation": null
+        }
+      },
+      "startedBy": "default",
+      "hint": "none",
+      "afterUpdate": null,
+      "paths": [],
+      "expansionsShown": false,
+      "game": {
+        "state": "idle",
+        "folder": null,
+        "pid": null,
+        "startedAt": null,
+        "log": null,
+        "exit": null
+      },
+      "job": null,
+      "offered": null
+    },
+    "folder": {
+      "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "mode": "install",
+      "problem": null,
+      "canPlay": false,
+      "canChange": false,
+      "installedLauncher": false,
+      "cleanupPending": false,
+      "retryAfterMs": null,
+      "suggested": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "folders": null,
+      "inspection": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "state": "absent",
+        "detail": null,
+        "otherInstallerMarkers": [],
+        "journals": [],
+        "cleanupPending": false,
+        "expansionJobs": [],
+        "unknownNames": [],
+        "installation": null
+      }
+    },
+    "installPlan": {
+      "planId": "p-1",
+      "destination": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "launcherVersion": "1.0.0-beta",
+      "roots": [
+        "Gauntlet",
+        "carddemo"
+      ],
+      "disc": {
+        "container": "gameCubeIso",
+        "revision": 0,
+        "folders": 12,
+        "files": 128,
+        "bytes": 1073741824
+      },
+      "runtime": {
+        "version": "1.0.0-beta",
+        "commit": "0123456789abcdef",
+        "platform": "windows-x64",
+        "files": 16,
+        "bytes": 134217728
+      },
+      "launcherBytes": 67108864,
+      "neededBytes": 1275068416,
+      "availableBytes": 227633266688,
+      "volume": "C:",
+      "blockers": [],
+      "warnings": [],
+      "ready": true,
+      "phases": [
+        {
+          "id": "recoverInstall",
+          "unit": "none",
+          "cancellable": false
+        },
+        {
+          "id": "recoverUpdate",
+          "unit": "none",
+          "cancellable": false
+        },
+        {
+          "id": "recoverExpansion",
+          "unit": "none",
+          "cancellable": false
+        },
+        {
+          "id": "finishCleanup",
+          "unit": "none",
+          "cancellable": false
+        },
+        {
+          "id": "checkDisc",
+          "unit": "bytes",
+          "cancellable": true
+        },
+        {
+          "id": "prepare",
+          "unit": "bytes",
+          "cancellable": true
+        },
+        {
+          "id": "getRuntime",
+          "unit": "bytes",
+          "cancellable": true
+        },
+        {
+          "id": "copyDiscFiles",
+          "unit": "bytes",
+          "cancellable": true
+        },
+        {
+          "id": "personalise",
+          "unit": "bytes",
+          "cancellable": true
+        },
+        {
+          "id": "copyLauncher",
+          "unit": "bytes",
+          "cancellable": true
+        },
+        {
+          "id": "checkGame",
+          "unit": "bytes",
+          "cancellable": true
+        },
+        {
+          "id": "publish",
+          "unit": "none",
+          "cancellable": false
+        }
+      ]
+    },
+    "events": [
+      {
+        "kind": "started",
+        "jobId": "j-1",
+        "job": "install",
+        "progress": "job",
+        "phases": [
+          {
+            "id": "recoverInstall",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "recoverUpdate",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "recoverExpansion",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "finishCleanup",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "checkDisc",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "prepare",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "getRuntime",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "copyDiscFiles",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "personalise",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "copyLauncher",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "checkGame",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "publish",
+            "unit": "none",
+            "cancellable": false
+          }
+        ]
+      },
+      {
+        "kind": "phase",
+        "id": "checkDisc",
+        "cancellable": true,
+        "unit": "bytes"
+      },
+      {
+        "kind": "progress",
+        "done": 1073741824,
+        "total": 7516192768,
+        "unit": "bytes",
+        "item": "data/synthetic.bin",
+        "bytesPerSecond": 16777216
+      },
+      {
+        "kind": "phase",
+        "id": "prepare",
+        "cancellable": true,
+        "unit": "bytes"
+      },
+      {
+        "kind": "progress",
+        "done": 2147483648,
+        "total": 7516192768,
+        "unit": "bytes",
+        "item": "data/synthetic.bin",
+        "bytesPerSecond": 16777216
+      },
+      {
+        "kind": "phase",
+        "id": "getRuntime",
+        "cancellable": true,
+        "unit": "bytes"
+      },
+      {
+        "kind": "progress",
+        "done": 3221225472,
+        "total": 7516192768,
+        "unit": "bytes",
+        "item": "data/synthetic.bin",
+        "bytesPerSecond": 16777216
+      },
+      {
+        "kind": "phase",
+        "id": "copyDiscFiles",
+        "cancellable": true,
+        "unit": "bytes"
+      },
+      {
+        "kind": "progress",
+        "done": 3758096384,
+        "total": 7516192768,
+        "unit": "bytes",
+        "item": "data/synthetic.bin",
+        "bytesPerSecond": 16777216
+      },
+      {
+        "kind": "finished",
+        "outcome": "failed",
+        "changes": "rolledBack",
+        "error": {
+          "code": "dump.hashMismatch",
+          "rule": "fingerprintDigest",
+          "args": {
+            "path": "Gauntlet/data/synthetic.bin"
+          },
+          "changes": "rolledBack",
+          "actions": [
+            "chooseSource"
+          ],
+          "detail": "Synthetic dump.hashMismatch (fingerprintDigest)"
+        }
+      }
+    ]
+  },
+  {
     "id": "w3-cancelled",
     "page": "W3",
     "session": {

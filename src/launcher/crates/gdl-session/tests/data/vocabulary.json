@@ -41,7 +41,8 @@
         },
         "fingerprintUnexpected": {
           "path": "path"
-        }
+        },
+        "hashMismatch": {}
       }
     },
     "elevated.refused": {
@@ -967,6 +968,12 @@
     "notFolder"
   ],
   "rulesWorded": {
+    "dump.hashMismatch": [
+      "fingerprintDigest",
+      "fingerprintMissing",
+      "fingerprintUnexpected",
+      "hashMismatch"
+    ],
     "expansion.playerFilesInside": [
       "dumpInside",
       "savesInside",

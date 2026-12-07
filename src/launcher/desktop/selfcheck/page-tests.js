@@ -196,6 +196,26 @@
       equal(strings.pick("error.folder.collision.present.title", "error.folder.collision.title"),
         "Something already stands where the launcher was about to put a file.");
     });
+    await test("strings.every_mismatch_rule_has_its_words", () => {
+      // A refused dump says by its rule what did not match, each in a title of its own: the two
+      // rules that name a file say which, and the other two print no path, since one carries
+      // only a digest and one none.
+      const path = "Gauntlet/data/synthetic.bin";
+      const titles = new Set([strings.pick("error.dump.hashMismatch.title")]);
+      for (const [rule, names] of [["fingerprintDigest", true], ["fingerprintMissing", true],
+        ["fingerprintUnexpected", false], ["hashMismatch", false]]) {
+        for (const part of ["title", "body"]) {
+          assert(strings.has(`error.dump.hashMismatch.${rule}.${part}`), `${rule} has no ${part}`);
+        }
+        const title = strings.pick(`error.dump.hashMismatch.${rule}.title`, "error.dump.hashMismatch.title");
+        assert(!titles.has(title), `${rule}'s title repeats another's`);
+        titles.add(title);
+        const body = dom.say(dom.el("span"), [`error.dump.hashMismatch.${rule}.body`,
+          "error.dump.hashMismatch.body"], { path: dom.A.path(path) });
+        equal(body.textContent.includes(path), names);
+        equal(body.querySelector(".gdl-path")?.textContent ?? null, names ? path : null);
+      }
+    });
     await test("strings.a_phase_falls_back_to_the_shared_key", () => {
       strings.resetMissing();
       equal(strings.pick("phase.update.checkInstalled", "phase.checkInstalled"), "Checking your game");
@@ -2330,6 +2350,33 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
     equal(block.querySelector(".gdl-tech").textContent, `${error.code} (${error.rule})\n${error.detail}`);
     equal(block.querySelector("failure"), null);
     assert(block.querySelector(".gdl-tech").closest("[hidden]"), "Failure details are not behind Details");
+  });
+
+  await test("task.a_fingerprint_refusal_names_the_file", async () => {
+    const view = states.find(value => value.id === "w3-install-fingerprint-refused");
+    const finished = view.events.at(-1);
+    const error = finished.error;
+    equal([finished.outcome, finished.changes], ["failed", "rolledBack"]);
+    equal([error.code, error.rule], ["dump.hashMismatch", "fingerprintDigest"]);
+    const path = error.args.path;
+    assert(typeof path === "string" && path.length > 0, "The refusal names no file");
+    await window.gdlCheck.show(view);
+    const block = root().querySelector(".gdl-error");
+    assert(block, "A refused dump lost its error block");
+    const line = block.querySelector('[role="alert"]');
+    const title = words("error.dump.hashMismatch.fingerprintDigest.title");
+    const body = words("error.dump.hashMismatch.fingerprintDigest.body", { path: dom.A.path(path) });
+    assert(line.textContent.includes(title), "The refusal does not say a file differs");
+    assert(line.textContent.includes(body), "The refusal does not name the file that differs");
+    assert(!line.textContent.includes(words("error.dump.hashMismatch.title")),
+      "The refusal fell back to the code's own words");
+    equal(line.querySelector(".gdl-path")?.textContent, path);
+    assert(block.textContent.includes(words(["changes.rolledBack.dump.hashMismatch", "changes.rolledBack"])),
+      "The refusal does not say what was left");
+    const offered = [...block.querySelectorAll(".gdl-item")].filter(node => !node.hasAttribute("aria-expanded"));
+    equal(offered.map(node => node.querySelector(".gdl-label").textContent), [words("action.chooseSource")]);
+    equal(block.querySelector(".gdl-tech").textContent, `dump.hashMismatch (fingerprintDigest)\n${error.detail}`);
+    equal(window.gdlCheck.missingStrings(), []);
   });
 
   await test("task.about_and_back_keep_following_the_same_job", async () => {

@@ -43,6 +43,8 @@ use crate::view::update::{
 /// These are display strings on every system; building a state never opens their paths.
 const FOLDER: &str = r"C:\Users\Player\Games\Gauntlet Dark Legacy";
 const SOURCE: &str = r"C:\Users\Player\Dumps\synthetic.iso";
+/// The disc's path of the file a refused dump names, as a disc spells it.
+const MISMATCHED_DISC_FILE: &str = "Gauntlet/data/synthetic.bin";
 const OFFERED: &str = r"C:\Users\Player\Downloads\synthetic-launcher.exe";
 const TIME: &str = "2026-12-01T12:00:00Z";
 const VERSION: &str = "1.0.0-beta";
@@ -795,6 +797,11 @@ fn task_states() -> Vec<PageState> {
         ("w3-expansion-forget", JobKind::ExpansionForget, "forget"),
         ("w3-closing", JobKind::Update, "cleanup"),
         ("w3-failed", JobKind::Install, "getRuntime"),
+        (
+            "w3-install-fingerprint-refused",
+            JobKind::Install,
+            "copyDiscFiles",
+        ),
         ("w3-cancelled", JobKind::Install, "copyDiscFiles"),
         ("w3-stop", JobKind::Install, "copyDiscFiles"),
     ] {
@@ -805,15 +812,24 @@ fn task_states() -> Vec<PageState> {
         };
         let mut state = page(id, PageId::W3, folder);
         let mut events = event_prefix(kind, phase);
-        if id == "w3-failed" {
-            let mut error = problem(
+        let failure = match id {
+            "w3-failed" => Some(problem(
                 "io.failed",
                 "io",
                 &[(
                     "path",
                     ArgValue::Text(format!(r"{FOLDER}\data\synthetic.bin")),
                 )],
-            );
+            )),
+            // A disc file whose bytes no set of fingerprints holds, found as it is copied.
+            "w3-install-fingerprint-refused" => Some(problem(
+                "dump.hashMismatch",
+                "fingerprintDigest",
+                &[("path", ArgValue::Text(MISMATCHED_DISC_FILE.into()))],
+            )),
+            _ => None,
+        };
+        if let Some(mut error) = failure {
             error.changes = Some(ChangesView::RolledBack);
             events.push(JobEvent::Finished {
                 outcome: Outcome::Failed,
@@ -1966,6 +1982,15 @@ pub fn vocabulary() -> Value {
                 "cisoBlockSize",
             ][..],
         ),
+        (
+            "dump.hashMismatch",
+            &[
+                "fingerprintDigest",
+                "fingerprintMissing",
+                "fingerprintUnexpected",
+                "hashMismatch",
+            ][..],
+        ),
         ("state.newerLauncher", &["newerReceipt"][..]),
     ]);
     let args: BTreeMap<_, _> = codes::CODES
@@ -2319,6 +2344,7 @@ mod tests {
             "w3-expansion-forget",
             "w3-closing",
             "w3-failed",
+            "w3-install-fingerprint-refused",
             "w3-cancelled",
             "w3-stop",
             "w4-installed",
