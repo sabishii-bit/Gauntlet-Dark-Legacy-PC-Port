@@ -7,6 +7,8 @@
   --control-ring-offset: 3px;
   --control-radius: 6px;
   --control-mark-height: 5px;
+  /* The window menu's room round its items holds a focused item's whole ring on the menu's floor. */
+  --menu-pad: calc(var(--control-ring) + var(--control-ring-offset));
   /* Facts keep labels apart from values while allowing the values to shrink. */
   --facts-gap: 12px;
   /* A notice's facts stay narrower than its main line on the home scroll. */
@@ -273,7 +275,7 @@ h1[tabindex="-1"]:focus { outline: none; }
   display: flex;
   flex-direction: column;
   min-width: var(--menu-width);
-  padding: 4px 0;
+  padding: var(--menu-pad);
   background: var(--floor);
   border: 2px solid var(--groove);
 }

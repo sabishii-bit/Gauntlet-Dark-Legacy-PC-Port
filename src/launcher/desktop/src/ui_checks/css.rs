@@ -1630,9 +1630,12 @@ fn a_folder_name_wider_than_its_row_column_wraps_inside_it() {
 #[test]
 fn the_window_menu_letters_link_ink_on_the_floor() {
     // The link ink is held to 4.5:1 on the floor, so the menu stands on that floor and letters in
-    // it; script places the menu only through its two properties, and each item is a whole target.
+    // it; script places the menu only through its two properties, and each item is a whole target
+    // whose focus ring, drawn round it, lies within the menu's own room on that floor.
     let components = stylesheet("components.css");
     for (selector, name, expected) in [
+        (":root", "--menu-pad", "calc(var(--control-ring) + var(--control-ring-offset))"),
+        (".gdl-window-menu", "padding", "var(--menu-pad)"),
         (".gdl-window-menu", "background", "var(--floor)"),
         (".gdl-window-menu", "position", "fixed"),
         (".gdl-window-menu", "left", "var(--menu-x, 0px)"),

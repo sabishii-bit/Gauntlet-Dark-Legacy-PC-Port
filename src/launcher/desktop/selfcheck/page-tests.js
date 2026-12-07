@@ -7125,6 +7125,34 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       [["button", "menuitem", words("window.menu.minimise")], ["button", "menuitem", words("common.close")]]);
     assert(!/maxim/i.test(menu.textContent), "The menu offers to maximise");
     assert(document.activeElement === items()[0], "The menu did not take focus");
+    if (noLayout()) return "menu place skipped: no layout";
+    // A right-click opens the menu where the pointer is.
+    const placed = menu.getBoundingClientRect();
+    assert(Math.abs(placed.left - (box.left + box.width / 2)) <= 1 && Math.abs(placed.top - (box.top + box.height / 2)) <= 1,
+      `The menu opened at ${placed.left},${placed.top}, not at the pointer`);
+  }));
+
+  await test("frame.the_menu_stays_on_the_paper", () => shown("w1", () => {
+    if (noLayout()) return "skipped: no layout";
+    const bar = () => main().querySelector(":scope > .gdl-bar").getBoundingClientRect();
+    const sheet = () => main().getBoundingClientRect();
+    const style = getComputedStyle(main());
+    const art = [...main().querySelectorAll(":scope > .gdl-art")];
+    try {
+      // Forced colours hide the art, and the menu still opens on the paper, at the pointer's end.
+      for (const hidden of [false, true]) {
+        for (const node of art) node.hidden = hidden;
+        const edge = fold().getBoundingClientRect();
+        rightClick(fold(), edge.right - 2, edge.top + edge.height / 2);
+        const placed = menus()[0].getBoundingClientRect();
+        assert(placed.left >= bar().left - 1 && placed.right <= bar().right + 1,
+          `The menu reaches past the paper's torn edge: ${placed.left}-${placed.right}px beside the bar's ${bar().left}-${bar().right}px`);
+        assert(placed.top >= sheet().top + parseFloat(style.paddingTop)
+          && placed.bottom <= sheet().bottom - parseFloat(style.paddingBottom), "The menu left the sheet");
+        assert(placed.left > bar().left + 1, "The menu was not placed at the pointer's end of the fold");
+        frame.closeWindowMenu();
+      }
+    } finally { for (const node of art) node.hidden = false; }
   }));
 
   await test("frame.right_click_elsewhere_stays_cancelled", () => shown("w5-launch", () => {
@@ -7226,10 +7254,12 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       equal(menus().length, 1);
       assert(document.activeElement === items()[0], `${key} did not focus the first item`);
       if (!noLayout()) {
-        const sheet = main().querySelector(":scope > .gdl-art > .gdl-sheet").getBoundingClientRect();
+        // The keys open the menu at the fold, at the paper's own left edge under the words' start.
+        const bar = main().querySelector(":scope > .gdl-bar").getBoundingClientRect();
         const box = menus()[0].getBoundingClientRect();
-        assert(box.left >= sheet.left && box.right <= sheet.right && box.top >= sheet.top && box.bottom <= sheet.bottom,
-          `${key} opened the menu off the sheet`);
+        assert(Math.abs(box.left - bar.left) <= 1 && box.right <= bar.right + 1,
+          `${key} opened the menu at ${box.left}px, not at the paper's left edge ${bar.left}px`);
+        assert(box.top <= fold().getBoundingClientRect().bottom, `${key} opened the menu below the fold`);
       }
       press("Escape");
       equal(menus().length, 0);
@@ -7259,6 +7289,66 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       assert(modal.open, "The dialog closed");
       assert(document.activeElement === holding, "The dialog lost its focus");
     } finally { if (modal.open) modal.close(); modal.remove(); }
+  }));
+
+  await test("frame.a_right_click_returns_focus_where_the_press_found_it", () => shown("w2-details", () => {
+    const details = root().querySelector('.gdl-details[aria-expanded="true"]');
+    assert(details, "The open Details fixture is missing its control");
+    details.focus();
+    // The engine moves focus off the page on a secondary press, before the context menu arrives.
+    assert(!pointerDown(fold(), { button: 2, isPrimary: true }).defaultPrevented, "The secondary press was cancelled");
+    details.blur();
+    rightClick(fold());
+    equal(menus().length, 1);
+    assert(document.activeElement === items()[0], "The menu did not take focus");
+    press("Escape");
+    equal(menus().length, 0);
+    assert(document.activeElement === details, "The menu returned focus to where the press left it");
+    // A keyboard request later keeps no press's control: it returns to what has focus then.
+    const heading = root().querySelector("h1");
+    heading.focus();
+    press("ContextMenu");
+    press("Escape");
+    assert(document.activeElement === heading, "A keyboard menu returned focus to an earlier press's control");
+  }));
+
+  await test("frame.a_dialog_closes_the_open_menu", () => shown("w1", () => {
+    let safe = 0;
+    const modal = dialogs.dialog({ id: "frame-late-confirm", title: "page.w1.name", safe: "common.back",
+      onSafe: () => { safe += 1; } });
+    root().append(modal);
+    try {
+      const heading = root().querySelector("h1");
+      heading.focus();
+      rightClick(fold());
+      equal(menus().length, 1);
+      // A dialog that opens while the menu is open, as a page's does once a plan arrives.
+      dialogs.showDialog(modal);
+      equal(menus().length, 0);
+      assert(modal.contains(document.activeElement), "The dialog did not take focus");
+      assert(press("Escape").defaultPrevented, "Escape reached the browser");
+      equal([modal.open, safe], [false, 1]);
+      assert(document.activeElement === heading, "The dialog did not return focus to the page");
+    } finally { if (modal.open) modal.close(); modal.remove(); }
+  }));
+
+  await test("frame.a_refused_window_command_is_announced", () => shown("w1", async () => {
+    const refusal = { code: "io.failed", rule: "io", args: {}, actions: [], detail: "Synthetic refusal" };
+    const bridge = { call: async () => { throw refusal; } };
+    const reports = [];
+    const report = keys => reports.push(keys);
+    const expected = ["error.io.failed.io.title", "error.io.failed.title"];
+    for (const index of [0, 1]) {
+      assert(frame.openWindowMenu(null, { bridge, report }), "The menu did not open");
+      items()[index].click();
+      await settled();
+    }
+    // A fold of its own, so that the page's fold and its native bridge are left alone.
+    const scratch = dom.el("main", {}, [dom.el("div", { class: "gdl-fold" })]);
+    frame.bindFold(scratch, { bridge, report });
+    pointerDown(scratch.firstElementChild, { button: 0, isPrimary: true });
+    await settled();
+    equal(reports, [expected, expected, expected]);
   }));
 });
 

@@ -3,6 +3,7 @@
 import { el, say } from "../dom.js";
 import { SHEET } from "../art.js";
 import { NARROW_QUERY } from "../router.js";
+import { closeWindowMenu } from "../window-frame.js";
 import { item } from "./item.js";
 import { stack } from "./stack.js";
 import { word } from "./word.js";
@@ -98,11 +99,14 @@ export function dialog({ id, title, args = {}, body = [], safe, other, onSafe, o
   return modal;
 }
 
-/** Opens a connected dialog and explicitly focuses its safe choice. */
-export function showDialog(modal, returnTo = document.activeElement) {
+/** Opens a connected dialog and explicitly focuses its safe choice; focus returns to `returnTo`, or
+ *  to the control that had it. */
+export function showDialog(modal, returnTo = null) {
   const state = choices.get(modal);
   if (!state || !modal.isConnected || modal.open) throw new TypeError("A closed dialog must be attached before it is shown");
-  state.returnTo = returnTo;
+  // The window menu never stays open behind a modal: it closes first, returning focus to the page.
+  closeWindowMenu();
+  state.returnTo = returnTo ?? document.activeElement;
   state.settled = false;
   if (!narrow) {
     narrow = window.matchMedia(NARROW_QUERY);
