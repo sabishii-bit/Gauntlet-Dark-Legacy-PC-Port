@@ -80,7 +80,8 @@ html, body {
   cursor: default;
 }
 
-/* One row under the top roll carries the page's way back or Home's own controls, and About. */
+/* One row under the top roll carries the page's way back or Home's own controls, and About. It
+   keeps the scroller's own room inside the same insets, so its ends line up with the words. */
 .gdl-bar {
   flex: none;
   display: flex;
@@ -89,6 +90,7 @@ html, body {
   gap: 0 16px;
   min-height: var(--control-target);
   margin: var(--content-top) var(--pad-r, 9%) 0 var(--pad-l, 9%);
+  padding: 0 var(--scroll-pad);
 }
 
 .gdl-bar-end {
