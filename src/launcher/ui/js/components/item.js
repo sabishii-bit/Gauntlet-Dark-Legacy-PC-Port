@@ -19,7 +19,7 @@ export function item(key, options = {}) {
     return copy;
   });
   const button = el("button", { type: "button",
-    class: `gdl-item gdl-sel${selected ? " is-sel" : ""}${expanded !== undefined ? " gdl-details" : ""} ${className}`.trim(),
+    class: `gdl-item${selected ? " is-sel" : ""}${expanded !== undefined ? " gdl-details" : ""} ${className}`.trim(),
     "data-focus": focus, "aria-disabled": waiting ? "true" : null,
     "aria-describedby": describedBy, "aria-expanded": expanded === undefined ? null : String(expanded),
     "aria-controls": controls,
