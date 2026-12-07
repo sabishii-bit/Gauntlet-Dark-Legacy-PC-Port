@@ -361,14 +361,13 @@ impl DiscTrustError {
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::fs;
-    use std::path::{Path, PathBuf};
     use std::sync::Arc;
 
     use gdl_extract::{DigestTable, FingerprintRow, FingerprintRule, FingerprintsError};
-    use gdl_files::{Cancel, Job, NoProgress, retry_locked};
+    use gdl_files::{Cancel, Job, NoProgress};
     use gdl_fixtures::{
-        GAMECUBE_FIXTURE_FINGERPRINTS, ICON_DISC_FILES, icon_iso, players_gamecube_image,
-        repository_root, synthetic_ciso, synthetic_iso,
+        GAMECUBE_FIXTURE_FINGERPRINTS, ICON_DISC_FILES, icon_iso, repository_root, synthetic_ciso,
+        synthetic_iso,
     };
     use gdl_media::{DiscEntryKind, GameCubeImage, MAX_DISC_ENTRIES, Sha256Digest};
     use serde_json::{Value, json};
@@ -378,6 +377,7 @@ mod tests {
         GAMECUBE_FINGERPRINTS_VERSION, MAX_FINGERPRINT_SETS,
     };
     use crate::install::InstallError;
+    use crate::install::tests::{PLAYERS_DISC_FILES, RemovedAfter, players_disc, remove_folder};
 
     /// The fingerprint writer's output for the icon disc's tree, which the reader is held to.
     const WRITER_GOLDEN: &str = include_str!(concat!(
@@ -390,15 +390,11 @@ mod tests {
 
     /// The files the tests' discs hold, each by its disc path: the files the game cannot start
     /// without, as the USA disc spells them.
-    const DISC_FILES: [&str; 3] = [
+    const TEST_DISC_PATHS: [&str; 3] = [
         "Gauntlet/PDATA/WAR.WAD",
         "Gauntlet/WDATA/TOWER.WAD",
         "carddemo/icon.tpl",
     ];
-
-    /// How many files the USA disc keeps in its `Gauntlet` and `carddemo` trees, each of which the
-    /// committed set holds a fingerprint of.
-    const US_DISC_FILES: usize = 2_483;
 
     /// Where in the repository the player's disc's files are copied to be fingerprinted, and
     /// taken away once they are.
@@ -455,7 +451,7 @@ mod tests {
         // Each file is kept under its path as the disc spells it, letter case included.
         assert_eq!(table.get("gauntlet/pdata/war.wad"), None);
         let keys: Vec<Sha256Digest> = table.keys().copied().collect();
-        let mut paths: Vec<Sha256Digest> = DISC_FILES
+        let mut paths: Vec<Sha256Digest> = TEST_DISC_PATHS
             .iter()
             .map(|path| DigestTable::path_key(path))
             .collect();
@@ -467,7 +463,7 @@ mod tests {
         let plain = trust_of(&iso);
         assert_eq!(trust_of(&synthetic_ciso(&iso)), plain);
         // The two discs differ in their icon alone.
-        let changed: Vec<&str> = DISC_FILES
+        let changed: Vec<&str> = TEST_DISC_PATHS
             .into_iter()
             .filter(|path| only_set(&plain).get(path) != table.get(path))
             .collect();
@@ -534,8 +530,8 @@ mod tests {
         // keeps, those the game cannot start without among them, each under its path as the disc
         // spells it.
         let set = only_set(&committed);
-        assert_eq!(set.len(), US_DISC_FILES);
-        for path in DISC_FILES {
+        assert_eq!(set.len(), PLAYERS_DISC_FILES);
+        for path in TEST_DISC_PATHS {
             assert!(set.get(path).is_some(), "{path}");
         }
         assert!(set.get("gauntlet/pdata/war.wad").is_none());
@@ -611,39 +607,47 @@ mod tests {
         let icon = only_set(&trust_of(&icon_iso())).clone();
         let digest = |table: &DigestTable, path: &str| table.get(path).unwrap();
         for (disc, other) in [(&synthetic, &icon), (&icon, &synthetic)] {
-            let mut candidates = trust.candidates(DISC_FILES).unwrap();
+            let mut candidates = trust.candidates(TEST_DISC_PATHS).unwrap();
             assert_eq!(candidates.sets, [0, 1]);
-            for path in DISC_FILES[..2].iter().copied() {
+            for path in TEST_DISC_PATHS[..2].iter().copied() {
                 candidates.hold(&trust, path, digest(disc, path)).unwrap();
                 assert_eq!(candidates.sets, [0, 1], "{path}");
             }
             candidates
-                .hold(&trust, DISC_FILES[2], digest(disc, DISC_FILES[2]))
+                .hold(&trust, TEST_DISC_PATHS[2], digest(disc, TEST_DISC_PATHS[2]))
                 .unwrap();
             let kept = usize::from(*disc == icon);
             assert_eq!(candidates.sets, [kept]);
             // The other disc's icon is no longer one the disc may have.
             let refused = candidates
-                .hold(&trust, DISC_FILES[2], digest(other, DISC_FILES[2]))
+                .hold(
+                    &trust,
+                    TEST_DISC_PATHS[2],
+                    digest(other, TEST_DISC_PATHS[2]),
+                )
                 .unwrap_err();
             assert_eq!(
                 refusal(refused),
-                (FingerprintRule::Digest, DISC_FILES[2].to_owned())
+                (FingerprintRule::Digest, TEST_DISC_PATHS[2].to_owned())
             );
             assert!(candidates.sets.is_empty());
         }
         // Bytes of no set are refused at once, naming the file, and a file of no set too.
-        let mut candidates = trust.candidates(DISC_FILES).unwrap();
+        let mut candidates = trust.candidates(TEST_DISC_PATHS).unwrap();
         let refused = candidates
-            .hold(&trust, DISC_FILES[0], Sha256Digest::of(b"other bytes"))
+            .hold(&trust, TEST_DISC_PATHS[0], Sha256Digest::of(b"other bytes"))
             .unwrap_err();
         assert_eq!(
             refusal(refused),
-            (FingerprintRule::Digest, DISC_FILES[0].to_owned())
+            (FingerprintRule::Digest, TEST_DISC_PATHS[0].to_owned())
         );
-        let mut candidates = trust.candidates(DISC_FILES).unwrap();
+        let mut candidates = trust.candidates(TEST_DISC_PATHS).unwrap();
         let refused = candidates
-            .hold(&trust, "carddemo/other.tpl", digest(&icon, DISC_FILES[2]))
+            .hold(
+                &trust,
+                "carddemo/other.tpl",
+                digest(&icon, TEST_DISC_PATHS[2]),
+            )
             .unwrap_err();
         assert_eq!(
             refusal(refused).0,
@@ -651,7 +655,7 @@ mod tests {
             "a file the disc's names left out"
         );
         // The order the disc lists its files in does not matter.
-        let mut reversed = DISC_FILES;
+        let mut reversed = TEST_DISC_PATHS;
         reversed.reverse();
         assert_eq!(trust.candidates(reversed).unwrap().sets, [0, 1]);
     }
@@ -659,30 +663,34 @@ mod tests {
     #[test]
     fn a_disc_of_other_names_is_refused_by_the_first_name_it_breaks() {
         let trust = DiscTrust::parse(GAMECUBE_FIXTURE_FINGERPRINTS).unwrap();
-        // A file of no set is named, the first in the disc's order, before anything else.
+        // A file of no set is named, the first in the disc's order, before anything else: here
+        // the one that comes last by its letters and by its path's digest.
         let extra = [
-            DISC_FILES[0],
-            "Gauntlet/PDATA/NONE.WAD",
-            DISC_FILES[1],
+            TEST_DISC_PATHS[0],
             "carddemo/extra.tpl",
-            DISC_FILES[2],
+            TEST_DISC_PATHS[1],
+            "Gauntlet/PDATA/NONE.WAD",
+            TEST_DISC_PATHS[2],
         ];
+        assert!(extra[1] > extra[3]);
+        assert!(DigestTable::path_key(extra[1]) > DigestTable::path_key(extra[3]));
         assert_eq!(
             refusal(trust.candidates(extra).unwrap_err()),
-            (
-                FingerprintRule::Missing,
-                "Gauntlet/PDATA/NONE.WAD".to_owned()
-            )
+            (FingerprintRule::Missing, "carddemo/extra.tpl".to_owned())
         );
         // A path differs in its letter case as the disc spells it.
-        let cased = ["gauntlet/pdata/war.wad", DISC_FILES[1], DISC_FILES[2]];
+        let cased = [
+            "gauntlet/pdata/war.wad",
+            TEST_DISC_PATHS[1],
+            TEST_DISC_PATHS[2],
+        ];
         assert_eq!(
             refusal(trust.candidates(cased).unwrap_err()),
             (FingerprintRule::Missing, cased[0].to_owned())
         );
         // A file the sets hold that the disc lacks is named by its path digest.
-        for lacked in DISC_FILES {
-            let kept = DISC_FILES.into_iter().filter(|path| *path != lacked);
+        for lacked in TEST_DISC_PATHS {
+            let kept = TEST_DISC_PATHS.into_iter().filter(|path| *path != lacked);
             assert_eq!(
                 refusal(trust.candidates(kept).unwrap_err()),
                 (
@@ -723,8 +731,8 @@ mod tests {
         let destination = repository_root().join(PLAYERS_COPY);
         remove_folder(&destination);
         let removed = RemovedAfter(destination.clone());
-        let mut image = GameCubeImage::open(&players_gamecube_image())
-            .unwrap_or_else(|error| panic!("the image is refused: {}", error.rule()));
+        let mut image = players_disc();
+        let revision = image.revision();
         fs::create_dir_all(&destination)
             .unwrap_or_else(|error| panic!("{}: {}", destination.display(), error.kind()));
         let cancel = Cancel::default();
@@ -757,7 +765,7 @@ mod tests {
             );
         }
         drop(image);
-        assert_eq!(copied.len(), US_DISC_FILES);
+        assert_eq!(copied.len(), PLAYERS_DISC_FILES);
         let rows: Vec<FingerprintRow> = copied
             .iter()
             .map(|(path, digest)| FingerprintRow {
@@ -776,6 +784,14 @@ mod tests {
             copied.len(),
             differences(&committed, &copied, &read)
         );
+        // The set is labelled with the revision of the disc it was taken from.
+        let index = committed
+            .sets
+            .iter()
+            .position(|set| *set == read)
+            .expect("the matching set");
+        let document: Value = serde_json::from_str(COMMITTED).unwrap();
+        assert_eq!(document["sets"][index]["revision"], json!(revision));
 
         remove_folder(&destination);
         drop(removed);
@@ -812,28 +828,6 @@ mod tests {
             })
             .collect();
         told.join("; ")
-    }
-
-    /// Takes the folder at `path` away with everything in it, when it is there, trying again
-    /// while something such as a scanner holds a file just written in it, as the launcher's own
-    /// removals do; fails naming the folder and the error's kind when it cannot.
-    fn remove_folder(path: &Path) {
-        if fs::symlink_metadata(path).is_ok() {
-            retry_locked(|| fs::remove_dir_all(path))
-                .unwrap_or_else(|error| panic!("{}: {}", path.display(), error.kind()));
-        }
-    }
-
-    /// A folder the test made, taken away with everything in it when this goes, so that a test
-    /// that fails leaves nothing in the repository's build folder.
-    struct RemovedAfter(PathBuf);
-
-    impl Drop for RemovedAfter {
-        fn drop(&mut self) {
-            // Its error is dropped: it comes after the failure that matters, or after the
-            // folder's removal was checked.
-            let _ = retry_locked(|| fs::remove_dir_all(&self.0));
-        }
     }
 
     #[test]
@@ -987,6 +981,18 @@ mod tests {
         assert_ne!(text, without_rows);
         let error = DiscTrust::parse(&text).unwrap_err();
         assert!(matches!(error, DiscTrustError::TooMany), "{error:?}");
+        // As many rows as the bound, each its own path, are a set.
+        let digest = "0".repeat(64);
+        let rows: Vec<String> = (0..MAX_DISC_ENTRIES)
+            .map(|at| {
+                let path = DigestTable::path_key(&at.to_string()).hex();
+                format!(r#"{{"pathSha256":"{path}","sha256":"{digest}"}}"#)
+            })
+            .collect();
+        let rows = rows.join(",");
+        let text = without_rows.replacen(r#""files":[]"#, &format!(r#""files":[{rows}]"#), 1);
+        let most = DiscTrust::parse(&text).unwrap();
+        assert_eq!(most.sets[1].len(), MAX_DISC_ENTRIES);
     }
 
     #[test]

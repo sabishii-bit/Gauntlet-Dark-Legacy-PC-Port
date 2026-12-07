@@ -3639,7 +3639,7 @@ pub(crate) mod tests {
     const PLAYERS_INSTALL: &str = "build/launcher-disc-install";
 
     /// How many files the player's disc keeps in its `Gauntlet` and `carddemo` trees.
-    const PLAYERS_DISC_FILES: usize = 2_483;
+    pub(super) const PLAYERS_DISC_FILES: usize = 2_483;
 
     /// How many folders it keeps in them, the two at their top, `Gauntlet` and `carddemo`,
     /// included, as the image lists its entries.
@@ -3660,7 +3660,7 @@ pub(crate) mod tests {
 
     /// The player's disc image, opened and judged whole as an install opens it. A refusal names
     /// only the rule the image breaks.
-    fn players_disc() -> GameCubeImage {
+    pub(super) fn players_disc() -> GameCubeImage {
         GameCubeImage::open(&players_gamecube_image())
             .unwrap_or_else(|error| panic!("the image is refused: {}", error.rule()))
     }
@@ -3846,7 +3846,7 @@ pub(crate) mod tests {
     /// Takes the folder at `path` away with everything in it, when it is there, trying again
     /// while something such as a scanner holds a file just written in it, as the launcher's own
     /// removals do; fails naming the folder and the error's kind when it cannot.
-    fn remove_folder(path: &Path) {
+    pub(super) fn remove_folder(path: &Path) {
         if fs::symlink_metadata(path).is_ok() {
             retry_locked(|| fs::remove_dir_all(path))
                 .unwrap_or_else(|error| panic!("{}: {}", path.display(), error.kind()));
@@ -3855,7 +3855,7 @@ pub(crate) mod tests {
 
     /// A folder the test made, taken away with everything in it when this goes, so that a test
     /// that fails leaves nothing in the repository's build folder.
-    struct RemovedAfter(PathBuf);
+    pub(super) struct RemovedAfter(pub(super) PathBuf);
 
     impl Drop for RemovedAfter {
         fn drop(&mut self) {
