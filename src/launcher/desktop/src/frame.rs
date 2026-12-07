@@ -52,6 +52,46 @@ mod tests {
             .0
     }
 
+    /// The body of the frame's method `name`, whitespace removed.
+    fn body(source: &str, name: &str) -> String {
+        let flat: String = source.split_whitespace().collect();
+        let start = flat
+            .find(&format!("fn{name}(&self)->Result<(),LauncherError>{{"))
+            .unwrap_or_else(|| panic!("the frame has no {name}"));
+        let end = flat[start..].find('}').expect("the method's end") + start;
+        flat[start..end].to_owned()
+    }
+
+    #[test]
+    fn each_frame_command_asks_the_window_for_its_own() {
+        // Each method asks the window for what it names, and a refusal is the window's.
+        let source = production();
+        for (name, call) in [
+            ("minimize", "self.0.minimize().map_err(native)"),
+            ("close", "self.0.close().map_err(native)"),
+            ("drag", "self.0.start_dragging().map_err(native)"),
+        ] {
+            assert!(
+                body(source, name).ends_with(call),
+                "{name} asks the window for another command"
+            );
+        }
+        let swapped = source
+            .replacen("self.0.minimize()", "self.0.SWAP()", 1)
+            .replacen("self.0.close()", "self.0.minimize()", 1)
+            .replacen("self.0.SWAP()", "self.0.close()", 1);
+        assert!(!body(&swapped, "minimize").ends_with("self.0.minimize().map_err(native)"));
+        let refusal = super::native(tauri::Error::WindowNotFound);
+        assert_eq!(refusal.code, "io.failed");
+        assert!(
+            refusal
+                .detail
+                .contains(&tauri::Error::WindowNotFound.to_string()),
+            "{}",
+            refusal.detail
+        );
+    }
+
     #[test]
     fn the_frame_closes_through_the_close_request() {
         // Closing through the request lets a running job stop first; destroying would cut it off.

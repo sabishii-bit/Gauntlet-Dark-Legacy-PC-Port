@@ -12,8 +12,17 @@ const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 /// The custom properties script may set: the marble's offset, the text size, a progress share and
 /// the window menu's place.
 const SCRIPT_PROPERTIES: [&str; 6] = ["--mx", "--my", "--z", "--done", "--menu-x", "--menu-y"];
-/// Names by which the page could reach the window itself rather than its own commands.
-const WINDOW_GLOBALS: [&str; 3] = ["window", "globalThis", "self"];
+/// Names by which the page could reach the window itself rather than its own commands: its globals,
+/// and the names a top-level page's window answers to as well, its document's view among them.
+const WINDOW_GLOBALS: [&str; 7] = [
+    "window",
+    "globalThis",
+    "self",
+    "top",
+    "parent",
+    "frames",
+    "defaultView",
+];
 /// Window regions the page never declares: Tauri's drag region and the engines' app regions, which
 /// would move or maximise the window without the page's own commands.
 const WINDOW_REGIONS: [&str; 2] = ["tauri-drag-region", "app-region"];
@@ -745,6 +754,13 @@ fn forbidden_constructs_cannot_hide_in_comments_spacing_or_templates() {
         "self.close();",
         "close();",
         "const shut = window.close;",
+        "top.close();",
+        "parent.close();",
+        "frames.close();",
+        "document.defaultView.close();",
+        "node.ownerDocument.defaultView['close']();",
+        "top.alert(text);",
+        "parent.confirm(text);",
         "node.setAttribute('data-tauri-drag-region', '');",
         "node[`setAttribute`](`DATA-TAURI-DRAG-REGION`, 'deep');",
         "node.dataset.tauriDragRegion = '';",
@@ -773,6 +789,7 @@ fn forbidden_constructs_cannot_hide_in_comments_spacing_or_templates() {
         "dialog['close']();",
         "closeWindowMenu();",
         "port1.close();",
+        "const top = box.top; const parent = node.parentElement;",
     ] {
         assert!(
             forbidden(&read_js(source).unwrap()).is_ok(),
