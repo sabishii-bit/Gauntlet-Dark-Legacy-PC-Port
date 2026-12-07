@@ -7286,12 +7286,14 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
       const prefix = `layout.${pass.width}x${pass.height}-z${String(pass.zoom).replace(".", "_")}`;
       const shownActs = () => document.querySelector("#gdl-root > main .gdl-acts");
       let held = null;
+      let wasNarrow = null;
       const resized = await test(`${prefix}.window_size_and_zoom_are_applied`, async () => {
         // A page with focused actions stays shown across the resize, which they must follow.
         await window.gdlCheck.show(states.find(state => state.id === "w2-ready"));
         const action = shownActs()?.querySelector("[data-focus]");
         action?.focus({ preventScroll: true });
         held = document.activeElement === action ? action.dataset.focus : null;
+        wasNarrow = matchMedia(NARROW_QUERY).matches;
         await resize(pass);
       });
       await test(`${prefix}.the_actions_follow_the_window_class`, async () => {
@@ -7306,8 +7308,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
         }
         equal(inside(), matchMedia(NARROW_QUERY).matches);
         equal(document.activeElement?.dataset.focus, held);
-        if (inside() && !noLayout()) {
-          // Moved to the words' end, the focused action is scrolled into the scroller's view.
+        if (inside() && !wasNarrow && !noLayout()) {
+          // Moved to the words' end by this resize, the focused action is scrolled into the scroller's view.
           const focused = document.activeElement.getBoundingClientRect();
           const view = scroller.getBoundingClientRect();
           assert(focused.top >= view.top - 1 && focused.bottom <= view.bottom + 1,
