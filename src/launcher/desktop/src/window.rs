@@ -2015,17 +2015,25 @@ mod tests {
         assert_eq!(source.matches("window_size(").count(), 2);
     }
 
-    /// The production builder's chain, whitespace removed, from the builder to its build.
+    /// The production builder's first statement, whitespace removed: the builder every window takes
+    /// whatever its mode, before a check's scripts or the GPU's switch are added to it.
     fn production_builder_chain(source: &str) -> &str {
         let start = source
-            .find("tauri::WebviewWindowBuilder::new(")
+            .find("letmutbuilder=tauri::WebviewWindowBuilder::new(")
             .expect("the production builder");
-        let end = source[start..]
-            .find(".build()")
-            .expect("the builder's build")
-            + start;
+        let end = source[start..].find(';').expect("the builder's statement") + start;
         &source[start..end]
     }
+
+    /// The window's frame calls, each made once on the builder every window takes.
+    const FRAME_CALLS: [&str; 6] = [
+        ".decorations(false)",
+        ".transparent(true)",
+        ".shadow(false)",
+        ".resizable(false)",
+        ".maximizable(false)",
+        ".center()",
+    ];
 
     /// The window is the scroll: frameless, transparent, unshadowed, fixed and centred, with no
     /// colour of its own, and its system menu trimmed once it is built.
@@ -2039,16 +2047,26 @@ mod tests {
             ))
             .unwrap_or(usize::MAX);
         let trimmed = source.find("trim_system_menu(&window,&log);");
-        [
-            ".decorations(false)",
-            ".transparent(true)",
-            ".shadow(false)",
-            ".resizable(false)",
-            ".maximizable(false)",
-            ".center()",
-        ]
-        .iter()
-        .all(|call| chain.matches(call).count() == 1)
+        FRAME_CALLS
+            .iter()
+            .all(|call| chain.matches(call).count() == 1)
+            // No other place sets them again, before the build or after it.
+            && FRAME_CALLS
+                .iter()
+                .map(|call| &call[..=call.find('(').expect("a call")])
+                .all(|name| source.matches(name).count() == 1)
+            && [
+                ".set_resizable(",
+                ".set_maximizable(",
+                ".set_shadow(",
+                ".set_min_size(",
+                ".set_size(",
+                ".set_fullscreen(",
+                ".maximize(",
+                ".set_always_on_top(",
+            ]
+            .iter()
+            .all(|call| !source.contains(call))
             && [
                 ".background_color(",
                 ".min_inner_size(",
@@ -2144,6 +2162,22 @@ mod tests {
                 ".background_color(Color(0,0,0,255)).zoom_hotkeys_enabled(false)",
             ),
             ("trim_system_menu(&window,&log);", ""),
+            (
+                "letErr(error)=window.set_zoom(zoom)",
+                "let_=window.set_resizable(true);ifletErr(error)=window.set_zoom(zoom)",
+            ),
+            (
+                "letErr(error)=window.set_zoom(zoom)",
+                "let_=window.maximize();ifletErr(error)=window.set_zoom(zoom)",
+            ),
+            (
+                "letErr(error)=window.set_zoom(zoom)",
+                "let_=window.set_shadow(true);ifletErr(error)=window.set_zoom(zoom)",
+            ),
+            (
+                "letErr(error)=window.set_zoom(zoom)",
+                "let_=window.set_size(size);ifletErr(error)=window.set_zoom(zoom)",
+            ),
         ] {
             let changed_source = source.replacen(kept, changed, 1);
             assert_ne!(changed_source, source, "fixture did not change {kept}");
@@ -2152,6 +2186,14 @@ mod tests {
                 "accepted a changed window: {changed}"
             );
         }
+        // A frame call made only in a mode's branch, after the builder every window takes.
+        let moved = source.replacen(".transparent(true)", "", 1).replacen(
+            "builder=builder.additional_browser_args(",
+            "builder=builder.transparent(true).additional_browser_args(",
+            1,
+        );
+        assert!(moved.contains("builder=builder.transparent(true).additional_browser_args("));
+        assert!(!the_scroll_is_built(&moved));
         // A trim before the build has no window to trim.
         let builder = "letmutbuilder=tauri::WebviewWindowBuilder::new(";
         let early = source
