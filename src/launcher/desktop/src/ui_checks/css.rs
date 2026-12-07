@@ -8,6 +8,10 @@ use std::fmt::Write;
 /// Marble's contrast relies on lettering staying in the large-text size range.
 const MARBLE_MIN_PX: f64 = 24.0;
 
+/// The forced-colours context as the checks compare it, without spaces: the system draws its own
+/// palette and marks there.
+const FORCED_ACTIVE: &str = "@media(forced-colors:active)";
+
 /// Whitespace changes may reflow source without changing the recorded shadows.
 fn collapsed(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -246,7 +250,6 @@ fn without_important(value: &str) -> Option<&str> {
 
 /// Forced palettes must not depend on selector specificity or unforced glyph paint.
 fn forced_colours_rules(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
-    const ACTIVE: &str = "@media(forced-colors:active)";
     const NONE: &str = "@media(forced-colors:none)";
     let mut forced = 0;
     for rule in rules {
@@ -256,11 +259,11 @@ fn forced_colours_rules(rules: &[CssRule]) -> Result<usize, (usize, &'static str
             .map(|context| compact_ascii(context))
             .collect::<Vec<_>>();
         if contexts.iter().any(|context| {
-            context.contains("forced-colors") && context != ACTIVE && context != NONE
+            context.contains("forced-colors") && context != FORCED_ACTIVE && context != NONE
         }) {
             return Err((rule.line, "forced-colour media queries must stand alone"));
         }
-        let active = contexts.iter().any(|context| context == ACTIVE);
+        let active = contexts.iter().any(|context| context == FORCED_ACTIVE);
         let none = contexts.iter().any(|context| context == NONE);
         for declaration in &rule.declarations {
             if active {
@@ -336,19 +339,35 @@ fn the_forced_colours_guard_refuses_lost_priority_and_unprotected_paint() {
     );
 }
 
-/// The boxes that cover the whole window, or a whole dialog, round the scroll's own art: anything
-/// they paint would fill the transparent margins round the scroll.
-const WINDOW_BOXES: [&str; 9] = [
+/// The boxes that cover the whole window, or a whole dialog, round the scroll's own art, by every
+/// name a selector reaches them by: the scroll is the page's `main`, a confirmation a `dialog`, and
+/// `*` is every box. Anything they paint would fill the transparent margins round the scroll.
+const WINDOW_BOXES: [&str; 12] = [
     "html",
     "body",
     ":root",
     "#gdl-root",
     ".gdl",
     ".gdl-scroll",
+    "main",
     ".gdl-art",
     ".gdl-dialog",
+    "dialog",
     "::backdrop",
+    "*",
 ];
+
+/// Whether a declaration draws an edge round its box: an outline or a border, a border image
+/// among them, unless its width, style or colour leaves nothing to see.
+fn paints_edge(name: &str, value: &str) -> bool {
+    let edge = (name.starts_with("outline") && name != "outline-offset")
+        || (name.starts_with("border")
+            && !name.ends_with("radius")
+            && !matches!(name, "border-collapse" | "border-spacing"));
+    edge && !value
+        .split_whitespace()
+        .any(|part| matches!(part, "0" | "0px" | "none" | "transparent"))
+}
 
 /// Whether a compound selector names `name`: a class, an id or a pseudo-element anywhere in it, or
 /// an element at its start.
@@ -364,15 +383,14 @@ fn compound_names(compound: &str, name: &str) -> bool {
     }
 }
 
-/// Outside forced colours, the window's boxes paint no background and no shadow.
+/// Outside forced colours, the window's boxes paint no background, no shadow and no edge.
 fn window_paint(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
-    const FORCED: &str = "@media(forced-colors:active)";
     let mut held = 0;
     for rule in rules {
         if rule
             .contexts
             .iter()
-            .any(|context| compact_ascii(context) == FORCED)
+            .any(|context| compact_ascii(context) == FORCED_ACTIVE)
         {
             continue;
         }
@@ -388,10 +406,12 @@ fn window_paint(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
         for declaration in &rule.declarations {
             let value =
                 compact_ascii(without_important(&declaration.value).unwrap_or(&declaration.value));
+            let plain = without_important(&declaration.value).unwrap_or(&declaration.value);
             let paints = if declaration.name.starts_with("background") {
                 value != "transparent" && value != "none"
             } else {
-                declaration.name == "box-shadow" && value != "none"
+                (declaration.name == "box-shadow" && value != "none")
+                    || paints_edge(&declaration.name, plain)
             };
             if paints {
                 return Err((
@@ -440,8 +460,12 @@ fn the_page_paints_nothing_outside_the_scroll() {
         .gdl-sheet { background: #b09450; }
         .gdl-scroll:has(> .gdl-acts) .gdl-scroller { background-image: none; }
         .gdl:has(> .gdl-dialog[open]) .gdl-veil { background: rgba(12, 8, 5, .72); }
+        .gdl-dialog { border: 0; }
+        .gdl * { box-sizing: border-box; outline-offset: 2px; border-radius: 6px; }
+        .gdl-scroll { outline: 2px solid transparent; }
         @media (forced-colors: active) {
             html, body, .gdl { background: Canvas !important; }
+            .gdl-scroll { outline: 2px solid CanvasText !important; }
         }";
     assert_eq!(window_paint(&super::read_css(APPROVED).unwrap()), Ok(2));
     for changed in [
@@ -452,6 +476,13 @@ fn the_page_paints_nothing_outside_the_scroll() {
         ".gdl-dialog::backdrop { background: rgba(12, 8, 5, .72); }",
         "@media (max-width: 600px) { html { background: #0c0805 !important; } }",
         "@media (forced-colors: none) { #gdl-root { background-image: url(x.png); } }",
+        "main { background: #0c0805; }",
+        "#gdl-root > main { box-shadow: 0 0 8px black; }",
+        "dialog { background: white; }",
+        "* { background: #0c0805; }",
+        ".gdl-scroll { outline: 3px solid #0c0805; }",
+        "html { border: 4px solid #0c0805; }",
+        ".gdl-dialog { border-image: url(x.png) 4; }",
     ] {
         assert!(
             window_paint(&super::read_css(&format!("{APPROVED}\n{changed}")).unwrap()).is_err(),
@@ -475,7 +506,7 @@ fn forced_colours_give_the_window_a_canvas() {
                     && rule
                         .contexts
                         .iter()
-                        .any(|context| compact_ascii(context) == "@media(forced-colors:active)")
+                        .any(|context| compact_ascii(context) == FORCED_ACTIVE)
             })
             .flat_map(|rule| &rule.declarations)
             .filter(|declaration| declaration.name == name)
@@ -511,7 +542,7 @@ fn forced_colours_give_the_window_a_canvas() {
                 && rule
                     .contexts
                     .iter()
-                    .any(|context| compact_ascii(context) == "@media(forced-colors:active)")
+                    .any(|context| compact_ascii(context) == FORCED_ACTIVE)
         })
         .expect("modes.css:1: forced colours keep the art");
     assert!(
@@ -852,9 +883,14 @@ fn selector_list(selector: &str) -> Vec<&str> {
 
 /// A selector without its negations, since what a `:not()` names is what the rule does not match.
 fn without_negations(selector: &str) -> String {
+    without_function(selector, ":not(")
+}
+
+/// A selector without every use of the pseudo-class `function`, which opens with its parenthesis.
+fn without_function(selector: &str, function: &str) -> String {
     let mut kept = String::new();
     let mut rest = selector;
-    while let Some(start) = rest.find(":not(") {
+    while let Some(start) = rest.find(function) {
         kept.push_str(&rest[..start]);
         let mut depth = 0;
         let mut end = rest.len();
@@ -875,6 +911,40 @@ fn without_negations(selector: &str) -> String {
     }
     kept.push_str(rest);
     kept
+}
+
+/// A complex selector's compounds, each with the combinator that joins it to the one before: a
+/// space for a descendant, or `>`, `+` or `~`.
+fn compounds(selector: &str) -> Vec<(char, &str)> {
+    let mut found = Vec::new();
+    let mut depth = 0;
+    let mut start = None;
+    let mut combinator = ' ';
+    for (index, character) in selector.char_indices() {
+        match character {
+            ' ' | '>' | '+' | '~' if depth == 0 => {
+                if let Some(from) = start.take() {
+                    found.push((combinator, &selector[from..index]));
+                    combinator = ' ';
+                }
+                if character != ' ' {
+                    combinator = character;
+                }
+            }
+            _ => {
+                match character {
+                    '(' | '[' => depth += 1,
+                    ')' | ']' => depth -= 1,
+                    _ => {}
+                }
+                start.get_or_insert(index);
+            }
+        }
+    }
+    if let Some(from) = start {
+        found.push((combinator, &selector[from..]));
+    }
+    found
 }
 
 /// The compound a complex selector styles: what follows its last top-level combinator.
@@ -899,13 +969,10 @@ const DRAG_LINE: &str = ".gdl-dragline";
 /// Values that light a control: the white lettering and the hazes.
 const LIT_VALUES: [&str; 2] = ["var(--lit)", "var(--haze"];
 
-/// The line of the declaration with which a rule lights a control, if it does: the glow shown, the
-/// white label, a haze, or the pulse. The glow's own haze is its hidden paint, shown only by its
-/// opacity.
-fn lighting(rule: &CssRule) -> Option<usize> {
-    let glow = selector_list(&rule.selector)
-        .iter()
-        .any(|selector| selector_names_class(&without_negations(subject(selector)), ".gdl-glow"));
+/// The line of the declaration with which a rule lights a control, if it does, for a selector that
+/// styles a glow or one that does not: the glow shown, the white label, a haze, or the pulse. The
+/// glow's own haze is its hidden paint, shown only by its opacity.
+fn lighting(rule: &CssRule, glow: bool) -> Option<usize> {
     rule.declarations
         .iter()
         .find(|declaration| {
@@ -931,8 +998,27 @@ fn lighting(rule: &CssRule) -> Option<usize> {
         .map(|declaration| declaration.line)
 }
 
-/// Every rule that lights a control holds it under the pointer, and none lights it for being
-/// selected or focused.
+/// Whether a selector lights what it styles only while the pointer is over a control: a `:hover`,
+/// outside any `:has()`, on a compound that names one of the controls, which the subject lies in
+/// through descendant and child combinators alone, never beside it.
+fn under_the_pointer(selector: &str) -> bool {
+    let plain = without_function(&without_negations(selector), ":has(");
+    let parts = compounds(&plain);
+    let Some(hovered) = parts.iter().rposition(|(_, compound)| {
+        compound.contains(":hover")
+            && RINGED
+                .iter()
+                .any(|(control, _)| selector_names_class(compound, control))
+    }) else {
+        return false;
+    };
+    parts[hovered + 1..]
+        .iter()
+        .all(|(combinator, _)| matches!(combinator, ' ' | '>'))
+}
+
+/// Every rule that lights a control holds it under the pointer over that control, selector by
+/// selector, and none lights it for being selected or focused.
 fn glow_rules(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
     let mut lit = 0;
     for rule in rules {
@@ -945,21 +1031,24 @@ fn glow_rules(rules: &[CssRule]) -> Result<usize, (usize, &'static str)> {
         {
             continue;
         }
-        let Some(line) = lighting(rule) else {
-            continue;
-        };
+        let mut lights = false;
         for selector in selector_list(&rule.selector) {
+            let glow = selector_names_class(&without_negations(subject(selector)), ".gdl-glow");
+            let Some(line) = lighting(rule, glow) else {
+                continue;
+            };
             if selector_names_class(selector, ".is-sel") || selector.contains(":focus") {
                 return Err((
                     line,
                     "only the pointer may light a control, never selection or focus",
                 ));
             }
-            if !without_negations(selector).contains(":hover") {
-                return Err((line, "a control is lit only under the pointer"));
+            if !under_the_pointer(selector) {
+                return Err((line, "a control is lit only under the pointer over it"));
             }
+            lights = true;
         }
-        lit += 1;
+        lit += usize::from(lights);
     }
     Ok(lit)
 }
@@ -1030,6 +1119,13 @@ fn the_glow_answers_the_pointer_alone() {
         APPROVED.replace(".gdl-dragline {", ".gdl-dragline:focus {"),
         format!("{APPROVED}\n.gdl-item.is-sel {{ text-shadow: var(--haze-sm); }}"),
         format!("{APPROVED}\n.gdl-glow {{ opacity: .5; }}"),
+        format!("{APPROVED}\n.gdl-scroll:hover .gdl-play .gdl-glow {{ opacity: 1; }}"),
+        format!("{APPROVED}\n.gdl:has(:hover) .gdl-item .gdl-glow {{ opacity: 1; }}"),
+        format!("{APPROVED}\n.gdl-item:hover ~ .gdl-item .gdl-glow {{ opacity: 1; }}"),
+        format!("{APPROVED}\n.gdl-item:hover + .gdl-item .gdl-label {{ color: var(--lit); }}"),
+        format!(
+            "{APPROVED}\n.gdl-item.is-sel .gdl-label, .gdl-glow.gdl-core {{ -webkit-text-fill-color: var(--lit); }}"
+        ),
     ] {
         assert!(
             glow_rules(&super::read_css(&changed).unwrap()).is_err(),
@@ -1041,55 +1137,177 @@ fn the_glow_answers_the_pointer_alone() {
 /// The ring keyboard focus draws on every control, of the focus colour held at 3:1 on the floor.
 const FOCUS_RING: &str = "var(--control-ring) solid var(--focus)";
 
-/// Controls that keyboard focus marks with the shared ring.
-const RINGED: [&str; 4] = [".gdl-item", ".gdl-link", ".gdl-bar-link", ".gdl-menu-item"];
+/// Controls that keyboard focus marks with the shared ring, each with the selector of what draws
+/// its ring: the focused control itself.
+const RINGED: [(&str, &str); 4] = [
+    (".gdl-item", ".gdl-item:focus-visible"),
+    (".gdl-link", ".gdl-link:focus-visible"),
+    (".gdl-bar-link", ".gdl-bar-link:focus-visible"),
+    (".gdl-menu-item", ".gdl-menu-item:focus-visible"),
+];
+
+/// The outline's properties: its shorthand and the three parts it sets.
+const OUTLINE: [&str; 4] = ["outline", "outline-color", "outline-style", "outline-width"];
+
+/// The focus ring's parts, as longhands may restate them.
+const RING_PARTS: [(&str, &str); 3] = [
+    ("outline-width", "var(--control-ring)"),
+    ("outline-style", "solid"),
+    ("outline-color", "var(--focus)"),
+];
 
 /// Controls drawn as underlined ink, whose underline thickens under keyboard focus.
 const UNDERLINED: [&str; 2] = [".gdl-link", ".gdl-bar-link"];
 
-/// The last unconditional value of a property among rules that list one of the selectors.
-fn last_unconditional<'a>(
+/// Whether a rule draws outside forced colours, which draw their own marks: every rule but theirs
+/// and keyframes', one under a window class or a preference too, since a mark it takes away there
+/// is gone in that window.
+fn unforced(rule: &CssRule) -> bool {
+    !rule
+        .contexts
+        .iter()
+        .any(|context| compact_ascii(context) == FORCED_ACTIVE || context.starts_with("@keyframes"))
+}
+
+/// Every declaration of one of `names` that rules outside forced colours make for one of the
+/// selectors, in source order.
+fn applying<'a>(
     rules: &'a [CssRule],
     selectors: &[String],
-    name: &str,
-) -> Option<&'a Declaration> {
+    names: &[&str],
+) -> Vec<&'a Declaration> {
     rules
         .iter()
-        .rev()
         .filter(|rule| {
-            rule.contexts.is_empty()
+            unforced(rule)
                 && selector_list(&rule.selector)
                     .iter()
                     .any(|selector| selectors.iter().any(|wanted| wanted == selector))
         })
-        .flat_map(|rule| rule.declarations.iter().rev())
-        .find(|declaration| declaration.name == name)
+        .flat_map(|rule| &rule.declarations)
+        .filter(|declaration| names.contains(&declaration.name.as_str()))
+        .collect()
+}
+
+/// The last value of a property that rules outside forced colours give one of the selectors.
+fn last_applying<'a>(
+    rules: &'a [CssRule],
+    selectors: &[String],
+    name: &str,
+) -> Option<&'a Declaration> {
+    applying(rules, selectors, &[name]).pop()
+}
+
+/// The outline the selectors are left with, `expected` as its last shorthand and no longhand after
+/// it but one restating a part of `parts`; refused with `lost` otherwise.
+fn outline_is(
+    rules: &[CssRule],
+    selectors: &[String],
+    expected: &str,
+    parts: &[(&str, &str)],
+    lost: &'static str,
+) -> Result<(), (usize, &'static str)> {
+    let declarations = applying(rules, selectors, &OUTLINE);
+    let Some(at) = declarations
+        .iter()
+        .rposition(|declaration| declaration.name == "outline")
+    else {
+        return Err((1, lost));
+    };
+    if collapsed(&declarations[at].value) != expected {
+        return Err((declarations[at].line, lost));
+    }
+    for later in &declarations[at + 1..] {
+        if !parts
+            .iter()
+            .any(|(name, value)| later.name == *name && collapsed(&later.value) == *value)
+        {
+            return Err((later.line, lost));
+        }
+    }
+    Ok(())
+}
+
+/// Rules that set an outline on a focused control by a selector the shared rules do not use, which
+/// could take its ring away by weight or by a window class: refused outside forced colours. Only
+/// the shared rules' own stylesheet, `shared`, may use their selectors.
+fn foreign_rings(rules: &[CssRule], shared: bool) -> Result<(), (usize, &'static str)> {
+    for rule in rules.iter().filter(|rule| unforced(rule)) {
+        let Some(outline) = rule
+            .declarations
+            .iter()
+            .find(|declaration| OUTLINE.contains(&declaration.name.as_str()))
+        else {
+            continue;
+        };
+        for selector in selector_list(&rule.selector) {
+            let plain = without_negations(selector);
+            let reaches = plain.contains(":focus")
+                && RINGED
+                    .iter()
+                    .any(|(control, _)| selector_names_class(&plain, control));
+            let own = shared
+                && RINGED.iter().any(|(control, ring)| {
+                    selector == *ring
+                        || selector == format!("{control}:focus")
+                        || selector == format!("{control}:focus-visible")
+                });
+            if reaches && !own {
+                return Err((
+                    outline.line,
+                    "keyboard focus rings belong to the shared ring rules",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Keyboard focus draws its ring on items and links, an item's ink mark too, and a link a thicker
 /// underline, on the bar too; a heading focused on arrival draws nothing.
 fn focus_marks(rules: &[CssRule]) -> Result<(), (usize, &'static str)> {
-    for control in RINGED {
+    foreign_rings(rules, true)?;
+    for (control, ring) in RINGED {
         // A later `:focus` rule of the same weight would take the ring away again.
         let focused = [
             format!("{control}:focus"),
             format!("{control}:focus-visible"),
         ];
-        match last_unconditional(rules, &focused, "outline") {
-            Some(outline) if collapsed(&outline.value) == FOCUS_RING => {}
-            Some(outline) => return Err((outline.line, "keyboard focus must keep its ring")),
-            None => return Err((1, "a control draws no ring under keyboard focus")),
+        if focused.iter().any(|selector| selector == ring) {
+            outline_is(
+                rules,
+                &focused,
+                FOCUS_RING,
+                &RING_PARTS,
+                "keyboard focus must keep its ring",
+            )?;
+        } else {
+            // The ring is drawn inside the control, which draws none of its own.
+            outline_is(
+                rules,
+                &[ring.to_owned()],
+                FOCUS_RING,
+                &RING_PARTS,
+                "keyboard focus must keep its ring",
+            )?;
+            outline_is(
+                rules,
+                &focused,
+                "none",
+                &[],
+                "a control whose ring is inside it draws none of its own",
+            )?;
         }
     }
     let mark = [".gdl-item:focus-visible::after".to_owned()];
-    match last_unconditional(rules, &mark, "opacity") {
+    match last_applying(rules, &mark, "opacity") {
         Some(opacity) if opacity.value == "1" => {}
         Some(opacity) => return Err((opacity.line, "a focused item must show its ink mark")),
         None => return Err((1, "a focused item has no ink mark")),
     }
     for link in UNDERLINED {
         let underline = [format!("{link}:focus-visible")];
-        match last_unconditional(rules, &underline, "text-decoration-thickness") {
+        match last_applying(rules, &underline, "text-decoration-thickness") {
             Some(thickness) if collapsed(&thickness.value) == "var(--control-ring)" => {}
             Some(thickness) => {
                 return Err((thickness.line, "a focused link must thicken its underline"));
@@ -1098,7 +1316,7 @@ fn focus_marks(rules: &[CssRule]) -> Result<(), (usize, &'static str)> {
         }
     }
     let heading = ["h1[tabindex=\"-1\"]:focus".to_owned()];
-    match last_unconditional(rules, &heading, "outline") {
+    match last_applying(rules, &heading, "outline") {
         Some(outline) if outline.value == "none" => Ok(()),
         Some(outline) => Err((
             outline.line,
@@ -1115,25 +1333,12 @@ fn keyboard_focus_has_its_own_mark() {
         panic!("{}:{line}: {error}", components.path.display());
     }
     // The marks are the components' alone: no other sheet may restyle them outside forced colours.
-    let focused = RINGED
-        .iter()
-        .flat_map(|control| {
-            [
-                format!("{control}:focus"),
-                format!("{control}:focus-visible"),
-            ]
-        })
-        .collect::<Vec<_>>();
     for sheet in stylesheets() {
         if sheet.path == components.path {
             continue;
         }
-        if let Some(outline) = last_unconditional(&sheet.rules, &focused, "outline") {
-            panic!(
-                "{}:{}: keyboard focus rings belong to components.css",
-                sheet.path.display(),
-                outline.line
-            );
+        if let Err((line, error)) = foreign_rings(&sheet.rules, false) {
+            panic!("{}:{line}: {error}", sheet.path.display());
         }
     }
 
@@ -1152,6 +1357,16 @@ fn keyboard_focus_has_its_own_mark() {
             .gdl-link:focus-visible { outline: 3px solid Highlight !important; }
         }";
     assert_eq!(focus_marks(&super::read_css(APPROVED).unwrap()), Ok(()));
+    // Longhands restating the ring's own parts keep it.
+    assert_eq!(
+        focus_marks(
+            &super::read_css(&format!(
+                "{APPROVED}\n.gdl-link:focus-visible {{ outline-color: var(--focus); }}"
+            ))
+            .unwrap()
+        ),
+        Ok(())
+    );
     for changed in [
         APPROVED.replacen(
             "solid var(--focus);\n            text-decoration",
@@ -1172,10 +1387,132 @@ fn keyboard_focus_has_its_own_mark() {
         APPROVED.replace(", .gdl-menu-item:focus-visible {", " {"),
         format!("{APPROVED}\n.gdl-bar-link:focus-visible {{ text-decoration-thickness: 1px; }}"),
         format!("{APPROVED}\n.gdl-item:focus-visible {{ outline: 0; }}"),
+        format!(
+            "{APPROVED}\n@media (forced-colors: none) {{ .gdl-link:focus-visible {{ outline: none; }} }}"
+        ),
+        format!(
+            "{APPROVED}\n@media (max-width: 600px), (max-height: 400px) {{ .gdl-item:focus-visible {{ outline: 0; }} }}"
+        ),
+        format!("{APPROVED}\n.gdl-link:focus-visible {{ outline-color: transparent; }}"),
+        format!("{APPROVED}\n.gdl-menu-item:focus-visible {{ outline-width: 0; }}"),
+        format!("{APPROVED}\n.gdl-scroller .gdl-link:focus-visible {{ outline: none; }}"),
+        format!("{APPROVED}\n:is(.gdl-item, .gdl-link):focus-visible {{ outline-style: none; }}"),
     ] {
         assert!(
             focus_marks(&super::read_css(&changed).unwrap()).is_err(),
             "accepted keyboard focus without its mark: {changed}"
+        );
+    }
+}
+
+/// Selection is the script's marker alone: no stylesheet paints a selected control, in any context,
+/// so nothing marks a control on arrival or by selection.
+fn selection_unpainted(rules: &[CssRule]) -> Result<(), (usize, &'static str)> {
+    match rules.iter().find(|rule| {
+        selector_list(&rule.selector)
+            .iter()
+            .any(|selector| selector_names_class(selector, ".is-sel"))
+    }) {
+        Some(rule) => Err((
+            rule.line,
+            "selection is the script's marker and paints nothing",
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The marks forced colours draw on each control in the system's highlight: an outline under the
+/// pointer, and a thicker one under keyboard focus.
+const FORCED_MARKS: [(&str, &str); 2] = [
+    (":hover", "2px solid Highlight !important"),
+    (":focus-visible", "3px solid Highlight !important"),
+];
+
+/// In forced colours, every control is outlined under the pointer and under keyboard focus.
+fn forced_marks(rules: &[CssRule]) -> Result<(), (usize, &'static str)> {
+    for (control, _) in RINGED {
+        for (state, expected) in FORCED_MARKS {
+            let wanted = format!("{control}{state}");
+            let outline = rules
+                .iter()
+                .filter(|rule| {
+                    rule.contexts
+                        .iter()
+                        .any(|context| compact_ascii(context) == FORCED_ACTIVE)
+                        && selector_list(&rule.selector).contains(&wanted.as_str())
+                })
+                .flat_map(|rule| &rule.declarations)
+                .rfind(|declaration| declaration.name == "outline");
+            match outline {
+                Some(outline) if collapsed(&outline.value) == expected => {}
+                Some(outline) => {
+                    return Err((outline.line, "forced colours lost a control's mark"));
+                }
+                None => {
+                    return Err((
+                        1,
+                        "forced colours mark a control under neither pointer nor focus",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn selection_paints_nothing_and_forced_colours_mark_pointer_and_focus() {
+    for sheet in stylesheets() {
+        if let Err((line, error)) = selection_unpainted(&sheet.rules) {
+            panic!("{}:{line}: {error}", sheet.path.display());
+        }
+    }
+    let modes = stylesheet("modes.css");
+    if let Err((line, error)) = forced_marks(&modes.rules) {
+        panic!("{}:{line}: {error}", modes.path.display());
+    }
+
+    const APPROVED: &str = "
+        .gdl-item[aria-expanded=\"true\"] .gdl-label { text-decoration: underline; }
+        @media (forced-colors: active) {
+            .gdl-item:hover, .gdl-link:hover, .gdl-bar-link:hover, .gdl-menu-item:hover {
+                outline: 2px solid Highlight !important;
+            }
+            .gdl-item:focus-visible, .gdl-link:focus-visible, .gdl-bar-link:focus-visible,
+            .gdl-menu-item:focus-visible, .gdl-tech:focus-visible {
+                outline: 3px solid Highlight !important;
+            }
+        }";
+    let approved = super::read_css(APPROVED).unwrap();
+    assert_eq!(selection_unpainted(&approved), Ok(()));
+    assert_eq!(forced_marks(&approved), Ok(()));
+    for changed in [
+        format!(
+            "{APPROVED}\n@media (forced-colors: active) {{ .gdl-item.is-sel {{ border-style: double !important; }} }}"
+        ),
+        format!("{APPROVED}\n.gdl-item.is-sel .gdl-label {{ text-decoration: underline; }}"),
+        format!(
+            "{APPROVED}\n@media (prefers-reduced-motion: reduce) {{ .is-sel {{ outline: 1px solid; }} }}"
+        ),
+    ] {
+        assert!(
+            selection_unpainted(&super::read_css(&changed).unwrap()).is_err(),
+            "accepted paint on a selected control: {changed}"
+        );
+    }
+    for changed in [
+        APPROVED.replace(".gdl-link:hover, ", ""),
+        APPROVED.replace("2px solid Highlight", "1px solid Highlight"),
+        APPROVED.replace(".gdl-menu-item:focus-visible, ", ""),
+        APPROVED.replace("3px solid Highlight", "2px solid Highlight"),
+        APPROVED.replace(
+            "@media (forced-colors: active)",
+            "@media (forced-colors: none)",
+        ),
+    ] {
+        assert!(
+            forced_marks(&super::read_css(&changed).unwrap()).is_err(),
+            "accepted forced colours without a control's mark: {changed}"
         );
     }
 }
@@ -1220,6 +1557,27 @@ const PLACEMENT: [(&str, &str, &str); 12] = [
     (".gdl-roll", "height", "var(--roll-h)"),
 ];
 
+/// Where a confirmation's sheet and rolls stand in its own box, which is its paper.
+const DIALOG_PLACEMENT: [(&str, &str, &str); 9] = [
+    (".gdl-dialog-scroll .gdl-sheet", "left", "0"),
+    (".gdl-dialog-scroll .gdl-sheet", "right", "0"),
+    (".gdl-dialog-scroll .gdl-sheet", "bottom", "0"),
+    (".gdl-dialog-scroll .gdl-lip", "left", "-0.9%"),
+    (".gdl-dialog-scroll .gdl-lip", "right", "-0.6%"),
+    (".gdl-dialog-scroll .gdl-roll", "left", "-1.2%"),
+    (".gdl-dialog-scroll .gdl-roll", "right", "1%"),
+    (
+        ".gdl-dialog-scroll .gdl-roll",
+        "bottom",
+        "calc(-1 * var(--roll-drop))",
+    ),
+    (
+        ".gdl-dialog-scroll .gdl-roll",
+        "height",
+        "calc(14.6% + var(--roll-drop))",
+    ),
+];
+
 #[test]
 fn the_frame_is_the_approved_geometry() {
     let sheet = stylesheet("tokens.css");
@@ -1257,6 +1615,29 @@ fn the_frame_is_the_approved_geometry() {
             expected,
             "{}:{}: {selector} {name} changed",
             frame.path.display(),
+            declaration.line
+        );
+    }
+    // The veil's box is the sheet's, so the sheet's own outline cuts it at the torn edges.
+    for side in ["left", "right", "top", "bottom"] {
+        let veil = frame.declaration(".gdl-veil", side);
+        assert_eq!(
+            collapsed(&veil.value),
+            collapsed(&frame.declaration(".gdl-sheet", side).value),
+            "{}:{}: the veil's {side} is not the sheet's",
+            frame.path.display(),
+            veil.line
+        );
+    }
+    // A confirmation's box is its paper, and its rolls overhang that box by shares of it.
+    let components = stylesheet("components.css");
+    for (selector, name, expected) in DIALOG_PLACEMENT {
+        let declaration = components.declaration(selector, name);
+        assert_eq!(
+            collapsed(&declaration.value),
+            expected,
+            "{}:{}: {selector} {name} changed",
+            components.path.display(),
             declaration.line
         );
     }
@@ -1503,6 +1884,15 @@ fn scroll_insets_are_margins() {
             );
         }
     }
+    // Pinned actions end the column at the paper's bottom, by the same inset the scroller keeps.
+    let acts = frame.declaration(".gdl-acts", "margin");
+    assert_eq!(
+        collapsed(&acts.value),
+        "var(--acts-gap) 0 var(--content-bottom)",
+        "{}:{}: the pinned actions' margin changed",
+        frame.path.display(),
+        acts.line
+    );
     // The page itself never scrolls; only the scroll's containers do.
     for (selector, name, expected) in [
         ("html, body", "height", "100vh"),
@@ -1634,7 +2024,11 @@ fn the_window_menu_letters_link_ink_on_the_floor() {
     // whose focus ring, drawn round it, lies within the menu's own room on that floor.
     let components = stylesheet("components.css");
     for (selector, name, expected) in [
-        (":root", "--menu-pad", "calc(var(--control-ring) + var(--control-ring-offset))"),
+        (
+            ":root",
+            "--menu-pad",
+            "calc(var(--control-ring) + var(--control-ring-offset))",
+        ),
         (".gdl-window-menu", "padding", "var(--menu-pad)"),
         (".gdl-window-menu", "background", "var(--floor)"),
         (".gdl-window-menu", "position", "fixed"),
