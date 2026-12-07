@@ -1985,6 +1985,7 @@ pub fn vocabulary() -> Value {
         (
             "dump.hashMismatch",
             &[
+                "changed",
                 "fingerprintDigest",
                 "fingerprintMissing",
                 "fingerprintUnexpected",

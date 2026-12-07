@@ -969,6 +969,7 @@
   ],
   "rulesWorded": {
     "dump.hashMismatch": [
+      "changed",
       "fingerprintDigest",
       "fingerprintMissing",
       "fingerprintUnexpected",

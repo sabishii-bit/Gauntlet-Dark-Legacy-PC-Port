@@ -140,6 +140,8 @@
     "error.dump.dc.cdi.body": "A CDI is a rebuilt CD-R copy, not the GD-ROM itself. Use a dump of the GD-ROM.",
     "error.dump.dc.cdi.title": "A CDI image can't be used.",
     "error.dump.hashMismatch.body": "Nothing was installed from it. Dump it again from your own copy.",
+    "error.dump.hashMismatch.changed.body": "{path} read differently the second time. Nothing was installed from it. Let anything still writing the dump finish, then try again.",
+    "error.dump.hashMismatch.changed.title": "This dump changed while it was being read.",
     "error.dump.hashMismatch.fingerprintDigest.body": "{path} doesn't match. Nothing was installed from it. Dump it again from your own copy.",
     "error.dump.hashMismatch.fingerprintDigest.title": "A file in this copy differs from the known USA copy.",
     "error.dump.hashMismatch.fingerprintMissing.body": "{path} isn't on the known copy. Nothing was installed from it.",

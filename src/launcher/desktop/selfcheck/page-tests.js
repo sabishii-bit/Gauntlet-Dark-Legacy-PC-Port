@@ -197,12 +197,12 @@
         "Something already stands where the launcher was about to put a file.");
     });
     await test("strings.every_mismatch_rule_has_its_words", () => {
-      // A refused dump says by its rule what did not match, each in a title of its own: the two
+      // A refused dump says by its rule what did not match, each in a title of its own: the three
       // rules that name a file say which, and the other two print no path, since one carries
       // only a digest and one none.
       const path = "Gauntlet/data/synthetic.bin";
       const titles = new Set([strings.pick("error.dump.hashMismatch.title")]);
-      for (const [rule, names] of [["fingerprintDigest", true], ["fingerprintMissing", true],
+      for (const [rule, names] of [["changed", true], ["fingerprintDigest", true], ["fingerprintMissing", true],
         ["fingerprintUnexpected", false], ["hashMismatch", false]]) {
         for (const part of ["title", "body"]) {
           assert(strings.has(`error.dump.hashMismatch.${rule}.${part}`), `${rule} has no ${part}`);
