@@ -248,13 +248,15 @@ function layoutAudit(root, main, sheets, words, controls) {
   };
 }
 
-/** What is lit with no pointer over it: an item's glow, or a link's own shadow over its ink. */
+/** What is lit with no pointer over it: an item's glow, or a link's own shadow over its ink. A link
+ *  is a button, whose shadow is none until it is lit, and one it inherits from ink words is not its own. */
 function lit(root) {
+  const shadow = node => getComputedStyle(node).textShadow;
   return {
     litGlows: [...root.querySelectorAll(".gdl-glow")].filter(node => Number(getComputedStyle(node).opacity) !== 0)
       .map(node => identity(node.closest(".gdl-item") ?? node)),
-    litLinks: [...root.querySelectorAll(LINKS)].filter(node => node.parentElement
-      && getComputedStyle(node).textShadow !== getComputedStyle(node.parentElement).textShadow).map(identity),
+    litLinks: [...root.querySelectorAll(LINKS)].filter(node => shadow(node) !== "none"
+      && (!node.parentElement || shadow(node) !== shadow(node.parentElement))).map(identity),
     draglines: root.querySelectorAll(".gdl-dragline").length,
   };
 }

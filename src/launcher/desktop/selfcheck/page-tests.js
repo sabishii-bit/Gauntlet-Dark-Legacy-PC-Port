@@ -511,6 +511,35 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     } finally { remove(); }
   });
 
+  await test("render.the_audit_reports_what_is_lit_without_the_pointer", async () => {
+    await window.gdlCheck.show(base);
+    const bar = await import(new URL("js/components/bar.js", location.href));
+    const scroller = root().querySelector(":scope > main > .gdl-scroller");
+    const quiet = window.gdlCheck.audit();
+    equal([quiet.litGlows, quiet.litLinks, quiet.draglines], [[], [], 0]);
+    const glow = root().querySelector('[data-focus="install"] > .gdl-glow:not(.gdl-core)');
+    assert(glow, "W1's Install has no glow");
+    // A link inside ink words inherits nothing it lights itself with.
+    const ink = dom.el("p", { class: "gdl-ink gdl-floor" },
+      ["synthetic ", bar.inkLink("common.back", { focus: "audit-link" })]);
+    const line = dom.el("span", { class: "gdl-dragline" }, "synthetic");
+    scroller.append(ink, line);
+    try {
+      glow.style.setProperty("opacity", "1");
+      let audit = window.gdlCheck.audit();
+      equal(audit.litGlows, ["install"]);
+      equal(audit.litLinks, []);
+      equal(audit.draglines, 1);
+      ink.querySelector(".gdl-link").style.setProperty("text-shadow", "var(--haze-sm-core), var(--haze-sm)");
+      audit = window.gdlCheck.audit();
+      equal(audit.litLinks, ["audit-link"]);
+    } finally {
+      glow.style.removeProperty("opacity");
+      ink.remove();
+      line.remove();
+    }
+  });
+
   await test("render.dialog_floors_are_audited_against_their_own_sheet", async () => {
     await window.gdlCheck.show(base);
     const dialogs = await import(new URL("js/components/dialog.js", location.href));
