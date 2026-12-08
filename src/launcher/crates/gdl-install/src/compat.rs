@@ -39,12 +39,15 @@ pub const JOURNAL_NAMES: [&str; 4] = [
     DREAMCAST_JOURNAL,
 ];
 
-/// The key of a state file's schema, in its top-level object.
-const SCHEMA_KEY: &str = "schema";
+/// The key of a state file's schema: in a JSON file's top-level object, and in the launch
+/// settings' `[launcher]` section.
+pub(crate) const SCHEMA_KEY: &str = "schema";
 
-/// The key of the lowest launcher version allowed to change a state file, in its top-level
-/// object.
-const MIN_LAUNCHER_KEY: &str = "minLauncher";
+/// The key of the lowest launcher version allowed to change a state file, where its schema is.
+pub(crate) const MIN_LAUNCHER_KEY: &str = "minLauncher";
+
+/// What a refusal shows for a key of a stamp that a state file does not give.
+const MISSING: &str = "missing";
 
 /// The most characters of a stamp's value that a refusal keeps: enough for any stamp a launcher
 /// writes.
@@ -308,7 +311,29 @@ pub(crate) fn shown_part(text: &str) -> Box<str> {
 
 /// How a refusal shows what a state file holds under one of its stamp's keys.
 fn shown(found: Option<&str>) -> &str {
-    found.unwrap_or("missing")
+    found.unwrap_or(MISSING)
+}
+
+/// How a refusal names `file`, a state file whose stamp keeps this launcher from changing it, with
+/// the schema and lowest launcher it gives: each as the file gives it, quoted and cut as
+/// [`shown_part`] cuts it, or [`MISSING`] when it gives none.
+pub(crate) fn later_stamp(
+    file: &str,
+    schema: Option<&str>,
+    min_launcher: Option<&str>,
+) -> Box<str> {
+    let quoted = |given: Option<&str>| {
+        given.map_or_else(
+            || MISSING.to_owned(),
+            |text| format!("{:?}", shown_part(text)),
+        )
+    };
+    format!(
+        "{file} ({SCHEMA_KEY} {}, {MIN_LAUNCHER_KEY} {})",
+        quoted(schema),
+        quoted(min_launcher)
+    )
+    .into()
 }
 
 /// Why a state file's stamp cannot be read, which leaves this launcher unable to tell whether it

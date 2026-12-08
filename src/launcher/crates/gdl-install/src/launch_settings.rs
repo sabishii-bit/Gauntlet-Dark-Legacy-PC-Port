@@ -1,15 +1,18 @@
 //! The installation's launch settings, `.gdl-launcher/launch.ini`: plain INI text the game reads
 //! at start-up, of which the launcher owns a few keys and keeps every other line as it is.
 
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::slice;
 
 use gdl_files::{FilesError, is_absent, read_bounded, write_text_atomic};
-use gdl_release::{Platform, Version};
+use gdl_release::{FIRST_SCHEMA, Platform, Version};
 
-use crate::compat::{Access, MIN_LAUNCHER, Stamp, access, shown_part};
-use crate::folder::{InstallFolder, LockError, RECEIPT_FILE};
+use crate::compat::{
+    Access, MIN_LAUNCHER, MIN_LAUNCHER_KEY, SCHEMA_KEY, Stamp, access, later_stamp,
+};
+use crate::folder::{InstallFolder, LOCK_FILE, LockError, RECEIPT_FILE};
 use crate::receipt::{ReceiptError, installed_launcher_name};
 
 /// The settings file's name in the state folder.
@@ -35,12 +38,6 @@ const AUTOMATIC_KEY: &str = "automatic";
 
 /// The key that names the launcher copy the game starts, by its file name.
 const PROGRAM_KEY: &str = "program";
-
-/// The key of the file's schema.
-const SCHEMA_KEY: &str = "schema";
-
-/// The key of the lowest launcher version allowed to change the file.
-const MIN_LAUNCHER_KEY: &str = "minLauncher";
 
 /// The keys the launcher owns, each in its section, in the order it writes them.
 const OWNED: [(&str, &str); 4] = [
@@ -71,8 +68,11 @@ const COMMENT_MARKS: [char; 2] = [';', '#'];
 /// The line end the launcher writes in a file that has none of its own.
 const LINE_END: &str = "\n";
 
-/// What a refusal shows for a key of the stamp the file does not give.
-const MISSING: &str = "missing";
+/// The line end that holds a carriage return of its own before the line feed.
+const CRLF: &str = "\r\n";
+
+/// What may end a line's text while nothing follows it, and is then part of it.
+const CARRIAGE_RETURN: char = '\r';
 
 /// Launch settings as read: every line, for a rewrite that keeps the rest.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,8 +178,8 @@ impl LaunchSettings {
         let mut lines = Vec::new();
         while !rest.is_empty() {
             let (line, end, next) = match rest.split_once('\n') {
-                Some((line, next)) => match line.strip_suffix('\r') {
-                    Some(line) => (line, "\r\n", next),
+                Some((line, next)) => match line.strip_suffix(CARRIAGE_RETURN) {
+                    Some(line) => (line, CRLF, next),
                     None => (line, "\n", next),
                 },
                 None => (rest, "", ""),
@@ -194,10 +194,26 @@ impl LaunchSettings {
         LaunchSettings { marked, lines }
     }
 
-    /// Whether the game hands a plain start to the launcher: `true` only when written `true`.
+    /// Whether the settings turn automatic updates on: `true` only when written `true`.
     pub fn automatic_updates(&self) -> bool {
         self.value(UPDATES_SECTION, AUTOMATIC_KEY)
             .is_some_and(|value| value.eq_ignore_ascii_case(ON))
+    }
+
+    /// Whether the game of an installation for `platform` hands its plain starts to the launcher
+    /// by these settings, as the game reads them: automatic updates on, and `[launcher] program`
+    /// naming the platform's installed launcher copy, ignoring ASCII case on Windows, whose file
+    /// names do, and exactly elsewhere. A platform [`hands_off`] does not name hands nothing off,
+    /// whatever its settings say.
+    pub fn hands_off_to(&self, platform: Platform) -> bool {
+        let launcher = installed_launcher_name(platform);
+        self.automatic_updates()
+            && self
+                .value(LAUNCHER_SECTION, PROGRAM_KEY)
+                .is_some_and(|program| match platform {
+                    Platform::WindowsX64 => program.eq_ignore_ascii_case(launcher),
+                    _ => program == launcher,
+                })
     }
 
     /// What this launcher may do with the file: a later schema or minLauncher makes it read-only.
@@ -216,8 +232,9 @@ impl LaunchSettings {
     /// its line end, and a key the file lacks is added after the last header or key of its
     /// section, or with its section at the end of the file, after a blank line. Every other line,
     /// and a byte order mark at the start, is kept byte for byte, but for a line end given to a
-    /// last line that had none when a line follows it. Added lines end as the file's first line
-    /// does, or with LF.
+    /// last line that had none when a line follows it: CRLF when that line ends in a carriage
+    /// return, which stays part of it, else the line end added lines take. Added lines end as the
+    /// file's first line does, or with LF.
     pub fn with_automatic_updates(&self, on: bool, program: &str) -> String {
         let schema = LAUNCH_SETTINGS_SCHEMA.to_string();
         let values = [
@@ -251,7 +268,8 @@ impl LaunchSettings {
             .find(|end| !end.is_empty())
             .unwrap_or(LINE_END);
         let mut written = Written {
-            lines: Vec::with_capacity(self.lines.len() + OWNED.len() + 3),
+            // Each owned key, and for each owned section a header and the blank line before it.
+            lines: Vec::with_capacity(self.lines.len() + OWNED.len() + 2 * OWNED_SECTIONS.len()),
             end,
         };
         for (index, (section, line)) in self.sectioned().enumerate() {
@@ -323,12 +341,13 @@ impl LaunchSettings {
     }
 
     /// The file's stamp, a key it does not give taken as this launcher writes it; `None` when it
-    /// gives a schema that is not all digits, or a lowest launcher that is no semantic version.
+    /// gives a schema that is not all digits or is under the first, or a lowest launcher that is
+    /// no semantic version.
     fn stamp(&self) -> Option<Stamp> {
         let schema = match self.value(LAUNCHER_SECTION, SCHEMA_KEY) {
             None => LAUNCH_SETTINGS_SCHEMA,
             Some(text) if !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()) => {
-                text.parse().ok()?
+                text.parse().ok().filter(|&schema| schema >= FIRST_SCHEMA)?
             }
             Some(_) => return None,
         };
@@ -345,18 +364,11 @@ impl LaunchSettings {
     /// What a refusal shows of the file's stamp: each key's value as the file gives it, cut short
     /// when it is long.
     fn stamp_shown(&self) -> Box<str> {
-        let shown = |key| {
-            self.value(LAUNCHER_SECTION, key).map_or_else(
-                || MISSING.to_owned(),
-                |text| format!("{:?}", shown_part(text)),
-            )
-        };
-        format!(
-            "{LAUNCH_SETTINGS} (schema {}, minLauncher {})",
-            shown(SCHEMA_KEY),
-            shown(MIN_LAUNCHER_KEY)
+        later_stamp(
+            LAUNCH_SETTINGS,
+            self.value(LAUNCHER_SECTION, SCHEMA_KEY),
+            self.value(LAUNCHER_SECTION, MIN_LAUNCHER_KEY),
         )
-        .into()
     }
 }
 
@@ -369,12 +381,18 @@ struct Written {
 }
 
 impl Written {
-    /// Adds `line` with the launcher's line end, first ending the line before it when it had none.
+    /// Adds `line` with the launcher's line end, first ending the line before it when it had none:
+    /// with CRLF when that line ends in a carriage return, which a line feed alone would take into
+    /// the line end and out of the line.
     fn push(&mut self, line: String) {
-        if let Some((_, end)) = self.lines.last_mut()
+        if let Some((text, end)) = self.lines.last_mut()
             && end.is_empty()
         {
-            *end = self.end;
+            *end = if text.ends_with(CARRIAGE_RETURN) {
+                CRLF
+            } else {
+                self.end
+            };
         }
         self.lines.push((line, self.end));
     }
@@ -430,10 +448,11 @@ pub fn read_launch_settings(
 /// change is refused before its lock is taken, which would make the lock file, and again once the
 /// lock is held: a receipt that cannot be read is [`LaunchSettingsError::Receipt`], and one a later
 /// launcher wrote [`LaunchSettingsError::NewerLauncher`]. Another job's hold is
-/// [`LockError::Busy`]. The settings, read as [`read_launch_settings`] reads them, are then
-/// rewritten as [`LaunchSettings::with_automatic_updates`] writes them, with this installation's
-/// launcher copy as the program, or made new as [`LaunchSettings::fresh`] makes them when absent,
-/// through a pending file that one rename puts in their place. A file a later launcher stamped is
+/// [`LockError::Busy`], whatever the receipt says while that job changes the installation. The
+/// settings, read as [`read_launch_settings`] reads them, are then rewritten as
+/// [`LaunchSettings::with_automatic_updates`] writes them, with this installation's launcher copy
+/// as the program, or made new as [`LaunchSettings::fresh`] makes them when absent, through a
+/// pending file that one rename puts in their place. A file a later launcher stamped is
 /// [`LaunchSettingsError::NewerLauncher`], and one that is not UTF-8 text [`FilesError::Io`] with
 /// [`io::ErrorKind::InvalidData`]; either is left as it is.
 pub fn set_automatic_updates(
@@ -441,7 +460,7 @@ pub fn set_automatic_updates(
     running: &Version,
     on: bool,
 ) -> Result<(), LaunchSettingsError> {
-    changeable(folder, running)?;
+    changeable(folder, running).map_err(|refused| busy_instead(folder, refused))?;
     let _lock = folder.lock().map_err(LaunchSettingsError::Lock)?;
     let program = installed_launcher_name(changeable(folder, running)?);
     let path = settings_path(folder);
@@ -475,12 +494,26 @@ fn changeable(folder: &InstallFolder, running: &Version) -> Result<Platform, Lau
     match game.access {
         Access::Writable => Ok(game.build_info.platform),
         Access::ReadOnly => Err(LaunchSettingsError::NewerLauncher {
-            found: format!(
-                "{RECEIPT_FILE} (schema {}, minLauncher {})",
-                game.stamp.schema, game.stamp.min_launcher
-            )
-            .into(),
+            found: later_stamp(
+                RECEIPT_FILE,
+                Some(&game.stamp.schema.to_string()),
+                Some(&game.stamp.min_launcher.to_string()),
+            ),
         }),
+    }
+}
+
+/// `refused`, what the installation at `folder` was refused for before its lock was taken, or
+/// [`LockError::Busy`] when another job holds the lock: a job in the middle of changing the
+/// installation leaves its files and its receipt disagreeing until it is done. The lock is tried
+/// only where its file already stands, since taking it would otherwise make that file.
+fn busy_instead(folder: &InstallFolder, refused: LaunchSettingsError) -> LaunchSettingsError {
+    let lock_file = folder.state_dir().join(LOCK_FILE);
+    let stands = fs::symlink_metadata(&lock_file).is_ok_and(|metadata| metadata.is_file());
+    if stands && matches!(folder.lock(), Err(LockError::Busy)) {
+        LaunchSettingsError::Lock(LockError::Busy)
+    } else {
+        refused
     }
 }
 
@@ -571,6 +604,9 @@ mod tests {
     };
     use crate::compat::{Access, MIN_LAUNCHER};
     use crate::folder::{InstallFolder, LOCK_FILE, LockError, RECEIPT_FILE, STATE_DIR};
+    use crate::handover::AFTER_GAME_OPTION;
+    use crate::launch::STARTED_BY_LAUNCHER;
+    use crate::payload::BUILD_INFO;
     use crate::receipt::{ReceiptError, installed_launcher_name};
     use crate::test_platform::this_platform;
 
@@ -589,6 +625,8 @@ mod tests {
     struct Vectors {
         /// The names the launcher and the game both spell, by what each names.
         names: BTreeMap<String, String>,
+        /// The limits both sides keep, by what each limits.
+        limits: BTreeMap<String, u64>,
         /// The reading cases.
         cases: Vec<Case>,
     }
@@ -762,6 +800,74 @@ mod tests {
     }
 
     #[test]
+    fn the_game_hands_off_by_the_setting_and_the_launcher_it_names() {
+        // Every shared case, as the game's own hand-off is held to them: on when automatic updates
+        // are, and the program is the platform's launcher copy, ignoring ASCII case on Windows.
+        let windows = installed_launcher_name(Platform::WindowsX64);
+        let linux = installed_launcher_name(Platform::LinuxX64);
+        for case in vectors().cases {
+            let what = &case.name;
+            let settings = LaunchSettings::parse(&case.text);
+            let program = case.values.get("launcher.program");
+            assert_eq!(
+                settings.hands_off_to(Platform::WindowsX64),
+                case.automatic
+                    && program.is_some_and(|program| program.eq_ignore_ascii_case(windows)),
+                "{what}"
+            );
+            assert_eq!(
+                settings.hands_off_to(Platform::LinuxX64),
+                case.automatic && program.is_some_and(|program| program == linux),
+                "{what}"
+            );
+        }
+        // The program in other letter case, another program, none, and the setting off.
+        for (text, on_windows, on_linux) in [
+            (
+                "[launcher]\nprogram = GAUNTLETDARKLEGACY-LAUNCHER.EXE\n[updates]\nautomatic = true\n",
+                true,
+                false,
+            ),
+            (
+                "[launcher]\nprogram = gauntletdarklegacy-launcher\n[updates]\nautomatic = true\n",
+                false,
+                false,
+            ),
+            (
+                "[launcher]\nprogram = other.exe\n[updates]\nautomatic = true\n",
+                false,
+                false,
+            ),
+            ("[updates]\nautomatic = true\n", false, false),
+        ] {
+            let settings = LaunchSettings::parse(text);
+            assert!(settings.automatic_updates(), "{text:?}");
+            assert_eq!(
+                settings.hands_off_to(Platform::WindowsX64),
+                on_windows,
+                "{text:?}"
+            );
+            assert_eq!(
+                settings.hands_off_to(Platform::LinuxX64),
+                on_linux,
+                "{text:?}"
+            );
+        }
+        for platform in Platform::ALL {
+            let fresh = LaunchSettings::fresh(installed_launcher_name(platform), true);
+            assert!(
+                LaunchSettings::parse(&fresh).hands_off_to(platform),
+                "{platform:?}"
+            );
+            let off = LaunchSettings::fresh(installed_launcher_name(platform), false);
+            assert!(
+                !LaunchSettings::parse(&off).hands_off_to(platform),
+                "{platform:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_rewrite_keeps_unknown_sections_keys_and_comments() {
         let windows = installed_launcher_name(Platform::WindowsX64);
         let linux = installed_launcher_name(Platform::LinuxX64);
@@ -809,6 +915,18 @@ mod tests {
                         minLauncher = 1.0.0-beta\r\nprogram = GauntletDarkLegacy-Launcher.exe\r\n\
                         \r\n[updates]\r\nautomatic = true\r\n";
         assert_eq!(rewritten(given, true, windows), expected);
+
+        // A carriage return that ends a last line without a line end stays part of it when a
+        // line follows: the line takes a CRLF of its own, whatever the file's line end.
+        let given = "[display]\nwidth = 640\r";
+        let expected = "[display]\nwidth = 640\r\r\n\n[launcher]\nschema = 1\n\
+                        minLauncher = 1.0.0-beta\nprogram = GauntletDarkLegacy-Launcher.exe\n\
+                        \n[updates]\nautomatic = true\n";
+        assert_eq!(rewritten(given, true, windows), expected);
+        assert_eq!(
+            LaunchSettings::parse(expected).value("display", "width"),
+            Some("640\r")
+        );
 
         // A key missing from a section the file opens twice goes into the last, and a blank line
         // already at the end is not doubled.
@@ -945,6 +1063,12 @@ mod tests {
             ),
             ("schema 0", "[launcher]\nschema = 0\n", &first, read_only),
             (
+                "schema 0 in two digits",
+                "[launcher]\nschema = 00\n",
+                &first,
+                read_only,
+            ),
+            (
                 "a schema that is a word",
                 "[launcher]\nschema = one\n",
                 &first,
@@ -999,6 +1123,11 @@ mod tests {
                 "{what}"
             );
         }
+        // A schema under the first is no stamp at all, as a JSON state file's is not.
+        assert_eq!(
+            LaunchSettings::parse("[launcher]\nschema = 0\n").stamp(),
+            None
+        );
     }
 
     #[test]
@@ -1148,6 +1277,33 @@ mod tests {
     }
 
     #[test]
+    fn a_job_changing_the_installation_is_busy_whatever_its_receipt_says() {
+        // Another job holds the lock and has put a release's record in place without yet writing
+        // the receipt that records it, so the receipt disagrees with the files.
+        // The folder is looked at while nobody holds the lock, which keeps others from reading
+        // the lock file on Windows.
+        let installed = Installed::new();
+        installed.set(false).unwrap();
+        fs::write(installed.folder.root().join(BUILD_INFO), "{}").unwrap();
+        backdate(installed.folder.root()).unwrap();
+        let before = snapshot(installed.folder.root()).unwrap();
+        let held = installed.folder.lock().unwrap();
+        match installed.set(true) {
+            Err(LaunchSettingsError::Lock(LockError::Busy)) => {}
+            other => panic!("{other:?}"),
+        }
+        drop(held);
+        assert_eq!(snapshot(installed.folder.root()).unwrap(), before);
+
+        // Once nobody holds it, the receipt's own refusal is told, and still nothing changes.
+        match installed.set(true) {
+            Err(LaunchSettingsError::Receipt(_)) => {}
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(snapshot(installed.folder.root()).unwrap(), before);
+    }
+
+    #[test]
     fn a_folder_without_a_receipt_is_refused_and_left_as_it_was() {
         // An installation whose receipt is gone, one whose receipt is no JSON, one without its
         // state folder, and a folder that never held one: each is refused as its receipt is,
@@ -1205,8 +1361,8 @@ mod tests {
         assert_eq!(error.rule(), "newerLauncher");
         assert_eq!(
             error.to_string(),
-            "receipt.json (schema 1, minLauncher 9.0.0) was written by a later launcher; this \
-             launcher changes nothing"
+            "receipt.json (schema \"1\", minLauncher \"9.0.0\") was written by a later launcher; \
+             this launcher changes nothing"
         );
         assert_eq!(snapshot(installed.folder.root()).unwrap(), before);
 
@@ -1282,8 +1438,9 @@ mod tests {
     #[test]
     fn the_names_are_the_shared_vectors_names() {
         let names = vectors().names;
-        // The marker the launcher starts the game with and the option the game starts the
-        // launcher with are held to the same file by their own modules' tests.
+        // Every name both sides spell is held here. The marker and the option are held to the
+        // file where they are read as well: by launch's tests, and by gdl-session's reader of
+        // the option.
         let listed: Vec<&str> = names.keys().map(String::as_str).collect();
         assert_eq!(
             listed,
@@ -1312,9 +1469,17 @@ mod tests {
                 installed_launcher_name(Platform::WindowsX64),
             ),
             ("linuxLauncher", installed_launcher_name(Platform::LinuxX64)),
+            ("startedByVariable", STARTED_BY_LAUNCHER),
+            ("afterGameOption", AFTER_GAME_OPTION),
         ] {
             assert_eq!(names[name], ours, "{name}");
         }
+    }
+
+    #[test]
+    fn the_bound_is_the_shared_vectors_bound() {
+        // The game reads a file larger than this as absent: both sides must agree on it.
+        assert_eq!(vectors().limits["maxBytes"], MAX_LAUNCH_SETTINGS_LEN);
     }
 
     #[test]

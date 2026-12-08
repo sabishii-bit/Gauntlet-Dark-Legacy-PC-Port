@@ -11,6 +11,10 @@
     "windowsLauncher": "GauntletDarkLegacy-Launcher.exe",
     "linuxLauncher": "GauntletDarkLegacy-Launcher"
   },
+  "limits": {
+    "maxBytes": 65536,
+    "launcherAcceptWaitMs": 1500
+  },
   "cases": [
     {"name": "a fresh file", "text": "[launcher]\nschema = 1\nminLauncher = 1.0.0-beta\nprogram = GauntletDarkLegacy-Launcher.exe\n\n[updates]\nautomatic = true\n", "values": {"launcher.schema": "1", "launcher.minLauncher": "1.0.0-beta", "launcher.program": "GauntletDarkLegacy-Launcher.exe", "updates.automatic": "true"}, "malformed": 0, "automatic": true},
     {"name": "a fresh Linux file with automatic updates off", "text": "[launcher]\nschema = 1\nminLauncher = 1.0.0-beta\nprogram = GauntletDarkLegacy-Launcher\n\n[updates]\nautomatic = false\n", "values": {"launcher.schema": "1", "launcher.minLauncher": "1.0.0-beta", "launcher.program": "GauntletDarkLegacy-Launcher", "updates.automatic": "false"}, "malformed": 0, "automatic": false},
@@ -22,12 +26,16 @@
     {"name": "LF and CRLF mixed", "text": "[updates]\r\nchannel = stable\nautomatic = true\r\n", "values": {"updates.channel": "stable", "updates.automatic": "true"}, "malformed": 0, "automatic": true},
     {"name": "a carriage return alone ends no line", "text": "[updates]\rautomatic = true\n", "values": {".[updates]\rautomatic": "true"}, "malformed": 0, "automatic": false},
     {"name": "a carriage return at the very end is part of the value", "text": "[updates]\nautomatic = true\r", "values": {"updates.automatic": "true\r"}, "malformed": 0, "automatic": false},
+    {"name": "a carriage return at the very end of another key is part of its value", "text": "[updates]\nautomatic = true\n[display]\nwidth = 640\r", "values": {"updates.automatic": "true", "display.width": "640\r"}, "malformed": 0, "automatic": true},
+    {"name": "a carriage return at the very end of a malformed line keeps it malformed", "text": "[updates]\nautomatic = true\n[display]\r", "values": {"updates.automatic": "true"}, "malformed": 1, "automatic": true},
+    {"name": "only one carriage return before a line feed ends the line", "text": "[display]\nwidth = 640\r\r\n[updates]\nautomatic = true\r\n", "values": {"display.width": "640\r", "updates.automatic": "true"}, "malformed": 0, "automatic": true},
     {"name": "no line end after the last line", "text": "[updates]\nautomatic = true", "values": {"updates.automatic": "true"}, "malformed": 0, "automatic": true},
     {"name": "comments and blank lines are passed over", "text": "; automatic = false\n# [updates]\n\n[updates]\n  ; automatic = false\n\t# automatic = false\n \t \nautomatic = true\n", "values": {"updates.automatic": "true"}, "malformed": 0, "automatic": true},
     {"name": "spaces and tabs around names and values are trimmed", "text": " \t[ updates ]\t \n\t automatic \t=\t true \t\n", "values": {"updates.automatic": "true"}, "malformed": 0, "automatic": true},
     {"name": "spaces inside a value are kept", "text": "[launcher]\nprogram = Gauntlet Dark  Legacy.exe\n", "values": {"launcher.program": "Gauntlet Dark  Legacy.exe"}, "malformed": 0, "automatic": false},
     {"name": "names ignore ASCII case", "text": "[UPDATES]\nAutomatic = TRUE\n", "values": {"updates.automatic": "TRUE"}, "malformed": 0, "automatic": true},
     {"name": "the last of a repeated key wins", "text": "[updates]\nautomatic = true\nautomatic = false\n", "values": {"updates.automatic": "false"}, "malformed": 0, "automatic": false},
+    {"name": "the last of a key repeated in another spelling wins", "text": "[updates]\nautomatic = true\nAUTOMATIC = false\n", "values": {"updates.automatic": "false"}, "malformed": 0, "automatic": false},
     {"name": "the last of a repeated key wins across a repeated section", "text": "[updates]\nautomatic = false\n[other]\nkey = 1\n[Updates]\nautomatic = true\n", "values": {"updates.automatic": "true", "other.key": "1"}, "malformed": 0, "automatic": true},
     {"name": "a key before any section is in none", "text": "automatic = true\n[updates]\n", "values": {".automatic": "true"}, "malformed": 0, "automatic": false},
     {"name": "a key in another section is another key", "text": "[launcher]\nautomatic = true\n", "values": {"launcher.automatic": "true"}, "malformed": 0, "automatic": false},
@@ -45,6 +53,7 @@
     {"name": "a section that is not closed is malformed", "text": "[updates\nautomatic = true\n", "values": {".automatic": "true"}, "malformed": 1, "automatic": false},
     {"name": "an empty section name is malformed and opens no section", "text": "[updates]\n[ ]\nautomatic = true\n", "values": {"updates.automatic": "true"}, "malformed": 1, "automatic": true},
     {"name": "a bracket inside a key is text", "text": "[updates]automatic = true\n", "values": {".[updates]automatic": "true"}, "malformed": 0, "automatic": false},
+    {"name": "a whole bracketed line is a section even with an equals sign", "text": "[updates]\n[x=y]\nautomatic = true\n", "values": {"x=y.automatic": "true"}, "malformed": 0, "automatic": false},
     {"name": "text past ASCII is kept", "text": "[launcher]\nprogram = Gauntl\u00e9t.exe\n", "values": {"launcher.program": "Gauntl\u00e9t.exe"}, "malformed": 0, "automatic": false},
     {"name": "a rewritten file with unknown lines", "text": "[updates]\nchannel = stable\nautomatic = true\n; what follows is the display's\n\n[display]\nwidth = 640\nthis line has no equals\n\n[launcher]\nschema = 1\nminLauncher = 1.0.0-beta\nprogram = GauntletDarkLegacy-Launcher.exe\n", "values": {"updates.channel": "stable", "updates.automatic": "true", "display.width": "640", "launcher.schema": "1", "launcher.minLauncher": "1.0.0-beta", "launcher.program": "GauntletDarkLegacy-Launcher.exe"}, "malformed": 1, "automatic": true}
   ]
