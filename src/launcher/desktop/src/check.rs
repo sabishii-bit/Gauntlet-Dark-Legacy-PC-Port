@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, LogicalSize, Manager, Runtime, State, WebviewWindow};
 
 use crate::commands::{RunMode, Services};
-use crate::window::MIN_SIZE;
+use crate::window::{BuildStep, MIN_SIZE};
 
 const CHECK_REPORT_WAIT: Duration = Duration::from_secs(90);
 const CHECK_PASSED: u8 = 0;
@@ -247,18 +247,23 @@ impl CheckRun {
         Ok(())
     }
 
-    /// Records the profile the page's window was built on, and gives the page its whole wait from
-    /// now.
-    pub(crate) fn built(&self, retried: bool) {
-        self.built_after(retried, self.began.get().map(Instant::elapsed));
+    /// Hears the page's window come up. The profile facts are recorded as a build begins, so a
+    /// report written while it is still under way already says a retry is building; the page's
+    /// whole wait starts again once the window is built.
+    pub(crate) fn observe(&self, step: BuildStep) {
+        match step {
+            BuildStep::Building { retried } => {
+                if let Some(profile) = lock(&self.profile).as_mut() {
+                    profile.first_build_failed = retried;
+                    profile.retried_with_temporary_profile = retried;
+                }
+            }
+            BuildStep::Built => self.built_after(self.began.get().map(Instant::elapsed)),
+        }
     }
 
     /// The time since the wait began is supplied, so the restart needs no sleeping test.
-    fn built_after(&self, retried: bool, elapsed: Option<Duration>) {
-        if let Some(profile) = lock(&self.profile).as_mut() {
-            profile.first_build_failed = retried;
-            profile.retried_with_temporary_profile = retried;
-        }
+    fn built_after(&self, elapsed: Option<Duration>) {
         if let Some(elapsed) = elapsed {
             lock(&self.clock.0).built(elapsed);
             self.clock.1.notify_all();
@@ -726,7 +731,8 @@ mod tests {
                     io::ErrorKind::PermissionDenied
                 );
             }
-            run.built(retried);
+            run.observe(BuildStep::Building { retried });
+            run.observe(BuildStep::Built);
             let mut output = Captured::default();
             let mut errors = Captured::default();
             assert_eq!(
@@ -746,6 +752,47 @@ mod tests {
             );
             run.finish().unwrap();
             assert!(!run.root().exists());
+        }
+    }
+
+    #[test]
+    fn a_report_written_while_a_build_is_under_way_names_the_build() {
+        // The wait from the start runs out while the version profile's build hangs, or while the
+        // temporary profile's retry is still building after a slow refusal.
+        for retried in [false, true] {
+            let run = CheckRun::new(&WindowArgs {
+                check_window: true,
+                profile_unwritable: true,
+                ..Default::default()
+            })
+            .unwrap();
+            run.observe(BuildStep::Building { retried: false });
+            if retried {
+                run.observe(BuildStep::Building { retried: true });
+            }
+            let mut output = Captured::default();
+            let mut exits = Vec::new();
+            assert!(run.timeout(
+                CHECK_REPORT_WAIT,
+                |report| run.complete_to(report, None, &mut output, &mut Vec::new()),
+                |code| exits.push(code),
+            ));
+            assert_eq!(exits, [CHECK_SILENT]);
+            let result: serde_json::Value = serde_json::from_slice(&output.bytes).unwrap();
+            assert_eq!(
+                result["unwritableProfile"],
+                serde_json::json!({
+                    "firstBuildFailed": retried,
+                    "retriedWithTemporaryProfile": retried,
+                    "pageReported": false,
+                    "skipped": false,
+                })
+            );
+            // The window built after the report changes neither the report nor its exit.
+            run.observe(BuildStep::Built);
+            assert_eq!(timed_out(&run, Duration::MAX), None);
+            assert_eq!(run.final_code(CHECK_PASSED), CHECK_SILENT);
+            run.finish().unwrap();
         }
     }
 
@@ -1114,13 +1161,10 @@ mod tests {
     fn the_wait_restarts_when_the_pages_window_is_built() {
         // The version profile's window built at once, or refused after 65 s and its temporary
         // profile's retry built two seconds later, as on a slow web engine.
-        for (retried, built) in [
-            (false, Duration::from_secs(2)),
-            (true, Duration::from_secs(67)),
-        ] {
+        for built in [Duration::from_secs(2), Duration::from_secs(67)] {
             for (args, wait) in timed_runs() {
                 let run = CheckRun::new(&args).unwrap();
-                run.built_after(retried, Some(built));
+                run.built_after(Some(built));
                 // The time the build took is not the page's.
                 assert_eq!(timed_out(&run, wait), None);
                 assert_eq!(
@@ -1139,8 +1183,8 @@ mod tests {
             let run = CheckRun::new(&args).unwrap();
             let first = Duration::from_secs(2);
             let retry = Duration::from_secs(67);
-            run.built_after(false, Some(first));
-            run.built_after(true, Some(retry));
+            run.built_after(Some(first));
+            run.built_after(Some(retry));
             assert_eq!(timed_out(&run, first + wait), None);
             assert_eq!(
                 timed_out(&run, retry + wait - Duration::from_nanos(1)),
@@ -1160,12 +1204,12 @@ mod tests {
             // A window built once the wait ran out cannot give the page another.
             for late in [wait, wait + Duration::from_secs(1)] {
                 let run = CheckRun::new(&args).unwrap();
-                run.built_after(true, Some(late));
+                run.built_after(Some(late));
                 assert_eq!(timed_out(&run, late), Some(CHECK_SILENT));
             }
             // A run whose wait never began has nothing to restart.
             let run = CheckRun::new(&args).unwrap();
-            run.built(true);
+            run.observe(BuildStep::Built);
             assert_eq!(timed_out(&run, wait), Some(CHECK_SILENT));
         }
     }
@@ -1184,7 +1228,7 @@ mod tests {
             } else {
                 run.finish().unwrap();
             }
-            run.built_after(true, Some(Duration::from_secs(1)));
+            run.built_after(Some(Duration::from_secs(1)));
             assert_eq!(timed_out(&run, Duration::MAX), None);
         }
         let preview = CheckRun::new(&WindowArgs {
@@ -1192,7 +1236,7 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        preview.built_after(false, Some(Duration::from_secs(1)));
+        preview.built_after(Some(Duration::from_secs(1)));
         assert_eq!(timed_out(&preview, Duration::MAX), None);
         assert_eq!(lock(&preview.clock.0).deadline(), None);
     }

@@ -266,16 +266,35 @@ fn temporary_profile(parent: &Path) -> io::Result<tempfile::TempDir> {
     builder.tempdir_in(parent)
 }
 
-/// A failed version profile gets exactly one new, exclusive temporary directory.
+/// What the window's builder tells a watcher as the window comes up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BuildStep {
+    /// A build begins; `retried` when it is the temporary profile's, after the version profile
+    /// failed.
+    Building { retried: bool },
+    /// The build under way returned its window.
+    Built,
+}
+
+/// A failed version profile gets exactly one new, exclusive temporary directory. `step` hears of
+/// each build before it begins and of its window once it returns, so a watcher knows what led to
+/// a build still under way.
 fn build_with_retry<T>(
     profile: &Path,
     temporary_parent: &Path,
     log: &LauncherLog,
+    mut step: impl FnMut(BuildStep),
     mut build: impl FnMut(&Path) -> Result<T, StartRefusal>,
 ) -> Result<(T, Option<tempfile::TempDir>), StartRefusal> {
+    let mut attempt = |path: &Path, retried: bool| -> Result<T, StartRefusal> {
+        step(BuildStep::Building { retried });
+        let window = build(path)?;
+        step(BuildStep::Built);
+        Ok(window)
+    };
     match prepare_profile(profile)
         .map_err(failed)
-        .and_then(|()| build(profile))
+        .and_then(|()| attempt(profile, false))
     {
         Ok(window) => Ok((window, None)),
         Err(error) => {
@@ -288,7 +307,7 @@ fn build_with_retry<T>(
                 Level::Info,
                 "Retrying the window with a new temporary profile",
             );
-            let window = build(temporary.path())?;
+            let window = attempt(temporary.path(), true)?;
             Ok((window, Some(temporary)))
         }
     }
@@ -1387,47 +1406,54 @@ pub(crate) fn build_window<R: Runtime>(
     let temporary_parent = check
         .as_ref()
         .map_or_else(std::env::temp_dir, |run| run.root().to_owned());
-    let built = build_with_retry(&profile, &temporary_parent, &log, |attempt| {
-        let mut builder = tauri::WebviewWindowBuilder::new(
-            app,
-            WINDOW_LABEL,
-            WebviewUrl::App("index.html".into()),
-        )
-        .title(strings.window_title())
-        .inner_size(size.width, size.height)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .resizable(false)
-        .maximizable(false)
-        .center()
-        .visible(args.preview.is_some())
-        .zoom_hotkeys_enabled(false)
-        .data_directory(attempt.to_path_buf());
-        if let Some(check) = &check {
-            for script in check.scripts() {
-                builder = builder.initialization_script(script);
+    // The hidden check hears each build: the profile facts its report carries are recorded as a
+    // build begins, and the page's report wait starts again once its window is built, so a refused
+    // or slow build is never the page's time.
+    let built = build_with_retry(
+        &profile,
+        &temporary_parent,
+        &log,
+        |step| {
+            if let Some(check) = &check {
+                check.observe(step);
             }
-        }
-        #[cfg(windows)]
-        if args.gpu_off {
-            // Supplying browser arguments replaces Tauri's defaults, which must stay disabled.
-            builder = builder.additional_browser_args(
-                "--disable-gpu --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
-            );
-        }
-        let window = builder
-            .on_navigation(only_own_origin)
-            .on_new_window(|url, _| deny_new_window(url))
-            .build()
-            .map_err(failed)?;
-        // The page's report wait starts with the window that runs it, so a refused or slow build
-        // on either profile is never counted against the page.
-        if let Some(check) = &check {
-            check.built(attempt != profile);
-        }
-        Ok(window)
-    });
+        },
+        |attempt| {
+            let mut builder = tauri::WebviewWindowBuilder::new(
+                app,
+                WINDOW_LABEL,
+                WebviewUrl::App("index.html".into()),
+            )
+            .title(strings.window_title())
+            .inner_size(size.width, size.height)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .maximizable(false)
+            .center()
+            .visible(args.preview.is_some())
+            .zoom_hotkeys_enabled(false)
+            .data_directory(attempt.to_path_buf());
+            if let Some(check) = &check {
+                for script in check.scripts() {
+                    builder = builder.initialization_script(script);
+                }
+            }
+            #[cfg(windows)]
+            if args.gpu_off {
+                // Supplying browser arguments replaces Tauri's defaults, which must stay disabled.
+                builder = builder.additional_browser_args(
+                    "--disable-gpu --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection",
+                );
+            }
+            builder
+                .on_navigation(only_own_origin)
+                .on_new_window(|url, _| deny_new_window(url))
+                .build()
+                .map_err(failed)
+        },
+    );
     match built {
         Ok((window, temporary)) => {
             *lock(&state.temporary) = temporary;
@@ -1475,6 +1501,8 @@ impl WindowSlot {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+
     use super::*;
     use gdl_fixtures::link_folder;
 
@@ -1786,15 +1814,34 @@ mod tests {
         fs::write(profile.join("keep"), b"old profile").unwrap();
         for second_succeeds in [false, true] {
             let mut calls = Vec::new();
-            let result = build_with_retry(&profile, root.path(), &log, |path| {
-                calls.push(path.to_path_buf());
-                real_directory(path).unwrap();
-                if calls.len() == 2 && second_succeeds {
-                    Ok(42)
-                } else {
-                    Err(failed("synthetic build refusal"))
-                }
-            });
+            // Each build is heard of before it begins, and only a returned window as built.
+            let heard = RefCell::new(Vec::new());
+            let result = build_with_retry(
+                &profile,
+                root.path(),
+                &log,
+                |step| heard.borrow_mut().push(Some(step)),
+                |path| {
+                    heard.borrow_mut().push(None);
+                    calls.push(path.to_path_buf());
+                    real_directory(path).unwrap();
+                    if calls.len() == 2 && second_succeeds {
+                        Ok(42)
+                    } else {
+                        Err(failed("synthetic build refusal"))
+                    }
+                },
+            );
+            let mut expected = vec![
+                Some(BuildStep::Building { retried: false }),
+                None,
+                Some(BuildStep::Building { retried: true }),
+                None,
+            ];
+            if second_succeeds {
+                expected.push(Some(BuildStep::Built));
+            }
+            assert_eq!(heard.into_inner(), expected);
             assert_eq!(calls.len(), 2);
             assert_eq!(calls[0], profile);
             assert_ne!(calls[1], profile);
@@ -1844,15 +1891,31 @@ mod tests {
         let profile = root.path().join("webview/1.2.3");
         let unavailable = root.path().join("no-temporary-parent");
         let mut calls = 0;
-        let (value, temporary) = build_with_retry(&profile, &unavailable, &log, |path| {
-            calls += 1;
-            assert_eq!(path, profile);
-            real_directory(path).unwrap();
-            Ok(42)
-        })
+        let heard = RefCell::new(Vec::new());
+        let (value, temporary) = build_with_retry(
+            &profile,
+            &unavailable,
+            &log,
+            |step| heard.borrow_mut().push(Some(step)),
+            |path| {
+                heard.borrow_mut().push(None);
+                calls += 1;
+                assert_eq!(path, profile);
+                real_directory(path).unwrap();
+                Ok(42)
+            },
+        )
         .unwrap();
         assert_eq!(value, 42);
         assert_eq!(calls, 1);
+        assert_eq!(
+            heard.into_inner(),
+            [
+                Some(BuildStep::Building { retried: false }),
+                None,
+                Some(BuildStep::Built),
+            ]
+        );
         assert!(temporary.is_none());
         assert!(!unavailable.exists());
     }
@@ -1917,13 +1980,25 @@ mod tests {
             };
             fs::write(blocked, b"keep this file").unwrap();
             let mut calls = Vec::new();
-            let (_, temporary) = build_with_retry(&profile, root.path(), &log, |path| {
-                calls.push(path.to_path_buf());
-                Ok(())
-            })
+            let mut heard = Vec::new();
+            let (_, temporary) = build_with_retry(
+                &profile,
+                root.path(),
+                &log,
+                |step| heard.push(step),
+                |path| {
+                    calls.push(path.to_path_buf());
+                    Ok(())
+                },
+            )
             .unwrap();
             let temporary = temporary.unwrap();
             assert_eq!(calls, [temporary.path()]);
+            // A version profile that could not be prepared is a first build that failed.
+            assert_eq!(
+                heard,
+                [BuildStep::Building { retried: true }, BuildStep::Built]
+            );
             temporary.close().unwrap();
             assert_eq!(fs::read(blocked).unwrap(), b"keep this file");
         }
@@ -2354,50 +2429,40 @@ mod tests {
         }
     }
 
-    /// The mock runtime cannot refuse a build, so the hidden check's restart is checked at its
-    /// source: the closure the retry calls for the version profile and for the temporary one
-    /// restarts the page's report wait only once its window is built.
-    fn the_report_wait_follows_each_built_window(source: &str) -> bool {
-        let Some(closure) = source
-            .split_once("build_with_retry(&profile,&temporary_parent,&log,|attempt|{")
-            .and_then(|(_, rest)| rest.split_once("matchbuilt{"))
-            .map(|(closure, _)| closure)
-        else {
-            return false;
-        };
-        let built = closure.find(".build().map_err(failed)?;");
-        let restarted = closure.find("ifletSome(check)=&check{check.built(attempt!=profile);}");
-        source.matches("check.built(").count() == 1
-            && built
-                .zip(restarted)
-                .is_some_and(|(built, restarted)| built < restarted)
-            && closure.ends_with("Ok(window)});")
+    /// When each step is heard is `build_with_retry`'s tested behaviour; the mock runtime cannot
+    /// build the production window, so only the hidden check's hearing every step is checked at
+    /// its source.
+    fn the_check_hears_every_build_step(source: &str) -> bool {
+        source.matches("build_with_retry(").count() == 1
+            && source.matches(".observe(").count() == 1
+            && source.contains(concat!(
+                "build_with_retry(&profile,&temporary_parent,&log,",
+                "|step|{ifletSome(check)=&check{check.observe(step);}},",
+                "|attempt|{letmutbuilder=tauri::WebviewWindowBuilder::new("
+            ))
     }
 
     #[test]
-    fn the_checks_report_wait_restarts_once_its_window_is_built() {
+    fn the_hidden_check_hears_every_step_of_its_windows_build() {
         let source = production_window_source();
-        assert!(the_report_wait_follows_each_built_window(&source));
-        let restart = "ifletSome(check)=&check{check.built(attempt!=profile);}";
-        let builder = "letmutbuilder=tauri::WebviewWindowBuilder::new(";
-        let removed = source.replacen(restart, "", 1);
+        assert!(the_check_hears_every_build_step(&source));
+        let heard = "ifletSome(check)=&check{check.observe(step);}";
         for (label, changed) in [
-            ("removed", removed.clone()),
-            // Before the build, a refused build's time would count against the page.
+            ("unheard", ""),
             (
-                "before the build",
-                removed.replacen(builder, &format!("{restart}{builder}"), 1),
+                "only a built window",
+                "ifletSome(check)=&check&&step==BuildStep::Built{check.observe(step);}",
             ),
-            // After the retry returns, outside the closure each built window passes through.
             (
-                "after the retry",
-                removed.replacen("matchbuilt{", &format!("{restart}matchbuilt{{"), 1),
+                "only the version profile",
+                "ifletSome(check)=&check{ifstep!=(BuildStep::Building{retried:true}){check.observe(step);}}",
             ),
         ] {
-            assert_ne!(changed, source, "fixture did not change: {label}");
+            let changed_source = source.replacen(heard, changed, 1);
+            assert_ne!(changed_source, source, "fixture did not change: {label}");
             assert!(
-                !the_report_wait_follows_each_built_window(&changed),
-                "accepted a changed restart: {label}"
+                !the_check_hears_every_build_step(&changed_source),
+                "accepted a changed hearing: {label}"
             );
         }
     }
