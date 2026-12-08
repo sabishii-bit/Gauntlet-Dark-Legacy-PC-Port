@@ -248,6 +248,7 @@ add_executable(tests
     engine/io/ByteReaderTests.cpp
     engine/io/ByteWriterTests.cpp
     engine/io/FileTests.cpp
+    engine/io/IniFileTests.cpp
     engine/io/AssetLocatorTests.cpp
     engine/io/LocalRosterTests.cpp
     engine/io/LocalStateTests.cpp
