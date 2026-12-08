@@ -5,8 +5,11 @@
 //! replaced to exit, so that it never takes that process for a running launcher of its own, ending
 //! it at the limit only when it is a launcher; and it removes the installation's retired launcher
 //! copies that no journal names, which a launcher still running from one keeps on Windows. An
-//! installation's launcher copy is also started on its own, with nothing to wait for, when a
-//! player opens the launcher an installation holds rather than the one running.
+//! update the launcher made by itself hands over the same way, to a copy that plays once it has
+//! finished the hand-over. An installation's launcher copy is also started on its own, with
+//! nothing to wait for, when a player opens the launcher an installation holds rather than the one
+//! running. A launcher the game handed a plain start to waits for the game in the same bounded
+//! way, but never ends it, whatever file it runs.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -37,7 +40,8 @@ use crate::receipt::installed_launcher_name;
 use crate::recover::{RecoverError, jobs_left};
 use crate::update::{UPDATE_JOURNAL, UpdateJournal, is_retired_launcher_name, retired_name};
 
-/// How long the new copy waits for the launcher an update replaced to exit before it ends it.
+/// How long the new copy waits for the launcher an update replaced to exit before it ends it, and
+/// a launcher the game handed a plain start to waits for the game before it leaves it running.
 pub const PREVIOUS_WAIT_LIMIT: Duration = Duration::from_secs(30);
 
 /// How long a launcher ended at the limit is given to be gone.
@@ -57,6 +61,14 @@ pub const AFTER_UPDATE_OPTION: &str = "--after-update";
 
 /// Waits for the launcher opening this copy, without treating the start as an update.
 pub const AFTER_LAUNCHER_OPTION: &str = "--after-launcher";
+
+/// The option a plain start of the game hands to the launcher, followed by the id of the game's
+/// process, which the launcher waits for before it checks for an update and plays.
+pub const AFTER_GAME_OPTION: &str = "--after-game";
+
+/// The option that starts a launcher as the new copy of an automatic update's hand-over, followed
+/// by the id of the process it waits for; the copy then plays.
+pub const PLAY_AFTER_UPDATE_OPTION: &str = "--play-after-update";
 
 /// The exit code a launcher ended at the limit is given on Windows.
 #[cfg(windows)]
@@ -107,7 +119,8 @@ pub enum Previous {
 /// Why a process still running at the limit was left running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Linger {
-    /// The file it runs is not known to be a launcher's: a program of the player's is never ended.
+    /// The file it runs is not known to be a launcher's, or was not asked about, as a wait for the
+    /// game never asks: a program of the player's is never ended.
     NotALauncher,
     /// The system would not let it be ended.
     NoRight,
@@ -127,7 +140,31 @@ pub enum Linger {
 /// knows is [`Previous::Gone`]. A Linux kernel without pidfd_open, before 5.3, cannot be asked
 /// safely, and the process is not waited for: [`Previous::Unknown`].
 pub fn wait_for_previous(pid: u32, limit: Duration, root: &Path) -> io::Result<Previous> {
-    previous(pid, limit, root, OwnStart::ThisProcess)
+    previous(pid, limit, OwnStart::ThisProcess, Ending::LauncherOf(root))
+}
+
+/// Waits up to [`PREVIOUS_WAIT_LIMIT`] for process `pid`, the game a plain start was handed over
+/// by, to exit, as [`wait_for_previous`] waits, with the same checks that it started before this
+/// one; but ends nothing. A process still running at the limit is left running, whatever file it
+/// runs, and is [`Previous::Lingering`] with [`Linger::NotALauncher`], since what it runs is never
+/// asked: the game is a program of the player's.
+pub fn wait_game(pid: u32) -> io::Result<Previous> {
+    wait_for_game(pid, PREVIOUS_WAIT_LIMIT)
+}
+
+/// [`wait_game`], up to `limit`.
+fn wait_for_game(pid: u32, limit: Duration) -> io::Result<Previous> {
+    previous(pid, limit, OwnStart::ThisProcess, Ending::Never)
+}
+
+/// What a wait does with a process that still runs at its limit.
+#[derive(Clone, Copy, Debug)]
+enum Ending<'a> {
+    /// Ends it when it may be ended and is a launcher of the installation in this folder, or a
+    /// launcher release file, as the new copy of a hand-over ends the launcher it replaced.
+    LauncherOf(&'a Path),
+    /// Leaves it running, whatever file it runs, as a launcher leaves the game it waits for.
+    Never,
 }
 
 /// The start time a wait compares its target's with.
@@ -140,10 +177,16 @@ enum OwnStart {
     TargetsTick,
 }
 
-/// [`wait_for_previous`] on Windows: OpenProcess, GetProcessTimes, WaitForSingleObject, and at the
-/// limit QueryFullProcessImageNameW and TerminateProcess.
+/// [`wait_for_previous`] and [`wait_game`] on Windows: OpenProcess, GetProcessTimes,
+/// WaitForSingleObject, and at the limit, when `ending` may end a launcher,
+/// QueryFullProcessImageNameW and TerminateProcess.
 #[cfg(windows)]
-fn previous(pid: u32, limit: Duration, root: &Path, own_start: OwnStart) -> io::Result<Previous> {
+fn previous(
+    pid: u32,
+    limit: Duration,
+    own_start: OwnStart,
+    ending: Ending<'_>,
+) -> io::Result<Previous> {
     let process = match platform::open_process(pid)? {
         platform::OpenedProcess::Open(process) => process,
         platform::OpenedProcess::Gone => return Ok(Previous::Gone),
@@ -165,6 +208,9 @@ fn previous(pid: u32, limit: Duration, root: &Path, own_start: OwnStart) -> io::
             waited: begun.elapsed(),
         });
     }
+    let Ending::LauncherOf(root) = ending else {
+        return Ok(Previous::Lingering(Linger::NotALauncher));
+    };
     // An image the system will not name is not known to be a launcher's.
     let is_launcher = platform::process_image(&process).is_ok_and(|image| {
         Platform::of_this_build().is_some_and(|platform| {
@@ -191,11 +237,16 @@ fn previous(pid: u32, limit: Duration, root: &Path, own_start: OwnStart) -> io::
     }
 }
 
-/// [`wait_for_previous`] on Linux: pidfd_open, whether the process is this one's parent and
-/// otherwise the start times in `/proc`, poll, and at the limit the file `/proc` names and
-/// pidfd_send_signal.
+/// [`wait_for_previous`] and [`wait_game`] on Linux: pidfd_open, whether the process is this one's
+/// parent and otherwise the start times in `/proc`, poll, and at the limit, when `ending` may end
+/// a launcher, the file `/proc` names and pidfd_send_signal.
 #[cfg(target_os = "linux")]
-fn previous(pid: u32, limit: Duration, root: &Path, own_start: OwnStart) -> io::Result<Previous> {
+fn previous(
+    pid: u32,
+    limit: Duration,
+    own_start: OwnStart,
+    ending: Ending<'_>,
+) -> io::Result<Previous> {
     let pidfd = match platform::pidfd_open(pid)? {
         platform::OpenedPid::Open(pidfd) => pidfd,
         platform::OpenedPid::Gone => return Ok(Previous::Gone),
@@ -236,6 +287,9 @@ fn previous(pid: u32, limit: Duration, root: &Path, own_start: OwnStart) -> io::
             waited: begun.elapsed(),
         });
     }
+    let Ending::LauncherOf(root) = ending else {
+        return Ok(Previous::Lingering(Linger::NotALauncher));
+    };
     // Still running, so the id is still this process's. A file Linux will not name, as it will not
     // for another account's process, is not known to be a launcher's.
     let is_launcher = fs::read_link(process.join(PROCESS_EXECUTABLE)).is_ok_and(|image| {
@@ -261,9 +315,10 @@ fn previous(pid: u32, limit: Duration, root: &Path, own_start: OwnStart) -> io::
     }
 }
 
-/// [`wait_for_previous`] on a system that cannot be asked whether a process runs.
+/// [`wait_for_previous`] and [`wait_game`] on a system that cannot be asked whether a process
+/// runs.
 #[cfg(not(any(windows, target_os = "linux")))]
-fn previous(_: u32, _: Duration, _: &Path, _: OwnStart) -> io::Result<Previous> {
+fn previous(_: u32, _: Duration, _: OwnStart, _: Ending<'_>) -> io::Result<Previous> {
     Ok(Previous::Unknown)
 }
 
@@ -691,10 +746,35 @@ pub fn hand_over(
     platform: Platform,
     env: Option<&[(OsString, OsString)]>,
 ) -> io::Result<u32> {
+    start_waiting_copy(root, platform, AFTER_UPDATE_OPTION, env)
+}
+
+/// Starts the launcher copy installed in the installation at `root`, for a launcher built for
+/// `platform`, as the new copy of an automatic update's hand-over, which plays once it has finished
+/// it: `<root>/<installed launcher> --play-after-update <the id of this process>`, started as
+/// [`hand_over`] starts its copy; and gives the id of the process it started, which is never
+/// waited for.
+pub fn hand_over_and_play(
+    root: &Path,
+    platform: Platform,
+    env: Option<&[(OsString, OsString)]>,
+) -> io::Result<u32> {
+    start_waiting_copy(root, platform, PLAY_AFTER_UPDATE_OPTION, env)
+}
+
+/// Starts the launcher copy at the top of the installation at `root`, for a launcher built for
+/// `platform`, with `option` and the id of this process after it, in `root` and with `env` as
+/// [`handover_command`] starts it; and gives the id of the process it started.
+fn start_waiting_copy(
+    root: &Path,
+    platform: Platform,
+    option: &str,
+    env: Option<&[(OsString, OsString)]>,
+) -> io::Result<u32> {
     let root = absolute_lexical(root)?;
     let program = root.join(installed_launcher_name(platform));
     let args = [
-        OsString::from(AFTER_UPDATE_OPTION),
+        OsString::from(option),
         OsString::from(process::id().to_string()),
     ];
     let command = handover_command(&program, &root, &args, env)?;
@@ -849,13 +929,13 @@ fn refused_copy(error: FilesError) -> io::Error {
     io::Error::new(kind, error)
 }
 
-/// The command [`hand_over`] and [`start_installed_launcher`] run, for `program` and `args`: by the
-/// program's absolute path, never through a shell, in `root`, with nothing to read and both output
-/// streams this process's own, and with `env`, each variable a name and its value, as its whole
-/// environment when given, else this process's environment as it is; on Linux with no descriptor
-/// past the standard three, and on Windows with no console window made, as [`handover_flags`]
-/// says. A program given by a relative path is refused, since which folder it would be found from
-/// is not certain.
+/// The command [`hand_over`], [`hand_over_and_play`] and [`start_installed_launcher`] run, for
+/// `program` and `args`: by the program's absolute path, never through a shell, in `root`, with
+/// nothing to read and both output streams this process's own, and with `env`, each variable a
+/// name and its value, as its whole environment when given, else this process's environment as it
+/// is; on Linux with no descriptor past the standard three, and on Windows with no console window
+/// made, as [`handover_flags`] says. A program given by a relative path is refused, since which
+/// folder it would be found from is not certain.
 pub(crate) fn handover_command(
     program: &Path,
     root: &Path,
@@ -932,10 +1012,11 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        AFTER_LAUNCHER_OPTION, AFTER_UPDATE_OPTION, Linger, Previous, RetiredSweep, at_the_limit,
-        hand_over, hand_over_installed_launcher, hand_over_needed, handover_command,
-        installed_launcher_command, is_installed_copy, is_launcher_image, start_installed_launcher,
-        started_before, sweep_retired, wait_for_previous, with_handover_starter,
+        AFTER_LAUNCHER_OPTION, AFTER_UPDATE_OPTION, Linger, PLAY_AFTER_UPDATE_OPTION, Previous,
+        RetiredSweep, at_the_limit, hand_over, hand_over_and_play, hand_over_installed_launcher,
+        hand_over_needed, handover_command, installed_launcher_command, is_installed_copy,
+        is_launcher_image, start_installed_launcher, started_before, sweep_retired, wait_for_game,
+        wait_for_previous, wait_game, with_handover_starter,
     };
     use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE, STATE_DIR};
@@ -960,6 +1041,14 @@ mod tests {
 
     /// The test a waiting child runs alone.
     const WAITER: &str = "handover::tests::handover_waiter";
+
+    /// The variable that makes a child of this test program wait for a game, as `<pid>:<limit in
+    /// milliseconds>`, and print what became of it after [`ANSWER`]. Unset, as in a run of the
+    /// tests, [`handover_game_waiter`] does nothing.
+    const GAME_WAIT: &str = "GDL_HANDOVER_GAME_WAIT";
+
+    /// The test a child waiting for a game runs alone.
+    const GAME_WAITER: &str = "handover::tests::handover_game_waiter";
 
     /// The variable that gives a waiting child's parent its installation folder.
     #[cfg(target_os = "linux")]
@@ -1197,6 +1286,24 @@ mod tests {
         write_line(&format!("{ANSWER}{}", answer_text(&answer)));
     }
 
+    /// A child's part of the hand-over tests that waits for a game, which does nothing unless
+    /// [`GAME_WAIT`] is set: waits for the process it names as a launcher the game handed a plain
+    /// start to waits for the game, and prints what became of it.
+    #[test]
+    fn handover_game_waiter() {
+        let Ok(given) = env::var(GAME_WAIT) else {
+            return;
+        };
+        let (pid, limit) = given
+            .split_once(':')
+            .expect("a wait for a game names a pid and a limit");
+        let pid = pid.parse().expect("a pid is a number");
+        let limit = Duration::from_millis(limit.parse().expect("a limit is in milliseconds"));
+        write_line(READY);
+        let answer = wait_for_game(pid, limit);
+        write_line(&format!("{ANSWER}{}", answer_text(&answer)));
+    }
+
     /// The wait the variable `variable` gives as `<pid>:<limit in milliseconds>:<installation
     /// folder>`, when it is set.
     fn wait_given(variable: &str) -> Option<(u32, Duration, PathBuf)> {
@@ -1246,7 +1353,12 @@ mod tests {
             return;
         };
         exited_unreaped(pid);
-        let answer = super::previous(pid, limit, &root, super::OwnStart::TargetsTick);
+        let answer = super::previous(
+            pid,
+            limit,
+            super::OwnStart::TargetsTick,
+            super::Ending::LauncherOf(&root),
+        );
         write_line(&format!("{ANSWER}{}", answer_text(&answer)));
     }
 
@@ -1480,6 +1592,7 @@ mod tests {
                 .args(["--exact", test, "--test-threads", "1"])
                 .env_remove(SLEEP)
                 .env_remove(WAIT)
+                .env_remove(GAME_WAIT)
                 .env(variable, value)
                 .stdin(Stdio::null());
             #[cfg(windows)]
@@ -1554,7 +1667,22 @@ mod tests {
                 limit.as_millis(),
                 root.display()
             );
-            let mut waiter = Started::start(&env::current_exe().unwrap(), WAITER, WAIT, &given);
+            Started::answer_of(WAITER, WAIT, &given)
+        }
+
+        /// Starts this test program as a waiter for `game` up to `limit`, as a launcher the game
+        /// handed a plain start to waits for it, once [`START_TICK_GAP`] has passed, and gives
+        /// what it printed of it.
+        fn wait_for_game(game: &Started, limit: Duration) -> String {
+            thread::sleep(START_TICK_GAP);
+            let given = format!("{}:{}", game.child.id(), limit.as_millis());
+            Started::answer_of(GAME_WAITER, GAME_WAIT, &given)
+        }
+
+        /// Starts this test program running the waiter `test` alone, with the variable `variable`
+        /// set to `given`, and gives what it printed after [`ANSWER`] once it has ended well.
+        fn answer_of(test: &str, variable: &str, given: &str) -> String {
+            let mut waiter = Started::start(&env::current_exe().unwrap(), test, variable, given);
             let answer = waiter.line_starting(ANSWER);
             let status = waiter.ended();
             assert!(status.success(), "{status}: {:?}", waiter.seen);
@@ -2095,6 +2223,46 @@ mod tests {
         let answer = Started::wait_for(&sleeper, SHORT_LIMIT, dir.path());
         assert_eq!(answer, "lingering notALauncher", "{:?}", sleeper.seen);
         assert!(sleeper.ended_within(Duration::ZERO).is_none());
+    }
+
+    #[test]
+    fn after_game_never_ends_a_launcher_it_waits_for() {
+        // A launcher the game handed its start to waits for the game, and leaves whatever still
+        // runs at the limit running: even the installation's launcher copy, which the wait for a
+        // launcher an update replaced ends.
+        let _one = crate::one_test_child();
+        let dir = installation();
+        let copy = launcher_copy_in(dir.path());
+        let mut sleeper = Started::sleeper_at(&copy, LONG_SLEEP);
+        let answer = Started::wait_for_game(&sleeper, SHORT_LIMIT);
+        assert_eq!(answer, "lingering notALauncher", "{:?}", sleeper.seen);
+        assert!(
+            sleeper.ended_within(Duration::ZERO).is_none(),
+            "{:?}",
+            sleeper.seen
+        );
+        // The same process, waited for as the launcher an update replaced, is ended.
+        let answer = Started::wait_for(&sleeper, SHORT_LIMIT, dir.path());
+        assert_eq!(answer, "ended", "{:?}", sleeper.seen);
+        assert_ended(&mut sleeper);
+        remove_copy(&copy);
+    }
+
+    #[test]
+    fn the_game_s_wait_keeps_the_identity_checks() {
+        // This process cannot have started before itself: it is not waited for, and nothing is
+        // ended.
+        let begun = Instant::now();
+        let answer = wait_game(std::process::id()).unwrap();
+        assert!(
+            matches!(answer, Previous::Newer | Previous::Unknown),
+            "{answer:?}"
+        );
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            begun.elapsed()
+        );
     }
 
     /// An installation of the launcher's first release for this platform in a folder of the test's
@@ -2672,6 +2840,11 @@ mod tests {
     #[test]
     fn an_installed_hand_over_waits_for_its_caller_with_the_captured_environment() {
         assert_waiting_copy(hand_over_installed_launcher, AFTER_LAUNCHER_OPTION);
+    }
+
+    #[test]
+    fn hand_over_and_play_starts_the_copy_with_the_play_option() {
+        assert_waiting_copy(hand_over_and_play, PLAY_AFTER_UPDATE_OPTION);
     }
 
     type CopyStarter = fn(&Path, Platform, Option<&[(OsString, OsString)]>) -> io::Result<u32>;

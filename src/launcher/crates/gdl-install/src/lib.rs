@@ -1,8 +1,9 @@
 //! The install folder: its receipt, payload policy, embedded sections, lock and probes; installing
 //! the game and the fingerprints its disc's files are held to, updating it and the launcher, the
-//! hand-over to the launcher copy an update put in place and starting that copy on its own,
-//! recovering interrupted work, the expansions and where the game finds their maps, the disc icon,
-//! the launch settings the game reads and launching; and the proxy the system's settings name.
+//! hand-over to the launcher copy an update put in place and starting that copy on its own, the
+//! wait for a game that handed its start to the launcher, recovering interrupted work, the
+//! expansions and where the game finds their maps, the disc icon, the launch settings the game
+//! reads and launching; and the proxy the system's settings name.
 //! Only its `platform` module may call the OS directly.
 #![deny(unsafe_code)]
 
@@ -57,10 +58,11 @@ pub use folder::{
 #[cfg(feature = "test-hooks")]
 pub use handover::with_handover_starter;
 pub use handover::{
-    AFTER_LAUNCHER_OPTION, AFTER_UPDATE_OPTION, ENDED_WAIT_LIMIT, Linger, PREVIOUS_WAIT_LIMIT,
-    Previous, RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RetiredSweep, hand_over,
+    AFTER_GAME_OPTION, AFTER_LAUNCHER_OPTION, AFTER_UPDATE_OPTION, ENDED_WAIT_LIMIT, Linger,
+    PLAY_AFTER_UPDATE_OPTION, PREVIOUS_WAIT_LIMIT, Previous, RETIRED_DELETE_INTERVAL,
+    RETIRED_DELETE_WINDOW, RetiredSweep, hand_over, hand_over_and_play,
     hand_over_installed_launcher, hand_over_needed, is_installed_copy, start_installed_launcher,
-    sweep_retired, wait_for_previous,
+    sweep_retired, wait_for_previous, wait_game,
 };
 pub use hold::HOLD_POLL;
 pub use host::{Unsupported, host_supported};

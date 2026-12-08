@@ -1,5 +1,6 @@
-//! The shared rules for finishing a launcher hand-over, deciding when a recovery hands over,
-//! and sweeping the web-view profiles of other launcher versions.
+//! The shared rules for finishing a launcher hand-over, reading the starts a launcher is handed by
+//! another launcher or by the game, deciding when a recovery hands over, and sweeping the web-view
+//! profiles of other launcher versions.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, Metadata};
@@ -10,10 +11,10 @@ use std::{env, process};
 
 use gdl_files::{FilesError, UserFolder};
 use gdl_install::{
-    AFTER_LAUNCHER_OPTION, AFTER_UPDATE_OPTION, FolderError, InstallFolder, LockError,
-    PREVIOUS_WAIT_LIMIT, Previous, RETIRED_DELETE_INTERVAL, RETIRED_DELETE_WINDOW, RecoverError,
-    Recovered, RetiredSweep, UpdateRecovery, installed_launcher_name, is_installed_copy,
-    wait_for_previous,
+    AFTER_GAME_OPTION, AFTER_LAUNCHER_OPTION, AFTER_UPDATE_OPTION, FolderError, InstallFolder,
+    LockError, PLAY_AFTER_UPDATE_OPTION, PREVIOUS_WAIT_LIMIT, Previous, RETIRED_DELETE_INTERVAL,
+    RETIRED_DELETE_WINDOW, RecoverError, Recovered, RetiredSweep, UpdateRecovery,
+    installed_launcher_name, is_installed_copy, wait_for_previous,
 };
 use gdl_release::{Platform, Version};
 
@@ -45,6 +46,19 @@ pub fn after_update_args(args: &[OsString]) -> Option<u32> {
 /// The predecessor for a normal installation opening that waits for the current launcher.
 pub fn after_launcher_args(args: &[OsString]) -> Option<u32> {
     predecessor_args(args, AFTER_LAUNCHER_OPTION)
+}
+
+/// The game's id when `args` is exactly `--after-game <pid>` and names another process: a plain
+/// start of the game, handed to the launcher to check for an update and then play.
+pub fn after_game_args(args: &[OsString]) -> Option<u32> {
+    predecessor_args(args, AFTER_GAME_OPTION)
+}
+
+/// The predecessor's id when `args` is exactly `--play-after-update <pid>` and names another
+/// process: the copy an automatic update put in place, which plays once it has finished the
+/// hand-over.
+pub fn play_after_update_args(args: &[OsString]) -> Option<u32> {
+    predecessor_args(args, PLAY_AFTER_UPDATE_OPTION)
 }
 
 fn predecessor_args(args: &[OsString], expected: &str) -> Option<u32> {
@@ -269,13 +283,34 @@ mod tests {
     use gdl_release::{Platform, Version};
 
     use super::{
-        AfterUpdate, ProfileSwept, after_launcher_args, after_update_args, sweep_profile,
-        sweep_profiles, sweep_retired, wait_previous,
+        AfterUpdate, ProfileSwept, after_game_args, after_launcher_args, after_update_args,
+        play_after_update_args, sweep_profile, sweep_profiles, sweep_retired, wait_previous,
     };
     use crate::extraction::vectors::not_unicode;
 
     /// The launcher version whose profile the tests keep.
     const RUNNING: &str = "1.0.0-beta";
+
+    /// The names the launcher and the game both spell, the option the game hands its start over
+    /// with among them.
+    const VECTORS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../tests/scripts/data/launcher/launch-ini-vectors.json"
+    ));
+
+    /// A reader of the arguments a launcher may be started with to wait for another process.
+    type StartArgs = fn(&[OsString]) -> Option<u32>;
+
+    /// Every such start: its option and the reader that takes it.
+    const STARTS: [(&str, StartArgs); 4] = [
+        (gdl_install::AFTER_UPDATE_OPTION, after_update_args),
+        (gdl_install::AFTER_LAUNCHER_OPTION, after_launcher_args),
+        (gdl_install::AFTER_GAME_OPTION, after_game_args),
+        (
+            gdl_install::PLAY_AFTER_UPDATE_OPTION,
+            play_after_update_args,
+        ),
+    ];
 
     fn running() -> Version {
         Version::parse(RUNNING).unwrap()
@@ -305,6 +340,64 @@ mod tests {
             after_update_args(&[gdl_install::AFTER_LAUNCHER_OPTION.into(), pid.into()]),
             None
         );
+    }
+
+    #[test]
+    fn after_game_args_take_exactly_the_option_and_another_pid() {
+        assert_predecessor_args(gdl_install::AFTER_GAME_OPTION, after_game_args);
+        assert_only_its_own(gdl_install::AFTER_GAME_OPTION, after_game_args);
+    }
+
+    #[test]
+    fn play_after_update_args_likewise() {
+        assert_predecessor_args(
+            gdl_install::PLAY_AFTER_UPDATE_OPTION,
+            play_after_update_args,
+        );
+        assert_only_its_own(
+            gdl_install::PLAY_AFTER_UPDATE_OPTION,
+            play_after_update_args,
+        );
+    }
+
+    #[test]
+    fn the_after_game_option_is_the_shared_vectors_name() {
+        let vectors: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+        let named = vectors["names"]["afterGameOption"]
+            .as_str()
+            .expect("the shared vectors name the option");
+        assert_eq!(named, gdl_install::AFTER_GAME_OPTION);
+        // The game's own spelling, with its id after it, is the start the launcher takes.
+        let pid = another_pid();
+        assert_eq!(
+            after_game_args(&[named.into(), pid.to_string().into()]),
+            Some(pid)
+        );
+    }
+
+    /// A process id that is not this process's own.
+    fn another_pid() -> u32 {
+        std::process::id().checked_add(1).unwrap_or(1)
+    }
+
+    /// Checks that `parse` takes no other start's option, and that no other start's reader takes
+    /// `option`, its own.
+    #[track_caller]
+    fn assert_only_its_own(option: &str, parse: StartArgs) {
+        let pid = OsString::from(another_pid().to_string());
+        for (other, other_parse) in STARTS {
+            let own = other == option;
+            assert_eq!(
+                parse(&[other.into(), pid.clone()]).is_some(),
+                own,
+                "{option}'s reader given {other}"
+            );
+            assert_eq!(
+                other_parse(&[option.into(), pid.clone()]).is_some(),
+                own,
+                "{other}'s reader given {option}"
+            );
+        }
     }
 
     fn assert_predecessor_args(option: &str, parse: fn(&[OsString]) -> Option<u32>) {

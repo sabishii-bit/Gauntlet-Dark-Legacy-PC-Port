@@ -271,7 +271,9 @@ pub fn open_own_file() -> OwnFile {
 }
 
 /// Whether any argument selects a headless mode, even when its arguments are misused, so the
-/// caller can attach a console before dispatch without starting the mode.
+/// caller can attach a console before dispatch without starting the mode. The starts only the
+/// window takes, `--after-launcher`, `--after-game` and `--play-after-update` with a process id,
+/// select none.
 pub fn is_headless(args: &[OsString]) -> bool {
     mode_of(args).is_some()
 }
@@ -4535,6 +4537,24 @@ mod tests {
         }
         let ran = run_release(&[not_unicode()]);
         assert_eq!(ran.code, None, "{ran:?}");
+    }
+
+    #[test]
+    fn the_window_s_own_starts_are_no_headless_run() {
+        // The window takes these before any headless mode; the headless program, which knows none
+        // of them, answers them with its usage line, as it answers arguments that ask for no mode.
+        for option in [
+            gdl_install::AFTER_LAUNCHER_OPTION,
+            gdl_install::AFTER_GAME_OPTION,
+            gdl_install::PLAY_AFTER_UPDATE_OPTION,
+        ] {
+            let args = [option, "1"];
+            let native: Vec<_> = args.iter().map(OsString::from).collect();
+            assert!(!is_headless(&native), "{args:?}");
+            let ran = run_release(&args);
+            assert_eq!(ran.code, None, "{args:?}: {ran:?}");
+            assert_eq!((ran.out.as_str(), ran.err.as_str()), ("", ""), "{args:?}");
+        }
     }
 
     #[test]
