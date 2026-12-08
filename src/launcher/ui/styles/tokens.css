@@ -61,7 +61,7 @@
   --size-title: clamp(32px, calc(42 * var(--t)), 42px);
   --size-w1-top: clamp(42px, calc(64 * var(--t)), 64px);
   --size-w1-bottom: clamp(25px, calc(34 * var(--t)), 34px);
-  --size-w1-install: clamp(28px, calc(40 * var(--t)), 40px);
+  --size-w1-install: clamp(24px, calc(30 * var(--t)), 30px);
   --size-install: clamp(28px, calc(38 * var(--t)), 38px);
   --size-play: clamp(46px, calc(100 * var(--t) - 16px), 84px);
   --size-play-notice: clamp(34px, calc(120 * var(--t) - 46px), 74px);

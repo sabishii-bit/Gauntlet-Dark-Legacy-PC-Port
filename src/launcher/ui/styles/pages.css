@@ -5,11 +5,11 @@
 }
 
 :root {
-  /* Welcome's one choice stands a little under its title. */
+  /* Welcome's one choice stands clear of its title, and smaller, so the two never read as one name. */
   --w1-subtitle-gap: .14em;
   --w1-top-track: .08em;
   --w1-bottom-track: .09em;
-  --w1-choices-gap: clamp(6px, calc(14 * var(--t)), 14px);
+  --w1-choices-gap: clamp(18px, calc(46 * var(--t)), 46px);
   --w1-install-gap: clamp(4px, calc(10 * var(--t)), 10px);
   --w1-install-pad: clamp(14px, calc(24 * var(--t)), 24px);
   --w1-install-bottom: clamp(3px, calc(6 * var(--t)), 6px);
@@ -59,6 +59,8 @@
   --home-gap-game: clamp(6px, calc(10 * var(--u)), 10px);
   --home-bottom: clamp(0px, calc(26 * var(--u) - 12px), 14px);
   --ready-gap: .6em;
+  --ready-line-gap: .25em;
+  --ready-mark-gap: .45em;
   /* Reports and release notes share a quiet reading column with distinct sections. */
   --report-gap: .6em;
   --report-action-gap: 1em;
@@ -100,6 +102,11 @@
 .gdl-w4 { display: flex; flex-direction: column; gap: var(--ready-gap); min-width: 0; text-align: center; }
 .gdl-w4 p { margin: 0; }
 .gdl-w4 .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+/* What the installation holds, one to a line: its mark, its name and, when it is not plainly there, its state. */
+.gdl-ready-lines { align-self: center; display: flex; flex-direction: column; gap: var(--ready-line-gap); margin: 0; padding: 0; list-style: none; text-align: left; }
+.gdl-ready-line { display: flex; align-items: baseline; gap: var(--ready-mark-gap); font-size: var(--size-body); line-height: 1.2; }
+.gdl-ready-line > .gdl-mark { flex: none; align-self: center; }
+.gdl-ready-stamp { margin-left: var(--ready-mark-gap); }
 
 /* Space separates Home's notice, Play and locations as parts of one menu. */
 .gdl-w5 { flex: 1 0 auto; display: flex; flex-direction: column; min-width: 0; }
@@ -166,6 +173,10 @@ span.gdl-status { cursor: default; }
 
 /* Install's flexible blank space is shared above and below its choices. */
 .gdl-w2 { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+/* Install holds a line for the disc image, each expansion and the folder, and a checkbox under
+   them, so its lines' words stand smaller than a page's single line and their names share a width. */
+.gdl-w2 { --size-step: clamp(17px, calc(22 * var(--t)), 22px); --size-step-item: clamp(24px, calc(25 * var(--t)), 25px); --step-name: 9.7em; }
+.gdl-w2-said > .gdl-toggle-field { align-items: flex-start; margin-top: var(--step-row-gap); }
 .gdl-scroll:has(.gdl-w2) { --pad-l: var(--w2-left-pad); --pad-r: var(--w2-right-pad); }
 .gdl-scroll:has(.gdl-w2) .gdl-scroller { padding-top: var(--w2-content-top); padding-bottom: var(--w2-content-bottom); }
 .gdl-w2 p { margin: 0; }

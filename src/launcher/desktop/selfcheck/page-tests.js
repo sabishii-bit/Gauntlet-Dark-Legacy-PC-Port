@@ -1487,7 +1487,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   await test("home.all_ready_and_home_views_have_words_without_native_work", async () => {
     const before = ipc.calls().length;
     const views = states.filter(view => ["W4", "W5"].includes(view.page));
-    equal(views.filter(view => view.page === "W4").length, 5);
+    equal(views.filter(view => view.page === "W4").length, 8);
     equal(views.filter(view => view.page === "W5").length, 14);
     for (const view of views) {
       await window.gdlCheck.show(view);
@@ -1513,10 +1513,49 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       assert(root().textContent.includes(words(key, { version: dom.A.version(version) })),
         `${view.id} lost its completion sentence`);
       equal(root().querySelector("h1 .gdl-marble").textContent, words("page.w4.title"));
-      const paths = [...root().querySelectorAll(".gdl-path")].map(node => node.textContent);
-      assert(paths.includes(view.folder.folders.settings), "Settings changed the session's supplied path");
-      assert(paths.includes(view.folder.folders.saves), "Saves changed the session's supplied path");
     }
+  });
+
+  await test("ready.each_line_marks_what_the_installation_holds_and_no_path_is_shown", async () => {
+    for (const view of states.filter(value => value.page === "W4")) {
+      await window.gdlCheck.show(view);
+      const expected = [words("page.w4.line.game")];
+      if (view.session.expansionsShown) for (const card of view.cards) {
+        const name = words("page.w4.line.expansion", { expansion: dom.A.value("expansion", card.expansion) });
+        expected.push(card.state === "on" ? name : `${name}${words(`card.state.${card.state}.stamp`)}`);
+      }
+      const lines = [...root().querySelectorAll("#w4-held > .gdl-ready-line")];
+      equal(lines.map(line => line.textContent), expected);
+      for (const line of lines) equal(line.querySelectorAll("svg.gdl-mark").length, 1);
+      // The locations are gone: Ready names what is installed, not where its saves and settings lie.
+      equal(root().querySelector(".gdl-rows"), null);
+      equal(root().querySelectorAll(".gdl-path").length, 0);
+      equal(Boolean(action("w4-automatic")), Boolean(view.folder.automaticUpdates));
+      for (const entry of view.notAdded ?? []) {
+        const line = document.getElementById(`w4-${entry.expansion}-failed`);
+        assert(line.textContent.includes(words("page.w4.notAdded", { expansion: dom.A.value("expansion", entry.expansion) })),
+          "An expansion the install could not add is not named");
+        assert(line.textContent.includes(words([`error.${entry.error.code}.${entry.error.rule}.title`,
+          `error.${entry.error.code}.title`])), "An expansion that was not added lost its reason");
+      }
+    }
+    equal(states.filter(value => value.page === "W4" && value.notAdded).length, 1);
+  });
+
+  await test("ready.the_automatic_updates_choice_is_set_from_ready", async () => {
+    const calls = [];
+    const folder = pathOf(installed);
+    const off = { ...copy(installed.folder), automaticUpdates: { on: false, canChange: true } };
+    await mounted(ready, installed, { bridge: { call: async (name, args) => {
+      calls.push({ name, args });
+      return name === "launch_settings_set" ? off : null;
+    } } }, async host => {
+      equal(action("w4-automatic", host).getAttribute("aria-checked"), "true");
+      action("w4-automatic", host).click();
+      await settled();
+      equal(calls, [{ name: "launch_settings_set", args: { folder, automaticUpdates: false } }]);
+      equal(action("w4-automatic").getAttribute("aria-checked"), "false");
+    });
   });
 
   await test("ready.probe_diagnostics_stay_in_distinct_details_disclosures", async () => {
@@ -1551,13 +1590,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       calls.push({ name, args });
       return name === "game_launch" ? { state: "running", folder, pid: 41, startedAt: "synthetic" } : null;
     } } }, async host => {
-      for (const id of ["w4-open-saves", "w4-open-settings", "w4-open-folder", "w4-play"]) {
+      for (const id of ["w4-open-folder", "w4-play"]) {
         action(id, host).click();
         await settled();
       }
       equal(calls, [
-        { name: "open_location", args: { kind: "saves", folder } },
-        { name: "open_location", args: { kind: "settings", folder } },
         { name: "open_location", args: { kind: "gameFolder", folder } },
         { name: "game_launch", args: { folder } },
       ]);
@@ -1574,7 +1611,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       equal(controller.snapshot().ready, false);
       await controller.start();
       await controller.start();
-      equal(calls, [{ name: "folder_open", args: { path: fresh.path, purpose: "installation" } }]);
+      equal(calls, [{ name: "folder_open", args: { path: fresh.path, purpose: "installation" } },
+        { name: "expansions_status", args: { folder: fresh.path } }]);
       equal(store.state.folder, fresh);
       equal(store.state.job.finished.result, result);
       equal(controller.snapshot().ready, true);
@@ -1657,7 +1695,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   });
 
   await test("home.only_the_expansion_flag_adds_navigation_and_home_owns_its_bar", async () => {
-    for (const id of ["w5-launch", "w5-expansions-shown"]) {
+    for (const id of ["w5-launch", "w5-expansions-hidden"]) {
       const view = states.find(value => value.id === id);
       await window.gdlCheck.show(view);
       const bar = root().querySelector("main > .gdl-bar");
@@ -2125,12 +2163,64 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       await settled();
       store.set({});
       await settled();
+      // The installation keeps itself up to date, so the launcher file it was offered is planned at once.
       equal(calls, [
         { name: "disc_icon", args: { folder: pathOf(launch) } },
         { name: "update_check", args: { folder: pathOf(launch), force: false } },
+        { name: "plan_update", args: { folder: pathOf(launch), from: "offered" } },
       ]);
       equal(store.state.update, offered);
     }, { checking: false });
+  });
+
+  await test("home.an_installation_that_updates_itself_applies_the_offer_once_when_the_launcher_starts", async () => {
+    const view = states.find(value => value.id === "w5-update-release");
+    const folder = pathOf(view);
+    const offer = view.update.offer;
+    const plan = { planId: "synthetic-update", folder, from: view.update.installed, to: offer.version,
+      source: { kind: "release", tag: offer.tag, downloadBytes: offer.downloadBytes }, phases: [] };
+    const starting = () => {
+      const calls = [];
+      return { calls, bridge: { channel: onmessage => ({ onmessage }), call: async (name, args) => {
+        calls.push(name === "job_start" ? { name, args: { planId: args.planId } } : { name, args });
+        if (name === "plan_update") return copy(plan);
+        if (name === "job_start") return { jobId: "synthetic-update-job" };
+        return null;
+      } } };
+    };
+    const applied = [
+      { name: "disc_icon", args: { folder } },
+      { name: "plan_update", args: { folder, from: "auto" } },
+      { name: "job_start", args: { planId: "synthetic-update" } },
+    ];
+    const first = starting();
+    await controlled(view, null, async ({ controller, routes }) => {
+      assert(view.folder.automaticUpdates.on && view.folder.canChange, "The fixture does not update itself");
+      await controller.start();
+      equal(first.calls, applied);
+      equal(routes, [{ id: "w3", params: undefined }]);
+      equal([store.state.job.jobId, store.state.job.kind, store.state.job.from], ["synthetic-update-job", "update", "w8"]);
+      // Home opened again in the same run leaves the same offer to What's new.
+      store.set({ job: null });
+      const again = home.createController({ checking: false, bridge: first.bridge, navigate: () => routes.push("again") });
+      try { await again.start(); } finally { again.dispose(); }
+      equal(first.calls, [...applied, { name: "disc_icon", args: { folder } }]);
+      equal(routes.length, 1);
+    }, { checking: false, bridge: first.bridge });
+    for (const change of ["off", "locked", "running"]) {
+      const quiet = copy(view);
+      if (change === "off") quiet.folder.automaticUpdates.on = false;
+      if (change === "locked") quiet.folder.canChange = false;
+      if (change === "running") quiet.game = quiet.session.game = copy(states.find(value => value.id === "w5-game-running").game);
+      quiet.session.start = copy(quiet.folder);
+      const held = starting();
+      await controlled(quiet, null, async ({ controller, routes }) => {
+        await controller.start();
+        equal(held.calls, [{ name: "disc_icon", args: { folder } }]);
+        equal(routes, []);
+        equal(store.state.job, null);
+      }, { checking: false, bridge: held.bridge });
+    }
   });
 
   await test("home.a_newer_update_event_wins_over_an_older_check_reply", async () => {
@@ -2877,6 +2967,109 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
     }
   });
 
+  await test("task.an_install_goes_on_to_its_automatic_choice_and_each_dump_without_leaving_the_scroll", async () => {
+    const finished = copy(states.find(view => view.id === "w4-installed").events.find(event => event.kind === "finished"));
+    const fits = copy(states.find(view => view.id === "w7-fits").expansionPlan);
+    const short = copy(states.find(view => view.id === "w7-short").expansionPlan);
+    const folder = "/synthetic/installed";
+    const calls = [];
+    let refusals = 2;
+    const bridge = { channel: onmessage => ({ onmessage }), call: async (name, args) => {
+      calls.push({ name, args: name === "job_start" ? { planId: args.planId } : args });
+      if (name === "launch_settings_set") return null;
+      if (name === "plan_expansion") return args.platform === "n64" ? short
+        : { ...fits, expansion: "dreamcast", planId: "synthetic-dreamcast" };
+      assert(name === "job_start", `What follows an install started ${name}`);
+      // The install's own job still holds the window's place for a moment after its end.
+      if (refusals-- > 0) throw { code: "internal", rule: "jobRunning", args: {}, actions: [], detail: "synthetic" };
+      return { jobId: "synthetic-next" };
+    } };
+    await controlled(install, null, async ({ sync, routes }) => {
+      store.set({ install: { ...store.state.install, follow: { jobId: store.state.job.jobId, folder, automatic: false,
+        queue: [{ slot: "n64", path: "/synthetic/legends.z64" }, { slot: "dreamcast", path: "/synthetic/legends.gdi" }],
+        failures: {}, result: null, reading: null } } });
+      await sync({ finished });
+      const deadline = performance.now() + 5000;
+      while (store.state.job.jobId !== "synthetic-next" && performance.now() < deadline) {
+        await new Promise(resolve => { setTimeout(resolve, 20); });
+      }
+      equal(calls, [
+        { name: "launch_settings_set", args: { folder, automaticUpdates: false } },
+        { name: "plan_expansion", args: { folder, platform: "n64", source: "/synthetic/legends.z64" } },
+        { name: "plan_expansion", args: { folder, platform: "dreamcast", source: "/synthetic/legends.gdi" } },
+        { name: "job_start", args: { planId: "synthetic-dreamcast" } },
+        { name: "job_start", args: { planId: "synthetic-dreamcast" } },
+        { name: "job_start", args: { planId: "synthetic-dreamcast" } },
+      ]);
+      equal(routes, []);
+      const job = store.state.job;
+      equal([job.jobId, job.kind, job.from, job.folder, job.finished], ["synthetic-next", "expansionInstall", "w4", folder, null]);
+      const follow = store.state.install.follow;
+      equal([follow.jobId, follow.active, follow.queue, follow.automatic, follow.reading],
+        ["synthetic-next", "dreamcast", [], null, null]);
+      equal(follow.result, finished.result);
+      // An expansion with no room is kept for Ready to say and stops neither the other nor the game.
+      equal(Object.keys(follow.failures), ["n64"]);
+      equal(follow.failures.n64.code, "space.insufficient");
+    }, { bridge });
+  });
+
+  await test("task.an_expansion_that_followed_an_install_ends_at_ready_whatever_became_of_it", async () => {
+    const view = states.find(value => value.id === "w3-expansion-install");
+    const card = copy(states.find(value => value.id === "w6-on").cards[1]);
+    const added = { kind: "finished", outcome: "succeeded", changes: "committed",
+      result: { kind: "expansionInstalled", expansion: "dreamcast", change: "add", tree: "extracted", card, notices: [] } };
+    const refused = copy(states.find(value => value.id === "w3-failed").events.find(event => event.kind === "finished"));
+    const stopped = { kind: "finished", outcome: "cancelled", changes: "rolledBack" };
+    for (const finished of [added, refused, stopped]) {
+      await controlled(view, () => { throw new Error("The last expansion started more work"); },
+        async ({ controller, sync, routes }) => {
+          const queue = finished === stopped ? [{ slot: "n64", path: "/synthetic/never-read.z64" }] : [];
+          store.set({ install: { ...store.state.install, follow: { jobId: store.state.job.jobId, folder: "/synthetic/installed",
+            automatic: null, queue, failures: {}, result: { kind: "installed" }, reading: null, active: "dreamcast" } } });
+          await sync({ finished });
+          await settled();
+          if (finished === added) {
+            equal(routes.map(route => route.id), ["w4"]);
+            equal(store.state.install.follow.failures, {});
+            return;
+          }
+          // A failed or stopped expansion waits on its scroll; Continue then goes on, never back to its dump.
+          equal(routes, []);
+          equal(Object.keys(store.state.install.follow.failures), ["dreamcast"]);
+          equal(store.state.install.follow.queue, []);
+          controller.continue();
+          await settled();
+          equal(routes.map(route => route.id), ["w4"]);
+        });
+    }
+  });
+
+  await test("task.a_dump_read_after_the_install_is_said_on_the_scroll_and_its_failure_offers_no_return", async () => {
+    const finished = copy(states.find(view => view.id === "w4-installed").events.find(event => event.kind === "finished"));
+    await rendered(install, async () => null, async () => {
+      const follow = { jobId: store.state.job.jobId, folder: "/synthetic/installed", automatic: null, queue: [],
+        failures: {}, result: finished.result, reading: "n64" };
+      store.set({ job: { ...store.state.job, finished }, install: { ...store.state.install, follow } });
+      await settled();
+      equal(document.getElementById("w3-reading").textContent, words("page.w7.reading"));
+      store.set({ install: { ...store.state.install, follow: { ...follow, reading: null } } });
+      await settled();
+      equal(document.getElementById("w3-reading"), null);
+    });
+    const failed = states.find(view => view.id === "w3-failed");
+    await rendered(failed, async () => null, async () => {
+      const error = store.state.job.finished.error;
+      assert(error.actions.includes("retry"), "The fixture offers no return to its page");
+      assert(root().querySelector('[data-focus="w3-error-retry"]'), "A failure of its own page lost its return");
+      store.set({ install: { ...store.state.install, follow: { jobId: store.state.job.jobId, folder: "/synthetic/installed",
+        automatic: null, queue: [], failures: {}, result: null, reading: null, active: "n64" } } });
+      await settled();
+      equal(root().querySelector('[data-focus="w3-error-retry"]'), null);
+      assert(root().querySelector('[data-focus="w3-continue"]'), "A followed expansion's failure cannot go on");
+    });
+  });
+
   await test("task.expansion_results_keep_the_returned_card_and_the_other_expansion", async () => {
     const oldCards = copy(states.find(view => view.id === "w6-on").cards);
     const card = { ...oldCards[0], state: "off", trees: ["extracted.off"], used: null };
@@ -3312,7 +3505,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     assert([...root().querySelectorAll(".gdl-path")].some(node => node.textContent === empty.install.path),
       "Dragging hid the destination");
     assert(button("page.w2.folder.change"), "Dragging removed the destination chooser");
-    equal(button("page.w2.disc.choose"), undefined);
+    equal(root().querySelector('[data-focus="choose-source"]'), null);
   });
 
   await test("install.file_refusals_say_what_to_use_without_a_which_link", async () => {
@@ -3648,31 +3841,34 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     }
   });
 
-  await test("install.first_forwarded_and_dropped_paths_are_read_once", async () => {
+  await test("install.forwarded_and_dropped_paths_are_each_read_once", async () => {
     await controlled({}, (name, args) => {
       if (name === "install_inspect") return status(args.path);
       if (name === "source_identify") return source(args.path);
       if (name === "plan_install") return plan(args.folder);
       throw new Error(`Unexpected command ${name}`);
     }, async ({ calls }) => {
-      store.event("open-paths", { paths: ["/synthetic/first.iso", "/synthetic/ignored.iso"], from: "secondStart" });
+      store.event("open-paths", { paths: ["/synthetic/first.iso", "/synthetic/second.iso"], from: "secondStart" });
       await settled();
       await settled();
       store.event("tauri://drag-enter", { paths: ["/synthetic/drop.iso"], position: { x: 1, y: 2 } });
-      store.event("tauri://drag-drop", { paths: ["/synthetic/drop.iso", "/synthetic/ignored-drop.iso"], position: { x: 1, y: 2 } });
+      store.event("tauri://drag-drop", { paths: ["/synthetic/drop.iso", "/synthetic/second-drop.iso"], position: { x: 1, y: 2 } });
       await settled();
       await settled();
       redraw();
       await settled();
+      // Every file finds its own line, so each is read, in the order it was given.
       equal(calls.filter(call => call.name === "source_identify"), [
         { name: "source_identify", args: { path: "/synthetic/first.iso", slot: "gamecube" } },
+        { name: "source_identify", args: { path: "/synthetic/second.iso", slot: "gamecube" } },
         { name: "source_identify", args: { path: "/synthetic/drop.iso", slot: "gamecube" } },
+        { name: "source_identify", args: { path: "/synthetic/second-drop.iso", slot: "gamecube" } },
       ]);
       equal(store.state.install.dragging, false);
     }, { checking: false });
   });
 
-  await test("install.entry_reads_only_the_first_native_forwarded_path", async () => {
+  await test("install.entry_reads_each_native_forwarded_path", async () => {
     await controlled({}, (name, args) => {
       if (name === "source_identify") return source(args.path);
       if (name === "plan_install") return plan(args.folder);
@@ -3681,10 +3877,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       await settled();
       await settled();
       equal(calls.filter(call => call.name === "source_identify"),
-        [{ name: "source_identify", args: { path: "/synthetic/entry.iso", slot: "gamecube" } }]);
+        [{ name: "source_identify", args: { path: "/synthetic/entry.iso", slot: "gamecube" } },
+          { name: "source_identify", args: { path: "/synthetic/second.iso", slot: "gamecube" } }]);
       equal(store.state.session.paths, []);
     }, { checking: false, beforeMount: () => store.set({ session: { ...store.state.session,
-      paths: ["/synthetic/entry.iso", "/synthetic/ignored.iso"] } }) });
+      paths: ["/synthetic/entry.iso", "/synthetic/second.iso"] } }) });
   });
 
   await test("install.the_default_folder_comes_from_native_code", async () => {
@@ -3714,12 +3911,16 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     });
   });
 
-  await test("install.wrong_slot_handover_is_gated_by_the_visible_expansions", async () => {
+  await test("install.a_wrong_slot_dump_moves_to_its_own_line_only_where_expansions_show", async () => {
     const wrong = copy(states.find(value => value.id === "w2-wrong-slot").source);
+    const dumps = states.find(value => value.id === "w2-dumps-chosen").dumps;
     for (const slot of ["n64", "dreamcast"]) {
       for (const expansionsShown of [false, true]) {
         const routes = [];
-        await rendered(() => { throw new Error("Handover started native work"); }, async calls => {
+        await rendered((name, args) => {
+          if (name === "source_identify") return { ...copy(dumps.find(dump => dump.slot === args.slot)), path: args.path };
+          throw new Error(`The move started ${name}`);
+        }, async calls => {
           const source = { ...wrong, problem: { ...wrong.problem, args: { ...wrong.problem.args, found: slot } } };
           store.set({ install: { ...store.state.install, source }, session: { ...store.state.session, expansionsShown } });
           await settled();
@@ -3727,11 +3928,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
           equal(Boolean(action), expansionsShown);
           action?.click();
           await settled();
-          equal(routes, expansionsShown ? [{ id: "w7", params: { slot, path: wrong.path } }] : []);
-          equal(calls, []);
+          await settled();
+          equal(routes, []);
+          equal(calls, expansionsShown ? [{ name: "source_identify", args: { path: wrong.path, slot } }] : []);
           if (expansionsShown) {
-            equal(store.state.expansion.expansion, slot);
-            equal(store.state.expansion.source, null);
+            equal(store.state.install.source, null);
+            equal(store.state.install.dumps[slot].path, wrong.path);
+            assert(root().querySelector(`[data-focus="clear-${slot}"]`), "The moved dump has no line of its own");
           }
         }, { navigate: (id, params) => routes.push({ id, params }) });
       }
@@ -3742,14 +3945,16 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     const first = [];
     const second = [];
     const options = { navigate: (id, params) => first.push({ id, params }) };
-    const wrong = copy(states.find(view => view.id === "w2-wrong-slot").source);
-    wrong.problem.args.found = "n64";
-    const expected = [{ id: "w7", params: { slot: "n64", path: wrong.path } }];
-    await rendered(() => { throw new Error("Handover started native work"); }, async calls => {
-      store.set({ install: { ...store.state.install, source: wrong },
-        session: { ...store.state.session, expansionsShown: true } });
+    const expected = [{ id: "w3", params: undefined }];
+    let jobs = 0;
+    await rendered(name => {
+      assert(name === "job_start", "Starting an accepted plan made another command");
+      jobs += 1;
+      return { jobId: `synthetic-job-${jobs}` };
+    }, async calls => {
+      store.set({ install: { ...store.state.install, source: copy(ready.source), plan: plan(empty.install.path) } });
       await settled();
-      root().querySelector('[data-focus="use-other-slot"]').click();
+      button("page.w2.install").click();
       await settled();
       equal(first, expected);
       options.navigate = (id, params) => second.push({ id, params });
@@ -3757,12 +3962,103 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       await settled();
       redraw();
       await settled();
-      root().querySelector('[data-focus="use-other-slot"]').click();
+      button("page.w2.install").click();
       await settled();
       equal(first, expected);
       equal(second, expected);
-      equal(calls, []);
+      equal(calls.map(call => call.name), ["job_start", "job_start"]);
     }, options);
+  });
+
+  await test("install.each_expansion_has_its_own_optional_line_only_where_expansions_show", async () => {
+    for (const id of ["w2-ready", "w2-expansions-hidden"]) {
+      const view = states.find(value => value.id === id);
+      await window.gdlCheck.show(view);
+      const names = [...root().querySelectorAll(".gdl-step-heading .gdl-marble")].map(node => node.textContent);
+      equal(names, view.session.expansionsShown
+        ? [words("page.w2.step1"), words("page.w2.step.n64"), words("page.w2.step.dreamcast"), words("page.w2.step2")]
+        : [words("page.w2.step1"), words("page.w2.step2")]);
+      for (const slot of ["n64", "dreamcast"]) {
+        equal(Boolean(root().querySelector(`[data-focus="choose-${slot}"]`)), view.session.expansionsShown);
+        equal(root().querySelector(`[data-focus="clear-${slot}"]`), null);
+      }
+      // An expansion nobody chose never keeps Install waiting.
+      equal(button("page.w2.install").getAttribute("aria-disabled"), null);
+      if (view.session.expansionsShown) equal([...root().querySelectorAll(".gdl-dump > p")].map(node => node.textContent),
+        [words("page.w2.dump.empty"), words("page.w2.dump.empty")]);
+    }
+  });
+
+  await test("install.a_dump_is_read_into_its_line_cleared_from_it_and_a_refusal_stops_nothing", async () => {
+    const dumps = states.find(value => value.id === "w2-dumps-chosen").dumps;
+    const refused = copy(states.find(value => value.id === "w2-dump-refused").dumps[0]);
+    await rendered((name, args) => {
+      if (name === "pick_source") return args.slot === "n64" ? refused : copy(dumps.find(dump => dump.slot === args.slot));
+      throw new Error(`A dump's line started ${name}`);
+    }, async calls => {
+      store.set({ install: { ...store.state.install, source: copy(ready.source), plan: plan(empty.install.path) } });
+      await settled();
+      for (const slot of ["n64", "dreamcast"]) {
+        root().querySelector(`[data-focus="choose-${slot}"]`).click();
+        await settled();
+        await settled();
+      }
+      equal(calls, [{ name: "pick_source", args: { slot: "n64" } }, { name: "pick_source", args: { slot: "dreamcast" } }]);
+      const said = document.getElementById("w2-n64-refused").textContent;
+      assert(said.includes(words([`error.${refused.problem.code}.${refused.problem.rule}.title`])), "A refused dump lost its reason");
+      assert(said.includes(words("page.w2.dump.skipped")), "A refused dump does not say it is skipped");
+      equal(store.state.install.dumps.dreamcast.verdict, "supported");
+      // The game installs whatever a dump's line says.
+      equal(button("page.w2.install").getAttribute("aria-disabled"), null);
+      root().querySelector('[data-focus="clear-n64"]').click();
+      await settled();
+      equal(store.state.install.dumps.n64, null);
+      equal(document.getElementById("w2-n64-refused"), null);
+      equal(root().querySelector('[data-focus="clear-n64"]'), null);
+      assert(root().querySelector('[data-focus="clear-dreamcast"]'), "Clearing one dump cleared the other");
+    });
+  });
+
+  await test("install.a_dropped_dump_finds_its_own_line_and_leaves_the_disc_image", async () => {
+    const wrong = copy(states.find(value => value.id === "w2-wrong-slot").source);
+    const dumps = states.find(value => value.id === "w2-dumps-chosen").dumps;
+    const disc = copy(ready.source);
+    await controlled({ source: disc, plan: plan(empty.install.path) }, (name, args) => {
+      if (name === "plan_install") return plan(args.folder);
+      assert(name === "source_identify", `A dropped dump started ${name}`);
+      if (args.slot === "gamecube") return { ...wrong, path: args.path };
+      return { ...copy(dumps.find(dump => dump.slot === args.slot)), path: args.path };
+    }, async ({ calls }) => {
+      store.event("tauri://drag-drop", { paths: ["/synthetic/legends.z64"], position: { x: 1, y: 2 } });
+      await settled();
+      await settled();
+      await settled();
+      equal(calls.filter(call => call.name === "source_identify"), [
+        { name: "source_identify", args: { path: "/synthetic/legends.z64", slot: "gamecube" } },
+        { name: "source_identify", args: { path: "/synthetic/legends.z64", slot: "n64" } },
+      ]);
+      equal(store.state.install.source, disc);
+      equal(store.state.install.dumps.n64.path, "/synthetic/legends.z64");
+    }, { checking: false });
+  });
+
+  await test("install.the_start_leaves_its_recognised_dumps_and_automatic_choice_to_follow_the_game", async () => {
+    const dumps = copy(states.find(value => value.id === "w2-dumps-chosen").dumps);
+    const refused = copy(states.find(value => value.id === "w2-dump-refused").dumps[0]);
+    const destination = "/synthetic/chosen";
+    for (const automatic of [true, false]) {
+      await controlled({ folder: destination, status: status(destination), source: copy(ready.source),
+        plan: plan(destination), dumps: { n64: refused, dreamcast: dumps[1] }, automatic }, name => {
+        assert(name === "job_start", "Starting made another command");
+        return { jobId: "synthetic-follow" };
+      }, async ({ controller, routes }) => {
+        await controller.start();
+        equal(routes, [{ id: "w3", params: undefined }]);
+        equal(store.state.install.follow, { jobId: "synthetic-follow", folder: destination,
+          automatic: automatic ? null : false, queue: [{ slot: "dreamcast", path: dumps[1].path }],
+          failures: {}, result: null, reading: null });
+      });
+    }
   });
 
   await test("install.a_current_ready_plan_starts_once_and_keeps_early_events", async () => {
@@ -7167,7 +7463,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       equal(press("PageDown", { ctrlKey: true }).defaultPrevented, false);
       equal(router.current().id, "w5");
     } finally { if (modal.open) modal.close(); modal.remove(); }
-    await window.gdlCheck.show(fixture("w5-launch"));
+    await window.gdlCheck.show(fixture("w5-expansions-hidden"));
     equal(root().querySelector(".gdl-nav"), null);
     equal(press("PageDown", { ctrlKey: true }).defaultPrevented, false);
     equal(router.current().id, "w5");
@@ -7175,7 +7471,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     equal(press("PageUp", { ctrlKey: true }).defaultPrevented, false);
     equal(router.current().id, "w17");
     equal(calls, []);
-  }, { id: "w5-expansions-shown" }));
+  }, { id: "w5-launch" }));
 
   await test("keys.ctrl_plus_asks_for_the_next_text_size", () => controlled(async ({ calls, stop }) => {
     assert(keys.install() === stop, "Installing twice replaced the active listener");

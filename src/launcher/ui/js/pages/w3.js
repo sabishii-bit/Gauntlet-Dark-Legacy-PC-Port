@@ -14,6 +14,7 @@ import { errorBlock, typedArguments } from "../components/error.js";
 import { dialog, showDialog } from "../components/dialog.js";
 import { progress, updateProgress } from "../components/progress.js";
 import { phases, updatePhases } from "../components/phases.js";
+import { spaceError } from "./w7.js";
 
 /** Speech waits for both a meaningful increase and a quiet interval. */
 export const PROGRESS_LIVE_STEP = 10;
@@ -21,10 +22,24 @@ export const PROGRESS_LIVE_GAP = 15_000;
 const ORIGINS = Object.freeze({ install: "w2", update: "w8", recover: "w13", expansionInstall: "w7" });
 const RETURN_ACTIONS = new Set(["retry", "chooseFolder", "chooseSource", "useDefaultFolder",
   "useSuggestedFolder", "useInOtherSlot", "removeThenAdd"]);
+/** A job that ended a moment ago still holds the window's one place for a job; a start then is tried again. */
+const START_TRIES = 20;
+const START_WAIT = 150;
 let owner = null;
 let ownerBridge = null;
 let ownerChecking = null;
 let mounted = null;
+/** The job whose follow-on steps are under way, whichever visit to this page began them. */
+let advancing = null;
+
+function problem(error) {
+  return error?.code ? error : { code: "internal", rule: "refused", args: {}, actions: ["copyDetails"], detail: String(error) };
+}
+/** What an install set out to do once its game stands, while `job` is the one it is waiting on. */
+function followOf(job) {
+  const follow = store.state.install.follow;
+  return follow && job && follow.jobId === job.jobId ? follow : null;
+}
 
 function stoppable(job) { return Boolean(job && !job.finished && (job.hold || job.phase?.cancellable)); }
 function phaseKey(job) { return [`phase.${job.kind}.${job.phase.id}`, `phase.${job.phase.id}`]; }
@@ -58,6 +73,76 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
     ]);
     announceError(null, {}, text.textContent);
   };
+  let arrived = false;
+  // What follows an install outlives a visit to another page: it is the job's, not this page's.
+  const follow = () => (store.state.job?.jobId === jobId ? followOf(store.state.job) : null);
+  const setFollow = patch => {
+    const held = follow();
+    if (held) store.set({ install: { ...store.state.install, follow: { ...held, ...patch } } });
+  };
+  async function startJob(plan) {
+    const queued = [];
+    let started = null;
+    const events = bridge.channel(event => {
+      if (started) store.jobEvent(event, started.jobId);
+      else queued.push(event);
+    });
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        started = await bridge.call("job_start", { planId: plan.planId, events });
+        if (!started) throw problem("The expansion's job was not started");
+        return { jobId: started.jobId, queued };
+      } catch (error) {
+        // The plan is kept while the place is taken, so the same start can be asked again.
+        if (error?.rule !== "jobRunning" || attempt >= START_TRIES || !follow()) throw error;
+        await new Promise(resolve => { setTimeout(resolve, START_WAIT); });
+      }
+    }
+  }
+  /** Does what the install left to follow it: the automatic updates choice, then each expansion's
+   *  own job in turn. A step that is refused is kept for Ready to say and stops no other; an
+   *  expansion leaves the queue only once its job is started or its refusal is kept. */
+  async function advance() {
+    if (advancing === jobId || !follow() || follow().done) return;
+    advancing = jobId;
+    try {
+      // A job's end can be replayed before the page is mounted; go on once its render has settled.
+      await Promise.resolve();
+      if (!follow()) return;
+      const folder = follow().folder;
+      if (follow().automatic === false) {
+        setFollow({ automatic: null });
+        try { await bridge.call("launch_settings_set", { folder, automaticUpdates: false }); }
+        catch (error) { setFollow({ failures: { ...follow()?.failures, automatic: problem(error) } }); }
+      }
+      for (;;) {
+        const held = follow();
+        if (!held) return;
+        const [next, ...rest] = held.queue;
+        if (!next) break;
+        setFollow({ reading: next.slot });
+        try {
+          const plan = await bridge.call("plan_expansion", { folder, platform: next.slot, source: next.path });
+          if (!follow()) return;
+          if (plan?.expansion !== next.slot || plan.space !== "fits") throw spaceError(plan) ?? problem("The plan was not this expansion's");
+          const started = await startJob(plan);
+          if (!follow()) return;
+          store.set({ job: { jobId: started.jobId, kind: "expansionInstall", from: "w4", folder, scope: null,
+            phases: plan.phases, phase: null, progress: null, hold: null, notices: [], finished: null, closing: false },
+          install: { ...store.state.install, follow: { ...follow(), jobId: started.jobId, queue: rest,
+            active: next.slot, reading: null } } });
+          for (const event of started.queued) store.jobEvent(event, started.jobId);
+          return;
+        } catch (error) {
+          if (!follow()) return;
+          setFollow({ reading: null, queue: rest, failures: { ...follow().failures, [next.slot]: problem(error) } });
+        }
+      }
+      // The page showing this job goes on to Ready: this one now, or the one a return to it draws.
+      setFollow({ reading: null, active: null, done: true });
+      if (active) controller.sync(store.state.job);
+    } finally { if (advancing === jobId) advancing = null; }
+  }
   const controller = {
     current,
     dispose() { active = false; },
@@ -77,6 +162,9 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
     continue(action = null, error = null) {
       if (!current() || !store.state.job.finished) return;
       const job = store.state.job;
+      // What an install left to follow it goes on past an expansion that failed or was stopped.
+      if (follow() && job.kind === "expansionInstall") { void advance(); return; }
+      if (follow()) store.set({ install: { ...store.state.install, follow: null } });
       // A consumed plan must be read again on the page that offered the work.
       if (job.kind === "install") store.set({ install: { ...store.state.install, plan: null, starting: false } });
       if (job.kind === "update") store.set({ updatePlan: null });
@@ -126,6 +214,13 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
           lastTime = time;
         }
       }
+      if (!checking && follow()?.done) {
+        if (!arrived) {
+          arrived = true;
+          queueMicrotask(() => { if (current() && follow()?.done) navigate("w4"); });
+        }
+        return;
+      }
       if (!job.finished || seenFinish === job.finished) return;
       seenFinish = job.finished;
       const end = job.finished;
@@ -143,6 +238,14 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
         store.set({ result, resultFolder, cards, cardsFolder: resultFolder,
           ...(result.recovered ? { recovered: result.recovered } : {}) });
       }
+      const chain = checking ? null : follow();
+      if (chain && end.outcome === "succeeded" && ["installed", "expansionInstalled"].includes(result?.kind)) {
+        if (result.kind === "installed") setFollow({ result });
+        void advance();
+        return;
+      }
+      if (chain && job.kind === "expansionInstall") setFollow({ queue: end.outcome === "cancelled" ? [] : chain.queue,
+        failures: { ...chain.failures, [chain.active]: end.error ?? problem("The expansion was stopped") } });
       if (end.outcome === "cancelled") announce("page.w3.stopped");
       else if (end.outcome === "failed") {
         const args = typedArguments(end.error, store.state.session?.launcher.platform);
@@ -168,7 +271,11 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
 }
 
 /** Redraws structural outcomes while progress uses the existing nodes. */
-export function reads(state) { return [state.job, state.session?.launcher.platform, state.ui.dialog, state.confirm]; }
+export function reads(state) {
+  const follow = followOf(state.job);
+  return [state.job, state.session?.launcher.platform, state.ui.dialog, state.confirm,
+    Boolean(follow), follow?.reading, follow?.done];
+}
 
 /** Updates a live job without replacing its Stop button, dialog or disclosures. */
 export function update(event, state) {
@@ -268,8 +375,16 @@ export function render({ job, session, ui = {}, confirm, bridge = ipc, navigate 
   let focus = title;
   if (end) {
     if (end.outcome === "cancelled") body.append(line("page.w3.stopped", {}, false), line(`changes.${end.changes}`));
-    if (end.outcome === "failed") addError({ ...end.error, changes: end.changes }, "w3-error");
+    // An expansion that followed an install goes on from here; the page that chose its dump is behind it.
+    if (end.outcome === "failed") addError({ ...end.error, changes: end.changes,
+      actions: followOf(job) ? end.error.actions.filter(action => !RETURN_ACTIONS.has(action)) : end.error.actions }, "w3-error");
     if (end.outcome === "succeeded" && end.result?.handOver) body.append(line("common.handOver", {}, false));
+    if (end.outcome === "succeeded" && followOf(job)?.reading) {
+      const reading = line("page.w7.reading", {}, false);
+      reading.id = "w3-reading";
+      reading.setAttribute("role", "status");
+      body.append(reading);
+    }
     if (end.outcome !== "succeeded") {
       const next = item("action.continue", { focus: "w3-continue", selected: !problems.querySelector(".is-sel"),
         onActivate: () => controller.continue() });

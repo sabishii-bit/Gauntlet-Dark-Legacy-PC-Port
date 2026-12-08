@@ -2890,6 +2890,7 @@
     ],
     "job": null,
     "launcher": {
+      "automaticUpdates": true,
       "commit": "0123456789abcdef",
       "features": [
         "test-hooks"

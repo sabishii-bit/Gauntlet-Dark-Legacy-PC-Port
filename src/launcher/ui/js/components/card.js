@@ -10,7 +10,8 @@ import { tech } from "./tech.js";
 function line(key, args = {}, small = true) {
   return say(el("p", { class: `gdl-ink ${small ? "gdl-small" : "gdl-body"}` }), key, args);
 }
-function stateMark(state) {
+/** The mark that stands for an expansion's state beside its words. */
+export function stateMark(state) {
   if (state === "on") return "tick";
   if (["off", "absent"].includes(state)) return "ring";
   if (["newer", "unavailable"].includes(state)) return "cross";

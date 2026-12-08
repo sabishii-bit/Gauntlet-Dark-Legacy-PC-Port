@@ -8,11 +8,12 @@ export function dragLine(key) {
   return say(el("p", { class: "gdl-dragline gdl-floor", role: "status" }), key);
 }
 
-/** Consumes one native batch before identifying its first path, ignoring its position. */
-export function takePaths(identify) {
+/** Consumes one native batch before identifying its first path, or every path where a page has
+ *  a line for each, ignoring its position. */
+export function takePaths(identify, { all = false } = {}) {
   const paths = store.state.session?.paths;
   if (!paths?.length) return false;
   store.set({ session: { ...store.state.session, paths: [] } });
-  void identify(paths[0]);
+  void identify(all ? paths : paths[0]);
   return true;
 }

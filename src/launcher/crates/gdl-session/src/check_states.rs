@@ -97,6 +97,9 @@ pub struct PageUi {
     pub text_size_not_kept: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expansion: Option<PageExpansion>,
+    /// Install's automatic updates choice once the player has turned it off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automatic_off: Option<bool>,
 }
 
 /// The selected expansion and operation exist before a source or plan does.
@@ -113,6 +116,13 @@ pub enum ExpansionPageChange {
     Add,
     Repair,
     Replace,
+}
+
+/// An expansion an install was to add and could not, with its refusal.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct NotAdded {
+    pub expansion: crate::view::input::ExpansionId,
+    pub error: LauncherError,
 }
 
 /// A cancelled chooser and a chosen folder with no installation remain distinct.
@@ -138,6 +148,12 @@ pub struct PageState {
     pub source: Option<SourceReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub install_plan: Option<InstallPlanView>,
+    /// The expansion dumps Install holds beside its disc image, each in its own slot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dumps: Option<Vec<SourceReport>>,
+    /// The expansions the finished install could not add.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_added: Option<Vec<NotAdded>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<UpdateStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -201,13 +217,14 @@ fn page(id: impl Into<String>, page: PageId, folder: FolderView) -> PageState {
                 platform: Some(Platform::WindowsX64.as_str()),
                 web_engine: Some("145.0.3800.47".into()),
                 features: &[],
+                automatic_updates: true,
             },
             prefs: PrefsView {
                 writable: true,
                 read_only: false,
                 text_size: 1.0,
                 text_sizes: TEXT_SIZES.to_vec(),
-                show_expansions: false,
+                show_expansions: true,
             },
             installations: vec![],
             start: folder.clone(),
@@ -215,7 +232,7 @@ fn page(id: impl Into<String>, page: PageId, folder: FolderView) -> PageState {
             hint: "none",
             after_update: None,
             paths: vec![],
-            expansions_shown: false,
+            expansions_shown: true,
             game: GameState::default(),
             job: None,
             offered: None,
@@ -224,6 +241,8 @@ fn page(id: impl Into<String>, page: PageId, folder: FolderView) -> PageState {
         install: None,
         source: None,
         install_plan: None,
+        dumps: None,
+        not_added: None,
         update: None,
         notes: None,
         update_plan: None,
@@ -506,6 +525,53 @@ fn install_states() -> Vec<PageState> {
                 drag_over: Some(true),
                 ..PageUi::default()
             });
+        }
+        states.push(state);
+    }
+    // The expansions' own lines: both dumps chosen, one refused beside a ready install, one still
+    // being read, the lines switched off, and the automatic updates choice turned off.
+    for id in [
+        "w2-dumps-chosen",
+        "w2-dump-refused",
+        "w2-dump-reading",
+        "w2-expansions-hidden",
+        "w2-automatic-off",
+    ] {
+        use crate::view::input::ExpansionId;
+
+        let mut state = base();
+        state.id = id.into();
+        state.source = Some(source(Slot::Gamecube));
+        state.install_plan = Some(install_plan());
+        match id {
+            "w2-dumps-chosen" => {
+                state.dumps = Some(vec![
+                    expansion_source_fixture(ExpansionId::N64),
+                    expansion_source_fixture(ExpansionId::Dreamcast),
+                ]);
+            }
+            "w2-dump-refused" => {
+                let mut dump = expansion_source_fixture(ExpansionId::N64);
+                dump.verdict = "refused";
+                dump.problem = Some(LauncherError::dump_refusal(
+                    DumpRefusal::HashMismatch,
+                    Some(Container::N64Rom.as_str()),
+                ));
+                state.dumps = Some(vec![dump]);
+            }
+            "w2-dump-reading" => {
+                let mut dump = expansion_source_fixture(ExpansionId::Dreamcast);
+                dump.verdict = "unchecked";
+                dump.title = None;
+                state.dumps = Some(vec![expansion_source_fixture(ExpansionId::N64), dump]);
+            }
+            "w2-expansions-hidden" => hide_expansions(&mut state),
+            _ => {
+                state.ui = Some(PageUi {
+                    automatic_off: Some(true),
+                    ..PageUi::default()
+                });
+            }
         }
         states.push(state);
     }
@@ -949,8 +1015,14 @@ fn succeeded(kind: JobKind, result: JobResult) -> Vec<JobEvent> {
 }
 
 fn ready_states() -> Vec<PageState> {
+    use crate::view::input::ExpansionId;
+    use gdl_install::expansions::ExpansionState as S;
+
     [
         "w4-installed",
+        "w4-installed-expansions",
+        "w4-expansion-not-added",
+        "w4-expansions-hidden",
         "w4-probe-failed",
         "w4-not-recorded",
         "w4-updated",
@@ -958,7 +1030,28 @@ fn ready_states() -> Vec<PageState> {
     ]
     .into_iter()
     .map(|id| {
-        let mut state = page(id, PageId::W4, home_folder());
+        let folder = home_folder();
+        let mut state = page(id, PageId::W4, folder.clone());
+        // What stands of each expansion beside the game: both added, one the install could not
+        // add, or neither.
+        let (n64, dreamcast) = match id {
+            "w4-installed-expansions" => (S::On, S::On),
+            "w4-expansion-not-added" => (S::On, S::Absent),
+            _ => (S::Absent, S::Absent),
+        };
+        state.cards = Some(vec![
+            expansion_card_fixture(ExpansionId::N64, n64, None, &folder),
+            expansion_card_fixture(ExpansionId::Dreamcast, dreamcast, None, &folder),
+        ]);
+        if id == "w4-expansion-not-added" {
+            state.not_added = Some(vec![NotAdded {
+                expansion: ExpansionId::Dreamcast,
+                error: LauncherError::dump_refusal(DumpRefusal::Cdi, Some(Container::Cdi.as_str())),
+            }]);
+        }
+        if id == "w4-expansions-hidden" {
+            hide_expansions(&mut state);
+        }
         if id == "w4-after-update" {
             state.session.hint = "afterUpdate";
             state.session.after_update = Some(after_update());
@@ -1067,7 +1160,7 @@ fn home_states() -> Vec<PageState> {
         "w5-check-offline",
         "w5-check-rate-limited",
         "w5-game-running",
-        "w5-expansions-shown",
+        "w5-expansions-hidden",
         "w5-automatic-off",
         "w5-automatic-locked",
     ]
@@ -1165,9 +1258,8 @@ fn home_states() -> Vec<PageState> {
             state.game = Some(running_game());
             state.session.game = running_game();
         }
-        if id == "w5-expansions-shown" {
-            state.session.expansions_shown = true;
-            state.session.prefs.show_expansions = true;
+        if id == "w5-expansions-hidden" {
+            hide_expansions(&mut state);
         }
         state.update = Some(update);
         state
@@ -1552,10 +1644,13 @@ fn expansion_states() -> Vec<PageState> {
 }
 
 fn expansion_page(id: &str, page_id: PageId, folder: FolderView) -> PageState {
-    let mut state = page(id, page_id, folder);
-    state.session.expansions_shown = true;
-    state.session.prefs.show_expansions = true;
-    state
+    page(id, page_id, folder)
+}
+
+/// The session of a player who switched the expansions off.
+fn hide_expansions(state: &mut PageState) {
+    state.session.expansions_shown = false;
+    state.session.prefs.show_expansions = false;
 }
 
 fn expansion_folder(reason: Option<gdl_install::expansions::StatusReason>) -> FolderView {
@@ -2340,6 +2435,11 @@ mod tests {
             "w2-wrong-slot",
             "w2-several-notices",
             "w2-drag-over",
+            "w2-dumps-chosen",
+            "w2-dump-refused",
+            "w2-dump-reading",
+            "w2-expansions-hidden",
+            "w2-automatic-off",
             "w3-install",
             "w3-install-past-commit",
             "w3-update-download",
@@ -2361,6 +2461,9 @@ mod tests {
             "w3-cancelled",
             "w3-stop",
             "w4-installed",
+            "w4-installed-expansions",
+            "w4-expansion-not-added",
+            "w4-expansions-hidden",
             "w4-probe-failed",
             "w4-not-recorded",
             "w4-updated",
@@ -2376,7 +2479,7 @@ mod tests {
             "w5-check-offline",
             "w5-check-rate-limited",
             "w5-game-running",
-            "w5-expansions-shown",
+            "w5-expansions-hidden",
             "w5-automatic-off",
             "w5-automatic-locked",
             "w8",

@@ -20,6 +20,7 @@ let readKey = null;
 let shellKey = null;
 let unsubscribe = null;
 let unmount = null;
+let wordsWatch = null;
 
 /** Registers a statically imported page with the views that control its rendering. */
 export function register(id, module) {
@@ -102,6 +103,15 @@ function narrowChanged() {
   }
 }
 
+/** Keeps a focused action that ends the words in view when the words above it change their height,
+ *  as a change of text size makes them after the window has already taken its new class. */
+function keepFocusedAct() {
+  const focused = document.activeElement;
+  if (narrow?.matches && focused?.closest?.(".gdl-scroller > .gdl-acts")) {
+    focused.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+}
+
 /** Arrival focuses the page's heading, a visually hidden one too, so no action is marked until the player acts. */
 function focusPage() {
   (document.querySelector("#gdl-root h1") ?? page.focus)?.focus({ preventScroll: true });
@@ -155,6 +165,8 @@ function render(id, fresh) {
     if (!replacement) retainedCopy = kept.copy;
   }
   scroller.replaceChildren(page.body);
+  wordsWatch?.disconnect();
+  wordsWatch?.observe(page.body);
   if (retainedCopy) scroller.append(retainedCopy);
   main.querySelector(":scope > .gdl-acts")?.remove();
   if (page.acts) {
@@ -174,6 +186,7 @@ function watch() {
   if (unsubscribe) return;
   narrow = window.matchMedia(NARROW_QUERY);
   narrow.addEventListener("change", narrowChanged);
+  if (typeof ResizeObserver === "function") wordsWatch = new ResizeObserver(keepFocusedAct);
   store.subscribeJobs((event, previous) => {
     if (!page) return;
     const wasCurrent = keyFor(page.id, previous) === readKey;

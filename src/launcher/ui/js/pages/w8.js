@@ -32,6 +32,28 @@ function matchingPlan(plan, offer, path) {
     && (offer.kind !== "offered" || plan.source.path === offer.path)
     && (offer.kind !== "release" || (plan.source.tag === offer.tag && plan.source.downloadBytes === offer.downloadBytes));
 }
+/** Plans `offer` afresh for the installation at `path` and starts its job for the page `from`.
+ *  Answers "started"; "changed" when the plan is another offer's, which needs its own reading
+ *  first; or "stale" when the page moved on or nothing was started. */
+export async function beginUpdate({ bridge, path, offer, from, isCurrent }) {
+  const plan = await bridge.call("plan_update", { folder: path, from: offer.kind === "offered" ? "offered" : "auto" });
+  if (!isCurrent() || !plan) return "stale";
+  if (!matchingPlan(plan, offer, path)) return "changed";
+  store.set({ updatePlan: plan });
+  const queued = [];
+  let jobId = null;
+  const events = bridge.channel(event => {
+    if (jobId) store.jobEvent(event, jobId);
+    else queued.push(event);
+  });
+  const started = await bridge.call("job_start", { planId: plan.planId, events });
+  if (!started) return "stale";
+  jobId = started.jobId;
+  store.set({ job: { jobId, kind: "update", from, folder: plan.folder, scope: null,
+    phases: plan.phases, phase: null, progress: null, hold: null, notices: [], finished: null, closing: false } });
+  for (const event of queued) store.jobEvent(event, jobId);
+  return "started";
+}
 function problem(error) {
   return error?.code ? error : { code: "internal", rule: "refused", args: {}, actions: ["copyDetails"], detail: String(error) };
 }
@@ -131,28 +153,12 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
       const key = offerKey(expected);
       change({ pending: true, error: null });
       try {
-        const plan = await bridge.call("plan_update", { folder: path, from: expected.kind === "offered" ? "offered" : "auto" });
-        if (!current() || offerKey(offer()) !== key || !plan) return;
-        if (!matchingPlan(plan, expected, path)) {
-          // A newer answer needs its own confirmation before its plan can be consumed.
-          await controller.check();
-          return;
-        }
-        store.set({ updatePlan: plan });
-        const queued = [];
-        let jobId = null;
-        const events = bridge.channel(event => {
-          if (jobId) store.jobEvent(event, jobId);
-          else queued.push(event);
-        });
-        const started = await bridge.call("job_start", { planId: plan.planId, events });
-        if (!started) return;
-        jobId = started.jobId;
-        store.set({ job: { jobId, kind: "update", from: "w8", folder: plan.folder, scope: null,
-          phases: plan.phases, phase: null, progress: null, hold: null, notices: [], finished: null, closing: false } });
-        for (const event of queued) store.jobEvent(event, jobId);
+        const outcome = await beginUpdate({ bridge, path, offer: expected, from: "w8",
+          isCurrent: () => current() && offerKey(offer()) === key });
+        // A newer answer needs its own confirmation before its plan can be consumed.
+        if (outcome === "changed") await controller.check();
         // Accepted work owns its channel even if another page was opened while starting it.
-        navigate("w3");
+        else if (outcome === "started") navigate("w3");
       } catch (error) { if (current()) fail(error, () => controller.start()); }
       finally { starting = false; if (current()) change({ pending: false }); }
     },

@@ -26,8 +26,9 @@ pub const PREFS_LOCK_WAIT: Duration = Duration::from_secs(2);
 pub const MAX_KNOWN_INSTALLATIONS: usize = 32;
 /// The text sizes the window offers, as zoom factors.
 pub const TEXT_SIZES: [f64; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
-/// Whether the Expansions ribbon shows without an explicit preference or testers' switch.
-pub const EXPANSIONS_SHOWN_DEFAULT: bool = false;
+/// Whether the expansions show, on Install and in the ribbon, without an explicit preference or
+/// switch.
+pub const EXPANSIONS_SHOWN_DEFAULT: bool = true;
 
 /// The prefix of a damaged preferences file kept for inspection.
 const UNREADABLE_PREFIX: &str = "prefs-unreadable-";
@@ -70,7 +71,7 @@ impl Default for Prefs {
 }
 
 impl Prefs {
-    /// Whether the testers' ribbon is shown when no command-line switch overrides it.
+    /// Whether the expansions are shown when no command-line switch overrides it.
     pub fn expansions_shown(&self) -> bool {
         self.show_expansions.unwrap_or(EXPANSIONS_SHOWN_DEFAULT)
     }
@@ -1204,15 +1205,15 @@ mod tests {
     }
 
     #[test]
-    fn the_testers_switch_defaults_to_hidden() {
+    fn the_expansions_show_unless_switched_off() {
         let dir = tempfile::tempdir().unwrap();
         let store = open(dir.path());
-        assert!(!store.read().expansions_shown());
+        assert!(store.read().expansions_shown());
         for value in [Some(true), Some(false), None] {
             store.update(|prefs| prefs.show_expansions = value).unwrap();
             assert_eq!(
                 open(dir.path()).read().expansions_shown(),
-                value.unwrap_or(false)
+                value.unwrap_or(true)
             );
         }
     }

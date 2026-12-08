@@ -170,6 +170,7 @@ impl Session {
             platform: env.platform.map(Platform::as_str),
             web_engine: env.web_engine,
             features: env.features,
+            automatic_updates: env.platform.is_some_and(gdl_install::hands_off),
         };
         let check = prefs
             .read()
@@ -2181,6 +2182,8 @@ pub struct LauncherView {
     pub platform: Option<&'static str>,
     pub web_engine: Option<String>,
     pub features: &'static [&'static str],
+    /// Whether an installation this launcher makes can keep itself up to date.
+    pub automatic_updates: bool,
 }
 /// The settings this run applies, and whether they can be kept for another start.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -4321,10 +4324,18 @@ pub(crate) mod tests {
         }
 
         #[test]
-        fn the_testers_switch_changes_only_the_ribbon() {
+        fn the_expansions_switch_changes_only_what_is_shown() {
             let dir = tempfile::tempdir().unwrap();
             let fixture = installed(&dir.path().join("game"));
-            let hidden = session(&dir.path().join("hidden"), &fixture.root);
+            let hidden = Session::new(
+                env(&dir.path().join("hidden")),
+                &WindowArgs {
+                    directory: Some(fixture.root.clone()),
+                    expansions: Some(false),
+                    ..WindowArgs::default()
+                },
+                StartHint::None,
+            );
             let visible = Session::new(
                 env(&dir.path().join("visible")),
                 &WindowArgs {
@@ -6905,6 +6916,7 @@ pub(crate) mod tests {
                 platform: Some("windows-x64"),
                 web_engine: Some("120.0.2210.91".into()),
                 features: &["test-hooks"],
+                automatic_updates: true,
             },
             prefs: PrefsView {
                 writable: true,

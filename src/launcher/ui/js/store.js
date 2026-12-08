@@ -19,7 +19,8 @@ let copyRead = 0;
 function initial() {
   return {
     session: null, folder: null,
-    install: { folder: null, status: null, source: null, plan: null, dragging: false },
+    install: { folder: null, status: null, source: null, plan: null, dragging: false,
+      dumps: {}, dumpReading: {}, automatic: true, follow: null },
     job: null, update: null, updatePlan: null, notes: null, game: null, cards: null,
     cardsFolder: null, resultFolder: null, recovered: null, licences: null, confirm: null,
     expansion: { expansion: null, change: null, source: null, plan: null }, result: null,

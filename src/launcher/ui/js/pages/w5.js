@@ -14,8 +14,10 @@ import { errorBlock } from "../components/error.js";
 import { rows } from "../components/rows.js";
 import { status, offerFor } from "../components/status.js";
 import { toggle } from "../components/toggle.js";
+import { beginUpdate } from "./w8.js";
 
 const ICON_CHANNELS = 4;
+const UPDATE_SOURCES = new Set(["release", "bundled", "offered"]);
 let owner = null;
 let ownerBridge = null;
 let ownerChecking = null;
@@ -159,6 +161,36 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
         routeFolder(folder);
       } catch (error) { if (current() && request === folderRequest) fail(error, () => controller.refresh()); }
     },
+    /** Applies the update Home would offer, once for each offer, where the installation is set to keep
+     *  itself up to date: the launcher's start then does what the game's start does. An update that
+     *  fails says why on its scroll and is left to What's new. */
+    async automaticUpdate() {
+      const state = store.state;
+      const offer = offerFor(state.folder, state.update);
+      if (checking || ready || !current() || !state.folder?.automaticUpdates?.on || !state.folder.canChange
+          || !UPDATE_SOURCES.has(offer?.kind) || (state.job && !state.job.finished) || running(state.game)) return;
+      const key = JSON.stringify([path, offer]);
+      if (state.ui.automaticTried === key) return;
+      store.set({ ui: { ...state.ui, automaticTried: key } });
+      await action(async () => {
+        // What's new is the page behind the job: it holds the same update for a start that fails.
+        const outcome = await beginUpdate({ bridge, path, offer, from: "w8", isCurrent: current });
+        if (outcome !== "started" || !current()) return;
+        controller.dispose();
+        navigate("w3");
+      }, () => {
+        store.set({ ui: { ...store.state.ui, automaticTried: null } });
+        return controller.automaticUpdate();
+      }, { keepError: true });
+    },
+    /** Reads what stands of each expansion for Ready's lines; Expansions reports a read that fails. */
+    async expansions() {
+      if (!current() || !store.state.session?.expansionsShown) return;
+      try {
+        const cards = await bridge.call("expansions_status", { folder: path });
+        if (current() && cards) store.set({ cards, cardsFolder: path });
+      } catch { /* The lines then name the game alone. */ }
+    },
     async icon() {
       if (!current()) return;
       const request = ++iconRequest;
@@ -185,7 +217,7 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
       if (started || !current()) return;
       started = true;
       if (checking) return;
-      if (ready) { await controller.refresh(); return; }
+      if (ready) { await controller.refresh(); await controller.expansions(); return; }
       routeFolder(store.state.folder);
       if (!current()) return;
       unsubscribe = store.subscribe(state => {
@@ -198,6 +230,7 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
           version = nextVersion;
           void controller.check(false);
         }
+        void controller.automaticUpdate();
       });
       const state = store.state;
       const offer = offerFor(state.folder, state.update);
@@ -209,6 +242,7 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
         && version === state.session?.start.inspection.installation?.version;
       await Promise.all([controller.icon(), (!offer && !awaitingStartup) || (unseenOffer && !awaitingStartup)
         ? controller.check(false) : Promise.resolve()]);
+      await controller.automaticUpdate();
     },
   };
   return controller;

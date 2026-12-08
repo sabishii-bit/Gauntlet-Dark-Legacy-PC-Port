@@ -65,7 +65,7 @@ export function render({ session, bridge = ipc }) {
     if (!pending && valid()) router.go("w2", { action: "chooseFolder" });
   }
 
-  const installButton = item("page.w1.install", { selected: true, size: 40,
+  const installButton = item("page.w1.install", { selected: true, size: 30,
     className: "gdl-w1-install", focus: "install", onActivate: () => install(
       session.startedBy === "directory" ? session.start.path : session.start.suggested) });
   const choices = stack([installButton], { className: "gdl-w1-choices" });

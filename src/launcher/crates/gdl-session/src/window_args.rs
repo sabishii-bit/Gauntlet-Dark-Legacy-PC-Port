@@ -7,9 +7,9 @@ use crate::privilege::ALLOW_ROOT;
 
 /// The explicit installation folder to open at startup.
 pub const DIRECTORY_OPTION: &str = "--directory";
-/// Show and remember the testers' expansion ribbon.
+/// Show the expansions, and remember it.
 pub const SHOW_EXPANSIONS_OPTION: &str = "--show-expansions";
-/// Hide and forget the testers' expansion ribbon.
+/// Hide the expansions, and remember it.
 pub const HIDE_EXPANSIONS_OPTION: &str = "--hide-expansions";
 /// Run the hidden window self-check over temporary folders.
 pub const CHECK_WINDOW_OPTION: &str = "--check-window";

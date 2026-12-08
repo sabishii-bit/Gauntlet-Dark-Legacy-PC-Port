@@ -236,6 +236,7 @@ mod tests {
             platform: Some("windows-x64"),
             web_engine: Some("WebView2 120.0.2210.61".into()),
             features: &[],
+            automatic_updates: true,
         }
     }
 

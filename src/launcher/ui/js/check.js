@@ -349,7 +349,11 @@ async function show(view) {
   store.set({
     folder: view.folder ?? view.session.start,
     install: { folder: (view.folder ?? view.session.start).path, status: view.install ?? null,
-      source: view.source ?? null, plan: view.installPlan ?? null, dragging: Boolean(view.ui?.dragOver) },
+      source: view.source ?? null, plan: view.installPlan ?? null, dragging: Boolean(view.ui?.dragOver),
+      dumps: Object.fromEntries((view.dumps ?? []).map(dump => [dump.slot, dump])), dumpReading: {},
+      automatic: !view.ui?.automaticOff,
+      follow: view.notAdded ? { jobId: null, folder: (view.folder ?? view.session.start).path, automatic: null, queue: [],
+        failures: Object.fromEntries(view.notAdded.map(entry => [entry.expansion, entry.error])), result: null, reading: null } : null },
     update: view.update ?? null, notes: view.notes ?? null, updatePlan: view.updatePlan ?? null,
     recovered: view.recovered ?? null, cards: view.cards ?? null, game: view.game ?? view.session.game,
     expansion: { expansion: view.ui?.expansion?.expansion ?? view.expansionPlan?.expansion ?? view.changePlan?.expansion ?? null,
