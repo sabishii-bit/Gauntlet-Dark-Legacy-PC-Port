@@ -1,6 +1,5 @@
 #include "game/app/LauncherHandOff.h"
 
-#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -38,23 +37,21 @@ constexpr std::string_view kOtherProgram = "program";
 /** This platform's installed launcher does not take the hand-off yet. */
 constexpr std::string_view kPlatform = "platform";
 
-char lowerAscii(char c) {
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
-}
-
-bool equalsIgnoringAsciiCase(std::string_view left, std::string_view right) {
-    return std::ranges::equal(left, right,
-                              [](char a, char b) { return lowerAscii(a) == lowerAscii(b); });
+/** The installed launcher's file name on `platform`. */
+std::string_view launcherNameOf(HandOffPlatform platform) {
+    switch (platform) {
+    case HandOffPlatform::Windows: return kWindowsLauncherName;
+    case HandOffPlatform::Linux: return kLinuxLauncherName;
+    }
+    return kWindowsLauncherName;
 }
 
 /** Whether `program` is the installed launcher's file name on `platform`: on Windows ignoring
  * ASCII case, as its file system does. */
 bool namesLauncher(HandOffPlatform platform, std::string_view program) {
-    switch (platform) {
-    case HandOffPlatform::Windows: return equalsIgnoringAsciiCase(program, kWindowsLauncherName);
-    case HandOffPlatform::Linux: return program == kLinuxLauncherName;
-    }
-    return false;
+    const std::string_view launcher = launcherNameOf(platform);
+    return platform == HandOffPlatform::Windows ? equalsIgnoringAsciiCase(program, launcher)
+                                                : program == launcher;
 }
 
 /** A plan to play here, for `reason`. */
@@ -87,6 +84,11 @@ public:
     }
     bool startedEndedWithin(std::chrono::milliseconds wait) override {
         return !m_started.has_value() || m_started->endedWithin(wait);
+    }
+    void allowStartedForeground() override {
+        if (m_started.has_value()) {
+            m_started->allowForeground();
+        }
     }
     u32 processId() const override { return process::currentId(); }
 
@@ -137,7 +139,7 @@ HandOffPlan planHandOff(const HandOffStart& start) {
     if (start.platform != HandOffPlatform::Windows) {
         return playing(kPlatform);
     }
-    return {.program = std::string(kWindowsLauncherName), .reason = kHandsOff};
+    return {.program = std::string(launcherNameOf(start.platform)), .reason = kHandsOff};
 }
 
 std::unique_ptr<HandOffSystem> nativeHandOffSystem() {
@@ -182,6 +184,9 @@ bool handOffToLauncher(std::span<const std::string_view> args, HandOffSystem& sy
         log::warn("the launcher ended at once; playing");
         return false;
     }
+    // Only now, the launcher having run all the while, does the system know it as a program that
+    // may have windows: a grant at its start would be refused.
+    system.allowStartedForeground();
     log::info("handed the start to the launcher ({})", started.value());
     return true;
 }

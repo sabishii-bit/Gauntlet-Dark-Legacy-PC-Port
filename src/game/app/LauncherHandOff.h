@@ -78,6 +78,9 @@ public:
     virtual Expected<u32, std::string> start(const process::DetachedProgram& program) = 0;
     /** Whether the program `start` began has ended within `wait`. */
     virtual bool startedEndedWithin(std::chrono::milliseconds wait) = 0;
+    /** Lets the program `start` began, which has run since, bring its window to the front as
+     * the game may. */
+    virtual void allowStartedForeground() = 0;
     /** The game's own process id. */
     virtual u32 processId() const = 0;
 };
@@ -87,9 +90,10 @@ std::unique_ptr<HandOffSystem> nativeHandOffSystem();
 
 /** Hands a plain start to the launcher when the plan says so and its program is a plain file:
  * true when the launcher started and was still running after kLauncherAcceptWait, and the game
- * then exits. A failed start, or a launcher that ended within the wait, is logged and the game
- * plays. `args` are the start's arguments without the program's own name; a start with any
- * reads neither the environment nor the settings. */
+ * then exits, having let the launcher, by then running, come to the front as the game may. A
+ * failed start, or a launcher that ended within the wait, is logged and the game plays. `args`
+ * are the start's arguments without the program's own name; a start with any reads neither the
+ * environment nor the settings. */
 bool handOffToLauncher(std::span<const std::string_view> args, HandOffSystem& system);
 
 } // namespace gdl::game

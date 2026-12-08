@@ -1,6 +1,8 @@
 #include <array>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -16,6 +18,7 @@
 
 #include "engine/core/Expected.h"
 #include "engine/core/SpecialMembers.h"
+#include "engine/core/Strings.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/io/IniFile.h"
@@ -75,8 +78,12 @@ public:
     GDL_NON_COPYABLE_NON_MOVABLE(FakeHandOffSystem);
 
     HandOffPlatform platform() const override { return hostPlatform; }
-    std::filesystem::path executableDirectory() const override { return m_folder; }
+    std::filesystem::path executableDirectory() const override {
+        ++folderReads;
+        return m_folder;
+    }
     std::string variable(std::string_view name) const override {
+        ++variableReads;
         return name == kStartedByLauncherVariable ? marker : std::string{};
     }
     bool isPlainFile(const std::filesystem::path& path) const override {
@@ -93,6 +100,7 @@ public:
         waits.push_back(wait);
         return launcherEnds;
     }
+    void allowStartedForeground() override { foregroundAfterWaits.push_back(waits.size()); }
     u32 processId() const override { return kGameId; }
 
     HandOffPlatform hostPlatform = HandOffPlatform::Windows;
@@ -102,6 +110,10 @@ public:
     bool launcherEnds = false;          ///< whether a started launcher ends within a wait
     std::vector<process::DetachedProgram> started;
     std::vector<std::chrono::milliseconds> waits;
+    /** For each grant of the foreground to the launcher, how many waits came before it. */
+    std::vector<usize> foregroundAfterWaits;
+    mutable usize folderReads = 0;   ///< how often the game's folder was asked for
+    mutable usize variableReads = 0; ///< how often the environment was read
 
 private:
     std::filesystem::path m_folder;
@@ -147,14 +159,26 @@ Json sharedVectors() {
     return Json::parse(readTextFile(path));
 }
 
-std::string lowerAscii(std::string_view text) {
-    std::string lowered(text);
-    for (char& c : lowered) {
-        if (c >= 'A' && c <= 'Z') {
-            c = static_cast<char>(c - 'A' + 'a');
-        }
+/** What `run` wrote to the standard output, where the log's notes go, as `--version` writes. */
+std::string outputWhile(const std::function<void()>& run) {
+    namespace stream = test::error_stream;
+    const auto file = test::scratchDirectory("hand-off-output") / "output.txt";
+    {
+        const std::unique_ptr<std::FILE, stream::FileCloser> sink{stream::openForWriting(file)};
+        REQUIRE(sink != nullptr);
+        std::fflush(stdout);
+        const int output = stream::descriptorOf(stdout);
+        const int saved = stream::duplicateDescriptor(output);
+        REQUIRE(saved >= 0);
+        REQUIRE(stream::redirectDescriptor(stream::descriptorOf(sink.get()), output) >= 0);
+        run();
+        std::fflush(stdout);
+        const bool restored = stream::redirectDescriptor(saved, output) >= 0;
+        const bool closed = stream::closeDescriptor(saved) == 0;
+        REQUIRE(restored);
+        REQUIRE(closed);
     }
-    return lowered;
+    return readTextFile(file);
 }
 
 /** The process probe, where the build that made these tests put it. */
@@ -187,6 +211,8 @@ TEST_CASE("a plain start is handed to the launcher in the game's folder, and the
     CHECK(launcher.workingDirectory == folder);
     CHECK(system.waits == std::vector{kLauncherAcceptWait});
     CHECK(kLauncherAcceptWait == std::chrono::milliseconds{1500});
+    // The launcher, running all through the wait, is let come to the front once, after it.
+    CHECK(system.foregroundAfterWaits == std::vector<usize>{1});
 }
 
 TEST_CASE("a launcher that ends within the accept wait leaves the game to play",
@@ -198,6 +224,7 @@ TEST_CASE("a launcher that ends within the accept wait leaves the game to play",
     CHECK(warnings == std::vector<std::string>{"the launcher ended at once; playing"});
     CHECK(system.started.size() == 1);
     CHECK(system.waits == std::vector{kLauncherAcceptWait});
+    CHECK(system.foregroundAfterWaits.empty());
 }
 
 TEST_CASE("the launcher is named in any ASCII case on Windows and started by its own name",
@@ -305,11 +332,23 @@ TEST_CASE("a start with any argument plays", "[game][launcher-hand-off]") {
     for (const auto& args : starts) {
         INFO(args.size() << " arguments, the first '" << args.front() << "'");
         FakeHandOffSystem system(installed("hand-off-arguments", kFreshWindowsSettings));
-        const auto [exits, warnings] = handedOff(system, args);
-        CHECK_FALSE(exits);
-        CHECK(warnings.empty());
+        std::pair<bool, std::vector<std::string>> handed;
+        // Nothing reaches the output before what such a start prints, as --version prints alone.
+        const std::string output = outputWhile([&] { handed = handedOff(system, args); });
+        CHECK(output.empty());
+        CHECK_FALSE(handed.first);
+        CHECK(handed.second.empty());
         CHECK(system.started.empty());
+        // Neither the environment nor the settings beside the game are read.
+        CHECK(system.folderReads == 0);
+        CHECK(system.variableReads == 0);
     }
+    // A plain start that plays says why, where the starts above say nothing.
+    FakeHandOffSystem off(
+        installed("hand-off-arguments-off", settingsNaming(kWindowsLauncherName, "false")));
+    const std::string output = outputWhile([&] { CHECK_FALSE(handedOff(off).first); });
+    CHECK(output.contains("playing without the launcher: off"));
+    CHECK(off.folderReads == 1);
     CHECK(planHandOff({.platform = HandOffPlatform::Windows,
                        .plain = false,
                        .startedByLauncher = false,
@@ -389,6 +428,8 @@ TEST_CASE("a refused start of the launcher plays and says why", "[game][launcher
 
 TEST_CASE("the hand-off's names are the shared vectors' names", "[game][launcher-hand-off]") {
     const Json vectors = sharedVectors();
+    CHECK(kLauncherAcceptWait ==
+          std::chrono::milliseconds{vectors.at("limits").at("launcherAcceptWaitMs").get<s64>()});
     const auto& names = vectors.at("names");
     const auto name = [&](const char* key) { return names.at(key).get<std::string>(); };
     CHECK(kLaunchSettingsPath == name("stateFolder") + "/" + name("file"));
@@ -411,12 +452,12 @@ TEST_CASE("every shared reading case hands off exactly when it turns updates on 
         INFO(shared.at("name").get<std::string>());
         std::optional<std::string> program;
         for (const auto& item : shared.at("values").items()) {
-            if (lowerAscii(item.key()) == "launcher.program") {
+            if (toLowerAscii(item.key()) == "launcher.program") {
                 program = item.value().get<std::string>();
             }
         }
         const bool expected = shared.at("automatic").get<bool>() && program.has_value() &&
-                              lowerAscii(*program) == lowerAscii(windowsLauncher);
+                              toLowerAscii(*program) == toLowerAscii(windowsLauncher);
         const HandOffPlan plan =
             planFor(HandOffPlatform::Windows, shared.at("text").get<std::string>());
         CHECK(plan.program.has_value() == expected);
@@ -510,9 +551,14 @@ public:
     bool startedEndedWithin(std::chrono::milliseconds wait) override {
         return m_native->startedEndedWithin(wait);
     }
+    void allowStartedForeground() override {
+        ++foregroundGrants;
+        m_native->allowStartedForeground();
+    }
     u32 processId() const override { return m_native->processId(); }
 
     std::optional<process::DetachedProgram> asked; ///< what the hand-off asked to start
+    usize foregroundGrants = 0;                    ///< how often the launcher was let come forward
 
 private:
     std::filesystem::path m_folder;
@@ -532,6 +578,7 @@ TEST_CASE("a launcher still running after the accept wait keeps the hand-off",
     REQUIRE(system.asked.has_value());
     CHECK(system.asked->arguments ==
           std::vector<std::string>{"--after-game", std::to_string(process::currentId())});
+    CHECK(system.foregroundGrants == 1);
     CHECK(system.startedEndedWithin(kProbeWait)); // nothing the test started outlives it
 }
 
