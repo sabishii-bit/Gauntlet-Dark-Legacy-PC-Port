@@ -3,7 +3,8 @@
 //! or the next start after a crash, finds either the old file or the new one and never part of
 //! either. A state file made new elsewhere, such as one staged before it is moved into place,
 //! takes the same bytes. A file another program keeps, which the launcher only reads, is read to
-//! a bound the same way, through the links that program's own reads follow.
+//! a bound the same way, through the links that program's own reads follow. The steps that write
+//! a state file whole are shared with the text state files.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -18,13 +19,14 @@ use crate::{FilesError, no_links};
 /// The most bytes a JSON file the launcher reads may hold, unless its kind holds it to less.
 pub const MAX_JSON_LEN: u64 = 4 << 20;
 
-/// What a JSON state file's name takes while its new contents are written: the name of a file of
-/// the launcher's own, which only it makes and only it removes.
+/// What a state file's name takes while its new contents are written: the name of a file of the
+/// launcher's own, which only it makes and only it removes.
 pub const PENDING_SUFFIX: &str = ".pending";
 
 /// The file that the new contents of the state file `path` are written to before they replace
 /// it: its name with [`PENDING_SUFFIX`] after it, in the same folder. A path that names no file,
-/// which [`write_json_atomic`] refuses, gets the suffix alone.
+/// which [`write_json_atomic`] and [`write_text_atomic`](crate::write_text_atomic) refuse, gets the
+/// suffix alone.
 pub fn pending_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(PENDING_SUFFIX);
@@ -201,7 +203,7 @@ pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), FilesError> {
 /// closing and replacing the old file. A failed sync leaves the old file in place.
 pub(crate) fn write_replacing_with_sync(
     path: &Path,
-    json: &[u8],
+    bytes: &[u8],
     sync: &dyn Fn(&File) -> io::Result<()>,
 ) -> Result<(), FilesError> {
     let pending = pending_path(path);
@@ -211,7 +213,7 @@ pub(crate) fn write_replacing_with_sync(
         .create_new(true)
         .open(&pending)
         .map_err(|source| FilesError::io(&pending, source))?;
-    let written = write_synced(file, json, &pending, sync)
+    let written = write_synced(file, bytes, &pending, sync)
         .and_then(|()| replace(&pending, path).map_err(|source| FilesError::io(path, source)));
     if written.is_err() {
         // What failed is what is reported. A pending file that cannot be removed now is removed
@@ -266,15 +268,15 @@ fn is_folder_link(_: &fs::Metadata) -> bool {
     false
 }
 
-/// Writes `json` into `file`, the new file at `pending`, syncs it and closes it: the file is on
-/// disk whole before anything renames it.
+/// Writes `bytes`, a state file's whole contents, into `file`, the new file at `pending`, syncs it
+/// and closes it: the file is on disk whole before anything renames it.
 fn write_synced(
     mut file: File,
-    json: &[u8],
+    bytes: &[u8],
     pending: &Path,
     sync: &dyn Fn(&File) -> io::Result<()>,
 ) -> Result<(), FilesError> {
-    file.write_all(json)
+    file.write_all(bytes)
         .and_then(|()| sync(&file))
         .map_err(|source| FilesError::io(pending, source))
 }
