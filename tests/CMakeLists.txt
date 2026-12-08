@@ -526,6 +526,7 @@ add_executable(tests
     formats/AnimationTreeTests.cpp
     formats/ObjWriterTests.cpp
     game/app/CommandLineTests.cpp
+    game/app/LauncherHandOffTests.cpp
     game/app/ScenarioTests.cpp
     game/app/AttractSequencerTests.cpp
     game/app/LevelCompletionTests.cpp

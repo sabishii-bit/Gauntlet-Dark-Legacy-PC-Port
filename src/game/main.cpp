@@ -34,6 +34,7 @@
 #include "game/app/AssetRoots.h"
 #include "game/app/CommandLine.h"
 #include "game/app/Gauntlet.h"
+#include "game/app/LauncherHandOff.h"
 #include "game/app/NativeOnlineIdentity.h"
 #include "game/config/GameConfig.h"
 #include "game/mechanics/MechanicCatalog.h"
@@ -79,6 +80,10 @@ int runGauntlet(std::span<const std::string> rawArgs) {
     std::vector<std::string_view> args;
     for (const std::string& arg : rawArgs.subspan(rawArgs.empty() ? 0 : 1)) {
         args.emplace_back(arg);
+    }
+    // The launcher may look for an update first; it starts the game again when it is done.
+    if (gdl::game::handOffToLauncher(args, *gdl::game::nativeHandOffSystem())) {
+        return 0;
     }
 
     const auto roots = gdl::game::resolveAssetRoots(gdl::paths::executableDirectory(),

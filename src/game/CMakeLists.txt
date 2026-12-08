@@ -158,6 +158,8 @@ add_library(game STATIC
     audio/MusicDuck.cpp
     app/CommandLine.h
     app/CommandLine.cpp
+    app/LauncherHandOff.h
+    app/LauncherHandOff.cpp
     app/AssetRoots.h
     app/AssetRoots.cpp
     app/Scenario.h
