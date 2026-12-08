@@ -2652,6 +2652,59 @@ mod tests {
     }
 
     #[test]
+    fn an_automatic_update_starts_as_the_run_s_job_and_a_failed_scroll_stops_it() {
+        let harness = Harness::new(RunMode::Window);
+        let (folder, _journal) = harness.pending();
+        // The job waits for the folder's lock while the test holds it.
+        let held_folder = InstallFolder::at(&folder).unwrap();
+        let held = held_folder.lock().unwrap();
+        let plan = harness.session.plan_recover(&folder).unwrap();
+        let effects = Arc::new(crate::automatic::tests::Recorded::default());
+        let job = Arc::new(crate::automatic::AutomaticJob::new(
+            Version::parse("1.0.1").unwrap(),
+            harness.session.clone(),
+            effects.clone(),
+        ));
+        let hint = Mutex::new(None);
+        crate::automatic::update_on_the_scroll(
+            harness.app.handle(),
+            &plan.plan_id,
+            &plan.folder,
+            job,
+            || {
+                // The scroll is built for the update, its job already running for the page to
+                // find; then building it fails.
+                *hint.lock().unwrap() = Some(harness.session.open().unwrap().hint);
+                Err("synthetic build refusal".into())
+            },
+        )
+        .unwrap();
+        assert_eq!(*hint.lock().unwrap(), Some("automaticUpdate"));
+        // The job is the window's own, ended as an automatic run's update is.
+        let services = harness.app.state::<Services>();
+        let automatic = services
+            .jobs
+            .lock()
+            .unwrap()
+            .active
+            .as_ref()
+            .map(|(_, sink)| sink.is_automatic());
+        assert_eq!(automatic, Some(true));
+        // With no scroll to show it, the job was stopped at once, without waiting for the lock.
+        assert!(harness.session.wait_idle(WAIT));
+        drop(held);
+        let tail = harness.session.log().tail(30);
+        assert!(
+            tail.iter()
+                .any(|line| line.contains(r#""kind":"finished","outcome":"cancelled""#)),
+            "{tail:#?}"
+        );
+        // A recovery stopped before it began keeps its change pending, which never plays.
+        assert!(effects.calls().is_empty());
+        assert!(harness.hand_over.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn a_close_during_a_job_waits_for_its_end() {
         let harness = Harness::new(RunMode::Window);
         let (folder, journal) = harness.pending();

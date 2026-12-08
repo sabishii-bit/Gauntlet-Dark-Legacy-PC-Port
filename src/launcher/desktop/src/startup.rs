@@ -7,6 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Instant, SystemTime};
 
 use gdl_files::FilesError;
@@ -238,6 +239,9 @@ trait System {
     /// Waits for the game a plain start was handed over by, ending nothing.
     fn wait_game(&mut self, pid: u32) -> io::Result<Previous>;
     fn sweep_retired(&mut self, root: &Path) -> Result<RetiredSweep, String>;
+    /// Stays until the game that handed this process its start has taken the start as accepted:
+    /// [`handing_over::PAST_GAME_ACCEPT_WAIT`] after this process began.
+    fn outlast_accept_wait(&mut self);
     fn window(&mut self, start: WindowStart) -> Result<u8, StartRefusal>;
     /// Starts the game of the installation at `root` without a window, as an automatic start
     /// plays, giving its process id.
@@ -247,6 +251,7 @@ trait System {
 pub(crate) fn run() -> ExitCode {
     let mut system = Native {
         log: Arc::new(Mutex::new(StartupLog::new())),
+        started: Instant::now(),
     };
     ExitCode::from(dispatch(&mut system))
 }
@@ -307,8 +312,9 @@ fn window(system: &mut impl System, start: Start) -> u8 {
         system.attach_console();
     }
     // An automatic start finds its installation before anything else, so that whatever refuses
-    // its window after this plays the game it was handed. Without it there is nothing to play, and
-    // the refusal ends this process at once, within the game's own wait, which then plays.
+    // its window after this plays the game it was handed. Without it there is nothing to play: the
+    // refusal ends this process at once, within the game's own wait for an after-game start, which
+    // then plays; the play an update's new copy was started for is lost, as the log says.
     let mut fallback = match start.predecessor {
         Some(predecessor) if predecessor.automatic() => match system.own_folder() {
             Ok(root) => Some(Fallback {
@@ -316,24 +322,74 @@ fn window(system: &mut impl System, start: Start) -> u8 {
                 wait: Some(predecessor),
                 environment: start.environment.clone(),
             }),
-            Err(error) => return refuse(system, failed(error)),
+            Err(error) => {
+                if matches!(predecessor, Predecessor::PlayAfterUpdate(_)) {
+                    system.log(
+                        Level::Error,
+                        "The play after the automatic update is lost: no installation of this \
+                         launcher's own was found",
+                    );
+                }
+                return refuse(system, failed(error));
+            }
         },
         _ => None,
     };
+    if fallback.is_none() {
+        return checked_start(system, start, args, &mut fallback, &mut None);
+    }
+    // From here on a panic plays the game as a refusal does, unless the run has settled the
+    // start: after waiting for the process that handed it over, when that wait has not returned.
+    let mut settled = None;
+    let ran = catch_unwind(AssertUnwindSafe(|| {
+        checked_start(system, start, args, &mut fallback, &mut settled)
+    }));
+    match ran {
+        Ok(code) => code,
+        Err(panic) => {
+            let unsettled = settled
+                .as_ref()
+                .is_none_or(|settled: &Arc<crate::automatic::Settled>| settled.take_over());
+            match fallback {
+                Some(fallback) if unsettled => {
+                    system.log(Level::Error, "The automatic start panicked");
+                    play_without_window(system, &fallback, "the start panicked")
+                }
+                _ => resume_unwind(panic),
+            }
+        }
+    }
+}
+
+/// The rest of a window's start once an automatic start has found its installation: the checks
+/// that refuse the window, the wait for the process handing over, and the window itself. For an
+/// automatic start `fallback` is its way to play without the window, which the wait updates, and
+/// `run` holds the record its run settles, made as the window begins.
+fn checked_start(
+    system: &mut impl System,
+    start: Start,
+    args: WindowArgs,
+    fallback: &mut Option<Fallback>,
+    run: &mut Option<Arc<crate::automatic::Settled>>,
+) -> u8 {
     if !args.check_window && args.preview.is_none() {
         match system.privilege() {
             Ok(privilege) => {
                 if let Some(reason) =
                     privilege::refusal(privilege, StartMode::Window, args.allow_root)
                 {
-                    return refused(system, fallback.as_ref(), StartRefusal::Privilege(reason));
+                    return refuse_or_play(
+                        system,
+                        fallback.as_ref(),
+                        StartRefusal::Privilege(reason),
+                    );
                 }
             }
             Err(error) => system.log(Level::Warn, &format!("Privilege query failed: {error}")),
         }
     }
     if let Err(host) = system.host() {
-        return refused(system, fallback.as_ref(), StartRefusal::Unsupported(host));
+        return refuse_or_play(system, fallback.as_ref(), StartRefusal::Unsupported(host));
     }
     let (windows, answer) = system.web_engine();
     if windows {
@@ -342,7 +398,7 @@ fn window(system: &mut impl System, start: Start) -> u8 {
                 let detail = answer
                     .err()
                     .unwrap_or_else(|| "the loader returned no version".into());
-                return refused(
+                return refuse_or_play(
                     system,
                     fallback.as_ref(),
                     StartRefusal::WebviewMissing {
@@ -351,7 +407,7 @@ fn window(system: &mut impl System, start: Start) -> u8 {
                 );
             }
             WebviewVerdict::TooOld(found) => {
-                return refused(
+                return refuse_or_play(
                     system,
                     fallback.as_ref(),
                     StartRefusal::WebviewTooOld { found },
@@ -395,7 +451,7 @@ fn window(system: &mut impl System, start: Start) -> u8 {
     };
     let own_path = system.own_path();
     let hint = if let Some(predecessor) = start.predecessor {
-        let root = match &fallback {
+        let root = match fallback.as_ref() {
             Some(fallback) => fallback.root.clone(),
             None => match system.own_folder() {
                 Ok(root) => root,
@@ -413,10 +469,12 @@ fn window(system: &mut impl System, start: Start) -> u8 {
                 previous
             }
             (Ok(previous), None) => previous,
-            // The wait was tried once; playing does not wait again.
+            // The wait was tried once; playing does not wait again, but outlasts the game's own
+            // wait for this process first.
             (Err(error), Some(fallback)) => {
                 fallback.wait = None;
                 let why = format!("waiting for process {} failed: {error}", predecessor.pid());
+                outlast_the_game(system, predecessor);
                 return play_without_window(system, fallback, &why);
             }
             (Err(error), None) => return refuse(system, failed(error)),
@@ -489,9 +547,10 @@ fn window(system: &mut impl System, start: Start) -> u8 {
             "Automatic start; skipping single instance and profile sweep",
         );
     }
-    let settled = fallback
+    *run = fallback
         .as_ref()
         .map(|_| Arc::new(crate::automatic::Settled::default()));
+    let settled = run.clone();
     let window_start = WindowStart {
         args,
         own: start.own,
@@ -502,22 +561,23 @@ fn window(system: &mut impl System, start: Start) -> u8 {
         own_path,
         settled: settled.clone(),
     };
-    let (Some(fallback), Some(settled)) = (fallback, settled) else {
+    let (Some(fallback), Some(settled)) = (fallback.as_ref(), settled) else {
         return match system.window(window_start) {
             Ok(code) => code,
             Err(error) => refuse(system, error),
         };
     };
     // Tauri's loop failing before the run played or opened its window, a refused window, and a
-    // panic anywhere in it all play here instead.
+    // panic anywhere in it all play here instead, once this path has taken the start over from a
+    // run that may still be deciding.
     let opened = catch_unwind(AssertUnwindSafe(|| system.window(window_start)));
-    if settled.is_pending() {
+    if settled.take_over() {
         let why = match &opened {
             Ok(Ok(code)) => format!("the run ended with {code} before it played or opened"),
             Ok(Err(error)) => error.to_string(),
             Err(_) => "the window panicked".into(),
         };
-        return play_without_window(system, &fallback, &why);
+        return play_without_window(system, fallback, &why);
     }
     match opened {
         Ok(Ok(code)) => code,
@@ -527,7 +587,11 @@ fn window(system: &mut impl System, start: Start) -> u8 {
 }
 
 /// Refuses the start, or, for an automatic start, plays its game without a window instead.
-fn refused(system: &mut impl System, fallback: Option<&Fallback>, reason: StartRefusal) -> u8 {
+fn refuse_or_play(
+    system: &mut impl System,
+    fallback: Option<&Fallback>,
+    reason: StartRefusal,
+) -> u8 {
     match fallback {
         Some(fallback) => {
             let why = format!(
@@ -559,10 +623,13 @@ fn play_without_window(system: &mut impl System, fallback: &Fallback, why: &str)
                 return headless::EXIT_OK;
             }
             Ok(previous) => system.log(Level::Info, &format!("Handed over by: {previous:?}")),
-            Err(error) => system.log(
-                Level::Warn,
-                &format!("Waiting before playing failed: {error}"),
-            ),
+            Err(error) => {
+                system.log(
+                    Level::Warn,
+                    &format!("Waiting before playing failed: {error}"),
+                );
+                outlast_the_game(system, predecessor);
+            }
         }
     }
     match system.play(&fallback.root, &fallback.environment) {
@@ -580,6 +647,19 @@ fn play_without_window(system: &mut impl System, fallback: &Fallback, why: &str)
             );
             headless::EXIT_REFUSED
         }
+    }
+}
+
+/// After a wait for the game that handed its start over has failed, stays past the game's own wait
+/// for this process: the game, still waiting, then takes the start as accepted and goes, rather
+/// than playing beside the game this process plays. Another predecessor waits for nobody.
+fn outlast_the_game(system: &mut impl System, predecessor: Predecessor) {
+    if matches!(predecessor, Predecessor::Game(_)) {
+        system.log(
+            Level::Info,
+            "Staying past the game's own wait before playing it",
+        );
+        system.outlast_accept_wait();
     }
 }
 
@@ -803,6 +883,8 @@ fn check_directory(path: &Path) -> Result<(), UserFoldersError> {
 
 struct Native {
     log: PanicLog,
+    /// When this process began its start.
+    started: Instant,
 }
 
 impl System for Native {
@@ -901,6 +983,10 @@ impl System for Native {
         )
         .map(|game| game.id())
         .map_err(|error| error.to_string())
+    }
+    fn outlast_accept_wait(&mut self) {
+        let past = self.started + handing_over::PAST_GAME_ACCEPT_WAIT;
+        thread::sleep(past.saturating_duration_since(Instant::now()));
     }
     fn window(&mut self, start: WindowStart) -> Result<u8, StartRefusal> {
         let PreparedWindow {
@@ -1123,6 +1209,8 @@ mod tests {
         /// Whether the window's automatic run settles, as a real run does once it plays or opens.
         window_settles: bool,
         window_panics: bool,
+        wait_panics: bool,
+        sweep_panics: bool,
         played: Vec<(PathBuf, Environment)>,
         play_refused: bool,
     }
@@ -1156,6 +1244,8 @@ mod tests {
                 window_code: 0,
                 window_settles: true,
                 window_panics: false,
+                wait_panics: false,
+                sweep_panics: false,
                 played: Vec::new(),
                 play_refused: false,
             }
@@ -1233,6 +1323,11 @@ mod tests {
         fn wait_game(&mut self, pid: u32) -> io::Result<Previous> {
             assert_eq!(pid, predecessor());
             self.steps.push("wait-game");
+            // Once: the wait a panic cut short is made again before the game is played.
+            assert!(
+                !std::mem::take(&mut self.wait_panics),
+                "synthetic wait panic"
+            );
             std::mem::replace(
                 &mut self.game_wait,
                 Err(io::Error::other("unexpected second wait for the game")),
@@ -1241,17 +1336,22 @@ mod tests {
         fn sweep_retired(&mut self, root: &Path) -> Result<RetiredSweep, String> {
             assert_eq!(root, Path::new("synthetic-installation"));
             self.steps.push("sweep");
+            assert!(!self.sweep_panics, "synthetic sweep panic");
             std::mem::replace(&mut self.sweep, Err("unexpected second sweep".into()))
+        }
+        fn outlast_accept_wait(&mut self) {
+            self.steps.push("outlast");
         }
         fn window(&mut self, start: WindowStart) -> Result<u8, StartRefusal> {
             self.steps.push("window");
-            assert!(!self.window_panics, "synthetic window panic");
             if self.window_settles
                 && !self.window_error
                 && let Some(settled) = &start.settled
             {
+                assert!(settled.claim());
                 settled.commit();
             }
+            assert!(!self.window_panics, "synthetic window panic");
             self.opened = Some(start);
             if self.window_error {
                 Err(failed("synthetic build refusal"))
@@ -1784,6 +1884,7 @@ mod tests {
                 system.window_code = 1;
             }),
             ("panic", |system| {
+                system.window_settles = false;
                 system.window_panics = true;
             }),
         ];
@@ -1822,7 +1923,40 @@ mod tests {
                     system.logs
                 );
                 assert!(system.err.is_empty(), "{name} {start:?}");
+                // A failed wait for the game outlasts the game's own wait before playing, so
+                // that the game goes rather than playing too; a launcher's wait waits for nobody.
+                let outlasted = name == "wait" && start[0] == gdl_install::AFTER_GAME_OPTION;
+                assert_eq!(
+                    system.count("outlast"),
+                    usize::from(outlasted),
+                    "{name} {start:?}: {:?}",
+                    system.steps
+                );
+                if outlasted {
+                    let at = |step| system.steps.iter().position(|found| *found == step);
+                    assert!(at("outlast") < at("play"), "{:?}", system.steps);
+                }
             }
+        }
+        // A panic outside the window plays as well: in the wait, which is then made again before
+        // the game starts, and in the sweep of an update's new copy.
+        for start in automatic_starts() {
+            let mut system = automatic(&start);
+            if start[0] == gdl_install::AFTER_GAME_OPTION {
+                system.wait_panics = true;
+            } else {
+                system.sweep_panics = true;
+            }
+            assert_eq!(dispatch(&mut system), 0, "{start:?}");
+            assert_eq!(system.count("play"), 1, "{start:?}: {:?}", system.steps);
+            assert!(system.opened.is_none(), "{start:?}");
+            if start[0] == gdl_install::AFTER_GAME_OPTION {
+                assert_eq!(system.count("wait-game"), 2, "{:?}", system.steps);
+            } else {
+                assert_eq!(system.count("wait"), 1, "{:?}", system.steps);
+                assert_eq!(system.count("sweep"), 1, "{:?}", system.steps);
+            }
+            assert_eq!(system.steps.last(), Some(&"play"), "{start:?}");
         }
         // A start the game cannot make is logged as refused.
         let mut system = automatic(&automatic_starts()[0]);
@@ -1832,8 +1966,9 @@ mod tests {
         system.play_refused = true;
         assert_eq!(dispatch(&mut system), headless::EXIT_REFUSED);
         assert_eq!(system.count("play"), 1);
-        // With no installation found there is nothing to play: the process leaves at once,
-        // before any wait, and the game's own wait for it plays.
+        // With no installation found there is nothing to play: the process leaves at once, before
+        // any wait. The game handing over an after-game start then plays by its own wait for this
+        // process; the play an update's new copy was started for is lost, as the log says.
         for start in automatic_starts() {
             let mut system = automatic(&start);
             system.own_folder = Err("synthetic own folder refusal".into());
@@ -1841,6 +1976,19 @@ mod tests {
             assert_eq!(system.steps.last(), Some(&"own-folder"));
             assert_eq!(system.count("play"), 0);
             assert!(system.opened.is_none());
+        }
+    }
+
+    #[test]
+    fn a_panic_after_the_run_settled_is_never_played_over() {
+        // The run has a window or a job when the window panics: the start-up path starts nothing,
+        // since the game could then start over an installation an update is changing.
+        for start in automatic_starts() {
+            let mut system = automatic(&start);
+            system.window_panics = true;
+            let ran = catch_unwind(AssertUnwindSafe(|| dispatch(&mut system)));
+            assert!(ran.is_err(), "{start:?}");
+            assert!(system.played.is_empty(), "{start:?}");
         }
     }
 
@@ -1973,6 +2121,7 @@ mod tests {
 
         let mut native = Native {
             log: Arc::new(Mutex::new(StartupLog::new())),
+            started: Instant::now(),
         };
         native.log(Level::Warn, "before isolated session");
         let used_fallback = Cell::new(false);
@@ -2258,6 +2407,7 @@ mod tests {
         let diagnostic = root.path().join("diagnostic.log");
         let mut native = Native {
             log: Arc::new(Mutex::new(StartupLog::new())),
+            started: Instant::now(),
         };
         native.diagnostic(Some(&diagnostic));
         native.log(Level::Warn, "before session");
@@ -2290,6 +2440,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut native = Native {
             log: Arc::new(Mutex::new(StartupLog::new())),
+            started: Instant::now(),
         };
         native.diagnostic(None);
         native.log(Level::Warn, "Unknown WebView2 version: synthetic");

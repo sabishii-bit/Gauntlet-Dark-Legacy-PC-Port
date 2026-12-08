@@ -287,6 +287,12 @@ struct DeliveryState {
 }
 
 impl ChannelSink {
+    /// Whether the sink ends an automatic run's update.
+    #[cfg(test)]
+    pub(crate) fn is_automatic(&self) -> bool {
+        self.shared.automatic.is_some()
+    }
+
     /// Pins the plan's folder even when a failed job has no result naming it.
     pub(crate) fn new(
         channel: impl Fn(&JobEvent) -> bool + Send + Sync + 'static,

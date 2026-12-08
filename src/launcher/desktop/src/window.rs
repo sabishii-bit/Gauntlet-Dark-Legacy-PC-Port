@@ -646,7 +646,7 @@ impl WindowSlot {
     }
 
     #[cfg(test)]
-    fn prevent_exit(&self, code: Option<i32>, window_present: bool) -> bool {
+    pub(crate) fn prevent_exit(&self, code: Option<i32>, window_present: bool) -> bool {
         self.lifecycle_actions(
             crate::lifecycle::Event::ExitRequested { code },
             true,
