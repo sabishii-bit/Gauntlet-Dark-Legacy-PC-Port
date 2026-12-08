@@ -1323,6 +1323,11 @@ impl Session {
     pub fn cancel(&self, job: &str) -> Result<bool, LauncherError> {
         self.jobs.cancel(job).map_err(problem)
     }
+    /// Asks only this session's current worker to stop at its first permitted phase or hold,
+    /// keeping the request until the work reaches one.
+    pub fn cancel_when_permitted(&self, job: &str) -> Result<(), LauncherError> {
+        self.jobs.cancel_when_permitted(job).map_err(problem)
+    }
     /// Replays and then streams a worker's events to a reloaded page.
     pub fn attach(&self, job: &str, sink: Arc<dyn JobSink>) -> Result<bool, LauncherError> {
         self.jobs.attach(job, sink).map_err(problem)

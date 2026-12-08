@@ -233,7 +233,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// before the scroll that shows it, then builds the scroll with `build`, once the session's hint
 /// names the update for it. An update nobody sees is no update on the scroll: when the scroll
 /// cannot be built the job is stopped, so that, taken back, it holds its release back and plays,
-/// as a refused update does.
+/// as a refused update does. The job may not yet have told a phase or a hold, where a cancel is
+/// refused, and nobody is left to ask again: the stop is kept until the job reaches one.
 pub(crate) fn update_on_the_scroll<R: Runtime>(
     app: &AppHandle<R>,
     plan_id: &str,
@@ -250,7 +251,7 @@ pub(crate) fn update_on_the_scroll<R: Runtime>(
             Level::Error,
             &format!("The automatic update's window could not be built: {error}; stopping it"),
         );
-        if let Err(refused) = session.cancel(&job_id) {
+        if let Err(refused) = session.cancel_when_permitted(&job_id) {
             session.log().line(
                 Level::Error,
                 &format!("Stopping the automatic update failed: {}", refused.detail),

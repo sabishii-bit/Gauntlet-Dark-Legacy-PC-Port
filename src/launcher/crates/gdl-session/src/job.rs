@@ -318,6 +318,8 @@ struct Delivery {
 struct Running {
     view: JobView,
     cancel: Cancel,
+    /// A request to stop kept until the work reaches a cancellable phase or a hold.
+    stop_kept: bool,
     sink: Arc<Sink>,
     log: Arc<LauncherLog>,
     finished: bool,
@@ -401,16 +403,24 @@ impl JobSlot {
     pub fn cancel(&self, job: &str) -> Result<bool, SessionError> {
         let state = self.shared.lock();
         let running = state.find(job)?;
-        let accepted = !running.finished
-            && (running.view.held.is_some()
-                || running
-                    .current
-                    .as_ref()
-                    .is_some_and(|phase| phase.cancellable));
+        let accepted = running.may_stop();
         if accepted {
             running.cancel.cancel();
         }
         Ok(accepted)
+    }
+
+    /// Asks work to stop at the first point that permits it: at once where [`cancel`](Self::cancel)
+    /// would be taken, else as soon as the work tells a cancellable phase or a hold. The request is
+    /// kept rather than refused, for work nobody is left to ask again, such as a job started before
+    /// the window that was to show it, which may not have told anything yet. Work that reaches its
+    /// end first ends as it would have.
+    pub fn cancel_when_permitted(&self, job: &str) -> Result<(), SessionError> {
+        let mut state = self.shared.lock();
+        let running = state.find_mut(job)?;
+        running.stop_kept = true;
+        running.stop_if_kept();
+        Ok(())
     }
 
     /// Replaces the channel, replaying Started, the phase, its latest count and any hold first.
@@ -565,6 +575,7 @@ impl Running {
                 held: None,
             },
             cancel,
+            stop_kept: false,
             sink: Arc::new(Sink {
                 to: sink,
                 failed: AtomicBool::new(false),
@@ -579,6 +590,20 @@ impl Running {
             rate: Rate::new(Instant::now(), 0),
             completed: BTreeSet::new(),
             overall_total,
+        }
+    }
+
+    /// Whether the work may be asked to stop now: unfinished, in a cancellable phase or a hold.
+    fn may_stop(&self) -> bool {
+        !self.finished
+            && (self.view.held.is_some()
+                || self.current.as_ref().is_some_and(|phase| phase.cancellable))
+    }
+
+    /// Asks the work to stop once a kept request meets a point that permits it.
+    fn stop_if_kept(&self) {
+        if self.stop_kept && self.may_stop() {
+            self.cancel.cancel();
         }
     }
 
@@ -694,6 +719,7 @@ impl EventProgress {
                 },
             );
             run.current = Some(spec.clone());
+            run.stop_if_kept();
             events.push(run.delivery(phase_event(&spec), false));
         });
     }
@@ -789,6 +815,7 @@ impl Progress for EventProgress {
                 error: error.clone(),
                 resumes_when,
             });
+            run.stop_if_kept();
             events.push(run.delivery(
                 JobEvent::Hold {
                     error,
@@ -949,6 +976,18 @@ pub(crate) mod tests {
             assert!(self.slot.wait_idle(WAIT));
             assert!(self.slot.running().is_none());
             self.sink.events()
+        }
+
+        /// The running work's request to stop, as the work looks at it.
+        fn running_cancel(&self) -> Cancel {
+            self.slot
+                .shared
+                .lock()
+                .running
+                .as_ref()
+                .unwrap()
+                .cancel
+                .clone()
         }
     }
 
@@ -1596,6 +1635,81 @@ pub(crate) mod tests {
                 })
             ));
         }
+    }
+
+    #[test]
+    fn a_cancel_kept_until_permitted_reaches_the_first_cancellable_phase_or_hold() {
+        use crate::plans::update_phases;
+
+        for by_hold in [false, true] {
+            let fixture = Fixture::new();
+            let progress = fixture.progress(update_phases(true), ProgressScope::Phase);
+            let cancel = fixture.running_cancel();
+            // Before the work tells a phase or a hold, a cancel is refused; one that waits is kept.
+            assert!(!fixture.slot.cancel("j-1").unwrap());
+            fixture.slot.cancel_when_permitted("j-1").unwrap();
+            assert!(!cancel.is_cancelled(), "{by_hold}");
+            // A phase that may not be cancelled keeps it waiting.
+            progress.phase(gdl_install::RECOVER_UPDATE);
+            assert!(!cancel.is_cancelled(), "{by_hold}");
+            if by_hold {
+                progress.hold(Hold::LockBusy);
+            } else {
+                progress.phase(gdl_install::DOWNLOAD);
+            }
+            assert!(cancel.is_cancelled(), "{by_hold}");
+            progress.finish(JobEnd {
+                outcome: Outcome::Cancelled,
+                changes: ChangesView::Kept,
+                result: None,
+                error: None,
+            });
+            assert!(matches!(
+                fixture.end().last(),
+                Some(JobEvent::Finished {
+                    outcome: Outcome::Cancelled,
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn a_cancel_kept_until_permitted_stops_at_once_where_permitted_and_never_past_the_commit() {
+        for held in [false, true] {
+            let fixture = Fixture::new();
+            let progress = fixture.progress(phases(), ProgressScope::Phase);
+            let cancel = fixture.running_cancel();
+            if held {
+                progress.phase(PhaseId("swap"));
+                progress.hold(Hold::GameRunning);
+            } else {
+                progress.phase(PhaseId("download"));
+            }
+            fixture.slot.cancel_when_permitted("j-1").unwrap();
+            assert!(cancel.is_cancelled(), "{held}");
+            progress.finish(succeeded());
+            fixture.end();
+        }
+        // Past the commit point the request stays kept and the work goes through.
+        let fixture = Fixture::new();
+        let progress = fixture.progress(phases(), ProgressScope::Phase);
+        let cancel = fixture.running_cancel();
+        progress.phase(PhaseId("swap"));
+        fixture.slot.cancel_when_permitted("j-1").unwrap();
+        assert!(!cancel.is_cancelled());
+        progress.finish(succeeded());
+        assert!(matches!(
+            fixture.end().last(),
+            Some(JobEvent::Finished {
+                outcome: Outcome::Succeeded,
+                ..
+            })
+        ));
+        assert!(matches!(
+            fixture.slot.cancel_when_permitted("j-1"),
+            Err(SessionError::JobUnknown { .. })
+        ));
     }
 
     #[test]

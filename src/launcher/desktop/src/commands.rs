@@ -104,6 +104,9 @@ impl RunMode {
     }
 }
 
+/// What hears a job's events in place of a page's channel: whether it took the event.
+type AutomaticListener = Arc<dyn Fn(&JobEvent) -> bool + Send + Sync>;
+
 /// Native effects are replaceable independently of the real session and its path guards.
 pub(crate) struct Services {
     pub(crate) mode: RunMode,
@@ -114,6 +117,9 @@ pub(crate) struct Services {
     game_window: Option<Arc<dyn crate::window::GameWindow>>,
     frame: Option<Arc<dyn Frame>>,
     automatic: Option<Arc<dyn AutomaticEffects>>,
+    /// Hears an automatic run's update until its page attaches a channel; nothing does in the
+    /// program.
+    automatic_listener: Option<AutomaticListener>,
     jobs: Arc<Mutex<Jobs>>,
     preferences: Arc<Mutex<()>>,
     update_started: AtomicBool,
@@ -140,6 +146,7 @@ impl Services {
             game_window: None,
             frame: None,
             automatic: None,
+            automatic_listener: None,
             jobs: Arc::new(Mutex::new(Jobs::default())),
             preferences: Arc::new(Mutex::new(())),
             update_started: AtomicBool::new(false),
@@ -222,9 +229,11 @@ impl Services {
             self.game_window(app),
             self.session.log().clone(),
         )?;
-        // The page attaches its own channel when it reads the session; until then nothing listens.
+        // The page attaches its own channel when it reads the session; until then nothing listens
+        // in the program.
+        let listener = self.automatic_listener.clone();
         let sink = Arc::new(ChannelSink::automatic(
-            |_| true,
+            move |event| listener.as_ref().is_none_or(|hear| hear(event)),
             job_window(app, self.session.log().clone(), work, slot),
             self.hand_over(app),
             self.session.log().clone(),
@@ -1042,6 +1051,7 @@ mod tests {
     use std::fs;
     use std::io;
     use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Condvar, Mutex};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -1054,6 +1064,7 @@ mod tests {
     };
     use gdl_release::{FeedConfig, Platform, ProxySettings, Version};
     use gdl_session::error::{LauncherError, SessionError};
+    use gdl_session::job::JobEvent;
     use gdl_session::session::{Session, SessionEnv, StartHint};
     use gdl_session::view::input::{Purpose, Slot};
     use gdl_session::window_args::WindowArgs;
@@ -1073,6 +1084,8 @@ mod tests {
 
     const VERSION: &str = "1.0.0-beta";
     const WAIT: Duration = Duration::from_secs(10);
+    /// The channel the harness hears an automatic run's update on before a page attaches one.
+    const AUTOMATIC_EVENTS: u32 = u32::MAX;
     /// Cleanup can still observe the session's reaped child if event delivery itself failed.
     const GAME_REAP_POLL: Duration = Duration::from_millis(10);
     const SHAPES: &str = include_str!("../../crates/gdl-session/tests/data/ipc-shapes.json");
@@ -1468,6 +1481,16 @@ mod tests {
             let frame = Arc::new(RecordingFrame::default());
             services.frame = Some(frame.clone());
             let messages = Arc::new(Messages::default());
+            let heard = messages.clone();
+            let index = AtomicUsize::new(0);
+            services.automatic_listener = Some(Arc::new(move |event: &JobEvent| {
+                heard.capture(
+                    AUTOMATIC_EVENTS,
+                    index.fetch_add(1, Ordering::Relaxed),
+                    serde_json::to_value(event).unwrap(),
+                );
+                true
+            }));
             let capture = messages.clone();
             let slot = Arc::new(crate::window::WindowSlot::default());
             slot.install_for_test(session.log().clone());
@@ -2665,6 +2688,9 @@ mod tests {
             harness.session.clone(),
             effects.clone(),
         ));
+        // The worker tells the job's start before its work begins, and is kept there until the
+        // scroll has failed: the stop comes before the job has told a phase or a hold.
+        let started = harness.messages.pause("started");
         let hint = Mutex::new(None);
         crate::automatic::update_on_the_scroll(
             harness.app.handle(),
@@ -2680,6 +2706,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(*hint.lock().unwrap(), Some("automaticUpdate"));
+        let view = harness.session.open().unwrap().job.unwrap();
+        assert_eq!((view.phase, view.held), (None, None));
         // The job is the window's own, ended as an automatic run's update is.
         let services = harness.app.state::<Services>();
         let automatic = services
@@ -2690,9 +2718,15 @@ mod tests {
             .as_ref()
             .map(|(_, sink)| sink.is_automatic());
         assert_eq!(automatic, Some(true));
-        // With no scroll to show it, the job was stopped at once, without waiting for the lock.
+        // With no scroll to show it, the job stops at its first chance, the hold for the lock,
+        // without waiting for the lock.
+        drop(started);
         assert!(harness.session.wait_idle(WAIT));
         drop(held);
+        let events = harness.messages.channel(AUTOMATIC_EVENTS);
+        let kinds: Vec<_> = events.iter().map(|event| &event["kind"]).collect();
+        assert_eq!(kinds, ["started", "hold", "finished"]);
+        assert_eq!(events[2]["outcome"], "cancelled");
         let tail = harness.session.log().tail(30);
         assert!(
             tail.iter()
