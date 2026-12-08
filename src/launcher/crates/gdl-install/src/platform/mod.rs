@@ -20,7 +20,7 @@ pub(crate) use windows::{
 };
 #[cfg(windows)]
 pub(crate) use windows::{
-    OpenedProcess, Resource, end_process, fail_critical_errors, has_console,
+    OpenedProcess, Resource, allow_foreground, end_process, fail_critical_errors, has_console,
     internet_settings_values, is_same_file, known_folder, long_path, native_machine,
     notify_item_updated, onedrive_account_folders, open_process, own_process_created,
     process_created, process_image, reparse_tag, set_execution_state, update_resources,

@@ -1,8 +1,9 @@
 //! Starting an installation's game as Play does: its executable by its absolute path, never
-//! through a shell, in the installation's folder, with no arguments and the environment it is
-//! given, out of the launcher's process group and, where the system lets it, its job; with its
-//! output in a log of its own under the state folder, of which the newest [`GAME_LOGS_KEPT`] are
-//! kept.
+//! through a shell, in the installation's folder, with no arguments, the environment it is given
+//! and the marker that tells the game the launcher started it, out of the launcher's process
+//! group and, where the system lets it, its job, and on Windows free to bring its window to the
+//! front; with its output in a log of its own under the state folder, of which the newest
+//! [`GAME_LOGS_KEPT`] are kept.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
@@ -18,11 +19,15 @@ use gdl_release::Version;
 use crate::compat::Access;
 use crate::folder::InstallFolder;
 use crate::inspect::FolderState;
-#[cfg(target_os = "linux")]
+#[cfg(any(windows, target_os = "linux"))]
 use crate::platform;
 use crate::probe::is_text_busy;
 use crate::receipt::ReceiptError;
 use crate::utc::{is_utc_text, utc_text};
+
+/// The variable every start of the game carries, set to the launcher's version, by which the game
+/// knows that the launcher started it and so never hands that start back to the launcher.
+pub const STARTED_BY_LAUNCHER: &str = "GDL_STARTED_BY_LAUNCHER";
 
 /// The folder in an installation's state folder that holds the launcher's logs and the game's.
 pub const LOGS_DIR: &str = "logs";
@@ -97,9 +102,12 @@ impl GameProcess {
 /// Starts the game of the installation `folder`, read as a launcher of version `running` reads it,
 /// as Play does: `<folder>/<executable>`, which the installation's release record names, by its
 /// absolute path, never through a shell, in `folder`, with no arguments and `env`, each variable a
-/// name and its value, as its whole environment. It is never in the launcher's process group, nor
-/// in the launcher's job object where the system lets it leave it; on Windows it starts in the
-/// system's default error mode, not the launcher's, which fails critical errors.
+/// name and its value, as its whole environment, but with [`STARTED_BY_LAUNCHER`] set to
+/// `running`'s version in place of any value `env` gives it. It is never in the launcher's process
+/// group, nor in the launcher's job object where the system lets it leave it; on Windows it starts
+/// in the system's default error mode, not the launcher's, which fails critical errors, and once
+/// started it may bring its window to the front as the launcher may, the system refusing that
+/// right to a program started without being handed it.
 ///
 /// With `options.capture`, nothing to read, and both its output streams going to a new log,
 /// `.gdl-launcher/logs/game-<time>.log`, the time being UTC as ISO 8601's basic form writes it,
@@ -121,7 +129,11 @@ pub fn launch(
     options: &LaunchOptions,
     env: &[(OsString, OsString)],
 ) -> Result<GameProcess, LaunchError> {
-    launch_with(folder, running, options, env, &start_game)
+    let game = launch_with(folder, running, options, env, &start_game)?;
+    // Best effort: a refusal leaves a game that has started anyway, only perhaps behind.
+    #[cfg(windows)]
+    platform::allow_foreground(game.id());
+    Ok(game)
 }
 
 /// Starts a game through `start`, after preparing its command and output, so that cleanup after
@@ -176,8 +188,9 @@ where
 
         command.process_group(0);
     }
+    let env = marked(env, running);
     #[cfg(target_os = "linux")]
-    let prepared = platform::exec_directly_with_env(&mut command, env);
+    let prepared = platform::exec_directly_with_env(&mut command, &env);
     #[cfg(not(target_os = "linux"))]
     let prepared: io::Result<()> = {
         command
@@ -208,6 +221,29 @@ where
         log: log_path,
         kept_in_job,
     })
+}
+
+/// `env` with [`STARTED_BY_LAUNCHER`] set to `running`'s version in place of any value it gives
+/// the variable, so that no start of the game lacks the marker or carries another launcher's.
+fn marked(env: &[(OsString, OsString)], running: &Version) -> Vec<(OsString, OsString)> {
+    env.iter()
+        .filter(|(name, _)| !names_the_marker(name))
+        .cloned()
+        .chain([(
+            OsString::from(STARTED_BY_LAUNCHER),
+            OsString::from(running.to_string()),
+        )])
+        .collect()
+}
+
+/// Whether the variable `name` is [`STARTED_BY_LAUNCHER`] as the system tells names apart: on
+/// Windows without regard to ASCII letter case, elsewhere byte for byte.
+fn names_the_marker(name: &OsStr) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(STARTED_BY_LAUNCHER)
+    } else {
+        name == STARTED_BY_LAUNCHER
+    }
 }
 
 /// Starts the prepared command with the platform's process isolation.
@@ -486,8 +522,8 @@ mod tests {
 
     use super::{
         GAME_LOG_PREFIX, GAME_LOGS_KEPT, GameProcess, LOGS_DIR, LaunchError, LaunchOptions,
-        MAX_LOGS_PER_SECOND, game_log_name, game_log_order, is_game_log, launch, launch_with,
-        log_stamp, prune_logs_with, utc_text_of_stamp,
+        MAX_LOGS_PER_SECOND, STARTED_BY_LAUNCHER, game_log_name, game_log_order, is_game_log,
+        launch, launch_with, log_stamp, prune_logs_with, utc_text_of_stamp,
     };
     use crate::compat::MIN_LAUNCHER;
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE};
@@ -504,6 +540,12 @@ mod tests {
 
     /// The most bytes an error may take, so that returning one by value stays cheap.
     const MOST_ERROR_BYTES: usize = 128;
+
+    /// The names the launcher and the game both spell, the marker's among them.
+    const VECTORS: &str = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../tests/scripts/data/launcher/launch-ini-vectors.json"
+    ));
 
     /// The variable that makes a run of this test program play its part in
     /// `the_error_mode_is_the_system_default`. Unset, as in a run of the tests, that part does
@@ -877,13 +919,16 @@ mod tests {
     fn the_environment_is_the_one_given() {
         let installed = Installed::new();
         // This process's own, less a variable it has and with one it lacks.
-        let mut base = own_environment_without(&["PATH"]);
+        let mut base = own_environment_without(&["PATH", STARTED_BY_LAUNCHER]);
         assert!(env::var_os("PATH").is_some());
         base.push((OsString::from(GIVEN), OsString::from("given value")));
         let environment = StandInAsk::recording(&installed.record).environment(base);
         ended_well(installed.launch(&environment));
         let found = installed.recorded();
-        assert_eq!(found.variables, as_recorded(&environment));
+        // Nothing but the launcher's marker is added.
+        let mut expected = as_recorded(&environment);
+        expected.insert(STARTED_BY_LAUNCHER.to_owned(), running().to_string());
+        assert_eq!(found.variables, expected);
         assert_eq!(found.variables[GIVEN], "given value");
         assert!(
             !found
@@ -891,6 +936,173 @@ mod tests {
                 .keys()
                 .any(|name| name.eq_ignore_ascii_case("PATH"))
         );
+    }
+
+    #[test]
+    fn every_start_carries_the_marker() {
+        let version = running().to_string();
+        // From an installation this launcher may change, and from one a later launcher has closed
+        // to it, which plays without a log.
+        for later in [false, true] {
+            let installed = Installed::new();
+            if later {
+                let receipt = json!({"schema": 2, "minLauncher": MIN_LAUNCHER});
+                fs::write(
+                    installed.folder.state_dir().join(RECEIPT_FILE),
+                    serde_json::to_vec(&receipt).unwrap(),
+                )
+                .unwrap();
+            }
+            // Given this process's environment, and given only what the stand-in is asked.
+            for base in [own_environment_without(&[STARTED_BY_LAUNCHER]), Vec::new()] {
+                let given = base.len();
+                let environment = StandInAsk::recording(&installed.record).environment(base);
+                let game = installed.launch(&environment);
+                assert_eq!(game.log.is_none(), later, "later: {later}");
+                ended_well(game);
+                assert_eq!(
+                    installed.recorded().values_named(STARTED_BY_LAUNCHER),
+                    [version.as_str()],
+                    "later: {later}, given {given} variables"
+                );
+            }
+        }
+
+        // Without capture too; on Windows the game would open a console window of its own, so
+        // only Linux shows it.
+        #[cfg(target_os = "linux")]
+        {
+            let installed = Installed::new();
+            let environment = StandInAsk::recording(&installed.record).environment(Vec::new());
+            let options = LaunchOptions { capture: false };
+            let game = launch(&installed.folder, &running(), &options, &environment)
+                .map(TestGame::from)
+                .unwrap();
+            ended_well(game);
+            assert_eq!(
+                installed.recorded().values_named(STARTED_BY_LAUNCHER),
+                [version.as_str()]
+            );
+        }
+    }
+
+    #[test]
+    fn a_given_marker_is_replaced_by_this_launchers_version() {
+        let installed = Installed::new();
+        // Another launcher's marker, the same name in other letter case, and a variable of the
+        // caller's own.
+        let other_case = STARTED_BY_LAUNCHER.to_ascii_lowercase();
+        let mut base = own_environment_without(&[STARTED_BY_LAUNCHER]);
+        base.extend([
+            (OsString::from(STARTED_BY_LAUNCHER), OsString::from("0.9.0")),
+            (OsString::from(&other_case), OsString::from("9.9.9")),
+            (OsString::from(GIVEN), OsString::from("given value")),
+        ]);
+        let environment = StandInAsk::recording(&installed.record).environment(base);
+        ended_well(installed.launch(&environment));
+        let found = installed.recorded();
+        let version = running().to_string();
+        // One marker, this launcher's, under the name the game reads.
+        assert_eq!(found.values_named(STARTED_BY_LAUNCHER), [version.as_str()]);
+        assert_eq!(found.variables[STARTED_BY_LAUNCHER], version);
+        assert_eq!(found.variables[GIVEN], "given value");
+        // On Windows the other spelling names the marker too, and goes; elsewhere it is another
+        // variable, which the game never reads, and stays as it was given.
+        if cfg!(windows) {
+            assert!(!found.variables.contains_key(&other_case));
+        } else {
+            assert_eq!(found.variables[&other_case], "9.9.9");
+        }
+    }
+
+    #[test]
+    fn the_marker_is_the_shared_vectors_name() {
+        let vectors: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+        assert_eq!(vectors["names"]["startedByVariable"], STARTED_BY_LAUNCHER);
+    }
+
+    /// The body of the function that `head` begins in `source`, without comments or whitespace:
+    /// what lies between the brace that opens it and the one that closes it.
+    fn body_of(source: &str, head: &str) -> String {
+        let flat: String = source
+            .lines()
+            .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
+            .flat_map(str::split_whitespace)
+            .collect();
+        let head: String = head.split_whitespace().collect();
+        let at = flat
+            .find(&head)
+            .unwrap_or_else(|| panic!("no function begins {head}"));
+        let open = at + flat[at..].find('{').expect("the function's body") + 1;
+        let mut depth = 1_usize;
+        for (offset, character) in flat[open..].char_indices() {
+            match character {
+                '{' => depth += 1,
+                '}' if depth == 1 => return flat[open..open + offset].to_owned(),
+                '}' => depth -= 1,
+                _ => {}
+            }
+        }
+        panic!("{head} has no end")
+    }
+
+    /// Whether the started game is let take the foreground: [`launch`], the one start of a real
+    /// game, hands the game's own id to the platform's call once the start has succeeded and
+    /// before it gives the game back, and the platform's call asks the system for that alone.
+    fn lets_the_started_game_forward(launch_body: &str, platform_body: &str) -> bool {
+        let start = "letgame=launch_with(folder,running,options,env,&start_game)?;";
+        let allow = "#[cfg(windows)]platform::allow_foreground(game.id());";
+        let (Some(started), Some(allowed), Some(returned)) = (
+            launch_body.find(start),
+            launch_body.find(allow),
+            launch_body.find("Ok(game)"),
+        ) else {
+            return false;
+        };
+        started < allowed
+            && allowed < returned
+            && launch_body.matches("allow_foreground(").count() == 1
+            && platform_body == "unsafe{AllowSetForegroundWindow(pid)};"
+    }
+
+    #[test]
+    fn the_started_game_may_take_the_foreground() {
+        let launch_body = body_of(include_str!("launch.rs"), "pub fn launch(");
+        let platform_body = body_of(
+            include_str!("platform/windows.rs"),
+            "pub(crate) fn allow_foreground(pid: u32)",
+        );
+        assert!(
+            lets_the_started_game_forward(&launch_body, &platform_body),
+            "{launch_body}\n{platform_body}"
+        );
+        // Each of these would leave the game behind, or hand the right to another process.
+        let allow = "#[cfg(windows)]platform::allow_foreground(game.id());";
+        for (launch_changed, platform_changed) in [
+            (launch_body.replacen(allow, "", 1), platform_body.clone()),
+            (
+                format!("{allow}{}", launch_body.replacen(allow, "", 1)),
+                platform_body.clone(),
+            ),
+            (
+                launch_body.replacen("game.id()", "std::process::id()", 1),
+                platform_body.clone(),
+            ),
+            (
+                launch_body.replacen(allow, &format!("{allow}{allow}"), 1),
+                platform_body.clone(),
+            ),
+            (
+                launch_body.clone(),
+                platform_body.replacen("(pid)", "(ASFW_ANY)", 1),
+            ),
+            (launch_body.clone(), String::new()),
+        ] {
+            assert!(
+                !lets_the_started_game_forward(&launch_changed, &platform_changed),
+                "accepted: {launch_changed}\n{platform_changed}"
+            );
+        }
     }
 
     #[test]

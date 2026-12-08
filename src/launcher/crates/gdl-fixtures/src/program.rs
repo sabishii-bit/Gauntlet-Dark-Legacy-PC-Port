@@ -745,6 +745,24 @@ impl StandInRecord {
             extra: object,
         })
     }
+
+    /// The values the stand-in found the variable `name` set to, which tell whether its starter
+    /// set it, as the system the stand-in ran on tells names apart: on Windows under every spelling
+    /// of `name` in other ASCII letter case, which there names the same variable, in the order the
+    /// spellings sort; elsewhere under `name` alone. Empty when it was not set.
+    pub fn values_named(&self, name: &str) -> Vec<&str> {
+        self.variables
+            .iter()
+            .filter(|(found, _)| {
+                if cfg!(windows) {
+                    found.eq_ignore_ascii_case(name)
+                } else {
+                    found.as_str() == name
+                }
+            })
+            .map(|(_, value)| value.as_str())
+            .collect()
+    }
 }
 
 /// Places the standalone test program at `program`, replacing what is there. On Unix it gets
@@ -1260,6 +1278,31 @@ mod tests {
             let error = StandInRecord::read(&path).unwrap_err();
             assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{broken}");
         }
+    }
+
+    #[test]
+    fn a_record_gives_a_variable_as_its_system_names_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("record.json");
+        let written = json!({
+            "folder": "/game",
+            "args": ["/game/gauntlet"],
+            "variables": {"GDL_ASKED": "1", "Gdl_Asked": "2", "GDL_ASKED_TOO": "3"},
+        });
+        fs::write(&path, written.to_string()).unwrap();
+        let record = StandInRecord::read(&path).unwrap();
+        // Windows takes a name in any letter case for the one variable; elsewhere each spelling
+        // is a variable of its own, and a longer name is never the one asked for.
+        let (exact, other_case): (&[&str], &[&str]) = if cfg!(windows) {
+            (&["1", "2"], &["1", "2"])
+        } else {
+            (&["1"], &[])
+        };
+        assert_eq!(record.values_named("GDL_ASKED"), exact);
+        assert_eq!(record.values_named("gdl_asked"), other_case);
+        assert_eq!(record.values_named("GDL_ASKED_TOO"), ["3"]);
+        assert!(record.values_named("GDL_NEVER_SET").is_empty());
+        assert!(record.values_named("GDL_ASK").is_empty());
     }
 
     /// The SHA-256 digest of no bytes, as Python's hashlib writes it.

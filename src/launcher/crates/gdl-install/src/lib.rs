@@ -81,7 +81,7 @@ pub use install::{
 };
 pub use launch::{
     GAME_LOG_PREFIX, GAME_LOG_SUFFIX, GAME_LOGS_KEPT, GameProcess, LOGS_DIR, LaunchError,
-    LaunchOptions, is_game_log, launch,
+    LaunchOptions, STARTED_BY_LAUNCHER, is_game_log, launch,
 };
 pub use launch_settings::{
     AUTOMATIC_UPDATES_DEFAULT, LAUNCH_SETTINGS, LAUNCH_SETTINGS_SCHEMA, LaunchSettings,

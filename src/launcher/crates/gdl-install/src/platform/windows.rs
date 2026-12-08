@@ -12,7 +12,8 @@
 //! Internet Settings name, from the registry; and another process, opened by its id with
 //! OpenProcess, to be waited for with WaitForSingleObject, asked when it started with
 //! GetProcessTimes and which file it runs with QueryFullProcessImageNameW, and ended with
-//! TerminateProcess; and whether this process has a console, from GetConsoleWindow. For the tests,
+//! TerminateProcess; whether this process has a console, from GetConsoleWindow; and that a game it
+//! started may bring its window to the front, with AllowSetForegroundWindow. For the tests,
 //! a program started under a filtered copy of this process's token, as a standard user's is, with
 //! CreateRestrictedToken, SetTokenInformation and CreateProcessAsUserW, on a window station and
 //! desktop made for it with CreateWindowStationW and CreateDesktopW, and what this process's own
@@ -66,6 +67,7 @@ use windows_sys::Win32::UI::Shell::{
     FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos,
     KF_FLAG_DONT_VERIFY, SHCNE_UPDATEITEM, SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows_sys::core::{BOOL, GUID, PCWSTR, PWSTR, w};
 
 use crate::destination::KnownFolder;
@@ -871,6 +873,16 @@ pub(crate) fn has_console() -> bool {
     // SAFETY: the call takes nothing and only reads which console, if any, this process is
     // attached to; the window it names is not used.
     !unsafe { GetConsoleWindow() }.is_null()
+}
+
+/// Lets the process `pid`, a program this process started, bring a window of its own to the
+/// front as this process may, through AllowSetForegroundWindow: a program is not handed that
+/// right by being started. The system refuses when this process may not itself, as when the
+/// player has since acted elsewhere, and the program then goes on without it.
+pub(crate) fn allow_foreground(pid: u32) {
+    // SAFETY: the call takes only a process id, reads none of this process's memory, and changes
+    // nothing but which process the system lets set the foreground window.
+    unsafe { AllowSetForegroundWindow(pid) };
 }
 
 /// A program started under a filtered token, as [`spawn_filtered`] starts one; ended when dropped,

@@ -3342,7 +3342,7 @@ pub(crate) mod tests {
             case.launch();
             case.wait(1);
             let record = StandInRecord::read(&case.record).unwrap();
-            let expected: std::collections::BTreeMap<_, _> = snapshot
+            let mut expected: std::collections::BTreeMap<_, _> = snapshot
                 .iter()
                 .map(|(name, value)| {
                     (
@@ -3351,6 +3351,11 @@ pub(crate) mod tests {
                     )
                 })
                 .collect();
+            // With the marker every start of the game carries.
+            expected.insert(
+                gdl_install::STARTED_BY_LAUNCHER.to_owned(),
+                case.session.shared.running.to_string(),
+            );
             assert_eq!(record.variables, expected);
             assert_eq!(record.variables["GDL_SESSION_SNAPSHOT"], "captured value");
             assert!(!record.variables.contains_key("GDL_AFTER_SNAPSHOT"));
