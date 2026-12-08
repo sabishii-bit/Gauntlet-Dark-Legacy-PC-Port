@@ -15,7 +15,7 @@ use gdl_extract::{DigestTable, FingerprintRow, FingerprintRule, FingerprintsErro
 use gdl_files::{Cancel, Job, NoProgress};
 #[cfg(any(test, feature = "test-hooks"))]
 use gdl_media::{DiscEntryKind, GameCubeImage};
-use gdl_media::{MAX_DISC_ENTRIES, MAX_REVISION, Sha256Digest, US_GAME_ID};
+use gdl_media::{MAX_DISC_ENTRIES, MAX_REVISION, Sha256Digest, US_DISC_NUMBER, US_GAME_ID};
 use serde::Deserialize;
 
 use super::InstallError;
@@ -28,9 +28,6 @@ pub const GAMECUBE_FINGERPRINTS_VERSION: u64 = 1;
 
 /// The most sets a file may hold: one for each pressing of the disc, with room to spare.
 pub const MAX_FINGERPRINT_SETS: usize = 4;
-
-/// The disc number the USA disc's header gives: the game's one disc.
-const US_DISC_NUMBER: u64 = 0;
 
 /// The USA disc's fingerprints the launcher carries, as the fingerprint writer took them from a
 /// trusted extraction of the disc.
@@ -98,7 +95,7 @@ impl DiscTrust {
             .iter()
             .all(|set| set.revision <= u64::from(MAX_REVISION));
         if written.game_id.as_bytes() != US_GAME_ID
-            || written.disc_number != US_DISC_NUMBER
+            || written.disc_number != u64::from(US_DISC_NUMBER)
             || !pressed
         {
             return Err(DiscTrustError::Identity);

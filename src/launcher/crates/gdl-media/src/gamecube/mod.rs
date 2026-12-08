@@ -60,8 +60,8 @@ const REGION_AT: usize = 3;
 /// Where the header gives the disc's number among the game's discs.
 const DISC_NUMBER_AT: usize = 6;
 
-/// The number of the game's one disc.
-const US_DISC_NUMBER: u8 = 0;
+/// The disc number the US disc's header gives: the game's one disc.
+pub const US_DISC_NUMBER: u8 = 0;
 
 /// Where the header gives the disc's revision.
 const REVISION_AT: usize = 7;
