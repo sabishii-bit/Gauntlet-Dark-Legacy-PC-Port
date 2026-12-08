@@ -130,7 +130,7 @@ impl<R: Runtime> NativeEffects<R> {
 
 impl<R: Runtime> AutomaticEffects for NativeEffects<R> {
     fn check(&self, folder: &Path) -> CheckAnswer {
-        bounded_check(self.session(), folder.to_owned(), AUTO_CHECK_WAIT)
+        bounded_check(self.session(), folder.to_owned(), AUTO_CHECK_WAIT).answer
     }
 
     fn start_update(&self, folder: &Path, release: &Version) -> Result<(), LauncherError> {

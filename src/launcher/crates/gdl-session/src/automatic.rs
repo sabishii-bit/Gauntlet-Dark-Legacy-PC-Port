@@ -3,12 +3,12 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use gdl_install::utc_text;
-use gdl_release::{MAX_CLOCK_SKEW, Version};
+use gdl_install::{is_utc_text, utc_text};
+use gdl_release::{MAX_CLOCK_SKEW, READ_TIMEOUT, Version};
 
 use crate::error::ChangesView;
 use crate::job::{JobEvent, JobResult, Outcome};
@@ -21,6 +21,9 @@ use crate::view::update::{UpdateOffer, UpdateStatus};
 /// The longest an automatic run waits for an update check before it plays; the check goes on
 /// and keeps its answer for the next start.
 pub const AUTO_CHECK_WAIT: Duration = Duration::from_secs(5);
+/// The longest an automatic run that played without the check's answer stays, with no window, for
+/// the check to end and keep its answer for the next start: four of the feed's request steps.
+pub const AUTO_CHECK_FINISH: Duration = Duration::from_secs(4 * READ_TIMEOUT.as_secs());
 /// How long an update the automatic run could not apply is left before it is tried again.
 pub const AUTO_UPDATE_RETRY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -100,23 +103,9 @@ fn holds_back(held: &HeldUpdate, version: &Version, now: SystemTime) -> bool {
     );
     let at = held.at.as_str();
     held.version == version.to_string()
-        && written_as_utc(at)
+        && is_utc_text(at)
         && since.as_str() < at
         && at <= until.as_str()
-}
-
-/// Whether `text` has the shape of a time the launcher writes, `YYYY-MM-DDTHH:MM:SSZ`: its
-/// digits and separators where such a time has them, so that it sorts among them by its moment.
-fn written_as_utc(text: &str) -> bool {
-    let shape = utc_text(UNIX_EPOCH);
-    text.len() == shape.len()
-        && text.bytes().zip(shape.bytes()).all(|(byte, model)| {
-            if model.is_ascii_digit() {
-                byte.is_ascii_digit()
-            } else {
-                byte == model
-            }
-        })
 }
 
 /// An automatic update job's end, as its last event tells it, with the release the run set out
@@ -204,9 +193,47 @@ pub fn after_job(finished: &JobFinished<'_>) -> AfterAutomaticJob {
     }
 }
 
+/// A bounded update check: its answer, and the check still under way when it had none in time.
+#[derive(Debug)]
+pub struct BoundedCheck {
+    /// What the check answered within its bound, or [`CheckAnswer::Late`].
+    pub answer: CheckAnswer,
+    /// The check still under way, when its answer was late.
+    pub pending: Option<PendingCheck>,
+}
+
+impl BoundedCheck {
+    /// A check that gave `answer` and is over.
+    fn over(answer: CheckAnswer) -> BoundedCheck {
+        BoundedCheck {
+            answer,
+            pending: None,
+        }
+    }
+}
+
+/// An update check still under way after its bound. It keeps its answer once it ends, unless the
+/// process ends first, so a run that goes on without it waits for it before it leaves.
+#[derive(Debug)]
+pub struct PendingCheck {
+    /// Where the check's thread sends its answer once it has kept it.
+    answered: Receiver<CheckAnswer>,
+}
+
+impl PendingCheck {
+    /// Waits up to `limit` for the check to end: whether it has, and so has kept its answer.
+    pub fn finish_within(&self, limit: Duration) -> bool {
+        !matches!(
+            self.answered.recv_timeout(limit),
+            Err(RecvTimeoutError::Timeout)
+        )
+    }
+}
+
 /// Runs the update check on a detached thread named `update-check` and gives its answer, or
-/// `Late` once `wait` has passed; the check then goes on and caches what it finds.
-pub fn bounded_check(session: Arc<Session>, folder: PathBuf, wait: Duration) -> CheckAnswer {
+/// `Late` once `wait` has passed with the check still under way, which then goes on and keeps
+/// what it finds for as long as the process lasts.
+pub fn bounded_check(session: Arc<Session>, folder: PathBuf, wait: Duration) -> BoundedCheck {
     let log = Arc::clone(session.log());
     let (answered, answer) = mpsc::channel();
     let started = thread::Builder::new()
@@ -221,10 +248,10 @@ pub fn bounded_check(session: Arc<Session>, folder: PathBuf, wait: Duration) -> 
             Level::Warn,
             &format!("Automatic update check not started: {error}"),
         );
-        return CheckAnswer::Failed;
+        return BoundedCheck::over(CheckAnswer::Failed);
     }
     match answer.recv_timeout(wait) {
-        Ok(answer) => answer,
+        Ok(answer) => BoundedCheck::over(answer),
         Err(RecvTimeoutError::Timeout) => {
             log.line(
                 Level::Info,
@@ -233,9 +260,12 @@ pub fn bounded_check(session: Arc<Session>, folder: PathBuf, wait: Duration) -> 
                      its answer"
                 ),
             );
-            CheckAnswer::Late
+            BoundedCheck {
+                answer: CheckAnswer::Late,
+                pending: Some(PendingCheck { answered: answer }),
+            }
         }
-        Err(RecvTimeoutError::Disconnected) => CheckAnswer::Failed,
+        Err(RecvTimeoutError::Disconnected) => BoundedCheck::over(CheckAnswer::Failed),
     }
 }
 
@@ -391,10 +421,17 @@ mod tests {
             &version,
             UNIX_EPOCH + seconds(400_000_000_000)
         ));
-        assert!(written_as_utc(&utc_text(now())));
-        assert!(!written_as_utc("2023-11-14T22:13:20z"));
-        assert!(!written_as_utc("2023-11-14T22:13:20Z "));
-        assert!(!written_as_utc("+023-11-14T22:13:20Z"));
+        // A time is read as the launcher writes one, and nothing else holds a release back.
+        for at in [
+            "2023-11-14T22:13:20z",
+            "2023-11-14T22:13:20Z ",
+            "+023-11-14T22:13:20Z",
+            "2023-13-14T22:13:20Z",
+            "2023-11-14T25:13:20Z",
+        ] {
+            assert!(!holds_back(&held_at(at), &version, now()), "{at}");
+        }
+        assert!(holds_back(&held_at(&utc_text(now())), &version, now()));
     }
 
     fn nothing_recovered() -> Box<RecoveredView> {
@@ -677,8 +714,9 @@ mod tests {
             let server = LoopbackServer::start().unwrap();
             server.route(&target(), Reply::ok(b"[]".to_vec()).held_at(1));
             let first = session(dir.path(), &server);
-            let answer = bounded_check(Arc::clone(&first), folder.clone(), LATE_WAIT);
-            assert_eq!(answer, CheckAnswer::Late);
+            let checked = bounded_check(Arc::clone(&first), folder.clone(), LATE_WAIT);
+            assert_eq!(checked.answer, CheckAnswer::Late);
+            let pending = checked.pending.expect("a late check goes on");
             assert!(
                 first
                     .log()
@@ -689,8 +727,13 @@ mod tests {
             // The check is still at the feed, holding the session's kept answer while it waits.
             assert!(server.wait_for_hold(ANSWER_WAIT));
             assert!(kept_check(dir.path()).is_none());
+            // A run waiting for it gives up at its limit while it is held there, and finds it
+            // ended, its answer kept, once it is let go.
+            assert!(!pending.finish_within(LATE_WAIT));
             server.release();
-            // A check asked now waits for that one, then answers from what it kept.
+            assert!(pending.finish_within(ANSWER_WAIT));
+            assert_eq!(kept_check(dir.path()).unwrap().answer, Answer::UpToDate);
+            // A check asked now answers from what it kept.
             let status = first.update_check(Some(&folder), false);
             assert!(status.kept && status.error.is_none());
             assert_eq!(status.offer, UpdateOffer::None);
@@ -712,8 +755,13 @@ mod tests {
             let server = LoopbackServer::start().unwrap();
             server.route(&target(), Reply::ok(b"[]".to_vec()));
             let config = dir.path().join("nothing");
-            let answer = bounded_check(session(&config, &server), folder.clone(), ANSWER_WAIT);
-            assert_eq!(answer, CheckAnswer::Nothing);
+            let checked = bounded_check(session(&config, &server), folder.clone(), ANSWER_WAIT);
+            assert_eq!(checked.answer, CheckAnswer::Nothing);
+            assert!(checked.pending.is_none());
+            assert_eq!(server.requests().len(), 1);
+            // The next start's check answers from the hour's kept answer, asking the feed nothing.
+            let checked = bounded_check(session(&config, &server), folder.clone(), ANSWER_WAIT);
+            assert_eq!(checked.answer, CheckAnswer::Nothing);
             assert_eq!(server.requests().len(), 1);
 
             let row = ReleaseRow::new_line(
@@ -728,14 +776,14 @@ mod tests {
                 Reply::ok(serde_json::to_vec(&json!([row.to_json()])).unwrap()),
             );
             let config = dir.path().join("release");
-            let answer = bounded_check(session(&config, &server), folder.clone(), ANSWER_WAIT);
-            assert_eq!(answer, CheckAnswer::Release { version: release() });
+            let checked = bounded_check(session(&config, &server), folder.clone(), ANSWER_WAIT);
+            assert_eq!(checked.answer, CheckAnswer::Release { version: release() });
             assert_eq!(server.requests().len(), 2);
 
             let offline = session(&dir.path().join("offline"), &server);
             drop(server);
             assert_eq!(
-                bounded_check(offline, folder, ANSWER_WAIT),
+                bounded_check(offline, folder, ANSWER_WAIT).answer,
                 CheckAnswer::Failed
             );
         }

@@ -70,11 +70,7 @@ pub fn folder_view(inspection: &Inspection, facts: &FolderFacts, purpose: Purpos
     };
     let (mode, can_play, mut problem) = classify(inspection, facts, context);
     if let Some(problem) = &mut problem {
-        problem.actions.retain(|action| match action {
-            Action::Play => can_play,
-            Action::OpenInstalledLauncher => facts.launcher_copy,
-            _ => true,
-        });
+        keep_offered(&mut problem.actions, can_play, facts.launcher_copy);
     }
     let missing =
         inspection.state == FolderState::Absent && facts.known == Some(KnownState::Installed);
@@ -103,6 +99,16 @@ pub fn folder_view(inspection: &Inspection, facts: &FolderFacts, purpose: Purpos
         }),
         inspection: InspectionView::from(inspection),
     }
+}
+
+/// Keeps of `actions` only those a folder offers: Play where its game can be played, and opening
+/// the installed launcher where that copy stands.
+pub(crate) fn keep_offered(actions: &mut Vec<Action>, can_play: bool, launcher_copy: bool) {
+    actions.retain(|action| match action {
+        Action::Play => can_play,
+        Action::OpenInstalledLauncher => launcher_copy,
+        _ => true,
+    });
 }
 
 /// What Home shows of automatic updates: only for an installation Home opens, whose game hands its

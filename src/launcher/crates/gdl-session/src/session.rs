@@ -54,6 +54,10 @@ use crate::view::recovery::{RecoverPlanView, RecoveredView};
 use crate::view::update::{ReleaseNotes, UpdateOffer, UpdatePlanView, UpdateStatus};
 use crate::window_args::WindowArgs;
 
+/// What starts an installation's launcher copy for a hand-over: given its folder, its platform
+/// and the environment the copy gets, it gives the copy's process id.
+type CopyStarter = fn(&Path, Platform, Option<&[(OsString, OsString)]>) -> std::io::Result<u32>;
+
 /// Inputs captured by the program before opening its window. Tests supply temporary roots.
 pub struct SessionEnv {
     pub running: Version,
@@ -620,26 +624,25 @@ impl Session {
 
     /// Starts the updated installation's launcher with the captured startup environment.
     pub fn hand_over(&self, root: &Path) -> Result<u32, LauncherError> {
-        let root = checked(root)?;
-        self.check_given(root.as_path())?;
-        let platform = self
-            .shared
-            .platform
-            .ok_or_else(|| problem(SessionError::NoRuntime))?;
-        gdl_install::hand_over(root.as_path(), platform, Some(&self.environment))
-            .map_err(|error| LauncherError::installed_launcher(&error))
+        self.start_copy(root, gdl_install::hand_over)
     }
 
     /// Starts the installation's launcher copy that an automatic update put in place, which plays
     /// once this launcher has gone, with the captured startup environment.
     pub fn hand_over_and_play(&self, root: &Path) -> Result<u32, LauncherError> {
+        self.start_copy(root, gdl_install::hand_over_and_play)
+    }
+
+    /// Starts the launcher copy of the installation at `root`, a folder the program gave, through
+    /// `start`, with the captured startup environment.
+    fn start_copy(&self, root: &Path, start: CopyStarter) -> Result<u32, LauncherError> {
         let root = checked(root)?;
         self.check_given(root.as_path())?;
         let platform = self
             .shared
             .platform
             .ok_or_else(|| problem(SessionError::NoRuntime))?;
-        gdl_install::hand_over_and_play(root.as_path(), platform, Some(&self.environment))
+        start(root.as_path(), platform, Some(&self.environment))
             .map_err(|error| LauncherError::installed_launcher(&error))
     }
 
@@ -652,13 +655,9 @@ impl Session {
         self.check_given(folder.as_path())?;
         let installation =
             InstallFolder::at(folder.as_path()).map_err(|error| LauncherError::folder(&error))?;
-        let game = gdl_install::launch(
-            &installation,
-            &self.shared.running,
-            &gdl_install::LaunchOptions { capture: true },
-            &self.environment,
-        )
-        .map_err(|error| LauncherError::launch(&error))?;
+        let game = self
+            .launch_captured(&installation)
+            .map_err(|error| LauncherError::launch(&error))?;
         self.shared.log.line(
             Level::Info,
             &format!(
@@ -669,6 +668,20 @@ impl Session {
             ),
         );
         Ok(game)
+    }
+
+    /// Starts the game of `folder` as every start of this session does: its output captured, with
+    /// the startup environment.
+    fn launch_captured(
+        &self,
+        folder: &InstallFolder,
+    ) -> Result<gdl_install::GameProcess, gdl_install::LaunchError> {
+        gdl_install::launch(
+            folder,
+            &self.shared.running,
+            &gdl_install::LaunchOptions { capture: true },
+            &self.environment,
+        )
     }
 
     /// Names why the window opens when the run decides it only after the session began: an
@@ -755,11 +768,7 @@ impl Session {
         ) {
             let mut refusal = LauncherError::launch_settings(&error);
             // Only what the folder offers stays, as a folder's own problem keeps it.
-            refusal.actions.retain(|action| match action {
-                Action::Play => view.can_play,
-                Action::OpenInstalledLauncher => view.installed_launcher,
-                _ => true,
-            });
+            mode::keep_offered(&mut refusal.actions, view.can_play, view.installed_launcher);
             return Err(refusal);
         }
         self.shared.log.line(
@@ -776,9 +785,11 @@ impl Session {
     }
 
     /// Remembers that an automatic run could not apply the release `version` to the installation
-    /// at `folder`, a folder the program gave, so that the runs after it play without trying that
-    /// release again for a while. Only the per-user record changes: the folder's entry keeps its
-    /// other fields, and a folder the record does not know yet is recorded as installed.
+    /// at `folder`, a folder the program gave that this launcher may change, so that the runs after
+    /// it play without trying that release again for a while. Only the per-user record changes:
+    /// the folder's entry keeps its other fields, and a folder the record does not know yet is
+    /// recorded as installed and used now, as the run is about to play it, which also keeps the
+    /// record's bound from dropping it first. Any other folder is refused as not changeable.
     pub fn hold_automatic_update(
         &self,
         folder: &Path,
@@ -786,10 +797,19 @@ impl Session {
     ) -> Result<(), LauncherError> {
         let folder = checked(folder)?;
         self.check_given(folder.as_path())?;
+        let view = self
+            .shared
+            .folder_view(folder.as_path(), Purpose::Installation);
+        if !view.can_change {
+            return Err(problem(SessionError::NotChangeable {
+                path: folder.as_path().into(),
+            }));
+        }
         let installation =
             InstallFolder::at(folder.as_path()).map_err(|error| LauncherError::folder(&error))?;
         let root = checked(installation.root())?;
-        let held = HeldUpdate::new(version, (self.shared.now)());
+        let now = (self.shared.now)();
+        let held = HeldUpdate::new(version, now);
         let (_, written) = self
             .shared
             .prefs
@@ -804,7 +824,7 @@ impl Session {
                         // A path the checks above accepted is Unicode, so this is its whole text.
                         path: root.as_path().display().to_string(),
                         state: KnownState::Installed,
-                        last_used: None,
+                        last_used: Some(gdl_install::utc_text(now)),
                         automatic_update_held: Some(held),
                         other: Default::default(),
                     }),
@@ -1266,14 +1286,7 @@ impl Session {
         let used = folder.root().to_path_buf();
         game.launch(
             folder.root(),
-            || {
-                gdl_install::launch(
-                    &folder,
-                    &self.shared.running,
-                    &gdl_install::LaunchOptions { capture: true },
-                    &self.environment,
-                )
-            },
+            || self.launch_captured(&folder),
             self.shared.log.clone(),
             move |state| {
                 if let Err(error) = PrefsRecord::new(&shared.prefs, &shared.now).installed(&used) {
@@ -1497,10 +1510,12 @@ impl Shared {
             .as_ref()
             .map(|folder| folder.installed(&self.running));
         let game_present = matches!(installed, Some(Ok(_)));
-        let launch_settings = folder
-            .as_ref()
-            .filter(|_| game_present)
-            .map(|folder| self.launch_settings(folder));
+        let launch_settings = match (&folder, &installed) {
+            (Some(folder), Some(Ok(game))) => {
+                Some(self.launch_settings(folder, game.build_info.platform))
+            }
+            _ => None,
+        };
         let launcher_copy = self.platform.is_some_and(|platform| {
             regular(&path.join(gdl_install::installed_launcher_name(platform)))
         });
@@ -1545,13 +1560,14 @@ impl Shared {
         view
     }
 
-    /// What an installation's launch settings say, read without its lock. A file that cannot be
-    /// read is logged and reads as off, as the game reads it; it stays changeable, so that a change
-    /// reports why the file was refused.
-    fn launch_settings(&self, folder: &InstallFolder) -> LaunchSettingsFacts {
+    /// What the launch settings of an installation for `platform` say, read without its lock:
+    /// automatic updates are on only where the game, reading them, hands its plain starts to the
+    /// launcher. A file that cannot be read is logged and reads as off, as the game reads it; it
+    /// stays changeable, so that a change reports why the file was refused.
+    fn launch_settings(&self, folder: &InstallFolder, platform: Platform) -> LaunchSettingsFacts {
         match gdl_install::read_launch_settings(folder) {
             Ok(Some(settings)) => LaunchSettingsFacts {
-                automatic_updates: settings.automatic_updates(),
+                automatic_updates: settings.hands_off_to(platform),
                 writable: settings.access(&self.running) == Access::Writable,
             },
             Ok(None) => LaunchSettingsFacts {
@@ -2258,7 +2274,7 @@ pub(crate) mod tests {
     use serde_json::{Value, json};
 
     use crate::job::JobEvent;
-    use crate::prefs::PREFS_FILE;
+    use crate::prefs::{MAX_KNOWN_INSTALLATIONS, PREFS_FILE};
     use crate::view::recovery::{ExpansionRecoveryView, InstallRecoveryView, UpdateRecoveryView};
 
     use super::*;
@@ -2278,6 +2294,15 @@ pub(crate) mod tests {
 
     fn runtime(version: &str) -> RuntimeFiles {
         RuntimeFiles::standard(platform().as_str(), version)
+    }
+
+    /// The target the update check asks the feed's first page of releases at.
+    #[cfg(feature = "test-hooks")]
+    fn releases_page() -> String {
+        format!(
+            "/repos/{}/releases?per_page=100&page=1",
+            gdl_release::REPOSITORY
+        )
     }
 
     /// Constructing a feed never reads it; no operation in these tests checks for updates.
@@ -5629,7 +5654,7 @@ pub(crate) mod tests {
             assert_eq!(snapshot(&folder).unwrap(), before);
             assert_eq!(
                 saved(dir.path())["installations"],
-                json!([{"path": shown(&folder), "state": "installed",
+                json!([{"path": shown(&folder), "state": "installed", "lastUsed": held.at,
                     "automaticUpdateHeld": {"version": RELEASE, "at": held.at}}])
             );
 
@@ -5721,6 +5746,72 @@ pub(crate) mod tests {
         }
 
         #[test]
+        fn a_hold_for_an_installation_a_full_record_lacks_is_kept() {
+            // The record holds as many installed folders as it keeps, each used before: the
+            // folder held for joins them, used now, and the record's bound drops another.
+            let dir = tempfile::tempdir().unwrap();
+            let folder = installed(&dir.path().join("install")).root;
+            let first = session(dir.path(), &folder);
+            first
+                .shared
+                .prefs
+                .update(|prefs| {
+                    prefs.installations = (0..MAX_KNOWN_INSTALLATIONS)
+                        .map(|index| KnownInstallation {
+                            path: shown(&dir.path().join(format!("known-{index}"))),
+                            state: KnownState::Installed,
+                            last_used: Some(format!("2023-11-{:02}T00:00:00Z", index % 28 + 1)),
+                            automatic_update_held: None,
+                            other: Default::default(),
+                        })
+                        .collect();
+                })
+                .unwrap();
+            first.given(&folder);
+            first.hold_automatic_update(&folder, &release()).unwrap();
+            let next = session(dir.path(), &folder);
+            assert_eq!(
+                next.automatic_update_held(&folder),
+                Some(HeldUpdate::new(&release(), now()))
+            );
+            assert_eq!(
+                saved(dir.path())["installations"].as_array().unwrap().len(),
+                MAX_KNOWN_INSTALLATIONS
+            );
+        }
+
+        #[test]
+        fn a_folder_this_launcher_may_not_change_is_refused_and_nothing_is_recorded() {
+            // An empty folder, another installer's, and one a later launcher's receipt closes: none
+            // is an installation an automatic run updates, so none is remembered as one.
+            let dir = tempfile::tempdir().unwrap();
+            let empty = dir.path().join("empty");
+            fs::create_dir(&empty).unwrap();
+            let other = dir.path().join("other");
+            fs::create_dir(&other).unwrap();
+            gdl_fixtures::make_alpha_markers(&other, &["installation.json"]).unwrap();
+            let later = installed(&dir.path().join("later"));
+            later
+                .write_receipt(&json!({"schema": 2, "minLauncher": MIN_LAUNCHER}))
+                .unwrap();
+            let session = session(dir.path(), &empty);
+            for root in [empty.as_path(), other.as_path(), later.root.as_path()] {
+                session.given(root);
+                let before = snapshot(root).unwrap();
+                let error = session.hold_automatic_update(root, &release()).unwrap_err();
+                assert_eq!(
+                    (error.code, error.rule),
+                    ("internal", "notChangeable"),
+                    "{}",
+                    root.display()
+                );
+                assert_eq!(snapshot(root).unwrap(), before, "{}", root.display());
+                assert_eq!(session.automatic_update_held(root), None);
+            }
+            assert!(!dir.path().join("config").join(PREFS_FILE).exists());
+        }
+
+        #[test]
         fn a_later_launchers_preferences_keep_the_hold_for_this_run_alone() {
             let dir = tempfile::tempdir().unwrap();
             let folder = installed(&dir.path().join("install")).root;
@@ -5761,10 +5852,6 @@ pub(crate) mod tests {
 
         const NEXT: &str = "1.0.1";
         const DATE: &str = "2026-12-01T12:00:00Z";
-
-        fn target() -> String {
-            format!("/repos/{REPOSITORY}/releases?per_page=100&page=1")
-        }
 
         fn feed_env(root: &Path, server: &LoopbackServer) -> SessionEnv {
             SessionEnv {
@@ -5813,7 +5900,7 @@ pub(crate) mod tests {
             let mut value = row.to_json();
             value["published_at"] = json!(DATE);
             server.route(
-                &target(),
+                &releases_page(),
                 Reply::ok(serde_json::to_vec(&json!([value])).unwrap()),
             );
         }
@@ -5861,7 +5948,7 @@ pub(crate) mod tests {
         fn a_check_is_kept_an_hour_and_force_asks_again() {
             let dir = tempfile::tempdir().unwrap();
             let server = LoopbackServer::start().unwrap();
-            server.route(&target(), Reply::ok(b"[]".to_vec()));
+            server.route(&releases_page(), Reply::ok(b"[]".to_vec()));
             let mut session = with_feed(dir.path(), &server);
             let first = session.update_check(None, false);
             assert_eq!(first.folder, None);
@@ -5892,7 +5979,7 @@ pub(crate) mod tests {
                 server
                     .requests()
                     .iter()
-                    .all(|request| request.target == target())
+                    .all(|request| request.target == releases_page())
             );
         }
 
@@ -5901,10 +5988,10 @@ pub(crate) mod tests {
             let dir = tempfile::tempdir().unwrap();
             let server = LoopbackServer::start().unwrap();
             server.route(
-                &target(),
+                &releases_page(),
                 Reply::status(403).with_header("x-ratelimit-remaining", "0"),
             );
-            server.route(&target(), Reply::ok(b"[]".to_vec()));
+            server.route(&releases_page(), Reply::ok(b"[]".to_vec()));
             let mut session = with_feed(dir.path(), &server);
             let first = session.update_check(None, false);
             assert_eq!(first.error.as_ref().unwrap().code, "net.rateLimited");
@@ -5959,7 +6046,7 @@ pub(crate) mod tests {
         fn an_older_launcher_and_invalid_receipts_never_read_the_feed() {
             let dir = tempfile::tempdir().unwrap();
             let server = LoopbackServer::start().unwrap();
-            server.route(&target(), Reply::ok(b"[]".to_vec()));
+            server.route(&releases_page(), Reply::ok(b"[]".to_vec()));
             let session = with_feed(dir.path(), &server);
             let folder = dir.path().join("newer-install");
             InstallFixture::write(&folder, runtime(NEXT)).unwrap();
@@ -6313,7 +6400,7 @@ pub(crate) mod tests {
                     Some(b"synthetic signature"),
                 );
                 row.body = Some(format!("## Fixed\n- {note}\n"));
-                server.route(&target(), Reply::ok(gdl_fixtures::page(&[row])));
+                server.route(&releases_page(), Reply::ok(gdl_fixtures::page(&[row])));
             }
             let session = with_feed(dir.path(), &server);
             let first = session.release_notes("1.0.1+build.a").unwrap();
@@ -6331,7 +6418,7 @@ pub(crate) mod tests {
         fn the_forwarded_newer_file_is_offered_and_planned() {
             let dir = tempfile::tempdir().unwrap();
             let server = LoopbackServer::start().unwrap();
-            server.route(&target(), Reply::ok(b"[]".to_vec()));
+            server.route(&releases_page(), Reply::ok(b"[]".to_vec()));
             let session = with_feed(dir.path(), &server);
             let folder = dir.path().join("install");
             installed(&folder);
@@ -6511,12 +6598,32 @@ pub(crate) mod tests {
             let session = given_session(dir.path(), &root);
             let folder = InstallFolder::at(&root).unwrap();
             let oversized = "#".repeat(usize::try_from(MAX_LAUNCH_SETTINGS_LEN).unwrap() + 1);
+            let later = format!(
+                "[launcher]\nschema = 2\nminLauncher = 9.0.0\nprogram = {}\n\n[updates]\n\
+                 automatic = true\n",
+                program()
+            );
             for (text, automatic_updates, writable) in [
                 (LaunchSettings::fresh(program(), true), true, true),
                 (LaunchSettings::fresh(program(), false), false, true),
-                ("[UPDATES]\r\nAutomatic = TRUE\r\n".to_owned(), true, true),
+                (
+                    format!(
+                        "[UPDATES]\r\nAutomatic = TRUE\r\n[Launcher]\r\nProgram = {}\r\n",
+                        program()
+                    ),
+                    true,
+                    true,
+                ),
                 ("[updates]\nautomatic = yes\n".to_owned(), false, true),
-                (LATER.to_owned(), true, false),
+                // The game hands nothing off where the file names no launcher, or another program,
+                // so the box shows off, and a change writes the program.
+                ("[UPDATES]\r\nAutomatic = TRUE\r\n".to_owned(), false, true),
+                (
+                    "[updates]\nautomatic = true\n[launcher]\nprogram = other.exe\n".to_owned(),
+                    false,
+                    true,
+                ),
+                (later, true, false),
                 // A file the game cannot read reads as off, and a change reports why.
                 (oversized, false, true),
             ] {
@@ -6525,7 +6632,11 @@ pub(crate) mod tests {
                     automatic_updates,
                     writable,
                 };
-                assert_eq!(session.shared.launch_settings(&folder), facts, "{text:.40}");
+                assert_eq!(
+                    session.shared.launch_settings(&folder, platform()),
+                    facts,
+                    "{text:.40}"
+                );
                 let view = session.folder_open(&root, Purpose::Installation).unwrap();
                 assert!(view.can_change);
                 if let Some(toggle) = toggle(&view) {
@@ -6672,9 +6783,24 @@ pub(crate) mod tests {
                     (error.code, error.rule),
                     ("state.newerLauncher", "newerLauncher")
                 );
+                assert_eq!(
+                    error.actions,
+                    [
+                        Action::Play,
+                        Action::OpenInstalledLauncher,
+                        Action::OpenReleases
+                    ]
+                );
                 assert_eq!(fs::read_to_string(settings_path(&root)).unwrap(), LATER);
                 assert_eq!(snapshot(&root).unwrap(), before);
             }
+            // Without the installation's launcher copy the refusal offers no way to open it, as
+            // the folder offers none.
+            fs::remove_file(root.join(gdl_install::installed_launcher_name(platform()))).unwrap();
+            let before = snapshot(&root).unwrap();
+            let error = session.launch_settings_set(&root, true).unwrap_err();
+            assert_eq!(error.actions, [Action::Play, Action::OpenReleases]);
+            assert_eq!(snapshot(&root).unwrap(), before);
         }
 
         #[test]
@@ -7433,15 +7559,6 @@ pub(crate) mod tests {
             }
         }
 
-        /// The target the update check asks the feed's first page of releases at.
-        #[cfg(feature = "test-hooks")]
-        pub(super) fn releases_page() -> String {
-            format!(
-                "/repos/{}/releases?per_page=100&page=1",
-                gdl_release::REPOSITORY
-            )
-        }
-
         /// Serves the release of NEXT_VERSION from `server`, signed with the test key: the feed's
         /// page naming it, and its launcher file, checksums and signature, whose targets it gives.
         /// The launcher file leaves the game's executable as it is, as `next_launcher` makes it.
@@ -7791,13 +7908,7 @@ pub(crate) mod tests {
         fn an_update_check_needs_no_installation_or_disc() {
             let dir = tempfile::tempdir().unwrap();
             let server = gdl_fixtures::LoopbackServer::start().unwrap();
-            server.route(
-                &format!(
-                    "/repos/{}/releases?per_page=100&page=1",
-                    gdl_release::REPOSITORY
-                ),
-                gdl_fixtures::Reply::ok(b"[]".to_vec()),
-            );
+            server.route(&releases_page(), gdl_fixtures::Reply::ok(b"[]".to_vec()));
             let session = with_feed(dir.path(), &server);
             let opened = session.open().unwrap().start;
             let status = session.update_check(None, false);
@@ -8676,7 +8787,7 @@ pub(crate) mod tests {
                     gdl_install::read_launch_settings(&InstallFolder::at(&folder).unwrap())
                         .unwrap()
                         .expect("an installation keeps its launch settings");
-                let answer = bounded_check(Arc::clone(session), folder.clone(), WAIT);
+                let answer = bounded_check(Arc::clone(session), folder.clone(), WAIT).answer;
                 let held = session.automatic_update_held(&folder);
                 let decided = course(&AutomaticInputs {
                     mode: opened.start.mode,
@@ -8735,6 +8846,7 @@ pub(crate) mod tests {
             use crate::automatic::{
                 AfterAutomaticJob, AutomaticCourse, CheckAnswer, JobFinished, after_job,
             };
+            use crate::view::update::RetiredCopyView;
 
             /// The process id the recording starter gives the copy it was asked to start.
             const HANDED_OVER: u32 = 4242;
@@ -8778,6 +8890,14 @@ pub(crate) mod tests {
                 } if to == events::NEXT_VERSION),
                 "{end:?}"
             );
+            let JobEvent::Finished {
+                result: Some(JobResult::Updated { retired, .. }),
+                ..
+            } = end
+            else {
+                unreachable!("{end:?}");
+            };
+            let retired = *retired;
             assert_eq!(
                 after_job(&JobFinished::of(&next, end).unwrap()),
                 AfterAutomaticJob::HandOver
@@ -8790,6 +8910,21 @@ pub(crate) mod tests {
                     .count();
                 assert_eq!(fetched, 1, "{asset}");
             }
+            // Besides the release's files, the feed's page was asked for by the bounded check and
+            // by the plan, whose release, the one the course named, a loopback feed's answer
+            // never keeps: only a release from GitHub's own origin is kept.
+            let targets: Vec<&str> = requests
+                .iter()
+                .map(|request| request.target.as_str())
+                .collect();
+            assert_eq!(requests.len(), assets.len() + 2, "{targets:?}");
+            assert_eq!(
+                requests
+                    .iter()
+                    .filter(|request| request.target == releases_page())
+                    .count(),
+                2
+            );
             assert_eq!(machine.release(), events::NEXT_VERSION);
             assert_eq!(fs::read(machine.settings()).unwrap(), settings);
             assert_eq!(session.automatic_update_held(&machine.folder), None);
@@ -8816,9 +8951,22 @@ pub(crate) mod tests {
             .unwrap();
             assert_eq!((pid, starts.get()), (HANDED_OVER, 1));
             drop(session);
-            // The new copy sweeps the copy it retired, as its start does, and plays.
+            // The new copy sweeps what is left of the copy it retired, as its start does, and
+            // plays. Nothing runs from the retired copy here, so the update removed it at once,
+            // and the sweep finds nothing; a copy still held is the sweep's own tests'.
             let swept = handing_over::sweep_retired(&machine.folder, &next).unwrap();
-            assert!(swept.kept.is_empty() && !swept.lock_busy, "{swept:?}");
+            assert_eq!(retired, RetiredCopyView::Removed);
+            assert!(
+                swept.removed.is_empty() && swept.kept.is_empty() && !swept.lock_busy,
+                "{swept:?}"
+            );
+            assert!(
+                !logs(&machine.folder.join(STATE_DIR))
+                    .iter()
+                    .filter_map(|path| path.file_name())
+                    .any(|name| name.to_string_lossy().starts_with("retired-")),
+                "a retired copy is left"
+            );
             machine.place_game();
             let after = AfterUpdate {
                 // The copy that handed over, this test, is not waited for.
@@ -8841,7 +8989,7 @@ pub(crate) mod tests {
             let machine = Machine::new();
             machine.place_game();
             let server = LoopbackServer::start().unwrap();
-            server.route(&events::releases_page(), Reply::ok(b"[]".to_vec()));
+            server.route(&releases_page(), Reply::ok(b"[]".to_vec()));
             let session = machine.session(VERSION, &server, StartHint::AutomaticRun);
             assert_eq!(
                 machine.decide(&session),
@@ -8885,7 +9033,7 @@ pub(crate) mod tests {
                 )
             );
             machine.plays_once(&session, VERSION);
-            let page = events::releases_page();
+            let page = releases_page();
             assert!(
                 server
                     .requests()
