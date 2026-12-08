@@ -748,8 +748,9 @@ impl StandInRecord {
 
     /// The values the stand-in found the variable `name` set to, which tell whether its starter
     /// set it, as the system the stand-in ran on tells names apart: on Windows under every spelling
-    /// of `name` in other ASCII letter case, which there names the same variable, in the order the
-    /// spellings sort; elsewhere under `name` alone. Empty when it was not set.
+    /// of `name` in any ASCII letter case, `name`'s own among them, all of which name the same
+    /// variable there, in the order the spellings sort; elsewhere under `name` alone. Empty when
+    /// it was not set.
     pub fn values_named(&self, name: &str) -> Vec<&str> {
         self.variables
             .iter()
