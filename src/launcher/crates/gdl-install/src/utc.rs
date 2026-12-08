@@ -83,7 +83,7 @@ pub fn utc_text(time: SystemTime) -> String {
 /// Whether `text` is a time as [`utc_text`] writes one: exactly `YYYY-MM-DDTHH:MM:SSZ`, its
 /// letters in upper case and no offset but `Z`, of a date the Gregorian calendar has and a time
 /// of day with no leap second.
-pub(crate) fn is_utc_text(text: &str) -> bool {
+pub fn is_utc_text(text: &str) -> bool {
     let mut rest = text.as_bytes();
     let mut values = [0; FIELDS.len()];
     for ((digits, after), value) in FIELDS.into_iter().zip(&mut values) {

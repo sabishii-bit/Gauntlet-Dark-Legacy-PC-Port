@@ -116,7 +116,7 @@ pub use update::{
     UpdateOutcome, UpdatePhase, UpdatePlan, UpdateRequest, UpdateSource, Updated, VERIFY_DOWNLOAD,
     installed_release, plan_update, update,
 };
-pub use utc::utc_text;
+pub use utc::{is_utc_text, utc_text};
 
 /// The system's build number, such as 19045 for Windows 10 22H2, as the system itself gives it,
 /// whatever manifest the program carries: `None` off Windows, or when the system does not say.
