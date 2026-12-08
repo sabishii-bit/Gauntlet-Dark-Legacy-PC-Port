@@ -721,7 +721,7 @@ pub(crate) mod tests {
         plan_install, plan_with,
     };
     use crate::catalog::LegendsCopy;
-    use crate::compat::{FIXED_NAMES, JOURNAL_NAMES, RANDOM_PREFIXES, RETIRED_PREFIX};
+    use crate::compat::{Access, FIXED_NAMES, JOURNAL_NAMES, RANDOM_PREFIXES, RETIRED_PREFIX};
     use crate::destination::{
         Blocker, DestinationError, FolderChecks, alpha_name_in, no_legends_copies,
     };
@@ -739,6 +739,7 @@ pub(crate) mod tests {
     #[cfg(windows)]
     use crate::icon::{DISC_ICON, personalise};
     use crate::inspect::FolderState;
+    use crate::launch_settings::{LAUNCH_SETTINGS, read_launch_settings, set_automatic_updates};
     use crate::payload::{
         BUILD_INFO, DEFAULT_CONFIG, LIB_FOLDER, PayloadError, ROOT_FILES, ROOT_FOLDERS,
     };
@@ -2897,6 +2898,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_fresh_install_writes_launch_settings_with_automatic_updates_on() {
+        let top = tempfile::tempdir().unwrap();
+        let destination = top.path().join("game");
+        let installed = Inputs::of(&icon_iso()).install_into(&destination).unwrap();
+
+        // The text a new installation's settings hold, naming as the program the launcher copy
+        // the install put in place, the one its receipt names.
+        #[cfg(windows)]
+        const PROGRAM: &str = "GauntletDarkLegacy-Launcher.exe";
+        #[cfg(not(windows))]
+        const PROGRAM: &str = "GauntletDarkLegacy-Launcher";
+        let path = destination.join(STATE_DIR).join(LAUNCH_SETTINGS);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!(
+                "[launcher]\nschema = 1\nminLauncher = 1.0.0-beta\nprogram = {PROGRAM}\n\n\
+                 [updates]\nautomatic = true\n"
+            )
+        );
+        assert_eq!(installed.receipt.launcher.name, PROGRAM);
+        assert!(destination.join(PROGRAM).is_file());
+
+        // Read back, automatic updates are on and the file is this launcher's to change, which
+        // it may then do.
+        let version = Version::parse(VERSION).unwrap();
+        let settings = read_launch_settings(&installed.folder).unwrap().unwrap();
+        assert!(settings.automatic_updates());
+        assert_eq!(settings.access(&version), Access::Writable);
+        set_automatic_updates(&installed.folder, &version, false).unwrap();
+        let changed = read_launch_settings(&installed.folder).unwrap().unwrap();
+        assert!(!changed.automatic_updates());
+    }
+
+    #[test]
     fn the_journal_is_gone_and_the_state_folder_holds_what_an_installation_keeps() {
         let top = tempfile::tempdir().unwrap();
         let destination = top.path().join("game");
@@ -2904,7 +2939,13 @@ pub(crate) mod tests {
         let state = destination.join(STATE_DIR);
         assert_eq!(
             folder_names(&state).unwrap(),
-            [DISC_FILES, JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE]
+            [
+                DISC_FILES,
+                JOURNAL_DIR,
+                LAUNCH_SETTINGS,
+                LOCK_FILE,
+                RECEIPT_FILE
+            ]
         );
         assert!(folder_names(&state.join(JOURNAL_DIR)).unwrap().is_empty());
         let version = Version::parse(VERSION).unwrap();
@@ -3213,10 +3254,16 @@ pub(crate) mod tests {
         let staging = journal["staging"].as_str().unwrap();
         assert!(staging.starts_with(INSTALL_STAGING_PREFIX), "{staging}");
         assert_eq!(*names, [staging, JOURNAL_DIR, LOCK_FILE]);
-        // Staging under that journal, the disc's list written once the disc is copied.
+        // Staging under that journal, the disc's list and the launch settings written once the
+        // disc is copied.
         for (at, (_, journal, names)) in seen[3..3 + staged].iter().enumerate() {
             assert_eq!(journal.as_ref().unwrap()["phase"], "staging");
             assert_eq!(names.contains(&DISC_FILES.to_owned()), at >= 1, "{names:?}");
+            assert_eq!(
+                names.contains(&LAUNCH_SETTINGS.to_owned()),
+                at >= 1,
+                "{names:?}"
+            );
         }
         // The publish: every root and the receipt in the journal before anything moves, then each
         // root recorded once it has moved, in byte order, and the receipt written last.
@@ -3293,7 +3340,13 @@ pub(crate) mod tests {
         let state = destination.join(STATE_DIR);
         assert_eq!(
             folder_names(&state).unwrap(),
-            [DISC_FILES, JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE]
+            [
+                DISC_FILES,
+                JOURNAL_DIR,
+                LAUNCH_SETTINGS,
+                LOCK_FILE,
+                RECEIPT_FILE
+            ]
         );
         assert!(folder_names(&state.join(JOURNAL_DIR)).unwrap().is_empty());
     }
@@ -4684,7 +4737,7 @@ pub(crate) mod tests {
         let state = destination.join(STATE_DIR);
         assert_eq!(
             folder_names(&state).unwrap(),
-            [DISC_FILES, JOURNAL_DIR, LOCK_FILE]
+            [DISC_FILES, JOURNAL_DIR, LAUNCH_SETTINGS, LOCK_FILE]
         );
 
         // While publishing: the second root goes back into the staging, then the rollback stops
@@ -5023,6 +5076,7 @@ pub(crate) mod tests {
                 JOURNAL_DIR,
                 INSTALL_JOURNAL,
                 DISC_FILES,
+                LAUNCH_SETTINGS,
                 RECEIPT_FILE,
                 SAVES_FOLDER,
                 CONFIG_FOLDER,

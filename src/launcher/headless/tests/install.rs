@@ -16,10 +16,11 @@ use gdl_fixtures::{
     icon_disc_receipt, icon_iso, pretty_json, tpl, tree_entries,
 };
 use gdl_install::{
-    CHECK_DISC, CHECK_GAME, COPY_DISC_FILES, COPY_LAUNCHER, DISC_FILES, DISC_ICON, DiscTrust,
-    FolderRecord, GET_RUNTIME, GUNE5D, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX, InstallPlan,
-    Installed, JOURNAL_DIR, JOURNAL_SCHEMA, LOCK_FILE, MIN_LAUNCHER, PERSONALISE, PREPARE, PUBLISH,
-    RECEIPT_FILE, RUNTIME_SECTION, RecoveryOutcome, STATE_DIR, Sections, Unrecorded, install_game,
+    AUTOMATIC_UPDATES_DEFAULT, CHECK_DISC, CHECK_GAME, COPY_DISC_FILES, COPY_LAUNCHER, DISC_FILES,
+    DISC_ICON, DiscTrust, FolderRecord, GET_RUNTIME, GUNE5D, INSTALL_JOURNAL,
+    INSTALL_STAGING_PREFIX, InstallPlan, Installed, JOURNAL_DIR, JOURNAL_SCHEMA, LAUNCH_SETTINGS,
+    LOCK_FILE, LaunchSettings, MIN_LAUNCHER, PERSONALISE, PREPARE, PUBLISH, RECEIPT_FILE,
+    RUNTIME_SECTION, RecoveryOutcome, STATE_DIR, Sections, Unrecorded, install_game,
     installed_launcher_name, plan_install, probe_game_version, recover_install,
 };
 use gdl_media::GameCubeImage;
@@ -236,9 +237,24 @@ fn a_synthetic_disc_installs_end_to_end() {
     let state = destination.join(STATE_DIR);
     assert_eq!(
         folder_names(&state).unwrap(),
-        [DISC_FILES, JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE]
+        [
+            DISC_FILES,
+            JOURNAL_DIR,
+            LAUNCH_SETTINGS,
+            LOCK_FILE,
+            RECEIPT_FILE
+        ]
     );
     assert!(folder_names(&state.join(JOURNAL_DIR)).unwrap().is_empty());
+
+    // The launch settings are a new installation's, which keep the game up to date and name the
+    // launcher's copy as the program the game hands a plain start to.
+    let settings = fs::read_to_string(state.join(LAUNCH_SETTINGS)).unwrap();
+    assert_eq!(
+        settings,
+        LaunchSettings::fresh(installed_launcher_name(platform), AUTOMATIC_UPDATES_DEFAULT)
+    );
+    assert!(LaunchSettings::parse(&settings).automatic_updates());
 
     // The disc's files as the disc holds them, and the list of what was copied.
     let mut war = vec![b'A'; 16];

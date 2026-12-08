@@ -38,9 +38,10 @@ use gdl_install::expansions::{
 };
 use gdl_install::{
     BUILD_INFO, CHECK_DISC, CHECK_GAME, CHECK_INSTALLED, CLEANUP, COPY_DISC_FILES, COPY_LAUNCHER,
-    DISC_FILES, FAULT_VARIABLE, FINISH_CLEANUP, GET_RUNTIME, JOURNAL_DIR, LOCK_FILE, PERSONALISE,
-    PREPARE, PUBLISH, RECEIPT_FILE, RUNTIME_SECTION, SAVES_FOLDER, STATE_DIR, UPDATE_JOURNAL,
-    VERSION_FILE, WINDOW_SECTION, installed_launcher_name, probe_game_version,
+    DISC_FILES, FAULT_VARIABLE, FINISH_CLEANUP, GET_RUNTIME, JOURNAL_DIR, LAUNCH_SETTINGS,
+    LOCK_FILE, PERSONALISE, PREPARE, PUBLISH, RECEIPT_FILE, RUNTIME_SECTION, SAVES_FOLDER,
+    STATE_DIR, UPDATE_JOURNAL, VERSION_FILE, WINDOW_SECTION, installed_launcher_name,
+    probe_game_version,
 };
 use gdl_release::{
     CheckedList, Feed, FeedConfig, Platform, REPOSITORY, ReleaseError, Version, checksums_asset,
@@ -1109,7 +1110,13 @@ fn install_installs_the_image_with_this_file() {
     );
     assert_eq!(
         folder_names(&state).unwrap(),
-        [DISC_FILES, JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE]
+        [
+            DISC_FILES,
+            JOURNAL_DIR,
+            LAUNCH_SETTINGS,
+            LOCK_FILE,
+            RECEIPT_FILE
+        ]
     );
     assert!(folder_names(&state.join(JOURNAL_DIR)).unwrap().is_empty());
 
@@ -1710,7 +1717,13 @@ fn an_expansion_installed_without_a_window_is_found_by_the_game_search() {
     let state = root.join(STATE_DIR);
     assert_eq!(
         folder_names(&state).unwrap(),
-        [DISC_FILES, JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE]
+        [
+            DISC_FILES,
+            JOURNAL_DIR,
+            LAUNCH_SETTINGS,
+            LOCK_FILE,
+            RECEIPT_FILE
+        ]
     );
     assert!(folder_names(&state.join(JOURNAL_DIR)).unwrap().is_empty());
     inputs.assert_untouched();

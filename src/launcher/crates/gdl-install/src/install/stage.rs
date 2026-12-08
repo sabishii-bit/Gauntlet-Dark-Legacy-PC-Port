@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use gdl_files::read_bounded;
 use gdl_files::{
     Cancelled, FilesError, Job, PROBE_PREFIX, PhaseId, Progress, RelPath, RunningTotal, Staging,
-    is_absent, is_staging_name, no_links, refuses_writes,
+    is_absent, is_staging_name, no_links, refuses_writes, write_text_atomic,
 };
 #[cfg(windows)]
 use gdl_media::MAX_TPL_LEN;
@@ -22,7 +22,7 @@ use gdl_media::{DiscEntryKind, GameCubeImage, MediaError, Sha256Digest};
 use gdl_release::Platform;
 use serde_json::Map;
 
-use super::disc_files::{CopiedFile, DISC_FILES, DiscFiles};
+use super::disc_files::{CopiedFile, DiscFiles};
 use super::journal::{InstallJournal, JournalFile};
 use super::rollback::{
     Begun, Rollback, clean_up, commit_receipt, remove_made_folders, remove_unlocked_state,
@@ -43,6 +43,9 @@ use crate::folder::{
 };
 #[cfg(windows)]
 use crate::icon::{DISC_ICON, Personalised};
+use crate::launch_settings::{
+    AUTOMATIC_UPDATES_DEFAULT, LAUNCH_SETTINGS, LaunchSettings, MAX_LAUNCH_SETTINGS_LEN,
+};
 use crate::payload::PayloadError;
 use crate::probe::GameStartError;
 use crate::receipt::{
@@ -208,7 +211,7 @@ impl<'a> Install<'a> {
                 .saturating_add(launcher.file_len()),
         };
         let runtime = self.get_runtime(launcher, &prepared.staging, sections, &mut tally)?;
-        self.copy_disc_files(image, prepared, candidates, &mut tally)?;
+        self.copy_disc_files(image, prepared, runtime.platform, candidates, &mut tally)?;
         #[cfg(windows)]
         let icon = self.personalise(image, &prepared.staging, &runtime)?;
         // Only Windows shows a program by an icon it carries.
@@ -645,11 +648,14 @@ impl<'a> Install<'a> {
     /// fingerprints `candidates` still names, and synced. The cancel is looked at before every
     /// entry, as the installer looks, and a file of no bytes, which no block tells, is told once
     /// as it is made, so that every file the install makes is named in its progress. Then the list
-    /// of what was copied is written into the state folder.
+    /// of what was copied and the launch settings are written into the state folder: automatic
+    /// updates as a new installation has them, and the launcher copy of `platform` as the program
+    /// the game hands a plain start to.
     fn copy_disc_files(
         &self,
         image: &mut GameCubeImage,
         prepared: &Prepared<'_>,
+        platform: Platform,
         candidates: &mut Candidates,
         tally: &mut Tally,
     ) -> Result<(), InstallError> {
@@ -693,7 +699,12 @@ impl<'a> Install<'a> {
         DiscFiles::listing(folders, files)
             .write(&state)
             .map_err(|error| self.files_error(error))?;
-        self.pass(FaultPoint::Stage, &state.join(DISC_FILES))
+        let settings = state.join(LAUNCH_SETTINGS);
+        let text =
+            LaunchSettings::fresh(installed_launcher_name(platform), AUTOMATIC_UPDATES_DEFAULT);
+        write_text_atomic(&settings, &text, MAX_LAUNCH_SETTINGS_LEN)
+            .map_err(|error| self.files_error(error))?;
+        self.pass(FaultPoint::Stage, &settings)
     }
 
     /// Sets the disc's icon, read from its staged copy no further than a TPL may hold, into the

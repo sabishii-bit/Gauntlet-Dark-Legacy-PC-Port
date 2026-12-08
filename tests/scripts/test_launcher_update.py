@@ -65,13 +65,15 @@ PROGRAM = launcher.HEADLESS_PROGRAM
 FEATURES = "test-hooks"
 
 # The launcher copy at an installation's top, the launcher's state folder there and what it keeps
-# once its jobs are done: the receipt, the disc's file list, the lock and an empty journal folder.
+# once its jobs are done: the receipt, the disc's file list, the launch settings, the lock and an
+# empty journal folder.
 INSTALLED_COPY = "GauntletDarkLegacy-Launcher" + (".exe" if WINDOWS else "")
 STATE_DIR = ".gdl-launcher"
 RECEIPT_FILE = "receipt.json"
 JOURNAL_DIR = "journal"
 LOCK_FILE = "lock"
-KEPT_STATE = sorted(["disc-files.json", JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE])
+LAUNCH_SETTINGS = "launch.ini"
+KEPT_STATE = sorted(["disc-files.json", JOURNAL_DIR, LAUNCH_SETTINGS, LOCK_FILE, RECEIPT_FILE])
 
 # The update's journal in the journal folder, while an update is unfinished or its cleanup is.
 UPDATE_JOURNAL = "update.json"

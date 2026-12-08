@@ -163,7 +163,16 @@ mod tests {
         AsItWas, Heard, Inputs, answering, assert_no_alpha_name, destination_in, heard_of,
         journal_of, roots, standing_in, uninterrupted,
     };
-    use crate::install::{INSTALL_STAGING_PREFIX, RecoveryOutcome};
+    use crate::install::{DISC_FILES, INSTALL_STAGING_PREFIX, RecoveryOutcome};
+    use crate::launch_settings::LAUNCH_SETTINGS;
+
+    /// The state files an install writes once the disc is copied, before its receipt, which a
+    /// rollback takes with the rest: the list of the disc's files and the launch settings.
+    const COPIED_STATE: [&str; 2] = [DISC_FILES, LAUNCH_SETTINGS];
+
+    /// The pass of [`FaultPoint::Stage`] once the disc is copied and [`COPIED_STATE`] written,
+    /// after the runtime's.
+    const DISC_COPIED: u32 = 2;
 
     /// The test a child of this program runs alone.
     const KILLED_INSTALL: &str = "install::kill::killed_install";
@@ -370,6 +379,15 @@ mod tests {
         fn state(&self) -> PathBuf {
             self.destination.join(STATE_DIR)
         }
+
+        /// Asserts that the state files written once the disc is copied are both in the state
+        /// folder when `there`, and neither is when not.
+        #[track_caller]
+        fn holds_copied_state(&self, context: &str, there: bool) {
+            for name in COPIED_STATE {
+                assert_eq!(self.state().join(name).exists(), there, "{context}: {name}");
+            }
+        }
     }
 
     /// How many roots the install puts in place.
@@ -441,8 +459,10 @@ mod tests {
             let killed = Killed::new(&installing, false);
             killed.kill(&context, (FaultPoint::Stage, at), None, false);
             assert_eq!(killed.journal(&context)["phase"], "staging", "{context}");
+            killed.holds_copied_state(&context, at >= DISC_COPIED);
             let (outcome, heard, told) = killed.recover(&context);
             assert_eq!(outcome, rolled_back(), "{context}");
+            killed.holds_copied_state(&context, false);
             killed.holds_what_it_held(&context);
             assert_eq!(
                 heard,
@@ -520,14 +540,17 @@ mod tests {
     fn a_kill_while_a_recovery_takes_an_install_back_is_recovered() {
         // A staging install's rollback takes the staging, the state files, the journal and the
         // state folder with its lock.
+        const STATE_FILES_GONE: u32 = 2;
         const JOURNAL_GONE: u32 = 3;
         const GIVEN_UP: u32 = 4;
         let installing = Installing::new();
         for at in 1..=GIVEN_UP {
             let context = format!("a recovery's rollback {at}");
             let killed = Killed::new(&installing, false);
-            killed.kill(&context, (FaultPoint::Stage, 2), None, false);
+            killed.kill(&context, (FaultPoint::Stage, DISC_COPIED), None, false);
+            killed.holds_copied_state(&context, true);
             killed.kill(&context, (FaultPoint::Rollback, at), None, true);
+            killed.holds_copied_state(&context, at < STATE_FILES_GONE);
             if at < JOURNAL_GONE {
                 assert_eq!(killed.journal(&context)["phase"], "staging", "{context}");
             } else if at == JOURNAL_GONE {
@@ -561,6 +584,7 @@ mod tests {
         // moves the four back, then takes the staging, the state files, the journal and the
         // state folder.
         const MOVED: u32 = 4;
+        const STATE_FILES_GONE: u32 = MOVED + 2;
         const JOURNAL_GONE: u32 = MOVED + 3;
         const GIVEN_UP: u32 = MOVED + 4;
         let installing = Installing::new();
@@ -574,6 +598,7 @@ mod tests {
                 MOVED.saturating_sub(at) as usize,
                 "{context}"
             );
+            killed.holds_copied_state(&context, at < STATE_FILES_GONE);
             if at < JOURNAL_GONE {
                 let journal = killed.journal(&context);
                 assert_eq!(journal["phase"], "rollingBack", "{context}");

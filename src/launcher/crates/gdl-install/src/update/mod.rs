@@ -975,9 +975,9 @@ mod tests {
         retry_locked, sync_folder,
     };
     use gdl_fixtures::{
-        EntryState, InstallFixture, RawEntry, RuntimeFiles, TarEntry, append_sections, link_folder,
-        pretty_json, sha256_hex, snapshot, snapshot_outside, tar_gz, tiny_elf, tiny_pe,
-        tree_entries,
+        EntryState, InstallFixture, RawEntry, RuntimeFiles, TarEntry, append_sections, backdate,
+        link_folder, pretty_json, sha256_hex, snapshot, snapshot_outside, tar_gz, tiny_elf,
+        tiny_pe, tree_entries,
     };
     #[cfg(windows)]
     use gdl_fixtures::{FixtureParts, fake_sign, long_root};
@@ -1011,6 +1011,7 @@ mod tests {
     use crate::inspect::FolderState;
     use crate::install::tests::{AlphaWatch, assert_no_alpha_name, start_refusals};
     use crate::install::{Changes, INSTALL_JOURNAL, RecoveryOutcome, SPACE_MARGIN, Unrecorded};
+    use crate::launch_settings::LAUNCH_SETTINGS;
     use crate::payload::{BUILD_INFO, PayloadError};
     #[cfg(windows)]
     use crate::probe::probe_game_version_with;
@@ -2371,6 +2372,65 @@ mod tests {
             .installed(&version(NEXT))
             .unwrap();
         assert_eq!(installed.build_info.version(), version(NEXT));
+    }
+
+    #[test]
+    fn an_update_keeps_launch_settings_byte_for_byte() {
+        // Settings in forms the launcher never writes itself: a byte order mark, CRLF line ends,
+        // a comment, a key and a section of no launcher's, automatic updates off in capitals, and
+        // no line end after the last line.
+        let hand_written = format!(
+            "\u{feff}; the player's own note\r\n[launcher]\r\nschema = 1\r\n\
+             minLauncher = 1.0.0-beta\r\nprogram = {}\r\n\r\n[updates]\r\nautomatic = FALSE\r\n\
+             later = kept\r\n\r\n[later]\r\n  key=value",
+            installed_launcher_name(this_platform())
+        );
+        // An update that stands, and one taken back as its first move fails, each leave the
+        // settings as they were, to the time of their last change.
+        for fail in [None, Some(FailAt::new(FaultPoint::UpdateMove, 1))] {
+            let context = format!("failing at the first move: {}", fail.is_some());
+            let (dir, fixture) = players_installation();
+            let path = fixture.root.join(STATE_DIR).join(LAUNCH_SETTINGS);
+            fs::write(&path, &hand_written).unwrap();
+            backdate(&path).unwrap();
+            let changed = fs::metadata(&path).unwrap().modified().unwrap();
+            let mut source = bundled(dir.path(), &fixture.runtime.newer(NEXT));
+            match &fail {
+                None => {
+                    let done = updated(update_simply(
+                        &fixture,
+                        &mut source,
+                        NEXT,
+                        &standing_in(&NoFaults, &answering),
+                    ));
+                    assert_eq!(done.to, version(NEXT), "{context}");
+                    assert_eq!(
+                        state_names(&fixture.root),
+                        [LAUNCH_SETTINGS, RECEIPT_FILE],
+                        "{context}"
+                    );
+                }
+                Some(fail) => {
+                    let failure = failed(update_simply(
+                        &fixture,
+                        &mut source,
+                        NEXT,
+                        &standing_in(fail, &answering),
+                    ));
+                    assert_eq!(failure.changes, Changes::RolledBack, "{context}");
+                }
+            }
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                hand_written,
+                "{context}"
+            );
+            assert_eq!(
+                fs::metadata(&path).unwrap().modified().unwrap(),
+                changed,
+                "{context}"
+            );
+        }
     }
 
     #[test]
