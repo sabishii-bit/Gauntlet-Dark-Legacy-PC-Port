@@ -356,7 +356,7 @@ async function show(view) {
       change: view.ui?.expansion?.change ?? view.expansionPlan?.change ?? null, source: view.source ?? null,
       plan: view.expansionPlan ?? view.changePlan ?? null },
     licences: view.licences ?? null, confirm: view.confirm ?? null,
-    ui: { detailsOpen: false, dialog: null, ...view.ui, locate: view.locate ?? null },
+    ui: { dialog: null, ...view.ui, locate: view.locate ?? null },
   });
   document.documentElement.style.setProperty("--z", String(view.session.prefs.textSize));
   router.go(view.page.toLowerCase(), {}, false, true);

@@ -348,7 +348,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
 
   function fixture({ hiddenHeading = false, missing = false, held = false } = {}) {
     return router.register("render-test", {
-      reads: state => [state.folder, state.ui.detailsOpen],
+      reads: state => [state.folder, state.ui.probe],
       render: () => {
         const heading = dom.say(dom.el("h1", { class: hiddenHeading ? "gdl-sr" : "gdl-floor" }), "page.w14.name");
         const tech = dom.el("pre", { class: "gdl-tech gdl-floor", "data-focus": "technical", tabindex: "0" }, "synthetic diagnostic");
@@ -373,7 +373,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
       root().querySelector(".gdl-tech").scrollTop = 19;
       const heading = root().querySelector("h1");
       assert(document.activeElement === heading, "Initial focus missed the heading");
-      store.set({ ui: { ...store.state.ui, detailsOpen: true } });
+      store.set({ ui: { ...store.state.ui, probe: true } });
       await tick();
       assert(heading !== root().querySelector("h1"), "The changed view did not render");
       assert(scroller === root().querySelector(".gdl-scroller"), "The shell was replaced");
@@ -399,7 +399,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
       await tick();
       assert(root().querySelector(".gdl-tech") === tech, "An unchanged retry replaced the technical block");
       equal(selectionText(tech.firstChild, 2, tech.firstChild, 12), text);
-      store.set({ ui: { ...store.state.ui, detailsOpen: true } });
+      store.set({ ui: { ...store.state.ui, probe: 2 } });
       await tick();
       assert(root().querySelector(".gdl-tech") === tech, "A changed view replaced selected technical text");
       equal(selectionText(tech.firstChild, 2, tech.firstChild, 12), text);
@@ -3022,6 +3022,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   const root = () => document.getElementById("gdl-root");
   const words = (key, args = {}) => dom.say(dom.el("span"), key, args).textContent;
   const settled = taskTurn;
+  /** Redraws Install through something it reads, as any change of its session does. */
+  const redraw = () => store.set({ session: { ...store.state.session,
+    expansionsShown: !store.state.session.expansionsShown } });
   const source = path => ({ ...copy(ready.source), path });
   const status = path => ({ ...copy(ready.install), path });
   const plan = (destination, planId = "synthetic-plan") => ({ ...copy(ready.installPlan), destination, planId });
@@ -3215,7 +3218,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
         const description = (start.getAttribute("aria-describedby") ?? "").split(/\s+/)
           .map(id => document.getElementById(id)?.textContent ?? "").join(" ");
         const reasons = ["checking", "disc", "discRefused", "folder", "folderOther", "space"]
-          .map(reason => words(`page.w2.waits.${reason}`));
+          .map(reason => words(`page.w2.waits.${reason}`)).concat(words("page.w2.refusal"));
         assert(reasons.some(reason => description.includes(reason)), "Waiting Install has no reason");
       }
     });
@@ -3247,54 +3250,60 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     }
   });
 
-  await test("install.details_preserve_the_full_source_path_and_untrusted_title", async () => {
-    const view = copy(states.find(value => value.id === "w2-details"));
+  await test("install.the_disc_title_is_literal_and_a_titleless_disc_has_a_fallback", async () => {
+    const view = copy(ready);
     view.source.title = "<disc> synthetic title";
-    view.source.path = "C:\\synthetic\\<disc>\\a very long source name.iso";
     await window.gdlCheck.show(view);
-    assert(root().textContent.includes(view.source.title), "Details lost the supplied disc title");
-    assert([...root().querySelectorAll(".gdl-path")].some(node => node.textContent === view.source.path),
-      "Details shortened or changed the source path");
+    assert(root().textContent.includes(view.source.title), "The line lost the supplied disc title");
     equal(root().querySelector("disc"), null);
-    assert(root().textContent.includes(words("page.w2.details.read")), "Details lost the read-only explanation");
-    assert(!root().textContent.includes("undefined"), "Details exposed an absent value");
-    assert(!root().textContent.includes("null"), "Details exposed an absent value");
-  });
-
-  await test("install.details_omit_unknown_disc_metadata_and_size", async () => {
-    const view = copy(states.find(value => value.id === "w2-details"));
     Object.assign(view.source, { title: null, console: null, region: null, serial: null, revision: null, sizeBytes: null });
     await window.gdlCheck.show(view);
-    const labels = [...root().querySelectorAll("dt")].map(node => node.textContent);
-    assert(!labels.includes(words("page.w2.details.disc")), "Unknown disc facts acquired a row");
-    assert(!labels.includes(words("page.w2.details.size")), "Unknown size acquired a row");
-    assert(labels.includes(words("page.w2.details.file")), "Unknown metadata hid the supplied path");
     assert(root().textContent.includes(words("page.w2.disc.untitled")), "A titleless disc has no honest fallback");
-    assert(!root().textContent.includes("undefined"), "Unknown metadata exposed undefined");
-    assert(!root().textContent.includes("null"), "Unknown metadata exposed null");
+    for (const absent of ["undefined", "null"]) {
+      assert(!root().textContent.includes(absent), `Unknown metadata exposed ${absent}`);
+    }
   });
 
-  await test("install.details_recommend_the_legends_copies", async () => {
-    const recommended = words("common.legendsRecommended");
-    const read = words("page.w2.details.read");
-    // A disc, no disc, a refused folder and a refused disc each build their details differently.
-    for (const id of ["w2-details", "w2-empty", "w2-blocker-space", "w2-source-otherGame"]) {
-      for (const expansionsShown of [false, true]) {
-        const view = copy(states.find(value => value.id === id));
-        view.session.expansionsShown = expansionsShown;
-        view.ui = { ...view.ui, detailsOpen: false };
-        await window.gdlCheck.show(view);
-        assert(!root().querySelector("main").textContent.includes(recommended),
-          `${id}: closed details recommend the Legends copies`);
-        view.ui.detailsOpen = true;
-        await window.gdlCheck.show(view);
-        const lines = [...root().querySelectorAll(".gdl-w2-details > p")].map(line => line.textContent);
-        assert(lines.includes(read), `${id}: the details lost the read-only explanation`);
-        equal(lines.filter(line => line === recommended).length, 1);
-        equal(lines[lines.indexOf(read) + 1], recommended);
-        equal(window.gdlCheck.missingStrings(), []);
-      }
+  await test("install.a_refusal_says_its_remedy_and_offers_its_detail_to_copy", async () => {
+    const view = copy(states.find(value => value.id === "w2-blocker-notWritable"));
+    const blocker = view.install.blockers[0];
+    // A finding carries no technical detail on the wire, so nothing is offered to copy.
+    equal(blocker.detail, undefined);
+    await window.gdlCheck.show(view);
+    let refusal = document.getElementById("w2-refused");
+    const args = errors.typedArguments(blocker, view.session.launcher.platform);
+    for (const part of ["title", "body"]) {
+      const said = words([`error.${blocker.code}.${blocker.rule}.${part}`, `error.${blocker.code}.${part}`], args);
+      assert(said && refusal.textContent.includes(said), `The refusal lost its ${part}`);
     }
+    equal([...refusal.querySelectorAll("button")].map(node => node.dataset.focus), ["w2-chooseFolder"]);
+    // A refusal that carries its technical reason offers it to copy, after its remedy.
+    blocker.detail = "synthetic detail";
+    await window.gdlCheck.show(view);
+    refusal = document.getElementById("w2-refused");
+    equal([...refusal.querySelectorAll("button")].map(node => node.dataset.focus), ["w2-chooseFolder", "w2-copyDetails"]);
+    equal(refusal.querySelectorAll(".is-sel").length, 1);
+    assert(refusal.querySelector('[data-focus="w2-chooseFolder"]').classList.contains("is-sel"), "The remedy is not the refusal's choice");
+    equal(document.getElementById("w2-space").textContent, words("page.w2.waits.folder"));
+    // A refusal whose own first choice copies the detail offers it once.
+    Object.assign(blocker, { code: "internal", rule: "refused", args: {}, detail: "synthetic" });
+    await window.gdlCheck.show(view);
+    equal([...document.getElementById("w2-refused").querySelectorAll("button")].map(node => node.dataset.focus), ["w2-copyDetails"]);
+    // No folder answers it, so Install does not wait for one.
+    equal(document.getElementById("w2-space").textContent, words("page.w2.refusal"));
+  });
+
+  await test("install.a_notice_says_its_body_under_its_title", async () => {
+    const view = copy(states.find(value => value.id === "w2-several-notices"));
+    await window.gdlCheck.show(view);
+    const notices = [...root().querySelectorAll(".gdl-destination .gdl-notice")];
+    equal(notices.length, view.install.warnings.length);
+    for (const notice of notices) {
+      equal(notice.querySelectorAll("p").length, 2);
+      assert(notice.querySelector(".gdl-notice-facts").textContent.trim(), "A notice lost its body");
+      equal(notice.querySelectorAll("button").length, 0);
+    }
+    equal(window.gdlCheck.missingStrings(), []);
   });
 
   await test("install.dragging_changes_the_source_step_without_hiding_the_folder", async () => {
@@ -3572,13 +3581,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       });
   });
 
-  await test("install.details_changes_do_not_cancel_a_pending_source_read", async () => {
+  await test("install.a_redraw_does_not_cancel_a_pending_source_read", async () => {
     const pending = deferred();
     await controlled({}, (name, args) => name === "source_identify" ? pending.promise : plan(args.folder),
       async ({ controller }) => {
         const read = controller.source("/synthetic/current.iso");
         await settled();
-        store.set({ ui: { ...store.state.ui, detailsOpen: true } });
+        redraw();
         await settled();
         pending.resolve(source("/synthetic/current.iso"));
         await read;
@@ -3597,7 +3606,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       button("page.w2.disc.choose").click();
       await settled();
       assert(root().textContent.includes(words("page.w2.disc.reading")), "The pending picker never redrew its status");
-      button("common.details").click();
+      redraw();
       await settled();
       pending.resolve(source("/synthetic/current.iso"));
       await settled();
@@ -3653,7 +3662,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       store.event("tauri://drag-drop", { paths: ["/synthetic/drop.iso", "/synthetic/ignored-drop.iso"], position: { x: 1, y: 2 } });
       await settled();
       await settled();
-      store.set({ ui: { ...store.state.ui, detailsOpen: true } });
+      redraw();
       await settled();
       equal(calls.filter(call => call.name === "source_identify"), [
         { name: "source_identify", args: { path: "/synthetic/first.iso", slot: "gamecube" } },
@@ -3744,9 +3753,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       await settled();
       equal(first, expected);
       options.navigate = (id, params) => second.push({ id, params });
-      store.set({ ui: { ...store.state.ui, detailsOpen: true } });
+      redraw();
       await settled();
-      store.set({ ui: { ...store.state.ui, detailsOpen: false } });
+      redraw();
       await settled();
       root().querySelector('[data-focus="use-other-slot"]').click();
       await settled();
@@ -3897,7 +3906,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
 });
 
 window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
-  const [words, items, notices, errors, technical, dialogs, marks, facts, bars, stacks] = await Promise.all([
+  const [words, items, notices, errors, technical, dialogs, marks, bars, stacks] = await Promise.all([
     import(new URL("js/components/word.js", location.href)),
     import(new URL("js/components/item.js", location.href)),
     import(new URL("js/components/notice.js", location.href)),
@@ -3905,7 +3914,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
     import(new URL("js/components/tech.js", location.href)),
     import(new URL("js/components/dialog.js", location.href)),
     import(new URL("js/components/marks.js", location.href)),
-    import(new URL("js/components/facts.js", location.href)),
     import(new URL("js/components/bar.js", location.href)),
     import(new URL("js/components/stack.js", location.href)),
   ]);
@@ -4044,9 +4052,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
       equal(mark.getAttribute("viewBox"), "0 0 20 20");
       assert(mark.querySelector("path"), "A state mark has no drawing");
     }
-    const list = facts.facts([{ label: "page.w5.folder", value: dom.pathSpan("/synthetic/game") }]);
-    equal(list.tagName, "DL");
-    equal(list.querySelector("dd .gdl-path").textContent, "/synthetic/game");
     const ribbon = bars.nav([{ id: "play", key: "common.play" }, { id: "expansions", key: "common.expansions" }], "play");
     equal(ribbon.querySelectorAll('[aria-current="page"]').length, 1);
     equal(ribbon.querySelector('[aria-current="page"]').textContent, "Play");
@@ -4119,24 +4124,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     }
   });
 
-  await test("welcome.details_explain_without_a_which_link", async () => {
+  await test("welcome.offers_install_without_details_or_a_which_link", async () => {
     await window.gdlCheck.show(base);
     equal([...root().querySelectorAll(".gdl-bar [data-focus]")].map(node => node.dataset.focus), ["about"]);
     equal(root().querySelectorAll(".is-sel").length, 1);
     equal(action("install").classList.contains("is-sel"), true);
-    equal(action("details").getAttribute("aria-controls"), "w1-said");
-    equal(action("details").getAttribute("aria-expanded"), "false");
-    action("details").click();
-    await settled();
-    equal(action("details").getAttribute("aria-expanded"), "true");
-    const said = document.getElementById("w1-said");
-    assert(said.textContent.includes(words("page.w1.details.needs")), "The expanded explanation lost what it needs");
-    equal(said.querySelectorAll("button").length, 0);
-    equal(action("which-files"), null);
-    equal(document.querySelector("dialog[open]"), null);
-    action("details").click();
-    await settled();
-    equal(action("details").getAttribute("aria-expanded"), "false");
+    equal(action("details"), null);
+    equal(document.getElementById("w1-said"), null);
     equal(action("which-files"), null);
     equal(document.querySelector("dialog[open]"), null);
   });
@@ -4155,34 +4149,12 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     assert(document.activeElement === root().querySelector("h1"), "Arrival did not focus the heading");
   });
 
-  await test("welcome.details_name_no_alpha", async () => {
+  await test("welcome.names_no_alpha", async () => {
     const alpha = text => /alpha/i.test(text);
-    equal(strings.has("page.w1.details.alpha"), false);
     for (const view of states.filter(view => view.page === "W1")) {
-      await window.gdlCheck.show({ ...copy(view), ui: { ...view.ui, detailsOpen: true } });
-      const said = document.getElementById("w1-said");
-      assert(said.textContent.includes(words("page.w1.details.needs")), `${view.id}: the details lost what they need`);
+      await window.gdlCheck.show(copy(view));
       assert(!alpha(root().querySelector("main").textContent), `${view.id}: the welcome names the alpha`);
       equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(alpha), []);
-    }
-    await window.gdlCheck.show(base);
-  });
-
-  await test("welcome.details_recommend_the_legends_copies", async () => {
-    const recommended = words("common.legendsRecommended");
-    for (const view of states.filter(view => view.page === "W1")) {
-      // The line stands whatever the testers' switch says, so both settings are shown.
-      for (const expansionsShown of [false, true]) {
-        const shown = copy(view);
-        shown.session.expansionsShown = expansionsShown;
-        await window.gdlCheck.show({ ...shown, ui: { ...shown.ui, detailsOpen: false } });
-        assert(!root().querySelector("main").textContent.includes(recommended),
-          `${view.id}: closed details recommend the Legends copies`);
-        await window.gdlCheck.show({ ...shown, ui: { ...shown.ui, detailsOpen: true } });
-        const lines = [...document.getElementById("w1-said").querySelectorAll("p")].map(line => line.textContent);
-        equal(lines, [words("page.w1.details.needs"), recommended]);
-        equal(window.gdlCheck.missingStrings(), []);
-      }
     }
     await window.gdlCheck.show(base);
   });
@@ -4196,14 +4168,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
       equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(lede), []);
     }
     await window.gdlCheck.show(base);
-    const said = document.getElementById("w1-said");
-    equal(said.childNodes.length, 0);
-    equal(said.classList.contains("gdl-floor"), false);
-    action("details").click();
-    await settled();
-    const opened = document.getElementById("w1-said");
-    assert(opened.textContent.trim(), "The opened details left the explanation empty");
-    equal(opened.classList.contains("gdl-floor"), true);
+    // Nothing stands between the title and the one choice.
+    equal([...root().querySelector(".gdl-w1").children].map(node => node.className.split(" ")[0]),
+      ["gdl-w1-title", "gdl-stack", "gdl-w1-problems"]);
   });
 
   await test("welcome.remembered_installations_do_not_add_a_menu", async () => {
@@ -4226,7 +4193,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     }
   });
 
-  await test("welcome.offers_install_and_details_alone", async () => {
+  await test("welcome.offers_install_alone", async () => {
     const removed = key => key === "page.w1.installed" || key.startsWith("page.w1.locate.")
       || key.startsWith("common.locate.");
     equal(["page.w1.installed", "page.w1.locate.none", "page.w1.locate.installThere"].filter(key => strings.has(key)), []);
@@ -4234,7 +4201,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     for (const view of states.filter(view => view.page === "W1")) {
       await window.gdlCheck.show(view);
       equal([...root().querySelectorAll("main button")].filter(button => !button.closest(".gdl-bar"))
-        .map(button => button.dataset.focus), ["install", "details"]);
+        .map(button => button.dataset.focus), ["install"]);
       equal(root().querySelectorAll("main .gdl-pair, main .gdl-path").length, 0);
       equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(removed), []);
     }
@@ -4286,23 +4253,37 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, taskTu
     });
   });
 
+  await test("welcome.install_and_add_expansion_offer_no_details_page", async () => {
+    // A refusal's or a notice's own disclosure stays; the page itself has none to open.
+    const own = node => node.closest(".gdl-error, .gdl-notice");
+    for (const view of states.filter(view => ["W1", "W2", "W7"].includes(view.page))) {
+      await window.gdlCheck.show(view);
+      await settled();
+      equal(action("details"), null);
+      equal([...root().querySelectorAll("main .gdl-details, main [aria-expanded]")].filter(node => !own(node))
+        .map(node => node.dataset.focus), []);
+      equal(root().querySelector(".gdl-w2-details, .gdl-w1-details, #w7-details"), null);
+      for (const key of ["page.w1.details.needs", "page.w2.details.read", "common.legendsRecommended"]) {
+        equal(strings.has(key), false);
+      }
+    }
+    await window.gdlCheck.show(base);
+  });
+
   await test("welcome.which_files_is_offered_on_no_page", async () => {
     const which = key => key === "common.whichFiles" || key.startsWith("dialog.which.");
     equal(["common.whichFiles", "dialog.which.title", "dialog.which.gamecube", "dialog.which.n64",
       "dialog.which.dreamcast", "dialog.which.never", "dialog.which.read"].filter(key => strings.has(key)), []);
     equal(states.filter(view => view.id === "w1-which-files"), []);
     for (const view of states.filter(view => ["W1", "W2", "W7"].includes(view.page))) {
-      for (const detailsOpen of view.page === "W7" ? [false] : [false, true]) {
-        const shown = copy(view);
-        // The request that opened the guidance before now opens nothing.
-        shown.confirm = "which";
-        shown.ui = { ...shown.ui, detailsOpen };
-        await window.gdlCheck.show(shown);
-        await settled();
-        equal([router.current().id, action("which-files")], [view.page.toLowerCase(), null]);
-        equal(document.querySelector("dialog[open], #which-files-dialog, #w7-which"), null);
-        equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(which), []);
-      }
+      const shown = copy(view);
+      // The request that opened the guidance before now opens nothing.
+      shown.confirm = "which";
+      await window.gdlCheck.show(shown);
+      await settled();
+      equal([router.current().id, action("which-files")], [view.page.toLowerCase(), null]);
+      equal(document.querySelector("dialog[open], #which-files-dialog, #w7-which"), null);
+      equal([...strings.usedKeys(), ...window.gdlCheck.missingStrings()].filter(which), []);
     }
     await window.gdlCheck.show(base);
   });
@@ -6042,7 +6023,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     equal(named("action.removeThenAdd"), undefined);
   });
 
-  await test("add_expansion.the_recognised_title_is_literal_and_files_stay_under_details", async () => {
+  await test("add_expansion.the_recognised_title_is_literal_and_only_the_file_count_is_shown", async () => {
     const view = fixture("w7-fits");
     view.source.title = "<b>Synthetic & cartridge</b>";
     await window.gdlCheck.show(view);
@@ -6050,12 +6031,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     equal(root().querySelector("main b"), null);
     assert(root().textContent.includes(words("common.recognised")), "The native recognition is absent");
     assert(root().textContent.includes(words("page.w7.files", { n: dom.A.count(view.source.files.length) })), "The file count changed");
-    const details = [...root().querySelectorAll(".gdl-tech")].find(node => node.textContent === view.source.files.join("\n"));
-    assert(details && !visible(details), "Source files are absent or exposed before Details");
-    named("common.details").click();
-    await settled();
-    const opened = [...root().querySelectorAll(".gdl-tech")].find(node => node.textContent === view.source.files.join("\n"));
-    assert(opened && visible(opened), "Details did not show the exact source paths");
+    equal([...root().querySelectorAll(".gdl-tech")].filter(node => node.textContent === view.source.files.join("\n")), []);
+    equal([...root().querySelectorAll(".gdl-w7-acts > *")].map(node => node.id || node.dataset.focus), ["w7-space", "w7-go"]);
   });
 
   await test("add_expansion.a_refused_dump_keeps_the_native_reason_without_a_which_link", async () => {
@@ -6994,8 +6971,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
   }
 
   await test("keys.escape_closes_a_dialog_then_details_then_goes_back", () => controlled(async ({ calls }) => {
-    const details = root().querySelector('.gdl-details[aria-expanded="true"]');
-    assert(details, "The open Details fixture is missing its control");
+    // Install offers no disclosure of its own, so an open one of the test's stands on it.
+    const region = dom.el("div", { id: "keys-escape-region" });
+    const details = items.item("common.details", { focus: "keys-escape-details", expanded: true, controls: region.id,
+      onActivate: () => details.setAttribute("aria-expanded", String(details.getAttribute("aria-expanded") !== "true")) });
+    root().querySelector(".gdl-w2").append(details, region);
     let safe = 0;
     const modal = modalFor(() => { safe += 1; });
     root().append(modal);
@@ -7005,11 +6985,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       equal(safe, 1);
       equal(modal.open, false);
       assert(document.activeElement === details, "Focus did not reach the expected control");
-      equal(store.state.ui.detailsOpen, true);
+      equal(details.getAttribute("aria-expanded"), "true");
       equal(router.current().id, "w2");
       press("Escape");
       await settled();
-      equal(store.state.ui.detailsOpen, false);
+      equal(details.getAttribute("aria-expanded"), "false");
       equal(router.current().id, "w2");
       press("Escape");
       equal(router.current().id, "w1");
@@ -7017,7 +6997,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       equal(router.current().id, "w1");
       equal(calls, []);
     } finally { if (modal.open) modal.close(); modal.remove(); }
-  }, { id: "w2-details" }));
+  }, { id: "w2-ready" }));
 
   await test("keys.escape_uses_the_pages_back_action_before_history", () => controlled(async () => {
     router.go("w17");
@@ -7335,6 +7315,15 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     return event;
   };
   const asked = before => ipc.calls().slice(before).map(call => call.name);
+  /** A page whose refusal has a disclosure, and that disclosure opened: the menu must leave it open. */
+  const DISCLOSING = "w14-gameMissing";
+  function openDisclosure() {
+    const details = root().querySelector(".gdl-details[aria-expanded]");
+    assert(details, "The fixture has no disclosure");
+    if (details.getAttribute("aria-expanded") !== "true") details.click();
+    equal(details.getAttribute("aria-expanded"), "true");
+    return details;
+  }
   /** Each test leaves no menu open and the welcome page shown. */
   async function shown(id, task) {
     await window.gdlCheck.show(fixture(id));
@@ -7406,9 +7395,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     }
   }));
 
-  await test("frame.the_menu_follows_the_menu_pattern", () => shown("w2-details", () => {
-    const details = root().querySelector('.gdl-details[aria-expanded="true"]');
-    assert(details, "The open Details fixture is missing its control");
+  await test("frame.the_menu_follows_the_menu_pattern", () => shown(DISCLOSING, () => {
+    const details = openDisclosure();
     const open = () => {
       details.focus();
       rightClick(fold());
@@ -7434,8 +7422,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     assert(press("Escape").defaultPrevented, "Escape reached the browser");
     equal(menus().length, 0);
     assert(document.activeElement === details, "Escape did not return focus");
-    equal(router.current().id, "w2");
-    equal(store.state.ui.detailsOpen, true);
+    equal(router.current().id, "w14");
+    assert(details.isConnected, "The menu's end redrew the page");
     equal(details.getAttribute("aria-expanded"), "true");
     for (const shiftKey of [false, true]) {
       open();
@@ -7527,9 +7515,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     } finally { if (modal.open) modal.close(); modal.remove(); }
   }));
 
-  await test("frame.a_right_click_returns_focus_where_the_press_found_it", () => shown("w2-details", () => {
-    const details = root().querySelector('.gdl-details[aria-expanded="true"]');
-    assert(details, "The open Details fixture is missing its control");
+  await test("frame.a_right_click_returns_focus_where_the_press_found_it", () => shown(DISCLOSING, () => {
+    const details = openDisclosure();
     details.focus();
     // The engine moves focus off the page on a secondary press, before the context menu arrives.
     assert(!pointerDown(fold(), { button: 2, isPrimary: true }).defaultPrevented, "The secondary press was cancelled");
@@ -7975,7 +7962,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
   });
 });
 
-/** Reads every supplied state with its details open: nothing the window can show names the alpha. */
+/** Reads every supplied state, hidden regions included: nothing the window can show names the alpha. */
 window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
   const ipc = await import(new URL("js/ipc.js", location.href));
   const states = await ipc.call("selfcheck_states");
@@ -7983,9 +7970,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert }) => {
     const shown = [];
     let inspections = 0;
     for (const view of states) {
-      // The pages' own Details are built only when open; technical details, W14's inspection
-      // among them, are built hidden until their disclosure opens.
-      await window.gdlCheck.show({ ...view, ui: { ...view.ui, detailsOpen: true } });
+      // Technical details, W14's inspection among them, are built hidden until their disclosure
+      // opens.
+      await window.gdlCheck.show(view);
       // The page's whole text, hidden regions included, since a hidden view has no layout for
       // innerText to read.
       const text = document.body.textContent;

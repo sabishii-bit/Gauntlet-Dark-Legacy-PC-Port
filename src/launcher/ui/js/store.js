@@ -23,7 +23,7 @@ function initial() {
     job: null, update: null, updatePlan: null, notes: null, game: null, cards: null,
     cardsFolder: null, resultFolder: null, recovered: null, licences: null, confirm: null,
     expansion: { expansion: null, change: null, source: null, plan: null }, result: null,
-    ui: { detailsOpen: false, dialog: null, locate: null }, history: [],
+    ui: { dialog: null, locate: null }, history: [],
   };
 }
 

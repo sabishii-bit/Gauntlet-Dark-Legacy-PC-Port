@@ -11,7 +11,6 @@ import { stack } from "../components/stack.js";
 import { steps } from "../components/steps.js";
 import { mark } from "../components/marks.js";
 import { errorBlock, typedArguments } from "../components/error.js";
-import { tech } from "../components/tech.js";
 import { dragLine, takePaths } from "../components/drop.js";
 import { dialog, showDialog } from "../components/dialog.js";
 
@@ -276,12 +275,12 @@ export function createController({ bridge = ipc, navigate = router.go, alert: an
 
 /** Includes the shared native drop state and retained confirmation in redraw decisions. */
 export function reads(state) {
-  return [state.folder, state.expansion, state.install.dragging, state.confirm, state.ui.detailsOpen,
+  return [state.folder, state.expansion, state.install.dragging, state.confirm,
     state.session?.expansionsShown, state.session?.launcher.platform, owner?.located()];
 }
 
 /** Shows native dump facts and keeps Go waiting until a fitting plan has been read. */
-export function render({ expansion: input, folder, install, session, ui, confirm, params = {}, bridge = ipc,
+export function render({ expansion: input, folder, install, session, confirm, params = {}, bridge = ipc,
   navigate = router.go, alert = router.alert, checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
   if (!owner?.current() || ownerBridge !== bridge || ownerChecking !== checking) {
     owner?.dispose();
@@ -339,14 +338,6 @@ export function render({ expansion: input, folder, install, session, ui, confirm
   if (located) body.append(say(el("p", { class: "gdl-ink gdl-body gdl-floor" }), "common.locate.none",
     { folder: A.path(located.chosen) }), stack([item("common.locate.installThere", { focus: "w7-install-there",
     onActivate: () => controller.installThere() })]));
-  const detailsBody = el("div", { id: "w7-details", class: "gdl-w7-details" });
-  detailsBody.hidden = !ui.detailsOpen;
-  if (source) detailsBody.append(tech(source.files.join("\n"), "page.w7.step", { focus: "w7-files" }));
-  if (source?.problem) detailsBody.append(tech(`${source.problem.code} (${source.problem.rule})${source.problem.detail ? `\n${source.problem.detail}` : ""}`,
-    "common.technicalDetails", { focus: "w7-source-technical" }));
-  body.append(detailsBody);
-  const details = item("common.details", { focus: "details", expanded: ui.detailsOpen, controls: detailsBody.id,
-    onActivate: () => store.set({ ui: { ...store.state.ui, detailsOpen: !store.state.ui.detailsOpen } }) });
   const room = el("p", { id: "w7-space", class: "gdl-w2-space gdl-ink gdl-small" });
   if (plan?.space === "fits") {
     room.append(say(el("span"), "page.w2.space.needs", { needed: A.bytes(plan.neededBytes, platform) }), " · ",
@@ -358,7 +349,7 @@ export function render({ expansion: input, folder, install, session, ui, confirm
     waiting: !ready, describedBy: "w7-space", onActivate: controller.start }) : null;
   let modal = null;
   return { id: "w7", name: "page.w7.name", head: "back", back: controller.back, sheet: SHEET.reading,
-    body, acts: stack([details, room, go], { className: "gdl-w7-acts" }), focus: title,
+    body, acts: stack([room, go], { className: "gdl-w7-acts" }), focus: title,
     leave() { controller.dispose(); if (owner === controller) owner = null; },
     mount() {
       controller.mount(params);

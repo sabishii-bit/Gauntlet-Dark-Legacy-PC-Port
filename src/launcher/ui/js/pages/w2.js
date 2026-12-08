@@ -1,6 +1,6 @@
 /** Chooses inputs for a native install plan without judging or changing their files. */
 
-import { A, el, say, setText, pathSpan } from "../dom.js";
+import { A, el, say, setText } from "../dom.js";
 import * as ipc from "../ipc.js";
 import * as store from "../store.js";
 import * as router from "../router.js";
@@ -12,10 +12,8 @@ import { steps } from "../components/steps.js";
 import { folder } from "../components/folder.js";
 import { dragLine, takePaths } from "../components/drop.js";
 import { mark } from "../components/marks.js";
-import { facts } from "../components/facts.js";
-import { runIn, notice, noticeDetails } from "../components/notice.js";
+import { runIn, notice } from "../components/notice.js";
 import { typedArguments } from "../components/error.js";
-import { tech } from "../components/tech.js";
 
 /** Rapid destination changes share one read, before any plan is requested. */
 const INSPECT_DELAY = 400;
@@ -261,7 +259,7 @@ export function createController({ bridge = ipc, checking = Boolean(window.__GDL
 
 /** Install redraws only for its choices, disclosures and expansion permission. */
 export function reads(state) {
-  return [state.install, state.session?.expansionsShown, state.ui.detailsOpen];
+  return [state.install, state.session?.expansionsShown];
 }
 
 function space(install, platform) {
@@ -275,23 +273,28 @@ function space(install, platform) {
   return root;
 }
 
+/** Whether another folder is among what a refusal offers: only then does a folder answer it. */
+const folderAnswers = error => destinationActions(error).some(action => ["chooseFolder", "useDefaultFolder"].includes(action));
+
 function waits(install) {
   if (!install.source) return "page.w2.waits.disc";
   if (install.source.verdict === "refused") return "page.w2.waits.discRefused";
-  const blockers = findings(install)?.blockers ?? [];
+  const blockers = install.error ? [install.error] : findings(install)?.blockers ?? [];
   if (blockers.some(block => block.code === "folder.notWritable")) return "page.w2.waits.folder";
-  if (blockers.some(block => block.code !== "space.insufficient") || install.error) return "page.w2.waits.folderOther";
+  if (blockers.some(block => block.code !== "space.insufficient")) {
+    return blockers.some(folderAnswers) ? "page.w2.waits.folderOther" : "page.w2.refusal";
+  }
   if (blockers.length) return "page.w2.waits.space";
   return "page.w2.waits.checking";
 }
 
-function sourceTitle(source, tag = "span") {
-  const title = el(tag, { class: "gdl-disc-title gdl-ink" });
+function sourceTitle(source) {
+  const title = el("span", { class: "gdl-disc-title gdl-ink" });
   return source?.title == null ? say(title, "page.w2.disc.untitled") : setText(title, source.title);
 }
 
 /** Renders native findings as choices, keeping installation disabled until its plan is ready. */
-export function render({ install, session, ui, params = {}, bridge = ipc,
+export function render({ install, session, params = {}, bridge = ipc,
   navigate = router.go, checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
   if (owner && (ownerBridge !== bridge || ownerChecking !== checking || ownerNavigate !== navigate)) { owner.dispose(); owner = null; }
   owner ??= createController({ bridge, checking, navigate });
@@ -306,81 +309,55 @@ export function render({ install, session, ui, params = {}, bridge = ipc,
   const source = install.source;
   const refused = Boolean(blockers.length || source?.verdict === "refused");
   const ready = Boolean(install.plan?.ready && source?.verdict === "supported" && !busy(install) && !refused);
-  const body = el("section", { class: `gdl-w2${refused ? " gdl-w2-refused" : ""}${ui.detailsOpen ? " gdl-w2-details-open" : ""}` });
+  const body = el("section", { class: `gdl-w2${refused ? " gdl-w2-refused" : ""}` });
   const title = word("page.w2.title", { tag: "h1", id: "w2-title", className: "gdl-title", size: 42 });
   const titleRow = el("div", { class: "gdl-w2-title-row" }, [title]);
   if (blockers.length) {
     const first = blockers[0];
     const row = el("div", { id: "w2-refused", class: "gdl-w2-refusal gdl-floor" },
       el("p", { class: "gdl-ink gdl-step-text" }, [runIn("page.w2.refusal", { className: "gdl-refusal" }), " ",
-        say(el("span"), errorKey(first, "title"), typedArguments(first, platform))]));
-    const action = destinationActions(first)[0];
-    if (action) row.append(item(`action.${action}`, { selected: true, focus: `w2-${action}`,
-      onActivate: () => controller.action(action, first, body) }));
+        say(el("span"), errorKey(first, "title"), typedArguments(first, platform)), " ",
+        say(el("span"), errorKey(first, "body"), typedArguments(first, platform))]));
+    // The first continuation it offers, and its technical reason to copy when it carries one.
+    const offered = destinationActions(first);
+    const actions = [offered[0], first.detail && offered[0] !== "copyDetails" ? "copyDetails" : null].filter(Boolean);
+    for (const [index, action] of actions.entries()) row.append(item(`action.${action}`, { selected: index === 0,
+      className: index ? "gdl-step-item" : "", focus: `w2-${action}`, onActivate: () => controller.action(action, first, body) }));
     for (const block of blockers.slice(1)) row.append(say(el("p", { class: "gdl-ink gdl-small gdl-other-blocker" }),
       errorKey(block, "title"), typedArguments(block, platform)));
     titleRow.append(row);
   }
   body.append(titleRow);
   const said = el("div", { id: "w2-said", class: "gdl-w2-said" });
-  if (ui.detailsOpen) {
-    const details = el("div", { class: "gdl-w2-details gdl-floor" });
-    if (source) {
-      details.append(sourceTitle(source, "h2"));
-      const rows = [];
-      if ([source.console, source.region, source.serial, source.revision].every(value => value != null)) {
-        rows.push({ label: "page.w2.details.disc", key: "page.w2.details.discValue", args: {
-          console: A.value("console", source.console), region: A.value("region", source.region),
-          serial: A.text(source.serial), revision: A.text(source.revision),
-        } });
-      }
-      rows.push({ label: "page.w2.details.file", value: pathSpan(source.path) });
-      if (source.sizeBytes != null) rows.push({ label: "page.w2.details.size", key: "page.w2.details.sizeValue",
-        args: { size: A.bytes(source.sizeBytes, platform), container: A.value("container", source.container) } });
-      if (refused) rows.push({ label: "page.w2.details.space", value: space(install, platform) });
-      details.append(facts(rows));
-    } else if (refused) details.append(facts([{ label: "page.w2.details.space", value: space(install, platform) }]));
-    details.append(say(el("p", { class: "gdl-ink gdl-small" }), "page.w2.details.read"),
-      say(el("p", { class: "gdl-ink gdl-small" }), "common.legendsRecommended"));
-    for (const warning of warnings) details.append(noticeDetails(warning));
-    for (const [index, error] of [...blockers, ...(source?.problem ? [source.problem] : [])].entries()) {
-      details.append(say(el("p", { class: "gdl-ink gdl-small" }), errorKey(error, "body"), typedArguments(error, platform)),
-        tech(`${error.code} (${error.rule})${error.detail ? `\n${error.detail}` : ""}`, "common.technicalDetails",
-          { focus: `w2-error-${index}-technical` }));
-    }
-    said.append(details);
-  } else {
-    const disc = el("div", { class: "gdl-disc gdl-floor" });
-    if (install.dragging) disc.append(dragLine("page.w2.disc.dragOver"));
-    else {
-      if (install.sourceReading || source?.verdict === "unchecked") disc.append(say(el("p", { class: "gdl-ink gdl-step-text" }), "page.w2.disc.reading"));
-      else if (source?.verdict === "supported") disc.append(el("p", { class: "gdl-disc-line" }, [sourceTitle(source), " ",
-        el("span", { class: "gdl-recognised gdl-ink gdl-small" }, [mark("tick"), " ", say(el("span"), "common.recognised")])]));
-      else if (source?.problem) {
-        disc.append(el("p", { id: "w2-source-refused", class: "gdl-ink gdl-step-text" }, [
-          say(el("span"), errorKey(source.problem, "title"), typedArguments(source.problem, platform)), " ",
-          say(el("span"), errorKey(source.problem, "body"), typedArguments(source.problem, platform))]));
-      } else disc.append(say(el("p", { class: "gdl-ink gdl-step-text" }), "page.w2.disc.empty"));
-      const choices = el("div", { class: "gdl-source-choices" }, item(source ? "page.w2.disc.chooseAnother" : "page.w2.disc.choose", {
-        className: "gdl-step-item", size: 29, focus: "choose-source", onActivate: controller.chooseSource,
-      }));
-      if (session?.expansionsShown && source?.problem?.code === "source.wrongSlot"
-          && ["n64", "dreamcast"].includes(source.problem.args.found)) choices.append(item("action.useInOtherSlot", {
-        className: "gdl-step-item", size: 29, focus: "use-other-slot", onActivate: () => controller.otherSlot(),
-      }));
-      disc.append(choices);
-    }
-    const destination = el("div", { class: "gdl-destination" });
-    destination.append(folder(install.folder, { id: "w2-folder", labelledBy: "w2-step2",
-      changeKey: "page.w2.folder.change", checkingKey: "page.w2.folder.checking",
-      checking: Boolean(install.folderReading || install.planning), onChange: controller.chooseFolder }));
-    for (const [index, warning] of warnings.entries()) destination.append(notice(warning, { id: `w2-notice-${index}`, details: false }));
-    said.append(steps([{ key: "page.w2.step1", id: "w2-step1", body: disc },
-      { key: "page.w2.step2", id: "w2-step2", body: destination }], source?.verdict === "supported" ? 1 : 0));
+  const disc = el("div", { class: "gdl-disc gdl-floor" });
+  if (install.dragging) disc.append(dragLine("page.w2.disc.dragOver"));
+  else {
+    if (install.sourceReading || source?.verdict === "unchecked") disc.append(say(el("p", { class: "gdl-ink gdl-step-text" }), "page.w2.disc.reading"));
+    else if (source?.verdict === "supported") disc.append(el("p", { class: "gdl-disc-line" }, [sourceTitle(source), " ",
+      el("span", { class: "gdl-recognised gdl-ink gdl-small" }, [mark("tick"), " ", say(el("span"), "common.recognised")])]));
+    else if (source?.problem) {
+      disc.append(el("p", { id: "w2-source-refused", class: "gdl-ink gdl-step-text" }, [
+        say(el("span"), errorKey(source.problem, "title"), typedArguments(source.problem, platform)), " ",
+        say(el("span"), errorKey(source.problem, "body"), typedArguments(source.problem, platform))]));
+    } else disc.append(say(el("p", { class: "gdl-ink gdl-step-text" }), "page.w2.disc.empty"));
+    const choices = el("div", { class: "gdl-source-choices" }, item(source ? "page.w2.disc.chooseAnother" : "page.w2.disc.choose", {
+      className: "gdl-step-item", size: 29, focus: "choose-source", onActivate: controller.chooseSource,
+    }));
+    if (session?.expansionsShown && source?.problem?.code === "source.wrongSlot"
+        && ["n64", "dreamcast"].includes(source.problem.args.found)) choices.append(item("action.useInOtherSlot", {
+      className: "gdl-step-item", size: 29, focus: "use-other-slot", onActivate: () => controller.otherSlot(),
+    }));
+    disc.append(choices);
   }
+  const destination = el("div", { class: "gdl-destination" });
+  destination.append(folder(install.folder, { id: "w2-folder", labelledBy: "w2-step2",
+    changeKey: "page.w2.folder.change", checkingKey: "page.w2.folder.checking",
+    checking: Boolean(install.folderReading || install.planning), onChange: controller.chooseFolder }));
+  for (const [index, warning] of warnings.entries()) destination.append(notice(warning, { id: `w2-notice-${index}`,
+    details: false, factsKey: `notice.${warning.rule}.body` }));
+  said.append(steps([{ key: "page.w2.step1", id: "w2-step1", body: disc },
+    { key: "page.w2.step2", id: "w2-step2", body: destination }], source?.verdict === "supported" ? 1 : 0));
   body.append(said);
-  const details = item("common.details", { className: "gdl-details", focus: "details", expanded: ui.detailsOpen,
-    controls: said.id, onActivate: () => store.set({ ui: { ...store.state.ui, detailsOpen: !store.state.ui.detailsOpen } }) });
   const spaceLine = el("p", { id: "w2-space", class: "gdl-w2-space gdl-ink gdl-small" });
   if (refused) say(spaceLine, waits(install));
   else {
@@ -390,9 +367,9 @@ export function render({ install, session, ui, params = {}, bridge = ipc,
   const installButton = item("page.w2.install", { className: "gdl-w2-install", selected: !refused,
     focus: "install", size: 38, waiting: !ready,
     describedBy: `${blockers.length ? "w2-refused " : ""}w2-space`, onActivate: controller.start });
-  const acts = stack([details, spaceLine, installButton], { className: "gdl-w2-acts" });
+  const acts = stack([spaceLine, installButton], { className: "gdl-w2-acts" });
   return { id: "w2", name: "page.w2.name", head: "back", back: () => router.go("w1"),
-    sheet: sheetFor("w2", { install, ui }), body, acts, focus: title,
+    sheet: sheetFor("w2", { install }), body, acts, focus: title,
     leave() { controller.dispose(); if (owner === controller) owner = null; },
     mount() { controller.mount(params); },
   };

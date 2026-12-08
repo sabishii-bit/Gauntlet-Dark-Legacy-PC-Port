@@ -1,6 +1,6 @@
 /** Offers a fresh installation from the welcome scroll. */
 
-import { el, say } from "../dom.js";
+import { el } from "../dom.js";
 import * as ipc from "../ipc.js";
 import * as store from "../store.js";
 import * as router from "../router.js";
@@ -12,12 +12,11 @@ import { errorBlock } from "../components/error.js";
 
 /** Only welcome's inputs can replace its nodes; jobs and the bar's launcher metadata cannot. */
 export function reads(state) {
-  return [state.session?.start.path, state.session?.start.suggested, state.session?.startedBy,
-    state.ui.detailsOpen];
+  return [state.session?.start.path, state.session?.start.suggested, state.session?.startedBy];
 }
 
 /** Builds the welcome choices without starting native work until a player asks. */
-export function render({ session, ui, bridge = ipc }) {
+export function render({ session, bridge = ipc }) {
   let active = true;
   let pending = false;
   const body = el("section", { class: "gdl-w1" });
@@ -25,7 +24,6 @@ export function render({ session, ui, bridge = ipc }) {
     word("page.w1.title.top", { tag: "span", className: "gdl-w1-top", floor: false, size: 64 }), " ",
     word("page.w1.title.bottom", { tag: "span", className: "gdl-w1-bottom", floor: false, size: 34 }),
   ]);
-  const said = el("div", { id: "w1-said", class: "gdl-w1-said" });
   const problems = el("div", { class: "gdl-w1-problems" });
   const valid = () => active && body.isConnected;
 
@@ -67,23 +65,11 @@ export function render({ session, ui, bridge = ipc }) {
     if (!pending && valid()) router.go("w2", { action: "chooseFolder" });
   }
 
-  if (ui.detailsOpen) {
-    said.append(el("div", { class: "gdl-w1-details gdl-ink gdl-small" }, [
-      say(el("p"), "page.w1.details.needs"),
-      say(el("p"), "common.legendsRecommended"),
-    ]));
-  }
-  // Only words get a floor: an empty one would still lift the paper below the title.
-  said.classList.toggle("gdl-floor", said.hasChildNodes());
   const installButton = item("page.w1.install", { selected: true, size: 40,
     className: "gdl-w1-install", focus: "install", onActivate: () => install(
       session.startedBy === "directory" ? session.start.path : session.start.suggested) });
-  const details = item("common.details", { className: "gdl-details", focus: "details",
-    expanded: Boolean(ui.detailsOpen), controls: said.id, onActivate: () => {
-      store.set({ ui: { ...store.state.ui, detailsOpen: !store.state.ui.detailsOpen } });
-    } });
-  const choices = stack([installButton, details], { className: "gdl-w1-choices" });
-  body.append(title, said, choices, problems);
+  const choices = stack([installButton], { className: "gdl-w1-choices" });
+  body.append(title, choices, problems);
   return { id: "w1", name: "page.w1.name", head: "none", sheet: SHEET.w1,
     body, focus: title,
     mount() {

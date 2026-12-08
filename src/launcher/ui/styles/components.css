@@ -12,8 +12,6 @@
   /* A checkbox's box is as tall as its words, a little apart from them. */
   --toggle-box: 1em;
   --toggle-gap: .4em;
-  /* Facts keep labels apart from values while allowing the values to shrink. */
-  --facts-gap: 12px;
   /* A notice's facts stay narrower than its main line on the home scroll. */
   --notice-width: 840px;
   --notice-facts-width: 700px;
@@ -210,13 +208,6 @@
 .gdl-tech-frame { min-width: 0; }
 .gdl-tech { min-height: var(--control-target); }
 .gdl-tech-scroll { max-height: var(--technical-height); overflow-y: auto; }
-.gdl-facts {
-  margin: 0;
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 0 var(--facts-gap);
-}
-.gdl-facts > dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
 .gdl-link, .gdl-bar-link {
   position: relative;

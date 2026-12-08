@@ -765,7 +765,7 @@ fn script(path: &str, source: &str) -> Javascript {
 fn misspelled_prefixes_at_readers_and_wording_fields_are_reported() {
     for (path, before, after, diagnosis) in [
         (
-            "pages/w1.js",
+            "components/error.js",
             "common.details",
             "comon.details",
             "missing wording comon.details",
@@ -777,10 +777,10 @@ fn misspelled_prefixes_at_readers_and_wording_fields_are_reported() {
             "unknown wording family paeg.w7.go.${…}",
         ),
         (
-            "pages/w2.js",
-            "page.w2.details.disc",
-            "paeg.w2.details.disc",
-            "missing wording paeg.w2.details.disc",
+            "pages/w17.js",
+            "page.w17.readNotice",
+            "paeg.w17.readNotice",
+            "missing wording paeg.w17.readNotice",
         ),
     ] {
         let mut scripts = javascripts();

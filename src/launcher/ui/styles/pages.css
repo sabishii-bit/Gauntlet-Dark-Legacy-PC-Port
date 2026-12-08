@@ -5,13 +5,11 @@
 }
 
 :root {
-  /* Welcome's small print and in-flow choices keep the approved reading width. */
-  --w1-details-width: 36em;
+  /* Welcome's one choice stands a little under its title. */
   --w1-subtitle-gap: .14em;
   --w1-top-track: .08em;
   --w1-bottom-track: .09em;
-  --w1-said-gap: clamp(6px, calc(14 * var(--t)), 14px);
-  --w1-details-gap: .55em;
+  --w1-choices-gap: clamp(6px, calc(14 * var(--t)), 14px);
   --w1-install-gap: clamp(4px, calc(10 * var(--t)), 10px);
   --w1-install-pad: clamp(14px, calc(24 * var(--t)), 24px);
   --w1-install-bottom: clamp(3px, calc(6 * var(--t)), 6px);
@@ -33,9 +31,6 @@
   --folder-gap: 8px;
   --w2-title-gap: clamp(2px, calc(4 * var(--t)), 4px);
   --w2-title-column-gap: 18px;
-  --w2-details-gap: clamp(2px, calc(10 * var(--t)), 10px);
-  --w2-details-width: 40em;
-  --w2-detail-line-gap: .4em;
   --w2-install-pad: clamp(12px, calc(22 * var(--t)), 22px);
   --w2-install-bottom: clamp(2px, calc(4 * var(--t)), 4px);
   --w2-compact-refusal-width: 300px;
@@ -67,6 +62,8 @@
   /* Reports and release notes share a quiet reading column with distinct sections. */
   --report-gap: .6em;
   --report-action-gap: 1em;
+  /* A card's facts stand closer together than its parts. */
+  --card-line-gap: .4em;
 }
 
 .gdl-w8, .gdl-w13, .gdl-w14, .gdl-w15a, .gdl-recovery-report, .gdl-notes-section { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; }
@@ -85,10 +82,9 @@
 .gdl-card-title { font-size: var(--size-heading); margin: 0; }
 .gdl-card-eyebrow, .gdl-card-stamp { font-size: var(--size-small); }
 .gdl-card-stamp { display: flex; align-items: baseline; gap: var(--report-gap); }
-.gdl-card-facts { display: flex; flex-direction: column; gap: var(--w2-detail-line-gap); }
+.gdl-card-facts { display: flex; flex-direction: column; gap: var(--card-line-gap); }
 .gdl-card-sizes, .gdl-card-sizes dd { margin: 0; }
 .gdl-card-actions { align-items: flex-start; }
-.gdl-w7-details:not([hidden]) { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; }
 .gdl-w7-acts { width: 100%; flex-direction: row; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--folder-gap); }
 
 /* Both installed pages present native paths without changing their copyable text. */
@@ -147,16 +143,12 @@ span.gdl-status { cursor: default; }
   .gdl-w5:has(#w5-older) .gdl-heading-big { line-height: 1; }
 }
 
-/* Welcome keeps its choices below its title and any small print. */
+/* Welcome keeps its choice below its title. */
 .gdl-w1 { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .gdl-w1-title { margin: auto 0 0; font-weight: var(--weight); line-height: 1; text-align: center; }
 .gdl-w1-top { font-size: var(--size-w1-top); line-height: 1; letter-spacing: var(--w1-top-track); }
 .gdl-w1-bottom { font-size: var(--size-w1-bottom); line-height: 1; letter-spacing: var(--w1-bottom-track); margin-top: var(--w1-subtitle-gap); }
-.gdl-w1-said { margin: var(--w1-said-gap) 0 0; text-align: center; }
-.gdl-w1-said p { margin: 0; }
-.gdl-w1-details { max-width: var(--w1-details-width); margin: 0 auto; text-wrap: balance; }
-.gdl-w1-details p + p { margin-top: var(--w1-details-gap); }
-.gdl-w1-choices { margin-bottom: auto; }
+.gdl-w1-choices { margin: var(--w1-choices-gap) 0 auto; }
 .gdl-w1-install {
   --px: var(--w1-install-pad);
   --pb: var(--w1-install-bottom);
@@ -207,8 +199,6 @@ span.gdl-status { cursor: default; }
 .gdl-destination .gdl-notice { align-items: flex-start; }
 .gdl-destination .gdl-notice > p { font-size: var(--size-small); text-align: left; text-wrap: wrap; }
 .gdl-dragline { font-size: var(--size-step); color: var(--lit); text-shadow: var(--haze-core), var(--haze); }
-.gdl-w2-details { max-width: var(--w2-details-width); margin: var(--w2-details-gap) auto 0; }
-.gdl-w2-details > p, .gdl-w2-details > .gdl-floor { margin-top: var(--w2-detail-line-gap); }
 .gdl-w2-acts { width: 100%; flex-direction: row; justify-content: space-between; gap: 0 var(--folder-gap); }
 .gdl-w2-space { flex: 1; min-width: 0; text-align: left; margin: 0; }
 .gdl-w2-install { --px: var(--w2-install-pad); --pb: var(--w2-install-bottom); font-size: var(--size-install); }

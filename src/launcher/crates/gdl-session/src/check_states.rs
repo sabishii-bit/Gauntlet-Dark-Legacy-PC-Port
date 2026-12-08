@@ -90,8 +90,6 @@ pub enum Confirm {
 #[serde(rename_all = "camelCase")]
 pub struct PageUi {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub details_open: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub drag_over: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closing: Option<bool>,
@@ -325,25 +323,16 @@ fn problem(
 }
 
 fn welcome_states() -> Vec<PageState> {
-    ["w1", "w1-details", "w1-known-installations"]
+    ["w1", "w1-known-installations"]
         .into_iter()
         .map(|id| {
             let mut state = page(id, PageId::W1, empty_folder());
-            match id {
-                "w1-details" => {
-                    state.ui = Some(PageUi {
-                        details_open: Some(true),
-                        ..PageUi::default()
-                    })
-                }
-                "w1-known-installations" => {
-                    state.session.installations = vec![KnownInstallationView {
-                        path: FOLDER.into(),
-                        state: KnownState::Installed,
-                        last_used: Some(TIME.into()),
-                    }]
-                }
-                _ => {}
+            if id == "w1-known-installations" {
+                state.session.installations = vec![KnownInstallationView {
+                    path: FOLDER.into(),
+                    state: KnownState::Installed,
+                    last_used: Some(TIME.into()),
+                }];
             }
             state
         })
@@ -485,7 +474,6 @@ fn install_states() -> Vec<PageState> {
         "w2-recognised",
         "w2-ready",
         "w2-several-notices",
-        "w2-details",
         "w2-drag-over",
     ] {
         let mut state = base();
@@ -505,19 +493,13 @@ fn install_states() -> Vec<PageState> {
             }
             state.source = Some(source);
         }
-        if matches!(id, "w2-ready" | "w2-details" | "w2-several-notices") {
+        if matches!(id, "w2-ready" | "w2-several-notices") {
             state.install_plan = Some(install_plan());
         }
         if id == "w2-several-notices" {
             let findings: Vec<_> = warnings().iter().map(LauncherError::warning).collect();
             state.install.as_mut().unwrap().warnings = findings.clone();
             state.install_plan.as_mut().unwrap().warnings = findings;
-        }
-        if id == "w2-details" {
-            state.ui = Some(PageUi {
-                details_open: Some(true),
-                ..PageUi::default()
-            });
         }
         if id == "w2-drag-over" {
             state.ui = Some(PageUi {
@@ -2350,7 +2332,6 @@ mod tests {
         let ids: BTreeSet<_> = states.iter().map(|state| state.id.as_str()).collect();
         for id in [
             "w1",
-            "w1-details",
             "w1-known-installations",
             "w2-empty",
             "w2-identifying",
@@ -2358,7 +2339,6 @@ mod tests {
             "w2-ready",
             "w2-wrong-slot",
             "w2-several-notices",
-            "w2-details",
             "w2-drag-over",
             "w3-install",
             "w3-install-past-commit",

@@ -27,7 +27,6 @@ js/components/card.js
 js/components/dialog.js
 js/components/drop.js
 js/components/error.js
-js/components/facts.js
 js/components/folder.js
 js/components/item.js
 js/components/marks.js
