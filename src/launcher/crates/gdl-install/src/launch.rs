@@ -582,7 +582,7 @@ mod tests {
     use super::{
         GAME_LOG_PREFIX, GAME_LOGS_KEPT, GameProcess, LOGS_DIR, LaunchError, LaunchOptions,
         MAX_LOGS_PER_SECOND, STARTED_BY_LAUNCHER, game_log_name, game_log_order, is_game_log,
-        launch, launch_with, log_stamp, prune_logs_with, utc_text_of_stamp,
+        launch, launch_with, log_stamp, marked, prune_logs_with, utc_text_of_stamp,
     };
     use crate::compat::MIN_LAUNCHER;
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE};
@@ -1072,6 +1072,41 @@ mod tests {
         } else {
             assert_eq!(found.variables[&other_case], "9.9.9");
         }
+    }
+
+    #[test]
+    fn the_environment_started_with_holds_one_marker_this_launchers() {
+        // What reaches the start, where a program on Linux would read the first of names given
+        // twice: every marker given goes, an empty one too, and this launcher's comes last.
+        let other_case = STARTED_BY_LAUNCHER.to_ascii_lowercase();
+        let given: Vec<(OsString, OsString)> = [
+            (STARTED_BY_LAUNCHER, "0.9.0"),
+            (GIVEN, "given value"),
+            (other_case.as_str(), "9.9.9"),
+            (STARTED_BY_LAUNCHER, ""),
+        ]
+        .into_iter()
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)))
+        .collect();
+        let passed = marked(&given, &running());
+        let version = OsString::from(running().to_string());
+        let markers: Vec<&OsString> = passed
+            .iter()
+            .filter(|(name, _)| name == STARTED_BY_LAUNCHER)
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(markers, [&version]);
+        assert_eq!(
+            passed.last(),
+            Some(&(OsString::from(STARTED_BY_LAUNCHER), version.clone()))
+        );
+        assert!(passed.contains(&(OsString::from(GIVEN), OsString::from("given value"))));
+        // The other spelling is the marker on Windows, and another variable elsewhere.
+        assert_eq!(
+            passed.iter().any(|(name, _)| name == other_case.as_str()),
+            !cfg!(windows)
+        );
+        assert_eq!(passed.len(), if cfg!(windows) { 2 } else { 3 });
     }
 
     #[test]
