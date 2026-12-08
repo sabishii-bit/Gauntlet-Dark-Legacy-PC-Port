@@ -7433,13 +7433,79 @@ pub(crate) mod tests {
             }
         }
 
+        /// The target the update check asks the feed's first page of releases at.
+        #[cfg(feature = "test-hooks")]
+        pub(super) fn releases_page() -> String {
+            format!(
+                "/repos/{}/releases?per_page=100&page=1",
+                gdl_release::REPOSITORY
+            )
+        }
+
+        /// Serves the release of NEXT_VERSION from `server`, signed with the test key: the feed's
+        /// page naming it, and its launcher file, checksums and signature, whose targets it gives.
+        /// The launcher file leaves the game's executable as it is, as `next_launcher` makes it.
+        #[cfg(feature = "test-hooks")]
+        pub(super) fn serve_next_release(server: &gdl_fixtures::LoopbackServer) -> Vec<String> {
+            use gdl_fixtures::{ReleaseRow, Reply, TarEntry, page, sign_with_test_key, tar_gz};
+            use gdl_release::{checksums_asset, linux_member};
+
+            let version = Version::parse(NEXT_VERSION).unwrap();
+            let launcher = next_launcher();
+            let asset = if cfg!(windows) {
+                launcher
+            } else {
+                tar_gz(&[TarEntry::File {
+                    name: &linux_member(&version),
+                    data: &launcher,
+                }])
+            };
+            let unsigned = ReleaseRow::new_line(
+                &server.base(),
+                NEXT_VERSION,
+                platform().as_str(),
+                &asset,
+                None,
+            );
+            let checksums = unsigned.checksum_list();
+            let comment = format!(
+                "timestamp:1764003600\tfile:{}\tversion:{NEXT_VERSION}",
+                checksums_asset(&version, platform()),
+            );
+            let signature = sign_with_test_key(&checksums, &comment).into_bytes();
+            let row = ReleaseRow::new_line(
+                &server.base(),
+                NEXT_VERSION,
+                platform().as_str(),
+                &asset,
+                Some(&signature),
+            );
+            server.route(
+                &releases_page(),
+                Reply::ok(page(std::slice::from_ref(&row))),
+            );
+            let base = server.base();
+            row.assets
+                .iter()
+                .zip([asset, checksums, signature])
+                .map(|(asset, bytes)| {
+                    let target = asset
+                        .url
+                        .as_str()
+                        .unwrap()
+                        .strip_prefix(base.trim_end_matches('/'))
+                        .unwrap()
+                        .to_owned();
+                    server.route(&target, Reply::ok(bytes));
+                    target
+                })
+                .collect()
+        }
+
         #[cfg(feature = "test-hooks")]
         #[test]
         fn signed_release_update_events_include_download_before_verification_and_staging() {
-            use gdl_fixtures::{
-                LoopbackServer, ReleaseRow, Reply, TarEntry, page, sign_with_test_key, tar_gz,
-            };
-            use gdl_release::{REPOSITORY, checksums_asset, linux_member};
+            use gdl_fixtures::LoopbackServer;
 
             for pending in [false, true] {
                 let dir = tempfile::tempdir().unwrap();
@@ -7447,48 +7513,7 @@ pub(crate) mod tests {
                 installed(&folder);
                 let executable = fs::read(folder.join(runtime(VERSION).executable)).unwrap();
                 let server = LoopbackServer::start().unwrap();
-                let version = Version::parse(NEXT_VERSION).unwrap();
-                let launcher = next_launcher();
-                let asset = if cfg!(windows) {
-                    launcher
-                } else {
-                    tar_gz(&[TarEntry::File {
-                        name: &linux_member(&version),
-                        data: &launcher,
-                    }])
-                };
-                let unsigned = ReleaseRow::new_line(
-                    &server.base(),
-                    NEXT_VERSION,
-                    platform().as_str(),
-                    &asset,
-                    None,
-                );
-                let checksums = unsigned.checksum_list();
-                let comment = format!(
-                    "timestamp:1764003600\tfile:{}\tversion:{NEXT_VERSION}",
-                    checksums_asset(&version, platform()),
-                );
-                let signature = sign_with_test_key(&checksums, &comment).into_bytes();
-                let row = ReleaseRow::new_line(
-                    &server.base(),
-                    NEXT_VERSION,
-                    platform().as_str(),
-                    &asset,
-                    Some(&signature),
-                );
-                let target = format!("/repos/{REPOSITORY}/releases?per_page=100&page=1");
-                server.route(&target, Reply::ok(page(std::slice::from_ref(&row))));
-                for (asset, bytes) in row.assets.iter().zip([asset, checksums, signature]) {
-                    let base = server.base();
-                    let target = asset
-                        .url
-                        .as_str()
-                        .unwrap()
-                        .strip_prefix(base.trim_end_matches('/'))
-                        .unwrap();
-                    server.route(target, Reply::ok(bytes));
-                }
+                serve_next_release(&server);
                 let mut inputs = env(dir.path());
                 inputs.feed = FeedConfig::loopback(&server.base(), VERSION).unwrap();
                 let session = Session::new(inputs, &WindowArgs::default(), StartHint::None);
@@ -8543,6 +8568,331 @@ pub(crate) mod tests {
             let done = run(&session, &second.plan_id);
             assert!(recovered(&done).0.worth_telling);
             assert_eq!(session.open().unwrap().start.mode, Mode::Launch);
+        }
+
+        /// A player's machine for an automatic run: a temporary root holding an installation of
+        /// VERSION as an install leaves one, its launcher copy a launcher file and its launch
+        /// settings written with automatic updates at their default, on; and the file the game's
+        /// stand-in records its start in.
+        #[cfg(feature = "test-hooks")]
+        struct Machine {
+            dir: tempfile::TempDir,
+            folder: PathBuf,
+            copy: PathBuf,
+            record: PathBuf,
+        }
+
+        #[cfg(feature = "test-hooks")]
+        impl Machine {
+            fn new() -> Machine {
+                use gdl_install::{AUTOMATIC_UPDATES_DEFAULT, LaunchSettings};
+
+                let dir = tempfile::tempdir().unwrap();
+                let folder = dir.path().join("install");
+                let launcher = launcher_bytes(VERSION);
+                InstallFixture::write_with(
+                    &folder,
+                    runtime(VERSION),
+                    FixtureParts {
+                        launcher: Some(&launcher),
+                        ..FixtureParts::default()
+                    },
+                )
+                .unwrap();
+                let program = gdl_install::installed_launcher_name(platform());
+                let copy = folder.join(program);
+                let record = dir.path().join("game-record.json");
+                let machine = Machine {
+                    dir,
+                    folder,
+                    copy,
+                    record,
+                };
+                fs::write(
+                    machine.settings(),
+                    LaunchSettings::fresh(program, AUTOMATIC_UPDATES_DEFAULT),
+                )
+                .unwrap();
+                machine
+            }
+
+            /// The installation's launch settings, which the game and every automatic run read.
+            fn settings(&self) -> PathBuf {
+                self.folder
+                    .join(STATE_DIR)
+                    .join(gdl_install::LAUNCH_SETTINGS)
+            }
+
+            /// Puts the game's stand-in where the installation's game is.
+            fn place_game(&self) {
+                gdl_fixtures::place_stand_in(&self.folder.join(platform().executable())).unwrap();
+            }
+
+            /// The release the installation holds, as its runtime names it.
+            fn release(&self) -> String {
+                fs::read_to_string(self.folder.join("VERSION"))
+                    .unwrap()
+                    .trim()
+                    .to_owned()
+            }
+
+            /// The session of the launcher copy, running `running`, as a start the game handed
+            /// over opens it: started from the installation's own folder, reading `feed`, and
+            /// asking the game it starts to record what it found.
+            fn session(
+                &self,
+                running: &str,
+                feed: &gdl_fixtures::LoopbackServer,
+                hint: StartHint,
+            ) -> Arc<Session> {
+                let mut inputs = env(self.dir.path());
+                inputs.running = Version::parse(running).unwrap();
+                inputs.feed = FeedConfig::loopback(&feed.base(), running).unwrap();
+                inputs.own = Sections::of_path(&self.copy);
+                inputs.own_path = Some(self.copy.clone());
+                inputs.environment =
+                    gdl_fixtures::StandInAsk::recording(&self.record).environment([]);
+                Arc::new(Session::new(inputs, &WindowArgs::default(), hint))
+            }
+
+            /// What an automatic run puts together for the folder its session opens as its own, as
+            /// the window program's run does: the launch settings read again, the bounded check's
+            /// answer, and the course decided from them and the per-user record's hold.
+            fn decide(
+                &self,
+                session: &Arc<Session>,
+            ) -> (
+                crate::automatic::CheckAnswer,
+                crate::automatic::AutomaticCourse,
+            ) {
+                use crate::automatic::{AutomaticInputs, bounded_check, course};
+
+                let opened = session.open().unwrap();
+                assert_eq!(opened.started_by, StartedBy::OwnFolder);
+                assert_eq!(opened.start.mode, Mode::Launch);
+                let folder = PathBuf::from(&opened.start.path);
+                assert_eq!(folder, self.folder);
+                let settings =
+                    gdl_install::read_launch_settings(&InstallFolder::at(&folder).unwrap())
+                        .unwrap()
+                        .expect("an installation keeps its launch settings");
+                let answer = bounded_check(Arc::clone(session), folder.clone(), WAIT);
+                let held = session.automatic_update_held(&folder);
+                let decided = course(&AutomaticInputs {
+                    mode: opened.start.mode,
+                    automatic_updates: settings.automatic_updates(),
+                    answer: answer.clone(),
+                    held: held.as_ref(),
+                    now: session.now(),
+                });
+                (answer, decided)
+            }
+
+            /// Plays as an automatic run plays, and holds the game to that one start: before it
+            /// nothing had started the game; then the stand-in found the marker naming `running`,
+            /// and its output is in the one game log the installation keeps.
+            fn plays_once(&self, session: &Session, running: &str) {
+                use gdl_fixtures::{STAND_IN_OUTPUT, StandInRecord};
+                use gdl_install::{LOGS_DIR, is_game_log};
+
+                assert!(
+                    !self.record.exists(),
+                    "the game started before the run played"
+                );
+                let game = session.play(&self.folder).unwrap();
+                let log = game
+                    .log
+                    .clone()
+                    .expect("an automatic start captures the game's output");
+                assert!(game.wait().unwrap().success());
+                let found = StandInRecord::read(&self.record).unwrap();
+                assert_eq!(found.folder, self.folder);
+                assert_eq!(found.args.len(), 1);
+                assert_eq!(
+                    found.values_named(gdl_install::STARTED_BY_LAUNCHER),
+                    [running]
+                );
+                let games: Vec<OsString> = logs(&self.folder.join(STATE_DIR).join(LOGS_DIR))
+                    .iter()
+                    .filter_map(|path| path.file_name())
+                    .filter(|name| is_game_log(name))
+                    .map(ToOwned::to_owned)
+                    .collect();
+                assert_eq!(games, [log.file_name().unwrap().to_owned()]);
+                assert!(fs::read_to_string(&log).unwrap().contains(STAND_IN_OUTPUT));
+            }
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn the_automatic_pieces_update_once_and_play_once_over_a_loopback_feed() {
+            use std::cell::Cell;
+            use std::rc::Rc;
+
+            use gdl_fixtures::{LoopbackServer, Reply};
+            use gdl_install::{PLAY_AFTER_UPDATE_OPTION, with_handover_starter};
+
+            use crate::automatic::{
+                AfterAutomaticJob, AutomaticCourse, CheckAnswer, JobFinished, after_job,
+            };
+
+            /// The process id the recording starter gives the copy it was asked to start.
+            const HANDED_OVER: u32 = 4242;
+            let next = Version::parse(events::NEXT_VERSION).unwrap();
+
+            // An offer: the run updates once on the scroll and hands over once, and the copy the
+            // update put in place plays once.
+            let machine = Machine::new();
+            let settings = fs::read(machine.settings()).unwrap();
+            let server = LoopbackServer::start().unwrap();
+            let assets = events::serve_next_release(&server);
+            let session = machine.session(VERSION, &server, StartHint::AutomaticRun);
+            let (answer, decided) = machine.decide(&session);
+            assert_eq!(
+                answer,
+                CheckAnswer::Release {
+                    version: next.clone()
+                }
+            );
+            assert_eq!(
+                decided,
+                AutomaticCourse::Update {
+                    version: next.clone()
+                }
+            );
+            let plan = session
+                .plan_update(&machine.folder, UpdateFrom::Auto)
+                .unwrap();
+            assert_eq!(
+                (plan.from.as_str(), plan.to.as_str()),
+                (VERSION, events::NEXT_VERSION)
+            );
+            let job = run(&session, &plan.plan_id);
+            let end = job.last().unwrap();
+            // The update never started the game: its executable was left as it was.
+            assert!(
+                matches!(end, JobEvent::Finished {
+                    outcome: Outcome::Succeeded, changes: ChangesView::Committed,
+                    result: Some(JobResult::Updated { to, probed: false, hand_over: true, .. }),
+                    error: None,
+                } if to == events::NEXT_VERSION),
+                "{end:?}"
+            );
+            assert_eq!(
+                after_job(&JobFinished::of(&next, end).unwrap()),
+                AfterAutomaticJob::HandOver
+            );
+            let requests = server.requests();
+            for asset in &assets {
+                let fetched = requests
+                    .iter()
+                    .filter(|request| &request.target == asset)
+                    .count();
+                assert_eq!(fetched, 1, "{asset}");
+            }
+            assert_eq!(machine.release(), events::NEXT_VERSION);
+            assert_eq!(fs::read(machine.settings()).unwrap(), settings);
+            assert_eq!(session.automatic_update_held(&machine.folder), None);
+            let starts = Rc::new(Cell::new(0));
+            let counted = Rc::clone(&starts);
+            let (copy, folder) = (machine.copy.clone(), machine.folder.clone());
+            let pid = with_handover_starter(
+                move |command| {
+                    counted.set(counted.get() + 1);
+                    assert_eq!(command.get_program(), copy.as_os_str());
+                    assert_eq!(command.get_current_dir(), Some(folder.as_path()));
+                    let args: Vec<_> = command.get_args().map(OsString::from).collect();
+                    assert_eq!(
+                        args,
+                        [
+                            OsString::from(PLAY_AFTER_UPDATE_OPTION),
+                            std::process::id().to_string().into()
+                        ]
+                    );
+                    Ok(HANDED_OVER)
+                },
+                || session.hand_over_and_play(&machine.folder),
+            )
+            .unwrap();
+            assert_eq!((pid, starts.get()), (HANDED_OVER, 1));
+            drop(session);
+            // The new copy sweeps the copy it retired, as its start does, and plays.
+            let swept = handing_over::sweep_retired(&machine.folder, &next).unwrap();
+            assert!(swept.kept.is_empty() && !swept.lock_busy, "{swept:?}");
+            machine.place_game();
+            let after = AfterUpdate {
+                // The copy that handed over, this test, is not waited for.
+                previous: Previous::Gone,
+                swept: Some(swept),
+                waited_from: Instant::now(),
+            };
+            let updated = machine.session(
+                events::NEXT_VERSION,
+                &server,
+                StartHint::PlayAfterUpdate(after),
+            );
+            let opened = updated.open().unwrap();
+            assert_eq!(opened.started_by, StartedBy::OwnFolder);
+            assert_eq!(opened.start.mode, Mode::Launch);
+            machine.plays_once(&updated, events::NEXT_VERSION);
+            assert_eq!(server.requests().len(), requests.len());
+
+            // No offer: the run plays, having asked the feed alone.
+            let machine = Machine::new();
+            machine.place_game();
+            let server = LoopbackServer::start().unwrap();
+            server.route(&events::releases_page(), Reply::ok(b"[]".to_vec()));
+            let session = machine.session(VERSION, &server, StartHint::AutomaticRun);
+            assert_eq!(
+                machine.decide(&session),
+                (CheckAnswer::Nothing, AutomaticCourse::Play)
+            );
+            machine.plays_once(&session, VERSION);
+            assert_eq!(server.requests().len(), 1);
+            assert_eq!(machine.release(), VERSION);
+
+            // The feed down: the run plays.
+            let machine = Machine::new();
+            machine.place_game();
+            let server = LoopbackServer::start().unwrap();
+            let session = machine.session(VERSION, &server, StartHint::AutomaticRun);
+            drop(server);
+            assert_eq!(
+                machine.decide(&session),
+                (CheckAnswer::Failed, AutomaticCourse::Play)
+            );
+            machine.plays_once(&session, VERSION);
+            assert_eq!(machine.release(), VERSION);
+
+            // A release an earlier run could not apply, held back: the run plays without
+            // fetching it.
+            let machine = Machine::new();
+            machine.place_game();
+            let server = LoopbackServer::start().unwrap();
+            events::serve_next_release(&server);
+            let earlier = machine.session(VERSION, &server, StartHint::AutomaticRun);
+            earlier.open().unwrap();
+            earlier
+                .hold_automatic_update(&machine.folder, &next)
+                .unwrap();
+            drop(earlier);
+            let session = machine.session(VERSION, &server, StartHint::AutomaticRun);
+            assert_eq!(
+                machine.decide(&session),
+                (
+                    CheckAnswer::Release { version: next },
+                    AutomaticCourse::Play
+                )
+            );
+            machine.plays_once(&session, VERSION);
+            let page = events::releases_page();
+            assert!(
+                server
+                    .requests()
+                    .iter()
+                    .all(|request| request.target == page)
+            );
+            assert_eq!(machine.release(), VERSION);
         }
     }
 }
