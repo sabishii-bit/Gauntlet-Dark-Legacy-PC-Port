@@ -32,6 +32,12 @@ public:
     u32 id() const { return m_id; }
     /** Whether the program ended within `wait`, waiting no longer than that. */
     bool endedWithin(std::chrono::milliseconds wait);
+    /** Lets the program bring a window of its own to the front as this process may, which a
+     * program is let do only once it has begun to run: until then the system knows it as no
+     * program that may have windows, and refuses. Gives whether the system granted it; a refusal
+     * is logged and costs the program only its place in front. Elsewhere there is nothing to
+     * grant, and nothing is. */
+    bool allowForeground();
 
 private:
     friend Expected<DetachedProcess, std::string> startDetached(const DetachedProgram& program);
@@ -49,8 +55,9 @@ private:
 
 /** Starts `program` in a process group (Windows) or session (Linux) of its own, with no console
  * window, inheriting nothing beyond the three standard streams, and returns without waiting for
- * it to end; on Windows the program may also take the foreground. Gives the program, or what the
- * system refused. */
+ * it to end. Gives the program, or what the system refused. On Windows only a program, an `.exe`,
+ * is started: the command interpreter runs any other file, and reads its arguments by rules of
+ * its own. */
 Expected<DetachedProcess, std::string> startDetached(const DetachedProgram& program);
 
 /** This process's id. */

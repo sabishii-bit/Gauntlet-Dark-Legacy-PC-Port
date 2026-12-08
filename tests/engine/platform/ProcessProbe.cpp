@@ -1,14 +1,17 @@
 // The program the process tests start apart from themselves. It writes a report of what it was
 // given and what it inherited, then ends at once or after a while:
 //
-//     processprobe <report> <now|linger> <marker file> <marker handle> [argument...]
+//     processprobe <report> <now|linger|start> <marker file> <marker handle> [argument...]
 //
 // The report holds a `key value` line each: `pid`, `cwd`, an `arg` for every argument after the
 // program's own name, in order, and `inherited`: whether the marker handle or descriptor, which
 // the test opened on the marker file and could have passed on, is open here on that file. On
 // Windows it adds `console` (whether a console window shows), elsewhere `descriptors` (those open
-// past the standard three, or none) and `session` (the id of the session the probe is in). It is
-// written beside the report's name and renamed into place, so a report found is whole.
+// past the standard three, or none) and `session` (the id of the session the probe is in). Asked
+// to `start`, it first starts the program its further arguments name, with the rest of them, as
+// a detached start, and adds `started` and that program's id, or `refused` and why. The report is
+// written beside its name and renamed into place, so a report found is whole; then the probe
+// ends, lingering first when asked to.
 
 #include <charconv>
 #include <chrono>
@@ -42,6 +45,7 @@
 
 #include "engine/core/Types.h"
 #include "engine/platform/Paths.h"
+#include "engine/platform/Process.h"
 
 namespace {
 
@@ -56,6 +60,7 @@ constexpr int kUsageExit = 2;
 /** What the probe ends with when it could not write its report. */
 constexpr int kFailedExit = 1;
 constexpr std::string_view kLinger = "linger";
+constexpr std::string_view kStart = "start";
 
 /** `text` as a whole decimal number, or nothing. */
 std::optional<u64> numberIn(std::string_view text) {
@@ -174,6 +179,22 @@ u64 ownId() {
 
 #endif
 
+/** Starts the program `given` names, with the rest of it as its arguments, as a detached start,
+ * and gives the report's line of what came of it. */
+std::string startedLine(std::span<const std::string> given) {
+    if (given.empty()) {
+        return "refused nothing was named to start\n";
+    }
+    const auto started = process::startDetached(
+        {.executable = paths::fromUtf8(given.front()),
+         .arguments = std::vector<std::string>(given.begin() + 1, given.end()),
+         .workingDirectory = {}});
+    if (!started.has_value()) {
+        return "refused " + started.error() + "\n";
+    }
+    return "started " + std::to_string(started.value().id()) + "\n";
+}
+
 /** Writes the report and gives how the probe ends. */
 int run(const std::vector<std::string>& words) {
     if (words.size() < kOwnArguments) {
@@ -187,6 +208,9 @@ int run(const std::vector<std::string>& words) {
     }
     const bool inherited = holdsMarker(paths::fromUtf8(words[2]), words[3]);
     report += std::string("inherited ") + (inherited ? "yes" : "no") + "\n";
+    if (words[1] == kStart) {
+        report += startedLine(std::span(words).subspan(kOwnArguments));
+    }
 
     const std::filesystem::path path = paths::fromUtf8(words[0]);
     std::filesystem::path pending = path;

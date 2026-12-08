@@ -48,6 +48,9 @@ std::string notAbsolute(const DetachedProgram& program) {
                        paths::utf8(program.executable));
 }
 
+/** The longest wait handed to the system: one short of the value Windows reads as no limit. */
+constexpr s64 kLongestWait = 0xFFFF'FFFE;
+
 #ifdef _WIN32
 
 /** In a process group of its own and without a console window. */
@@ -57,10 +60,25 @@ constexpr DWORD kBreakawayFlag = CREATE_BREAKAWAY_FROM_JOB;
 /** What a start is refused with when this process's job forbids its programs to break away
  * from it: the start is then tried again inside the job. */
 constexpr DWORD kRetryWithoutBreakaway = ERROR_ACCESS_DENIED;
-/** The longest wait handed to the system: one short of the value it reads as no limit. */
-constexpr s64 kLongestWait = INFINITE - 1;
+static_assert(kLongestWait == INFINITE - 1);
 /** What makes CommandLineToArgvW split or unquote an argument written bare. */
 constexpr std::wstring_view kNeedsQuotes = L" \t\n\v\"";
+/** The name ending of the one kind of file a start runs: a program. */
+constexpr std::wstring_view kProgramExtension = L".exe";
+
+/** Whether `executable` names a program, by its extension as Windows compares names. */
+bool namesProgram(const std::filesystem::path& executable) {
+    const std::wstring extension = executable.extension().native();
+    return CompareStringOrdinal(extension.c_str(), static_cast<int>(extension.size()),
+                                kProgramExtension.data(),
+                                static_cast<int>(kProgramExtension.size()), TRUE) == CSTR_EQUAL;
+}
+
+/** What a start of a file that is no program is refused with. */
+std::string notAProgram(const DetachedProgram& program) {
+    return std::format("could not start {}: only a program, an .exe file, is started",
+                       paths::utf8(program.executable));
+}
 
 /** Appends `argument` to `line` as CommandLineToArgvW reads one back whole: bare when nothing in
  * it would split or unquote it, else in quotes, with each quote escaped and the backslashes
@@ -196,9 +214,25 @@ bool DetachedProcess::endedWithin(std::chrono::milliseconds wait) {
     return m_ended;
 }
 
+bool DetachedProcess::allowForeground() {
+    if (m_handle == nullptr) {
+        return false;
+    }
+    if (AllowSetForegroundWindow(m_id) != FALSE) {
+        return true;
+    }
+    const auto refused = static_cast<int>(GetLastError());
+    log::info("process {} may not take the foreground: {}", m_id,
+              std::system_category().message(refused));
+    return false;
+}
+
 Expected<DetachedProcess, std::string> startDetached(const DetachedProgram& program) {
     if (!program.executable.is_absolute()) {
         return Unexpected(notAbsolute(program));
+    }
+    if (!namesProgram(program.executable)) {
+        return Unexpected(notAProgram(program));
     }
     std::wstring line;
     try {
@@ -229,13 +263,6 @@ Expected<DetachedProcess, std::string> startDetached(const DetachedProgram& prog
         return Unexpected(refusal(program, static_cast<int>(error)));
     }
     CloseHandle(started.hThread);
-    if (AllowSetForegroundWindow(started.dwProcessId) == FALSE) {
-        // A refusal costs the program only its place in front: it then opens behind the window
-        // there, and runs as it would have.
-        const auto refused = static_cast<int>(GetLastError());
-        log::info("{} may not take the foreground: {}", paths::utf8(program.executable),
-                  std::system_category().message(refused));
-    }
     return DetachedProcess(started.dwProcessId, started.hProcess);
 }
 
@@ -252,7 +279,8 @@ void DetachedProcess::release() noexcept {
 }
 
 bool DetachedProcess::endedWithin(std::chrono::milliseconds wait) {
-    const auto deadline = std::chrono::steady_clock::now() + wait;
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds{std::clamp<s64>(wait.count(), 0, kLongestWait)};
     while (!m_ended) {
         m_ended = reapedNow(m_id);
         const auto now = std::chrono::steady_clock::now();
@@ -263,6 +291,11 @@ bool DetachedProcess::endedWithin(std::chrono::milliseconds wait) {
             std::min<std::chrono::steady_clock::duration>(kEndPollInterval, deadline - now));
     }
     return m_ended;
+}
+
+bool DetachedProcess::allowForeground() {
+    // A program here has no foreground right for another to be handed, and holds no handle.
+    return m_handle != nullptr;
 }
 
 Expected<DetachedProcess, std::string> startDetached(const DetachedProgram& program) {

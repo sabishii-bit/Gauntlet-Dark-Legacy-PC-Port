@@ -1,7 +1,10 @@
+#include <charconv>
 #include <chrono>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -40,6 +43,10 @@ constexpr std::chrono::milliseconds kProbeWait{10'000};
 constexpr std::chrono::milliseconds kProbeLinger{2'000};
 /** A wait well inside a lingering probe's stay. */
 constexpr std::chrono::milliseconds kShortWait{250};
+/** How much longer than it is asked a wait may take on a loaded machine. */
+constexpr std::chrono::milliseconds kWaitSlack{750};
+// A short wait, slack and all, ends well before a lingering probe does.
+static_assert(kShortWait + kWaitSlack < kProbeLinger);
 /** How often a test looks for the probe's report. */
 constexpr std::chrono::milliseconds kReportPoll{25};
 /** What a report gives for a line it does not have, which no probe writes as a value. */
@@ -51,22 +58,37 @@ std::filesystem::path probe() {
     return path.make_preferred();
 }
 
+/** `file`, once the marker's words are written to it. */
+std::filesystem::path writtenMarker(std::filesystem::path file) {
+    writeTextFile(file, "marker");
+    return file;
+}
+
+#ifdef _WIN32
+/** A handle on `file` that this process's programs could inherit. */
+HANDLE inheritableHandle(const std::filesystem::path& file) {
+    SECURITY_ATTRIBUTES inherited{.nLength = sizeof(SECURITY_ATTRIBUTES),
+                                  .lpSecurityDescriptor = nullptr,
+                                  .bInheritHandle = TRUE};
+    return CreateFileW(file.c_str(), GENERIC_READ,
+                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &inherited,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+#endif
+
 /** A file this process holds open through a handle (Windows) or descriptor (Linux) that its
  * programs could inherit, so that a probe can tell whether it was passed on. */
 class InheritableMarker {
 public:
-    explicit InheritableMarker(std::filesystem::path file) : m_path(std::move(file)) {
-        writeTextFile(m_path, "marker");
+    explicit InheritableMarker(std::filesystem::path file)
+        : m_path(writtenMarker(std::move(file))),
 #ifdef _WIN32
-        SECURITY_ATTRIBUTES inherited{.nLength = sizeof(SECURITY_ATTRIBUTES),
-                                      .lpSecurityDescriptor = nullptr,
-                                      .bInheritHandle = TRUE};
-        m_handle = CreateFileW(m_path.c_str(), GENERIC_READ,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, &inherited,
-                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+          m_handle(inheritableHandle(m_path))
 #else
-        m_descriptor = ::open(m_path.c_str(), O_RDONLY); // no O_CLOEXEC: every child may have it
+          // No O_CLOEXEC: every child may have it.
+          m_descriptor(::open(m_path.c_str(), O_RDONLY))
 #endif
+    {
     }
     ~InheritableMarker() {
 #ifdef _WIN32
@@ -102,9 +124,9 @@ public:
 private:
     std::filesystem::path m_path;
 #ifdef _WIN32
-    HANDLE m_handle = INVALID_HANDLE_VALUE;
+    HANDLE m_handle;
 #else
-    int m_descriptor = -1;
+    int m_descriptor;
 #endif
 };
 
@@ -203,6 +225,7 @@ bool runInheriting(const process::DetachedProgram& program) {
     std::vector<std::string> words{program.executable.native()};
     words.insert(words.end(), program.arguments.begin(), program.arguments.end());
     std::vector<char*> argv;
+    argv.reserve(words.size() + 1);
     for (std::string& word : words) {
         argv.push_back(word.data());
     }
@@ -223,15 +246,10 @@ TEST_CASE("a detached program is given every argument whole", "[platform][proces
     const InheritableMarker marker(folder / "marker.txt");
     auto program = probeProgram(folder, "now", marker);
     const std::vector<std::string> given{
-        "plain",
-        "two words",
-        "",
-        "say \"hi\"",
-        "tab\there",
-        "ends\\",
-        "ends\\\\",
-        R"(\"quoted\")",
+        "plain", "two words", "", "say \"hi\"", "tab\there", "ends\\", "ends\\\\", R"(\"quoted\")",
         R"(a\\"b)",
+        // Arguments that need quotes, with backslashes before the closing quote and inside.
+        R"(two words\)", R"(a b\\)", R"(c:\some dir\x)",
         "s\xC3\xA4v\xC3\xA9 \xE6\x97\xA5\xE6\x9C\xAC", // "sävé 日本"
         "\xF0\x9F\x99\x82",                            // beyond the 16-bit plane
     };
@@ -316,7 +334,9 @@ TEST_CASE("endedWithin tells a program's end and waits no longer than it is aske
     reportIn(lingerFolder); // it is staying for kProbeLinger now
     const auto asked = std::chrono::steady_clock::now();
     CHECK_FALSE(lingering.endedWithin(kShortWait));
-    CHECK(std::chrono::steady_clock::now() - asked < kProbeLinger);
+    const auto waited = std::chrono::steady_clock::now() - asked;
+    CHECK(waited >= kShortWait);
+    CHECK(waited < kShortWait + kWaitSlack);
 
     const u32 lingeringId = lingering.id();
     quick = std::move(lingering);
@@ -345,7 +365,150 @@ TEST_CASE("a program that cannot be started is refused with words that name it",
                                                   .workingDirectory = probe().parent_path()});
     REQUIRE_FALSE(relative.has_value());
     CHECK(relative.error().find("absolute") != std::string::npos);
+#ifdef _WIN32
+    // A file that is no program would be run by the command interpreter, which reads arguments by
+    // rules of its own: it is never started.
+    const auto script = folder / "run.Bat";
+    writeTextFile(script, "@exit 0\r\n");
+    const auto batch = process::startDetached(
+        {.executable = script, .arguments = {"a & b"}, .workingDirectory = folder});
+    REQUIRE_FALSE(batch.has_value());
+    CHECK(batch.error().find(paths::utf8(script)) != std::string::npos);
+    CHECK(batch.error().find("program") != std::string::npos);
+#endif
 }
+
+TEST_CASE("letting a detached program go never ends it", "[platform][process]") {
+    const auto folder = test::scratchDirectory("process-let-go");
+    const InheritableMarker marker(folder / "marker.txt");
+    u32 id = 0;
+#ifdef _WIN32
+    HANDLE watched = nullptr;
+#endif
+    {
+        const process::DetachedProcess lingering = started(probeProgram(folder, "linger", marker));
+        reportIn(folder); // it is staying for kProbeLinger now
+        id = lingering.id();
+#ifdef _WIN32
+        watched = OpenProcess(SYNCHRONIZE, FALSE, id);
+        REQUIRE(watched != nullptr);
+#endif
+    }
+#ifdef _WIN32
+    CHECK(WaitForSingleObject(watched, 0) == WAIT_TIMEOUT);
+    CHECK(WaitForSingleObject(watched, static_cast<DWORD>(kProbeWait.count())) == WAIT_OBJECT_0);
+    CloseHandle(watched);
+#else
+    // Still this process's child, which it now reaps itself.
+    int status = 0;
+    CHECK(waitpid(static_cast<pid_t>(id), &status, WNOHANG) == 0);
+    CHECK(waitpid(static_cast<pid_t>(id), &status, 0) == static_cast<pid_t>(id));
+#endif
+}
+
+#ifdef _WIN32
+/** A job object of the test's own, letting its processes break away from it or not; every process
+ * still in it ends when it closes, so that none outlives the test. */
+class TestJob {
+public:
+    explicit TestJob(bool breakaway) : m_job(CreateJobObjectW(nullptr, nullptr)) {
+        REQUIRE(m_job != nullptr);
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        limits.BasicLimitInformation.LimitFlags =
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | (breakaway ? JOB_OBJECT_LIMIT_BREAKAWAY_OK : 0);
+        REQUIRE(SetInformationJobObject(m_job, JobObjectExtendedLimitInformation, &limits,
+                                        sizeof(limits)) != FALSE);
+    }
+    ~TestJob() { CloseHandle(m_job); }
+    GDL_NON_COPYABLE_NON_MOVABLE(TestJob);
+
+    /** Starts `program` inside the job, with no window, and waits for it to end. The probe's
+     * arguments here hold no quote and end in no backslash, so each is simply quoted. */
+    void runInside(const process::DetachedProgram& program) const {
+        std::wstring line = L"\"" + program.executable.native() + L"\"";
+        for (const std::string& argument : program.arguments) {
+            line += L" \"" + paths::fromUtf8(argument).native() + L"\"";
+        }
+        STARTUPINFOW startup{};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION child{};
+        REQUIRE(CreateProcessW(program.executable.c_str(), line.data(), nullptr, nullptr, FALSE,
+                               CREATE_SUSPENDED | CREATE_NO_WINDOW, nullptr, nullptr, &startup,
+                               &child) != FALSE);
+        const bool assigned = AssignProcessToJobObject(m_job, child.hProcess) != FALSE;
+        ResumeThread(child.hThread);
+        WaitForSingleObject(child.hProcess, static_cast<DWORD>(kProbeWait.count()));
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+        REQUIRE(assigned);
+    }
+
+    /** Whether the process `id` runs in the job. */
+    bool holds(u32 id) const {
+        const HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+        REQUIRE(process != nullptr);
+        BOOL inside = FALSE;
+        const bool asked = IsProcessInJob(process, m_job, &inside) != FALSE;
+        CloseHandle(process);
+        REQUIRE(asked);
+        return inside != FALSE;
+    }
+
+private:
+    HANDLE m_job;
+};
+
+/** The id `text` gives, or nothing. */
+std::optional<u32> idIn(std::string_view text) {
+    u32 id = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), id);
+    if (error != std::errc{} || end != text.data() + text.size()) {
+        return std::nullopt;
+    }
+    return id;
+}
+
+TEST_CASE("a detached program leaves its starter's job, or starts in one that keeps it",
+          "[platform][process]") {
+    const auto folder = test::scratchDirectory("process-job");
+    const InheritableMarker marker(folder / "marker.txt");
+    BOOL ownJob = FALSE;
+    REQUIRE(IsProcessInJob(GetCurrentProcess(), nullptr, &ownJob) != FALSE);
+    for (const bool breakaway : {false, true}) {
+        INFO("the job lets its processes break away: " << breakaway);
+        const auto starterFolder = folder / (breakaway ? "starter-free" : "starter-held");
+        const auto startedFolder = folder / (breakaway ? "started-free" : "started-held");
+        std::filesystem::create_directories(starterFolder);
+        std::filesystem::create_directories(startedFolder);
+        // The probe starts another, lingering, as the game starts its launcher.
+        auto starter = probeProgram(starterFolder, "start", marker);
+        const auto lingering = probeProgram(startedFolder, "linger", marker);
+        starter.arguments.push_back(paths::utf8(lingering.executable));
+        starter.arguments.insert(starter.arguments.end(), lingering.arguments.begin(),
+                                 lingering.arguments.end());
+        const TestJob job(breakaway);
+        job.runInside(starter);
+        const ProbeReport report = reportIn(starterFolder);
+        INFO("refused: " << report.fact("refused"));
+        const std::optional<u32> id = idIn(report.fact("started"));
+        REQUIRE(id.has_value());
+        reportIn(startedFolder);
+        if (!breakaway) {
+            // A job that forbids breaking away is tried again inside: the start is never lost.
+            CHECK(job.holds(*id));
+        } else if (ownJob == FALSE) {
+            CHECK_FALSE(job.holds(*id));
+        } else {
+            WARN("this process runs in a job of its own, which may keep its programs in it");
+        }
+        const HANDLE watched = OpenProcess(SYNCHRONIZE, FALSE, *id);
+        if (watched != nullptr) {
+            WaitForSingleObject(watched, static_cast<DWORD>(kProbeWait.count()));
+            CloseHandle(watched);
+        }
+    }
+}
+#endif
 
 TEST_CASE("currentId is this process's id", "[platform][process]") {
     CHECK(static_cast<s64>(process::currentId()) == test::processId());
