@@ -257,6 +257,7 @@ add_executable(tests
     engine/platform/GlfwWindowTests.cpp
     engine/platform/DisplayTimingTests.cpp
     engine/platform/PathsTests.cpp
+    engine/platform/ProcessTests.cpp
     engine/render/RenderTypesTests.cpp
     engine/render/VulkanTextureTests.cpp
     engine/render/VulkanCoverageTests.cpp
@@ -1110,7 +1111,17 @@ endif()
 set_target_properties(tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
     FOLDER "tests")
-add_dependencies(tests gauntlet_shaders expansion_audio_tests)
+# The program the process tests start apart from themselves, built with them in every
+# configuration, netplay or not; the tests are told where it is.
+add_executable(processprobe engine/platform/ProcessProbe.cpp)
+target_link_libraries(processprobe PRIVATE gdl::engine_base)
+gdl_add_debug_reports(processprobe)
+gdl_apply_compiler_options(processprobe)
+set_target_properties(processprobe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
+    FOLDER "tests")
+target_compile_definitions(tests PRIVATE GDL_PROCESS_PROBE="$<TARGET_FILE:processprobe>")
+add_dependencies(tests gauntlet_shaders expansion_audio_tests processprobe)
 
 # Unit tests are discovered individually; the GPU integration tests run as one
 # CTest entry labelled "gpu" so machines without a display can skip them
