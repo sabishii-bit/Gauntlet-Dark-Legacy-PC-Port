@@ -71,6 +71,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 use windows_sys::core::{BOOL, GUID, PCWSTR, PWSTR, w};
 
 use crate::destination::KnownFolder;
+use crate::launch::ForegroundGrant;
 use crate::system_proxy::{ProxyEnable, RawInternetSettings};
 
 #[cfg(test)]
@@ -879,14 +880,22 @@ pub(crate) fn has_console() -> bool {
     !unsafe { GetConsoleWindow() }.is_null()
 }
 
-/// Lets the process `pid`, a program this process started, bring a window of its own to the
-/// front as this process may, through AllowSetForegroundWindow: a program is not handed that
-/// right by being started. The system refuses when this process may not itself, as when the
-/// player has since acted elsewhere, and the program then goes on without it.
-pub(crate) fn allow_foreground(pid: u32) {
+/// Asks the system, through AllowSetForegroundWindow, to let the process `pid`, a program this
+/// process started, bring a window of its own to the front as this process may. The system
+/// refuses when this process may not itself, as when it is not in front and was not let be, and
+/// refuses a program that has not yet begun to run as one it does not know, with
+/// ERROR_INVALID_PARAMETER.
+pub(crate) fn allow_foreground(pid: u32) -> ForegroundGrant {
     // SAFETY: the call takes only a process id, reads none of this process's memory, and changes
     // nothing but which process the system lets set the foreground window.
-    unsafe { AllowSetForegroundWindow(pid) };
+    if unsafe { AllowSetForegroundWindow(pid) } != FALSE {
+        return ForegroundGrant::Granted;
+    }
+    if os_error(&io::Error::last_os_error()) == Some(ERROR_INVALID_PARAMETER) {
+        ForegroundGrant::NotYetKnown
+    } else {
+        ForegroundGrant::Refused
+    }
 }
 
 /// A program started under a filtered token, as [`spawn_filtered`] starts one; ended when dropped,

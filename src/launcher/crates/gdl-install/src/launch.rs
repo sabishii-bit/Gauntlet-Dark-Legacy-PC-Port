@@ -11,6 +11,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
+#[cfg(any(windows, test))]
+use std::time::Duration;
 use std::time::{Instant, SystemTime};
 
 use gdl_files::{RETRY_INTERVAL, RETRY_WINDOW, no_links};
@@ -56,6 +58,28 @@ const LEFT_OUT_OF_NAMES: [char; 2] = ['-', ':'];
 /// Where a time in a log's name takes back what the name leaves out, to read as [`utc_text`]
 /// writes it: after how many of its characters, and which.
 const PUT_BACK: [(usize, char); 4] = [(4, '-'), (6, '-'), (11, ':'), (13, ':')];
+
+/// How long a grant of the foreground for a game just started waits for Windows to know the
+/// game, which it does only once the game has begun to run.
+#[cfg(windows)]
+const FOREGROUND_KNOWN_WAIT: Duration = Duration::from_secs(1);
+
+/// How often the grant is asked for again meanwhile.
+#[cfg(windows)]
+const FOREGROUND_ASK_INTERVAL: Duration = Duration::from_millis(5);
+
+/// What the system answers when asked to let a program this process started take the foreground.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ForegroundGrant {
+    /// The program may bring a window of its own to the front.
+    Granted,
+    /// Refused because the system does not know the program yet: until a program has begun to
+    /// run, it is no program that may have windows.
+    NotYetKnown,
+    /// Refused for another reason, as when this process may not set the foreground itself.
+    Refused,
+}
 
 /// What Windows refuses a start with when the job the launcher runs in forbids its programs to
 /// break away from it.
@@ -106,8 +130,8 @@ impl GameProcess {
 /// `running`'s version in place of any value `env` gives it. It is never in the launcher's process
 /// group, nor in the launcher's job object where the system lets it leave it; on Windows it starts
 /// in the system's default error mode, not the launcher's, which fails critical errors, and once
-/// started it may bring its window to the front as the launcher may, the system refusing that
-/// right to a program started without being handed it.
+/// started it may bring its window to the front as the launcher may, as [`with_foreground`] lets
+/// it.
 ///
 /// With `options.capture`, nothing to read, and both its output streams going to a new log,
 /// `.gdl-launcher/logs/game-<time>.log`, the time being UTC as ISO 8601's basic form writes it,
@@ -130,10 +154,45 @@ pub fn launch(
     env: &[(OsString, OsString)],
 ) -> Result<GameProcess, LaunchError> {
     let game = launch_with(folder, running, options, env, &start_game)?;
-    // Best effort: a refusal leaves a game that has started anyway, only perhaps behind.
     #[cfg(windows)]
-    platform::allow_foreground(game.id());
+    let game = with_foreground(game);
     Ok(game)
+}
+
+/// `game`, once it is let bring its window to the front as the launcher may: a game started by a
+/// launcher that is not itself in front, as an automatic run's is not, is not given that right by
+/// being started. The grant is asked for as [`grant_foreground`] asks; a refusal leaves a game
+/// that has started anyway, only perhaps behind.
+#[cfg(windows)]
+fn with_foreground(mut game: GameProcess) -> GameProcess {
+    let pid = game.id();
+    grant_foreground(
+        || platform::allow_foreground(pid),
+        || !matches!(game.child.try_wait(), Ok(None)),
+        FOREGROUND_KNOWN_WAIT,
+        FOREGROUND_ASK_INTERVAL,
+    );
+    game
+}
+
+/// Asks `ask` to let a program just started take the foreground, again every `interval` while
+/// the system does not know the program yet, until the program has `ended` or `wait` has passed:
+/// the answer last given.
+#[cfg(any(windows, test))]
+fn grant_foreground(
+    mut ask: impl FnMut() -> ForegroundGrant,
+    mut ended: impl FnMut() -> bool,
+    wait: Duration,
+    interval: Duration,
+) -> ForegroundGrant {
+    let begun = Instant::now();
+    loop {
+        let answer = ask();
+        if answer != ForegroundGrant::NotYetKnown || ended() || begun.elapsed() >= wait {
+            return answer;
+        }
+        thread::sleep(interval);
+    }
 }
 
 /// Starts a game through `start`, after preparing its command and output, so that cleanup after
@@ -1047,62 +1106,170 @@ mod tests {
     }
 
     /// Whether the started game is let take the foreground: [`launch`], the one start of a real
-    /// game, hands the game's own id to the platform's call once the start has succeeded and
-    /// before it gives the game back, and the platform's call asks the system for that alone.
-    fn lets_the_started_game_forward(launch_body: &str, platform_body: &str) -> bool {
+    /// game, hands the game to [`with_foreground`] once the start has succeeded and before it
+    /// gives the game back; that asks the platform's call for the game's own id alone, and the
+    /// platform's call asks the system for that id.
+    fn lets_the_started_game_forward(
+        launch_body: &str,
+        grant_body: &str,
+        platform_body: &str,
+    ) -> bool {
         let start = "letgame=launch_with(folder,running,options,env,&start_game)?;";
-        let allow = "#[cfg(windows)]platform::allow_foreground(game.id());";
-        let (Some(started), Some(allowed), Some(returned)) = (
+        let grant = "#[cfg(windows)]letgame=with_foreground(game);";
+        let (Some(started), Some(granted), Some(returned)) = (
             launch_body.find(start),
-            launch_body.find(allow),
+            launch_body.find(grant),
             launch_body.find("Ok(game)"),
         ) else {
             return false;
         };
-        started < allowed
-            && allowed < returned
-            && launch_body.matches("allow_foreground(").count() == 1
-            && platform_body == "unsafe{AllowSetForegroundWindow(pid)};"
+        started < granted
+            && granted < returned
+            && launch_body.matches("with_foreground(").count() == 1
+            && grant_body.starts_with("letpid=game.id();")
+            && grant_body.matches("allow_foreground(").count() == 1
+            && grant_body.contains("||platform::allow_foreground(pid),")
+            && platform_body.starts_with("ifunsafe{AllowSetForegroundWindow(pid)}")
     }
 
     #[test]
     fn the_started_game_may_take_the_foreground() {
         let launch_body = body_of(include_str!("launch.rs"), "pub fn launch(");
+        let grant_body = body_of(
+            include_str!("launch.rs"),
+            "fn with_foreground(mut game: GameProcess) -> GameProcess",
+        );
         let platform_body = body_of(
             include_str!("platform/windows.rs"),
-            "pub(crate) fn allow_foreground(pid: u32)",
+            "pub(crate) fn allow_foreground(pid: u32) -> ForegroundGrant",
         );
         assert!(
-            lets_the_started_game_forward(&launch_body, &platform_body),
-            "{launch_body}\n{platform_body}"
+            lets_the_started_game_forward(&launch_body, &grant_body, &platform_body),
+            "{launch_body}
+{grant_body}
+{platform_body}"
         );
         // Each of these would leave the game behind, or hand the right to another process.
-        let allow = "#[cfg(windows)]platform::allow_foreground(game.id());";
-        for (launch_changed, platform_changed) in [
-            (launch_body.replacen(allow, "", 1), platform_body.clone()),
+        let grant = "#[cfg(windows)]letgame=with_foreground(game);";
+        for (launch_changed, grant_changed, platform_changed) in [
             (
-                format!("{allow}{}", launch_body.replacen(allow, "", 1)),
+                launch_body.replacen(grant, "", 1),
+                grant_body.clone(),
                 platform_body.clone(),
             ),
             (
-                launch_body.replacen("game.id()", "std::process::id()", 1),
+                format!("{grant}{}", launch_body.replacen(grant, "", 1)),
+                grant_body.clone(),
                 platform_body.clone(),
             ),
             (
-                launch_body.replacen(allow, &format!("{allow}{allow}"), 1),
+                launch_body.replacen(grant, &format!("{grant}{grant}"), 1),
+                grant_body.clone(),
                 platform_body.clone(),
             ),
             (
                 launch_body.clone(),
+                grant_body.replacen("game.id()", "std::process::id()", 1),
+                platform_body.clone(),
+            ),
+            (
+                launch_body.clone(),
+                grant_body.replacen("allow_foreground(pid)", "allow_foreground(0)", 1),
+                platform_body.clone(),
+            ),
+            (
+                launch_body.clone(),
+                grant_body.clone(),
                 platform_body.replacen("(pid)", "(ASFW_ANY)", 1),
             ),
-            (launch_body.clone(), String::new()),
+            (launch_body.clone(), grant_body.clone(), String::new()),
         ] {
             assert!(
-                !lets_the_started_game_forward(&launch_changed, &platform_changed),
-                "accepted: {launch_changed}\n{platform_changed}"
+                !lets_the_started_game_forward(&launch_changed, &grant_changed, &platform_changed),
+                "accepted: {launch_changed}
+{grant_changed}
+{platform_changed}"
             );
         }
+    }
+
+    #[test]
+    fn the_foreground_is_asked_for_until_the_system_knows_the_game() {
+        use std::cell::Cell;
+        use std::collections::VecDeque;
+        use std::time::Instant;
+
+        use super::{ForegroundGrant, grant_foreground};
+
+        // The answers given in turn, then "not yet known" for good; whether the game has ended
+        // from which ask on; the answer the grant ends with; and how many times it asked.
+        let long = Duration::from_secs(60);
+        let cases = [
+            (
+                vec![
+                    ForegroundGrant::NotYetKnown,
+                    ForegroundGrant::NotYetKnown,
+                    ForegroundGrant::Granted,
+                ],
+                None,
+                ForegroundGrant::Granted,
+                3,
+            ),
+            (
+                vec![ForegroundGrant::NotYetKnown, ForegroundGrant::Refused],
+                None,
+                ForegroundGrant::Refused,
+                2,
+            ),
+            (
+                vec![ForegroundGrant::Granted],
+                Some(1),
+                ForegroundGrant::Granted,
+                1,
+            ),
+            (
+                vec![ForegroundGrant::Refused],
+                None,
+                ForegroundGrant::Refused,
+                1,
+            ),
+            (vec![], Some(2), ForegroundGrant::NotYetKnown, 2),
+        ];
+        for (answers, ended_from, expected, asks) in cases {
+            let what = format!("{answers:?}, ended from {ended_from:?}");
+            let mut answers = VecDeque::from(answers);
+            let asked = Cell::new(0_usize);
+            let answer = grant_foreground(
+                || {
+                    asked.set(asked.get() + 1);
+                    answers.pop_front().unwrap_or(ForegroundGrant::NotYetKnown)
+                },
+                || ended_from.is_some_and(|from| asked.get() >= from),
+                long,
+                Duration::ZERO,
+            );
+            assert_eq!(answer, expected, "{what}");
+            assert_eq!(asked.get(), asks, "{what}");
+        }
+
+        // A game the system never comes to know is asked about until the wait has passed, and no
+        // longer.
+        let wait = Duration::from_millis(50);
+        let asked = Cell::new(0_usize);
+        let begun = Instant::now();
+        let answer = grant_foreground(
+            || {
+                asked.set(asked.get() + 1);
+                ForegroundGrant::NotYetKnown
+            },
+            || false,
+            wait,
+            Duration::from_millis(1),
+        );
+        let waited = begun.elapsed();
+        assert_eq!(answer, ForegroundGrant::NotYetKnown);
+        assert!(asked.get() > 1, "{}", asked.get());
+        assert!(waited >= wait && waited < wait * 20, "{waited:?}");
     }
 
     #[test]
