@@ -1,9 +1,9 @@
 //! The install folder: its receipt, payload policy, embedded sections, lock and probes; installing
 //! the game and the fingerprints its disc's files are held to, updating it and the launcher, the
 //! hand-over to the launcher copy an update put in place and starting that copy on its own,
-//! recovering interrupted work, the expansions and where the game finds their maps, the disc icon
-//! and launching; and the proxy the system's settings name. Only its `platform` module may call
-//! the OS directly.
+//! recovering interrupted work, the expansions and where the game finds their maps, the disc icon,
+//! the launch settings the game reads and launching; and the proxy the system's settings name.
+//! Only its `platform` module may call the OS directly.
 #![deny(unsafe_code)]
 
 mod awake;
@@ -24,6 +24,7 @@ mod icon;
 mod inspect;
 mod install;
 mod launch;
+mod launch_settings;
 mod payload;
 #[allow(unsafe_code)]
 mod platform;
@@ -81,6 +82,11 @@ pub use install::{
 pub use launch::{
     GAME_LOG_PREFIX, GAME_LOG_SUFFIX, GAME_LOGS_KEPT, GameProcess, LOGS_DIR, LaunchError,
     LaunchOptions, is_game_log, launch,
+};
+pub use launch_settings::{
+    AUTOMATIC_UPDATES_DEFAULT, LAUNCH_SETTINGS, LAUNCH_SETTINGS_SCHEMA, LaunchSettings,
+    LaunchSettingsError, MAX_LAUNCH_SETTINGS_LEN, hands_off, read_launch_settings,
+    set_automatic_updates,
 };
 pub use payload::{
     BUILD_INFO, BuildInfo, DATA_SUFFIX, DEFAULT_CONFIG, LIBRARY_SUFFIX, LICENCE_FOLDER,

@@ -1,8 +1,9 @@
 //! What this launcher does with state that a later launcher wrote. Every JSON state file of the
 //! launcher's own carries a stamp, its schema and the lowest launcher version allowed to change
 //! it, and a stamp of a later schema, or one that asks for a later launcher, leaves the
-//! installation playable but closed to changes. Under `.gdl-launcher/` this launcher changes and
-//! removes only the names its own rules make, so whatever else is there stays as it was.
+//! installation playable but closed to changes; the launch settings carry one as well, which
+//! closes that file alone. Under `.gdl-launcher/` this launcher changes and removes only the names
+//! its own rules make, so whatever else is there stays as it was.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use crate::expansions::{
 use crate::folder::{JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE};
 use crate::install::{DISC_FILES, INSTALL_JOURNAL, INSTALL_STAGING_PREFIX};
 use crate::launch::LOGS_DIR;
+use crate::launch_settings::LAUNCH_SETTINGS;
 use crate::update::{DOWNLOAD_PREFIX, UPDATE_BACKUP, UPDATE_JOURNAL, UPDATE_STAGING_PREFIX};
 
 /// The lowest launcher version allowed to change a state file of schema 1. Every state file
@@ -50,14 +52,15 @@ const MAX_SHOWN_CHARS: usize = 64;
 
 /// The names this launcher gives its state directly under `.gdl-launcher/`, beside those it makes
 /// with a random part, and what each holds. The receipt's, the lock's and the journals' are the
-/// folder module's constants, the disc's list the install's, the backup the update's and the logs'
-/// the launch's, so that each name has one spelling.
-pub(crate) const FIXED_NAMES: [(&str, StateName); 8] = [
+/// folder module's constants, the disc's list the install's, the backup the update's, the logs'
+/// the launch's and the launch settings' their own module's, so that each name has one spelling.
+pub(crate) const FIXED_NAMES: [(&str, StateName); 9] = [
     (RECEIPT_FILE, StateName::Receipt),
     (LOCK_FILE, StateName::Lock),
     (JOURNAL_DIR, StateName::Journal),
     ("state.json", StateName::State),
     (DISC_FILES, StateName::DiscFiles),
+    (LAUNCH_SETTINGS, StateName::LaunchSettings),
     (UPDATE_BACKUP, StateName::UpdateBackup),
     ("bin", StateName::Bin),
     (LOGS_DIR, StateName::Logs),
@@ -84,8 +87,13 @@ pub(crate) const RETIRED_PREFIX: &str = "retired-";
 const GIVEN_UP_WITH_STATE: [&str; 2] = [LOCK_FILE, JOURNAL_DIR];
 
 /// The state files a fresh install writes directly under `.gdl-launcher/`, each through a pending
-/// file beside it: the list of the disc's files and the receipt.
-const INSTALL_STATE_FILES: [&str; 2] = [DISC_FILES, RECEIPT_FILE];
+/// file beside it: the list of the disc's files, the launch settings and the receipt.
+const INSTALL_STATE_FILES: [&str; 3] = [DISC_FILES, LAUNCH_SETTINGS, RECEIPT_FILE];
+
+/// The state files a fresh install writes before its receipt, which are the installation's once
+/// something claims them for it and its leftovers until then: the list of the disc's files and
+/// the launch settings.
+const CLAIMABLE_STATE_FILES: [&str; 2] = [DISC_FILES, LAUNCH_SETTINGS];
 
 /// What a JSON state file records of who may change it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,12 +166,14 @@ pub enum StateName {
     Lock,
     /// `journal`: the folder of the journals of the jobs under way.
     Journal,
-    /// `state.json`: the installation's launch preferences.
+    /// `state.json`: reserved for the dump paths the launcher remembers.
     State,
     /// `disc-files.json`: the size and digest of every disc file the installation copied.
     DiscFiles,
-    /// A JSON state file's name with [`PENDING_SUFFIX`] after it: the file's next contents,
-    /// written whole before they replace it.
+    /// `launch.ini`: the launch settings the game reads.
+    LaunchSettings,
+    /// A state file's name with [`PENDING_SUFFIX`] after it: the file's next contents, written
+    /// whole before they replace it.
     Pending,
     /// `install-`, `stage-`, `stage-n64-` or `stage-dreamcast-` and a random part: where a job
     /// makes what it will publish.
@@ -183,12 +193,15 @@ pub enum StateName {
 }
 
 impl StateName {
-    /// Whether the name is a JSON state file's, whose next contents are written through a pending
-    /// file beside it.
-    fn is_json_file(self) -> bool {
+    /// Whether the name is a state file's whose next contents are written through a pending file
+    /// beside it: a JSON state file's or the launch settings'.
+    fn is_written_through_pending(self) -> bool {
         matches!(
             self,
-            StateName::Receipt | StateName::State | StateName::DiscFiles
+            StateName::Receipt
+                | StateName::State
+                | StateName::DiscFiles
+                | StateName::LaunchSettings
         )
     }
 }
@@ -201,7 +214,7 @@ pub fn launcher_state_name(name: &str) -> Option<StateName> {
         return Some(kind);
     }
     let pending = name.strip_suffix(PENDING_SUFFIX).and_then(fixed_name);
-    if pending.is_some_and(StateName::is_json_file) {
+    if pending.is_some_and(StateName::is_written_through_pending) {
         return Some(StateName::Pending);
     }
     let random = RANDOM_PREFIXES
@@ -218,11 +231,12 @@ pub fn launcher_state_name(name: &str) -> Option<StateName> {
 /// Whether `name`, directly under `.gdl-launcher/`, is what a fresh install leaves there that no
 /// job goes on with, which a rollback or a recovery removes: one of its stagings, by the name its
 /// rules give one, the pending file of a state file it writes there, or the list of the disc's
-/// files unless `claimed`, the installation's, as it is beside a receipt, under the journal of a
-/// publish, or beside the journal of an update or of a change to an expansion.
+/// files or the launch settings unless `claimed`, the installation's, as they are beside a
+/// receipt, under the journal of a publish, or beside the journal of an update or of a change to
+/// an expansion.
 pub(crate) fn is_install_leftover(name: &str, claimed: bool) -> bool {
     is_staging_name(INSTALL_STAGING_PREFIX, name)
-        || (name == DISC_FILES && !claimed)
+        || (CLAIMABLE_STATE_FILES.contains(&name) && !claimed)
         || name
             .strip_suffix(PENDING_SUFFIX)
             .is_some_and(|file| INSTALL_STATE_FILES.contains(&file))
@@ -236,12 +250,13 @@ pub(crate) fn is_install_journal_leftover(name: &str) -> bool {
 
 /// The files among what [`is_install_leftover`] and [`is_install_journal_leftover`] tell, by their
 /// paths in the state folder `state`, in the order they are removed: the list of the disc's files
-/// unless `claimed`, then the pending file of each state file the install writes there and of its
-/// journal. Its stagings, named in part at random, are found by listing the state folder.
+/// and the launch settings unless `claimed`, then the pending file of each state file the install
+/// writes there and of its journal. Its stagings, named in part at random, are found by listing
+/// the state folder.
 pub(crate) fn install_leftover_files(state: &Path, claimed: bool) -> Vec<PathBuf> {
     let mut files = Vec::new();
     if !claimed {
-        files.push(state.join(DISC_FILES));
+        files.extend(CLAIMABLE_STATE_FILES.map(|file| state.join(file)));
     }
     files.extend(INSTALL_STATE_FILES.map(|file| pending_path(&state.join(file))));
     files.push(pending_path(&state.join(JOURNAL_DIR).join(INSTALL_JOURNAL)));
@@ -251,9 +266,10 @@ pub(crate) fn install_leftover_files(state: &Path, claimed: bool) -> Vec<PathBuf
 /// Whether a state folder holding `names`, whose journal folder holds `journal` (`None` when there
 /// is none), is one a fresh install left before its first journal: one that holds nothing but what
 /// an install makes before one, an empty state folder included. Each of `names` must be the lock,
-/// the journal folder or what [`is_install_leftover`] tells, the list of the disc's files among it,
-/// and each name in the journal folder what [`is_install_journal_leftover`] tells. A receipt, a
-/// journal, or any other name, a later launcher's or the player's, makes it no such folder.
+/// the journal folder or what [`is_install_leftover`] tells, the list of the disc's files and the
+/// launch settings among it, and each name in the journal folder what
+/// [`is_install_journal_leftover`] tells. A receipt, a journal, or any other name, a later
+/// launcher's or the player's, makes it no such folder.
 pub(crate) fn abandoned_install(names: &[OsString], journal: Option<&[OsString]>) -> bool {
     let before_journal = |name: &OsString| {
         name.to_str().is_some_and(|name| {
@@ -275,16 +291,19 @@ fn fixed_name(name: &str) -> Option<StateName> {
 }
 
 /// What a refusal keeps of `value`, the value a state file holds under one of its stamp's keys:
-/// its JSON text, cut after [`MAX_SHOWN_CHARS`] characters, since a damaged file may hold anything
-/// there.
+/// its JSON text, cut as [`shown_part`] cuts it.
 fn found(value: Option<&Value>) -> Option<Box<str>> {
-    value.map(|value| {
-        let text = value.to_string();
-        match text.char_indices().nth(MAX_SHOWN_CHARS) {
-            Some((end, _)) => format!("{}...", &text[..end]).into(),
-            None => text.into(),
-        }
-    })
+    value.map(|value| shown_part(&value.to_string()))
+}
+
+/// What a refusal keeps of `text`, what a state file holds where its stamp is read: its first
+/// [`MAX_SHOWN_CHARS`] characters, with `...` after them when there are more, since a damaged file
+/// may hold anything there.
+pub(crate) fn shown_part(text: &str) -> Box<str> {
+    match text.char_indices().nth(MAX_SHOWN_CHARS) {
+        Some((end, _)) => format!("{}...", &text[..end]).into(),
+        None => text.into(),
+    }
 }
 
 /// How a refusal shows what a state file holds under one of its stamp's keys.
@@ -329,8 +348,9 @@ pub(crate) mod tests {
         install_leftover_files, is_install_journal_leftover, is_install_leftover,
         launcher_state_name, stamp_of,
     };
-    use crate::folder::JOURNAL_DIR;
+    use crate::folder::{JOURNAL_DIR, LOCK_FILE, RECEIPT_FILE};
     use crate::install::{DISC_FILES, INSTALL_STAGING_PREFIX};
+    use crate::launch_settings::LAUNCH_SETTINGS;
 
     fn version(text: &str) -> Version {
         Version::parse(text).unwrap_or_else(|error| panic!("{error}"))
@@ -656,9 +676,11 @@ pub(crate) mod tests {
             ("journal", StateName::Journal),
             ("state.json", StateName::State),
             ("disc-files.json", StateName::DiscFiles),
+            ("launch.ini", StateName::LaunchSettings),
             ("receipt.json.pending", StateName::Pending),
             ("state.json.pending", StateName::Pending),
             ("disc-files.json.pending", StateName::Pending),
+            ("launch.ini.pending", StateName::Pending),
             ("install-AbC123xy", StateName::Staging),
             ("stage-AbC123xy", StateName::Staging),
             ("stage-n64-AbC123xy", StateName::Staging),
@@ -738,7 +760,12 @@ pub(crate) mod tests {
                 .expect("a staging folder's name is text");
             assert_eq!(launcher_state_name(name), Some(kind), "{name:?}");
         }
-        for name in ["receipt.json", "state.json", "disc-files.json"] {
+        for name in [
+            "receipt.json",
+            "state.json",
+            "disc-files.json",
+            "launch.ini",
+        ] {
             let pending = pending_path(Path::new(name));
             let pending = pending.to_str().expect("a pending file's name is text");
             assert_eq!(
@@ -788,6 +815,17 @@ pub(crate) mod tests {
                     "disc-files.json.pending",
                     "lock",
                     "receipt.json.pending",
+                ],
+                None,
+                true,
+            ),
+            (
+                "the launch settings beside the list of the disc's files",
+                vec![
+                    "disc-files.json",
+                    "launch.ini",
+                    "launch.ini.pending",
+                    "lock",
                 ],
                 None,
                 true,
@@ -912,8 +950,72 @@ pub(crate) mod tests {
                     "{name}"
                 );
             }
-            // The list of the disc's files is among them only while no installation claims it.
-            assert_eq!(in_state.iter().any(|name| name == DISC_FILES), !claimed);
+            // The list of the disc's files and the launch settings are among them only while no
+            // installation claims them.
+            for file in [DISC_FILES, LAUNCH_SETTINGS] {
+                assert_eq!(in_state.iter().any(|name| name == file), !claimed, "{file}");
+            }
         }
+    }
+
+    #[test]
+    fn launch_ini_and_its_pending_file_are_launcher_names() {
+        assert_eq!(LAUNCH_SETTINGS, "launch.ini");
+        assert_eq!(
+            launcher_state_name(LAUNCH_SETTINGS),
+            Some(StateName::LaunchSettings)
+        );
+        let pending = format!("{LAUNCH_SETTINGS}{PENDING_SUFFIX}");
+        assert_eq!(launcher_state_name(&pending), Some(StateName::Pending));
+        // Only those names, in exactly that letter case: anything else beside them is a later
+        // launcher's or the player's.
+        for name in [
+            "Launch.ini",
+            "LAUNCH.INI",
+            "launch.ini.tmp",
+            "launch.ini.pending.pending",
+            "launch.ini.bak",
+            "launch",
+            "launch.json",
+        ] {
+            assert_eq!(launcher_state_name(name), None, "{name:?}");
+        }
+        assert!(
+            FIXED_NAMES.contains(&(LAUNCH_SETTINGS, StateName::LaunchSettings)),
+            "{FIXED_NAMES:?}"
+        );
+    }
+
+    #[test]
+    fn an_unclaimed_launch_ini_is_an_install_leftover() {
+        let pending = format!("{LAUNCH_SETTINGS}{PENDING_SUFFIX}");
+        // Written in the same step as the list of the disc's files, before the receipt, it goes
+        // with that list: a leftover until something claims it for the installation, and its
+        // pending file a leftover always.
+        assert!(is_install_leftover(LAUNCH_SETTINGS, false));
+        assert!(!is_install_leftover(LAUNCH_SETTINGS, true));
+        assert!(is_install_leftover(&pending, false));
+        assert!(is_install_leftover(&pending, true));
+
+        let state = Path::new("state");
+        let unclaimed = install_leftover_files(state, false);
+        assert!(
+            unclaimed.contains(&state.join(LAUNCH_SETTINGS)),
+            "{unclaimed:?}"
+        );
+        assert!(unclaimed.contains(&state.join(&pending)), "{unclaimed:?}");
+        let claimed = install_leftover_files(state, true);
+        assert!(
+            !claimed.contains(&state.join(LAUNCH_SETTINGS)),
+            "{claimed:?}"
+        );
+        assert!(claimed.contains(&state.join(&pending)), "{claimed:?}");
+
+        // A state folder that holds it, its pending file and the lock alone is one an install
+        // left before its first journal; beside a receipt it is the installation's.
+        let left = listed(&[LAUNCH_SETTINGS, &pending, LOCK_FILE]);
+        assert!(abandoned_install(&left, None));
+        let installed = listed(&[LAUNCH_SETTINGS, LOCK_FILE, RECEIPT_FILE]);
+        assert!(!abandoned_install(&installed, None));
     }
 }
