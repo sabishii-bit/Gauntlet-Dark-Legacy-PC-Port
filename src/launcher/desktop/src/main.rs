@@ -6,6 +6,7 @@
 #[path = "../front_end_guard.rs"]
 mod front_end_guard;
 
+mod automatic;
 mod check;
 mod commands;
 mod dialogs;

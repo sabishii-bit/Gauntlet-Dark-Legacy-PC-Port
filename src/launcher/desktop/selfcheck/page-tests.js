@@ -2896,6 +2896,37 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
     }
   });
 
+  await test("task.an_automatic_update_says_the_game_follows", async () => {
+    const view = states.find(value => value.id === "w3-automatic-update");
+    equal(view.session.hint, "automaticUpdate");
+    const before = ipc.calls().length;
+    await window.gdlCheck.show(view);
+    equal(router.current().id, "w3");
+    const line = document.getElementById("w3-automatic");
+    assert(line && !line.closest("[hidden]"), "The automatic update does not say the game follows");
+    equal(line.textContent, words("page.w3.automatic"));
+    const title = root().querySelector("h1");
+    assert(title.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING,
+      "The line does not follow the title");
+    equal(root().querySelectorAll("#w3-automatic").length, 1);
+    assert(control("w3-stop"), "The automatic update lost its Stop");
+    equal(window.gdlCheck.missingStrings(), []);
+    // Progress keeps the line where it is.
+    store.jobEvent({ kind: "progress", done: 7, total: 10, unit: "bytes" });
+    await settled();
+    equal(document.getElementById("w3-automatic"), line);
+    // An update the player started says nothing of the game.
+    await window.gdlCheck.show(states.find(value => value.id === "w3-update-download"));
+    equal(document.getElementById("w3-automatic"), null);
+    // Ended, the update no longer promises the game: a kept change never starts it.
+    const ended = copy(view);
+    ended.events.push({ kind: "finished", outcome: "cancelled", changes: "kept", result: null, error: null });
+    await window.gdlCheck.show(ended);
+    equal(document.getElementById("w3-automatic"), null);
+    assert(root().textContent.includes(words("changes.kept")), "The kept change is not reported");
+    equal(ipc.calls().length, before);
+  });
+
   await test("task.progress_announcements_wait_for_both_the_step_and_the_time_gap", async () => {
     let clock = 0;
     await controlled(install, async () => null, async ({ sync, announcements }) => {

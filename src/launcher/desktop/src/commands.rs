@@ -30,10 +30,12 @@ use serde_json::Value;
 use tauri::ipc::Channel;
 use tauri::{Emitter, Manager, Runtime, State, WebviewWindow};
 
+use crate::automatic::{AutomaticEffects, AutomaticJob, NativeEffects};
 use crate::dialogs::{Dialogs, RefusingDialogs};
 use crate::events::{ChannelSink, CopyStart, HandOver, UPDATE_STATUS, WindowJob, queue_hand_over};
 use crate::frame::{Frame, WindowFrame};
 use crate::opening::{self, Opening, RefusingOpening};
+use crate::window::{WindowSlot, WorkKind, WorkReservation};
 
 pub(crate) const COMMANDS: [&str; 36] = [
     "session_open",
@@ -111,6 +113,7 @@ pub(crate) struct Services {
     hand_over: Option<Arc<dyn HandOver>>,
     game_window: Option<Arc<dyn crate::window::GameWindow>>,
     frame: Option<Arc<dyn Frame>>,
+    automatic: Option<Arc<dyn AutomaticEffects>>,
     jobs: Arc<Mutex<Jobs>>,
     preferences: Arc<Mutex<()>>,
     update_started: AtomicBool,
@@ -136,6 +139,7 @@ impl Services {
             hand_over: None,
             game_window: None,
             frame: None,
+            automatic: None,
             jobs: Arc::new(Mutex::new(Jobs::default())),
             preferences: Arc::new(Mutex::new(())),
             update_started: AtomicBool::new(false),
@@ -181,6 +185,71 @@ impl Services {
             ))
         })
     }
+
+    /// An automatic run's effects, for a run whose window would be built with `args`.
+    pub(crate) fn automatic<R: Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+        args: WindowArgs,
+    ) -> Arc<dyn AutomaticEffects> {
+        self.automatic
+            .clone()
+            .unwrap_or_else(|| Arc::new(NativeEffects::new(app.clone(), args)))
+    }
+
+    /// Gives the automatic run's effects in place of the running program's.
+    #[cfg(test)]
+    pub(crate) fn with_automatic(mut self, effects: Arc<dyn AutomaticEffects>) -> Self {
+        self.automatic = Some(effects);
+        self
+    }
+
+    /// Starts an automatic run's update from its plan, `plan_id` for `folder`, before the window
+    /// that shows it is built, so that the page finds the job running when it first reads the
+    /// session; `job` decides what its end does.
+    pub(crate) fn start_automatic_update<R: Runtime>(
+        &self,
+        app: &tauri::AppHandle<R>,
+        plan_id: &str,
+        folder: &str,
+        job: Arc<AutomaticJob>,
+    ) -> Result<String, LauncherError> {
+        let mut jobs = lock(&self.jobs);
+        jobs.remember(plan_id, folder);
+        let slot = app.state::<Arc<WindowSlot>>().inner().clone();
+        let work = slot.reserve_before_window(
+            WorkKind::Job,
+            self.game_window(app),
+            self.session.log().clone(),
+        )?;
+        // The page attaches its own channel when it reads the session; until then nothing listens.
+        let sink = Arc::new(ChannelSink::automatic(
+            |_| true,
+            job_window(app, self.session.log().clone(), work, slot),
+            self.hand_over(app),
+            self.session.log().clone(),
+            folder.into(),
+            job,
+        ));
+        jobs.start(&self.session, plan_id, sink)
+    }
+}
+
+/// A job's window effects, through the window slot that admitted its `work`.
+fn job_window<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    log: Arc<gdl_session::log::LauncherLog>,
+    work: Arc<WorkReservation>,
+    slot: Arc<WindowSlot>,
+) -> Arc<WindowJob<R>> {
+    let closing_app = app.clone();
+    Arc::new(WindowJob::new(
+        app.clone(),
+        log,
+        work,
+        move || crate::window::close_after_job(&closing_app),
+        move || slot.cancel_close(),
+    ))
 }
 
 #[derive(Default)]
@@ -196,6 +265,50 @@ impl Jobs {
         if self.plans.len() > MAX_PLANS {
             self.plans.pop_front();
         }
+    }
+
+    /// The folder remembered with the plan `plan_id`.
+    fn folder(&self, plan_id: &str) -> Result<String, LauncherError> {
+        self.plans
+            .iter()
+            .find(|(id, _)| id == plan_id)
+            .map(|(_, folder)| folder.clone())
+            .ok_or_else(|| {
+                problem(SessionError::PlanUnknown {
+                    plan: plan_id.into(),
+                })
+            })
+    }
+
+    /// Starts the plan `plan_id`'s job with `sink` as the active one. The plan is forgotten once
+    /// its job starts, or once a failed start has consumed it; a busy slot keeps it.
+    fn start(
+        &mut self,
+        session: &Session,
+        plan_id: &str,
+        sink: Arc<ChannelSink>,
+    ) -> Result<String, LauncherError> {
+        let index = self
+            .plans
+            .iter()
+            .position(|(id, _)| id == plan_id)
+            .ok_or_else(|| {
+                problem(SessionError::PlanUnknown {
+                    plan: plan_id.into(),
+                })
+            })?;
+        let job_id = match session.start(plan_id, sink.clone()) {
+            Ok(job_id) => job_id,
+            Err(error) => {
+                if error.rule != "jobRunning" {
+                    self.plans.remove(index);
+                }
+                return Err(error);
+            }
+        };
+        self.plans.remove(index);
+        self.active = Some((job_id.clone(), sink));
+        Ok(job_id)
     }
 }
 
@@ -545,44 +658,17 @@ async fn job_start<R: Runtime>(
     let hand_over = s.hand_over(window.app_handle());
     off_thread(&s.session, move |s| {
         let mut jobs = lock(&jobs);
-        let index = jobs
-            .plans
-            .iter()
-            .position(|(id, _)| id == &plan_id)
-            .ok_or_else(|| {
-                problem(SessionError::PlanUnknown {
-                    plan: plan_id.clone(),
-                })
-            })?;
-        let work = slot.reserve(crate::window::WorkKind::Job, game_window, s.log().clone())?;
-        let closing_app = app.clone();
-        let kept_slot = slot.clone();
-        let job_window = Arc::new(WindowJob::new(
-            app,
-            s.log().clone(),
-            work,
-            move || crate::window::close_after_job(&closing_app),
-            move || kept_slot.cancel_close(),
-        ));
+        let folder = jobs.folder(&plan_id)?;
+        let work = slot.reserve(WorkKind::Job, game_window, s.log().clone())?;
         let sink = Arc::new(ChannelSink::new(
             move |event| events.send(event.clone()).is_ok(),
-            job_window,
+            job_window(&app, s.log().clone(), work, slot),
             hand_over,
             s.log().clone(),
-            jobs.plans[index].1.clone(),
+            folder,
         ));
-        let job_id = match s.start(&plan_id, sink.clone()) {
-            Ok(job_id) => job_id,
-            Err(error) => {
-                // A busy slot retains its plan; a failed worker start has already consumed it.
-                if error.rule != "jobRunning" {
-                    jobs.plans.remove(index);
-                }
-                return Err(error);
-            }
-        };
-        jobs.plans.remove(index);
-        jobs.active = Some((job_id.clone(), sink));
+        // A busy slot retains its plan; a failed worker start has already consumed it.
+        let job_id = jobs.start(s, &plan_id, sink)?;
         Ok(Started { job_id })
     })
     .await?
@@ -1288,6 +1374,7 @@ mod tests {
             match kind {
                 CopyStart::Installed => self.session.hand_over_installed_launcher(root),
                 CopyStart::AfterUpdate => self.session.hand_over(root),
+                CopyStart::PlayAfterUpdate => self.session.hand_over_and_play(root),
             }
         }
 

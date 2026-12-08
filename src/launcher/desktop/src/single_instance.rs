@@ -14,13 +14,19 @@ use gdl_session::window_args::WindowArgs;
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
-/// A lingering predecessor still owns the native instance, so this run must bypass it.
+/// A lingering predecessor still owns the native instance, so this run must bypass it. An automatic
+/// start bypasses it too: a launcher window already running would take the forwarded start, and
+/// this process would leave without starting the game it was handed.
 pub(crate) fn enabled(args: &WindowArgs, hint: &StartHint) -> bool {
     !args.check_window
         && args.preview.is_none()
         && !matches!(
             hint,
             StartHint::AfterUpdate(after) if matches!(after.previous, Previous::Lingering(_))
+        )
+        && !matches!(
+            hint,
+            StartHint::AutomaticRun | StartHint::AutomaticUpdate | StartHint::PlayAfterUpdate(_)
         )
 }
 
@@ -515,6 +521,8 @@ mod tests {
         let plain = WindowArgs::default();
         assert!(enabled(&plain, &StartHint::None));
         assert!(enabled(&plain, &StartHint::GameStopped));
+        assert!(!enabled(&plain, &StartHint::AutomaticRun));
+        assert!(!enabled(&plain, &StartHint::AutomaticUpdate));
         for previous in [
             Previous::Gone,
             Previous::Newer,
@@ -535,6 +543,15 @@ mod tests {
                 enabled(&plain, &hint),
                 !matches!(previous, Previous::Lingering(_))
             );
+            // The copy an automatic update started never registers, whatever became of the old.
+            assert!(!enabled(
+                &plain,
+                &StartHint::PlayAfterUpdate(AfterUpdate {
+                    previous,
+                    swept: None,
+                    waited_from: Instant::now(),
+                })
+            ));
             assert!(!enabled(
                 &WindowArgs {
                     check_window: true,

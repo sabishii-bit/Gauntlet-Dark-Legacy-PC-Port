@@ -793,6 +793,8 @@ fn task_states() -> Vec<PageState> {
         ("w3-install-past-commit", JobKind::Install, "publish"),
         ("w3-update-download", JobKind::Update, "download"),
         ("w3-update-swap", JobKind::Update, "swap"),
+        // The update an automatic run applies on the scroll before the game starts.
+        ("w3-automatic-update", JobKind::Update, "download"),
         ("w3-recover", JobKind::Recover, "recoverInstall"),
         ("w3-expansion-install", JobKind::ExpansionInstall, "unpack"),
         ("w3-expansion-cleanup", JobKind::ExpansionInstall, "cleanup"),
@@ -858,6 +860,9 @@ fn task_states() -> Vec<PageState> {
                 closing: Some(true),
                 ..PageUi::default()
             });
+        }
+        if id == "w3-automatic-update" {
+            state.session.hint = "automaticUpdate";
         }
         if kind == JobKind::Install {
             state.install_plan = Some(install_plan());
@@ -2359,6 +2364,7 @@ mod tests {
             "w3-install-past-commit",
             "w3-update-download",
             "w3-update-swap",
+            "w3-automatic-update",
             "w3-hold-game",
             "w3-hold-lock",
             "w3-recover",

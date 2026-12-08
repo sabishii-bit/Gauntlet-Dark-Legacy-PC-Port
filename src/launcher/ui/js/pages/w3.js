@@ -192,6 +192,12 @@ export function render({ job, session, ui = {}, confirm, bridge = ipc, navigate 
   const title = word(job ? `page.w3.title.${job.kind}` : "page.w3.name",
     { tag: "h1", id: "w3-title", className: "gdl-title", size: 42 });
   body.append(title);
+  // While the update an automatic run started is under way, the game follows it; its end says what came of it.
+  if (session?.hint === "automaticUpdate" && job && !job.finished && session.job?.jobId === job.jobId) {
+    const automatic = line("page.w3.automatic", {}, false);
+    automatic.id = "w3-automatic";
+    body.append(automatic);
+  }
   if (job?.folder != null) body.append(line("page.w3.folder", { folder: A.path(job.folder) }));
   const list = phases(job?.kind, job?.phases ?? [], job?.phase?.id);
   const phase = el("p", { id: "w3-phase", class: "gdl-ink gdl-body gdl-floor" });

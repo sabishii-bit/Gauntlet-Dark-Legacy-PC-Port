@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use gdl_release::Version;
+use gdl_session::automatic::AfterAutomaticJob;
 use gdl_session::error::LauncherError;
 use gdl_session::job::{JobEvent, JobResult, JobSink, Unit};
 use gdl_session::log::{LauncherLog, Level};
@@ -11,6 +13,7 @@ use gdl_session::view::message::InstallChanged;
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
+use crate::automatic::AutomaticJob;
 use crate::window::WINDOW_LABEL;
 
 pub(crate) const INSTALL_CHANGED: &str = "install-changed";
@@ -20,11 +23,13 @@ pub(crate) const CLOSING: &str = "closing";
 /// Tauri's taskbar count is a percentage, independent of the job's byte units.
 const TASKBAR_TOTAL: f64 = 100.0;
 
-/// Both copies wait for this process; only an update's replacement performs its recovery sweep.
+/// Every copy waits for this process; only an update's replacement performs its recovery sweep,
+/// and the replacement an automatic update put in place then plays.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CopyStart {
     AfterUpdate,
     Installed,
+    PlayAfterUpdate,
 }
 
 /// Process effects run on the window thread and can be recorded without starting a program.
@@ -72,6 +77,53 @@ pub(crate) fn queue_hand_over(
     }))
 }
 
+/// Queues an automatic update's end that plays from this process, after the finished event was
+/// delivered, as a hand-over is queued.
+fn queue_play(
+    steps: Arc<dyn HandOver>,
+    log: Arc<LauncherLog>,
+    job: Arc<AutomaticJob>,
+    root: PathBuf,
+    hold: Option<Version>,
+    completed: impl FnOnce(Result<(), LauncherError>) + Send + 'static,
+) -> Result<(), LauncherError> {
+    let scheduled = steps.clone();
+    steps.dispatch(Box::new(move || {
+        completed(crate::automatic::job_ended(
+            scheduled.as_ref(),
+            &job,
+            &log,
+            &root,
+            hold.as_ref(),
+        ));
+    }))
+}
+
+/// What a finished job leaves this process to do.
+enum Ending {
+    /// Nothing more: the window stays on the job's end.
+    Stay,
+    /// Starts the installation's launcher copy, then leaves.
+    HandOver(CopyStart),
+    /// Starts the game for an automatic update's job, holding the release back first when given,
+    /// then leaves.
+    Play {
+        job: Arc<AutomaticJob>,
+        hold: Option<Version>,
+    },
+    /// Keeps an automatic update's half-changed installation without playing: the window stays,
+    /// or, with none to stay, the process leaves.
+    Keep,
+}
+
+impl Ending {
+    /// Whether the process leaves once the ending is carried out, so the window is neither closed
+    /// nor kept open for it in the meantime.
+    fn leaves(&self) -> bool {
+        matches!(self, Self::HandOver(_) | Self::Play { .. })
+    }
+}
+
 fn needs_hand_over(event: &JobEvent) -> bool {
     matches!(
         event,
@@ -110,6 +162,8 @@ pub(crate) trait JobWindow: Send + Sync {
     fn keep_open(&self);
     fn finished(&self, hand_over: bool);
     fn handed_over(&self);
+    /// Whether a window stands to show the job's end.
+    fn present(&self) -> bool;
 }
 
 /// Uses the current main window even when the page that began the job has been recreated.
@@ -179,6 +233,10 @@ impl<R: Runtime> JobWindow for WindowJob<R> {
     fn handed_over(&self) {
         self.work.retain_until_exit();
     }
+
+    fn present(&self) -> bool {
+        self.app.get_webview_window(WINDOW_LABEL).is_some()
+    }
 }
 
 fn progress_bar(state: Taskbar) -> ProgressBarState {
@@ -209,6 +267,8 @@ struct Shared {
     hand_over: Arc<dyn HandOver>,
     log: Arc<LauncherLog>,
     folder: String,
+    /// An automatic run's update, whose end plays the game or hands over to play.
+    automatic: Option<Arc<AutomaticJob>>,
     state: Mutex<DeliveryState>,
 }
 
@@ -235,6 +295,30 @@ impl ChannelSink {
         log: Arc<LauncherLog>,
         folder: String,
     ) -> Self {
+        Self::with_ending(channel, window, hand_over, log, folder, None)
+    }
+
+    /// The sink of an automatic run's update, whose end plays the game from this process, hands
+    /// over to the new copy to play, or keeps the window, as `job` decides.
+    pub(crate) fn automatic(
+        channel: impl Fn(&JobEvent) -> bool + Send + Sync + 'static,
+        window: Arc<dyn JobWindow>,
+        hand_over: Arc<dyn HandOver>,
+        log: Arc<LauncherLog>,
+        folder: String,
+        job: Arc<AutomaticJob>,
+    ) -> Self {
+        Self::with_ending(channel, window, hand_over, log, folder, Some(job))
+    }
+
+    fn with_ending(
+        channel: impl Fn(&JobEvent) -> bool + Send + Sync + 'static,
+        window: Arc<dyn JobWindow>,
+        hand_over: Arc<dyn HandOver>,
+        log: Arc<LauncherLog>,
+        folder: String,
+        automatic: Option<Arc<AutomaticJob>>,
+    ) -> Self {
         Self {
             channel: Box::new(channel),
             failed: AtomicBool::new(false),
@@ -243,6 +327,7 @@ impl ChannelSink {
                 hand_over,
                 log,
                 folder,
+                automatic,
                 state: Mutex::new(DeliveryState {
                     finished: false,
                     delivered: false,
@@ -301,12 +386,13 @@ impl ChannelSink {
 
 impl JobSink for ChannelSink {
     fn send(&self, event: &JobEvent) {
+        let ending = self.shared.ending(event);
         let (taskbar, finished, job) = {
             let mut state = lock(&self.shared.state);
             if state.finished {
                 return;
             }
-            let taskbar = state.observe(event);
+            let taskbar = state.observe(event, ending.leaves());
             (taskbar, state.finished, state.job.clone())
         };
         if !self.failed.load(Ordering::Acquire)
@@ -331,28 +417,45 @@ impl JobSink for ChannelSink {
                 state.delivered = true;
                 (state.take_close(), state.take_keep_open())
             };
-            self.shared.window.finished(needs_hand_over(event));
-            if needs_hand_over(event) {
-                let shared = self.shared.clone();
-                if let Err(error) = queue_hand_over(
+            self.shared.window.finished(ending.leaves());
+            let shared = self.shared.clone();
+            let completed = move |result: Result<(), LauncherError>| {
+                if result.is_err() {
+                    shared.keep_open_when_finished();
+                } else {
+                    shared.window.handed_over();
+                }
+            };
+            let queued = match ending {
+                Ending::HandOver(kind) => queue_hand_over(
                     self.shared.hand_over.clone(),
                     self.shared.log.clone(),
                     PathBuf::from(&self.shared.folder),
-                    CopyStart::AfterUpdate,
-                    move |result| {
-                        if result.is_err() {
-                            shared.keep_open_when_finished();
-                        } else {
-                            shared.window.handed_over();
-                        }
-                    },
-                ) {
-                    self.shared.log.line(
-                        Level::Error,
-                        &format!("Queueing the hand-over failed: {}", error.detail),
-                    );
-                    self.shared.keep_open_when_finished();
+                    kind,
+                    completed,
+                )
+                .map_err(|error| ("hand-over", error)),
+                Ending::Play { job, hold } => queue_play(
+                    self.shared.hand_over.clone(),
+                    self.shared.log.clone(),
+                    job,
+                    PathBuf::from(&self.shared.folder),
+                    hold,
+                    completed,
+                )
+                .map_err(|error| ("automatic play", error)),
+                Ending::Keep => {
+                    self.shared.leave_if_windowless();
+                    Ok(())
                 }
+                Ending::Stay => Ok(()),
+            };
+            if let Err((what, error)) = queued {
+                self.shared.log.line(
+                    Level::Error,
+                    &format!("Queueing the {what} failed: {}", error.detail),
+                );
+                self.shared.keep_open_when_finished();
             }
             if close {
                 self.shared.window.close_if_asked();
@@ -365,6 +468,24 @@ impl JobSink for ChannelSink {
 }
 
 impl Shared {
+    /// What `event` leaves this process to do when it is the job's last: an ordinary job hands
+    /// over when its result says so; an automatic update's does as its run decides.
+    fn ending(&self, event: &JobEvent) -> Ending {
+        match &self.automatic {
+            None if needs_hand_over(event) => Ending::HandOver(CopyStart::AfterUpdate),
+            None => Ending::Stay,
+            Some(job) => match job.after(event) {
+                Some(AfterAutomaticJob::HandOver) => Ending::HandOver(CopyStart::PlayAfterUpdate),
+                Some(AfterAutomaticJob::Play { hold }) => Ending::Play {
+                    job: job.clone(),
+                    hold,
+                },
+                Some(AfterAutomaticJob::Keep) => Ending::Keep,
+                None => Ending::Stay,
+            },
+        }
+    }
+
     /// A failed hand-over cannot re-enable closing while its old job still looks unfinished.
     fn keep_open_when_finished(&self) {
         let keep = {
@@ -374,6 +495,29 @@ impl Shared {
         };
         if keep {
             self.window.keep_open();
+        }
+        self.leave_if_windowless();
+    }
+
+    /// An automatic update whose window could not be built, and whose end leaves nothing to start,
+    /// would otherwise keep a process no one can see or close: it leaves, as a hand-over does.
+    fn leave_if_windowless(&self) {
+        if self.automatic.is_some() && !self.window.present() {
+            self.log.line(
+                Level::Warn,
+                "The automatic update's end has no window to show it; leaving",
+            );
+            let steps = self.hand_over.clone();
+            let queued = self.hand_over.dispatch(Box::new(move || {
+                steps.flush_log();
+                steps.exit();
+            }));
+            if let Err(error) = queued {
+                self.log.line(
+                    Level::Error,
+                    &format!("Queueing the exit failed: {}", error.detail),
+                );
+            }
         }
     }
 }
@@ -397,7 +541,8 @@ impl DeliveryState {
         }
     }
 
-    fn observe(&mut self, event: &JobEvent) -> Option<Taskbar> {
+    /// Follows `event`; `leaves` tells whether a last event's ending leaves the process.
+    fn observe(&mut self, event: &JobEvent, leaves: bool) -> Option<Taskbar> {
         match event {
             JobEvent::Started { job_id, .. } => {
                 self.job = Some(job_id.clone());
@@ -427,7 +572,7 @@ impl DeliveryState {
             JobEvent::Resumed => self.held = false,
             JobEvent::Finished { .. } => {
                 self.finished = true;
-                self.hand_over = needs_hand_over(event);
+                self.hand_over = leaves;
                 self.held = false;
                 self.progress = Taskbar::None;
             }
@@ -574,6 +719,10 @@ mod tests {
         }
 
         fn handed_over(&self) {}
+
+        fn present(&self) -> bool {
+            true
+        }
     }
 
     fn started() -> JobEvent {

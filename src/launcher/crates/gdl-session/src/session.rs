@@ -78,6 +78,14 @@ pub enum StartHint {
     None,
     AfterUpdate(AfterUpdate),
     GameStopped,
+    /// A plain start of the game, handed to the launcher, which has yet to decide whether to play,
+    /// update or open its window; a window it opens without updating shows as an ordinary start.
+    AutomaticRun,
+    /// An automatic run updating the installation on the scroll before it plays.
+    AutomaticUpdate,
+    /// The copy an automatic update put in place, which plays; its window opens only when the game
+    /// cannot be started, and then shows the hand-over as `AfterUpdate` does.
+    PlayAfterUpdate(AfterUpdate),
 }
 
 /// Receives the final state of a game started by this session, outside the session's locks.
@@ -130,7 +138,7 @@ pub struct Session {
     home: PathBuf,
     own_path: Option<PathBuf>,
     args: WindowArgs,
-    hint: StartHint,
+    hint: Mutex<StartHint>,
     expansions_override: Mutex<Option<bool>>,
     opened: Mutex<Option<(PathBuf, StartedBy)>>,
     given: Mutex<GivenPaths>,
@@ -185,7 +193,7 @@ impl Session {
             home: env.home,
             own_path: env.own_path,
             args: args.clone(),
-            hint,
+            hint: Mutex::new(hint),
             expansions_override: Mutex::new(None),
             opened: Mutex::new(None),
             given: Mutex::new(GivenPaths::default()),
@@ -256,10 +264,13 @@ impl Session {
         let prefs = self.shared.prefs.read();
         let expansions_shown =
             lock(&self.expansions_override).unwrap_or_else(|| prefs.expansions_shown());
-        let (hint, after_update) = match &self.hint {
-            StartHint::None => ("none", None),
+        let (hint, after_update) = match &*lock(&self.hint) {
+            StartHint::None | StartHint::AutomaticRun => ("none", None),
             StartHint::GameStopped => ("gameStopped", None),
-            StartHint::AfterUpdate(result) => ("afterUpdate", Some(AfterUpdateView::from(result))),
+            StartHint::AutomaticUpdate => ("automaticUpdate", None),
+            StartHint::AfterUpdate(result) | StartHint::PlayAfterUpdate(result) => {
+                ("afterUpdate", Some(AfterUpdateView::from(result)))
+            }
         };
         Ok(SessionView {
             launcher: self.launcher.clone(),
@@ -617,6 +628,58 @@ impl Session {
             .ok_or_else(|| problem(SessionError::NoRuntime))?;
         gdl_install::hand_over(root.as_path(), platform, Some(&self.environment))
             .map_err(|error| LauncherError::installed_launcher(&error))
+    }
+
+    /// Starts the installation's launcher copy that an automatic update put in place, which plays
+    /// once this launcher has gone, with the captured startup environment.
+    pub fn hand_over_and_play(&self, root: &Path) -> Result<u32, LauncherError> {
+        let root = checked(root)?;
+        self.check_given(root.as_path())?;
+        let platform = self
+            .shared
+            .platform
+            .ok_or_else(|| problem(SessionError::NoRuntime))?;
+        gdl_install::hand_over_and_play(root.as_path(), platform, Some(&self.environment))
+            .map_err(|error| LauncherError::installed_launcher(&error))
+    }
+
+    /// Starts the game of the installation at `folder`, a folder the program gave, as an automatic
+    /// run plays: as Play starts it, its output captured and the startup environment given, but
+    /// neither watched nor waited for, since the launcher leaves once it has started. The caller
+    /// may let the process go.
+    pub fn play(&self, folder: &Path) -> Result<gdl_install::GameProcess, LauncherError> {
+        let folder = checked(folder)?;
+        self.check_given(folder.as_path())?;
+        let installation =
+            InstallFolder::at(folder.as_path()).map_err(|error| LauncherError::folder(&error))?;
+        let game = gdl_install::launch(
+            &installation,
+            &self.shared.running,
+            &gdl_install::LaunchOptions { capture: true },
+            &self.environment,
+        )
+        .map_err(|error| LauncherError::launch(&error))?;
+        self.shared.log.line(
+            Level::Info,
+            &format!(
+                "Game started without a window: pid {}; folder {}; kept in job: {}",
+                game.id(),
+                installation.root().display(),
+                game.kept_in_job
+            ),
+        );
+        Ok(game)
+    }
+
+    /// Names why the window opens when the run decides it only after the session began: an
+    /// automatic run that updates on the scroll. The window built after it reads the new hint.
+    pub fn set_start_hint(&self, hint: StartHint) {
+        *lock(&self.hint) = hint;
+    }
+
+    /// The session's clock, by which it writes the times it records.
+    pub fn now(&self) -> SystemTime {
+        (self.shared.now)()
     }
 
     /// Starts a known installation's copy only while the current actions still offer it.
@@ -2355,6 +2418,110 @@ pub(crate) mod tests {
             );
         }
 
+        #[test]
+        fn a_hand_over_to_play_refuses_unparsed_and_ungiven_paths() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().join("chosen");
+            let session = session(dir.path(), &root);
+            for path in ["", "relative", r"\\?\C:\game"] {
+                assert_eq!(
+                    session
+                        .hand_over_and_play(Path::new(path))
+                        .unwrap_err()
+                        .rule,
+                    "pathRefused"
+                );
+            }
+            assert_eq!(
+                session.hand_over_and_play(&root).unwrap_err().rule,
+                "pathNotGiven"
+            );
+        }
+
+        #[cfg(feature = "test-hooks")]
+        #[test]
+        fn a_hand_over_to_play_starts_the_copy_with_the_play_option() {
+            use gdl_install::{PLAY_AFTER_UPDATE_OPTION, with_handover_starter};
+
+            let dir = tempfile::tempdir().unwrap();
+            let root = installed(&dir.path().join("installed")).root;
+            let program = root.join(gdl_install::installed_launcher_name(platform()));
+            let mut inputs = env(dir.path());
+            inputs.environment = vec![("ONLY_CAPTURED".into(), "yes".into())];
+            let mut session = Session::new(inputs, &WindowArgs::default(), StartHint::None);
+            session.given(&root);
+            let expected_root = root.clone();
+            let pid = with_handover_starter(
+                move |command| {
+                    assert_eq!(command.get_program(), program.as_os_str());
+                    assert_eq!(command.get_current_dir(), Some(expected_root.as_path()));
+                    let args: Vec<_> = command.get_args().map(OsString::from).collect();
+                    assert_eq!(
+                        args,
+                        [
+                            OsString::from(PLAY_AFTER_UPDATE_OPTION),
+                            std::process::id().to_string().into()
+                        ]
+                    );
+                    Ok(4242)
+                },
+                || session.hand_over_and_play(&root),
+            )
+            .unwrap();
+            assert_eq!(pid, 4242);
+            let error = with_handover_starter(
+                |_| {
+                    Err(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        "synthetic missing copy",
+                    ))
+                },
+                || session.hand_over_and_play(&root),
+            )
+            .unwrap_err();
+            assert_eq!(error.rule, "notOffered");
+            Arc::get_mut(&mut session.shared).unwrap().platform = None;
+            with_handover_starter(
+                |_| panic!("a platformless session must not start a copy"),
+                || assert!(session.hand_over_and_play(&root).is_err()),
+            );
+        }
+
+        #[test]
+        fn an_automatic_start_shows_the_hint_its_run_names() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = dir.path().join("game");
+            installed(&folder);
+            let session = Session::new(
+                env(dir.path()),
+                &WindowArgs {
+                    directory: Some(folder.clone()),
+                    ..WindowArgs::default()
+                },
+                StartHint::AutomaticRun,
+            );
+            // A run yet to decide, and a window it opens without updating, show as ordinary.
+            let opened = session.open().unwrap();
+            assert_eq!((opened.hint, opened.after_update), ("none", None));
+            session.set_start_hint(StartHint::AutomaticUpdate);
+            let opened = session.open().unwrap();
+            assert_eq!(
+                (opened.hint, opened.after_update),
+                ("automaticUpdate", None)
+            );
+            let after = AfterUpdate {
+                previous: Previous::Gone,
+                swept: None,
+                waited_from: Instant::now(),
+            };
+            let expected = AfterUpdateView::from(&after);
+            session.set_start_hint(StartHint::PlayAfterUpdate(after));
+            let opened = session.open().unwrap();
+            assert_eq!(opened.hint, "afterUpdate");
+            assert_eq!(opened.after_update, Some(expected));
+            assert_eq!(session.now(), now());
+        }
+
         fn later(folder: &Path) -> InstallFixture {
             let fixture = installed(folder);
             fixture
@@ -3302,6 +3469,58 @@ pub(crate) mod tests {
                 Some(gdl_install::utc_text(now()).as_str())
             );
             assert_eq!(used.state, KnownState::Installed);
+        }
+
+        #[test]
+        fn a_play_without_a_window_starts_the_game_once_and_never_watches_it() {
+            let case = Case::new(Duration::ZERO, 0);
+            let game = case.session.play(&case.fixture.root).unwrap();
+            assert_ne!(game.id(), 0);
+            let log = game
+                .log
+                .clone()
+                .expect("an automatic start captures the game's output");
+            assert!(game.wait().unwrap().success());
+            let record = StandInRecord::read(&case.record).unwrap();
+            assert_eq!(record.folder, case.fixture.root);
+            assert_eq!(record.args.len(), 1);
+            assert_eq!(
+                record.values_named(gdl_install::STARTED_BY_LAUNCHER),
+                [case.session.shared.running.to_string()]
+            );
+            assert_eq!(log.parent(), Some(case.logs().as_path()));
+            assert!(fs::read_to_string(&log).unwrap().contains(STAND_IN_OUTPUT));
+            // Nothing watches it: the session never saw a game, and the record was not touched.
+            assert_eq!(case.session.game_status(), GameState::default());
+            assert!(lock(&case.ended.states).is_empty());
+            assert!(
+                case.session
+                    .shared
+                    .prefs
+                    .read()
+                    .installations
+                    .iter()
+                    .all(|entry| entry.last_used.is_none())
+            );
+        }
+
+        #[test]
+        fn a_play_without_a_window_refuses_what_play_refuses() {
+            let case = Case::new(Duration::ZERO, 0);
+            for folder in ["relative", "", r"\\?\C:\game"] {
+                assert_eq!(
+                    case.session.play(Path::new(folder)).unwrap_err().rule,
+                    "pathRefused"
+                );
+            }
+            let other = installed(&case.dir.path().join("other")).root;
+            assert_eq!(case.session.play(&other).unwrap_err().rule, "pathNotGiven");
+            fs::remove_file(case.fixture.root.join(platform().executable())).unwrap();
+            assert_eq!(
+                case.session.play(&case.fixture.root).unwrap_err().rule,
+                "gameMissing"
+            );
+            assert!(!case.record.exists());
         }
 
         #[test]

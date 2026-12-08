@@ -114,6 +114,7 @@ impl<R: Runtime> HandOver for WindowHandOver<R> {
         match kind {
             CopyStart::AfterUpdate => self.session.hand_over(root),
             CopyStart::Installed => self.session.hand_over_installed_launcher(root),
+            CopyStart::PlayAfterUpdate => self.session.hand_over_and_play(root),
         }
     }
 
@@ -437,6 +438,8 @@ struct WindowLife {
     reopen_after_destroy: bool,
     present: bool,
     exiting: bool,
+    /// An automatic run is deciding whether to play, update or open a window, with no window yet.
+    deciding: bool,
     work: Option<Work>,
 }
 
@@ -562,10 +565,32 @@ impl WindowSlot {
         window: Arc<dyn GameWindow>,
         log: Arc<LauncherLog>,
     ) -> Result<Arc<WorkReservation>, LauncherError> {
+        self.admit(kind, window, log, true)
+    }
+
+    /// Admits an automatic run's update before the window that shows it is built, so that the
+    /// page finds the job running when it first reads the session. A process that is closing or
+    /// exiting still admits nothing.
+    pub(crate) fn reserve_before_window(
+        self: &Arc<Self>,
+        kind: WorkKind,
+        window: Arc<dyn GameWindow>,
+        log: Arc<LauncherLog>,
+    ) -> Result<Arc<WorkReservation>, LauncherError> {
+        self.admit(kind, window, log, false)
+    }
+
+    fn admit(
+        self: &Arc<Self>,
+        kind: WorkKind,
+        window: Arc<dyn GameWindow>,
+        log: Arc<LauncherLog>,
+        shown: bool,
+    ) -> Result<Arc<WorkReservation>, LauncherError> {
         let token = Arc::new(());
         {
             let mut slot = lock(&self.0);
-            slot.life.accepting_work()?;
+            slot.life.accepting_work(shown)?;
             slot.life.work = Some(Work {
                 token: token.clone(),
                 kind,
@@ -606,7 +631,8 @@ impl WindowSlot {
                     .as_ref()
                     .is_some_and(|work| work.kind == WorkKind::HandOver),
                 game_active: life.game.is_some(),
-                launching: life.launching,
+                // A run deciding to play keeps the process as a launch under way does.
+                launching: life.launching || life.deciding,
             },
             &mut actions,
         );
@@ -627,6 +653,12 @@ impl WindowSlot {
             window_present,
         )
         .prevented_exit()
+    }
+
+    /// Marks an automatic run as deciding, or as done deciding: meanwhile the process has no window
+    /// yet, and an exit nobody asked for is kept from ending it.
+    pub(crate) fn set_deciding(&self, deciding: bool) {
+        lock(&self.0).life.deciding = deciding;
     }
 
     /// Repeated native close requests share one cancellation and completion continuation.
@@ -846,7 +878,7 @@ impl WindowWatcher {
         let token = Arc::new(());
         let generation = {
             let mut state = lock(&slot.0);
-            state.life.accepting_work()?;
+            state.life.accepting_work(true)?;
             state.life.launching = true;
             state.life.generation
         };
@@ -966,11 +998,13 @@ impl WindowWatcher {
 }
 
 impl WindowLife {
-    fn accepting_work(&self) -> Result<(), LauncherError> {
+    /// Whether work may begin: none under way and no teardown decided, and, when `shown`, a window
+    /// standing to show it.
+    fn accepting_work(&self, shown: bool) -> Result<(), LauncherError> {
         if self.work.is_some() {
             return Err(LauncherError::session(&SessionError::JobRunning));
         }
-        if self.closing || self.destroying || self.exiting || !self.present {
+        if self.closing || self.destroying || self.exiting || (shown && !self.present) {
             return Err(LauncherError::io(&io::Error::other(
                 "the launcher window is closing or absent",
             )));
@@ -2865,6 +2899,47 @@ pub(crate) mod game_tests {
         assert!(reserve().is_err());
         case.slot.install_for_test(case.log.clone());
         assert!(reserve().is_ok());
+    }
+
+    #[test]
+    fn an_automatic_update_is_admitted_before_its_window_but_never_while_leaving() {
+        let case = Case::new(false);
+        let slot = Arc::new(WindowSlot::default());
+        let before_window =
+            || slot.reserve_before_window(WorkKind::Job, case.window.clone(), case.log.clone());
+        // No window has been built yet: an ordinary job waits for one, the automatic update not.
+        assert!(
+            slot.reserve(WorkKind::Job, case.window.clone(), case.log.clone())
+                .is_err()
+        );
+        let work = before_window().unwrap();
+        assert_eq!(before_window().err().unwrap().rule, "jobRunning");
+        // Its job keeps the process, an explicit exit included, until it ends.
+        assert!(slot.prevent_exit(None, false));
+        assert!(slot.prevent_exit(Some(0), false));
+        // The window built for it shows the same work.
+        slot.install_for_test(case.log.clone());
+        assert!(lock(&slot.0).life.work.is_some());
+        drop(work);
+        assert!(lock(&slot.0).life.work.is_none());
+        assert!(slot.ask_close());
+        assert!(before_window().is_err(), "a closing window admits nothing");
+        slot.cancel_close();
+        assert!(!slot.prevent_exit(Some(0), true));
+        assert!(before_window().is_err(), "an accepted exit admits nothing");
+    }
+
+    #[test]
+    fn a_deciding_run_keeps_an_unasked_exit_but_not_its_own() {
+        let slot = WindowSlot::default();
+        assert!(!slot.prevent_exit(None, false));
+        slot.set_deciding(true);
+        assert!(slot.prevent_exit(None, false));
+        assert!(!slot.prevent_exit(Some(0), false));
+        let slot = WindowSlot::default();
+        slot.set_deciding(true);
+        slot.set_deciding(false);
+        assert!(!slot.prevent_exit(None, false));
     }
 
     #[test]

@@ -6482,6 +6482,276 @@
     ]
   },
   {
+    "id": "w3-automatic-update",
+    "page": "W3",
+    "session": {
+      "launcher": {
+        "version": "1.0.0-beta",
+        "commit": "0123456789abcdef",
+        "platform": "windows-x64",
+        "webEngine": "145.0.3800.47",
+        "features": []
+      },
+      "prefs": {
+        "writable": true,
+        "readOnly": false,
+        "textSize": 1.0,
+        "textSizes": [
+          1.0,
+          1.25,
+          1.5,
+          1.75,
+          2.0
+        ],
+        "showExpansions": false
+      },
+      "installations": [],
+      "start": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "mode": "launch",
+        "problem": null,
+        "canPlay": true,
+        "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
+        "installedLauncher": true,
+        "cleanupPending": false,
+        "retryAfterMs": null,
+        "suggested": null,
+        "folders": {
+          "game": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+          "saves": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\saves",
+          "settings": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\config"
+        },
+        "inspection": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+          "state": "installed",
+          "detail": null,
+          "otherInstallerMarkers": [],
+          "journals": [],
+          "cleanupPending": false,
+          "expansionJobs": [],
+          "unknownNames": [],
+          "installation": {
+            "version": "1.0.0-beta",
+            "commit": "0123456789abcdef",
+            "platform": "windows-x64",
+            "disc": "GUNE5D",
+            "discRevision": 0,
+            "launcher": "1.0.0-beta",
+            "relation": "same",
+            "access": "writable"
+          }
+        }
+      },
+      "startedBy": "default",
+      "hint": "automaticUpdate",
+      "afterUpdate": null,
+      "paths": [],
+      "expansionsShown": false,
+      "game": {
+        "state": "idle",
+        "folder": null,
+        "pid": null,
+        "startedAt": null,
+        "log": null,
+        "exit": null
+      },
+      "job": {
+        "jobId": "j-1",
+        "kind": "update",
+        "progress": "phase",
+        "phases": [
+          {
+            "id": "checkInstalled",
+            "unit": "none",
+            "cancellable": true
+          },
+          {
+            "id": "recoverInstall",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "recoverUpdate",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "recoverExpansion",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "finishCleanup",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "download",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "verifyDownload",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "stage",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "checkGame",
+            "unit": "none",
+            "cancellable": true
+          },
+          {
+            "id": "swap",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "cleanup",
+            "unit": "none",
+            "cancellable": false
+          }
+        ],
+        "phase": "download",
+        "held": null
+      },
+      "offered": null
+    },
+    "folder": {
+      "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "mode": "launch",
+      "problem": null,
+      "canPlay": true,
+      "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
+      "installedLauncher": true,
+      "cleanupPending": false,
+      "retryAfterMs": null,
+      "suggested": null,
+      "folders": {
+        "game": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "saves": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\saves",
+        "settings": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\config"
+      },
+      "inspection": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "state": "installed",
+        "detail": null,
+        "otherInstallerMarkers": [],
+        "journals": [],
+        "cleanupPending": false,
+        "expansionJobs": [],
+        "unknownNames": [],
+        "installation": {
+          "version": "1.0.0-beta",
+          "commit": "0123456789abcdef",
+          "platform": "windows-x64",
+          "disc": "GUNE5D",
+          "discRevision": 0,
+          "launcher": "1.0.0-beta",
+          "relation": "same",
+          "access": "writable"
+        }
+      }
+    },
+    "events": [
+      {
+        "kind": "started",
+        "jobId": "j-1",
+        "job": "update",
+        "progress": "phase",
+        "phases": [
+          {
+            "id": "checkInstalled",
+            "unit": "none",
+            "cancellable": true
+          },
+          {
+            "id": "recoverInstall",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "recoverUpdate",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "recoverExpansion",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "finishCleanup",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "download",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "verifyDownload",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "stage",
+            "unit": "bytes",
+            "cancellable": true
+          },
+          {
+            "id": "checkGame",
+            "unit": "none",
+            "cancellable": true
+          },
+          {
+            "id": "swap",
+            "unit": "none",
+            "cancellable": false
+          },
+          {
+            "id": "cleanup",
+            "unit": "none",
+            "cancellable": false
+          }
+        ]
+      },
+      {
+        "kind": "phase",
+        "id": "checkInstalled",
+        "cancellable": true,
+        "unit": "none"
+      },
+      {
+        "kind": "phase",
+        "id": "download",
+        "cancellable": true,
+        "unit": "bytes"
+      },
+      {
+        "kind": "progress",
+        "done": 536870912,
+        "total": 1073741824,
+        "unit": "bytes",
+        "item": "data/synthetic.bin",
+        "bytesPerSecond": 16777216
+      }
+    ]
+  },
+  {
     "id": "w3-recover",
     "page": "W3",
     "session": {

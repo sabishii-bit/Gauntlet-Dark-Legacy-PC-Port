@@ -439,6 +439,7 @@
     "page.w2.waits.folder": "Install waits for a folder it can write to.",
     "page.w2.waits.folderOther": "Install waits for a folder it can use.",
     "page.w2.waits.space": "Install waits for more free space.",
+    "page.w3.automatic": "Your game starts once the update is in place.",
     "page.w3.bytes": "{done} of {total}",
     "page.w3.cannotStop": "It's too late to stop: the last step is under way.",
     "page.w3.closing": "The window closes when this is done.",
