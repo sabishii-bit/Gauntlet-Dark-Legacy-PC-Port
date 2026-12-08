@@ -91,8 +91,8 @@ impl Rollback<'_> {
     ///    last first, that is in place and gone from the staging goes back into it, but a `saves`
     ///    or `config` folder that is not empty, which stays where it is;
     /// 2. the staging goes;
-    /// 3. the list of the disc's files, and the pending files of it, of the receipt and of the
-    ///    journal;
+    /// 3. the list of the disc's files and the launch settings, and the pending files of them, of
+    ///    the receipt and of the journal;
     /// 4. the journal;
     /// 5. the state folder, with its lock, when it holds nothing else;
     /// 6. once it went, the folders the install made, while they hold nothing, innermost first;
@@ -132,7 +132,8 @@ impl Rollback<'_> {
             }
         }
         pass(faults, staging_path.as_deref().unwrap_or(&state))?;
-        // No receipt stands, so the list of the disc's files is no installation's.
+        // No receipt stands, so neither the list of the disc's files nor the launch settings are
+        // an installation's.
         for file in install_leftover_files(&state, false) {
             remove_if_there(&file)?;
         }

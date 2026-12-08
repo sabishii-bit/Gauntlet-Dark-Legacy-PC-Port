@@ -468,8 +468,9 @@ pub(crate) fn plan_with<R: Read + Seek>(
 /// meanwhile, the lock taken, the folder judged again under it, the staging made and the journal
 /// written; [`GET_RUNTIME`], every section of the launcher file read against its table and the
 /// runtime staged, each file against its release record; [`COPY_DISC_FILES`], the disc's trees
-/// staged and listed with their digests, each file's digest held to the fingerprints as it is
-/// copied, a file that matches none refusing the install as [`InstallError::Fingerprint`]; on
+/// staged and listed with their digests, and the launch settings the game reads written with
+/// automatic updates on, each file's digest held to the fingerprints as it is copied, a file that
+/// matches none refusing the install as [`InstallError::Fingerprint`]; on
 /// Windows [`PERSONALISE`], the disc's icon set into the staged executable; [`COPY_LAUNCHER`], the
 /// launcher file copied whole beside the folders for saves and settings; [`CHECK_GAME`], the staged
 /// game asked for its version, whose failure is only a notice; and [`PUBLISH`], every root put in

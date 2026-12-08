@@ -166,9 +166,10 @@ impl RecoveryError {
 /// and is left as it is; then
 ///
 /// - without the install's journal, the install's stagings and its pending files go, and the list
-///   of the disc's files when neither a receipt nor the journal of an update or of a change to an
-///   expansion stands beside it; a state folder that then holds only what an install makes before
-///   its first journal is given up with its lock, and the record forgets the folder;
+///   of the disc's files and the launch settings when neither a receipt nor the journal of an
+///   update or of a change to an expansion stands beside them; a state folder that then holds
+///   only what an install makes before its first journal is given up with its lock, and the
+///   record forgets the folder;
 /// - a journal of a staging install, or of a rollback, takes the install back as the job takes
 ///   a failure back, but never beside a receipt that stands;
 /// - a journal of a publish puts every root left in the staging in place and writes the receipt
@@ -321,11 +322,12 @@ impl Found {
         self.names.iter().any(|name| name == RECEIPT_FILE)
     }
 
-    /// Whether the list of the disc's files in the state folder is the installation's: while a
-    /// name of the receipt's stands beside it, or the journal of a job that runs only in an
-    /// installation, an update's or a change to an expansion's, which says the folder was an
-    /// installation when that job began, whatever has become of its receipt since.
-    pub(crate) fn claims_disc_files(&self) -> bool {
+    /// Whether the state files an install writes before its receipt, the list of the disc's files
+    /// and the launch settings, are the installation's: while a name of the receipt's stands
+    /// beside them, or the journal of a job that runs only in an installation, an update's or a
+    /// change to an expansion's, which says the folder was an installation when that job began,
+    /// whatever has become of its receipt since.
+    pub(crate) fn claims_install_state(&self) -> bool {
         self.has_receipt()
             || self
                 .journals
@@ -335,11 +337,11 @@ impl Found {
     }
 
     /// Whether a recovery of the install has anything to finish or remove: the install's journal,
-    /// anything an install leaves that no job goes on with, the list of the disc's files among it
-    /// while nothing [claims it](Found::claims_disc_files) for the installation, or a state folder
-    /// an install left before its first journal.
+    /// anything an install leaves that no job goes on with, the list of the disc's files and the
+    /// launch settings among it while nothing [claims them](Found::claims_install_state) for the
+    /// installation, or a state folder an install left before its first journal.
     pub(crate) fn calls_for_work(&self) -> bool {
-        let claimed = self.claims_disc_files();
+        let claimed = self.claims_install_state();
         let left = self.names.iter().any(|name| {
             name.to_str()
                 .is_some_and(|name| is_install_leftover(name, claimed))
@@ -583,10 +585,10 @@ struct Recovery<'r> {
 
 impl<'r> Recovery<'r> {
     /// Recovers a state folder that holds no install journal: removes the install's stagings and
-    /// pending files, and the list of the disc's files unless something
-    /// [claims it](Found::claims_disc_files) for the installation, then gives the state folder up
-    /// under `lock` when it holds only what an install makes before its first journal, the record
-    /// told to forget the folder.
+    /// pending files, and the list of the disc's files and the launch settings unless something
+    /// [claims them](Found::claims_install_state) for the installation, then gives the state
+    /// folder up under `lock` when it holds only what an install makes before its first journal,
+    /// the record told to forget the folder.
     fn without_journal(
         &self,
         lock: InstallLock,
@@ -595,7 +597,7 @@ impl<'r> Recovery<'r> {
     ) -> Result<Done, RecoveryError> {
         let state = self.state;
         let mut went = remove_stagings(state, &found.names, None)?;
-        for file in install_leftover_files(state, found.claims_disc_files()) {
+        for file in install_leftover_files(state, found.claims_install_state()) {
             went |= remove_if_there(&file).map_err(RecoveryError::Files)?;
         }
         let left = Found::at(state)?;
@@ -836,7 +838,7 @@ fn remove_stagings(
 /// Removes the pending files that interrupted writes of the install's state files and of its
 /// journal left in the state folder `state`, each counted removed when it is already gone, beside
 /// the journal of a publish or of a committed install, whose installation the list of the disc's
-/// files is: that list stays.
+/// files and the launch settings are: those stay.
 fn remove_state_pending(state: &Path) -> Result<(), RecoveryError> {
     for file in install_leftover_files(state, true) {
         remove_if_there(&file).map_err(RecoveryError::Files)?;
