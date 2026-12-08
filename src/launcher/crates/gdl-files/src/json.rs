@@ -155,24 +155,46 @@ pub fn write_json_atomic(
     value: &impl Serialize,
     limit: u64,
 ) -> Result<(), FilesError> {
-    if path.file_name().is_none() {
-        let unnamed = io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "a JSON state file needs a name of its own",
-        );
-        return Err(FilesError::io(path, unnamed));
-    }
+    refuse_unnamed(path)?;
     let json = state_json(value, limit, path)?;
-    no_links(folder_of(path))?;
-    write_replacing(path, &json)
+    write_whole(path, &json)
 }
 
-/// Writes `json`, a state file's whole bytes, as the file `path`, as [`write_json_atomic`] writes
-/// them: into the file [`pending_path`] names, a stale one removed first, made new, synced and
-/// closed, which then replaces `path`. The caller has refused a path that names no file, and held
-/// the folders above it to its rule.
-fn write_replacing(path: &Path, json: &[u8]) -> Result<(), FilesError> {
-    write_replacing_with_sync(path, json, &File::sync_all)
+/// Refuses `path` when it names no file, such as an empty path or `..`, as [`FilesError::Io`]
+/// with [`io::ErrorKind::InvalidInput`]: a state file is written to a name of its own, which its
+/// pending file is named after.
+pub(crate) fn refuse_unnamed(path: &Path) -> Result<(), FilesError> {
+    if path.file_name().is_some() {
+        return Ok(());
+    }
+    let unnamed = io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "a state file needs a name of its own",
+    );
+    Err(FilesError::io(path, unnamed))
+}
+
+/// Refuses `len` bytes for the file at `path` as [`FilesError::TooLarge`] when they are more than
+/// `limit`, the bound the file's readers read it to.
+pub(crate) fn within_bound(path: &Path, len: usize, limit: u64) -> Result<(), FilesError> {
+    if u64::try_from(len).is_ok_and(|len| len <= limit) {
+        Ok(())
+    } else {
+        Err(FilesError::TooLarge {
+            path: path.to_path_buf(),
+            limit,
+        })
+    }
+}
+
+/// Writes `bytes`, a state file's whole contents, as the file `path`, as [`write_json_atomic`]
+/// writes them: once the folders above it are found to hold no link, into the file
+/// [`pending_path`] names, a stale one removed first, made new, synced and closed, which then
+/// replaces `path`. The caller has refused a path that names no file, and contents past the
+/// file's bound.
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), FilesError> {
+    no_links(folder_of(path))?;
+    write_replacing_with_sync(path, bytes, &File::sync_all)
 }
 
 /// Writes and publishes a state file, using `sync` to make its pending contents durable before
@@ -209,14 +231,8 @@ pub fn state_json(value: &impl Serialize, limit: u64, path: &Path) -> Result<Vec
         source,
     })?;
     json.push(b'\n');
-    if u64::try_from(json.len()).is_ok_and(|len| len <= limit) {
-        Ok(json)
-    } else {
-        Err(FilesError::TooLarge {
-            path: path.to_path_buf(),
-            limit,
-        })
-    }
+    within_bound(path, json.len(), limit)?;
+    Ok(json)
 }
 
 /// Removes what an interrupted write left at `pending`: a file, or a link, which is removed
