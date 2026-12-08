@@ -8,8 +8,8 @@ use gdl_files::{FilesError, Hold, MAX_INSTALL_ROOT_UTF16};
 use gdl_install::expansions::{ExpansionError, ExpansionFailure, IdentifyError};
 use gdl_install::{
     Blocker, Changes, DestinationError, FolderError, GameUseError, IconError, InstallError,
-    InstallFailure, LaunchError, LockError, PayloadError, RecoverError, RecoveryError,
-    SectionsError, UpdateError, UpdateFailure, Warning,
+    InstallFailure, LaunchError, LaunchSettingsError, LockError, PayloadError, RecoverError,
+    RecoveryError, SectionsError, UpdateError, UpdateFailure, Warning,
 };
 use gdl_media::{DumpRefusal, MediaError};
 use gdl_release::ReleaseError;
@@ -43,6 +43,8 @@ pub enum SessionError {
     PathRefused { given: Box<str> },
     #[error("The session did not supply this folder: {}", .path.display())]
     PathNotGiven { path: PathBuf },
+    #[error("The folder holds no installation this launcher may change: {}", .path.display())]
+    NotChangeable { path: PathBuf },
     #[error("The launcher file carries no runtime")]
     NoRuntime,
     #[error("No forwarded launcher file is available")]
@@ -80,6 +82,7 @@ impl SessionError {
             Self::NotRecoverable { .. } => "notRecoverable",
             Self::PathRefused { .. } => "pathRefused",
             Self::PathNotGiven { .. } => "pathNotGiven",
+            Self::NotChangeable { .. } => "notChangeable",
             Self::NoRuntime => "noRuntime",
             Self::NotOffered => "notOffered",
             Self::NoUpdate => "noUpdate",
@@ -192,6 +195,7 @@ impl LauncherError {
             | SessionError::Panicked { .. }
             | SessionError::NotChecking
             | SessionError::Checking
+            | SessionError::NotChangeable { .. }
             | SessionError::NoRuntime
             | SessionError::NotOffered
             | SessionError::NoUpdate
@@ -228,6 +232,31 @@ impl LauncherError {
             error.to_string(),
             codes::ActionContext::Installation,
         )
+    }
+
+    /// A refused change of an installation's launch settings keeps the nested refusal's values. No
+    /// job of this request waits for another's lock, so a busy lock offers another try, which its
+    /// words ask for, rather than a Stop.
+    pub(crate) fn launch_settings(error: &LaunchSettingsError) -> Self {
+        let args = match error {
+            LaunchSettingsError::Receipt(error) => {
+                return Self::receipt(error, codes::ActionContext::Installation);
+            }
+            LaunchSettingsError::Lock(error) => lock_args(error),
+            LaunchSettingsError::NewerLauncher { .. } => BTreeMap::new(),
+            LaunchSettingsError::Files(error) => files_args(error),
+        };
+        let mut problem = Self::from_report(
+            codes::launch_settings(error),
+            error.rule(),
+            args,
+            error.to_string(),
+            codes::ActionContext::Installation,
+        );
+        if matches!(error, LaunchSettingsError::Lock(LockError::Busy)) {
+            problem.actions = vec![Action::Retry];
+        }
+        problem
     }
 
     /// A folder refused before Play still keeps the path the library actually inspected.
@@ -1014,8 +1043,9 @@ pub(crate) mod tests {
     };
     use gdl_install::{
         Blocker, Changes, DestinationError, FolderError, GameUseError, IconError, InstallError,
-        InstallFailure, KnownFolder, LaunchError, LockError, PayloadError, ReceiptError,
-        RecoverError, RecoveryError, SectionsError, UpdateError, UpdateFailure, Warning,
+        InstallFailure, KnownFolder, LaunchError, LaunchSettingsError, LockError, PayloadError,
+        ReceiptError, RecoverError, RecoveryError, SectionsError, UpdateError, UpdateFailure,
+        Warning,
     };
     use gdl_media::{Console, DumpRefusal, GameCubeRule, MediaError};
     use gdl_release::{Platform, ReleaseError};
@@ -1408,6 +1438,12 @@ pub(crate) mod tests {
                 json!({"path": "/synthetic/game"}),
             ),
             (
+                SessionError::NotChangeable { path: path.clone() },
+                "internal",
+                "notChangeable",
+                json!({}),
+            ),
+            (
                 SessionError::NoRuntime,
                 "payload.damaged",
                 "noRuntime",
@@ -1462,6 +1498,72 @@ pub(crate) mod tests {
             assert_eq!(problem.changes, None);
         }
         assert!(size_of::<SessionError>() <= MOST_ERROR_BYTES);
+    }
+
+    #[test]
+    fn launch_settings_refusals_keep_their_values_and_offer_what_the_page_can_do() {
+        let path = PathBuf::from("/synthetic/game/.gdl-launcher/launch.ini");
+        let executable = PathBuf::from("/synthetic/game/gauntlet");
+        for (error, code, rule, args, actions) in [
+            (
+                LaunchSettingsError::Lock(LockError::Busy),
+                "lock.busy",
+                "busy",
+                json!({}),
+                // Another launcher's job holds the lock: this request has no job to stop.
+                json!(["retry"]),
+            ),
+            (
+                LaunchSettingsError::Lock(LockError::Links { path: path.clone() }),
+                "folder.links",
+                "links",
+                json!({"path": "/synthetic/game/.gdl-launcher/launch.ini"}),
+                json!(["retry", "copyDetails"]),
+            ),
+            (
+                LaunchSettingsError::Receipt(ReceiptError::GameMissing {
+                    executable: executable.clone(),
+                }),
+                "game.missing",
+                "gameMissing",
+                json!({"executable": "/synthetic/game/gauntlet"}),
+                json!(["chooseFolder", "copyDetails"]),
+            ),
+            (
+                LaunchSettingsError::NewerLauncher {
+                    found: "launch.ini (schema \"2\", minLauncher missing)".into(),
+                },
+                "state.newerLauncher",
+                "newerLauncher",
+                json!({}),
+                json!(["play", "openInstalledLauncher", "openReleases"]),
+            ),
+            (
+                LaunchSettingsError::Files(FilesError::TooLarge {
+                    path: path.clone(),
+                    limit: 65_536,
+                }),
+                "io.failed",
+                "tooLarge",
+                json!({"path": "/synthetic/game/.gdl-launcher/launch.ini", "limit": 65_536}),
+                json!(["retry", "copyDetails"]),
+            ),
+        ] {
+            let problem = LauncherError::launch_settings(&error);
+            assert_eq!((problem.code, problem.rule), (code, rule), "{error}");
+            assert_eq!(
+                serde_json::to_value(&problem.args).unwrap(),
+                args,
+                "{error}"
+            );
+            assert_eq!(
+                serde_json::to_value(&problem.actions).unwrap(),
+                actions,
+                "{error}"
+            );
+            assert_eq!(problem.detail, error.to_string());
+            assert_eq!(problem.changes, None);
+        }
     }
 
     #[test]

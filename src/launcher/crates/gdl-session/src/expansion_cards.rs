@@ -163,6 +163,7 @@ pub(crate) mod tests {
             problem: None,
             can_play: true,
             can_change: true,
+            automatic_updates: None,
             installed_launcher: true,
             cleanup_pending: false,
             retry_after_ms: None,

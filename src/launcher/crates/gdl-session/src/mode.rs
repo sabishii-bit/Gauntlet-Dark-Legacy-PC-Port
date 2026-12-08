@@ -12,7 +12,7 @@ use crate::codes::{self, ActionContext};
 use crate::error::{Action, ArgValue, LauncherError};
 use crate::headless::shown;
 use crate::prefs::KnownState;
-use crate::view::folder::{FolderView, FoldersView, InspectionView};
+use crate::view::folder::{AutomaticUpdatesView, FolderView, FoldersView, InspectionView};
 use crate::view::input::Purpose;
 
 /// How long the page waits before looking again for a recorded installation that is absent.
@@ -47,6 +47,19 @@ pub struct FolderFacts {
     pub expansion_cleanup_pending: bool,
     /// The receipt's own refusal, read again for a receipt's state.
     pub receipt_error: Option<ReceiptError>,
+    /// The installation's launch settings, when the session read them: only for a folder whose
+    /// installation it read through its receipt.
+    pub launch_settings: Option<LaunchSettingsFacts>,
+}
+
+/// What the session read of an installation's launch settings. A file that is absent, or that
+/// cannot be read, reads as off, as the game reads it, and as one this launcher may write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LaunchSettingsFacts {
+    /// Whether the game hands a plain start to the launcher.
+    pub automatic_updates: bool,
+    /// Whether this launcher may write the file: not when a later launcher stamped it.
+    pub writable: bool,
 }
 
 /// Classifies a folder from the inspection and the facts its caller already gathered.
@@ -65,12 +78,14 @@ pub fn folder_view(inspection: &Inspection, facts: &FolderFacts, purpose: Purpos
     }
     let missing =
         inspection.state == FolderState::Absent && facts.known == Some(KnownState::Installed);
+    let can_change = matches!(mode, Mode::Launch | Mode::Update);
     FolderView {
         path: shown(Path::new(&inspection.path)),
         mode,
         problem,
         can_play,
-        can_change: matches!(mode, Mode::Launch | Mode::Update),
+        can_change,
+        automatic_updates: automatic_updates(inspection, facts, mode, can_change),
         installed_launcher: facts.launcher_copy,
         cleanup_pending: inspection.cleanup_pending || facts.expansion_cleanup_pending,
         retry_after_ms: missing.then(|| {
@@ -88,6 +103,25 @@ pub fn folder_view(inspection: &Inspection, facts: &FolderFacts, purpose: Purpos
         }),
         inspection: InspectionView::from(inspection),
     }
+}
+
+/// What Home shows of automatic updates: only for an installation Home opens, whose game hands its
+/// plain starts to the launcher on the installation's platform, and changeable only where both the
+/// installation and its launch settings are this launcher's to change.
+fn automatic_updates(
+    inspection: &Inspection,
+    facts: &FolderFacts,
+    mode: Mode,
+    can_change: bool,
+) -> Option<AutomaticUpdatesView> {
+    let settings = facts.launch_settings?;
+    let platform = inspection.installation.as_ref()?.platform;
+    (matches!(mode, Mode::Launch | Mode::Update | Mode::OlderLauncher)
+        && gdl_install::hands_off(platform))
+    .then_some(AutomaticUpdatesView {
+        on: settings.automatic_updates,
+        can_change: can_change && settings.writable,
+    })
 }
 
 /// Applies refusals before recovery so a journal cannot grant access to a refused folder.

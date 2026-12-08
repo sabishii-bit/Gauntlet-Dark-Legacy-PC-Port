@@ -20,12 +20,23 @@ pub struct FolderView {
     pub problem: Option<LauncherError>,
     pub can_play: bool,
     pub can_change: bool,
+    /// Home's toggle, only for an installation whose game hands its plain starts to the launcher.
+    pub automatic_updates: Option<AutomaticUpdatesView>,
     pub installed_launcher: bool,
     pub cleanup_pending: bool,
     pub retry_after_ms: Option<u64>,
     pub suggested: Option<String>,
     pub folders: Option<FoldersView>,
     pub inspection: InspectionView,
+}
+
+/// Whether the game keeps itself up to date through the launcher, and whether this launcher may
+/// change that here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomaticUpdatesView {
+    pub on: bool,
+    pub can_change: bool,
 }
 
 /// The locations an installation's page can show, with no save path when it could not be read.
@@ -155,7 +166,7 @@ mod tests {
     use crate::error::LauncherError;
     use crate::mode::Mode;
 
-    use super::{FolderView, FoldersView, InspectionView, InstallationView};
+    use super::{AutomaticUpdatesView, FolderView, FoldersView, InspectionView, InstallationView};
 
     fn inspection(state: FolderState) -> Inspection {
         Inspection {
@@ -212,6 +223,10 @@ mod tests {
             problem: Some(LauncherError::receipt(&error, ActionContext::Installation)),
             can_play: false,
             can_change: false,
+            automatic_updates: Some(AutomaticUpdatesView {
+                on: true,
+                can_change: false,
+            }),
             installed_launcher: true,
             cleanup_pending: true,
             retry_after_ms: Some(3000),
@@ -236,6 +251,7 @@ mod tests {
                 },
                 "canPlay": false,
                 "canChange": false,
+                "automaticUpdates": {"on": true, "canChange": false},
                 "installedLauncher": true,
                 "cleanupPending": true,
                 "retryAfterMs": 3000,
@@ -264,6 +280,7 @@ mod tests {
             problem: None,
             can_play: false,
             can_change: false,
+            automatic_updates: None,
             installed_launcher: false,
             cleanup_pending: false,
             retry_after_ms: None,
@@ -275,7 +292,8 @@ mod tests {
             serde_json::to_value(view).unwrap(),
             json!({
                 "path": path, "mode": "install", "problem": null,
-                "canPlay": false, "canChange": false, "installedLauncher": false,
+                "canPlay": false, "canChange": false, "automaticUpdates": null,
+                "installedLauncher": false,
                 "cleanupPending": false, "retryAfterMs": null, "suggested": null,
                 "folders": null,
                 "inspection": {

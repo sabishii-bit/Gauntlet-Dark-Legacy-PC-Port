@@ -240,6 +240,7 @@ pub(crate) mod tests {
             {"command": "window_minimize", "args": {}},
             {"command": "window_close", "args": {}},
             {"command": "window_drag", "args": {}},
+            {"command": "launch_settings_set", "args": {"folder": FOLDER, "automaticUpdates": false}},
         ])
     }
 
@@ -417,6 +418,11 @@ pub(crate) mod tests {
                             serde_json::from_value(args["request"].clone()).unwrap();
                         assert_eq!(serde_json::to_value(request).unwrap(), args["request"]);
                     }
+                }
+                "launch_settings_set" => {
+                    assert_eq!(keys, ["automaticUpdates", "folder"]);
+                    let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
+                    let _: bool = serde_json::from_value(args["automaticUpdates"].clone()).unwrap();
                 }
                 "update_check" => {
                     assert_eq!(keys, ["folder", "force"]);

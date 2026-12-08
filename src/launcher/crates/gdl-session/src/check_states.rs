@@ -17,7 +17,7 @@ use crate::codes::{self, ActionContext};
 use crate::error::{Action, ArgValue, ChangesView, LauncherError, SessionError};
 use crate::expansion_cards::CardAction;
 use crate::job::{JobEvent, JobKind, JobResult, Notice, Outcome, PhaseSpec, ProgressScope, Unit};
-use crate::mode::{self, FolderFacts, Mode};
+use crate::mode::{self, FolderFacts, LaunchSettingsFacts, Mode};
 use crate::plans;
 use crate::prefs::{KnownState, TEXT_SIZES};
 use crate::session::{
@@ -280,6 +280,11 @@ fn installation_facts() -> FolderFacts {
             game: FOLDER.into(),
             saves: Some(format!(r"{FOLDER}\saves")),
             settings: format!(r"{FOLDER}\config"),
+        }),
+        // As every new installation writes them.
+        launch_settings: Some(LaunchSettingsFacts {
+            automatic_updates: true,
+            writable: true,
         }),
         ..FolderFacts::default()
     }
@@ -1076,12 +1081,24 @@ fn home_states() -> Vec<PageState> {
         "w5-check-rate-limited",
         "w5-game-running",
         "w5-expansions-shown",
+        "w5-automatic-off",
+        "w5-automatic-locked",
     ]
     .into_iter()
     .map(|id| {
         let folder = match id {
             "w5-update-bundled" => relation_folder(Relation::Newer),
             "w5-older-launcher" => relation_folder(Relation::Older),
+            // Turned off by the player, or stamped by a later launcher, which closes the file to
+            // this one.
+            "w5-automatic-off" | "w5-automatic-locked" => {
+                let mut facts = installation_facts();
+                facts.launch_settings = Some(LaunchSettingsFacts {
+                    automatic_updates: id == "w5-automatic-locked",
+                    writable: id == "w5-automatic-off",
+                });
+                mode::folder_view(&installed_inspection(), &facts, Purpose::Installation)
+            }
             _ => home_folder(),
         };
         let mut state = page(id, PageId::W5, folder);
@@ -2374,6 +2391,8 @@ mod tests {
             "w5-check-rate-limited",
             "w5-game-running",
             "w5-expansions-shown",
+            "w5-automatic-off",
+            "w5-automatic-locked",
             "w8",
             "w8-bundled",
             "w8-offered",

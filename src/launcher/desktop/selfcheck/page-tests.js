@@ -1488,7 +1488,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     const before = ipc.calls().length;
     const views = states.filter(view => ["W4", "W5"].includes(view.page));
     equal(views.filter(view => view.page === "W4").length, 5);
-    equal(views.filter(view => view.page === "W5").length, 12);
+    equal(views.filter(view => view.page === "W5").length, 14);
     for (const view of views) {
       await window.gdlCheck.show(view);
       equal(ipc.calls().length, before);
@@ -1778,6 +1778,110 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     }
     await window.gdlCheck.show(states.find(view => view.id === "w5-text-size-not-kept"));
     assert(root().textContent.includes(words("common.textSizeNotKept")), "An unkept text size was hidden");
+  });
+
+  await test("home.the_toggle_shows_and_changes_the_setting", async () => {
+    const described = box => (box.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean)
+      .map(id => document.getElementById(id)?.textContent);
+    for (const id of ["w5-launch", "w5-automatic-off"]) {
+      const view = copy(states.find(value => value.id === id));
+      const on = view.folder.automaticUpdates.on;
+      equal([on, view.folder.automaticUpdates.canChange], [id === "w5-launch", true]);
+      const changed = { ...copy(view.folder), automaticUpdates: { on: !on, canChange: true } };
+      const calls = [];
+      await mounted(home, view, { bridge: { call: async (name, args) => {
+        calls.push({ name, args });
+        return name === "launch_settings_set" ? copy(changed) : null;
+      } } }, async host => {
+        const box = action("w5-automatic", host);
+        equal([box.tagName, box.getAttribute("role"), box.getAttribute("aria-checked")], ["BUTTON", "checkbox", String(on)]);
+        equal([box.getAttribute("aria-disabled"), box.getAttribute("aria-busy")], [null, null]);
+        equal(box.textContent, words("page.w5.automatic"));
+        equal(described(box), [words("page.w5.automatic.note")]);
+        assert(box.closest(".gdl-game-folders"), "The checkbox left Your game");
+        equal(box.querySelectorAll(".gdl-toggle-box svg").length, on ? 2 : 1);
+        equal(box.classList.contains("is-sel"), false);
+        // A second press while the first change is under way asks nothing more.
+        box.click();
+        box.click();
+        await settled();
+        equal(calls, [{ name: "launch_settings_set", args: { folder: pathOf(view), automaticUpdates: !on } }]);
+        equal(store.state.folder.automaticUpdates, changed.automaticUpdates);
+        const redrawn = action("w5-automatic", host);
+        equal([redrawn.getAttribute("aria-checked"), redrawn.getAttribute("aria-busy")], [String(!on), null]);
+        equal(redrawn.querySelectorAll(".gdl-toggle-box svg").length, on ? 1 : 2);
+      });
+    }
+    // The page's own call in a check carries exactly the golden keys.
+    await window.gdlCheck.show(launch);
+    const before = ipc.calls().length;
+    action("w5-automatic").click();
+    await settled();
+    equal(ipc.calls().slice(before), [{ name: "launch_settings_set", args: { folder: pathOf(launch), automaticUpdates: false } }]);
+    equal(action("w5-automatic").getAttribute("aria-checked"), "true");
+    await window.gdlCheck.show(welcome);
+  });
+
+  await test("home.a_refused_change_keeps_the_setting_and_retries_it", async () => {
+    const refusal = { code: "lock.busy", rule: "busy", args: {}, actions: ["retry"], detail: "synthetic busy lock" };
+    let refuse = true;
+    const changed = { ...copy(launch.folder), automaticUpdates: { on: false, canChange: true } };
+    const calls = [];
+    await mounted(home, launch, { bridge: { call: async (name, args) => {
+      calls.push({ name, args });
+      if (refuse) throw refusal;
+      return copy(changed);
+    } } }, async host => {
+      action("w5-automatic", host).click();
+      await settled();
+      equal(action("w5-automatic", host).getAttribute("aria-checked"), "true");
+      assert(host.textContent.includes(words("error.lock.busy.title")), "The refusal was not shown");
+      refuse = false;
+      action("w5-error-retry", host).click();
+      await settled();
+      equal(calls.map(call => call.args), [{ folder: pathOf(launch), automaticUpdates: false },
+        { folder: pathOf(launch), automaticUpdates: false }]);
+      equal(action("w5-automatic", host).getAttribute("aria-checked"), "false");
+      equal(action("w5-error-retry", host), null);
+    });
+  });
+
+  await test("home.a_locked_toggle_says_why_and_never_changes", async () => {
+    for (const id of ["w5-automatic-locked", "w5-older-launcher"]) {
+      const view = copy(states.find(value => value.id === id));
+      equal(view.folder.automaticUpdates.canChange, false);
+      const calls = [];
+      await mounted(home, view, { bridge: { call: async (name, args) => calls.push({ name, args }) } }, async host => {
+        const box = action("w5-automatic", host);
+        equal(box.getAttribute("aria-disabled"), "true");
+        equal(box.disabled, false);
+        equal(box.getAttribute("aria-checked"), String(view.folder.automaticUpdates.on));
+        box.focus();
+        assert(document.activeElement === box, "A locked checkbox left the keyboard order");
+        const reasons = box.getAttribute("aria-describedby").split(/\s+/)
+          .map(value => document.getElementById(value)?.textContent);
+        equal(reasons, [words("page.w5.automatic.note"), words("page.w5.automatic.locked")]);
+        box.click();
+        await settled();
+        equal(calls, []);
+        equal(action("w5-automatic", host).getAttribute("aria-checked"), String(view.folder.automaticUpdates.on));
+      });
+    }
+    // Whatever asks, the controller changes nothing the folder does not let it change.
+    await controlled(states.find(value => value.id === "w5-automatic-locked"), () => null, async ({ controller, calls }) => {
+      await controller.automatic(false);
+      equal(calls, []);
+    });
+  });
+
+  await test("home.an_installation_without_the_setting_shows_no_toggle", async () => {
+    const view = copy(launch);
+    view.folder.automaticUpdates = null;
+    view.session.start = copy(view.folder);
+    await window.gdlCheck.show(view);
+    equal(action("w5-automatic"), null);
+    equal(root().textContent.includes(words("page.w5.automatic.note")), false);
+    await window.gdlCheck.show(welcome);
   });
 
   await test("home.a_check_forwards_force_and_discards_a_late_other_folder_reply", async () => {

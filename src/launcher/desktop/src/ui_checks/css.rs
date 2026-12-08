@@ -1140,11 +1140,12 @@ const FOCUS_RING: &str = "var(--control-ring) solid var(--focus)";
 /// Controls that keyboard focus marks with the shared ring, each with the selector of what draws
 /// its ring: the focused control itself, or, on the bar, whose controls are a whole target tall,
 /// the floor its words stand on, so that the ring lies on that floor.
-const RINGED: [(&str, &str); 4] = [
+const RINGED: [(&str, &str); 5] = [
     (".gdl-item", ".gdl-item:focus-visible"),
     (".gdl-link", ".gdl-link:focus-visible"),
     (".gdl-bar-link", ".gdl-bar-link:focus-visible > .gdl-floor"),
     (".gdl-menu-item", ".gdl-menu-item:focus-visible"),
+    (".gdl-toggle", ".gdl-toggle:focus-visible"),
 ];
 
 /// The outline's properties: its shorthand and the three parts it sets.
@@ -1344,12 +1345,13 @@ fn keyboard_focus_has_its_own_mark() {
     }
 
     const APPROVED: &str = "
-        .gdl-item:focus, .gdl-link:focus, .gdl-bar-link:focus, .gdl-menu-item:focus { outline: none; }
+        .gdl-item:focus, .gdl-link:focus, .gdl-bar-link:focus, .gdl-menu-item:focus,
+        .gdl-toggle:focus { outline: none; }
         .gdl-item:focus-visible, .gdl-tech:focus-visible {
             outline: var(--control-ring) solid var(--focus);
         }
         .gdl-item:focus-visible::after { opacity: 1; }
-        .gdl-link:focus-visible, .gdl-menu-item:focus-visible {
+        .gdl-link:focus-visible, .gdl-menu-item:focus-visible, .gdl-toggle:focus-visible {
             outline: var(--control-ring) solid var(--focus);
             text-decoration-thickness: var(--control-ring);
         }
@@ -1393,7 +1395,10 @@ fn keyboard_focus_has_its_own_mark() {
             ".gdl-bar-link:focus-visible { outline: var(--control-ring) solid var(--focus); }",
         ),
         format!("{APPROVED}\n.gdl-menu-item:focus {{ outline: none; }}"),
-        APPROVED.replace(", .gdl-menu-item:focus-visible {", " {"),
+        APPROVED.replace(", .gdl-menu-item:focus-visible,", ","),
+        format!("{APPROVED}\n.gdl-toggle:focus {{ outline: none; }}"),
+        APPROVED.replace(", .gdl-toggle:focus-visible {", " {"),
+        format!("{APPROVED}\n.gdl-toggle:focus-visible {{ outline-color: transparent; }}"),
         format!("{APPROVED}\n.gdl-bar-link:focus-visible {{ text-decoration-thickness: 1px; }}"),
         format!("{APPROVED}\n.gdl-item:focus-visible {{ outline: 0; }}"),
         format!(
@@ -1484,11 +1489,12 @@ fn selection_paints_nothing_and_forced_colours_mark_pointer_and_focus() {
     const APPROVED: &str = "
         .gdl-item[aria-expanded=\"true\"] .gdl-label { text-decoration: underline; }
         @media (forced-colors: active) {
-            .gdl-item:hover, .gdl-link:hover, .gdl-bar-link:hover, .gdl-menu-item:hover {
+            .gdl-item:hover, .gdl-link:hover, .gdl-bar-link:hover, .gdl-menu-item:hover,
+            .gdl-toggle:hover {
                 outline: 2px solid Highlight !important;
             }
             .gdl-item:focus-visible, .gdl-link:focus-visible, .gdl-bar-link:focus-visible,
-            .gdl-menu-item:focus-visible, .gdl-tech:focus-visible {
+            .gdl-menu-item:focus-visible, .gdl-toggle:focus-visible, .gdl-tech:focus-visible {
                 outline: 3px solid Highlight !important;
             }
         }";
@@ -1513,6 +1519,8 @@ fn selection_paints_nothing_and_forced_colours_mark_pointer_and_focus() {
         APPROVED.replace(".gdl-link:hover, ", ""),
         APPROVED.replace("2px solid Highlight", "1px solid Highlight"),
         APPROVED.replace(".gdl-menu-item:focus-visible, ", ""),
+        APPROVED.replace(".gdl-toggle:focus-visible, ", ""),
+        APPROVED.replace(",\n            .gdl-toggle:hover {", " {"),
         APPROVED.replace("3px solid Highlight", "2px solid Highlight"),
         APPROVED.replace(
             "@media (forced-colors: active)",

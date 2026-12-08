@@ -40,6 +40,7 @@ js/components/stack.js
 js/components/status.js
 js/components/steps.js
 js/components/tech.js
+js/components/toggle.js
 js/components/word.js
 js/dom.js
 js/format.js

@@ -36,6 +36,7 @@
         "allow-window-minimize",
         "allow-window-close",
         "allow-window-drag",
+        "allow-launch-settings-set",
         "allow-selfcheck-states",
         "allow-selfcheck-layout",
         "allow-selfcheck-report"
@@ -320,6 +321,15 @@
       "commands": {
         "allow": [
           "window_drag"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-launch-settings-set",
+      "description": "Allows launch_settings_set from the main launcher page",
+      "commands": {
+        "allow": [
+          "launch_settings_set"
         ]
       }
     },

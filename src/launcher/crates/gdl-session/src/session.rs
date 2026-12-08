@@ -12,9 +12,10 @@ use gdl_extract::Expansion;
 use gdl_files::{Cancel, Hold, Job, NoProgress, PhaseId, Progress, RelPath, no_links};
 use gdl_install::expansions::{self, ChangeRequest, ExpansionFailure, PlannedChange};
 use gdl_install::{
-    DiscTrust, ExpansionRecovery, FolderRecord, InstallError, InstallFailure, InstallFolder,
-    InstallPlan, Installed, PlanSource, Probed, RecoverError, Recovered, RecoveryOutcome, Sections,
-    UpdateError, UpdateFailure, UpdateOutcome, UpdateRecovery, UpdateRequest, UpdateSource,
+    Access, DiscTrust, ExpansionRecovery, FolderRecord, InstallError, InstallFailure,
+    InstallFolder, InstallPlan, Installed, PlanSource, Probed, RecoverError, Recovered,
+    RecoveryOutcome, Sections, UpdateError, UpdateFailure, UpdateOutcome, UpdateRecovery,
+    UpdateRequest, UpdateSource,
 };
 use gdl_media::GameCubeImage;
 use gdl_release::{
@@ -31,7 +32,7 @@ use crate::job::{
     JobEnd, JobId, JobKind, JobResult, JobSink, JobSlot, JobStart, JobView, Outcome, ProgressScope,
 };
 use crate::log::{LauncherLog, Level};
-use crate::mode::{self, FolderFacts, Mode};
+use crate::mode::{self, FolderFacts, LaunchSettingsFacts, Mode};
 use crate::path_arg::{GivenPaths, PathArg};
 use crate::plans::{
     Plans, StoredPlan, StoredSource, expansion_change_kind, expansion_change_phases,
@@ -660,6 +661,53 @@ impl Session {
             .ok_or_else(|| problem(SessionError::NotOffered))?;
         start(folder.as_path(), platform, Some(&self.environment))
             .map_err(|error| LauncherError::installed_launcher(&error))
+    }
+
+    /// Turns the game's automatic updates on or off in an installation this launcher made and may
+    /// change, in a folder the program gave, and answers the folder as it then stands. Another
+    /// folder is refused before anything under it is read for a change or written.
+    pub fn launch_settings_set(
+        &self,
+        folder: &Path,
+        automatic_updates: bool,
+    ) -> Result<FolderView, LauncherError> {
+        let folder = checked(folder)?;
+        self.check_given(folder.as_path())?;
+        let view = self
+            .shared
+            .folder_view(folder.as_path(), Purpose::Installation);
+        if !view.can_change {
+            return Err(problem(SessionError::NotChangeable {
+                path: folder.as_path().into(),
+            }));
+        }
+        let installation =
+            InstallFolder::at(folder.as_path()).map_err(|error| LauncherError::folder(&error))?;
+        if let Err(error) = gdl_install::set_automatic_updates(
+            &installation,
+            &self.shared.running,
+            automatic_updates,
+        ) {
+            let mut refusal = LauncherError::launch_settings(&error);
+            // Only what the folder offers stays, as a folder's own problem keeps it.
+            refusal.actions.retain(|action| match action {
+                Action::Play => view.can_play,
+                Action::OpenInstalledLauncher => view.installed_launcher,
+                _ => true,
+            });
+            return Err(refusal);
+        }
+        self.shared.log.line(
+            Level::Info,
+            &format!(
+                "Launch settings: automatic updates {} in {}",
+                if automatic_updates { "on" } else { "off" },
+                installation.root().display()
+            ),
+        );
+        Ok(self
+            .shared
+            .folder_view(folder.as_path(), Purpose::Installation))
     }
 
     /// Records a native path supplied by the program, such as a dialog answer or a drop.
@@ -1315,10 +1363,15 @@ impl Shared {
 
     fn folder_view(&self, path: &Path, purpose: Purpose) -> FolderView {
         let inspection = InstallFolder::inspect(path, &self.running);
-        let installed = InstallFolder::at(path)
-            .ok()
+        let folder = InstallFolder::at(path).ok();
+        let installed = folder
+            .as_ref()
             .map(|folder| folder.installed(&self.running));
         let game_present = matches!(installed, Some(Ok(_)));
+        let launch_settings = folder
+            .as_ref()
+            .filter(|_| game_present)
+            .map(|folder| self.launch_settings(folder));
         let launcher_copy = self.platform.is_some_and(|platform| {
             regular(&path.join(gdl_install::installed_launcher_name(platform)))
         });
@@ -1352,6 +1405,7 @@ impl Shared {
                 },
             ),
             receipt_error: installed.and_then(Result::err),
+            launch_settings,
             ..FolderFacts::default()
         };
         let view = mode::folder_view(&inspection, &facts, purpose);
@@ -1364,6 +1418,30 @@ impl Shared {
             &format!("Folder inspection: {inspection:?}; mode: {:?}", view.mode),
         );
         view
+    }
+
+    /// What an installation's launch settings say, read without its lock. A file that cannot be
+    /// read is logged and reads as off, as the game reads it; it stays changeable, so that a change
+    /// reports why the file was refused.
+    fn launch_settings(&self, folder: &InstallFolder) -> LaunchSettingsFacts {
+        match gdl_install::read_launch_settings(folder) {
+            Ok(Some(settings)) => LaunchSettingsFacts {
+                automatic_updates: settings.automatic_updates(),
+                writable: settings.access(&self.running) == Access::Writable,
+            },
+            Ok(None) => LaunchSettingsFacts {
+                automatic_updates: false,
+                writable: true,
+            },
+            Err(error) => {
+                self.log
+                    .line(Level::Warn, &format!("Reading launch settings: {error}"));
+                LaunchSettingsFacts {
+                    automatic_updates: false,
+                    writable: true,
+                }
+            }
+        }
     }
 
     fn move_log(&self, view: &FolderView) {
@@ -5921,6 +5999,316 @@ pub(crate) mod tests {
         }
     }
 
+    mod launch_settings {
+        use gdl_fixtures::make_alpha_markers;
+        use gdl_install::{LAUNCH_SETTINGS, LaunchSettings, MAX_LAUNCH_SETTINGS_LEN, Relation};
+
+        use crate::view::folder::AutomaticUpdatesView;
+
+        use super::*;
+
+        /// What a later launcher writes: a schema this one does not know.
+        const LATER: &str =
+            "[launcher]\nschema = 2\nminLauncher = 9.0.0\n\n[updates]\nautomatic = true\n";
+
+        fn settings_path(root: &Path) -> PathBuf {
+            root.join(STATE_DIR).join(LAUNCH_SETTINGS)
+        }
+
+        /// The installed launcher's name this build's installations carry.
+        fn program() -> &'static str {
+            gdl_install::installed_launcher_name(platform())
+        }
+
+        /// Home's toggle for `view`, which an installation of this build's platform carries exactly
+        /// when its game hands its plain starts to the launcher.
+        #[track_caller]
+        fn toggle(view: &FolderView) -> Option<AutomaticUpdatesView> {
+            assert_eq!(
+                view.automatic_updates.is_some(),
+                gdl_install::hands_off(platform()),
+                "{:?}",
+                view.automatic_updates
+            );
+            view.automatic_updates
+        }
+
+        /// A session given the installation at `root`, with its folder opened at no other path.
+        fn given_session(dir: &Path, root: &Path) -> Session {
+            let session = session(dir, root);
+            session.given(root);
+            session
+        }
+
+        #[test]
+        fn the_view_reads_an_absent_file_as_off_and_changeable() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = installed(&dir.path().join("game")).root;
+            let session = given_session(dir.path(), &root);
+            assert!(!settings_path(&root).exists());
+            let view = session.folder_open(&root, Purpose::Installation).unwrap();
+            assert_eq!(view.mode, Mode::Launch);
+            if let Some(toggle) = toggle(&view) {
+                assert_eq!(
+                    toggle,
+                    AutomaticUpdatesView {
+                        on: false,
+                        can_change: true
+                    }
+                );
+            }
+            assert!(!settings_path(&root).exists());
+        }
+
+        #[test]
+        fn the_view_reads_the_file_as_the_game_does_and_a_later_stamp_locks_it() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = installed(&dir.path().join("game")).root;
+            let session = given_session(dir.path(), &root);
+            let folder = InstallFolder::at(&root).unwrap();
+            let oversized = "#".repeat(usize::try_from(MAX_LAUNCH_SETTINGS_LEN).unwrap() + 1);
+            for (text, automatic_updates, writable) in [
+                (LaunchSettings::fresh(program(), true), true, true),
+                (LaunchSettings::fresh(program(), false), false, true),
+                ("[UPDATES]\r\nAutomatic = TRUE\r\n".to_owned(), true, true),
+                ("[updates]\nautomatic = yes\n".to_owned(), false, true),
+                (LATER.to_owned(), true, false),
+                // A file the game cannot read reads as off, and a change reports why.
+                (oversized, false, true),
+            ] {
+                fs::write(settings_path(&root), &text).unwrap();
+                let facts = LaunchSettingsFacts {
+                    automatic_updates,
+                    writable,
+                };
+                assert_eq!(session.shared.launch_settings(&folder), facts, "{text:.40}");
+                let view = session.folder_open(&root, Purpose::Installation).unwrap();
+                assert!(view.can_change);
+                if let Some(toggle) = toggle(&view) {
+                    assert_eq!(
+                        toggle,
+                        AutomaticUpdatesView {
+                            on: automatic_updates,
+                            can_change: writable
+                        }
+                    );
+                }
+                assert_eq!(fs::read_to_string(settings_path(&root)).unwrap(), text);
+            }
+        }
+
+        #[test]
+        fn a_linux_installation_has_no_toggle() {
+            let facts = FolderFacts {
+                game_present: true,
+                launcher_copy: true,
+                launch_settings: Some(LaunchSettingsFacts {
+                    automatic_updates: true,
+                    writable: true,
+                }),
+                ..FolderFacts::default()
+            };
+            let mut inspection = crate::view::tests::inspection();
+            inspection.state = FolderState::Installed;
+            inspection.detail = None;
+            inspection.journals.clear();
+            inspection.cleanup_pending = false;
+            inspection.expansion_jobs.clear();
+            for (relation, mode) in [
+                (Relation::Same, Mode::Launch),
+                (Relation::Newer, Mode::Update),
+                (Relation::Older, Mode::OlderLauncher),
+            ] {
+                for platform in [Platform::WindowsX64, Platform::LinuxX64] {
+                    let installation = inspection.installation.as_mut().unwrap();
+                    installation.platform = platform;
+                    installation.relation = relation;
+                    installation.access = Access::Writable;
+                    let view = mode::folder_view(&inspection, &facts, Purpose::Installation);
+                    assert_eq!(view.mode, mode);
+                    let expected =
+                        (platform == Platform::WindowsX64).then_some(AutomaticUpdatesView {
+                            on: true,
+                            can_change: mode != Mode::OlderLauncher,
+                        });
+                    assert_eq!(view.automatic_updates, expected, "{platform:?} {mode:?}");
+                }
+            }
+            // A folder Home does not open, or whose settings were not read, shows none either.
+            let installation = inspection.installation.as_mut().unwrap();
+            installation.platform = Platform::WindowsX64;
+            installation.relation = Relation::Same;
+            installation.access = Access::ReadOnly;
+            let view = mode::folder_view(&inspection, &facts, Purpose::Installation);
+            assert_eq!((view.mode, view.automatic_updates), (Mode::Invalid, None));
+            inspection.installation.as_mut().unwrap().access = Access::Writable;
+            let unread = FolderFacts {
+                launch_settings: None,
+                ..facts
+            };
+            let view = mode::folder_view(&inspection, &unread, Purpose::Installation);
+            assert_eq!((view.mode, view.automatic_updates), (Mode::Launch, None));
+        }
+
+        #[test]
+        fn launch_settings_set_writes_and_answers_the_view() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = installed(&dir.path().join("game")).root;
+            let session = given_session(dir.path(), &root);
+            for on in [false, true, false] {
+                let view = session.launch_settings_set(&root, on).unwrap();
+                assert_eq!(
+                    fs::read_to_string(settings_path(&root)).unwrap(),
+                    LaunchSettings::fresh(program(), on)
+                );
+                assert_eq!(view.mode, Mode::Launch);
+                if let Some(toggle) = toggle(&view) {
+                    assert_eq!(
+                        toggle,
+                        AutomaticUpdatesView {
+                            on,
+                            can_change: true
+                        }
+                    );
+                }
+                assert_eq!(
+                    view,
+                    session.folder_open(&root, Purpose::Installation).unwrap()
+                );
+            }
+            // A line the player added is kept as it was.
+            let added = format!("; kept\n{}", LaunchSettings::fresh(program(), false));
+            fs::write(settings_path(&root), &added).unwrap();
+            session.launch_settings_set(&root, true).unwrap();
+            assert_eq!(
+                fs::read_to_string(settings_path(&root)).unwrap(),
+                format!("; kept\n{}", LaunchSettings::fresh(program(), true))
+            );
+        }
+
+        #[test]
+        fn it_is_lock_busy_while_a_job_holds_the_folder() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = installed(&dir.path().join("game")).root;
+            let session = given_session(dir.path(), &root);
+            let written = LaunchSettings::fresh(program(), true);
+            fs::write(settings_path(&root), &written).unwrap();
+            let folder = InstallFolder::at(&root).unwrap();
+            // The lock file stands already, as it does once any job has run; a held lock keeps
+            // even a reading of it out on Windows, so the snapshots are taken around the hold.
+            drop(folder.lock().unwrap());
+            let before = snapshot(&root).unwrap();
+            let held = folder.lock().unwrap();
+            let error = session.launch_settings_set(&root, false).unwrap_err();
+            assert_eq!((error.code, error.rule), ("lock.busy", "busy"));
+            // The job is another's: this request offers another try once it ends.
+            assert_eq!(error.actions, [Action::Retry]);
+            assert_eq!(fs::read_to_string(settings_path(&root)).unwrap(), written);
+            drop(held);
+            assert_eq!(snapshot(&root).unwrap(), before);
+            session.launch_settings_set(&root, false).unwrap();
+            assert_eq!(
+                fs::read_to_string(settings_path(&root)).unwrap(),
+                LaunchSettings::fresh(program(), false)
+            );
+        }
+
+        #[test]
+        fn a_newer_stamp_is_state_newer_launcher_and_changes_nothing() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = installed(&dir.path().join("game")).root;
+            let session = given_session(dir.path(), &root);
+            fs::write(settings_path(&root), LATER).unwrap();
+            // The lock file stands already, as it does once any job has run.
+            drop(InstallFolder::at(&root).unwrap().lock().unwrap());
+            let before = snapshot(&root).unwrap();
+            for on in [false, true] {
+                let error = session.launch_settings_set(&root, on).unwrap_err();
+                assert_eq!(
+                    (error.code, error.rule),
+                    ("state.newerLauncher", "newerLauncher")
+                );
+                assert_eq!(fs::read_to_string(settings_path(&root)).unwrap(), LATER);
+                assert_eq!(snapshot(&root).unwrap(), before);
+            }
+        }
+
+        #[test]
+        fn launch_settings_set_refuses_a_folder_not_given() {
+            let dir = tempfile::tempdir().unwrap();
+            let root = installed(&dir.path().join("game")).root;
+            let session = session(dir.path(), &dir.path().join("elsewhere"));
+            // Reading a folder gives no leave to change it.
+            session.folder_open(&root, Purpose::Installation).unwrap();
+            let before = snapshot(&root).unwrap();
+            for on in [false, true] {
+                assert_eq!(
+                    session.launch_settings_set(&root, on).unwrap_err().rule,
+                    "pathNotGiven"
+                );
+            }
+            for path in ["relative", r"\\?\C:\game", "/bad\0path"] {
+                assert_eq!(
+                    session
+                        .launch_settings_set(Path::new(path), true)
+                        .unwrap_err()
+                        .rule,
+                    "pathRefused"
+                );
+            }
+            assert_eq!(snapshot(&root).unwrap(), before);
+            assert!(!settings_path(&root).exists());
+        }
+
+        #[test]
+        fn launch_settings_set_refuses_a_folder_without_this_launchers_installation() {
+            let dir = tempfile::tempdir().unwrap();
+            let empty = dir.path().join("empty");
+            fs::create_dir(&empty).unwrap();
+            let other = dir.path().join("other");
+            fs::create_dir(&other).unwrap();
+            make_alpha_markers(&other, &["installation.json"]).unwrap();
+            let later = installed(&dir.path().join("later"));
+            later
+                .write_receipt(&json!({"schema": 2, "minLauncher": MIN_LAUNCHER}))
+                .unwrap();
+            let newer = dir.path().join("newer");
+            InstallFixture::write(&newer, runtime("1.0.1")).unwrap();
+            let session = session(dir.path(), &empty);
+            for (root, mode) in [
+                (empty.as_path(), Mode::Install),
+                (other.as_path(), Mode::OtherInstallerFolder),
+                (later.root.as_path(), Mode::Invalid),
+                (newer.as_path(), Mode::OlderLauncher),
+            ] {
+                session.given(root);
+                let view = session.folder_open(root, Purpose::Installation).unwrap();
+                assert_eq!(view.mode, mode, "{}", root.display());
+                assert!(!view.can_change);
+                let made = root.join(STATE_DIR).exists();
+                let before = snapshot(root).unwrap();
+                let error = session.launch_settings_set(root, true).unwrap_err();
+                assert_eq!(
+                    (error.code, error.rule),
+                    ("internal", "notChangeable"),
+                    "{}",
+                    root.display()
+                );
+                assert_eq!(snapshot(root).unwrap(), before, "{}", root.display());
+                assert_eq!(root.join(STATE_DIR).exists(), made);
+            }
+            assert!(!empty.join(STATE_DIR).exists() && !other.join(STATE_DIR).exists());
+            // A folder that is not there is never made.
+            let absent = dir.path().join("absent");
+            session.given(&absent);
+            assert_eq!(
+                session.launch_settings_set(&absent, true).unwrap_err().rule,
+                "notChangeable"
+            );
+            assert!(!absent.exists());
+        }
+    }
+
     pub(crate) fn shapes() -> Value {
         let inspection = crate::view::tests::inspection();
         let folder = mode::folder_view(&inspection, &FolderFacts::default(), Purpose::Installation);
@@ -5965,7 +6353,14 @@ pub(crate) mod tests {
             job: None,
             offered: None,
         };
-        json!({"SessionView": view, "AfterUpdateView": after})
+        json!({
+            "SessionView": view,
+            "AfterUpdateView": after,
+            "AutomaticUpdatesView": crate::view::folder::AutomaticUpdatesView {
+                on: true,
+                can_change: true,
+            },
+        })
     }
 
     mod events {

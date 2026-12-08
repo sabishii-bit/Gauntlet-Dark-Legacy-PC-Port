@@ -65,6 +65,10 @@
       "attached": false
     }
   ],
+  "AutomaticUpdatesView": {
+    "canChange": true,
+    "on": true
+  },
   "Cancelled": [
     {
       "accepted": true
@@ -2912,6 +2916,7 @@
       "writable": true
     },
     "start": {
+      "automaticUpdates": null,
       "canChange": false,
       "canPlay": false,
       "cleanupPending": true,
@@ -3651,6 +3656,13 @@
     {
       "args": {},
       "command": "window_drag"
+    },
+    {
+      "args": {
+        "automaticUpdates": false,
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "command": "launch_settings_set"
     },
     {
       "args": {},

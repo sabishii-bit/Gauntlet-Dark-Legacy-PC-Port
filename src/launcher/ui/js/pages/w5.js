@@ -13,6 +13,7 @@ import { notice } from "../components/notice.js";
 import { errorBlock } from "../components/error.js";
 import { rows } from "../components/rows.js";
 import { status, offerFor } from "../components/status.js";
+import { toggle } from "../components/toggle.js";
 
 const ICON_CHANNELS = 4;
 let owner = null;
@@ -39,7 +40,7 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
   let unsubscribe = null;
   let offered = JSON.stringify(store.state.session?.offered);
   let version = store.state.folder?.inspection.installation?.version;
-  let view = { error: null, icon: null, pending: false, ready: !ready || checking };
+  let view = { error: null, icon: null, pending: false, settings: false, ready: !ready || checking };
   const disclosures = new Map();
   const current = () => active && store.state.folder?.path === watchedPath;
   const change = patch => {
@@ -77,6 +78,20 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
     remember(key, open) { disclosures.set(key, open); },
     dispose() { active = false; unsubscribe?.(); },
     play() { return action(() => bridge.call("game_launch", { folder: path }), () => controller.play(), { play: true }); },
+    /** Turns automatic updates on or off, one change at a time, and shows the folder as it then stands. */
+    async automatic(on) {
+      if (!current() || view.settings || !store.state.folder?.automaticUpdates?.canChange) return;
+      change({ settings: true });
+      try {
+        await action(async () => {
+          const folder = await bridge.call("launch_settings_set", { folder: path, automaticUpdates: on });
+          if (!current() || !folder) return;
+          // The folder's own subscription routes it should it no longer be an installation's.
+          watchedPath = folder.path;
+          store.set({ folder });
+        }, () => controller.automatic(on));
+      } finally { if (current()) change({ settings: false }); }
+    },
     openLocation(kind) { return action(() => bridge.call("open_location", { kind, folder: path }), () => controller.openLocation(kind)); },
     openInstalled() {
       if (!store.state.folder?.installedLauncher) return Promise.resolve();
@@ -278,6 +293,13 @@ export function render({ folder, update, game, session, ui, bridge = ipc, naviga
       { key: "page.w5.saves", labelKey: "page.w5.openSaves", kind: "saves", path: locations?.saves, focus: "w5-open-saves" },
     ], { onOpen: kind => controller.openLocation(kind) }),
   ]);
+  const automatic = folder.automaticUpdates;
+  if (automatic) {
+    const note = say(el("p", { id: "w5-automatic-note", class: "gdl-ink gdl-small gdl-floor" }), "page.w5.automatic.note");
+    gameSection.append(toggle("page.w5.automatic", { checked: automatic.on, waiting: !automatic.canChange,
+      busy: local.settings, describedBy: note.id, reasonKey: "page.w5.automatic.locked", focus: "w5-automatic",
+      onChange: on => controller.automatic(on) }), note);
+  }
   if (folder.cleanupPending) gameSection.append(say(el("p", { class: "gdl-small gdl-ink gdl-floor" }), "page.w5.cleanupPending"));
   body.append(gameSection);
   if (ui?.textSizeNotKept) body.append(say(el("p", { class: "gdl-small gdl-ink gdl-floor", role: "status" }), "common.textSizeNotKept"));

@@ -11,8 +11,8 @@ use gdl_files::{FilesError, Hold};
 use gdl_install::expansions::{ExpansionError, ExpansionNotice, ExpansionRefusal, ExpansionState};
 use gdl_install::{
     Blocker, DestinationError, FolderError, FolderState, GameStartError, GameUseError, IconError,
-    InstallError, InstallNotice, LaunchError, LockError, PayloadError, ReceiptError, RecoverError,
-    RecoveryError, SectionsError, UpdateError, UpdateNotice, Warning,
+    InstallError, InstallNotice, LaunchError, LaunchSettingsError, LockError, PayloadError,
+    ReceiptError, RecoverError, RecoveryError, SectionsError, UpdateError, UpdateNotice, Warning,
 };
 use gdl_media::{DiscRule, DumpRefusal, GameCubeRule, MediaError, RomRule, TplRule};
 use gdl_release::ReleaseError;
@@ -1104,6 +1104,7 @@ pub fn session(error: &SessionError) -> Report {
         | SessionError::NotRecoverable { .. }
         | SessionError::PathRefused { .. }
         | SessionError::PathNotGiven { .. }
+        | SessionError::NotChangeable { .. }
         | SessionError::NoGameLog { .. }
         | SessionError::LinkUnknown { .. }
         | SessionError::StateUnknown { .. }
@@ -1117,6 +1118,20 @@ pub fn session(error: &SessionError) -> Report {
         SessionError::WrongSlot { .. } => Report::Error(SOURCE_WRONG_SLOT),
         SessionError::Prefs(error) => prefs(error),
     }
+}
+
+/// What a refused change of an installation's launch settings reports: the lock's refusal what
+/// [`lock`] gives it, `lock.busy` while a job holds the installation among it; a receipt that cannot
+/// be read what [`receipt`] gives it; a later launcher's stamp, on the receipt or on the file,
+/// `state.newerLauncher`; and the file's own read or write what [`files`] gives it, so a file over
+/// its bound is `io.failed`.
+pub fn launch_settings(error: &LaunchSettingsError) -> Report {
+    Report::Error(match error {
+        LaunchSettingsError::Lock(error) => lock(error),
+        LaunchSettingsError::Receipt(error) => receipt(error),
+        LaunchSettingsError::NewerLauncher { .. } => STATE_NEWER_LAUNCHER,
+        LaunchSettingsError::Files(error) => files(error),
+    })
 }
 
 /// A refused launcher start keeps a link's evidence; a missing copy is no longer offered.
@@ -1870,13 +1885,14 @@ pub(crate) mod tests {
     use crate::error::{Action, ChangesView, LauncherError, SessionError};
     use crate::game::GameExit;
     use crate::window_start::{StartRefusal, WebviewVersion};
-    use gdl_install::LaunchError;
+    use gdl_install::{LaunchError, LaunchSettingsError};
 
     use super::{
         CODES, Report, blocker, chosen_file, destination, dump_refusal, expansion,
         expansion_notice, expansion_refusal, expansion_state, extract, extraction, files, folder,
-        game_start, game_use, hold, install, lock, media, notice, payload, receipt, recover,
-        recovery, refusal, release, sections, state, update, update_notice, verify, warning,
+        game_start, game_use, hold, install, launch_settings, lock, media, notice, payload,
+        receipt, recover, recovery, refusal, release, sections, state, update, update_notice,
+        verify, warning,
     };
     use crate::extraction::{ExtractionError, output_name};
     use crate::privilege::Refusal;
@@ -2439,6 +2455,7 @@ pub(crate) mod tests {
                 internal,
             ),
             (SessionError::PathNotGiven { path: path() }, internal),
+            (SessionError::NotChangeable { path: path() }, internal),
             (SessionError::NoRuntime, DAMAGED),
             (SessionError::NotOffered, internal),
             (SessionError::NoUpdate, internal),
@@ -3435,6 +3452,57 @@ pub(crate) mod tests {
         }
     }
 
+    /// One refusal of every kind a change of an installation's launch settings gets, with its
+    /// code: the lock's and the receipt's each, a later launcher's stamp, and the file's own.
+    fn launch_settings_refusals() -> Vec<(LaunchSettingsError, &'static str)> {
+        let mut refusals: Vec<(LaunchSettingsError, &'static str)> = lock_refusals()
+            .into_iter()
+            .map(|(error, code)| (LaunchSettingsError::Lock(error), code))
+            .collect();
+        refusals.extend(
+            receipt_refusals()
+                .into_iter()
+                .map(|(error, code)| (LaunchSettingsError::Receipt(error), code)),
+        );
+        refusals.push((
+            LaunchSettingsError::NewerLauncher {
+                found: "launch.ini (schema \"2\", minLauncher missing)".into(),
+            },
+            "state.newerLauncher",
+        ));
+        refusals.extend(
+            files_refusals()
+                .into_iter()
+                .map(|(error, code)| (LaunchSettingsError::Files(error), code)),
+        );
+        refusals
+    }
+
+    #[test]
+    fn every_launch_settings_refusal_has_its_code() {
+        for (error, expected) in launch_settings_refusals() {
+            assert_eq!(
+                launch_settings(&error),
+                Report::Error(expected),
+                "{}: {error}",
+                error.rule()
+            );
+        }
+        // The file's own read refuses a link, and its bound, as `io.failed`, as any state file's do.
+        for error in [
+            FilesError::Link { path: path() },
+            FilesError::TooLarge {
+                path: path(),
+                limit: gdl_install::MAX_LAUNCH_SETTINGS_LEN,
+            },
+        ] {
+            assert_eq!(
+                launch_settings(&LaunchSettingsError::Files(error)),
+                Report::Error("io.failed")
+            );
+        }
+    }
+
     /// One failure of every kind an extraction meets, with what each reports: a reader's, the
     /// staging's and a refused dump's once each, a staged file's write once for each of the
     /// system's answers, and the extraction's own by every rule.
@@ -4053,6 +4121,14 @@ pub(crate) mod tests {
         extend(&mut result, payload_refusals(), LauncherError::payload);
         extend(&mut result, release_failures(), LauncherError::release);
         extend(&mut result, session_errors(), LauncherError::session);
+        extend(
+            &mut result,
+            launch_settings_refusals()
+                .into_iter()
+                .map(|(error, code)| (error, Report::Error(code)))
+                .collect(),
+            LauncherError::launch_settings,
+        );
         extend(
             &mut result,
             folder_refusals()
@@ -5486,6 +5562,11 @@ pub(crate) mod tests {
             prefs_refusals()
                 .iter()
                 .filter_map(|(error, _)| code_of(super::prefs(error))),
+        );
+        returned.extend(
+            launch_settings_refusals()
+                .iter()
+                .filter_map(|(error, _)| code_of(launch_settings(error))),
         );
         returned.extend(files_refusals().iter().map(|(error, _)| chosen_file(error)));
         returned.extend(

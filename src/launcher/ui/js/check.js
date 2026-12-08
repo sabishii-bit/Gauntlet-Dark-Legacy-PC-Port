@@ -7,8 +7,9 @@ import * as strings from "./strings.js";
 /** Each sample uses glyphs covered by the corresponding shipped face. */
 export const FONT_SAMPLES = Object.freeze({ "GDL AJ": "Gauntlet", "GDL Fig": "1036", "GDL Point": "." });
 const CONTROLS = "button, input, select, textarea, [tabindex]";
-/** Links in the words and on the bar, which glow by a text shadow of their own over their parent's ink. */
-const LINKS = ".gdl-link, .gdl-bar-link";
+/** Links in the words and on the bar, and checkboxes, which glow by a text shadow of their own over
+ *  their parent's ink. */
+const LINKS = ".gdl-link, .gdl-bar-link, .gdl-toggle";
 /** Where a control's name must be its own: the ribbon's landmark keeps its page names apart from the page's. */
 const NAME_REGIONS = "main, nav, section, dialog, [role=region]";
 const TARGET_RADIUS = 22;

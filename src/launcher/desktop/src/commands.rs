@@ -35,7 +35,7 @@ use crate::events::{ChannelSink, CopyStart, HandOver, UPDATE_STATUS, WindowJob, 
 use crate::frame::{Frame, WindowFrame};
 use crate::opening::{self, Opening, RefusingOpening};
 
-pub(crate) const COMMANDS: [&str; 35] = [
+pub(crate) const COMMANDS: [&str; 36] = [
     "session_open",
     "ui_ready",
     "folder_open",
@@ -68,6 +68,7 @@ pub(crate) const COMMANDS: [&str; 35] = [
     "window_minimize",
     "window_close",
     "window_drag",
+    "launch_settings_set",
     "selfcheck_states",
     "selfcheck_layout",
     "selfcheck_report",
@@ -255,6 +256,7 @@ pub(crate) fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             window_minimize,
             window_close,
             window_drag,
+            launch_settings_set,
             selfcheck_states,
             crate::check::selfcheck_layout,
             crate::check::selfcheck_report,
@@ -922,6 +924,20 @@ fn window_drag<R: Runtime>(
 ) -> Result<(), LauncherError> {
     s.allow("window_drag")?;
     s.frame(&window).drag()
+}
+
+#[tauri::command]
+async fn launch_settings_set(
+    s: State<'_, Services>,
+    folder: String,
+    automatic_updates: bool,
+) -> Result<FolderView, LauncherError> {
+    s.allow("launch_settings_set")?;
+    let folder = path(&folder)?;
+    off_thread(&s.session, move |s| {
+        s.launch_settings_set(folder.as_path(), automatic_updates)
+    })
+    .await?
 }
 
 #[tauri::command]
@@ -1912,6 +1928,10 @@ mod tests {
                 ("expansions_status", json!({"folder":path})),
                 ("disc_icon", json!({"folder":path})),
                 ("open_location", json!({"folder":path, "kind":"gameFolder"})),
+                (
+                    "launch_settings_set",
+                    json!({"folder":path, "automaticUpdates":true}),
+                ),
             ] {
                 assert_rule(harness.call(command, args), "pathRefused");
             }
@@ -1954,6 +1974,10 @@ mod tests {
             (
                 "plan_expansion_change",
                 json!({"folder":native(&folder), "platform":"n64", "request":{"kind":"forget"}}),
+            ),
+            (
+                "launch_settings_set",
+                json!({"folder":native(&folder), "automaticUpdates":false}),
             ),
         ] {
             assert_rule(harness.call(command, args), "pathNotGiven");
@@ -2281,6 +2305,52 @@ mod tests {
             assert_rule(harness.call("open_link", json!({"id":id})), "linkUnknown");
         }
         assert_eq!(*harness.opening.0.lock().unwrap(), calls);
+    }
+
+    #[test]
+    fn launch_settings_change_only_a_given_installation_and_answer_its_folder() {
+        let harness = Harness::new(RunMode::Window);
+        let folder = harness.installed("game");
+        let settings = folder.join(STATE_DIR).join(gdl_install::LAUNCH_SETTINGS);
+        let program = gdl_install::installed_launcher_name(Platform::of_this_build().unwrap());
+        let args = |on: bool| json!({"folder":native(&folder), "automaticUpdates":on});
+        assert_rule(
+            harness.call("launch_settings_set", args(false)),
+            "pathNotGiven",
+        );
+        assert!(!settings.exists());
+        harness.choose(&folder);
+        for on in [false, true] {
+            let view = harness.call("launch_settings_set", args(on)).unwrap();
+            assert_eq!(view["mode"], "launch");
+            assert_eq!(
+                view["automaticUpdates"],
+                if gdl_install::hands_off(Platform::of_this_build().unwrap()) {
+                    json!({"on": on, "canChange": true})
+                } else {
+                    Value::Null
+                }
+            );
+            assert_eq!(
+                fs::read_to_string(&settings).unwrap(),
+                gdl_install::LaunchSettings::fresh(program, on)
+            );
+        }
+        // An empty folder holds no installation this launcher may change, and stays empty.
+        let empty = harness.folder("empty");
+        fs::create_dir(&empty).unwrap();
+        harness.choose(&empty);
+        let error = assert_rule(
+            harness.call(
+                "launch_settings_set",
+                json!({"folder":native(&empty), "automaticUpdates":true}),
+            ),
+            "notChangeable",
+        );
+        assert_eq!(error["code"], "internal");
+        assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+        assert!(harness.opening.0.lock().unwrap().is_empty());
+        assert_eq!(harness.dialogs.calls.lock().unwrap().len(), 2);
     }
 
     #[test]

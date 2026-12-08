@@ -30,6 +30,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -69,6 +70,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -118,6 +120,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -157,6 +160,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -215,6 +219,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -254,6 +259,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -303,6 +309,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -342,6 +349,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -411,6 +419,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -450,6 +459,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -533,6 +543,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -572,6 +583,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -657,6 +669,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -696,6 +709,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -873,6 +887,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -912,6 +927,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -1151,6 +1167,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -1190,6 +1207,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -1370,6 +1388,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -1409,6 +1428,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -1481,6 +1501,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -1520,6 +1541,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -1613,6 +1635,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -1652,6 +1675,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -1745,6 +1769,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -1784,6 +1809,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -1879,6 +1905,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -1918,6 +1945,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -2011,6 +2039,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -2050,6 +2079,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -2143,6 +2173,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -2182,6 +2213,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -2275,6 +2307,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -2314,6 +2347,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -2410,6 +2444,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -2449,6 +2484,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -2542,6 +2578,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -2581,6 +2618,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -2674,6 +2712,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -2713,6 +2752,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -2810,6 +2850,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -2849,6 +2890,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -2942,6 +2984,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -2981,6 +3024,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -3075,6 +3119,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -3114,6 +3159,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -3207,6 +3253,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -3246,6 +3293,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -3340,6 +3388,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -3379,6 +3428,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -3472,6 +3522,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -3511,6 +3562,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -3604,6 +3656,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -3643,6 +3696,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -3736,6 +3790,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -3775,6 +3830,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -3868,6 +3924,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -3907,6 +3964,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -4000,6 +4058,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -4039,6 +4098,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -4132,6 +4192,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -4171,6 +4232,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -4264,6 +4326,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -4303,6 +4366,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -4396,6 +4460,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -4435,6 +4500,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -4529,6 +4595,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -4568,6 +4635,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -4661,6 +4729,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -4700,6 +4769,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -4793,6 +4863,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -4832,6 +4903,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -4925,6 +4997,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -4964,6 +5037,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -5058,6 +5132,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -5165,6 +5240,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -5432,6 +5508,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -5539,6 +5616,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -5854,6 +5932,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -5969,6 +6051,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -6116,6 +6202,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -6231,6 +6321,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -6418,6 +6512,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -6498,6 +6596,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -6596,6 +6698,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -6706,6 +6812,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -6862,6 +6972,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -6972,6 +7086,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -7154,6 +7272,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -7249,6 +7371,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -7368,6 +7494,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -7458,6 +7588,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -7572,6 +7706,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -7667,6 +7805,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -7794,6 +7936,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -7884,6 +8030,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -8006,6 +8156,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -8096,6 +8250,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -8210,6 +8368,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -8325,6 +8487,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -8521,6 +8687,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -8560,6 +8727,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -8831,6 +8999,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -8870,6 +9039,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -9154,6 +9324,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -9193,6 +9364,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -9465,6 +9637,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -9572,6 +9745,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -9840,6 +10014,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -9966,6 +10144,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -10112,6 +10294,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -10238,6 +10424,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -10384,6 +10574,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -10436,6 +10630,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -10683,6 +10881,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -10735,6 +10937,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -11008,6 +11214,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -11060,6 +11270,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -11325,6 +11539,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -11377,6 +11595,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -11608,6 +11830,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -11669,6 +11895,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -11731,6 +11961,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -11783,6 +12017,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -11857,6 +12095,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -11909,6 +12151,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -11984,6 +12230,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -12036,6 +12286,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -12124,6 +12378,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -12179,6 +12437,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -12267,6 +12529,10 @@
         },
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": false
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -12331,6 +12597,10 @@
       },
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": false
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -12406,6 +12676,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": true,
         "retryAfterMs": null,
@@ -12458,6 +12732,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": true,
       "retryAfterMs": null,
@@ -12532,6 +12810,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": true,
         "retryAfterMs": null,
@@ -12584,6 +12866,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": true,
       "retryAfterMs": null,
@@ -12678,6 +12964,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -12730,6 +13020,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -12807,6 +13101,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -12859,6 +13157,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -12941,6 +13243,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -12993,6 +13299,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -13076,6 +13386,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -13128,6 +13442,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -13210,6 +13528,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -13262,6 +13584,278 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
+      "installedLauncher": true,
+      "cleanupPending": false,
+      "retryAfterMs": null,
+      "suggested": null,
+      "folders": {
+        "game": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "saves": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\saves",
+        "settings": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\config"
+      },
+      "inspection": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "state": "installed",
+        "detail": null,
+        "otherInstallerMarkers": [],
+        "journals": [],
+        "cleanupPending": false,
+        "expansionJobs": [],
+        "unknownNames": [],
+        "installation": {
+          "version": "1.0.0-beta",
+          "commit": "0123456789abcdef",
+          "platform": "windows-x64",
+          "disc": "GUNE5D",
+          "discRevision": 0,
+          "launcher": "1.0.0-beta",
+          "relation": "same",
+          "access": "writable"
+        }
+      }
+    },
+    "update": {
+      "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "installed": "1.0.0-beta",
+      "running": "1.0.0-beta",
+      "offer": {
+        "kind": "none"
+      },
+      "checkedAt": "2026-12-01T12:00:00Z",
+      "kept": false,
+      "rateLimitedUntil": null,
+      "error": null
+    }
+  },
+  {
+    "id": "w5-automatic-off",
+    "page": "W5",
+    "session": {
+      "launcher": {
+        "version": "1.0.0-beta",
+        "commit": "0123456789abcdef",
+        "platform": "windows-x64",
+        "webEngine": "145.0.3800.47",
+        "features": []
+      },
+      "prefs": {
+        "writable": true,
+        "readOnly": false,
+        "textSize": 1.0,
+        "textSizes": [
+          1.0,
+          1.25,
+          1.5,
+          1.75,
+          2.0
+        ],
+        "showExpansions": false
+      },
+      "installations": [],
+      "start": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "mode": "launch",
+        "problem": null,
+        "canPlay": true,
+        "canChange": true,
+        "automaticUpdates": {
+          "on": false,
+          "canChange": true
+        },
+        "installedLauncher": true,
+        "cleanupPending": false,
+        "retryAfterMs": null,
+        "suggested": null,
+        "folders": {
+          "game": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+          "saves": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\saves",
+          "settings": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\config"
+        },
+        "inspection": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+          "state": "installed",
+          "detail": null,
+          "otherInstallerMarkers": [],
+          "journals": [],
+          "cleanupPending": false,
+          "expansionJobs": [],
+          "unknownNames": [],
+          "installation": {
+            "version": "1.0.0-beta",
+            "commit": "0123456789abcdef",
+            "platform": "windows-x64",
+            "disc": "GUNE5D",
+            "discRevision": 0,
+            "launcher": "1.0.0-beta",
+            "relation": "same",
+            "access": "writable"
+          }
+        }
+      },
+      "startedBy": "default",
+      "hint": "none",
+      "afterUpdate": null,
+      "paths": [],
+      "expansionsShown": false,
+      "game": {
+        "state": "idle",
+        "folder": null,
+        "pid": null,
+        "startedAt": null,
+        "log": null,
+        "exit": null
+      },
+      "job": null,
+      "offered": null
+    },
+    "folder": {
+      "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "mode": "launch",
+      "problem": null,
+      "canPlay": true,
+      "canChange": true,
+      "automaticUpdates": {
+        "on": false,
+        "canChange": true
+      },
+      "installedLauncher": true,
+      "cleanupPending": false,
+      "retryAfterMs": null,
+      "suggested": null,
+      "folders": {
+        "game": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "saves": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\saves",
+        "settings": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\config"
+      },
+      "inspection": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "state": "installed",
+        "detail": null,
+        "otherInstallerMarkers": [],
+        "journals": [],
+        "cleanupPending": false,
+        "expansionJobs": [],
+        "unknownNames": [],
+        "installation": {
+          "version": "1.0.0-beta",
+          "commit": "0123456789abcdef",
+          "platform": "windows-x64",
+          "disc": "GUNE5D",
+          "discRevision": 0,
+          "launcher": "1.0.0-beta",
+          "relation": "same",
+          "access": "writable"
+        }
+      }
+    },
+    "update": {
+      "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "installed": "1.0.0-beta",
+      "running": "1.0.0-beta",
+      "offer": {
+        "kind": "none"
+      },
+      "checkedAt": "2026-12-01T12:00:00Z",
+      "kept": false,
+      "rateLimitedUntil": null,
+      "error": null
+    }
+  },
+  {
+    "id": "w5-automatic-locked",
+    "page": "W5",
+    "session": {
+      "launcher": {
+        "version": "1.0.0-beta",
+        "commit": "0123456789abcdef",
+        "platform": "windows-x64",
+        "webEngine": "145.0.3800.47",
+        "features": []
+      },
+      "prefs": {
+        "writable": true,
+        "readOnly": false,
+        "textSize": 1.0,
+        "textSizes": [
+          1.0,
+          1.25,
+          1.5,
+          1.75,
+          2.0
+        ],
+        "showExpansions": false
+      },
+      "installations": [],
+      "start": {
+        "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "mode": "launch",
+        "problem": null,
+        "canPlay": true,
+        "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": false
+        },
+        "installedLauncher": true,
+        "cleanupPending": false,
+        "retryAfterMs": null,
+        "suggested": null,
+        "folders": {
+          "game": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+          "saves": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\saves",
+          "settings": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy\\config"
+        },
+        "inspection": {
+          "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+          "state": "installed",
+          "detail": null,
+          "otherInstallerMarkers": [],
+          "journals": [],
+          "cleanupPending": false,
+          "expansionJobs": [],
+          "unknownNames": [],
+          "installation": {
+            "version": "1.0.0-beta",
+            "commit": "0123456789abcdef",
+            "platform": "windows-x64",
+            "disc": "GUNE5D",
+            "discRevision": 0,
+            "launcher": "1.0.0-beta",
+            "relation": "same",
+            "access": "writable"
+          }
+        }
+      },
+      "startedBy": "default",
+      "hint": "none",
+      "afterUpdate": null,
+      "paths": [],
+      "expansionsShown": false,
+      "game": {
+        "state": "idle",
+        "folder": null,
+        "pid": null,
+        "startedAt": null,
+        "log": null,
+        "exit": null
+      },
+      "job": null,
+      "offered": null
+    },
+    "folder": {
+      "path": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+      "mode": "launch",
+      "problem": null,
+      "canPlay": true,
+      "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": false
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -13336,6 +13930,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -13388,6 +13986,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -13532,6 +14134,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -13584,6 +14190,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -13727,6 +14337,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -13782,6 +14396,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -13926,6 +14544,7 @@
         "problem": null,
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -13980,6 +14599,7 @@
       "problem": null,
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -14148,6 +14768,7 @@
         "problem": null,
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -14202,6 +14823,7 @@
       "problem": null,
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -14366,6 +14988,7 @@
         "problem": null,
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -14420,6 +15043,7 @@
       "problem": null,
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -14590,6 +15214,7 @@
         "problem": null,
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -14644,6 +15269,7 @@
       "problem": null,
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -14828,6 +15454,7 @@
         "problem": null,
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -14921,6 +15548,7 @@
       "problem": null,
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -15034,6 +15662,7 @@
         "problem": null,
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -15088,6 +15717,7 @@
       "problem": null,
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -15200,6 +15830,7 @@
         "problem": null,
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -15254,6 +15885,7 @@
       "problem": null,
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -15435,6 +16067,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -15489,6 +16122,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -15553,6 +16187,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -15607,6 +16242,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -15671,6 +16307,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -15725,6 +16362,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -15788,6 +16426,7 @@
         },
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -15850,6 +16489,7 @@
       },
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -15921,6 +16561,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -15973,6 +16614,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -16037,6 +16679,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -16091,6 +16734,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -16155,6 +16799,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -16209,6 +16854,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -16273,6 +16919,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -16327,6 +16974,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -16392,6 +17040,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": 3000,
@@ -16447,6 +17096,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": 3000,
@@ -16511,6 +17161,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -16567,6 +17218,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -16635,6 +17287,7 @@
         },
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -16702,6 +17355,7 @@
       },
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -16778,6 +17432,7 @@
         },
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": 3000,
@@ -16833,6 +17488,7 @@
       },
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": 3000,
@@ -16890,6 +17546,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -16961,6 +17621,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -17050,6 +17714,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -17119,6 +17787,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -17206,6 +17878,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -17258,6 +17934,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -17326,6 +18006,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -17378,6 +18062,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -17489,6 +18177,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -17541,6 +18233,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -17652,6 +18348,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -17704,6 +18404,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -17832,6 +18536,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -17884,6 +18592,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -18008,6 +18720,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -18060,6 +18776,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -18183,6 +18903,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -18235,6 +18959,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -18357,6 +19085,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -18409,6 +19141,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -18536,6 +19272,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -18588,6 +19328,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -18707,6 +19451,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -18759,6 +19507,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -18893,6 +19645,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -18945,6 +19701,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -19059,6 +19819,7 @@
         "problem": null,
         "canPlay": false,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": false,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -19098,6 +19859,7 @@
       "problem": null,
       "canPlay": false,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": false,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -19179,6 +19941,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -19231,6 +19997,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -19340,6 +20110,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -19392,6 +20166,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -19506,6 +20284,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -19558,6 +20340,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -19679,6 +20465,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -19731,6 +20521,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -19854,6 +20648,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -19906,6 +20704,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -20029,6 +20831,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -20081,6 +20887,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -20204,6 +21014,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -20256,6 +21070,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -20371,6 +21189,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -20423,6 +21245,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -20546,6 +21372,7 @@
         },
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": null,
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -20608,6 +21435,7 @@
       },
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": null,
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -20714,6 +21542,10 @@
         },
         "canPlay": true,
         "canChange": false,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": false
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -20778,6 +21610,10 @@
       },
       "canPlay": true,
       "canChange": false,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": false
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -20872,6 +21708,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -20924,6 +21764,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -21038,6 +21882,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -21090,6 +21938,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -21308,6 +22160,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -21360,6 +22216,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -21598,6 +22458,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -21650,6 +22514,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -21851,6 +22719,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -21903,6 +22775,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -22031,6 +22907,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -22083,6 +22963,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -22200,6 +23084,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -22252,6 +23140,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -22467,6 +23359,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -22519,6 +23415,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -22758,6 +23658,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -22810,6 +23714,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -23025,6 +23933,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -23077,6 +23989,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -23222,6 +24138,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -23274,6 +24194,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -23415,6 +24339,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -23467,6 +24395,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -23585,6 +24517,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -23637,6 +24573,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
@@ -23875,6 +24815,10 @@
         "problem": null,
         "canPlay": true,
         "canChange": true,
+        "automaticUpdates": {
+          "on": true,
+          "canChange": true
+        },
         "installedLauncher": true,
         "cleanupPending": false,
         "retryAfterMs": null,
@@ -23927,6 +24871,10 @@
       "problem": null,
       "canPlay": true,
       "canChange": true,
+      "automaticUpdates": {
+        "on": true,
+        "canChange": true
+      },
       "installedLauncher": true,
       "cleanupPending": false,
       "retryAfterMs": null,
