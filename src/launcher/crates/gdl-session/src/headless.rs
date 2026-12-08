@@ -4527,6 +4527,11 @@ mod tests {
             &["--sign-test=list.txt", "1.0.0"],
             &["--Sign-Test", "list.txt", "1.0.0"],
             &["1234"],
+            // The window takes these before any headless mode; the headless program, which knows
+            // none of them, answers them as it answers arguments that ask for no mode.
+            &[gdl_install::AFTER_LAUNCHER_OPTION, "1"],
+            &[gdl_install::AFTER_GAME_OPTION, "1"],
+            &[gdl_install::PLAY_AFTER_UPDATE_OPTION, "1"],
         ];
         for &args in cases {
             let native: Vec<_> = args.iter().map(OsString::from).collect();
@@ -4537,24 +4542,6 @@ mod tests {
         }
         let ran = run_release(&[not_unicode()]);
         assert_eq!(ran.code, None, "{ran:?}");
-    }
-
-    #[test]
-    fn the_window_s_own_starts_are_no_headless_run() {
-        // The window takes these before any headless mode; the headless program, which knows none
-        // of them, answers them with its usage line, as it answers arguments that ask for no mode.
-        for option in [
-            gdl_install::AFTER_LAUNCHER_OPTION,
-            gdl_install::AFTER_GAME_OPTION,
-            gdl_install::PLAY_AFTER_UPDATE_OPTION,
-        ] {
-            let args = [option, "1"];
-            let native: Vec<_> = args.iter().map(OsString::from).collect();
-            assert!(!is_headless(&native), "{args:?}");
-            let ran = run_release(&args);
-            assert_eq!(ran.code, None, "{args:?}: {ran:?}");
-            assert_eq!((ran.out.as_str(), ran.err.as_str()), ("", ""), "{args:?}");
-        }
     }
 
     #[test]

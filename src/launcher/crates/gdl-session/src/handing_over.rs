@@ -6,7 +6,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use std::{env, process};
 
 use gdl_files::{FilesError, UserFolder};
@@ -22,6 +22,15 @@ use crate::headless::OwnFile;
 
 /// How a refusal names a process, which has no path of its own.
 const PROCESS: &str = "process";
+
+/// How long the game waits for a launcher it handed a plain start to: one that has ended by then
+/// is taken as refusing the start, and the game plays it itself.
+pub const GAME_ACCEPT_WAIT: Duration = Duration::from_millis(1500);
+
+/// How long after its own start a launcher the game handed its start to stays before it plays the
+/// game itself, when it could not wait for the game: past the game's own wait, so that the game
+/// has taken the start as accepted and gone, never playing beside it.
+pub const PAST_GAME_ACCEPT_WAIT: Duration = Duration::from_millis(2500);
 
 /// Windows marks every reparse point, not only symbolic links and junctions, with this attribute.
 #[cfg(windows)]
@@ -275,7 +284,7 @@ mod tests {
     use std::ffi::{OsStr, OsString};
     use std::fs;
     use std::path::Path;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use gdl_files::{FilesError, UserFolder};
     use gdl_fixtures::{InstallFixture, RuntimeFiles, link_folder, snapshot};
@@ -283,8 +292,9 @@ mod tests {
     use gdl_release::{Platform, Version};
 
     use super::{
-        AfterUpdate, ProfileSwept, after_game_args, after_launcher_args, after_update_args,
-        play_after_update_args, sweep_profile, sweep_profiles, sweep_retired, wait_previous,
+        AfterUpdate, GAME_ACCEPT_WAIT, PAST_GAME_ACCEPT_WAIT, ProfileSwept, after_game_args,
+        after_launcher_args, after_update_args, play_after_update_args, sweep_profile,
+        sweep_profiles, sweep_retired, wait_previous,
     };
     use crate::extraction::vectors::not_unicode;
 
@@ -331,15 +341,7 @@ mod tests {
     #[test]
     fn after_launcher_args_takes_exactly_one_pid_and_not_its_own() {
         assert_predecessor_args(gdl_install::AFTER_LAUNCHER_OPTION, after_launcher_args);
-        let pid = std::process::id().checked_add(1).unwrap_or(1).to_string();
-        assert_eq!(
-            after_launcher_args(&[gdl_install::AFTER_UPDATE_OPTION.into(), pid.clone().into()]),
-            None
-        );
-        assert_eq!(
-            after_update_args(&[gdl_install::AFTER_LAUNCHER_OPTION.into(), pid.into()]),
-            None
-        );
+        assert_only_its_own(gdl_install::AFTER_LAUNCHER_OPTION, after_launcher_args);
     }
 
     #[test]
@@ -358,6 +360,17 @@ mod tests {
             gdl_install::PLAY_AFTER_UPDATE_OPTION,
             play_after_update_args,
         );
+    }
+
+    #[test]
+    fn the_game_s_accept_wait_is_the_shared_vectors_wait() {
+        let vectors: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+        let wait = vectors["limits"]["launcherAcceptWaitMs"]
+            .as_u64()
+            .expect("the shared vectors give the game's wait");
+        assert_eq!(GAME_ACCEPT_WAIT, Duration::from_millis(wait));
+        // A launcher that stays this long has outlasted it, with a margin for its own start.
+        assert!(PAST_GAME_ACCEPT_WAIT >= GAME_ACCEPT_WAIT + Duration::from_millis(500));
     }
 
     #[test]
