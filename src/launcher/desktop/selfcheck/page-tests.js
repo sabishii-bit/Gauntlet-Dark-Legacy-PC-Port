@@ -1801,8 +1801,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
         assert(box.closest(".gdl-game-folders"), "The checkbox left Your game");
         equal(box.querySelectorAll(".gdl-toggle-box svg").length, on ? 2 : 1);
         equal(box.classList.contains("is-sel"), false);
-        // A second press while the first change is under way asks nothing more.
+        // A second press while the first change is under way asks nothing more: the checkbox
+        // shows its change under way meanwhile.
         box.click();
+        equal(action("w5-automatic", host).getAttribute("aria-busy"), "true");
+        action("w5-automatic", host).click();
         box.click();
         await settled();
         equal(calls, [{ name: "launch_settings_set", args: { folder: pathOf(view), automaticUpdates: !on } }]);
@@ -1844,6 +1847,40 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       equal(action("w5-automatic", host).getAttribute("aria-checked"), "false");
       equal(action("w5-error-retry", host), null);
     });
+  });
+
+  await test("home.a_waiting_or_busy_toggle_refuses_a_click_itself", async () => {
+    // The checkbox itself refuses a click while it waits or while a change is under way, whatever
+    // the page around it would do with one.
+    const { toggle } = await import(new URL("js/components/toggle.js", location.href));
+    const asked = [];
+    const onChange = on => asked.push(on);
+    const host = document.createElement("div");
+    document.body.append(host);
+    try {
+      for (const options of [
+        { waiting: true, reasonKey: "page.w5.automatic.locked", onChange },
+        { busy: true, onChange },
+        { waiting: true, busy: true, checked: true, reasonKey: "page.w5.automatic.locked", onChange },
+      ]) {
+        host.replaceChildren(toggle("page.w5.automatic", options));
+        const box = host.querySelector(".gdl-toggle");
+        equal([box.getAttribute("aria-disabled"), box.getAttribute("aria-busy")],
+          [options.waiting ? "true" : null, options.busy ? "true" : null]);
+        box.click();
+        equal(asked, []);
+      }
+      // One that may change asks for the other setting.
+      host.replaceChildren(toggle("page.w5.automatic", { checked: true, onChange }));
+      host.querySelector(".gdl-toggle").click();
+      equal(asked, [false]);
+      // Its box is the marks' own, ticked only when on.
+      equal(host.querySelectorAll(".gdl-toggle-box > svg.gdl-mark").length, 2);
+      host.replaceChildren(toggle("page.w5.automatic", { onChange }));
+      equal(host.querySelectorAll(".gdl-toggle-box > svg.gdl-mark").length, 1);
+    } finally {
+      host.remove();
+    }
   });
 
   await test("home.a_locked_toggle_says_why_and_never_changes", async () => {
@@ -2917,6 +2954,14 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
     equal(document.getElementById("w3-automatic"), line);
     // An update the player started says nothing of the game.
     await window.gdlCheck.show(states.find(value => value.id === "w3-update-download"));
+    equal(document.getElementById("w3-automatic"), null);
+    // Nor does a later job in the same window, its hint still the automatic update's: the line
+    // belongs to the session's own job alone.
+    const later = copy(states.find(value => value.id === "w3-update-download"));
+    later.session.hint = "automaticUpdate";
+    later.session.job = { ...later.session.job, jobId: `${later.session.job?.jobId ?? "j"}-other` };
+    await window.gdlCheck.show(later);
+    equal(router.current().id, "w3");
     equal(document.getElementById("w3-automatic"), null);
     // Ended, the update no longer promises the game: a kept change never starts it.
     const ended = copy(view);

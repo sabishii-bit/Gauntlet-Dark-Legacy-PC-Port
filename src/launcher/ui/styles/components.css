@@ -252,16 +252,16 @@
   text-underline-offset: .24em;
 }
 /* Keyboard focus keeps a ring of its own; the glow answers only the pointer. */
-.gdl-link:focus-visible, .gdl-menu-item:focus-visible, .gdl-toggle:focus-visible {
+.gdl-link:focus-visible, .gdl-menu-item:focus-visible {
   outline: var(--control-ring) solid var(--focus);
   outline-offset: var(--control-ring-offset);
   border-radius: var(--control-radius);
   text-decoration-thickness: var(--control-ring);
 }
-/* A bar control is a whole target tall but its words' floor is not, and the paper round the floor
-   may be dark: its ring is drawn round the floor, where its contrast is held. */
+/* A bar control and a checkbox are a whole target tall but their words' floor is not, and the
+   paper round the floor may be dark: the ring is drawn round the floor, where its contrast is held. */
 .gdl-bar-link:focus-visible { text-decoration-thickness: var(--control-ring); }
-.gdl-bar-link:focus-visible > .gdl-floor {
+.gdl-bar-link:focus-visible > .gdl-floor, .gdl-toggle:focus-visible > .gdl-floor {
   outline: var(--control-ring) solid var(--focus);
   outline-offset: var(--control-ring-offset);
   border-radius: var(--control-radius);
@@ -404,13 +404,17 @@ h1[tabindex="-1"]:focus { outline: none; }
     text-decoration-color: var(--lit);
     text-shadow: var(--haze-sm-core), var(--haze-sm);
   }
-  /* A checkbox that cannot change is not lit, as a waiting item is not. */
+  /* A checkbox's box and tick are no lettering a haze backs: under the pointer they keep the link
+     ink while its words light. */
+  .gdl-toggle:hover .gdl-toggle-box { color: var(--link); }
+  /* A checkbox that cannot change is not lit, and is dimmed, as a waiting item is. */
   .gdl-toggle[aria-disabled="true"]:hover {
     color: var(--link);
     -webkit-text-stroke-color: currentColor;
     -webkit-text-stroke-width: var(--sw, .5px);
     text-shadow: none;
   }
+  .gdl-toggle[aria-disabled="true"] :is(.gdl-toggle-label, .gdl-toggle-box) { opacity: .48; }
 }
 
 @media (prefers-reduced-motion: no-preference) {

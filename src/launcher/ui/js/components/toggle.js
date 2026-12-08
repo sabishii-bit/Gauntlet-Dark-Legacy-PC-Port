@@ -1,11 +1,7 @@
 /** Builds a checkbox on the paper: a hand-drawn box, ticked when on, beside its ink words. */
 
-import { el, say, svg } from "../dom.js";
+import { el, say } from "../dom.js";
 import { mark } from "./marks.js";
-
-/** The box's outline, drawn in the marks' 20-unit square, its inside left open. */
-const BOX = "M2.6 2.2Q10 1.5 17.7 2.4Q18.5 10 17.8 17.7Q10 18.5 2.3 17.8Q1.5 10 2.6 2.2Z"
-  + "M4.3 4.2Q4 10 4.2 15.8Q10 16.1 15.8 15.7Q16.1 10 15.7 4.3Q10 3.9 4.3 4.2Z";
 
 /** Makes a checkbox whose words, box and tick stand on one floor. A waiting checkbox never
  *  changes, a synthetic click included, and says why beneath it; a busy one keeps its place
@@ -17,9 +13,7 @@ export function toggle(key, options = {}) {
   const reason = waiting
     ? say(el("p", { id: `${focus}-reason`, class: "gdl-ink gdl-small gdl-floor" }), reasonKey) : null;
   const box = el("span", { class: "gdl-toggle-box", "aria-hidden": "true" }, [
-    svg("svg", { class: "gdl-mark", viewBox: "0 0 20 20", width: "1em", height: "1em",
-      "aria-hidden": "true", focusable: "false", fill: "currentColor" },
-    svg("path", { d: BOX, "fill-rule": "evenodd" })),
+    mark("box"),
     checked ? mark("tick") : null,
   ]);
   const words = say(el("span", { class: "gdl-toggle-label" }), key);

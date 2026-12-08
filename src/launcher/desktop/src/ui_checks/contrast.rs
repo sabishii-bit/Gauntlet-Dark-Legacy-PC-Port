@@ -118,8 +118,8 @@ fn require_contrast(sheet: &Stylesheet, foreground: &str, background: Colour, mi
     );
 }
 
-/// Links in the words and the bar's links, which all letter in the link ink.
-const LINKS: [&str; 2] = [".gdl-link", ".gdl-bar-link"];
+/// Links in the words, the bar's links and the checkboxes, which all letter in the link ink.
+const LINKS: [&str; 3] = [".gdl-link", ".gdl-bar-link", ".gdl-toggle"];
 
 #[test]
 fn ink_and_link_keep_4_5_on_the_floor() {
@@ -159,6 +159,16 @@ fn ink_and_link_keep_4_5_on_the_floor() {
             colour.line
         );
     }
+    // A checkbox's box and tick take its colour, but no haze backs them as one backs its words:
+    // under the pointer they keep the link ink, held on the floor, while the words light.
+    let marks = components.declaration(".gdl-toggle:hover .gdl-toggle-box", "color");
+    assert_eq!(
+        marks.value,
+        "var(--link)",
+        "{}:{}: a checkbox's marks must keep the link ink under the pointer",
+        components.path.display(),
+        marks.line
+    );
 }
 
 #[test]

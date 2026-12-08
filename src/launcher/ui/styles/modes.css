@@ -72,7 +72,9 @@
   .gdl-toggle:focus-visible, .gdl-tech:focus-visible {
     outline: 3px solid Highlight !important;
   }
-  .gdl-bar-link:focus-visible > .gdl-floor { outline: none !important; }
+  .gdl-bar-link:focus-visible > .gdl-floor, .gdl-toggle:focus-visible > .gdl-floor {
+    outline: none !important;
+  }
   .gdl-veil { display: none !important; }
   .gdl-dragline { color: Highlight !important; text-shadow: none !important; }
 }

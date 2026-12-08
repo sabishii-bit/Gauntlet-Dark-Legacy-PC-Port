@@ -1138,14 +1138,14 @@ fn the_glow_answers_the_pointer_alone() {
 const FOCUS_RING: &str = "var(--control-ring) solid var(--focus)";
 
 /// Controls that keyboard focus marks with the shared ring, each with the selector of what draws
-/// its ring: the focused control itself, or, on the bar, whose controls are a whole target tall,
-/// the floor its words stand on, so that the ring lies on that floor.
+/// its ring: the focused control itself, or, for the bar's controls and the checkbox, which are a
+/// whole target tall, the floor its words stand on, so that the ring lies on that floor.
 const RINGED: [(&str, &str); 5] = [
     (".gdl-item", ".gdl-item:focus-visible"),
     (".gdl-link", ".gdl-link:focus-visible"),
     (".gdl-bar-link", ".gdl-bar-link:focus-visible > .gdl-floor"),
     (".gdl-menu-item", ".gdl-menu-item:focus-visible"),
-    (".gdl-toggle", ".gdl-toggle:focus-visible"),
+    (".gdl-toggle", ".gdl-toggle:focus-visible > .gdl-floor"),
 ];
 
 /// The outline's properties: its shorthand and the three parts it sets.
@@ -1351,12 +1351,13 @@ fn keyboard_focus_has_its_own_mark() {
             outline: var(--control-ring) solid var(--focus);
         }
         .gdl-item:focus-visible::after { opacity: 1; }
-        .gdl-link:focus-visible, .gdl-menu-item:focus-visible, .gdl-toggle:focus-visible {
+        .gdl-link:focus-visible, .gdl-menu-item:focus-visible {
             outline: var(--control-ring) solid var(--focus);
             text-decoration-thickness: var(--control-ring);
         }
         .gdl-bar-link:focus-visible { text-decoration-thickness: var(--control-ring); }
         .gdl-bar-link:focus-visible > .gdl-floor { outline: var(--control-ring) solid var(--focus); }
+        .gdl-toggle:focus-visible > .gdl-floor { outline: var(--control-ring) solid var(--focus); }
         h1[tabindex=\"-1\"]:focus { outline: none; }
         @media (forced-colors: active) {
             .gdl-link:focus-visible { outline: 3px solid Highlight !important; }
@@ -1395,10 +1396,18 @@ fn keyboard_focus_has_its_own_mark() {
             ".gdl-bar-link:focus-visible { outline: var(--control-ring) solid var(--focus); }",
         ),
         format!("{APPROVED}\n.gdl-menu-item:focus {{ outline: none; }}"),
-        APPROVED.replace(", .gdl-menu-item:focus-visible,", ","),
-        format!("{APPROVED}\n.gdl-toggle:focus {{ outline: none; }}"),
-        APPROVED.replace(", .gdl-toggle:focus-visible {", " {"),
+        APPROVED.replace(", .gdl-menu-item:focus-visible {", " {"),
+        APPROVED.replace(
+            ".gdl-toggle:focus-visible > .gdl-floor { outline: var(--control-ring) solid var(--focus); }",
+            "",
+        ),
+        APPROVED.replace(
+            ".gdl-toggle:focus-visible > .gdl-floor { outline: var(--control-ring) solid var(--focus); }",
+            ".gdl-toggle:focus-visible { outline: var(--control-ring) solid var(--focus); }",
+        ),
+        format!("{APPROVED}\n.gdl-toggle:focus-visible > .gdl-floor {{ outline: none; }}"),
         format!("{APPROVED}\n.gdl-toggle:focus-visible {{ outline-color: transparent; }}"),
+        format!("{APPROVED}\n.gdl-toggle:focus-visible {{ outline: 2px solid red; }}"),
         format!("{APPROVED}\n.gdl-bar-link:focus-visible {{ text-decoration-thickness: 1px; }}"),
         format!("{APPROVED}\n.gdl-item:focus-visible {{ outline: 0; }}"),
         format!(
