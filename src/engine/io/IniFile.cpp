@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include "engine/core/Error.h"
 #include "engine/core/Types.h"
@@ -52,9 +53,27 @@ char lowerAscii(char c) {
     return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
 }
 
-bool equalsIgnoringAsciiCase(std::string_view left, std::string_view right) {
-    return std::ranges::equal(left, right,
-                              [](char a, char b) { return lowerAscii(a) == lowerAscii(b); });
+/** Whether a folder above `path` that exists is a link, a symbolic link or on Windows a junction
+ * or mount point, as the program that writes the file refuses one on its path. A folder that cannot
+ * be looked at counts as one; one that is not there is passed over. */
+bool throughLinkedFolder(const std::filesystem::path& path) {
+    std::error_code error;
+    const std::filesystem::path whole = std::filesystem::absolute(path, error);
+    if (error) {
+        return true;
+    }
+    for (std::filesystem::path folder = whole.parent_path(); !folder.empty();
+         folder = folder.parent_path()) {
+        const std::filesystem::file_status status = std::filesystem::symlink_status(folder, error);
+        if (status.type() != std::filesystem::file_type::not_found &&
+            (error || status.type() != std::filesystem::file_type::directory)) {
+            return true;
+        }
+        if (folder == folder.parent_path()) {
+            break;
+        }
+    }
+    return false;
 }
 
 /** A line of `kind` that names nothing. */
@@ -126,22 +145,26 @@ IniFile IniFile::parse(std::string_view text) {
 
 std::optional<IniFile> IniFile::read(const std::filesystem::path& path) {
     std::error_code error;
-    // Only a regular file at the path itself: a link may lead anywhere.
+    // Only a regular file at the path itself, under real folders: a link may lead anywhere.
     const auto status = std::filesystem::symlink_status(path, error);
-    if (error || status.type() != std::filesystem::file_type::regular) {
-        return std::nullopt;
-    }
-    const auto size = std::filesystem::file_size(path, error);
-    if (error || size > kMaxBytes) {
+    if (error || status.type() != std::filesystem::file_type::regular ||
+        throughLinkedFolder(path)) {
         return std::nullopt;
     }
     try {
-        const std::string text = readTextFile(path);
-        // Measured again as it is read, which a file still being written may have passed.
-        if (text.size() > kMaxBytes) {
+        FileStream stream(path);
+        if (stream.size() > kMaxBytes) {
             return std::nullopt;
         }
-        return parse(text);
+        // Read through the file opened, to one byte past the bound, which a file still being
+        // written may have passed since it was measured.
+        std::vector<u8> bytes(kMaxBytes + 1);
+        const usize count = stream.read(bytes);
+        if (count > kMaxBytes) {
+            return std::nullopt;
+        }
+        bytes.resize(count);
+        return parse(std::string(bytes.begin(), bytes.end()));
     } catch (const FileError&) {
         return std::nullopt;
     }
@@ -156,6 +179,11 @@ std::optional<std::string_view> IniFile::value(std::string_view section,
         }
     }
     return std::nullopt;
+}
+
+bool equalsIgnoringAsciiCase(std::string_view left, std::string_view right) {
+    return std::ranges::equal(left, right,
+                              [](char a, char b) { return lowerAscii(a) == lowerAscii(b); });
 }
 
 std::optional<bool> iniBool(std::string_view value) {

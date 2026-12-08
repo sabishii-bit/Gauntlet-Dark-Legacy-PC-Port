@@ -180,6 +180,22 @@ TEST_CASE("a settings file is read whole within its bound, and nothing else is r
     CHECK_FALSE(IniFile::read(path).has_value());
 }
 
+TEST_CASE("the bound is the one the launcher holds its settings to", "[io][ini]") {
+    const Json vectors = sharedVectors();
+    CHECK(IniFile::kMaxBytes == vectors.at("limits").at("maxBytes").get<usize>());
+}
+
+TEST_CASE("names compare ignoring ASCII case alone", "[io][ini]") {
+    CHECK(equalsIgnoringAsciiCase("GauntletDarkLegacy-Launcher.exe",
+                                  "gauntletdarklegacy-launcher.EXE"));
+    CHECK(equalsIgnoringAsciiCase("", ""));
+    CHECK_FALSE(equalsIgnoringAsciiCase("launcher", "launcher "));
+    CHECK_FALSE(equalsIgnoringAsciiCase("launcher", "launche"));
+    CHECK_FALSE(equalsIgnoringAsciiCase("[", "{"));
+    CHECK_FALSE(
+        equalsIgnoringAsciiCase("\xC3\x84", "\xC3\xA4")); // a letter past ASCII keeps its case
+}
+
 TEST_CASE("a settings file this process may not read is no settings", "[io][ini]") {
     const auto dir = test::scratchDirectory("ini-unreadable");
     const auto path = dir / "launch.ini";
@@ -204,6 +220,29 @@ TEST_CASE("a settings file reached through a link is not read", "[io][ini]") {
     }
     CHECK(IniFile::read(target).has_value());
     CHECK_FALSE(IniFile::read(link).has_value());
+}
+
+TEST_CASE("a settings file under a folder that is a link is not read", "[io][ini]") {
+    // As the launcher refuses a link anywhere on an installation's path, the game reads its
+    // settings there as absent, and plays.
+    const auto dir = test::scratchDirectory("ini-linked-folder");
+    const auto real = dir / "real";
+    const auto settings = real / ".gdl-launcher" / "launch.ini";
+    std::filesystem::create_directories(settings.parent_path());
+    writeTextFile(settings, "[updates]\nautomatic = true\n");
+    const auto linked = dir / "linked";
+    std::error_code refused;
+    std::filesystem::create_directory_symlink(real, linked, refused);
+    if (refused) {
+        SKIP("this system does not let the test make a link: " << refused.message());
+    }
+    CHECK(IniFile::read(settings).has_value());
+    CHECK_FALSE(IniFile::read(linked / ".gdl-launcher" / "launch.ini").has_value());
+    // A link to the state folder alone is refused as well.
+    const auto game = dir / "game";
+    std::filesystem::create_directory(game);
+    std::filesystem::create_directory_symlink(settings.parent_path(), game / ".gdl-launcher");
+    CHECK_FALSE(IniFile::read(game / ".gdl-launcher" / "launch.ini").has_value());
 }
 
 } // namespace

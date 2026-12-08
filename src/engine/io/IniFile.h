@@ -14,7 +14,8 @@ namespace gdl {
 /** Settings another program writes as `[section]` and `key = value` lines, read leniently. */
 class IniFile {
 public:
-    /** The most bytes a file may hold; a larger one is not read. */
+    /** The most bytes a file may hold, as the program that writes it holds it to; a larger one
+     * is not read. */
     static constexpr usize kMaxBytes = usize{64} * 1024;
 
     /** One `key = value` line as read, in the section opened last before it: the empty name
@@ -32,7 +33,9 @@ public:
      * key and the rest its value, both trimmed. Anything else, such as a line with no `=`, an
      * empty key or an empty section name, is malformed and passed over. */
     static IniFile parse(std::string_view text);
-    /** The file at `path`, or nothing when it is absent, a link, unreadable or over kMaxBytes. */
+    /** The file at `path`, or nothing when it is absent, a link, under a folder that is a link,
+     * unreadable or over kMaxBytes. No more than one byte past kMaxBytes is ever read, whatever
+     * the file grows to meanwhile. */
     static std::optional<IniFile> read(const std::filesystem::path& path);
 
     /** The trimmed value of `key` in `section`, names compared ignoring ASCII case: the last the
@@ -51,5 +54,9 @@ private:
 
 /** `true` or `false` in any ASCII case; anything else is no boolean. */
 std::optional<bool> iniBool(std::string_view value);
+
+/** Whether `left` and `right` are the same text ignoring ASCII letter case: how the settings
+ * compare their names, and how Windows compares a file's name in that range. */
+bool equalsIgnoringAsciiCase(std::string_view left, std::string_view right);
 
 } // namespace gdl
