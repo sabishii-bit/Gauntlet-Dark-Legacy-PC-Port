@@ -1215,6 +1215,34 @@ mod tests {
     }
 
     #[test]
+    fn a_started_run_measures_its_windows_build_from_its_start() {
+        let app = tauri::test::mock_app();
+        for (args, wait) in timed_runs() {
+            // Starting the run starts the wait a built window's restart is measured from.
+            let run = Arc::new(CheckRun::new(&args).unwrap());
+            run.start(app.handle()).unwrap();
+            assert!(run.began.get().is_some());
+            run.observe(BuildStep::Built);
+            assert!(lock(&run.clock.0).built.is_some());
+            run.finish().unwrap();
+            // A window built 67 s into the run gives the page its whole wait from then.
+            let run = CheckRun::new(&args).unwrap();
+            let slow = Duration::from_secs(67);
+            run.began
+                .set(
+                    Instant::now()
+                        .checked_sub(slow)
+                        .expect("the monotonic clock has run past a slow build"),
+                )
+                .unwrap();
+            run.observe(BuildStep::Built);
+            let deadline = lock(&run.clock.0).deadline().unwrap();
+            assert!(deadline >= slow + wait);
+            assert_eq!(timed_out(&run, slow + wait - Duration::from_secs(1)), None);
+        }
+    }
+
+    #[test]
     fn a_built_window_never_revives_a_finished_run_or_gives_a_preview_a_deadline() {
         for completed in [false, true] {
             let run = CheckRun::new(&WindowArgs {
