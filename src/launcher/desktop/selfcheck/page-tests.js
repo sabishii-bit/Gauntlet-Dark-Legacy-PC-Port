@@ -1789,9 +1789,14 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       equal([on, view.folder.automaticUpdates.canChange], [id === "w5-launch", true]);
       const changed = { ...copy(view.folder), automaticUpdates: { on: !on, canChange: true } };
       const calls = [];
+      // The change is answered only once the test lets it, so that the page can be seen meanwhile.
+      let answer;
+      const answered = new Promise(resolve => { answer = resolve; });
       await mounted(home, view, { bridge: { call: async (name, args) => {
         calls.push({ name, args });
-        return name === "launch_settings_set" ? copy(changed) : null;
+        if (name !== "launch_settings_set") return null;
+        await answered;
+        return copy(changed);
       } } }, async host => {
         const box = action("w5-automatic", host);
         equal([box.tagName, box.getAttribute("role"), box.getAttribute("aria-checked")], ["BUTTON", "checkbox", String(on)]);
@@ -1804,9 +1809,14 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
         // A second press while the first change is under way asks nothing more: the checkbox
         // shows its change under way meanwhile.
         box.click();
-        equal(action("w5-automatic", host).getAttribute("aria-busy"), "true");
-        action("w5-automatic", host).click();
+        await settled();
+        const busy = action("w5-automatic", host);
+        equal(busy.getAttribute("aria-busy"), "true");
+        busy.click();
         box.click();
+        await settled();
+        equal(calls.length, 1);
+        answer();
         await settled();
         equal(calls, [{ name: "launch_settings_set", args: { folder: pathOf(view), automaticUpdates: !on } }]);
         equal(store.state.folder.automaticUpdates, changed.automaticUpdates);
@@ -2955,20 +2965,22 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, format, taskTur
     // An update the player started says nothing of the game.
     await window.gdlCheck.show(states.find(value => value.id === "w3-update-download"));
     equal(document.getElementById("w3-automatic"), null);
-    // Nor does a later job in the same window, its hint still the automatic update's: the line
-    // belongs to the session's own job alone.
-    const later = copy(states.find(value => value.id === "w3-update-download"));
-    later.session.hint = "automaticUpdate";
-    later.session.job = { ...later.session.job, jobId: `${later.session.job?.jobId ?? "j"}-other` };
-    await window.gdlCheck.show(later);
-    equal(router.current().id, "w3");
-    equal(document.getElementById("w3-automatic"), null);
+
     // Ended, the update no longer promises the game: a kept change never starts it.
     const ended = copy(view);
     ended.events.push({ kind: "finished", outcome: "cancelled", changes: "kept", result: null, error: null });
     await window.gdlCheck.show(ended);
     equal(document.getElementById("w3-automatic"), null);
     assert(root().textContent.includes(words("changes.kept")), "The kept change is not reported");
+    // Nor does a job the player starts after it in the same window, the hint still the automatic
+    // update's: the line belongs to the session's own job alone.
+    const recovery = copy(states.find(value => value.id === "w3-recover").events.find(event => event.kind === "started"));
+    recovery.jobId = `${view.session.job.jobId}-recovery`;
+    store.jobEvent(recovery);
+    await settled();
+    equal([store.state.job.jobId, store.state.job.finished ?? false], [recovery.jobId, false]);
+    equal(router.current().id, "w3");
+    equal(document.getElementById("w3-automatic"), null);
     equal(ipc.calls().length, before);
   });
 
