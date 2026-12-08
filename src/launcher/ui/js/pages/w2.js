@@ -308,9 +308,7 @@ export function render({ install, session, ui, params = {}, bridge = ipc,
   const ready = Boolean(install.plan?.ready && source?.verdict === "supported" && !busy(install) && !refused);
   const body = el("section", { class: `gdl-w2${refused ? " gdl-w2-refused" : ""}${ui.detailsOpen ? " gdl-w2-details-open" : ""}` });
   const title = word("page.w2.title", { tag: "h1", id: "w2-title", className: "gdl-title", size: 42 });
-  const titleRow = el("div", { class: "gdl-w2-title-row" }, [title,
-    el("div", { class: "gdl-w2-intro gdl-sr-responsive" },
-      say(el("p", { id: "w2-intro", class: "gdl-ink gdl-step-text gdl-floor" }), "page.w2.intro"))]);
+  const titleRow = el("div", { class: "gdl-w2-title-row" }, [title]);
   if (blockers.length) {
     const first = blockers[0];
     const row = el("div", { id: "w2-refused", class: "gdl-w2-refusal gdl-floor" },
@@ -359,7 +357,7 @@ export function render({ install, session, ui, params = {}, bridge = ipc,
       else if (source?.verdict === "supported") disc.append(el("p", { class: "gdl-disc-line" }, [sourceTitle(source), " ",
         el("span", { class: "gdl-recognised gdl-ink gdl-small" }, [mark("tick"), " ", say(el("span"), "common.recognised")])]));
       else if (source?.problem) {
-        disc.append(el("p", { id: "w2-source-refused", class: "gdl-ink gdl-step-text" }, [runIn("page.w2.discRefusal"), " ",
+        disc.append(el("p", { id: "w2-source-refused", class: "gdl-ink gdl-step-text" }, [
           say(el("span"), errorKey(source.problem, "title"), typedArguments(source.problem, platform)), " ",
           say(el("span"), errorKey(source.problem, "body"), typedArguments(source.problem, platform))]));
       } else disc.append(say(el("p", { class: "gdl-ink gdl-step-text" }), "page.w2.disc.empty"));
@@ -373,10 +371,10 @@ export function render({ install, session, ui, params = {}, bridge = ipc,
       disc.append(choices);
     }
     const destination = el("div", { class: "gdl-destination" });
-    for (const [index, warning] of warnings.entries()) destination.append(notice(warning, { id: `w2-notice-${index}`, details: false }));
-    destination.append(folder(install.folder, { id: "w2-folder", labelKey: "page.w2.folder.label",
+    destination.append(folder(install.folder, { id: "w2-folder", labelledBy: "w2-step2",
       changeKey: "page.w2.folder.change", checkingKey: "page.w2.folder.checking",
       checking: Boolean(install.folderReading || install.planning), onChange: controller.chooseFolder }));
+    for (const [index, warning] of warnings.entries()) destination.append(notice(warning, { id: `w2-notice-${index}`, details: false }));
     said.append(steps([{ key: "page.w2.step1", id: "w2-step1", body: disc },
       { key: "page.w2.step2", id: "w2-step2", body: destination }], source?.verdict === "supported" ? 1 : 0));
   }

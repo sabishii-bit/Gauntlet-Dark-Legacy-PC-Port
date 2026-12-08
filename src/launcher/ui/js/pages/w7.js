@@ -10,7 +10,6 @@ import { item } from "../components/item.js";
 import { stack } from "../components/stack.js";
 import { steps } from "../components/steps.js";
 import { mark } from "../components/marks.js";
-import { runIn } from "../components/notice.js";
 import { errorBlock, typedArguments } from "../components/error.js";
 import { tech } from "../components/tech.js";
 import { dragLine, takePaths } from "../components/drop.js";
@@ -312,10 +311,10 @@ export function render({ expansion: input, folder, install, session, ui, confirm
       const nativeTitle = el("span", { class: "gdl-disc-title gdl-ink" });
       if (source.title != null) setText(nativeTitle, source.title);
       disc.append(el("p", { class: "gdl-disc-line" }, [nativeTitle, " ",
-        el("span", { class: "gdl-recognised gdl-ink gdl-small" }, [mark("tick"), " ", say(el("span"), "common.recognised")])]),
-      say(el("p", { class: "gdl-ink gdl-small" }), "page.w7.files", { n: A.count(source.files.length) }));
+        el("span", { class: "gdl-recognised gdl-ink gdl-small" }, [mark("tick"), " ", say(el("span"), "common.recognised")]), " ",
+        say(el("span", { class: "gdl-disc-files gdl-ink gdl-small" }), "page.w7.files", { n: A.count(source.files.length) })]));
     } else if (source?.problem) disc.append(el("p", { class: "gdl-ink gdl-body", id: "w7-source-refused" },
-      [runIn("page.w2.discRefusal"), " ", say(el("span"), errorKey(source.problem, "title"), typedArguments(source.problem, platform)),
+      [say(el("span"), errorKey(source.problem, "title"), typedArguments(source.problem, platform)),
         " ", say(el("span"), errorKey(source.problem, "body"), typedArguments(source.problem, platform))]));
     else disc.append(say(el("p", { class: "gdl-ink gdl-body" }), `page.w7.empty.${expansion}`));
     if (permitted) {

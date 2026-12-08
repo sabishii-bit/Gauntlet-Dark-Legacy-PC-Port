@@ -18,17 +18,19 @@
   /* About separates sections more widely than the lines of one notice. */
   --about-section-gap: .75em;
   --about-line-gap: .4em;
-  /* Install's two steps share their reading width and keep actions beside space. */
+  /* Install's choices stand one to a line: a name, what was chosen, and the control that changes
+     it at the line's end. A line too narrow for all three puts what was chosen under its name. */
   --step-column: 250px;
   --step-column-gap: clamp(20px, calc(40 * var(--t)), 40px);
-  --step-row-gap: clamp(4px, calc(10 * var(--t)), 10px);
+  --step-name-gap: clamp(12px, calc(24 * var(--t)), 24px);
+  --step-row-gap: clamp(6px, calc(14 * var(--t)), 14px);
   --step-top-gap: clamp(4px, calc(9 * var(--t)), 9px);
-  --step-number-gap: clamp(13px, calc(19 * var(--t)), 19px);
-  --step-label-gap: 2px;
+  --step-name: 6.4em;
+  --step-said: 14em;
+  --step-value: 9em;
   --step-choice-pad: 10px;
   --step-inline-gap: 14px;
   --folder-gap: 8px;
-  --folder-path-pad: 2px;
   --w2-title-gap: clamp(2px, calc(4 * var(--t)), 4px);
   --w2-title-column-gap: 18px;
   --w2-details-gap: clamp(2px, calc(10 * var(--t)), 10px);
@@ -182,27 +184,28 @@ span.gdl-status { cursor: default; }
 .gdl-w2-refusal .gdl-item { --px: var(--step-choice-pad); }
 .gdl-other-blocker { flex-basis: 100%; }
 .gdl-w2-said { margin: auto 0; min-width: 0; }
-.gdl-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--step-column), 100%), 1fr)); gap: var(--step-row-gap) var(--step-column-gap); padding: 0; margin: var(--step-top-gap) 0 0; list-style: none; }
+.gdl-steps { display: flex; flex-direction: column; gap: var(--step-row-gap); padding: 0; margin: var(--step-top-gap) 0 0; list-style: none; }
 .gdl-step { min-width: 0; }
-.gdl-step-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--step-label-gap) var(--step-number-gap); }
-.gdl-step-heading, .gdl-step-number { font-size: var(--size-item); }
-.gdl-step-number { font-family: var(--figs); line-height: 1; letter-spacing: 0; word-spacing: 0; }
-.gdl-disc-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--step-inline-gap); line-height: 1.3; }
+.gdl-step > section { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--step-name-gap); }
+.gdl-step-head { flex: 0 0 auto; min-width: min(var(--step-name), 100%); font-size: var(--size-step-item); }
+.gdl-step-heading { font-size: inherit; }
+.gdl-step > section > :last-child { flex: 1 1 var(--step-said); min-width: 0; }
+/* What was chosen takes the line's room and its control stands at the line's end; a control never
+   reaches into a margin, so its own width is all it needs and its words are never broken. */
+.gdl-disc, .gdl-folder { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--step-inline-gap); }
+.gdl-disc > p, .gdl-folder-path { flex: 1 1 var(--step-value); min-width: 0; overflow-wrap: anywhere; }
+.gdl-disc-line { line-height: 1.3; }
 .gdl-disc-title { margin: 0; font-size: var(--size-step); overflow-wrap: anywhere; }
-.gdl-recognised { display: inline-flex; align-items: baseline; gap: .3em; line-height: 1.2; }
-.gdl-source-choices { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--step-inline-gap); }
-/* Only the leading item reaches into the margin, so its label lines up with the words above;
-   whatever wraps under it starts on the words' own edge, inside their floor. */
-.gdl-source-choices > :first-child { margin-left: calc(-1 * var(--step-choice-pad)); }
-.gdl-source-choices .gdl-item { --px: var(--step-choice-pad); }
+.gdl-recognised { display: inline-flex; align-items: baseline; gap: .3em; margin-left: .5em; line-height: 1.2; white-space: nowrap; }
+.gdl-disc-files { margin-left: .5em; white-space: nowrap; }
+.gdl-source-choices { flex: 0 1 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 var(--step-inline-gap); margin-left: auto; }
+.gdl-source-choices .gdl-item, .gdl-folder-change { --px: var(--step-choice-pad); }
 .gdl-w2 .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.gdl-folder { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "label change" "path path" "checking checking"; gap: 0 var(--folder-gap); align-items: baseline; }
-.gdl-folder-label { grid-area: label; }
-.gdl-folder-change { --px: var(--step-choice-pad); grid-area: change; margin-right: calc(-1 * var(--step-choice-pad)); }
-.gdl-folder-path { grid-area: path; display: block; min-width: 0; padding: 0 var(--folder-path-pad) var(--folder-path-pad); overflow-wrap: anywhere; }
-.gdl-folder-checking { grid-area: checking; }
+.gdl-folder-path { display: block; line-height: 1.3; }
+.gdl-folder-change { flex: 0 0 auto; margin-left: auto; }
+.gdl-folder-checking { flex: 1 0 100%; }
 .gdl-destination .gdl-notice { align-items: flex-start; }
-.gdl-destination .gdl-notice > p { font-size: var(--size-step); text-align: left; text-wrap: wrap; }
+.gdl-destination .gdl-notice > p { font-size: var(--size-small); text-align: left; text-wrap: wrap; }
 .gdl-dragline { font-size: var(--size-step); color: var(--lit); text-shadow: var(--haze-core), var(--haze); }
 .gdl-w2-details { max-width: var(--w2-details-width); margin: var(--w2-details-gap) auto 0; }
 .gdl-w2-details > p, .gdl-w2-details > .gdl-floor { margin-top: var(--w2-detail-line-gap); }

@@ -1999,30 +1999,34 @@ fn the_router_moves_the_actions_by_the_narrow_class() {
 }
 
 #[test]
-fn only_the_leading_choice_reaches_into_the_margin() {
-    // A link wrapped under the choices keeps to the words' edge, inside their floor.
+fn no_control_of_a_line_reaches_into_a_margin() {
+    // A control drawn narrower than its own label breaks its words: one that reached into a margin
+    // while its width was capped was laid out short by that reach. A line's controls stand at its
+    // end by an automatic margin alone.
     let pages = stylesheet("pages.css");
-    for rule in pages
-        .rules
-        .iter()
-        .filter(|rule| rule.selector == ".gdl-source-choices")
-    {
+    let mut seen = 0;
+    for rule in pages.rules.iter().filter(|rule| {
+        rule.selector.contains(".gdl-source-choices")
+            || rule.selector.contains(".gdl-folder-change")
+    }) {
         for declaration in &rule.declarations {
-            assert!(
-                !declaration.name.starts_with("margin"),
-                "{}:{}: the whole choices row reaches past its floor",
-                pages.path.display(),
-                declaration.line
-            );
+            if declaration.name.starts_with("margin") {
+                seen += 1;
+                assert_eq!(
+                    collapsed(&declaration.value),
+                    "auto",
+                    "{}:{}: a line's control reaches into a margin",
+                    pages.path.display(),
+                    declaration.line
+                );
+            }
         }
     }
     assert_eq!(
-        collapsed(
-            &pages
-                .declaration(".gdl-source-choices > :first-child", "margin-left")
-                .value
-        ),
-        "calc(-1 * var(--step-choice-pad))"
+        seen,
+        2,
+        "{}:1: a line's controls lost their place at its end",
+        pages.path.display()
     );
 }
 

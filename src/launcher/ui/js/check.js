@@ -17,7 +17,8 @@ const TARGET_RADIUS = 22;
 const LAYOUT_UNIT = 1 / 64;
 const LAYOUT_SLOP = 1;
 const MIN_VISIBLE_LINES = 2;
-const SCREEN_READER_BOX = 1;
+/** The labels and headings whose words stay whole wherever the paper has room for the word. */
+const WHOLE_WORDS = ".gdl-item > .gdl-label, .gdl-word > .gdl-marble, .gdl-link, .gdl-bar-link, .gdl-menu-item";
 /** The sheet's torn edges lie outside these shares of its width over the words, so a scroll
  *  container between them keeps its bar on the paper. */
 const PAPER_LEFT = 0.03;
@@ -47,13 +48,7 @@ function hidden(node) {
 }
 
 function screenReaderOnly(node) {
-  if (node.closest(".gdl-sr")) return true;
-  const wrapper = node.closest(".gdl-sr-responsive");
-  if (!wrapper) return false;
-  const style = getComputedStyle(wrapper);
-  return style.position === "absolute" && parseFloat(style.width) === SCREEN_READER_BOX
-    && parseFloat(style.height) === SCREEN_READER_BOX && style.overflowX === "hidden"
-    && style.overflowY === "hidden" && style.clipPath === "inset(50%)";
+  return Boolean(node.closest(".gdl-sr"));
 }
 
 function wordsOf(node) {
@@ -171,6 +166,29 @@ function paperOf(main) {
     top: box.top + parseFloat(style.paddingTop), bottom: box.bottom - parseFloat(style.paddingBottom) };
 }
 
+/** The words a line break divides although the paper is wide enough for the whole word: a control
+ *  narrower than its own label breaks it wherever it must, which reads as two words. */
+function splitWords(root, paper) {
+  const split = [];
+  const room = paper.right - paper.left;
+  for (const label of root.querySelectorAll(WHOLE_WORDS)) {
+    if (hidden(label) || screenReaderOnly(label)) continue;
+    const texts = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+    for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+      for (const found of text.textContent.matchAll(/\S+/g)) {
+        const range = document.createRange();
+        range.setStart(text, found.index);
+        range.setEnd(text, found.index + found[0].length);
+        const boxes = [...range.getClientRects()].filter(box => box.width);
+        const lines = new Set(boxes.map(box => Math.round(box.top)));
+        const width = boxes.reduce((sum, box) => sum + box.width, 0);
+        if (lines.size > 1 && width <= room) split.push(`${identity(label.closest("[data-focus], [id]") ?? label)}: ${found[0]}`);
+      }
+    }
+  }
+  return split;
+}
+
 function layoutAudit(root, main, sheets, words, controls) {
   const sheet = main?.getBoundingClientRect();
   if (!sheet?.width || !sheet.height) return { layout: false };
@@ -238,6 +256,7 @@ function layoutAudit(root, main, sheets, words, controls) {
   return { layout: true, missedTargets, sidewaysScroll, wordsOutsideSheet, wordsOutsideFloor, ...fold,
     documentOverflow: { width: page.scrollWidth - innerWidth, height: page.scrollHeight - innerHeight },
     scrollbarsOffPaper: scrollbarsOffPaper(root, main),
+    splitWords: splitWords(root, paper),
     scrollerHeight: scroller?.clientHeight ?? 0,
     twoLines: bodyStyle ? MIN_VISIBLE_LINES * parseFloat(bodyStyle.lineHeight) : null,
     dialogHeight: dialogWords?.clientHeight ?? null,

@@ -194,7 +194,7 @@
   window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, strings, dom }) => {
     await test("strings.a_rule_key_wins_over_its_code_key", () => {
       equal(strings.pick("error.folder.collision.present.title", "error.folder.collision.title"),
-        "Something already stands where the launcher was about to put a file.");
+        "A file is already where the launcher must write.");
     });
     await test("strings.every_mismatch_rule_has_its_words", () => {
       // A refused dump says by its rule what did not match, each in a title of its own: the three
@@ -218,7 +218,7 @@
     });
     await test("strings.a_phase_falls_back_to_the_shared_key", () => {
       strings.resetMissing();
-      equal(strings.pick("phase.update.checkInstalled", "phase.checkInstalled"), "Checking your game");
+      equal(strings.pick("phase.update.checkInstalled", "phase.checkInstalled"), "Checking game");
       equal(strings.missingKeys(), []);
     });
     await test("strings.a_plural_is_chosen_by_n", () => {
@@ -578,8 +578,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
     // Synthetic line geometry makes containment mutations meaningful in hidden engines too.
     document.createRange = () => {
       let text;
-      return { selectNodeContents: node => { text = node; },
-        getClientRects: () => text.parentElement === body ? [box(230, 350)] : [] };
+      return { selectNodeContents: node => { text = node; }, setStart: () => {}, setEnd: () => {},
+        getClientRects: () => text?.parentElement === body ? [box(230, 350)] : [] };
     };
     try {
       const before = window.gdlCheck.audit();
@@ -3214,7 +3214,9 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       if (!view.installPlan?.ready) {
         const description = (start.getAttribute("aria-describedby") ?? "").split(/\s+/)
           .map(id => document.getElementById(id)?.textContent ?? "").join(" ");
-        assert(description.includes("Install waits"), "Waiting Install has no reason");
+        const reasons = ["checking", "disc", "discRefused", "folder", "folderOther", "space"]
+          .map(reason => words(`page.w2.waits.${reason}`));
+        assert(reasons.some(reason => description.includes(reason)), "Waiting Install has no reason");
       }
     });
   }
@@ -3311,8 +3313,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       await window.gdlCheck.show(view);
       await settled();
       const refusal = document.getElementById("w2-source-refused");
-      assert(refusal?.textContent.includes(words("page.w2.discRefusal")), `${suffix} lost its refusal`);
-      // With no help link left, the refusal's own words must still say what to use instead.
+      assert(refusal, `${suffix} lost its refusal`);
+      // With no help link and no lead-in, the refusal's own words must say what to use instead.
       const problem = view.source.problem;
       const args = errors.typedArguments(problem, view.session.launcher.platform);
       for (const part of ["title", "body"]) {
@@ -3676,36 +3678,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       paths: ["/synthetic/entry.iso", "/synthetic/ignored.iso"] } }) });
   });
 
-  await test("install.compact_screen_reader_intro_keeps_its_floor_unclipped", async () => {
-    const sheet = [...document.styleSheets].find(sheet => sheet.href?.endsWith("/styles/modes.css"));
-    const compact = [...sheet.cssRules].find(rule => rule.conditionText?.includes("max-width: 900px"));
-    const media = compact.media.mediaText;
-    try {
-      for (const id of ["w2-blocker-collision", "w2-details"]) {
-        await window.gdlCheck.show(states.find(view => view.id === id));
-        const intro = document.getElementById("w2-intro");
-        const wrapper = intro.parentElement;
-        assert(wrapper.classList.contains("gdl-sr-responsive"), "The responsive wrapper is not identified");
-        assert(!wrapper.classList.contains("gdl-floor"), "The clipping wrapper carries the floor");
-        equal(wrapper.getAttribute("aria-hidden"), null);
-        compact.media.mediaText = "all";
-        equal(getComputedStyle(wrapper).clipPath, "inset(50%)");
-        equal(getComputedStyle(intro).overflow, "visible");
-        for (const key of ["scrollingFloors", "stackedFloors"]) {
-          assert(!window.gdlCheck.audit()[key].includes(intro.id), `The screen-reader intro failed ${key}`);
-        }
-        compact.media.mediaText = "not all";
-        equal(getComputedStyle(wrapper).clipPath, "none");
-        wrapper.style.setProperty("isolation", "isolate");
-        assert(window.gdlCheck.audit().stackedFloors.includes(intro.id), "A visible marked subtree escaped the stacking check");
-        wrapper.style.removeProperty("isolation");
-        intro.style.setProperty("overflow", "hidden");
-        assert(window.gdlCheck.audit().scrollingFloors.includes(intro.id), "A visible clipping floor escaped the audit");
-        intro.style.removeProperty("overflow");
-      }
-    } finally { compact.media.mediaText = media; await window.gdlCheck.show(welcome); }
-  });
-
   await test("install.the_default_folder_comes_from_native_code", async () => {
     await controlled({}, (name, args) => {
       if (name === "install_default") return { path: "/synthetic/native-default" };
@@ -3883,8 +3855,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       ["page.w1.install", "Install", 40],
       ["page.w2.title", "w2 Install title", 42],
       ["page.w2.install", "Install", 38],
-      ["page.w2.step1", "step Your disc image", 34],
-      ["page.w2.step2", "step Where to install", 34],
+      ["page.w2.step1", "step Your disc image", 29],
+      ["page.w2.step2", "step Where to install", 29],
       ["page.w2.disc.chooseAnother", "Choose another...", 29],
       ["page.w2.folder.change", "Change...", 29],
       ["page.w2.refusal", "run-in Can&#39;t install here.", 30],
@@ -4032,7 +4004,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, rejects, dom }) => {
   });
   await test("marble.notice_values_use_their_readable_names", () => {
     const shadowed = notices.noticeDetails({ rule: "shadowed", args: { place: "installationAssets" } });
-    equal(shadowed.textContent, "It plays the copy in the installation's assets folder, not this one.");
+    equal(shadowed.textContent, "It uses the copy in the installation's assets folder.");
     equal(shadowed.querySelector(".gdl-path"), null);
     const path = notices.noticeDetails({ rule: "cloudSynced", args: { path: "/synthetic/game" } }, {
       bodyKey: "error.folder.links.body",
@@ -6091,7 +6063,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     view.confirm = "which";
     await window.gdlCheck.show(view);
     await settled();
-    assert(root().textContent.includes(words("page.w2.discRefusal")), "The refusal lead-in is absent");
+    assert(document.getElementById("w7-source-refused")?.textContent.includes(words(`error.${view.source.problem.code}.title`)),
+      "The refusal does not name what is wrong");
     assert(root().textContent.includes(words(`error.${view.source.problem.code}.body`)), "The native source refusal was replaced");
     assert(named("page.w7.chooseAnother"), "A refused dump has no replacement chooser");
     equal(root().querySelector('[data-focus="which-files"], .gdl-source-choices .gdl-link'), null);
@@ -7753,6 +7726,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
               `The page overflows its ${innerWidth}×${innerHeight} viewport by ${JSON.stringify(audit.documentOverflow)}`);
           }],
           ["scrollbars_stay_on_the_paper", () => equal(audit.scrollbarsOffPaper, [])],
+          ["no_word_the_paper_has_room_for_is_broken", () => equal(audit.splitWords, [])],
           ["the_top_roll_answers_the_window_menu", () => {
             // An open dialog holds the pointer, and the menu is not offered behind it.
             if (audit.foldMisses === null) return;
