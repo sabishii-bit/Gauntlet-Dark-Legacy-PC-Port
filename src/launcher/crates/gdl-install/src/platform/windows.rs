@@ -730,34 +730,38 @@ pub(crate) enum OpenedProcess {
     Gone,
 }
 
-/// Opens the process whose id is `pid` to be waited for, asked when it started and which file it
-/// runs, and ended, as OpenProcess opens one. A process the system will not let be ended, as it
-/// refuses one of another account, is opened again without that right. The system refuses an id
-/// no process has with ERROR_INVALID_PARAMETER, which is [`OpenedProcess::Gone`]; any other
-/// refusal is its own error.
-pub(crate) fn open_process(pid: u32) -> io::Result<OpenedProcess> {
-    let refused = match open_with(pid, WAIT_RIGHTS | PROCESS_TERMINATE) {
-        Ok(handle) => {
-            return Ok(OpenedProcess::Open(ProcessHandle {
-                handle,
-                can_end: true,
-            }));
-        }
-        Err(refused) => refused,
-    };
-    let refused = if os_error(&refused) == Some(ERROR_ACCESS_DENIED) {
-        match open_with(pid, WAIT_RIGHTS) {
+/// Opens the process whose id is `pid` to be waited for and asked when it started and which file
+/// it runs, and, when `to_end`, to be ended, as OpenProcess opens one. A process the system will
+/// not let be ended, as it refuses one of another account, is opened again without that right. The
+/// system refuses an id no process has with ERROR_INVALID_PARAMETER, which is
+/// [`OpenedProcess::Gone`]; any other refusal is its own error.
+pub(crate) fn open_process(pid: u32, to_end: bool) -> io::Result<OpenedProcess> {
+    if to_end {
+        match open_with(pid, WAIT_RIGHTS | PROCESS_TERMINATE) {
             Ok(handle) => {
                 return Ok(OpenedProcess::Open(ProcessHandle {
                     handle,
-                    can_end: false,
+                    can_end: true,
                 }));
             }
-            Err(refused) => refused,
+            Err(refused) if os_error(&refused) != Some(ERROR_ACCESS_DENIED) => {
+                return gone_or(refused);
+            }
+            Err(_) => {}
         }
-    } else {
-        refused
-    };
+    }
+    match open_with(pid, WAIT_RIGHTS) {
+        Ok(handle) => Ok(OpenedProcess::Open(ProcessHandle {
+            handle,
+            can_end: false,
+        })),
+        Err(refused) => gone_or(refused),
+    }
+}
+
+/// What a refused open of a process found: [`OpenedProcess::Gone`] when no process has the id, as
+/// ERROR_INVALID_PARAMETER says, else the refusal itself.
+fn gone_or(refused: io::Error) -> io::Result<OpenedProcess> {
     if os_error(&refused) == Some(ERROR_INVALID_PARAMETER) {
         Ok(OpenedProcess::Gone)
     } else {

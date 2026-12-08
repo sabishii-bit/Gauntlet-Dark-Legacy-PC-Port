@@ -95,13 +95,14 @@ const START_TIME_FIELD: usize = 22;
 #[cfg(target_os = "linux")]
 const FIRST_FIELD_AFTER_NAME: usize = 3;
 
-/// What became of the launcher process an update replaced.
+/// What became of the process a launcher waited for: the launcher an update replaced, or the game
+/// that handed its start over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Previous {
     /// No process has its id: it exited, and nothing holds it any longer.
     Gone,
     /// It is not known to have started before this one, and still runs: it may have taken the id
-    /// after the launcher exited, so it was not waited for.
+    /// after the process waited for exited, so it was not waited for.
     Newer,
     /// It had exited when it was looked at, or exited within the limit.
     Exited {
@@ -145,9 +146,11 @@ pub fn wait_for_previous(pid: u32, limit: Duration, root: &Path) -> io::Result<P
 
 /// Waits up to [`PREVIOUS_WAIT_LIMIT`] for process `pid`, the game a plain start was handed over
 /// by, to exit, as [`wait_for_previous`] waits, with the same checks that it started before this
-/// one; but ends nothing. A process still running at the limit is left running, whatever file it
-/// runs, and is [`Previous::Lingering`] with [`Linger::NotALauncher`], since what it runs is never
-/// asked: the game is a program of the player's.
+/// one, but for one: a process created in this one's own clock tick counts as started before it,
+/// since the game starts the launcher first thing, and the two may share a tick; this process
+/// itself never does. It ends nothing: a process still running at the limit is left running,
+/// whatever file it runs, and is [`Previous::Lingering`] with [`Linger::NotALauncher`], since what
+/// it runs is never asked: the game is a program of the player's.
 pub fn wait_game(pid: u32) -> io::Result<Previous> {
     wait_for_game(pid, PREVIOUS_WAIT_LIMIT)
 }
@@ -165,6 +168,15 @@ enum Ending<'a> {
     LauncherOf(&'a Path),
     /// Leaves it running, whatever file it runs, as a launcher leaves the game it waits for.
     Never,
+}
+
+impl Ending<'_> {
+    /// Whether a wait that does this with the process `pid` counts one created in the waiter's
+    /// own clock tick as started before the waiter: only a wait that never ends what it waits
+    /// for, the game's, for a process that is not the waiter itself.
+    fn counts_ties(self, pid: u32) -> bool {
+        matches!(self, Ending::Never) && pid != std::process::id()
+    }
 }
 
 /// The start time a wait compares its target's with.
@@ -187,7 +199,9 @@ fn previous(
     own_start: OwnStart,
     ending: Ending<'_>,
 ) -> io::Result<Previous> {
-    let process = match platform::open_process(pid)? {
+    // A wait that never ends what it waits for asks no right to end it.
+    let to_end = matches!(ending, Ending::LauncherOf(_));
+    let process = match platform::open_process(pid, to_end)? {
         platform::OpenedProcess::Open(process) => process,
         platform::OpenedProcess::Gone => return Ok(Previous::Gone),
     };
@@ -197,7 +211,7 @@ fn previous(
         #[cfg(test)]
         OwnStart::TargetsTick => target,
     };
-    let precedes = started_before(target, own);
+    let precedes = counts_before(target, own, ending.counts_ties(pid));
     let exited = !precedes && platform::wait_process(&process, Duration::ZERO)?;
     if let Some(answer) = unwaited(precedes, exited) {
         return Ok(answer);
@@ -273,7 +287,7 @@ fn previous(
         };
         Some((target, own))
     };
-    let precedes = precedes_waiter(is_parent, times);
+    let precedes = precedes_waiter(is_parent, times, ending.counts_ties(pid));
     // Asked only after the parent check, which a launcher fails only once it has begun to exit, so
     // that one which exited unreaped before this process looked, in this process's own tick, is
     // told as exited, not as newer.
@@ -379,10 +393,18 @@ pub(crate) fn started_before(target: u64, own: u64) -> bool {
     target < own
 }
 
-/// Whether the target is known to precede the waiter, from parenthood or their start times.
+/// Whether a process created at `target` counts as started before the waiter, created at `own`:
+/// strictly before it, or in the same clock tick when `ties` count.
+#[cfg(any(windows, target_os = "linux"))]
+fn counts_before(target: u64, own: u64, ties: bool) -> bool {
+    started_before(target, own) || (ties && target == own)
+}
+
+/// Whether the target is known to precede the waiter, from parenthood or their start times, a
+/// target in the waiter's own tick counting when `ties` do.
 #[cfg(target_os = "linux")]
-fn precedes_waiter(is_parent: bool, times: Option<(u64, u64)>) -> bool {
-    is_parent || times.is_some_and(|(target, own)| started_before(target, own))
+fn precedes_waiter(is_parent: bool, times: Option<(u64, u64)>, ties: bool) -> bool {
+    is_parent || times.is_some_and(|(target, own)| counts_before(target, own, ties))
 }
 
 /// What a wait answers at once for a target it opened, from whether the target is known to have
@@ -1085,6 +1107,10 @@ mod tests {
     /// What starts the line a waiting child prints its answer on.
     const ANSWER: &str = "previous: ";
 
+    /// What a game's waiter is given after its limit to compare start times as though it had
+    /// started in its target's clock tick.
+    const IN_ITS_TICK: &str = "tick";
+
     /// The test a reporting child runs alone, whose name among the child's arguments is also what
     /// makes it report: a hand-over's command runs its program with this process's environment as
     /// it is, so no variable can be set for that child alone. Run without it, as in a run of the
@@ -1288,19 +1314,37 @@ mod tests {
 
     /// A child's part of the hand-over tests that waits for a game, which does nothing unless
     /// [`GAME_WAIT`] is set: waits for the process it names as a launcher the game handed a plain
-    /// start to waits for the game, and prints what became of it.
+    /// start to waits for the game, and prints what became of it. Given `<pid>`, it waits as the
+    /// launcher does; given `<pid>:<limit in milliseconds>`, up to that limit; and given
+    /// `<pid>:<limit>:`[`IN_ITS_TICK`], with its start time compared as though both had started in
+    /// one clock tick.
     #[test]
     fn handover_game_waiter() {
         let Ok(given) = env::var(GAME_WAIT) else {
             return;
         };
-        let (pid, limit) = given
-            .split_once(':')
-            .expect("a wait for a game names a pid and a limit");
-        let pid = pid.parse().expect("a pid is a number");
-        let limit = Duration::from_millis(limit.parse().expect("a limit is in milliseconds"));
+        let mut parts = given.split(':');
+        let pid = parts
+            .next()
+            .and_then(|pid| pid.parse().ok())
+            .expect("a wait for a game names a pid");
+        let limit = parts
+            .next()
+            .map(|limit| Duration::from_millis(limit.parse().expect("a limit is in milliseconds")));
+        let in_its_tick = parts.next().map(|tick| {
+            assert_eq!(tick, IN_ITS_TICK, "{given}");
+        });
         write_line(READY);
-        let answer = wait_for_game(pid, limit);
+        let answer = match (limit, in_its_tick) {
+            (None, _) => wait_game(pid),
+            (Some(limit), None) => wait_for_game(pid, limit),
+            (Some(limit), Some(())) => super::previous(
+                pid,
+                limit,
+                super::OwnStart::TargetsTick,
+                super::Ending::Never,
+            ),
+        };
         write_line(&format!("{ANSWER}{}", answer_text(&answer)));
     }
 
@@ -1376,7 +1420,7 @@ mod tests {
             crate::platform::OpenedPid::Unsupported => panic!("this kernel has no pidfd_open"),
         };
         #[cfg(windows)]
-        let exited = match crate::platform::open_process(pid).unwrap() {
+        let exited = match crate::platform::open_process(pid, false).unwrap() {
             crate::platform::OpenedProcess::Open(process) => {
                 crate::platform::wait_process(&process, CHILD_DEADLINE).unwrap()
             }
@@ -1547,10 +1591,11 @@ mod tests {
         ));
     }
 
-    /// Whether the process `pid`, opened as a wait opens it, may be ended through that handle.
+    /// Whether the process `pid`, opened as a wait for a launcher opens it, may be ended through
+    /// that handle.
     #[cfg(windows)]
     fn may_end(pid: u32) -> bool {
-        match crate::platform::open_process(pid).unwrap() {
+        match crate::platform::open_process(pid, true).unwrap() {
             crate::platform::OpenedProcess::Open(process) => process.can_end(),
             crate::platform::OpenedProcess::Gone => panic!("process {pid} is gone"),
         }
@@ -1679,6 +1724,20 @@ mod tests {
             Started::answer_of(GAME_WAITER, GAME_WAIT, &given)
         }
 
+        /// [`Started::wait_for_game`] through the launcher's own wait, [`wait_game`], with its
+        /// limit.
+        fn wait_game(game: &Started) -> String {
+            thread::sleep(START_TICK_GAP);
+            Started::answer_of(GAME_WAITER, GAME_WAIT, &game.child.id().to_string())
+        }
+
+        /// [`Started::wait_for_game`] with the waiter's start time compared as though it had
+        /// started in the game's own clock tick, as a launcher the game starts at once may.
+        fn wait_for_game_in_its_tick(game: &Started, limit: Duration) -> String {
+            let given = format!("{}:{}:{IN_ITS_TICK}", game.child.id(), limit.as_millis());
+            Started::answer_of(GAME_WAITER, GAME_WAIT, &given)
+        }
+
         /// Starts this test program running the waiter `test` alone, with the variable `variable`
         /// set to `given`, and gives what it printed after [`ANSWER`] once it has ended well.
         fn answer_of(test: &str, variable: &str, given: &str) -> String {
@@ -1802,11 +1861,18 @@ mod tests {
     #[test]
     fn a_parent_started_in_the_same_tick_is_waited_for() {
         let tick = 123_456;
-        assert!(super::precedes_waiter(true, Some((tick, tick))));
-        assert!(super::precedes_waiter(true, None));
-        assert!(!super::precedes_waiter(false, Some((tick, tick))));
-        assert!(super::precedes_waiter(false, Some((tick, tick + 1))));
-        assert!(!super::precedes_waiter(false, Some((tick + 1, tick))));
+        assert!(super::precedes_waiter(true, Some((tick, tick)), false));
+        assert!(super::precedes_waiter(true, None, false));
+        assert!(!super::precedes_waiter(false, Some((tick, tick)), false));
+        assert!(super::precedes_waiter(false, Some((tick, tick + 1)), false));
+        assert!(!super::precedes_waiter(
+            false,
+            Some((tick + 1, tick)),
+            false
+        ));
+        // A wait that counts ties takes a target of its own tick, and still no later one.
+        assert!(super::precedes_waiter(false, Some((tick, tick)), true));
+        assert!(!super::precedes_waiter(false, Some((tick + 1, tick)), true));
     }
 
     #[cfg(any(windows, target_os = "linux"))]
@@ -1842,10 +1908,10 @@ mod tests {
         // The launcher that started the waiter in its own tick: waited for while it is the
         // waiter's parent, and, once it has exited and is the parent no longer, told as exited.
         let tie = Some((123_456, 123_456));
-        let parent = super::precedes_waiter(true, None);
+        let parent = super::precedes_waiter(true, None, false);
         assert_eq!(super::unwaited(parent, false), None);
         assert_eq!(super::unwaited(parent, true), None);
-        let gone_from_parent = super::precedes_waiter(false, tie);
+        let gone_from_parent = super::precedes_waiter(false, tie, false);
         assert_eq!(
             super::unwaited(gone_from_parent, true),
             Some(Previous::Exited {
@@ -2246,6 +2312,49 @@ mod tests {
         assert_eq!(answer, "ended", "{:?}", sleeper.seen);
         assert_ended(&mut sleeper);
         remove_copy(&copy);
+    }
+
+    #[test]
+    fn the_game_is_waited_for_until_it_exits() {
+        // Through the launcher's own wait and its limit, as an automatic start waits.
+        let _one = crate::one_test_child();
+        let mut sleeper = Started::sleeper(BRIEF_SLEEP);
+        let answer = Started::wait_game(&sleeper);
+        let waited = answer
+            .strip_prefix(EXITED)
+            .unwrap_or_else(|| panic!("{answer}"))
+            .parse()
+            .unwrap();
+        assert!(
+            Duration::from_millis(waited) >= LEAST_WAITED,
+            "waited {waited} ms"
+        );
+        assert!(sleeper.ended().success());
+    }
+
+    #[test]
+    fn a_game_that_started_the_launcher_in_its_own_tick_is_waited_for() {
+        // The game starts its launcher first thing, so both may share a clock tick: the game is
+        // still waited for, and left running at the limit, never taken for a newer process.
+        let _one = crate::one_test_child();
+        let sleeper = Started::sleeper(LONG_SLEEP);
+        let answer = Started::wait_for_game_in_its_tick(&sleeper, SHORT_LIMIT);
+        assert_eq!(answer, "lingering notALauncher", "{:?}", sleeper.seen);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_wait_that_may_end_a_launcher_asks_for_the_right() {
+        // This process, which the system would let itself end: opened to be ended, and opened to
+        // be waited for alone, as the game's wait opens the game.
+        for (to_end, can_end) in [(true, true), (false, false)] {
+            match crate::platform::open_process(std::process::id(), to_end).unwrap() {
+                crate::platform::OpenedProcess::Open(process) => {
+                    assert_eq!(process.can_end(), can_end, "to end: {to_end}");
+                }
+                crate::platform::OpenedProcess::Gone => panic!("this process is gone"),
+            }
+        }
     }
 
     #[test]
@@ -3167,7 +3276,8 @@ mod tests {
             let pid = lines
                 .iter()
                 .find_map(|line| line.strip_prefix(&started)?.parse().ok());
-            let Some(Ok(OpenedProcess::Open(process))) = pid.map(open_process) else {
+            let Some(Ok(OpenedProcess::Open(process))) = pid.map(|pid| open_process(pid, false))
+            else {
                 return NewCopy(None);
             };
             let runs_the_copy = process_image(&process).is_ok_and(|image| {
