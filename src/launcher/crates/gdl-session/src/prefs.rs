@@ -93,8 +93,35 @@ pub struct KnownInstallation {
     pub state: KnownState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used: Option<String>,
+    /// The update an automatic run last could not apply here, which the runs after it leave
+    /// alone for a while.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_update_held: Option<HeldUpdate>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// An update an automatic run could not apply, and when: the release's version as its own text,
+/// since equal versions may be different builds, and the time as the launcher's state files write
+/// one. A later launcher's fields in it are kept on every rewrite.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeldUpdate {
+    pub version: String,
+    pub at: String,
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+
+impl HeldUpdate {
+    /// A hold of the release `version`, made at `at`.
+    pub fn new(version: &Version, at: SystemTime) -> HeldUpdate {
+        HeldUpdate {
+            version: version.to_string(),
+            at: utc_text(at),
+            other: Map::new(),
+        }
+    }
 }
 
 /// Whether the recorded install is still unfinished or has published its receipt.
@@ -459,6 +486,7 @@ impl<'a> PrefsRecord<'a> {
                             path,
                             state,
                             last_used,
+                            automatic_update_held: None,
                             other: Map::new(),
                         });
                     }
@@ -583,6 +611,7 @@ mod tests {
             path,
             state,
             last_used,
+            automatic_update_held: None,
             other: Map::new(),
         }
     }
@@ -635,6 +664,97 @@ mod tests {
         let kept = saved(dir.path());
         assert_eq!(kept["theme"], initial["theme"]);
         assert_eq!(kept["updateCheck"], initial["updateCheck"]);
+    }
+
+    #[test]
+    fn a_held_update_round_trips_and_an_older_shape_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path());
+        let path = dir.path().join("game");
+        let held = HeldUpdate::new(&Version::parse("1.0.1").unwrap(), now());
+        assert_eq!(
+            (held.version.as_str(), held.at.as_str()),
+            ("1.0.1", NOW_TEXT)
+        );
+        store
+            .update(|prefs| {
+                prefs.installations.push(KnownInstallation {
+                    automatic_update_held: Some(held.clone()),
+                    ..entry(shown(&path), KnownState::Installed, None)
+                });
+                prefs
+                    .installations
+                    .push(entry("other".into(), KnownState::Installed, None));
+            })
+            .unwrap();
+        let kept = saved(dir.path());
+        assert_eq!(
+            kept["installations"][0]["automaticUpdateHeld"],
+            json!({"version": "1.0.1", "at": NOW_TEXT})
+        );
+        assert!(
+            kept["installations"][1]
+                .get("automaticUpdateHeld")
+                .is_none()
+        );
+        assert_eq!(open(dir.path()).read(), store.read());
+
+        // The install's record of the folder changes its state and keeps the hold.
+        let mut record = PrefsRecord::new(&store, &now);
+        record.pending(&path).unwrap();
+        record.installed(&path).unwrap();
+        let reopened = open(dir.path()).read();
+        assert_eq!(reopened.installations[0].state, KnownState::Installed);
+        assert_eq!(reopened.installations[0].automatic_update_held, Some(held));
+
+        // A launcher from before holds keeps the key among the entry's other fields, and writes
+        // it back as it found it.
+        #[derive(Serialize, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct OlderShape {
+            path: String,
+            state: KnownState,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            last_used: Option<String>,
+            #[serde(flatten)]
+            other: Map<String, Value>,
+        }
+        let written = saved(dir.path())["installations"][0].clone();
+        let older: OlderShape = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(
+            older.other["automaticUpdateHeld"],
+            written["automaticUpdateHeld"]
+        );
+        assert_eq!(serde_json::to_value(&older).unwrap(), written);
+
+        // An older launcher's entry holds nothing and gains no hold when written back; a later
+        // launcher's fields inside a hold survive a rewrite.
+        let later = json!({"version": "1.0.1", "at": NOW_TEXT, "reason": {"later": [1, 2]}});
+        write(
+            dir.path(),
+            &json!({"schema": 1, "minLauncher": MIN_LAUNCHER, "installations": [
+                {"path": "older", "state": "installed"},
+                {"path": "later", "state": "installed", "automaticUpdateHeld": later}]}),
+        );
+        let store = open(dir.path());
+        let installations = store.read().installations;
+        assert_eq!(installations[0].automatic_update_held, None);
+        assert_eq!(
+            installations[1]
+                .automatic_update_held
+                .as_ref()
+                .unwrap()
+                .other["reason"],
+            json!({"later": [1, 2]})
+        );
+        store.update(|prefs| prefs.text_size = Some(1.5)).unwrap();
+        let kept = saved(dir.path());
+        assert!(
+            kept["installations"][0]
+                .get("automaticUpdateHeld")
+                .is_none()
+        );
+        assert_eq!(kept["installations"][1]["automaticUpdateHeld"], later);
     }
 
     #[test]

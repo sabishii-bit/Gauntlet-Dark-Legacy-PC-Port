@@ -38,7 +38,9 @@ use crate::plans::{
     Plans, StoredPlan, StoredSource, expansion_change_kind, expansion_change_phases,
     expansion_phases, install_phases, recovery_phases, update_phases,
 };
-use crate::prefs::{KnownState, PrefsRecord, PrefsStore, TEXT_SIZES};
+use crate::prefs::{
+    HeldUpdate, KnownInstallation, KnownState, PrefsRecord, PrefsStore, TEXT_SIZES, Written,
+};
 use crate::startup::{self, StartInputs, StartedBy};
 use crate::updating::{self, SourceChoice};
 use crate::view::expansion::{ChangePlanView, ExpansionCard, ExpansionPlanView};
@@ -708,6 +710,70 @@ impl Session {
         Ok(self
             .shared
             .folder_view(folder.as_path(), Purpose::Installation))
+    }
+
+    /// Remembers that an automatic run could not apply the release `version` to the installation
+    /// at `folder`, a folder the program gave, so that the runs after it play without trying that
+    /// release again for a while. Only the per-user record changes: the folder's entry keeps its
+    /// other fields, and a folder the record does not know yet is recorded as installed.
+    pub fn hold_automatic_update(
+        &self,
+        folder: &Path,
+        version: &Version,
+    ) -> Result<(), LauncherError> {
+        let folder = checked(folder)?;
+        self.check_given(folder.as_path())?;
+        let installation =
+            InstallFolder::at(folder.as_path()).map_err(|error| LauncherError::folder(&error))?;
+        let root = checked(installation.root())?;
+        let held = HeldUpdate::new(version, (self.shared.now)());
+        let (_, written) = self
+            .shared
+            .prefs
+            .update(|prefs| {
+                let known = prefs
+                    .installations
+                    .iter()
+                    .position(|entry| remembers(entry, root.as_path()));
+                match known {
+                    Some(index) => prefs.installations[index].automatic_update_held = Some(held),
+                    None => prefs.installations.push(KnownInstallation {
+                        // A path the checks above accepted is Unicode, so this is its whole text.
+                        path: root.as_path().display().to_string(),
+                        state: KnownState::Installed,
+                        last_used: None,
+                        automatic_update_held: Some(held),
+                        other: Default::default(),
+                    }),
+                }
+            })
+            .map_err(|error| problem(SessionError::Prefs(error)))?;
+        let held = format!(
+            "Automatic update {version} held in {}",
+            root.as_path().display()
+        );
+        match written {
+            Written::Yes => self.shared.log.line(Level::Info, &held),
+            Written::No => self.shared.log.line(
+                Level::Warn,
+                &format!("{held} for this run alone: the preferences are a later launcher's"),
+            ),
+        }
+        Ok(())
+    }
+
+    /// The update an automatic run last could not apply to the installation at `folder`, as the
+    /// per-user record holds it; `None` for a folder the record does not know.
+    pub fn automatic_update_held(&self, folder: &Path) -> Option<HeldUpdate> {
+        let folder = checked(folder).ok()?;
+        let root = gdl_files::absolute_lexical(folder.as_path()).ok()?;
+        self.shared
+            .prefs
+            .read()
+            .installations
+            .into_iter()
+            .find(|entry| remembers(entry, &root))?
+            .automatic_update_held
     }
 
     /// Records a native path supplied by the program, such as a dialog answer or a drop.
@@ -1384,11 +1450,7 @@ impl Shared {
                 .read()
                 .installations
                 .iter()
-                .find(|entry| {
-                    PathArg::from_path(Path::new(&entry.path)).is_ok()
-                        && gdl_files::absolute_lexical(Path::new(&entry.path))
-                            .is_ok_and(|known| known == Path::new(&inspection.path))
-                })
+                .find(|entry| remembers(entry, Path::new(&inspection.path)))
                 .map(|entry| entry.state),
             game_present,
             launcher_copy,
@@ -1924,6 +1986,12 @@ impl Progress for ForgetProgress<'_> {
 fn checked(path: &Path) -> Result<PathArg, LauncherError> {
     PathArg::from_path(path).map_err(problem)
 }
+/// Whether a remembered installation is the folder at `root`, an absolute path without `.` or
+/// `..` parts, however the entry spelt it.
+fn remembers(entry: &KnownInstallation, root: &Path) -> bool {
+    PathArg::from_path(Path::new(&entry.path)).is_ok()
+        && gdl_files::absolute_lexical(Path::new(&entry.path)).is_ok_and(|known| known == root)
+}
 fn problem(error: SessionError) -> LauncherError {
     LauncherError::session(&error)
 }
@@ -2127,7 +2195,7 @@ pub(crate) mod tests {
     use serde_json::{Value, json};
 
     use crate::job::JobEvent;
-    use crate::prefs::{KnownInstallation, PREFS_FILE};
+    use crate::prefs::PREFS_FILE;
     use crate::view::recovery::{ExpansionRecoveryView, InstallRecoveryView, UpdateRecoveryView};
 
     use super::*;
@@ -4952,12 +5020,14 @@ pub(crate) mod tests {
                         path: shown(&first),
                         state: KnownState::Installed,
                         last_used: Some("2023-11-14T22:13:20Z".into()),
+                        automatic_update_held: None,
                         other: Default::default(),
                     },
                     KnownInstallation {
                         path: shown(&second),
                         state: KnownState::Installed,
                         last_used: None,
+                        automatic_update_held: None,
                         other: Default::default(),
                     },
                 ]
@@ -5100,6 +5170,7 @@ pub(crate) mod tests {
                     path: verbatim,
                     state: KnownState::Installed,
                     last_used: None,
+                    automatic_update_held: None,
                     other: Default::default(),
                 })
             })
@@ -5270,6 +5341,7 @@ pub(crate) mod tests {
                     path: format!(r"\\?\{}", folder.display()),
                     state: KnownState::Installed,
                     last_used: None,
+                    automatic_update_held: None,
                     other: Default::default(),
                 })
             })
@@ -5293,6 +5365,7 @@ pub(crate) mod tests {
                     path: shown(&folder),
                     state: KnownState::Installed,
                     last_used: None,
+                    automatic_update_held: None,
                     other: Default::default(),
                 })
             })
@@ -5303,6 +5376,158 @@ pub(crate) mod tests {
         assert!(opened.retry_after_ms.is_some());
         assert_eq!(opened.problem.unwrap().rule, "unreachable");
         assert!(!folder.exists());
+    }
+
+    mod automatic_holds {
+        use super::*;
+
+        const RELEASE: &str = "1.0.1";
+
+        fn release() -> Version {
+            Version::parse(RELEASE).unwrap()
+        }
+
+        fn saved(root: &Path) -> Value {
+            let bytes = fs::read(root.join("config").join(PREFS_FILE)).unwrap();
+            serde_json::from_slice(&bytes).unwrap()
+        }
+
+        #[test]
+        fn a_hold_is_kept_for_its_installation_alone_and_read_at_the_next_start() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = installed(&dir.path().join("install")).root;
+            let other = installed(&dir.path().join("other")).root;
+            let first = session(dir.path(), &folder);
+            first.given(&folder);
+            assert_eq!(first.automatic_update_held(&folder), None);
+            let before = snapshot(&folder).unwrap();
+            first.hold_automatic_update(&folder, &release()).unwrap();
+            let held = HeldUpdate::new(&release(), now());
+            assert_eq!(held.at, "2023-11-14T22:13:20Z");
+            assert_eq!(first.automatic_update_held(&folder), Some(held.clone()));
+            assert_eq!(first.automatic_update_held(&other), None);
+            // Only the per-user record changes: the installation is left as it was.
+            assert_eq!(snapshot(&folder).unwrap(), before);
+            assert_eq!(
+                saved(dir.path())["installations"],
+                json!([{"path": shown(&folder), "state": "installed",
+                    "automaticUpdateHeld": {"version": RELEASE, "at": held.at}}])
+            );
+
+            // The next start reads it, through another spelling of the same folder too.
+            let next = session(dir.path(), &folder);
+            let alias = dir
+                .path()
+                .join(".")
+                .join("other")
+                .join("..")
+                .join("install");
+            assert_eq!(next.automatic_update_held(&alias), Some(held));
+            // A later hold replaces the one before, in the same entry.
+            next.given(&folder);
+            next.hold_automatic_update(&folder, &Version::parse("1.0.2").unwrap())
+                .unwrap();
+            assert_eq!(
+                next.automatic_update_held(&folder).unwrap().version,
+                "1.0.2"
+            );
+            assert_eq!(
+                saved(dir.path())["installations"].as_array().unwrap().len(),
+                1
+            );
+        }
+
+        #[test]
+        fn a_known_installation_keeps_its_entry_spelling_and_fields() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = installed(&dir.path().join("install")).root;
+            let spelt = folder.join("..").join("install");
+            let pending = dir.path().join("pending");
+            let session = session(dir.path(), &folder);
+            session
+                .shared
+                .prefs
+                .update(|prefs| {
+                    prefs.installations = vec![
+                        KnownInstallation {
+                            path: shown(&spelt),
+                            state: KnownState::Installed,
+                            last_used: Some("2023-11-14T22:13:20Z".into()),
+                            automatic_update_held: None,
+                            other: serde_json::Map::from_iter([("later".into(), json!([1, 2]))]),
+                        },
+                        KnownInstallation {
+                            path: shown(&pending),
+                            state: KnownState::Pending,
+                            last_used: None,
+                            automatic_update_held: None,
+                            other: Default::default(),
+                        },
+                    ];
+                })
+                .unwrap();
+            session.given(&folder);
+            session.hold_automatic_update(&folder, &release()).unwrap();
+            assert_eq!(
+                saved(dir.path())["installations"],
+                json!([{"path": shown(&spelt), "state": "installed",
+                        "lastUsed": "2023-11-14T22:13:20Z", "later": [1, 2],
+                        "automaticUpdateHeld": {"version": RELEASE, "at": "2023-11-14T22:13:20Z"}},
+                    {"path": shown(&pending), "state": "pending"}])
+            );
+        }
+
+        #[test]
+        fn a_folder_not_given_or_not_standing_is_refused_and_nothing_is_recorded() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = installed(&dir.path().join("install")).root;
+            let session = session(dir.path(), &folder);
+            for path in ["", "relative", r"\\?\C:\game"] {
+                let error = session
+                    .hold_automatic_update(Path::new(path), &release())
+                    .unwrap_err();
+                assert_eq!(error.rule, "pathRefused");
+                assert_eq!(session.automatic_update_held(Path::new(path)), None);
+            }
+            let error = session
+                .hold_automatic_update(&folder, &release())
+                .unwrap_err();
+            assert_eq!(error.rule, "pathNotGiven");
+            let missing = dir.path().join("missing");
+            session.given(&missing);
+            assert!(session.hold_automatic_update(&missing, &release()).is_err());
+            assert!(!missing.exists());
+            assert!(!dir.path().join("config").join(PREFS_FILE).exists());
+            assert_eq!(session.automatic_update_held(&folder), None);
+        }
+
+        #[test]
+        fn a_later_launchers_preferences_keep_the_hold_for_this_run_alone() {
+            let dir = tempfile::tempdir().unwrap();
+            let folder = installed(&dir.path().join("install")).root;
+            let config = dir.path().join("config");
+            fs::create_dir_all(&config).unwrap();
+            let bytes =
+                serde_json::to_vec(&json!({"schema": 2, "minLauncher": MIN_LAUNCHER})).unwrap();
+            fs::write(config.join(PREFS_FILE), &bytes).unwrap();
+            let first = session(dir.path(), &folder);
+            first.given(&folder);
+            first.hold_automatic_update(&folder, &release()).unwrap();
+            assert_eq!(
+                first.automatic_update_held(&folder),
+                Some(HeldUpdate::new(&release(), now()))
+            );
+            assert_eq!(fs::read(config.join(PREFS_FILE)).unwrap(), bytes);
+            assert!(
+                first
+                    .log()
+                    .tail(20)
+                    .iter()
+                    .any(|line| line.contains("for this run alone"))
+            );
+            let next = session(dir.path(), &folder);
+            assert_eq!(next.automatic_update_held(&folder), None);
+        }
     }
 
     #[cfg(feature = "test-hooks")]

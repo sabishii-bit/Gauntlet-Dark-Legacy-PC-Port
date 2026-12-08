@@ -204,6 +204,7 @@ mod tests {
             path: folder.to_str().unwrap().into(),
             state,
             last_used: last_used.map(str::to_owned),
+            automatic_update_held: None,
             other: Map::new(),
         }
     }
