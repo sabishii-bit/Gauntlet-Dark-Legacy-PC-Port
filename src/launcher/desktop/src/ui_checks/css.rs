@@ -2031,23 +2031,6 @@ fn no_control_of_a_line_reaches_into_a_margin() {
 }
 
 #[test]
-fn a_folder_name_wider_than_its_row_column_wraps_inside_it() {
-    let pages = stylesheet("pages.css");
-    for (name, value) in [
-        ("display", "inline-block"),
-        ("white-space", "normal"),
-        ("overflow-wrap", "anywhere"),
-    ] {
-        assert_eq!(
-            pages
-                .declaration(".gdl-row-path .gdl-path > span", name)
-                .value,
-            value
-        );
-    }
-}
-
-#[test]
 fn the_window_menu_letters_link_ink_on_the_floor() {
     // The link ink is held to 4.5:1 on the floor, so the menu stands on that floor and letters in
     // it; script places the menu only through its two properties, and each item is a whole target

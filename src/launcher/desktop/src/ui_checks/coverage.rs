@@ -297,6 +297,9 @@ fn pair(keys: &mut BTreeSet<String>, prefix: &str) {
     keys.extend([format!("{prefix}.title"), format!("{prefix}.body")]);
 }
 
+/// The expansion states a card shows by their stamp alone.
+const PLAIN_CARD_STATES: [&str; 3] = ["on", "off", "absent"];
+
 /// Enumerating members and suffixes prevents an obsolete word hiding under a live prefix.
 fn driven_keys(vocabulary: &Value) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
@@ -337,10 +340,11 @@ fn driven_keys(vocabulary: &Value) -> BTreeSet<String> {
         }
     }
     for state in names(&vocabulary["cardStates"]) {
-        keys.extend([
-            format!("card.state.{state}.stamp"),
-            format!("card.state.{state}.line"),
-        ]);
+        keys.insert(format!("card.state.{state}.stamp"));
+        // On, off and not added say all there is in their stamp; the others explain themselves.
+        if !PLAIN_CARD_STATES.contains(&state) {
+            keys.insert(format!("card.state.{state}.line"));
+        }
     }
     for change in ["none", "rolledBack", "kept", "committed"] {
         keys.insert(format!("changes.{change}"));
@@ -354,7 +358,6 @@ fn template_keys(
     vocabulary: &Value,
     shapes: &Value,
     states: &Value,
-    scripts: &[Javascript],
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut required = BTreeSet::new();
     for (domain, values) in [
@@ -363,10 +366,6 @@ fn template_keys(
         ("platform", &["windows-x64", "linux-x64"][..]),
         ("region", &["japan", "northAmerica", "europe"][..]),
         ("tree", &["extracted", "extracted.off"][..]),
-        (
-            "verified",
-            &["cartridge", "fingerprints", "identity", "manifests"][..],
-        ),
     ] {
         for value in values {
             required.insert(format!("value.{domain}.{value}"));
@@ -394,31 +393,6 @@ fn template_keys(
             format!("page.w7.title.{change}"),
             format!("page.w7.go.{change}"),
         ]);
-    }
-    // The result selector uses local words rather than wire discriminators.
-    let result_words = scripts
-        .iter()
-        .filter(|script| script.path.ends_with("pages/w6.js"))
-        .flat_map(|script| &script.tokens)
-        .filter(|token| token.kind == JsKind::String)
-        .map(|token| token.text.as_str())
-        .collect::<BTreeSet<_>>();
-    for result in [
-        "added",
-        "repaired",
-        "replaced",
-        "kept",
-        "removed",
-        "checkedWhole",
-        "checkedDamaged",
-        "switchedOn",
-        "switchedOff",
-        "adopted",
-        "forgotten",
-    ] {
-        if result_words.contains(result) {
-            required.insert(format!("page.w6.result.{result}"));
-        }
     }
     for dialog in ["remove", "keep", "forget", "replace", "removeThenAdd"] {
         for suffix in ["title", "body", "confirm", "back"] {
@@ -499,7 +473,7 @@ fn word_errors(
     used.extend(literals(scripts));
     used.extend(crate::strings::RUST_KEYS.map(str::to_owned));
     used.extend(names(&table["meta"]["held"]).map(str::to_owned));
-    let (candidates, required) = template_keys(vocabulary, shapes, states, scripts);
+    let (candidates, required) = template_keys(vocabulary, shapes, states);
     let mut missing = Vec::new();
     for script in scripts {
         let readers = reader_keys(script);
@@ -699,7 +673,7 @@ fn every_event_and_result_kind_is_handled() {
 fn unused_members_and_suffixes_cannot_hide_in_live_families() {
     let (_, mut table) = table();
     let added = [
-        "page.w6.result.invented",
+        "page.w3.title.invented",
         "action.invented",
         "error.io.failed.extra",
         "phase.install.invented",

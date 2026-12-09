@@ -301,7 +301,7 @@ export function render({ expansion: input, folder, install, session, confirm, pa
   const body = el("section", { class: "gdl-w7" });
   const title = word(`page.w7.title.${change}`, { args: { expansion: A.value("expansion", expansion) },
     tag: "h1", id: "w7-title", className: "gdl-title", size: 42 });
-  body.append(title, say(el("p", { class: "gdl-ink gdl-body gdl-floor" }), "page.w7.intro"));
+  body.append(title);
   const disc = el("div", { class: "gdl-disc gdl-floor" });
   if (install.dragging) disc.append(dragLine("page.w7.dragOver"));
   else {
@@ -310,8 +310,7 @@ export function render({ expansion: input, folder, install, session, confirm, pa
       const nativeTitle = el("span", { class: "gdl-disc-title gdl-ink" });
       if (source.title != null) setText(nativeTitle, source.title);
       disc.append(el("p", { class: "gdl-disc-line" }, [nativeTitle, " ",
-        el("span", { class: "gdl-recognised gdl-ink gdl-small" }, [mark("tick"), " ", say(el("span"), "common.recognised")]), " ",
-        say(el("span", { class: "gdl-disc-files gdl-ink gdl-small" }), "page.w7.files", { n: A.count(source.files.length) })]));
+        el("span", { class: "gdl-recognised gdl-ink gdl-small" }, [mark("tick"), " ", say(el("span"), "common.recognised")])]));
     } else if (source?.problem) disc.append(el("p", { class: "gdl-ink gdl-body", id: "w7-source-refused" },
       [say(el("span"), errorKey(source.problem, "title"), typedArguments(source.problem, platform)),
         " ", say(el("span"), errorKey(source.problem, "body"), typedArguments(source.problem, platform))]));
@@ -326,8 +325,6 @@ export function render({ expansion: input, folder, install, session, confirm, pa
     }
   }
   body.append(steps([{ key: "page.w7.step", id: "w7-step", body: disc }]));
-  if (plan?.verified) body.append(say(el("p", { class: "gdl-ink gdl-body gdl-floor" }), "page.w7.verified",
-    { verified: A.value("verified", plan.verified) }));
   if (error) {
     const actions = error.actions.filter(name => name !== "useInOtherSlot" || (permitted && otherSlot(error, input)));
     body.append(errorBlock({ ...error, actions }, { id: "w7-error", platform,

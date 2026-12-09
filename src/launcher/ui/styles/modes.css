@@ -19,8 +19,6 @@
   .gdl-play, .gdl-w5:has(.gdl-notice) .gdl-play {
     font-size: max(var(--narrow-marble-min), min(var(--size-play), calc(var(--size-item) * 1.6)));
   }
-  .gdl-rows { grid-template-columns: minmax(0, 1fr) auto; }
-  .gdl-row-path { grid-column: 1 / -1; }
   .gdl-nav { flex-wrap: wrap; }
   .gdl-link, .gdl-bar-link { white-space: normal; overflow-wrap: anywhere; }
   /* Home's status wraps its words beside About rather than taking a row of its own, and closer, so

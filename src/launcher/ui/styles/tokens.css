@@ -68,9 +68,6 @@
   --size-notice: clamp(21px, calc(28.64 * var(--t) + 1.36px), 30px);
   --size-notice-small: clamp(15px, calc(15.91 * var(--t) + 4.09px), 20px);
   --size-notice-item: clamp(24px, calc(31.82 * var(--t) + 2.18px), 34px);
-  --size-row: clamp(21px, calc(31.82 * var(--t) - .82px), 31px);
-  --size-row-path: clamp(15px, calc(12.73 * var(--t) + 6.27px), 19px);
-  --size-heading-big: clamp(26px, calc(63.64 * var(--t) - 17.64px), 46px);
   --size-nav: clamp(17px, calc(22 * var(--t)), 22px);
   --size-bar: clamp(16px, calc(19 * var(--t)), 19px);
   --size-status: clamp(15px, calc(16 * var(--t)), 16px);

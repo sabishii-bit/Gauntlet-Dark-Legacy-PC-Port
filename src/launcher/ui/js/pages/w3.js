@@ -20,6 +20,9 @@ import { spaceError } from "./w7.js";
 export const PROGRESS_LIVE_STEP = 10;
 export const PROGRESS_LIVE_GAP = 15_000;
 const ORIGINS = Object.freeze({ install: "w2", update: "w8", recover: "w13", expansionInstall: "w7" });
+/** The results that bring their expansion's card as it then stands; the card is all Expansions says of them. */
+const CARD_RESULTS = new Set(["expansionInstalled", "expansionRemoved", "expansionSwitched", "expansionChecked",
+  "expansionRecorded"]);
 const RETURN_ACTIONS = new Set(["retry", "chooseFolder", "chooseSource", "useDefaultFolder",
   "useSuggestedFolder", "useInOtherSlot", "removeThenAdd"]);
 /** A job that ended a moment ago still holds the window's one place for a job; a start then is tried again. */
@@ -228,7 +231,7 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
       const resultFolder = job.folder ?? store.state.folder?.path;
       if (result && resultFolder === store.state.folder?.path) {
         let cards = store.state.cardsFolder === resultFolder ? store.state.cards : null;
-        if (result.card) {
+        if (CARD_RESULTS.has(result.kind) && result.card) {
           cards = [...(cards ?? [])];
           const index = cards.findIndex(card => card.expansion === result.card.expansion);
           if (index < 0) cards.push(result.card);

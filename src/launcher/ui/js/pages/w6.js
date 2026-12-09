@@ -310,28 +310,6 @@ export function errors(controller, body, id, platform) {
       [name, () => controller.action(name, error, body)])) } });
 }
 
-function resultNotice(result, job) {
-  if (!result?.expansion) return null;
-  const args = { expansion: A.value("expansion", result.expansion) };
-  let key = null;
-  if (result.kind === "expansionInstalled") key = { add: "added", repair: "repaired", replace: "replaced" }[result.change];
-  else if (result.kind === "expansionRemoved") {
-    if (result.retired?.length) {
-      key = result.checked ? "kept" : "removed";
-      if (result.checked) args.tree = A.value("tree", result.checked.tree);
-    } else if (result.checked) {
-      key = result.checked.intact ? "checkedWhole" : "checkedDamaged";
-      args.n = A.count(result.checked.damageCount);
-    }
-  } else if (result.kind === "expansionSwitched" && result.renamed) key = result.tree === "extracted" ? "switchedOn" : "switchedOff";
-  else if (result.kind === "expansionChecked") {
-    key = result.checked.intact ? "checkedWhole" : "checkedDamaged";
-    args.n = A.count(result.checked.damageCount);
-  } else if (result.kind === "expansionRecorded") {
-    key = job?.kind === "expansionAdopt" ? "adopted" : job?.kind === "expansionForget" ? "forgotten" : null;
-  }
-  return key ? notice({}, { id: "w6-result", titleKey: `page.w6.result.${key}`, args, details: false }) : null;
-}
 function iconCanvas(icon) {
   if (!icon || !Number.isInteger(icon.width) || !Number.isInteger(icon.height) || icon.width <= 0 || icon.height <= 0
       || icon.rgba.length !== icon.width * icon.height * 4) return null;
@@ -341,7 +319,7 @@ function iconCanvas(icon) {
 }
 
 /** Builds both cards from native views; check vectors can show a confirmation without consuming it. */
-export function render({ folder, cards = [], cardsFolder, result, resultFolder, job, update, session, confirm, expansion, params = {},
+export function render({ folder, cards = [], cardsFolder, result, resultFolder, update, session, confirm, expansion, params = {},
   bridge = ipc, navigate = router.go, alert = router.alert,
   checking = Boolean(window.__GDL_CHECK__ || window.__GDL_PREVIEW__) }) {
   if (!owner?.current() || owner.path !== folder?.path || ownerBridge !== bridge || ownerChecking !== checking) {
@@ -355,11 +333,10 @@ export function render({ folder, cards = [], cardsFolder, result, resultFolder, 
   const platform = session.launcher.platform;
   const body = el("section", { class: "gdl-w6" });
   const title = word("page.w6.title", { tag: "h1", id: "w6-title", className: "gdl-title", size: 42 });
-  body.append(title, line("page.w6.lede"));
+  body.append(title);
   if (!folder.canChange) body.append(line("page.w6.olderLauncher"));
+  // A change's outcome is the card's own state; only what went wrong beside it is said.
   const shownResult = resultFolder === folder.path ? result : null;
-  const resultLine = resultNotice(shownResult, job);
-  if (resultLine) body.append(resultLine);
   for (const [index, value] of (shownResult?.notices ?? []).entries()) {
     const id = `w6-notice-${index}`;
     body.append(notice(value, { id, detailsOpen: controller.details(id), onDetails: open => controller.remember(id, open) }));

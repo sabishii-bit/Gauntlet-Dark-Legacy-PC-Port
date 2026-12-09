@@ -34,7 +34,6 @@ js/components/notes.js
 js/components/notice.js
 js/components/phases.js
 js/components/progress.js
-js/components/rows.js
 js/components/stack.js
 js/components/status.js
 js/components/steps.js

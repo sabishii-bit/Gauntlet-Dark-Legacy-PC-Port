@@ -6,12 +6,10 @@ import * as router from "../router.js";
 import { A, el, say } from "../dom.js";
 import { SHEET } from "../art.js";
 import { item } from "../components/item.js";
-import { word } from "../components/word.js";
 import { stack } from "../components/stack.js";
 import { nav } from "../components/bar.js";
 import { notice } from "../components/notice.js";
 import { errorBlock } from "../components/error.js";
-import { rows } from "../components/rows.js";
 import { status, offerFor } from "../components/status.js";
 import { toggle } from "../components/toggle.js";
 import { beginUpdate } from "./w8.js";
@@ -319,23 +317,11 @@ export function render({ folder, update, game, session, ui, bridge = ipc, naviga
   const choices = stack([play]);
   if (isRunning) choices.append(say(el("p", { id: "w5-running", class: "gdl-ink gdl-small" }), "page.w5.gameRunning"));
   body.append(choices, el("div", { class: "gdl-home-gap gdl-home-gap-game", "aria-hidden": "true" }));
-  const locations = folder.folders;
-  const gameSection = el("section", { class: "gdl-game-folders", "aria-labelledby": "w5-game" }, [
-    word("page.w5.yourGame", { id: "w5-game", className: "gdl-heading-big", size: 46 }),
-    rows([
-      { key: "page.w5.folder", labelKey: "page.w5.openFolder", kind: "gameFolder", path: locations?.game, focus: "w5-open-folder" },
-      { key: "page.w5.saves", labelKey: "page.w5.openSaves", kind: "saves", path: locations?.saves, focus: "w5-open-saves" },
-    ], { onOpen: kind => controller.openLocation(kind) }),
-  ]);
+  // Home is Play and the one choice that goes with it.
   const automatic = folder.automaticUpdates;
-  if (automatic) {
-    const note = say(el("p", { id: "w5-automatic-note", class: "gdl-ink gdl-small gdl-floor" }), "page.w5.automatic.note");
-    gameSection.append(toggle("page.w5.automatic", { checked: automatic.on, waiting: !automatic.canChange,
-      busy: local.settings, describedBy: note.id, reasonKey: "page.w5.automatic.locked", focus: "w5-automatic",
-      onChange: on => controller.automatic(on) }), note);
-  }
-  if (folder.cleanupPending) gameSection.append(say(el("p", { class: "gdl-small gdl-ink gdl-floor" }), "page.w5.cleanupPending"));
-  body.append(gameSection);
+  if (automatic) body.append(toggle("page.w5.automatic", { checked: automatic.on, waiting: !automatic.canChange,
+    busy: local.settings, reasonKey: "page.w5.automatic.locked", focus: "w5-automatic",
+    onChange: on => controller.automatic(on) }));
   if (ui?.textSizeNotKept) body.append(say(el("p", { class: "gdl-small gdl-ink gdl-floor", role: "status" }), "common.textSizeNotKept"));
   body.append(el("div", { class: "gdl-home-space gdl-home-bottom", "aria-hidden": "true" }));
   return { id: "w5", name: "page.w5.name", head: "home", sheet: SHEET.w5, body, focus: play,

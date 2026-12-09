@@ -39,10 +39,6 @@ const FIXED_VALUES: &[(&str, &[&str])] = &[
     ("platform", &["windows-x64", "linux-x64"]),
     ("region", &["japan", "northAmerica", "europe"]),
     ("tree", &["extracted", "extracted.off"]),
-    (
-        "verified",
-        &["cartridge", "fingerprints", "identity", "manifests"],
-    ),
 ];
 
 /// Reported outcomes whose machine names choose recovery lines.
@@ -388,7 +384,7 @@ fn the_table_is_meta_and_flat_strings_in_byte_order() {
         table.value["meta"],
         json!({
             "language": "en-GB", "name": "English", "direction": "ltr",
-            "draft": true, "held": ["card.reach"]
+            "draft": true, "held": []
         }),
         "{TABLE_PATH}:1: the language, draft and held-key metadata must be explicit"
     );
@@ -599,8 +595,16 @@ fn every_card_state_reason_action_place_and_value_has_its_words() {
     let table = table();
     let vocabulary = vocabulary();
     for state in names(&vocabulary["cardStates"]) {
-        for part in ["stamp", "line"] {
-            table.require(&format!("card.state.{state}.{part}"));
+        table.require(&format!("card.state.{state}.stamp"));
+        // On, off and not added are said by their stamp alone; a line under them would only repeat it.
+        let line = format!("card.state.{state}.line");
+        if ["on", "off", "absent"].contains(&state) {
+            assert!(
+                !table.strings().contains_key(&line),
+                "{TABLE_PATH}:1: {line} explains a state its stamp already says"
+            );
+        } else {
+            table.require(&line);
         }
     }
     for (field, prefix) in [

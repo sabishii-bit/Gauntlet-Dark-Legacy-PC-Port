@@ -39,13 +39,8 @@
   --w2-content-bottom: 6px;
   --w2-left-pad: 9%;
   --w2-right-pad: 9.5%;
-  /* Home's rows reserve room for the tight controls' full keyboard targets. */
-  --rows-column-gap: 14px;
-  --rows-gap: clamp(12px, calc(48px - 36 * var(--u)), 24px);
-  --rows-bottom: 10px;
-  --rows-open-pad: 12px;
-  --game-folders-width: 820px;
-  --game-heading-gap: clamp(0px, calc(4 * var(--u)), 4px);
+  /* Home's notice reserves room for its tight control's full keyboard target. */
+  --home-notice-pad: 12px;
   --home-pad: 8%;
   --home-brand-gap: clamp(8px, calc(12 * var(--u)), 12px);
   --home-status-gap: 8px;
@@ -57,6 +52,7 @@
   --home-gap-notice: clamp(2px, calc(6 * var(--u)), 6px);
   --home-gap-compact: 2px;
   --home-gap-game: clamp(6px, calc(10 * var(--u)), 10px);
+  --home-gap-choice: clamp(10px, calc(26 * var(--u)), 26px);
   --home-bottom: clamp(0px, calc(26 * var(--u) - 12px), 14px);
   --ready-gap: .6em;
   --ready-line-gap: .25em;
@@ -82,23 +78,13 @@
 .gdl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(var(--step-column), 100%), 1fr)); gap: var(--report-action-gap) var(--step-column-gap); }
 .gdl-card { display: flex; flex-direction: column; gap: var(--report-gap); min-width: 0; overflow-wrap: anywhere; }
 .gdl-card-title { font-size: var(--size-heading); margin: 0; }
-.gdl-card-eyebrow, .gdl-card-stamp { font-size: var(--size-small); }
+.gdl-card-stamp { font-size: var(--size-small); }
 .gdl-card-stamp { display: flex; align-items: baseline; gap: var(--report-gap); }
 .gdl-card-facts { display: flex; flex-direction: column; gap: var(--card-line-gap); }
 .gdl-card-sizes, .gdl-card-sizes dd { margin: 0; }
 .gdl-card-actions { align-items: flex-start; }
 .gdl-w7-acts { width: 100%; flex-direction: row; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--folder-gap); }
 
-/* Both installed pages present native paths without changing their copyable text. */
-.gdl-rows { margin: 0; padding: 0 0 var(--rows-bottom); display: grid; grid-template-columns: auto auto minmax(0, auto); justify-content: center; align-items: baseline; column-gap: var(--rows-column-gap); row-gap: var(--rows-gap); }
-.gdl-row { display: contents; }
-.gdl-row dt, .gdl-row dd { margin: 0; min-width: 0; }
-.gdl-row dt { text-align: right; font-size: var(--size-row); line-height: 1.1; }
-.gdl-row .gdl-item { --px: var(--rows-open-pad); }
-.gdl-row-path { text-align: left; font-size: var(--size-row-path); line-height: 1.3; }
-/* A path still breaks only after a separator, unless one name is wider than its column. */
-.gdl-row-path .gdl-path > span { display: inline-block; white-space: normal; overflow-wrap: anywhere; }
-.gdl-heading-big { font-size: var(--size-heading-big); line-height: 1.1; }
 .gdl-w4 { display: flex; flex-direction: column; gap: var(--ready-gap); min-width: 0; text-align: center; }
 .gdl-w4 p { margin: 0; }
 .gdl-w4 .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
@@ -108,7 +94,7 @@
 .gdl-ready-line > .gdl-mark { flex: none; align-self: center; }
 .gdl-ready-stamp { margin-left: var(--ready-mark-gap); }
 
-/* Space separates Home's notice, Play and locations as parts of one menu. */
+/* Space separates Home's notice, Play and the choice under it as parts of one menu. */
 .gdl-w5 { flex: 1 0 auto; display: flex; flex-direction: column; min-width: 0; }
 .gdl-scroll:has(.gdl-w5) { --pad-l: var(--home-pad); --pad-r: var(--home-pad); }
 .gdl-w5 p { margin: 0; text-align: center; }
@@ -117,12 +103,10 @@
 .gdl-home-gap { flex: 1 1 0; max-height: var(--home-gap-max); }
 .gdl-w5:not(:has(.gdl-notice)) .gdl-home-gap { max-height: var(--home-gap-quiet); }
 .gdl-home-gap-notice { min-height: var(--home-gap-notice); }
-.gdl-home-gap-game { min-height: var(--home-gap-game); }
+.gdl-home-gap-game, .gdl-w5:not(:has(.gdl-notice)) .gdl-home-gap-game { min-height: var(--home-gap-game); max-height: var(--home-gap-choice); }
 .gdl-play { font-size: var(--size-play); --px: var(--home-play-pad); --pb: var(--home-play-bottom); }
 .gdl-w5:has(.gdl-notice) .gdl-play { font-size: var(--size-play-notice); }
-.gdl-w5 .gdl-notice .gdl-item { --px: var(--rows-open-pad); font-size: var(--size-notice-item); }
-.gdl-game-folders { margin: 0 auto; width: 100%; max-width: var(--game-folders-width); text-align: center; }
-.gdl-game-folders .gdl-heading-big { margin-bottom: var(--game-heading-gap); }
+.gdl-w5 .gdl-notice .gdl-item { --px: var(--home-notice-pad); font-size: var(--size-notice-item); }
 /* Home's bar holds its disc's icon and the page ribbon, then the update status before About. */
 .gdl-home-brand { flex: none; display: flex; align-items: center; gap: 0 var(--home-brand-gap); }
 .gdl-disc-icon { flex: none; width: var(--home-icon-size); height: var(--home-icon-size); image-rendering: pixelated; }
@@ -134,20 +118,16 @@
 span.gdl-status { cursor: default; }
 
 @media (max-width: 900px), (max-height: 620px) {
-  .gdl-w5 .gdl-notice { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: baseline; column-gap: var(--rows-open-pad); }
+  .gdl-w5 .gdl-notice { flex-direction: row; flex-wrap: wrap; justify-content: center; align-items: baseline; column-gap: var(--home-notice-pad); }
   .gdl-w5 .gdl-notice > .gdl-notice-facts { order: 3; flex: 1 1 100%; }
   #w5-older > .gdl-notice-facts { order: 0; }
   .gdl-home-gap-notice { min-height: var(--home-gap-compact); }
   .gdl-status-words { flex-direction: column; align-items: flex-end; }
   .gdl-status .gdl-dot { display: none; }
-  .gdl-row dt { line-height: 1; }
-  .gdl-row-path { line-height: 1.1; }
-  .gdl-row-path > .gdl-path > span:last-of-type:not(:first-child) { display: block; }
 }
 
 @media (max-height: 500px) {
   #w5-older > p { line-height: 1.15; }
-  .gdl-w5:has(#w5-older) .gdl-heading-big { line-height: 1; }
 }
 
 /* Welcome keeps its choice below its title. */
@@ -200,7 +180,6 @@ span.gdl-status { cursor: default; }
 .gdl-disc-line { line-height: 1.3; }
 .gdl-disc-title { margin: 0; font-size: var(--size-step); overflow-wrap: anywhere; }
 .gdl-recognised { display: inline-flex; align-items: baseline; gap: .3em; margin-left: .5em; line-height: 1.2; white-space: nowrap; }
-.gdl-disc-files { margin-left: .5em; white-space: nowrap; }
 .gdl-source-choices { flex: 0 1 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 0 var(--step-inline-gap); margin-left: auto; }
 .gdl-source-choices .gdl-item, .gdl-folder-change { --px: var(--step-choice-pad); }
 .gdl-w2 .gdl-item { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }

@@ -7,8 +7,8 @@ import { stack } from "./stack.js";
 import { mark } from "./marks.js";
 import { tech } from "./tech.js";
 
-function line(key, args = {}, small = true) {
-  return say(el("p", { class: `gdl-ink ${small ? "gdl-small" : "gdl-body"}` }), key, args);
+function line(key, args = {}) {
+  return say(el("p", { class: "gdl-ink gdl-small" }), key, args);
 }
 /** The mark that stands for an expansion's state beside its words. */
 export function stateMark(state) {
@@ -18,21 +18,23 @@ export function stateMark(state) {
   return "wedge";
 }
 
-/** Renders supplied facts and exactly the actions offered beside them. */
+/** The states whose stamp says all there is to say. */
+const PLAIN = Object.freeze(new Set(["on", "off", "absent"]));
+
+/** Renders the expansion's name and state, what explains a state that needs it, and exactly the
+ *  actions offered beside them. */
 export function card(view, { platform, onAction, error = null, pending = false, selected = false,
   detailsOpen = false, onDetails } = {}) {
   const id = `card-${view.expansion}`;
   const root = el("section", { class: "gdl-card gdl-floor", "aria-labelledby": `${id}-title`,
     "data-expansion": view.expansion });
-  root.append(say(el("p", { class: "gdl-card-eyebrow gdl-small gdl-ink" }), "card.eyebrow"),
-    word(`value.expansion.${view.expansion}`, { id: `${id}-title`, className: "gdl-card-title" }),
+  root.append(word(`value.expansion.${view.expansion}`, { id: `${id}-title`, className: "gdl-card-title" }),
     el("p", { class: "gdl-card-stamp gdl-ink" }, [mark(stateMark(view.state)),
-      say(el("span"), `card.state.${view.state}.stamp`)]),
-    line(view.reason ? `card.reason.${view.reason}` : `card.state.${view.state}.line`, {}, false));
+      say(el("span"), `card.state.${view.state}.stamp`)]));
+  if (view.reason) root.append(line(`card.reason.${view.reason}`));
+  else if (!PLAIN.has(view.state)) root.append(line(`card.state.${view.state}.line`));
   if (view.used && view.used.place !== "own") root.append(line("card.used", { place: A.value("place", view.used.place) }));
   const facts = el("div", { class: "gdl-card-facts" });
-  const receipt = view.receipt;
-  if (receipt?.sourceName) facts.append(line("card.source", { name: A.text(receipt.sourceName) }));
   if (view.state === "conflict") {
     if (view.sizes?.on && view.sizes?.off) facts.append(line("card.sizes", {
       on: A.bytes(view.sizes.on.bytes, platform), off: A.bytes(view.sizes.off.bytes, platform),
@@ -47,22 +49,10 @@ export function card(view, { platform, onAction, error = null, pending = false, 
       }
       if (sizes.childElementCount) facts.append(sizes);
     }
-  } else {
-    const measured = view.sizes?.[view.trees?.includes("extracted") ? "on" : "off"];
-    if (measured) facts.append(line("card.size", { size: A.bytes(measured.bytes, platform) }));
-  }
-  if (receipt) {
-    facts.append(line("card.added", { date: A.date(receipt.installed) }),
-      line("card.checked", { date: A.date(receipt.checked) }),
-      line(receipt.intact ? "card.intact" : "card.damagedThen"),
-      line("card.verified", { verified: A.value("verified", receipt.verified) }));
-    if (receipt.remembersDump) facts.append(line("card.remembers"));
   }
   if (view.variants?.length) facts.append(line("card.variants", { names: A.list(view.variants) }));
   if (view.unknownNames?.length) facts.append(line("card.unknown", { names: A.list(view.unknownNames) }));
-  if (view.cleanupPending) facts.append(line("card.cleanupPending"));
-  if (["on", "off", "shadowed"].includes(view.state)) facts.append(line("card.reach"));
-  root.append(facts);
+  if (facts.childElementCount) root.append(facts);
   if (view.detail) {
     const detail = tech(view.detail, "common.technicalDetails", { focus: `${id}-technical` });
     detail.id = `${id}-detail`;

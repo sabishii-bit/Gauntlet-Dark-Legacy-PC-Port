@@ -356,7 +356,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
         Object.defineProperty(tech, "scrollTop", { writable: true, value: 0 });
         const body = dom.el("section", {}, [heading, tech]);
         if (missing) body.append(dom.say(dom.el("p"), "test.absent"));
-        if (held) body.append(dom.say(dom.el("p"), "card.reach"));
+        if (held) body.append(dom.say(dom.el("p"), "common.close"));
         return { id: "render-test", name: "page.w14.name", head: "back", sheet: art.SHEET.reading,
           body, focus: tech };
       },
@@ -474,19 +474,19 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, strings, dom, select
   });
 
   await test("shell.no_wordmark_stamp_or_version_is_drawn", async () => {
-    // Every wording is a draft and card.reach is held, so a stamp would show on any page; a version
+    // Every wording is a draft and one shown here is held, so a stamp would show on any page; a version
     // no fixture carries can only come from the launcher's own.
     const version = "97.98.99-synthetic";
     const removed = ["common.wordmark", "common.draft", "common.launcherVersion"];
     const remove = fixture({ held: true });
     // A table that drafts its words and holds one shown, whatever the shipped table's state.
     const table = await (await fetch("strings/en.json")).json();
-    const held = [...new Set([...table.meta.held, "card.reach"])];
+    const held = [...new Set([...table.meta.held, "common.close"])];
     try {
       await strings.load(async () => new Response(JSON.stringify({ ...table, meta: { ...table.meta, draft: true, held } }), {
         headers: { "Content-Type": "application/json" },
       }));
-      assert(strings.meta.draft && strings.meta.held.includes("card.reach"), "The synthetic table neither drafts nor holds");
+      assert(strings.meta.draft && strings.meta.held.includes("common.close"), "The synthetic table neither drafts nor holds");
       const shown = [];
       for (const view of [...states, { ...base, id: "render-test", page: "render-test" }]) {
         const shownView = copy(view);
@@ -1433,14 +1433,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
 });
 
 window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => {
-  const [store, router, ipc, ready, home, status, rows] = await Promise.all([
+  const [store, router, ipc, ready, home, status] = await Promise.all([
     import(new URL("js/store.js", location.href)),
     import(new URL("js/router.js", location.href)),
     import(new URL("js/ipc.js", location.href)),
     import(new URL("js/pages/w4.js", location.href)),
     import(new URL("js/pages/w5.js", location.href)),
     import(new URL("js/components/status.js", location.href)),
-    import(new URL("js/components/rows.js", location.href)),
   ]);
   const states = await ipc.call("selfcheck_states");
   const welcome = states.find(view => view.id === "w1");
@@ -1748,22 +1747,20 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     }
   });
 
-  await test("home.play_and_folder_commands_keep_the_exact_installation", async () => {
+  await test("home.play_keeps_the_exact_installation_and_home_shows_no_folder", async () => {
     const calls = [];
     const folder = pathOf(launch);
     await mounted(home, launch, { bridge: { call: async (name, args) => {
       calls.push({ name, args });
       return name === "game_launch" ? { state: "running", folder, pid: 42, startedAt: "synthetic" } : null;
     } } }, async host => {
-      for (const id of ["w5-open-folder", "w5-open-saves", "w5-play"]) {
-        action(id, host).click();
-        await settled();
-      }
-      equal(calls, [
-        { name: "open_location", args: { kind: "gameFolder", folder } },
-        { name: "open_location", args: { kind: "saves", folder } },
-        { name: "game_launch", args: { folder } },
-      ]);
+      // Home is Play and the automatic updates choice: no folder, path or heading stands beside them.
+      equal([...host.querySelectorAll(".gdl-w5 button")].map(node => node.dataset.focus), ["w5-play", "w5-automatic"]);
+      equal(host.querySelectorAll(".gdl-path, .gdl-rows, h2").length, 0);
+      equal(host.querySelectorAll(".gdl-w5 p").length, 0);
+      action("w5-play", host).click();
+      await settled();
+      equal(calls, [{ name: "game_launch", args: { folder } }]);
     });
   });
 
@@ -1783,36 +1780,13 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     }
   });
 
-  await test("home.missing_saves_omit_the_row_without_making_a_path", async () => {
-    for (const [module, original, prefix] of [[ready, installed, "w4"], [home, launch, "w5"]]) {
-      const view = copy(original);
-      view.folder.folders.saves = null;
-      await mounted(module, view, {}, async host => {
-        equal(action(`${prefix}-open-saves`, host), null);
-        equal([...host.querySelectorAll(".gdl-path")].some(node => node.textContent === "null"), false);
-      });
-    }
-  });
-
-  await test("home.rows_keep_paths_as_text_and_give_each_open_its_own_name", () => {
-    const path = "/synthetic/<not-markup> & saves/ä";
-    const calls = [];
-    const node = rows.rows([
-      { key: "page.w5.saves", labelKey: "page.w5.openSaves", kind: "saves", path, focus: "test-saves" },
-      { key: "page.w5.folder", labelKey: "page.w5.openFolder", kind: "gameFolder", path: "/synthetic/game", focus: "test-folder" },
-    ], { onOpen: kind => calls.push(kind) });
-    equal([...node.querySelectorAll(".gdl-path")].map(value => value.textContent), [path, "/synthetic/game"]);
-    equal(node.querySelector("not-markup"), null);
-    const controls = [...node.querySelectorAll("button")];
-    equal(new Set(controls.map(value => value.getAttribute("aria-label"))).size, 2);
-    controls.forEach(value => value.click());
-    equal(calls, ["saves", "gameFolder"]);
-  });
-
-  await test("home.cleanup_and_unsaved_text_size_have_their_neutral_lines", async () => {
+  await test("home.cleanup_is_not_narrated_and_an_unsaved_text_size_has_its_line", async () => {
+    const plain = root => root.querySelector(".gdl-w5").textContent;
+    await window.gdlCheck.show(launch);
+    const quiet = plain(root());
     for (const id of ["w5-cleanup-pending", "w5-cleanup-left-again"]) {
       await window.gdlCheck.show(states.find(view => view.id === id));
-      assert(root().textContent.includes(words("page.w5.cleanupPending")), "Cleanup left again was hidden");
+      equal(plain(root()), quiet);
     }
     await window.gdlCheck.show(states.find(view => view.id === "w5-text-size-not-kept"));
     assert(root().textContent.includes(words("common.textSizeNotKept")), "An unkept text size was hidden");
@@ -1840,8 +1814,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
         equal([box.tagName, box.getAttribute("role"), box.getAttribute("aria-checked")], ["BUTTON", "checkbox", String(on)]);
         equal([box.getAttribute("aria-disabled"), box.getAttribute("aria-busy")], [null, null]);
         equal(box.textContent, words("page.w5.automatic"));
-        equal(described(box), [words("page.w5.automatic.note")]);
-        assert(box.closest(".gdl-game-folders"), "The checkbox left Your game");
+        equal(described(box), []);
         equal(box.querySelectorAll(".gdl-toggle-box svg").length, on ? 2 : 1);
         equal(box.classList.contains("is-sel"), false);
         // A second press while the first change is under way asks nothing more: the checkbox
@@ -1945,7 +1918,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
         assert(document.activeElement === box, "A locked checkbox left the keyboard order");
         const reasons = box.getAttribute("aria-describedby").split(/\s+/)
           .map(value => document.getElementById(value)?.textContent);
-        equal(reasons, [words("page.w5.automatic.note"), words("page.w5.automatic.locked")]);
+        equal(reasons, [words("page.w5.automatic.locked")]);
         box.click();
         await settled();
         equal(calls, []);
@@ -1965,7 +1938,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     view.session.start = copy(view.folder);
     await window.gdlCheck.show(view);
     equal(action("w5-automatic"), null);
-    equal(root().textContent.includes(words("page.w5.automatic.note")), false);
     await window.gdlCheck.show(welcome);
   });
 
@@ -4165,11 +4137,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom }) => {
       ["page.w2.disc.chooseAnother", "Choose another...", 29],
       ["page.w2.folder.change", "Change...", 29],
       ["page.w2.refusal", "run-in Can&#39;t install here.", 30],
-      ["page.w5.yourGame", "w5 Your game", 46],
       ["page.w5.update.seeNew", "See what's new", 34],
       ["page.w5.older.open", "Open the installed launcher", 34],
-      ["page.w5.openFolder", "Open the game folder", 34],
-      ["page.w5.openSaves", "Open the saves folder", 34],
       ["action.useDefaultFolder", "Use the default folder", 34],
       ["common.play", "Play", 84],
       ["common.details", "Details", 34],
@@ -6179,19 +6148,25 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     for (const section of cardNodes()) equal(section.querySelectorAll("button").length, 0);
   });
 
-  await test("expansions.a_native_reason_takes_the_place_of_the_general_state_line", async () => {
+  await test("expansions.a_state_is_explained_only_where_its_stamp_does_not_say_it", async () => {
     for (const view of states.filter(value => value.page === "W6" && !value.confirm)) {
       await window.gdlCheck.show(view);
       for (const [index, card] of view.cards.entries()) {
-        const text = cardWords(cardNodes()[index]);
+        const section = cardNodes()[index];
+        const text = cardWords(section);
         assert(text.includes(words(`card.state.${card.state}.stamp`)), `${view.id} lost the state stamp`);
-        const key = card.reason ? `card.reason.${card.reason}` : `card.state.${card.state}.line`;
-        assert(text.includes(words(key)), `${view.id} lost its native reason`);
-        if (card.reason && words(key) !== words(`card.state.${card.state}.line`)) {
-          assert(!text.includes(words(`card.state.${card.state}.line`)), `${view.id} duplicated a different general explanation`);
-        }
+        const plain = ["on", "off", "absent"].includes(card.state);
+        if (card.reason) {
+          assert(text.includes(words(`card.reason.${card.reason}`)), `${view.id} lost its native reason`);
+          if (!plain && words(`card.reason.${card.reason}`) !== words(`card.state.${card.state}.line`)) {
+            assert(!text.includes(words(`card.state.${card.state}.line`)), `${view.id} duplicated a different general explanation`);
+          }
+        } else if (!plain) assert(text.includes(words(`card.state.${card.state}.line`)), `${view.id} lost its explanation`);
+        // On, off and not added stand as their stamp alone, beside another copy's place when the game uses one.
+        else equal(section.querySelectorAll(":scope > p").length, card.used && card.used.place !== "own" ? 2 : 1);
       }
     }
+    equal(window.gdlCheck.missingStrings(), []);
   });
 
   await test("expansions.state_marks_are_decorative_and_match_their_meaning", async () => {
@@ -6206,25 +6181,22 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     }
   });
 
-  await test("expansions.receipt_facts_are_supplied_values_and_omit_unknown_sizes", async () => {
+  await test("expansions.a_card_is_its_name_its_state_and_its_actions_with_no_receipt_fact", async () => {
     const view = fixture("w6-on");
-    view.cards[0].receipt.sourceName = "<b>synthetic & name.z64</b>";
-    view.cards[1].receipt.sourceName = null;
-    view.cards[1].receipt.intact = false;
-    view.cards[1].receipt.remembersDump = false;
+    view.cards[0].receipt.sourceName = "synthetic-source-name.z64";
     await window.gdlCheck.show(view);
     for (const [index, card] of view.cards.entries()) {
       const section = cardNodes()[index];
-      const receipt = card.receipt;
-      assert(cardWords(section).includes(words("card.added", { date: dom.A.date(receipt.installed) })), "The installed date changed");
-      assert(cardWords(section).includes(words("card.checked", { date: dom.A.date(receipt.checked) })), "The check date changed");
-      assert(cardWords(section).includes(words(receipt.intact ? "card.intact" : "card.damagedThen")), "The check's intact finding changed");
-      equal(cardWords(section).includes(words("card.remembers")), receipt.remembersDump);
-      assert(cardWords(section).includes(words("card.verified", { verified: dom.A.value("verified", receipt.verified) })), "Verification was guessed");
-      assert(!cardWords(section).includes(words("card.size", { size: dom.A.bytes(0, view.session.launcher.platform) })), "An unmeasured tree was called empty");
+      equal(section.querySelector(".gdl-card-title .gdl-marble").textContent, words(`value.expansion.${card.expansion}`));
+      equal([...section.querySelectorAll("p")].map(node => node.textContent), [words(`card.state.${card.state}.stamp`)]);
+      equal(section.querySelector(".gdl-card-facts"), null);
+      equal(section.querySelectorAll("button").length, card.actions.length);
+      // Where the dump came from, when it was added or checked and how it was verified are the receipt's, not the page's.
+      for (const fact of [card.receipt.sourceName, dom.A.date(card.receipt.installed).value, card.receipt.verified]) {
+        assert(!section.textContent.includes(String(fact)), `The card shows the receipt's ${fact}`);
+      }
     }
-    assert(cardWords(cardNodes()[0]).includes(view.cards[0].receipt.sourceName), "The source name lost literal characters");
-    equal(cardNodes()[0].querySelector("b"), null);
+    equal(root().querySelectorAll(".gdl-w6 > p").length, 0);
   });
 
   await test("expansions.conflicts_show_both_native_sizes_without_turning_unknown_into_zero", async () => {
@@ -6248,13 +6220,11 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     const view = fixture("w6-shadowed");
     view.cards[0].unknownNames = ["notes.txt", "<private>.txt"];
     view.cards[0].variants = ["Extracted", "EXTRACTED.off"];
-    view.cards[0].cleanupPending = true;
     await window.gdlCheck.show(view);
     const text = cardWords(cardNodes()[0]);
     assert(text.includes(words("card.used", { place: dom.A.value("place", view.cards[0].used.place) })), "The other copy's place is absent");
     assert(text.includes(words("card.unknown", { names: dom.A.list(view.cards[0].unknownNames) })), "Unmanaged names are absent");
     assert(text.includes(words("card.variants", { names: dom.A.list(view.cards[0].variants) })), "Case variants are absent");
-    assert(text.includes(words("card.cleanupPending")), "Pending cleanup is absent");
   });
 
   await test("expansions.every_confirmation_selects_and_focuses_its_safe_choice", async () => {
@@ -7016,7 +6986,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       store.set({ result: { kind: "expansionInstalled", expansion: "n64", change: "add", card: view.cards[0],
         notices: [{ source: "expansion", rule: "cleanupLeft", code: "io.failed", args: {}, detail: "Synthetic old cleanup" }] } });
       await settled();
-      assert(root().querySelector("#w6-result"), "The original result was not displayed");
       assert(root().querySelector("#w6-notice-0"), "The original notice was not displayed");
       equal(store.state.cardsFolder, original);
       equal(store.state.resultFolder, original);
@@ -7024,7 +6993,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       store.set({ folder: replacement });
       await settled();
       equal(cardNodes().length, 0);
-      equal(root().querySelector("#w6-result"), null);
       equal(root().querySelector("#w6-notice-0"), null);
       equal(store.state.cards, null);
       equal(store.state.result, null);
@@ -7044,7 +7012,6 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
         equal(cardNodes().length, 2);
         assert(named("card.action.add", cardNodes()[0]), "The replacement's card action was not shown");
         equal(named("card.action.off", cardNodes()[0]), undefined);
-        equal(root().querySelector("#w6-result"), null);
         equal(root().querySelector("#w6-notice-0"), null);
       } finally { controller.dispose(); }
     });
@@ -7151,50 +7118,33 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
     }
   });
 
-  await test("expansions.result_words_report_the_native_operation_and_check", async () => {
+  await test("expansions.a_finished_change_is_said_by_its_card_alone_and_its_notices_stay", async () => {
     const checked = { tree: "extracted", intact: true, damageCount: 0 };
-    const cases = [
-      ...["add", "repair", "replace"].map((change, index) => [{ kind: "expansionInstalled", change },
-        ["added", "repaired", "replaced"][index], "expansionInstall"]),
-      [{ kind: "expansionRemoved", retired: ["extracted"] }, "removed", "expansionRemove"],
-      [{ kind: "expansionRemoved", retired: ["extracted.off"], checked }, "kept", "expansionRemove"],
-      [{ kind: "expansionSwitched", tree: "extracted", renamed: true }, "switchedOn", "expansionToggle"],
-      [{ kind: "expansionSwitched", tree: "extracted.off", renamed: true }, "switchedOff", "expansionToggle"],
-      [{ kind: "expansionChecked", checked }, "checkedWhole", "verify"],
-      [{ kind: "expansionChecked", checked: { ...checked, intact: false, damageCount: 2 } }, "checkedDamaged", "verify"],
-      [{ kind: "expansionRecorded" }, "adopted", "expansionAdopt"],
-      [{ kind: "expansionRecorded" }, "forgotten", "expansionForget"],
+    const results = [
+      ...["add", "repair", "replace"].map(change => ({ kind: "expansionInstalled", change })),
+      { kind: "expansionRemoved", retired: ["extracted"] },
+      { kind: "expansionRemoved", retired: ["extracted.off"], checked },
+      { kind: "expansionSwitched", tree: "extracted", renamed: true },
+      { kind: "expansionChecked", checked },
+      { kind: "expansionChecked", checked: { ...checked, intact: false, damageCount: 2 } },
+      { kind: "expansionRecorded" },
     ];
-    for (const [result, key, kind] of cases) {
-      await window.gdlCheck.show(fixture("w6-on"));
-      store.set({ result: { ...result, expansion: "n64", notices: [] }, job: { kind } });
-      await settled();
-      const args = { expansion: dom.A.value("expansion", "n64"), tree: dom.A.value("tree", "extracted"),
-        n: dom.A.count(result.checked?.damageCount ?? 0) };
-      const note = root().querySelector("#w6-result");
-      assert(note?.textContent.includes(words(`page.w6.result.${key}`, args)), `The ${key} result was lost`);
-      equal(window.gdlCheck.missingStrings(), []);
-    }
-  });
-
-  await test("expansions.noop_results_never_claim_deletion_or_renaming", async () => {
-    for (const result of [{ kind: "expansionRemoved", retired: [], checked: null },
-      { kind: "expansionSwitched", tree: "extracted", renamed: false },
-      { kind: "expansionSwitched", tree: "extracted.off", renamed: false }]) {
+    await window.gdlCheck.show(fixture("w6-on"));
+    const quiet = root().querySelector(".gdl-w6").textContent;
+    for (const result of results) {
       await window.gdlCheck.show(fixture("w6-on"));
       store.set({ result: { ...result, expansion: "n64", notices: [] } });
       await settled();
+      equal(root().querySelector(".gdl-w6").textContent, quiet);
       equal(root().querySelector("#w6-result"), null);
+      equal(window.gdlCheck.missingStrings(), []);
     }
-    await window.gdlCheck.show(fixture("w6-conflict"));
-    store.set({ result: { kind: "expansionRemoved", expansion: "n64", retired: [], notices: [],
-      checked: { tree: "extracted", intact: false, damageCount: 3 } } });
+    // What went wrong beside a change is still said.
+    store.set({ result: { kind: "expansionInstalled", change: "add", expansion: "n64",
+      notices: [{ source: "expansion", rule: "cleanupLeft", code: "io.failed", args: {}, detail: "Synthetic cleanup" }] } });
     await settled();
-    const note = root().querySelector("#w6-result");
-    assert(note?.textContent.includes(words("page.w6.result.checkedDamaged", {
-      expansion: dom.A.value("expansion", "n64"), n: dom.A.count(3) })), "The refused keep lost its recorded check");
-    assert(!note.textContent.includes(words("page.w6.result.kept", { tree: dom.A.value("tree", "extracted") })),
-      "A refused keep claimed to delete a tree");
+    assert(root().querySelector("#w6-notice-0").textContent.includes(words("notice.cleanupLeft.title")),
+      "A change's notice was dropped with its result");
   });
 
   await test("expansions.failed_jobs_return_their_error_without_restarting_work", async () => {
@@ -7957,9 +7907,10 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
       if (matchMedia(NARROW_QUERY).matches) {
         await test(`${prefix}.a_number_leading_path_component_wraps`, async () => {
           assert(resized.passed, resized.detail);
-          const view = JSON.parse(JSON.stringify(states.find(state => state.id === "w5-launch")));
+          const view = JSON.parse(JSON.stringify(states.find(state => state.id === "w2-ready")));
           const path = `/synthetic/1 ${"a".repeat(120)}/game`;
-          view.folder.folders.game = path;
+          view.folder.path = path;
+          view.install.path = path;
           await window.gdlCheck.show(view);
           document.documentElement.style.setProperty("--z", String(pass.zoom));
           await turn();
