@@ -7895,10 +7895,19 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, taskTurn }) => {
         equal(inside(), matchMedia(NARROW_QUERY).matches);
         equal(document.activeElement?.dataset.focus, held);
         if (inside() && !wasNarrow && !noLayout()) {
-          // Moved to the words' end by this resize, the focused action is scrolled into the scroller's view.
-          const focused = document.activeElement.getBoundingClientRect();
-          const view = scroller.getBoundingClientRect();
-          assert(focused.top >= view.top - 1 && focused.bottom <= view.bottom + 1,
+          // Moved to the words' end by this resize, the focused action is scrolled into the scroller's view;
+          // the words above it take their new height a frame later, and it is kept in view once they have.
+          const place = () => [document.activeElement.getBoundingClientRect(), scroller.getBoundingClientRect()];
+          const within = () => {
+            const [focused, view] = place();
+            return focused.top >= view.top - 1 && focused.bottom <= view.bottom + 1;
+          };
+          const settle = performance.now() + LAYOUT_SETTLE_WAIT;
+          while (!within() && performance.now() < settle) {
+            await new Promise(resolve => setTimeout(resolve, LAYOUT_SETTLE_TICK));
+          }
+          const [focused, view] = place();
+          assert(within(),
             `The focused action lies at ${focused.top}-${focused.bottom}px, outside the scroller's ${view.top}-${view.bottom}px`);
         }
         // A view with no size always matches the narrow class, so no change of class is tried there.
