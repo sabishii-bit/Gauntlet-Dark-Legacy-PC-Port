@@ -1,6 +1,8 @@
 
 #include <array>
+#include <filesystem>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -377,6 +379,32 @@ TEST_CASE("a scenario can visit another game's map from the tower, as if back fr
     REQUIRE_THROWS_AS(
         Scenario::fromJson(R"({"party":[{}],"visit":{"map":"tower2","shards":[-1]}})"),
         FormatError);
+}
+
+TEST_CASE("the shipped tower-return scenarios each visit a tower as if back from a stage",
+          "[game][scenario][visit]") {
+    const auto root = test::dataDirectory().parent_path() / "tests/scenarios";
+    usize found = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(root)) {
+        const std::string name = entry.path().filename().string();
+        if (!name.starts_with("legends-") || entry.path().extension() != ".json") {
+            continue;
+        }
+        CAPTURE(name);
+        ++found;
+        const Scenario scenario = Scenario::load(entry.path());
+        REQUIRE(scenario.visit);
+        CHECK((scenario.visit->map == "tower2" || scenario.visit->map == "levelt1"));
+        CHECK_FALSE(scenario.visit->from.empty());
+        const auto party = scenario.partyMembers();
+        REQUIRE_FALSE(party.empty());
+        // A promotion scenario's whole party is owed one; a plain return's is owed none.
+        const bool promotion = name.find("-promotion-") != std::string::npos;
+        for (const PartyMember& member : party) {
+            CHECK(member.save.progress().promotionPending() == promotion);
+        }
+    }
+    CHECK(found == 18);
 }
 
 TEST_CASE("a scenario describes a party, where it stands and whether it is welcomed",

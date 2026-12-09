@@ -1,0 +1,8 @@
+{
+  "screen": "tower",
+  "welcome": false,
+  "party": [
+    {"player": 0, "class": "WIZ", "color": "RED", "name": "LEGEND", "level": 99, "promotedLevel": 98}
+  ],
+  "visit": {"map": "tower2", "from": "mount1"}
+}

@@ -1,0 +1,8 @@
+{
+  "screen": "tower",
+  "welcome": false,
+  "party": [
+    {"player": 0, "class": "WAR", "color": "YEL", "name": "THIRTY", "level": 30, "promotedLevel": 30}
+  ],
+  "visit": {"map": "levelt1", "from": "levelb1"}
+}
