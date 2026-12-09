@@ -60,18 +60,29 @@ struct CameraConfig {
     bool compass = false;
 };
 
-/** The id of Dark Legacy's own soundtrack; the optional expansions name their own. */
+/** The id of Dark Legacy's own soundtrack, and of Dark Legacy among the games whose worlds
+ * each choose one; the optional expansions name their own, a game and its own soundtrack by
+ * the one id. */
 inline constexpr std::string_view kDarkLegacySoundtrack = "darkLegacy";
 
+// NOLINTNEXTLINE(bugprone-exception-escape): the map's move is not noexcept on every library
 struct AudioConfig {
     f32 masterVolume = 1.0f;
     f32 musicVolume = 128.0f / 255.0f;
     f32 effectsVolume = 128.0f / 255.0f;
     f32 movieVolume = 1.0f;
     bool stereo = true;
-    /** The soundtrack the levels' music is taken from, by id. One no installed expansion
-     * offers, or with no track for a level, is kept and heard as Dark Legacy's there. */
-    std::string soundtrack{kDarkLegacySoundtrack};
+    /** The soundtrack each game's worlds take their music from, by the game's id and the
+     * soundtrack's. A game unsaid plays its own. One no installed expansion offers, or with no
+     * track for a level, is kept, and the level's own is heard there. Kept whole, so a build
+     * without an expansion still keeps a player's choice for it. */
+    std::map<std::string, std::string, std::less<>> soundtracks;
+
+    /** The soundtrack chosen for `game`'s worlds: the one saved for it, else its own. */
+    std::string_view soundtrackFor(std::string_view game) const {
+        const auto saved = soundtracks.find(game);
+        return saved != soundtracks.end() ? std::string_view{saved->second} : game;
+    }
 };
 
 struct TextConfig {

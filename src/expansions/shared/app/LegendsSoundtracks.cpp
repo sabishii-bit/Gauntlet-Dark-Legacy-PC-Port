@@ -105,21 +105,19 @@ std::optional<std::filesystem::path> dreamcastTrack(const std::filesystem::path&
     return track;
 }
 
-/** Whether the installed soundtrack has a track for `level`. */
-bool hasTrack(const Soundtrack& soundtrack, std::string_view level,
+/** Whether the installed soundtrack has a track for its own `stage`. */
+bool hasTrack(const Soundtrack& soundtrack, std::string_view stage,
               const std::filesystem::path& levels) {
-    const auto stage = legendsStageOf(soundtrack.platform, level);
-    if (!stage) {
-        return false;
-    }
     if (soundtrack.platform == LegendsPlatform::N64) {
-        return legendsN64SongForLevel(*stage).has_value();
+        return legendsN64SongForLevel(stage).has_value();
     }
-    return dreamcastTrack(levels, *stage).has_value();
+    return dreamcastTrack(levels, stage).has_value();
 }
 
-SoundtrackOffer offerOf(const Soundtrack& soundtrack, std::string_view level,
-                        const LegendsSoundtrackRoots& roots) {
+/** The soundtrack as it stands for its own `stage`: none has no track, and `anywhere` asks of
+ * no stage in particular. */
+SoundtrackOffer offerOf(const Soundtrack& soundtrack, const std::optional<std::string>& stage,
+                        bool anywhere, const LegendsSoundtrackRoots& roots) {
     SoundtrackOffer offer{.id = std::string(soundtrack.id), .label = std::string(soundtrack.label)};
     try {
         const auto maps = mapsOf(soundtrack.platform, roots);
@@ -128,7 +126,8 @@ SoundtrackOffer offerOf(const Soundtrack& soundtrack, std::string_view level,
         }
         const std::filesystem::path levels = levelsFolder(maps);
         offer.installed = soundtrack.platform != LegendsPlatform::N64 || n64MusicFound(levels);
-        offer.hasTrack = offer.installed && (level.empty() || hasTrack(soundtrack, level, levels));
+        offer.hasTrack =
+            offer.installed && (anywhere || (stage && hasTrack(soundtrack, *stage, levels)));
     } catch (const std::exception& error) {
         log::warn("Soundtrack: the {} soundtrack could not be looked for: {}", soundtrack.id,
                   error.what());
@@ -190,7 +189,56 @@ std::vector<SoundtrackOffer> legendsSoundtracks(std::string_view level,
     std::vector<SoundtrackOffer> offers;
     offers.reserve(kSoundtracks.size());
     for (const Soundtrack& soundtrack : kSoundtracks) {
-        offers.push_back(offerOf(soundtrack, level, roots));
+        offers.push_back(
+            offerOf(soundtrack, legendsStageOf(soundtrack.platform, level), level.empty(), roots));
+    }
+    return offers;
+}
+
+std::optional<std::string> legendsLevelOf(LegendsPlatform platform, std::string_view stage) {
+    if (platform == LegendsPlatform::N64) {
+        for (const N64Stage& known : kN64Stages) {
+            if (known.folder == stage) {
+                return std::string(known.level);
+            }
+        }
+        return std::nullopt;
+    }
+    // The Dreamcast's stages carry Dark Legacy's codes: the one this stage would be, when it
+    // is that level's stage in turn.
+    std::string level{kTowerLevel};
+    if (stage != kDreamcastTower) {
+        if (stage.size() != kDreamcastLevelPrefix.size() + 2 ||
+            !stage.starts_with(kDreamcastLevelPrefix)) {
+            return std::nullopt;
+        }
+        level.clear();
+        level += static_cast<char>(
+            std::toupper(static_cast<unsigned char>(stage[kDreamcastLevelPrefix.size()])));
+        level += stage.back();
+    }
+    return legendsStageOf(platform, level) == stage ? std::optional{level} : std::nullopt;
+}
+
+std::string_view legendsSoundtrackOf(LegendsPlatform platform) {
+    return platform == LegendsPlatform::N64 ? kLegendsN64Soundtrack : kLegendsDreamcastSoundtrack;
+}
+
+std::vector<SoundtrackOffer> legendsStageSoundtracks(LegendsPlatform platform,
+                                                     std::string_view stage,
+                                                     const LegendsSoundtrackRoots& roots) {
+    const std::optional<std::string> level = legendsLevelOf(platform, stage);
+    std::vector<SoundtrackOffer> offers;
+    offers.reserve(kSoundtracks.size());
+    for (const Soundtrack& soundtrack : kSoundtracks) {
+        // Its own world's stage is asked of directly: Dark Legacy need have no level of it.
+        std::optional<std::string> asked;
+        if (soundtrack.platform == platform) {
+            asked = std::string(stage);
+        } else if (level) {
+            asked = legendsStageOf(soundtrack.platform, *level);
+        }
+        offers.push_back(offerOf(soundtrack, asked, false, roots));
     }
     return offers;
 }
@@ -233,8 +281,8 @@ std::shared_ptr<StreamSource> openLegendsSoundtrack(std::string_view id, std::st
     } catch (const std::exception& error) {
         cause = error.what();
     }
-    log::warn("Soundtrack: the {} track for {} could not be opened ({}); playing Dark Legacy's", id,
-              level, cause);
+    log::warn("Soundtrack: the {} track for {} could not be opened ({}); playing the level's own",
+              id, level, cause);
     return nullptr;
 }
 

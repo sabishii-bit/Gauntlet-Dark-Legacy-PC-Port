@@ -21,6 +21,7 @@
 #include "engine/render/RenderTypes.h"
 #include "engine/ui/Canvas.h"
 
+#include "expansions/shared/app/LegendsWorldMusic.h"
 #include "expansions/shared/scenes/LegendsMapCatalog.h"
 #include "expansions/shared/scenes/LegendsPreview.h"
 #include "game/app/AttractSequencer.h"
@@ -185,9 +186,10 @@ private:
         GraphicsApi renderer() const override;
         /** The HUD looks the expansions offer, as m_hudStyles finds them (GauntletHud.cpp). */
         std::vector<HudStyleOffer> hudStyles() override;
-        /** The soundtracks offered for the level in play, as m_soundtracks finds them
-         * (GauntletSoundtracks.cpp). */
-        std::vector<SoundtrackOffer> soundtracks() override;
+        /** The soundtracks to choose among for the level in play and the game the choice is
+         * for: Dark Legacy's own and those m_soundtracks finds, as each stands for the level,
+         * or for the stage of a Legends world walked (GauntletSoundtracks.cpp). */
+        SoundtrackChoices soundtracks() override;
 
     private:
         Gauntlet& m_game;
@@ -391,6 +393,15 @@ private:
     std::unique_ptr<AudioDevice> m_audio;
     std::unique_ptr<SoundPlayer> m_sounds;
     std::unique_ptr<SoundPlayer> m_legendsSounds;
+    /** The tracks m_legendsSounds plays side by side; meaningful while that player lives. */
+    LegendsWorldMusic m_legendsMusic;
+    /** Starts a Legends world's music on a player of its own: the stage's own track and each
+     * other soundtrack's for the same stage, the one chosen for that game's worlds heard
+     * (GauntletSoundtracks.cpp). */
+    void startLegendsMusic(const std::filesystem::path& levelDirectory, LegendsPlatform platform,
+                           DevConsole& console);
+    /** Has the soundtrack now chosen for the Legends world walked heard, when that changed. */
+    void followLegendsSoundtrack();
     std::unique_ptr<AssetLocator> m_assets;
     AttractSequencer m_attract;
     AttractScene m_demo;

@@ -110,10 +110,13 @@ private:
     /** The looks besides Dark Legacy's that the HUD page lists, as they stood when last asked:
      * only those this installation can draw. The Game page offers the HUD page while any is. */
     std::vector<HudStyleOffer> m_hudOffers;
-    /** The soundtracks besides Dark Legacy's that the Soundtrack page lists, as they stood when
-     * last asked: every one offered, the unusable greyed. The Audio page offers the page while
-     * any is offered. */
-    std::vector<SoundtrackOffer> m_soundtrackOffers;
+    /** The soundtracks the Soundtrack page lists and the game the choice is for, as they stood
+     * when last asked: every one offered, the unusable greyed. The Audio page offers the page
+     * while there is more than one to choose among. */
+    SoundtrackChoices m_soundtracks;
+    /** The row of the game's own soundtrack, which is heard where the one saved cannot be:
+     * the first row when the page does not list it. */
+    usize ownSoundtrackRow() const;
     std::vector<Extent2D> resolutions() const;
     /** The display the Video page shows: the one chosen, else the one the window is on. */
     s32 shownMonitor() const;

@@ -376,6 +376,9 @@ add_library(game STATIC
     scenes/PlaySceneRewind.cpp
     party/PlayerArsenal.cpp
     party/PotionEmission.cpp
+    audio/LevelStreams.h
+    level/LevelMusic.h
+    level/LevelMusic.cpp
     audio/LevelSoundscape.cpp
     audio/VoiceQueue.cpp
     effects/EffectTrees.h

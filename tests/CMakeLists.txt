@@ -364,6 +364,7 @@ add_executable(tests
     game/party/PotionFlightTests.cpp
     game/party/PojoTests.cpp
     game/party/PojoVoiceTests.cpp
+    game/level/LevelMusicTests.cpp
     game/audio/LevelSoundscapeTests.cpp
     game/audio/VoiceQueueTests.cpp
     game/tower/HintMenuTests.cpp
@@ -1069,6 +1070,7 @@ target_sources(tests PRIVATE
     expansions/shared/app/LegendsGatewaysTests.cpp
     expansions/shared/app/LegendsHudStylesTests.cpp
     expansions/shared/app/LegendsSoundtracksTests.cpp
+    expansions/shared/app/LegendsWorldMusicTests.cpp
     expansions/shared/app/LegendsTravelTests.cpp
     expansions/shared/audio/RestoredSpeechTests.cpp
     expansions/n64/audio/LegendsAnnouncementsTests.cpp

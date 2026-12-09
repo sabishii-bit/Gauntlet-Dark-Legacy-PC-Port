@@ -46,6 +46,8 @@ using Json = nlohmann::json;
 
 /** The mechanics a file switches on or off, by id. */
 using Switches = std::map<std::string, bool, std::less<>>;
+/** The ids a file names for ids, as a soundtrack for each game. */
+using Names = std::map<std::string, std::string, std::less<>>;
 
 /** The window modes' names in the settings, in enum order. */
 constexpr std::array<std::string_view, 3> kWindowModeNames{"windowed", "fullscreen", "borderless"};
@@ -213,6 +215,25 @@ public:
         }
     }
 
+    /** Reads ids named for ids in place of all those `held`, refusing a section that is not an
+     * object or a name that is not text, with those before it kept. */
+    void names(const char* name, Names& held, const char* refusal) const {
+        if (!m_object.contains(name)) {
+            return;
+        }
+        const auto& given = m_object.at(name);
+        if (!given.is_object()) {
+            throw FormatError(refusal);
+        }
+        held.clear();
+        for (const auto& [id, named] : given.items()) {
+            if (!named.is_string()) {
+                throw FormatError(refusal);
+            }
+            held[id] = named.get<std::string>();
+        }
+    }
+
     /** Reads a key list, warning of a name it does not know and reading on. */
     void keys(const char* name, std::vector<Key>& list, bool keepsEscape = false) const {
         if (m_object.contains(name)) {
@@ -275,6 +296,14 @@ public:
         Json written = Json::object();
         for (const auto& [id, on] : held) {
             written[id] = on;
+        }
+        m_object[name] = std::move(written);
+    }
+
+    void names(const char* name, const Names& held, const char* /*refusal*/) {
+        Json written = Json::object();
+        for (const auto& [id, named] : held) {
+            written[id] = named;
         }
         m_object[name] = std::move(written);
     }
@@ -376,7 +405,8 @@ template <class Io, class Config> void visitSettings(Io& io, Config& config) {
         audio.value("effectsVolume", config.audio.effectsVolume);
         audio.value("movieVolume", config.audio.movieVolume);
         audio.value("stereo", config.audio.stereo);
-        audio.value("soundtrack", config.audio.soundtrack);
+        audio.names("soundtracks", config.audio.soundtracks,
+                    "audio.soundtracks must name a soundtrack for each game");
     });
     io.section("text", [&](Io& text) { text.value("language", config.text.language); });
     io.section("save", [&](Io& save) {

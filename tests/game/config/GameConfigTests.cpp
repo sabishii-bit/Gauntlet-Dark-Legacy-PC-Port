@@ -567,7 +567,7 @@ constexpr std::string_view kDefaultSettingsFile = R"json({
     "masterVolume": 1.0,
     "movieVolume": 1.0,
     "musicVolume": 0.501960813999176,
-    "soundtrack": "darkLegacy",
+    "soundtracks": {},
     "stereo": true
   },
   "camera": {
@@ -852,7 +852,10 @@ constexpr std::string_view kChangedSettingsFile = R"json({
     "masterVolume": 0.501960813999176,
     "movieVolume": 0.25,
     "musicVolume": 0.10000000149011612,
-    "soundtrack": "fake",
+    "soundtracks": {
+      "darkLegacy": "fake",
+      "fake": "darkLegacy"
+    },
     "stereo": false
   },
   "camera": {
@@ -1354,7 +1357,7 @@ GameConfig awayFromDefaults() {
     config.audio.effectsVolume = 0.0f;
     config.audio.movieVolume = 0.25f;
     config.audio.stereo = false;
-    config.audio.soundtrack = "fake";
+    config.audio.soundtracks = {{"darkLegacy", "fake"}, {"fake", "darkLegacy"}};
     config.text.language = "fr";
     config.save.directory = R"(D:\Saves\sävé-日本)";
     config.save.slots = 3;
@@ -1653,30 +1656,49 @@ TEST_CASE("the HUD look defaults to Dark Legacy's, and one this build does not k
     CHECK(number.display.hudStyle == kDarkLegacyHudStyle);
 }
 
-TEST_CASE("the soundtrack defaults to Dark Legacy's, and one this build does not know is kept",
+TEST_CASE("each game's worlds play their own soundtrack until another is chosen for them",
           "[game][config][settings-file]") {
-    CHECK(GameConfig{}.audio.soundtrack == kDarkLegacySoundtrack);
+    const AudioConfig fresh;
+    CHECK(fresh.soundtracks.empty());
+    CHECK(fresh.soundtrackFor(kDarkLegacySoundtrack) == kDarkLegacySoundtrack);
+    CHECK(fresh.soundtrackFor("n64") == "n64");
     GameConfig shipped;
     REQUIRE(shipped.loadFile(test::dataDirectory() / "config.json"));
-    CHECK(shipped.audio.soundtrack == kDarkLegacySoundtrack);
-    // An id is kept as the file spells it, whether or not a soundtrack answers to it: one whose
-    // expansion is away is heard as Dark Legacy's and comes back with it.
-    for (const auto* id : {"future", "n64"}) {
-        CAPTURE(id);
-        GameConfig config;
-        const auto merged =
-            mergeLogged(config, R"({"audio":{"soundtrack":")" + std::string(id) + R"("}})");
-        CHECK(merged.warnings.empty());
-        CHECK(merged.failure == nullptr);
-        CHECK(config.audio.soundtrack == id);
-        GameConfig restored;
-        restored.mergeJson(config.toJson());
-        CHECK(restored.audio.soundtrack == id);
-    }
-    // A file written before the setting leaves it Dark Legacy's.
+    CHECK(shipped.audio.soundtracks.empty());
+    // A choice is one game's: the others go on playing their own.
+    AudioConfig chosen;
+    chosen.soundtracks["n64"] = "darkLegacy";
+    CHECK(chosen.soundtrackFor("n64") == "darkLegacy");
+    CHECK(chosen.soundtrackFor(kDarkLegacySoundtrack) == kDarkLegacySoundtrack);
+    CHECK(chosen.soundtrackFor("dreamcast") == "dreamcast");
+    // Ids are kept as the file spells them, whether or not a game or a soundtrack answers to
+    // them: a choice for an expansion that is away comes back with it.
+    GameConfig config;
+    const auto merged =
+        mergeLogged(config, R"({"audio":{"soundtracks":{"darkLegacy":"future","away":"n64"}}})");
+    CHECK(merged.warnings.empty());
+    CHECK(merged.failure == nullptr);
+    CHECK(config.audio.soundtrackFor(kDarkLegacySoundtrack) == "future");
+    CHECK(config.audio.soundtrackFor("away") == "n64");
+    GameConfig restored;
+    restored.mergeJson(config.toJson());
+    CHECK(restored.audio.soundtracks == config.audio.soundtracks);
+    // A file names all of them or none: one written before the setting leaves every game its
+    // own, and one naming some forgets the rest.
     GameConfig older;
     older.mergeJson(R"({"audio":{"stereo":false}})");
-    CHECK(older.audio.soundtrack == kDarkLegacySoundtrack);
+    CHECK(older.audio.soundtracks.empty());
+    config.mergeJson(R"({"audio":{"soundtracks":{"n64":"dreamcast"}}})");
+    CHECK(config.audio.soundtrackFor(kDarkLegacySoundtrack) == kDarkLegacySoundtrack);
+    CHECK(config.audio.soundtrackFor("n64") == "dreamcast");
+    // A soundtrack that is not a name, or a section that is no object, is refused whole.
+    for (const std::string_view bad :
+         {R"({"audio":{"soundtracks":{"n64":5}}})", R"({"audio":{"soundtracks":"n64"}})"}) {
+        CAPTURE(bad);
+        GameConfig kept;
+        kept.audio.soundtracks["n64"] = "darkLegacy";
+        CHECK_THROWS_AS(kept.mergeJson(bad), FormatError);
+    }
 }
 
 TEST_CASE("texture filtering and sample counts not offered fall back to their plainest",

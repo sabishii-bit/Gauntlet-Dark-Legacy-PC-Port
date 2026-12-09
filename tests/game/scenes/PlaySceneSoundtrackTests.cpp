@@ -92,7 +92,7 @@ struct SoundScene {
         const auto level = catalog.byName("G1");
         REQUIRE(level);
         REQUIRE(world.load(device, root, *level));
-        config.audio.soundtrack = chosen;
+        choose(chosen);
         context.config = &config;
         context.levels = &catalog;
         context.unpackedRoot = root;
@@ -112,6 +112,11 @@ struct SoundScene {
     SoundScene& operator=(const SoundScene&) = delete;
     SoundScene(SoundScene&&) = delete;
     SoundScene& operator=(SoundScene&&) = delete;
+
+    /** Chooses `soundtrack` for Dark Legacy's worlds, as the settings save it. */
+    void choose(std::string_view soundtrack) {
+        config.audio.soundtracks[std::string(kDarkLegacySoundtrack)] = soundtrack;
+    }
 
     void steps(s32 count) {
         for (s32 i = 0; i < count; ++i) {
@@ -150,7 +155,7 @@ TEST_CASE("a level sets every soundtrack's track out beside its music and hears 
         const SoundScene f(kFakeSoundtrack, false);
         CHECK(f.scene.soundscape().soundtrackHeard().empty());
         CHECK(f.sounds.isPlaying(f.scene.music()));
-        CHECK(f.config.audio.soundtrack == kFakeSoundtrack);
+        CHECK(f.config.audio.soundtrackFor(kDarkLegacySoundtrack) == kFakeSoundtrack);
     }
 }
 
@@ -165,7 +170,7 @@ TEST_CASE("a soundtrack chosen while the level stands still is heard at once, an
     const usize asks = f.tracks.asked.size();
     // The pause menu saves a choice while nothing steps: the scene is told and the other is
     // heard, the level's own stream playing on under it.
-    f.config.audio.soundtrack = kFakeSoundtrack;
+    f.choose(kFakeSoundtrack);
     f.scene.followSoundtrackSetting();
     CHECK(f.scene.soundscape().soundtrackHeard() == kFakeSoundtrack);
     CHECK(f.scene.music() == own);
@@ -178,7 +183,7 @@ TEST_CASE("a soundtrack chosen while the level stands still is heard at once, an
     CHECK(f.tracks.asked.size() == asks);
     CHECK(f.scene.soundscape().soundtrackHeard() == kFakeSoundtrack);
     // A change the scene is not told of is taken as it next steps.
-    f.config.audio.soundtrack = kDarkLegacySoundtrack;
+    f.choose(kDarkLegacySoundtrack);
     CHECK(f.scene.soundscape().soundtrackHeard() == kFakeSoundtrack);
     f.steps(1);
     CHECK(f.scene.soundscape().soundtrackHeard().empty());
@@ -208,10 +213,10 @@ TEST_CASE("machines hearing different soundtracks agree on every digest",
         other->steps(1);
         // One goes back to Dark Legacy's and over again on the way: nothing the game counts moves.
         if (tick == 80) {
-            other->config.audio.soundtrack = kDarkLegacySoundtrack;
+            other->choose(kDarkLegacySoundtrack);
         }
         if (tick == 160) {
-            other->config.audio.soundtrack = kFakeSoundtrack;
+            other->choose(kFakeSoundtrack);
             other->scene.followSoundtrackSetting();
         }
         if (tick % 40 == 0) {

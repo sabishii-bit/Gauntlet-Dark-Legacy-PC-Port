@@ -15,15 +15,10 @@
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
-#include "expansions/dreamcast/audio/DreamcastStream.h"
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
-#include "expansions/dreamcast/scenes/LegendsMusic.h"
-#include "expansions/n64/audio/LegendsAudioMix.h"
-#include "expansions/n64/audio/N64LegendsStream.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/n64/level/LegendsAdvice.h"
 #include "expansions/n64/level/LegendsUnlocks.h"
-#include "expansions/n64/scenes/LegendsN64Music.h"
 #include "expansions/shared/app/LegendsCompletion.h"
 #include "expansions/shared/app/LegendsConsoleWords.h"
 #include "expansions/shared/app/LegendsGateways.h"
@@ -38,57 +33,6 @@
 #include "game/tower/TowerGateways.h"
 
 namespace gdl::game {
-namespace {
-std::unique_ptr<SoundPlayer> openLegendsMusic(const std::filesystem::path& levelDirectory,
-                                              LegendsPlatform platform, AudioMixer& mixer,
-                                              const GameConfig& config, DevConsole& console) {
-    try {
-        std::shared_ptr<StreamSource> soundtrack;
-        std::string soundtrackName;
-        if (platform == LegendsPlatform::N64) {
-            auto directory = levelDirectory.lexically_normal();
-            if (directory.filename().empty()) {
-                directory = directory.parent_path();
-            }
-            if (const auto song = legendsN64SongForLevel(paths::utf8(directory.filename()))) {
-                auto stream = std::make_shared<N64LegendsStream>();
-                if (stream->open(directory.parent_path().parent_path() / "audio", *song)) {
-                    soundtrack = legends_audio_mix::prepare(std::move(stream),
-                                                            legends_audio_mix::Source::Music);
-                    soundtrackName = std::format("N64 song {}", *song);
-                } else {
-                    console.print(
-                        "Native N64 music requires the complete, unchanged US audio bank.");
-                }
-            } else {
-                console.print("No native soundtrack binding was found for this N64 directory.");
-            }
-        } else if (const auto music = dreamcastLegendsMusic(levelDirectory)) {
-            auto stream = std::make_shared<DreamcastStream>();
-            if (stream->open(*music)) {
-                soundtrack = std::move(stream);
-                soundtrackName = paths::utf8(music->filename());
-            } else {
-                console.print("The level's native music stream could not be opened.");
-            }
-        } else {
-            console.print("No verified native soundtrack binding was found for this directory.");
-        }
-        if (soundtrack) {
-            auto sounds = std::make_unique<SoundPlayer>(mixer);
-            sounds->setMasterVolume(config.audio.masterVolume);
-            sounds->setCategoryVolume(SoundCategory::Music, config.audio.musicVolume);
-            sounds->playStream(std::move(soundtrack), true);
-            console.print(std::format("Native soundtrack: {}", soundtrackName));
-            return sounds;
-        }
-    } catch (const std::exception& error) {
-        console.print(std::format("Music could not start: {}", error.what()));
-    }
-    return {};
-}
-} // namespace
-
 const std::vector<LegendsMapEntry>& Gauntlet::foundLegendsMaps(LegendsPlatform platform,
                                                                bool rescan) const {
     auto& found = m_legendsMaps[platform == LegendsPlatform::N64 ? 0 : 1];
@@ -309,8 +253,7 @@ void Gauntlet::consoleLegendsClose(DevConsole& console) {
     }
     m_play->scene.releaseSounds();
     if (const auto* native = dynamic_cast<const LegendsLevel*>(m_play->world.imported())) {
-        m_legendsSounds = openLegendsMusic(native->directory(), native->platform(),
-                                           m_audio->mixer(), m_config, console);
+        startLegendsMusic(native->directory(), native->platform(), console);
     }
     window().holdCursor(false);
     resetPlayInput();
@@ -507,12 +450,7 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             m_legendsPreview.open(renderDevice(), map, std::move(adapter));
             m_play->scene.holdSounds();
         }
-        if (m_legendsSounds) {
-            m_legendsSounds->stopAll();
-            m_legendsSounds.reset();
-        }
-        m_legendsSounds =
-            openLegendsMusic(files.root(), opening.platform, m_audio->mixer(), m_config, console);
+        startLegendsMusic(files.root(), opening.platform, console);
         window().stopRumble();
         resetPlayInput();
         console.print(std::format("Legends native map: {} objects.", map.objects.size()));
@@ -559,8 +497,7 @@ void Gauntlet::updateLegendsPreview(f64 deltaSeconds) {
         }
         m_play->scene.releaseSounds();
         if (const auto* native = dynamic_cast<const LegendsLevel*>(m_play->world.imported())) {
-            m_legendsSounds = openLegendsMusic(native->directory(), native->platform(),
-                                               m_audio->mixer(), m_config, m_console);
+            startLegendsMusic(native->directory(), native->platform(), m_console);
         }
         resetPlayInput();
     }

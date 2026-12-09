@@ -46,6 +46,14 @@ struct LegendsSoundtrackRoots {
  */
 std::optional<std::string> legendsStageOf(LegendsPlatform platform, std::string_view level);
 
+/** Dark Legacy's level that the platform's own `stage`, its folder's name, is: legendsStageOf
+ * the other way; none for a stage Dark Legacy has no level of. */
+std::optional<std::string> legendsLevelOf(LegendsPlatform platform, std::string_view stage);
+
+/** The id of the platform's own soundtrack, which its worlds' choice of soundtrack is also
+ * saved under (AudioConfig::soundtracks). */
+std::string_view legendsSoundtrackOf(LegendsPlatform platform);
+
 /** Both Legends soundtracks, N64 then Dreamcast, as they stand for `level`, or for no level in
  * particular when it is empty. One is installed while its campaign's maps are found and this
  * build can play its music; it has a track where the level has a Legends stage whose music is
@@ -53,9 +61,16 @@ std::optional<std::string> legendsStageOf(LegendsPlatform platform, std::string_
 std::vector<SoundtrackOffer> legendsSoundtracks(std::string_view level,
                                                 const LegendsSoundtrackRoots& roots);
 
+/** Both Legends soundtracks as they stand in the platform's own `stage`: its own has a track
+ * where the stage's music is found, whether or not Dark Legacy has a level of the stage; the
+ * other where Dark Legacy has, and it has a stage of that level whose music is found. */
+std::vector<SoundtrackOffer> legendsStageSoundtracks(LegendsPlatform platform,
+                                                     std::string_view stage,
+                                                     const LegendsSoundtrackRoots& roots);
+
 /** Legends soundtrack `id`'s track for Dark Legacy's `level`, ready to loop at the loudness
  * Legends music is given in its own levels; null when it has none, and, with one warning
- * saying why, when a track that should open does not. */
+ * saying why, when a track that should open does not: the level's own music is heard then. */
 std::shared_ptr<StreamSource> openLegendsSoundtrack(std::string_view id, std::string_view level,
                                                     const LegendsSoundtrackRoots& roots);
 

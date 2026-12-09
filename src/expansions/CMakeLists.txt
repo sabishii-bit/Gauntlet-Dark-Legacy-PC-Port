@@ -251,6 +251,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/app/LegendsHudStyles.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/app/LegendsSoundtracks.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/app/LegendsSoundtracks.h"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/app/LegendsWorldMusic.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/app/LegendsWorldMusic.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/app/LegendsTravel.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/app/LegendsTravel.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/characters/LegendsProgress.cpp"

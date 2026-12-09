@@ -11,9 +11,12 @@ class StreamSource;
 
 namespace gdl::game {
 
-/** A soundtrack besides Dark Legacy's own that a level's music may be taken from. */
+/** The text id of the name of Dark Legacy's own soundtrack on the Soundtrack settings page. */
+inline constexpr std::string_view kDarkLegacySoundtrackLabel = "soundtrack.darkLegacy";
+
+/** A soundtrack a level's music may be taken from. */
 struct SoundtrackOffer {
-    std::string id;         ///< as the settings name it; never kDarkLegacySoundtrack
+    std::string id;         ///< as the settings name it
     std::string label;      ///< the text id of its name
     bool installed = false; ///< whether this installation holds it and this build can play it
     /** Whether it has a track for the level asked about; as `installed` with no level named. */
@@ -24,14 +27,25 @@ struct SoundtrackOffer {
     bool operator==(const SoundtrackOffer&) const = default;
 };
 
+/** The soundtracks to choose among where the game stands, for the Soundtrack page. */
+struct SoundtrackChoices {
+    /** The game whose worlds the choice is for and is saved under (AudioConfig::soundtracks):
+     * the one the level in play belongs to, Dark Legacy with none open. Its own soundtrack
+     * shares its id, and is what it plays until another is chosen. */
+    std::string game;
+    /** Every soundtrack in the order listed, the game's own among them, each as it stands for
+     * the level in play. */
+    std::vector<SoundtrackOffer> offers;
+};
+
 /** The soundtracks the optional expansions offer for Dark Legacy's levels, and their tracks.
  * Nothing is looked for until asked. */
 class LevelSoundtracks {
 public:
     virtual ~LevelSoundtracks() = default;
-    /** The soundtracks offered for `level`, the level's name in the catalogue ("G1"), or for no
-     * level in particular when it is empty, installed or not, in the order the menu lists
-     * them; each ask looks on disk afresh. */
+    /** The soundtracks besides Dark Legacy's own offered for `level`, the level's name in the
+     * catalogue ("G1"), or for no level in particular when it is empty, installed or not, in
+     * the order the menu lists them; each ask looks on disk afresh. */
     virtual std::vector<SoundtrackOffer> offers(std::string_view level) = 0;
     /** Soundtrack `id`'s track for `level`, ready to loop from its start at its own loudness;
      * null, with one log line from the opener when a track that should open does not, when it

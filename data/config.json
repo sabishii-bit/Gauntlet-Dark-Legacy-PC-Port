@@ -32,7 +32,7 @@
     "effectsVolume": 0.5019608,
     "movieVolume": 1.0,
     "stereo": true,
-    "soundtrack": "darkLegacy"
+    "soundtracks": {}
   },
   "text": {
     "language": "en"

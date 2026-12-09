@@ -95,6 +95,83 @@ TEST_CASE("each Legends stage stands for the Dark Legacy level it is",
     }
 }
 
+TEST_CASE("a Legends stage names the Dark Legacy level it is, and the soundtrack its game saves "
+          "its choice under",
+          "[legends][legends-soundtracks]") {
+    const auto n64 = [](std::string_view stage) {
+        return legendsLevelOf(LegendsPlatform::N64, stage);
+    };
+    const auto dreamcast = [](std::string_view stage) {
+        return legendsLevelOf(LegendsPlatform::Dreamcast, stage);
+    };
+    CHECK(n64("castle1") == "A1");
+    CHECK(n64("castle6") == "A6");
+    CHECK(n64("town5") == "K5");
+    CHECK(n64("boss2") == "E2");
+    CHECK(n64("tower2") == "L1");
+    // The stages Dark Legacy has no level of, and names that are no stage.
+    for (const std::string_view none : {"secret1", "effects", "castle2", "", "A1", "levela1"}) {
+        CAPTURE(none);
+        CHECK_FALSE(n64(none).has_value());
+    }
+    CHECK(dreamcast("levela1") == "A1");
+    CHECK(dreamcast("levelc4") == "C4");
+    CHECK(dreamcast("levelt1") == "L1");
+    // Its H4 is another stage than the Citadel; the rest are no stage of Dark Legacy's code.
+    for (const std::string_view none :
+         {"levelh4", "levell1", "test", "level", "levela", "levela10", "LEVELA1", "castle1", ""}) {
+        CAPTURE(none);
+        CHECK_FALSE(dreamcast(none).has_value());
+    }
+    // Every stage a level has leads back to that level.
+    for (const LegendsPlatform platform : {LegendsPlatform::N64, LegendsPlatform::Dreamcast}) {
+        for (const std::string_view level :
+             {"A1", "A6", "B3", "I5", "G4", "K5", "H1", "F2", "E1", "S2", "L1", "C2", "D5", "J3"}) {
+            CAPTURE(level);
+            if (const auto stage = legendsStageOf(platform, level)) {
+                CHECK(legendsLevelOf(platform, *stage) == level);
+            }
+        }
+    }
+    CHECK(legendsSoundtrackOf(LegendsPlatform::N64) == kLegendsN64Soundtrack);
+    CHECK(legendsSoundtrackOf(LegendsPlatform::Dreamcast) == kLegendsDreamcastSoundtrack);
+}
+
+TEST_CASE("in a Legends stage its own soundtrack has a track of its own right, and the other's "
+          "by Dark Legacy's level",
+          "[legends][legends-soundtracks]") {
+    const auto install = test::scratchDirectory("legends-soundtracks-stage");
+    const LegendsSoundtrackRoots roots = rootsOf(install);
+    n64MapAt(install);
+    dreamcastMapAt(install);
+    for (const std::string_view file :
+         {"gauntlet.proj", "gauntlet.pool", "gauntlet.sdir", "gauntlet.samp"}) {
+        fixture(install / "n64/extracted/audio" / file);
+    }
+    const bool sequenced = GDL_LEGENDS_AUDIO != 0;
+    const auto in = [&](LegendsPlatform platform, std::string_view stage, std::string_view id) {
+        const auto offers = legendsStageSoundtracks(platform, stage, roots);
+        REQUIRE(offers.size() == 2);
+        CHECK(offers[0].id == kLegendsN64Soundtrack);
+        CHECK(offers[1].id == kLegendsDreamcastSoundtrack);
+        return offerOf(offers, id);
+    };
+    // The N64's own: a stage with a song, whether or not Dark Legacy has a level of it.
+    CHECK(in(LegendsPlatform::N64, "mount1", kLegendsN64Soundtrack).hasTrack == sequenced);
+    CHECK(in(LegendsPlatform::N64, "ice6", kLegendsN64Soundtrack).hasTrack == sequenced);
+    CHECK_FALSE(in(LegendsPlatform::N64, "nowhere", kLegendsN64Soundtrack).hasTrack);
+    // The Dreamcast's there: installed, and this extraction's records name no stream for B1;
+    // for a stage that is no level of Dark Legacy's there is nothing to ask it for.
+    CHECK(in(LegendsPlatform::N64, "mount1", kLegendsDreamcastSoundtrack).installed);
+    CHECK_FALSE(in(LegendsPlatform::N64, "mount1", kLegendsDreamcastSoundtrack).hasTrack);
+    CHECK_FALSE(in(LegendsPlatform::N64, "ice6", kLegendsDreamcastSoundtrack).hasTrack);
+    // In the Dreamcast's stages the N64's has a track where it has that level's stage.
+    CHECK(in(LegendsPlatform::Dreamcast, "levelb1", kLegendsN64Soundtrack).hasTrack == sequenced);
+    CHECK_FALSE(in(LegendsPlatform::Dreamcast, "levelc1", kLegendsN64Soundtrack).hasTrack);
+    CHECK_FALSE(in(LegendsPlatform::Dreamcast, "levelh4", kLegendsN64Soundtrack).hasTrack);
+    CHECK_FALSE(in(LegendsPlatform::Dreamcast, "levelb1", kLegendsDreamcastSoundtrack).hasTrack);
+}
+
 TEST_CASE("both Legends soundtracks are offered, installed or not, by ids and names of their own",
           "[legends][legends-soundtracks]") {
     const auto install = test::scratchDirectory("legends-soundtracks-none");
@@ -178,7 +255,7 @@ TEST_CASE("a track that was never expected opens as nothing without a word, and 
     CHECK(said.failure == nullptr);
     // The stream says what it found wrong, and the soundtrack what is heard in its place.
     REQUIRE_FALSE(said.warnings.empty());
-    CHECK(said.warnings.back().contains("playing Dark Legacy's"));
+    CHECK(said.warnings.back().contains("playing the level's own"));
 }
 
 TEST_CASE("the player's own Legends extractions give their stages' tracks to Dark Legacy's levels",

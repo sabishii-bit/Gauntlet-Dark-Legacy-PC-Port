@@ -16,6 +16,7 @@
 #include "engine/core/Types.h"
 #include "engine/platform/Paths.h"
 
+#include "game/audio/LevelStreams.h"
 #include "game/combat/ArmorFlags.h"
 
 namespace gdl::game {
@@ -359,14 +360,7 @@ s32 LevelSoundscape::partsOf(s32 area) const {
 }
 
 std::string LevelSoundscape::streamName(s32 area, s32 part) const {
-    std::string name = m_stream;
-    if (m_streamAreas > 1) {
-        name += static_cast<char>('a' + area);
-    }
-    if (partsOf(area) > 1) {
-        name += std::format("_{}", part + 1);
-    }
-    return name;
+    return levelStreamName(m_stream, m_streamAreas, partsOf(area), area, part);
 }
 
 std::vector<std::unique_ptr<StreamSource>> LevelSoundscape::openArea(s32 area) const {

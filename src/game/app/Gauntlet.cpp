@@ -445,6 +445,7 @@ void Gauntlet::onUpdate(f64 deltaSeconds) {
         m_legendsSounds->setMasterVolume(m_config.audio.masterVolume);
         m_legendsSounds->setCategoryVolume(SoundCategory::Music, m_config.audio.musicVolume);
         m_legendsSounds->setCategoryScale(SoundCategory::Music, m_musicDuck.level());
+        followLegendsSoundtrack();
         m_legendsSounds->update();
     }
 }

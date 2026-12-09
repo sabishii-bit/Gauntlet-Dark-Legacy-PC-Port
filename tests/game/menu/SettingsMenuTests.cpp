@@ -440,19 +440,27 @@ s32 selectedCode(const SettingsMenu& menu) {
 constexpr s32 kAudioCode = 0;      ///< the code of the root's row that opens Audio
 constexpr s32 kSoundtrackCode = 4; ///< the code of the Audio row that opens the Soundtrack page
 
-/** Offers the fixture's settings three soundtracks besides Dark Legacy's, each named by text of
+/** Offers the fixture's settings Dark Legacy's soundtrack and three more, each named by text of
  * its own: one heard here, one whose expansion is not installed, and one installed that has no
- * version of the level in play; and opens the settings over them. */
-void offerSoundtracks(Fixture& f, SettingsMenu::Scope scope = SettingsMenu::Scope::Level) {
+ * version of the level in play; the choice is `game`'s, Dark Legacy's unless told. Opens the
+ * settings over them. */
+void offerSoundtracks(Fixture& f, SettingsMenu::Scope scope = SettingsMenu::Scope::Level,
+                      std::string_view game = kDarkLegacySoundtrack) {
     const auto texts = test::scratchDirectory("settings-soundtracks");
     writeTextFile(texts / "en.json", R"({"soundtrack.here": "Here Track",
                                          "soundtrack.away": "Away Track",
                                          "soundtrack.other": "Other Track"})");
     REQUIRE(f.strings.layer(texts));
-    f.settings.soundtrackOffers = {
-        {.id = "here", .label = "soundtrack.here", .installed = true, .hasTrack = true},
-        {.id = "away", .label = "soundtrack.away", .installed = false, .hasTrack = false},
-        {.id = "other", .label = "soundtrack.other", .installed = true, .hasTrack = false}};
+    f.settings.soundtrackChoices = {
+        .game = std::string(game),
+        .offers = {
+            {.id = std::string(kDarkLegacySoundtrack),
+             .label = std::string(kDarkLegacySoundtrackLabel),
+             .installed = true,
+             .hasTrack = true},
+            {.id = "here", .label = "soundtrack.here", .installed = true, .hasTrack = true},
+            {.id = "away", .label = "soundtrack.away", .installed = false, .hasTrack = false},
+            {.id = "other", .label = "soundtrack.other", .installed = true, .hasTrack = false}}};
     f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {}, scope);
 }
 
@@ -514,8 +522,13 @@ TEST_CASE("the Audio page stays on the parchment when the Soundtrack row is adde
 
     // A fifth row would run onto the parchment's foot: labels, bars and the steps between
     // them come down together, and every row still shows.
-    f.settings.soundtrackOffers = {
-        {.id = "here", .label = "soundtrack.n64", .installed = true, .hasTrack = true}};
+    f.settings.soundtrackChoices = {
+        .game = std::string(kDarkLegacySoundtrack),
+        .offers = {{.id = std::string(kDarkLegacySoundtrack),
+                    .label = std::string(kDarkLegacySoundtrackLabel),
+                    .installed = true,
+                    .hasTrack = true},
+                   {.id = "here", .label = "soundtrack.n64", .installed = true, .hasTrack = true}}};
     f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, parchment);
     f.choose(kAudioCode);
     const OptionMenu& menu = f.menu.menu();
@@ -577,14 +590,16 @@ TEST_CASE("the Soundtrack page lists every soundtrack, greys what cannot be hear
 
     f.choose(1);
     CHECK(f.settings.writes == 1);
-    CHECK(f.config.audio.soundtrack == "here");
+    CHECK(f.config.audio.soundtrackFor(kDarkLegacySoundtrack) == "here");
+    // The choice is Dark Legacy's worlds': no other game's is touched.
+    CHECK(f.config.audio.soundtracks.size() == 1);
     CHECK(rowMarks(f.menu) == std::vector<s32>{0, 1, 0, 0});
     // The arrow steps past the greyed rows.
     f.down();
     CHECK(selectedCode(f.menu) == 0);
     f.choose(0);
     CHECK(f.settings.writes == 2);
-    CHECK(f.config.audio.soundtrack == kDarkLegacySoundtrack);
+    CHECK(f.config.audio.soundtrackFor(kDarkLegacySoundtrack) == kDarkLegacySoundtrack);
 
     // Back lands on Audio's Soundtrack row.
     f.back();
@@ -593,21 +608,70 @@ TEST_CASE("the Soundtrack page lists every soundtrack, greys what cannot be hear
     CHECK(f.menu.playsMusic());
 }
 
-TEST_CASE("a saved soundtrack keeps its mark where it is greyed, with the arrow on Dark Legacy's",
+TEST_CASE("a saved soundtrack keeps its mark where it is greyed, with the arrow on the game's own",
           "[settings][soundtrack-settings]") {
     Fixture f;
-    f.config.audio.soundtrack = "other"; // installed, with no version of the level in play
+    // Installed, with no version of the level in play.
+    f.config.audio.soundtracks[std::string(kDarkLegacySoundtrack)] = "other";
     offerSoundtracks(f);
     enterSoundtrackPage(f);
     CHECK(rowMarks(f.menu) == std::vector<s32>{0, 0, 0, 1});
     CHECK(f.menu.menu().selection() == 0);
     // One no offer names is heard as Dark Legacy's, and that row is marked; nothing is rewritten.
-    f.config.audio.soundtrack = "future";
+    f.config.audio.soundtracks[std::string(kDarkLegacySoundtrack)] = "future";
     offerSoundtracks(f);
     enterSoundtrackPage(f);
     CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0, 0});
     CHECK(f.settings.writes == 0);
-    CHECK(f.config.audio.soundtrack == "future");
+    CHECK(f.config.audio.soundtrackFor(kDarkLegacySoundtrack) == "future");
+}
+
+TEST_CASE("in another game's world the Soundtrack page marks that game's own and saves the "
+          "choice for it alone",
+          "[settings][soundtrack-settings]") {
+    Fixture f;
+    // Dark Legacy's worlds were given another soundtrack; this world's game is "here".
+    f.config.audio.soundtracks[std::string(kDarkLegacySoundtrack)] = "other";
+    offerSoundtracks(f, SettingsMenu::Scope::Level, "here");
+    enterSoundtrackPage(f);
+    // Nothing is saved for it yet: its own is marked and takes the arrow.
+    CHECK(rowMarks(f.menu) == std::vector<s32>{0, 1, 0, 0});
+    CHECK(f.menu.menu().selection() == 1);
+    // Dark Legacy's is chosen for this game's worlds; Dark Legacy's own choice stands.
+    f.choose(0);
+    CHECK(f.settings.writes == 1);
+    CHECK(f.config.audio.soundtrackFor("here") == kDarkLegacySoundtrack);
+    CHECK(f.config.audio.soundtrackFor(kDarkLegacySoundtrack) == "other");
+    CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0, 0});
+    // And its own again.
+    f.choose(1);
+    CHECK(f.config.audio.soundtrackFor("here") == "here");
+    CHECK(f.config.audio.soundtrackFor(kDarkLegacySoundtrack) == "other");
+    // One saved for it that is greyed here keeps its mark, and the arrow stands on its own,
+    // which is what is heard.
+    f.config.audio.soundtracks["here"] = "away";
+    offerSoundtracks(f, SettingsMenu::Scope::Level, "here");
+    enterSoundtrackPage(f);
+    CHECK(rowMarks(f.menu) == std::vector<s32>{0, 0, 1, 0});
+    CHECK(f.menu.menu().selection() == 1);
+    // A game the page does not list among its soundtracks is marked on the first row.
+    offerSoundtracks(f, SettingsMenu::Scope::Level, "unlisted");
+    enterSoundtrackPage(f);
+    CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0, 0});
+    CHECK(f.menu.menu().selection() == 0);
+}
+
+TEST_CASE("with no soundtrack but the game's own the Audio page offers no Soundtrack page",
+          "[settings][soundtrack-settings]") {
+    Fixture f;
+    f.settings.soundtrackChoices = {.game = std::string(kDarkLegacySoundtrack),
+                                    .offers = {{.id = std::string(kDarkLegacySoundtrack),
+                                                .label = std::string(kDarkLegacySoundtrackLabel),
+                                                .installed = true,
+                                                .hasTrack = true}}};
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {});
+    f.choose(kAudioCode);
+    CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 2, 3});
 }
 
 TEST_CASE("the settings' root has no HUD row in any scope whatever looks can be drawn",

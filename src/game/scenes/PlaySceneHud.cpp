@@ -97,9 +97,11 @@ void PlayScene::offerSoundtracks() {
 }
 
 void PlayScene::settleSoundtrack(bool force) {
-    const std::string_view asked = m_services->config != nullptr
-                                       ? std::string_view{m_services->config->audio.soundtrack}
-                                       : kDarkLegacySoundtrack;
+    // The choice made for Dark Legacy's worlds; another game's are not this scene's to play.
+    const std::string_view asked =
+        m_services->config != nullptr
+            ? m_services->config->audio.soundtrackFor(kDarkLegacySoundtrack)
+            : kDarkLegacySoundtrack;
     if (!force && asked == m_soundtrack) {
         return;
     }

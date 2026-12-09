@@ -28,8 +28,8 @@ public:
     /** The HUD looks the expansions offer and whether each can be drawn, as they stand now;
      * none by default. */
     virtual std::vector<HudStyleOffer> hudStyles() { return {}; }
-    /** The soundtracks the expansions offer for the level in play, or for none in particular
-     * with no level open, as they stand now; none by default. */
-    virtual std::vector<SoundtrackOffer> soundtracks() { return {}; }
+    /** The soundtracks to choose among for the level in play, or for none in particular with
+     * no level open, as they stand now, and the game the choice is for; none by default. */
+    virtual SoundtrackChoices soundtracks() { return {}; }
 };
 } // namespace gdl::game

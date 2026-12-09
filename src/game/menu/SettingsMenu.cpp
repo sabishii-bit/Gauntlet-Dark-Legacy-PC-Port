@@ -49,8 +49,6 @@ constexpr usize kAudioSliderCount = kAudioRows.size();
 constexpr s32 kStereoCode = static_cast<s32>(kAudioSliderCount);
 /** The Audio page's row that opens the Soundtrack page, under the stereo row. */
 constexpr s32 kSoundtrackCode = kStereoCode + 1;
-/** The Soundtrack page's rows: Dark Legacy's own, then each soundtrack offered. */
-constexpr s32 kDarkLegacySoundtrackCode = 0;
 /** The effects slider, whose steps are heard as samples. */
 constexpr s32 kEffectsSlider = 1;
 static_assert(kAudioRows[static_cast<usize>(kEffectsSlider)].volume == &AudioConfig::effectsVolume);
@@ -104,9 +102,9 @@ constexpr std::array<PageLink, 5> kRootLinks{{{0, "menu.audio", Page::Audio},
                                               {2, "menu.compass", Page::Compass},
                                               {kGraphicsCode, "menu.graphics", Page::Graphics},
                                               {3, "menu.controls", Page::Controls}}};
-/** The Soundtrack page's code for the soundtrack offered at `offer`. */
+/** The Soundtrack page's code for the soundtrack offered at `offer`: its place. */
 s32 soundtrackCodeOf(usize offer) {
-    return kDarkLegacySoundtrackCode + 1 + static_cast<s32>(offer);
+    return static_cast<s32>(offer);
 }
 /** The HUD page's code for the look offered at `offer`. */
 s32 hudCodeOf(usize offer) {
@@ -482,7 +480,7 @@ void SettingsMenu::open(const GameConfig& config, const StringTable* strings,
     m_page = Page::Root;
     m_notice.clear();
     m_hudOffers.clear(); // asked for as the pages that list them are shown
-    m_soundtrackOffers.clear();
+    m_soundtracks = {};
     rebuild();
 }
 void SettingsMenu::close() {
@@ -502,8 +500,14 @@ void SettingsMenu::refreshHudStyles() {
     std::erase_if(m_hudOffers, [](const HudStyleOffer& offer) { return !offer.usable; });
 }
 void SettingsMenu::refreshSoundtracks() {
-    m_soundtrackOffers =
-        m_settings != nullptr ? m_settings->soundtracks() : std::vector<SoundtrackOffer>{};
+    m_soundtracks = m_settings != nullptr ? m_settings->soundtracks() : SoundtrackChoices{};
+}
+usize SettingsMenu::ownSoundtrackRow() const {
+    const auto own =
+        std::ranges::find(m_soundtracks.offers, m_soundtracks.game, &SoundtrackOffer::id);
+    return own != m_soundtracks.offers.end()
+               ? static_cast<usize>(own - m_soundtracks.offers.begin())
+               : 0;
 }
 s32 SettingsMenu::shownMonitor() const {
     const auto count = static_cast<s32>(m_display.monitors.size());
@@ -657,8 +661,8 @@ void SettingsMenu::rebuild(s32 selection) {
         MenuItem& stereo = rows.choice(text("settings.mono"), kStereoCode);
         stereo.alternate = text("settings.stereo");
         stereo.markedPart = m_config.audio.stereo ? 2 : 1;
-        // The Soundtrack page is not offered while no soundtrack but Dark Legacy's is known of.
-        if (!m_soundtrackOffers.empty()) {
+        // The Soundtrack page is not offered while there is no soundtrack but the game's own.
+        if (m_soundtracks.offers.size() > 1) {
             rows.step(stereo, kAudioLineStep);
             rows.choice(text("menu.soundtrack"), kSoundtrackCode);
         }
@@ -728,13 +732,11 @@ void SettingsMenu::rebuild(s32 selection) {
         break;
     case Page::Soundtrack:
         definition.title = text("menu.soundtrack");
-        rows.marked(text("soundtrack.darkLegacy"), kDarkLegacySoundtrackCode,
-                    choice == kDarkLegacySoundtrackCode);
-        for (usize i = 0; i < m_soundtrackOffers.size(); ++i) {
+        for (usize i = 0; i < m_soundtracks.offers.size(); ++i) {
             // One that is not installed, or has no version of the level in play, is greyed.
-            rows.marked(text(m_soundtrackOffers[i].label), soundtrackCodeOf(i),
+            rows.marked(text(m_soundtracks.offers[i].label), soundtrackCodeOf(i),
                         choice == soundtrackCodeOf(i))
-                .enabled = m_soundtrackOffers[i].usable();
+                .enabled = m_soundtracks.offers[i].usable();
         }
         rows.fit(definition.scale, m_screen.width, " ~");
         break;
@@ -847,10 +849,9 @@ void SettingsMenu::change(s32 direction) {
                                     ? std::string(kDarkLegacyHudStyle)
                                     : m_hudOffers[static_cast<usize>(code - hudCodeOf(0))].id;
     } else if (m_page == Page::Soundtrack) {
-        next.audio.soundtrack =
-            code == kDarkLegacySoundtrackCode
-                ? std::string(kDarkLegacySoundtrack)
-                : m_soundtrackOffers[static_cast<usize>(code - soundtrackCodeOf(0))].id;
+        // The choice is the game's whose level is in play: the others keep theirs.
+        next.audio.soundtracks[m_soundtracks.game] =
+            m_soundtracks.offers.at(static_cast<usize>(code)).id;
     } else if (m_page == Page::Combat) {
         if (!flipSwitch(kCombatSwitches, code, next.combat)) {
             return;
@@ -1096,12 +1097,13 @@ s32 SettingsMenu::currentChoice() const {
     case Page::Compass: return chosen().value_or(kNormalDifficultyRow);
     case Page::Hud: return chosen().value_or(kDarkLegacyHudCode);
     case Page::Soundtrack: {
-        // The row marked takes the arrow unless it is greyed here, when Dark Legacy's does.
-        const s32 marked = chosen().value_or(kDarkLegacySoundtrackCode);
-        const bool greyed =
-            marked != kDarkLegacySoundtrackCode &&
-            !m_soundtrackOffers[static_cast<usize>(marked - soundtrackCodeOf(0))].usable();
-        return greyed ? kDarkLegacySoundtrackCode : marked;
+        // The row marked takes the arrow unless it is greyed here, when the game's own does,
+        // the one heard in its place.
+        const s32 own = soundtrackCodeOf(ownSoundtrackRow());
+        const s32 marked = chosen().value_or(own);
+        const auto row = static_cast<usize>(marked);
+        return row < m_soundtracks.offers.size() && m_soundtracks.offers[row].usable() ? marked
+                                                                                       : own;
     }
     default: return 0;
     }
@@ -1126,13 +1128,13 @@ std::optional<s32> SettingsMenu::chosen() const {
                    : hudCodeOf(static_cast<usize>(offer - m_hudOffers.begin()));
     }
     case Page::Soundtrack: {
-        // The saved soundtrack keeps its mark though it is greyed here; one the page does not
-        // list is heard as Dark Legacy's, so that one is marked.
-        const std::string& saved = m_config.audio.soundtrack;
-        const auto offer = std::ranges::find(m_soundtrackOffers, saved, &SoundtrackOffer::id);
-        return saved == kDarkLegacySoundtrack || offer == m_soundtrackOffers.end()
-                   ? kDarkLegacySoundtrackCode
-                   : soundtrackCodeOf(static_cast<usize>(offer - m_soundtrackOffers.begin()));
+        // The soundtrack saved for the game keeps its mark though it is greyed here; one the
+        // page does not list is heard as the game's own, so that one is marked.
+        const std::string_view saved = m_config.audio.soundtrackFor(m_soundtracks.game);
+        const auto offer = std::ranges::find(m_soundtracks.offers, saved, &SoundtrackOffer::id);
+        return soundtrackCodeOf(offer != m_soundtracks.offers.end()
+                                    ? static_cast<usize>(offer - m_soundtracks.offers.begin())
+                                    : ownSoundtrackRow());
     }
     default: return std::nullopt;
     }
