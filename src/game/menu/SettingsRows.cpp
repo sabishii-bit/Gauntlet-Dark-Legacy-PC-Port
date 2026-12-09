@@ -29,6 +29,10 @@ MenuItem& SettingsRows::toggle(std::string label, s32 code, bool on) {
     return value(std::move(label), code, m_text(on ? "settings.on" : "settings.off"));
 }
 
+void SettingsRows::step(MenuItem& item, s32 step) const {
+    item.extraSpacing = std::max(0, step - m_painter.lineHeight(m_definition.scale));
+}
+
 void SettingsRows::column(s32 x, s32 y, f32 scale) {
     m_definition.x = x;
     m_definition.y = y;

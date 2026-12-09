@@ -104,3 +104,21 @@ TEST_CASE("a fit keeps the longest row between the margins and no larger than as
     CHECK(f.definition.cursorScale == f.definition.scale);
 }
 } // namespace
+
+TEST_CASE("a row's step leaves room under its label, never less than the line",
+          "[settings][settings-rows]") {
+    Fixture f;
+    auto rows = f.rows();
+    // A 32 pixel line at half size is 16: a step of 70 leaves 54 under the label for a bar.
+    rows.column(160, 96, 0.5f);
+    MenuItem& bar = rows.choice("Music Volume", 0);
+    rows.step(bar, 70);
+    CHECK(bar.extraSpacing == 70 - f.painter.lineHeight(0.5f));
+    CHECK(bar.extraSpacing == 54);
+    // A step shorter than the line adds nothing: rows never overlap.
+    MenuItem& line = rows.choice("Stereo", 1);
+    rows.step(line, 8);
+    CHECK(line.extraSpacing == 0);
+    // The settings pages write on the parchment, whose column keeps above its foot.
+    CHECK(f.definition.fitBottom > 0);
+}

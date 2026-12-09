@@ -572,7 +572,7 @@ TEST_CASE("promotion and hint digest bytes stay pinned after their scripts and w
                              "d75dc3408a49f0940d20926001a09b1961fd5d91f4461a85f0debc87dd203ea2");
     test::checkPinnedDigests("HintMenu", native(menu, resources),
                              captured(menu, menuSaved, resources),
-                             "b4be11972c05566e62e7bff42916fff844da73942e6e0f5f2287628b411e8c85",
-                             "f7a86eabd54019e312d542a5f9deed31383a1894ae30de49f9a9587935fc765f");
+                             "a21df872a5e69d31b661346ddf1ca183fb05c2c81c6884d724bb0d51dcd1fb59",
+                             "e8b6462a057c2225d39e7c4d266196896ab134a96c06de7a968a31f26101e36e");
 }
 } // namespace

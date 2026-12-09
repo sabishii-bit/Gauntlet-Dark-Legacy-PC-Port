@@ -70,7 +70,7 @@ struct MenuColors {
 struct MenuDefinition {
     template <class Visitor>
     friend void visitNativeState(Visitor& digest, const MenuDefinition& value) {
-        digest.template fields<38>(value);
+        digest.template fields<39>(value);
     }
     /** Shared parchment menu: red ink, purple selection glow, no instruction footer. */
     static MenuDefinition parchment();
@@ -124,6 +124,11 @@ struct MenuDefinition {
     /** The width the rows and the title must stay within, with a margin at either side: a
      * dialog's parchment, the screen. Rows wider than it shrink to fit; 0 asks nothing. */
     s32 fitWidth = 0;
+    /** The lowest the column's rows may reach: the end of a parchment's writing room. A
+     * column running past it shrinks, its rows and what stands between them alike, as far
+     * as `OptionMenu::kFitFloor` of its size; one still too long shows the rows that fit
+     * and scrolls. Rows placed by hand stay where they are put; 0 asks nothing. */
+    s32 fitBottom = 0;
     /** Pixels between the column's rows, besides each row's own spacing. */
     s32 rowGap = 0;
     /** A column centred (y -1) sits in the middle of the backdrop, under its title, rather
@@ -167,8 +172,8 @@ class OptionMenu {
         const auto& [definition, screen, open, backdropReleased, selection, scroll, time,
                      finishTimer, lineHeight, columnX, columnY, columnWidth, columnRight,
                      columnHeight, titleBottom, iconScale, backdrop, iconY, iconTimer, iconDrawY,
-                     iconRotation, bodyTop, itemAreas, alternateX, lastPointer, hoverPart,
-                     dragging, painter] = value;
+                     iconRotation, bodyTop, itemAreas, alternateX, lastPointer, hoverPart, dragging,
+                     painter] = value;
         static_cast<void>(painter);   // borrowed presentation, never simulation state
         static_cast<void>(iconScale); // drawn for this machine's own camera
         digest.values(definition, screen, open, backdropReleased, selection, scroll, time,
@@ -189,6 +194,10 @@ public:
     static constexpr s32 kIconOffsetX = -16;
     static constexpr s32 kGlowExpand = 2;
     static constexpr s32 kFitMargin = 16; ///< kept clear inside `fitWidth` at either side
+    /** How far a column shrinks to stay above `fitBottom` before it scrolls instead. */
+    static constexpr f32 kFitFloor = 0.75f;
+    /** SCROLL_A's curled foot, on a parchment 360 rows tall: nothing is written on it. */
+    static constexpr s32 kParchmentFoot = 32;
     static constexpr s32 kDialogRowGap = 10; ///< between a dialog's rows
     /** The lowest a row may stand under a title: the title's cell, by the painter's font. */
     s32 titleBottom() const { return m_titleBottom; }
@@ -280,6 +289,11 @@ private:
     s32 columnCount() const;
     /** Scrolls the window so the selection is in it. */
     void ensureVisible();
+    /** Measures the column at the definition's scale and puts it, the backdrop and the
+     * title's cell in their places. */
+    void placeColumn(const TextPainter& painter);
+    /** Keeps the column above the definition's `fitBottom`: smaller, then behind a window. */
+    void fitColumn(const TextPainter& painter);
     /** Lays the items' hit areas out for the window as it stands. */
     void layoutAreas(const TextPainter& painter);
     /** The bar's geometry: its x, the track and the thumb along it. */
@@ -325,7 +339,7 @@ private:
     std::vector<s32> m_alternateX;
     std::optional<Vec2> m_lastPointer;
     s32 m_hoverPart = 0;
-    bool m_dragging = false; ///< the bar's thumb follows the pointer while held
+    bool m_dragging = false;                ///< the bar's thumb follows the pointer while held
     const TextPainter* m_painter = nullptr; ///< borrowed while open, to lay the window out again
 };
 

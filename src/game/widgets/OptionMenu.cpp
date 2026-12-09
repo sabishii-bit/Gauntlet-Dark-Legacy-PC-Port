@@ -70,6 +70,7 @@ MenuDefinition MenuDefinition::parchment() {
     menu.backdropY = 8;
     menu.backdropWidth = 480;
     menu.backdropHeight = 360;
+    menu.fitBottom = menu.backdropY + menu.backdropHeight - OptionMenu::kParchmentFoot;
     return menu;
 }
 
@@ -91,6 +92,7 @@ MenuDefinition MenuDefinition::confirmation(std::string title, std::string no, s
     menu.fades = true;
     menu.prompts = false;
     menu.fitWidth = kBackdropWidth; // nothing written on the dialog runs off its parchment
+    menu.fitBottom = 0;             // its two rows stand in the middle of it
     menu.rowGap = OptionMenu::kDialogRowGap;
     menu.centreOnBackdrop = true; // the rows sit evenly under the title, or in the middle
     menu.items = {{std::move(no), 0}, {std::move(yes), 1}};
@@ -162,6 +164,24 @@ void OptionMenu::open(const MenuDefinition& definition, const TextPainter& paint
                 std::min(m_definition.titleScale, room / static_cast<f32>(titleWidth));
         }
     }
+    placeColumn(painter);
+    fitColumn(painter);
+    ensureVisible();
+    layoutAreas(painter);
+    // A lone passage sits about the column's middle; several run down from where they start.
+    m_bodyTop = m_definition.bodyY;
+    if (m_definition.bodyY < 0) {
+        s32 lines = 0;
+        for (const std::string& passage : m_definition.body) {
+            lines += lineCount(passage);
+        }
+        const s32 bodyHeight = lines * painter.lineHeight(m_definition.bodyScale);
+        m_bodyTop = m_columnY + m_columnHeight / 2 - bodyHeight / 2;
+    }
+    glideIcon(0);
+}
+
+void OptionMenu::placeColumn(const TextPainter& painter) {
     m_lineHeight = painter.lineHeight(m_definition.scale);
     m_columnHeight = 0;
     m_columnWidth = 0;
@@ -185,9 +205,9 @@ void OptionMenu::open(const MenuDefinition& definition, const TextPainter& paint
     const s32 height = m_definition.backdropHeight < 0 ? m_columnHeight + kBackdropMargin * 2
                                                        : m_definition.backdropHeight;
     const s32 x =
-        m_definition.backdropX < 0 ? screen.width / 2 - width / 2 : m_definition.backdropX;
+        m_definition.backdropX < 0 ? m_screen.width / 2 - width / 2 : m_definition.backdropX;
     const s32 y =
-        m_definition.backdropY < 0 ? screen.height / 2 - height / 2 : m_definition.backdropY;
+        m_definition.backdropY < 0 ? m_screen.height / 2 - height / 2 : m_definition.backdropY;
     m_backdrop = Rect{static_cast<f32>(x), static_cast<f32>(y), static_cast<f32>(width),
                       static_cast<f32>(height)};
     // A title on the backdrop takes its cell at the title margin; nothing is written over it.
@@ -196,7 +216,7 @@ void OptionMenu::open(const MenuDefinition& definition, const TextPainter& paint
 
     if (m_definition.y == -1) {
         s32 top = 0;
-        s32 bottom = screen.height;
+        s32 bottom = m_screen.height;
         if (m_definition.centreOnBackdrop && !m_definition.backdrop.empty()) {
             top = titled ? m_titleBottom : y;
             bottom = y + height;
@@ -225,19 +245,82 @@ void OptionMenu::open(const MenuDefinition& definition, const TextPainter& paint
         }
     }
     m_columnX = m_definition.x < 0 ? -(m_definition.x + m_columnWidth / 2) : m_definition.x;
-    ensureVisible();
-    layoutAreas(painter);
-    // A lone passage sits about the column's middle; several run down from where they start.
-    m_bodyTop = m_definition.bodyY;
-    if (m_definition.bodyY < 0) {
-        s32 lines = 0;
-        for (const std::string& passage : m_definition.body) {
-            lines += lineCount(passage);
-        }
-        const s32 bodyHeight = lines * painter.lineHeight(m_definition.bodyScale);
-        m_bodyTop = m_columnY + m_columnHeight / 2 - bodyHeight / 2;
+}
+
+void OptionMenu::fitColumn(const TextPainter& painter) {
+    const s32 limit = m_definition.fitBottom;
+    // Rows placed by hand stand where they are put.
+    if (limit <= 0 || !m_definition.itemPositions.empty() || columnCount() == 0) {
+        return;
     }
-    glideIcon(0);
+    // A column set at a place keeps its top as it shrinks; a centred one has the room from
+    // under the title, or the backdrop's top, down to the limit.
+    const auto bottom = [&] { return m_columnY + m_columnHeight; };
+    const auto raise = [&] {
+        if (m_definition.y < 0 && bottom() > limit) {
+            m_columnY = std::max({m_titleBottom, 0, limit - m_columnHeight});
+        }
+    };
+    raise();
+    if (bottom() <= limit) {
+        return;
+    }
+    const s32 top = m_definition.y < 0 ? std::max(m_titleBottom, 0) : m_columnY;
+    const s32 room = std::max(1, limit - top);
+    const f32 scale = m_definition.scale;
+    const f32 cursorScale = m_definition.cursorScale;
+    const s32 rowGap = m_definition.rowGap;
+    std::vector<s32> spacing;
+    spacing.reserve(m_definition.items.size());
+    for (const MenuItem& item : m_definition.items) {
+        spacing.push_back(item.extraSpacing);
+    }
+    const auto shrink = [&](f32 factor) {
+        m_definition.scale = scale * factor;
+        m_definition.cursorScale = cursorScale * factor;
+        m_definition.rowGap = static_cast<s32>(static_cast<f32>(rowGap) * factor);
+        for (usize i = 0; i < spacing.size(); ++i) {
+            m_definition.items[i].extraSpacing =
+                static_cast<s32>(static_cast<f32>(spacing[i]) * factor);
+        }
+        placeColumn(painter);
+        raise();
+    };
+    // Whole rows of pixels round a line's height: a size that should fit may yet be a row
+    // over, and is taken down a little further.
+    constexpr f32 kStep = 0.02f;
+    f32 factor =
+        std::max(kFitFloor, static_cast<f32>(room) / static_cast<f32>(std::max(1, m_columnHeight)));
+    shrink(factor);
+    while (bottom() > limit && factor > kFitFloor) {
+        factor = std::max(kFitFloor, factor - kStep);
+        shrink(factor);
+    }
+    if (bottom() <= limit) {
+        return;
+    }
+    // Still too long at its smallest: as many rows show as fit wherever the window stands.
+    const s32 column = columnCount();
+    const auto fits = [&](s32 rows) {
+        for (s32 first = 0; first + rows <= column; ++first) {
+            s32 height = 0;
+            for (s32 i = first; i < first + rows; ++i) {
+                height += m_lineHeight + m_definition.items[static_cast<usize>(i)].extraSpacing +
+                          (i + 1 < first + rows ? m_definition.rowGap : 0);
+            }
+            if (height > room) {
+                return false;
+            }
+        }
+        return true;
+    };
+    s32 rows = windowRows();
+    while (rows > 1 && !fits(rows)) {
+        --rows;
+    }
+    m_definition.visibleRows = rows;
+    placeColumn(painter);
+    raise();
 }
 
 void OptionMenu::layoutAreas(const TextPainter& painter) {

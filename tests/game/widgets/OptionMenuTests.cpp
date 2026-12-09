@@ -990,6 +990,117 @@ TEST_CASE("a two-choice row highlights only its active part and renders one chec
     verify(1);
 }
 
+TEST_CASE("a column running past the parchment's foot shrinks, and scrolls when that is not "
+          "enough",
+          "[game][menu][fit]") {
+    Fixture f;
+    // The full parchment keeps its curled foot clear; a dialog's two rows ask nothing.
+    CHECK(MenuDefinition::parchment().fitBottom == 8 + 360 - OptionMenu::kParchmentFoot);
+    CHECK(MenuDefinition::confirmation("T", "N", "Y").fitBottom == 0);
+    // Rows of a ten pixel line, each with forty more under it for a bar, from 100 down to a
+    // limit of 300: four are 200 tall.
+    const auto column = [](usize rows) {
+        MenuDefinition menu;
+        menu.x = 64;
+        menu.y = 100;
+        menu.fitBottom = 300;
+        for (usize i = 0; i < rows; ++i) {
+            menu.items.push_back({.text = "ROW", .code = static_cast<s32>(i), .extraSpacing = 40});
+        }
+        return menu;
+    };
+    const auto bottomOf = [&](usize row) {
+        return f.menu.itemY(row) + f.menu.lineHeight() +
+               f.menu.definition().items[row].extraSpacing;
+    };
+
+    SECTION("one that fits is left as asked") {
+        f.menu.open(column(4), f.painter, MenuScreen{});
+        CHECK(f.menu.definition().scale == 1.0f);
+        CHECK(f.menu.definition().items[0].extraSpacing == 40);
+        CHECK(f.menu.windowRows() == 4);
+        CHECK(bottomOf(3) == 300);
+    }
+    SECTION("one a little too long shrinks, its rows and what stands between them alike") {
+        f.menu.open(column(5), f.painter, MenuScreen{});
+        const MenuDefinition& fitted = f.menu.definition();
+        CHECK(fitted.scale < 1.0f);
+        CHECK(fitted.scale >= OptionMenu::kFitFloor);
+        CHECK(fitted.cursorScale == fitted.scale);
+        CHECK(f.menu.lineHeight() < 10);
+        for (const MenuItem& item : fitted.items) {
+            CHECK(item.extraSpacing < 40);
+            CHECK(item.extraSpacing >= 30);
+        }
+        // Every row shows, from where the column was put down to no lower than the limit.
+        CHECK(f.menu.windowRows() == 5);
+        CHECK(f.menu.itemY(0) == 100);
+        CHECK(bottomOf(4) <= 300);
+        CHECK(bottomOf(4) > 300 - 20);
+        for (usize row = 0; row < 5; ++row) {
+            CHECK(f.menu.shown(row));
+        }
+    }
+    SECTION("one far too long stops shrinking at the floor and scrolls") {
+        f.menu.open(column(9), f.painter, MenuScreen{});
+        const MenuDefinition& fitted = f.menu.definition();
+        CHECK(fitted.scale == OptionMenu::kFitFloor);
+        CHECK(fitted.items[0].extraSpacing == 30);
+        // Rows of 7 and 30: five fit the 200 of room.
+        const s32 rows = f.menu.windowRows();
+        CHECK(rows == 200 / (f.menu.lineHeight() + 30));
+        CHECK(rows < 9);
+        CHECK(fitted.visibleRows == rows);
+        CHECK(bottomOf(static_cast<usize>(rows) - 1) <= 300);
+        CHECK_FALSE(f.menu.shown(static_cast<usize>(rows)));
+        // The window follows the arrow to the last row, which stands above the limit too.
+        for (s32 step = 0; step < 8; ++step) {
+            f.menu.update(pressed(false, true, false, false), 1);
+        }
+        CHECK(f.menu.selection() == 8);
+        CHECK(f.menu.shown(8));
+        CHECK_FALSE(f.menu.shown(0));
+        CHECK(bottomOf(8) <= 300);
+        CHECK(f.menu.itemY(static_cast<usize>(f.menu.scroll())) == 100);
+    }
+    SECTION("a window asked for is kept when it fits, and cut when it does not") {
+        auto menu = column(9);
+        menu.visibleRows = 3;
+        f.menu.open(menu, f.painter, MenuScreen{});
+        CHECK(f.menu.definition().scale == 1.0f);
+        CHECK(f.menu.windowRows() == 3);
+        menu.visibleRows = 8;
+        f.menu.open(menu, f.painter, MenuScreen{});
+        CHECK(f.menu.windowRows() < 8);
+        CHECK(bottomOf(static_cast<usize>(f.menu.windowRows()) - 1) <= 300);
+    }
+    SECTION("a centred column is raised under its title before it shrinks") {
+        auto menu = column(4);
+        menu.y = -1; // centred on a 384 screen it would end at 292; five rows, at 317
+        menu.items.push_back({.text = "ROW", .code = 4, .extraSpacing = 40});
+        f.menu.open(menu, f.painter, MenuScreen{});
+        CHECK(f.menu.definition().scale == 1.0f);
+        CHECK(f.menu.itemY(0) == 50);
+        CHECK(bottomOf(4) == 300);
+    }
+    SECTION("rows placed by hand stay where they are put") {
+        auto menu = column(9);
+        for (usize i = 0; i < menu.items.size(); ++i) {
+            menu.itemPositions.emplace_back(64.0f, 100.0f + 50.0f * static_cast<f32>(i));
+        }
+        f.menu.open(menu, f.painter, MenuScreen{});
+        CHECK(f.menu.definition().scale == 1.0f);
+        CHECK(f.menu.itemY(8) == 500);
+    }
+    SECTION("no limit asks nothing") {
+        auto menu = column(9);
+        menu.fitBottom = 0;
+        f.menu.open(menu, f.painter, MenuScreen{});
+        CHECK(f.menu.definition().scale == 1.0f);
+        CHECK(f.menu.windowRows() == 9);
+    }
+}
+
 TEST_CASE("rows and a title wider than the width a menu is given shrink to fit inside it",
           "[game][menu][fit]") {
     Fixture f;
