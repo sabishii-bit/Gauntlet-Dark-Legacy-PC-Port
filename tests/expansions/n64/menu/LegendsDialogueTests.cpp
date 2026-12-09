@@ -22,6 +22,7 @@
 #include "TestSupport.h"
 #include "expansions/n64/formats/LegendsN64Font.h"
 #include "expansions/n64/formats/LegendsN64Text.h"
+#include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/n64/hud/LegendsN64Frame.h"
 #include "expansions/n64/level/LegendsSumner.h"
 #include "expansions/n64/menu/LegendsDialogue.h"
@@ -63,8 +64,9 @@ void put32(std::vector<u8>& bytes, usize at, u32 value) {
     put16(bytes, at + 2, static_cast<u16>(value));
 }
 
-/** A hud/objects.wad holding only the dialogue's 64x32 TEXTSCROLL, white I4 texels. */
-std::vector<u8> scrollArchive() {
+/** A hud/objects.wad holding only the dialogue's 64x32 TEXTSCROLL, white I4 texels; `torn`
+ * columns at either side are left unpainted, as the picture's torn sides are. */
+std::vector<u8> scrollArchive(usize torn = 0) {
     constexpr usize kHeader = 8;
     constexpr usize kName = 32;
     constexpr usize kLoader = 48;
@@ -85,6 +87,16 @@ std::vector<u8> scrollArchive() {
     put32(bytes, kLoader, 0xDF000000); // the load display list ends at once
     std::fill(bytes.begin() + static_cast<std::ptrdiff_t>(kPixels),
               bytes.begin() + static_cast<std::ptrdiff_t>(kDirectory), u8{0xff});
+    // Two texels a byte, the left one in the high four bits.
+    constexpr usize kColumns = 64;
+    for (usize row = 0; row < 32; ++row) {
+        for (usize column = 0; column < kColumns; ++column) {
+            if (column < torn || column >= kColumns - torn) {
+                u8& pair = bytes[kPixels + row * (kColumns / 2) + column / 2];
+                pair &= column % 2 == 0 ? u8{0x0f} : u8{0xf0};
+            }
+        }
+    }
     const std::array<std::string_view, 4> tags{"TXHD", "NAME", "TXLD", "TEXR"};
     const std::array<usize, 4> offsets{kHeader, kName, kLoader, kPixels};
     const std::array<usize, 4> counts{1, kLoader - kName, kPixels - kLoader, kPixelBytes};
@@ -97,8 +109,9 @@ std::vector<u8> scrollArchive() {
     return bytes;
 }
 
-/** A native root with the synthetic font and scroll, and the topic title font when asked. */
-std::filesystem::path syntheticRoot(std::string_view name, bool titleFont) {
+/** A native root with the synthetic font and scroll, and the topic title font when asked; the
+ * scroll's sides `torn` columns unpainted. */
+std::filesystem::path syntheticRoot(std::string_view name, bool titleFont, usize torn = 0) {
     const auto root = test::scratchDirectory(name);
     std::filesystem::create_directories(root / "Font");
     std::filesystem::create_directories(root / "hud");
@@ -106,7 +119,7 @@ std::filesystem::path syntheticRoot(std::string_view name, bool titleFont) {
     if (titleFont) {
         writeFile(root / "Font/bigfont.fnt", smallFont());
     }
-    writeFile(root / "hud/objects.wad", scrollArchive());
+    writeFile(root / "hud/objects.wad", scrollArchive(torn));
     return root;
 }
 
@@ -414,6 +427,46 @@ TEST_CASE("the N64 topic scroll, title and rows take the N64's frame, and only t
     CHECK(device.draws.back().vertices == expected.draws.front().vertices);
 }
 
+TEST_CASE("a list's row longer than the N64's own widens the scroll until it stands on the "
+          "picture's paint",
+          "[legends][n64-dialogue]") {
+    test::FakeRenderDevice device;
+    LegendsDialogue style;
+    // Eight columns of the picture's 64 are torn away at either side; filtering fades the
+    // ninth, so nine in 64 of a scroll's width are unpainted at each.
+    REQUIRE(style.load(device, syntheticRoot("n64-dialogue-torn", true, 8)));
+    using Frame = LegendsN64Frame;
+    constexpr s32 kNativeMargin = 30;
+    const auto widthOf = [](const MenuDefinition& menu) {
+        return static_cast<f32>(menu.backdropWidth) / Frame::kColumn;
+    };
+    // A row of fifty letters is 200 columns. The N64's margin would leave a 260-column scroll
+    // painted over 187 of them; a list's scroll is 280, painted over 201.
+    const std::array rows{MenuItem{.text = "AAA", .code = 0},
+                          MenuItem{.text = letters(50), .code = 1}};
+    const auto topics = style.nativeTopics("A", rows);
+    const auto list = style.nativeChoices("A", rows);
+    REQUIRE(topics);
+    REQUIRE(list);
+    CHECK(widthOf(*topics) == Catch::Approx(200 + 2 * kNativeMargin).margin(1));
+    CHECK(widthOf(*list) == Catch::Approx(280).margin(1));
+    CHECK(widthOf(*list) * (1 - 2 * 9.0f / 64) >= 200);
+    // It widens about the frame's middle column, and nothing else moves.
+    CHECK(list->backdropX < topics->backdropX);
+    CHECK(list->backdropY == topics->backdropY);
+    CHECK(list->backdropHeight == topics->backdropHeight);
+    CHECK(list->itemPositions == topics->itemPositions);
+    CHECK(list->scale == topics->scale);
+    // Rows the N64's margin holds leave a list as the topics are.
+    const std::array few{MenuItem{.text = "A", .code = 0}, MenuItem{.text = "AAA", .code = 1}};
+    const auto fewTopics = style.nativeTopics("A", few);
+    const auto fewList = style.nativeChoices("A", few);
+    REQUIRE(fewTopics);
+    REQUIRE(fewList);
+    CHECK(fewList->backdropX == fewTopics->backdropX);
+    CHECK(fewList->backdropWidth == fewTopics->backdropWidth);
+}
+
 TEST_CASE("N64 native popup uses its font and three-piece modal through shared paging",
           "[legends][assets][dialogue][native-dialogue]") {
     const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";
@@ -648,6 +701,37 @@ TEST_CASE("N64 Sumner's gateway row and his list of places stand whole on his ow
     CHECK(list.definition().backdrop == "TEXTSCROLL");
     CHECK_FALSE(list.definition().showCursor);
     checkWhole(list);
+    // Its longest row, longer than any the N64 wrote, stands on what the scroll's picture
+    // paints of its rows: none of it hangs over a torn side.
+    const auto pictures = formats::decodeLegendsN64Textures(readFile(root / "hud/objects.wad"));
+    const auto picture =
+        std::ranges::find(pictures, std::string{"TEXTSCROLL"}, &formats::LegendsN64Texture::name);
+    REQUIRE(picture != pictures.end());
+    const Rect scroll = list.backdropArea();
+    for (usize i = 0; i < list.definition().items.size(); ++i) {
+        CAPTURE(i, list.definition().items[i].text);
+        const Rect row = list.itemArea(i);
+        const auto texelRow = [&](f32 y) {
+            return std::clamp(static_cast<s32>((y - scroll.y) / scroll.height *
+                                               static_cast<f32>(picture->height)),
+                              0, static_cast<s32>(picture->height) - 1);
+        };
+        for (s32 y = texelRow(row.y); y <= texelRow(row.y + row.height - 1); ++y) {
+            const std::span<const u8> texels = picture->image.row(static_cast<u32>(y));
+            s32 first = picture->width;
+            s32 last = -1;
+            for (s32 x = 0; x < picture->width; ++x) {
+                if (texels[static_cast<usize>(x) * 4 + 3] >= 128) {
+                    first = std::min(first, x);
+                    last = x;
+                }
+            }
+            CAPTURE(y, first, last);
+            const f32 texel = scroll.width / static_cast<f32>(picture->width);
+            CHECK(row.x >= scroll.x + static_cast<f32>(first) * texel);
+            CHECK(row.x + row.width <= scroll.x + static_cast<f32>(last + 1) * texel);
+        }
+    }
     Canvas canvas;
     canvas.begin(device, Mat4{1});
     device.draws.clear();

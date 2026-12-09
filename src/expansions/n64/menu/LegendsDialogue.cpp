@@ -63,6 +63,8 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
     m_fontSheet.reset();
     m_titleFontSheet.reset();
     m_scroll.reset();
+    m_scrollPaint.clear();
+    m_scrollColumns = 0;
     m_menuTextures = {};
     const AssetLocator files{nativeRoot};
     const auto font = files.find("Font/glfm3.fnt");
@@ -86,6 +88,22 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
         m_scroll = device.createTexture(
             {scroll->width, scroll->height, TextureFilter::Linear, TextureWrap::ClampToEdge},
             scroll->image.pixels);
+        // What each row of the picture paints, for the lists that must stand clear of its torn
+        // sides: a texel counts from half strength.
+        constexpr u8 kPainted = 128;
+        m_scrollColumns = scroll->width;
+        m_scrollPaint.assign(scroll->height, {});
+        for (u32 y = 0; y < scroll->height; ++y) {
+            const std::span<const u8> row = scroll->image.row(y);
+            PaintedRow& painted = m_scrollPaint[y];
+            painted.first = m_scrollColumns;
+            for (s32 x = 0; x < m_scrollColumns; ++x) {
+                if (row[static_cast<usize>(x) * 4 + 3] >= kPainted) {
+                    painted.first = std::min(painted.first, x);
+                    painted.last = x;
+                }
+            }
+        }
         m_text.setFont(&m_font, m_fontSheet.get());
         m_menuTextures.backdrop = m_scroll.get();
     } catch (const std::exception& error) {
@@ -123,8 +141,40 @@ void LegendsDialogue::drawCeremonyCaption(Canvas& canvas, std::string_view text,
                      static_cast<u8>(std::clamp(opacity, 0.0f, 1.0f) * 255))});
 }
 
+f32 LegendsDialogue::unpaintedShare(f32 top, f32 bottom) const {
+    constexpr f32 kNothing = 0.5f;
+    if (m_scrollPaint.empty() || m_scrollColumns <= 0) {
+        return 0;
+    }
+    const auto rows = static_cast<f32>(m_scrollPaint.size());
+    const auto last = static_cast<s32>(m_scrollPaint.size()) - 1;
+    const s32 from = std::clamp(static_cast<s32>(std::floor(top * rows)), 0, last);
+    const s32 to = std::clamp(static_cast<s32>(std::ceil(bottom * rows)) - 1, from, last);
+    s32 unpainted = 0;
+    for (s32 y = from; y <= to; ++y) {
+        const PaintedRow& row = m_scrollPaint[static_cast<usize>(y)];
+        if (row.last < row.first) {
+            return kNothing;
+        }
+        // Filtering fades the picture's edge over the texel it stands in: that one too.
+        unpainted = std::max({unpainted, row.first + 1, m_scrollColumns - row.last});
+    }
+    return std::min(kNothing, static_cast<f32>(unpainted) / static_cast<f32>(m_scrollColumns));
+}
+
 std::optional<MenuDefinition>
 LegendsDialogue::nativeTopics(std::string_view title, std::span<const MenuItem> topics) const {
+    return topicMenu(title, topics, false);
+}
+
+std::optional<MenuDefinition>
+LegendsDialogue::nativeChoices(std::string_view title, std::span<const MenuItem> choices) const {
+    return topicMenu(title, choices, true);
+}
+
+std::optional<MenuDefinition> LegendsDialogue::topicMenu(std::string_view title,
+                                                         std::span<const MenuItem> topics,
+                                                         bool onPaint) const {
     if (!m_text.ready() || !m_titleText.ready() || !m_scroll || topics.empty()) {
         return {};
     }
@@ -142,11 +192,29 @@ LegendsDialogue::nativeTopics(std::string_view title, std::span<const MenuItem> 
     // The halves are whole native pixels, and so is the top: e0041ae8 truncates it to its row.
     const s32 halfContentHeight = contentHeight / 2;
     const s32 halfWidth = width / 2;
+    // The N64's own rows are short enough for its margin. One longer would hang over the
+    // scroll's torn sides, which the stretch widens with the scroll: the margin grows until
+    // every row stands on what the picture paints of the rows it is written on.
+    s32 margin = kMarginColumns;
+    if (onPaint) {
+        constexpr f32 kMostUnpainted = 0.4f; // past this no width would do
+        const auto scrollHeight = static_cast<f32>(contentHeight + kMarginRows * 2);
+        for (usize i = 0; i < topics.size(); ++i) {
+            const auto rowTop =
+                static_cast<f32>(kMarginRows + titleHeight + static_cast<s32>(i) * rowHeight);
+            const f32 share = std::min(
+                kMostUnpainted,
+                unpaintedShare(rowTop / scrollHeight,
+                               (rowTop + static_cast<f32>(m_font.height())) / scrollHeight));
+            const auto rowWidth = static_cast<f32>(m_text.measure(topics[i].text, 1));
+            const f32 scrollWidth = rowWidth / (1 - 2 * share);
+            margin = std::max(margin, static_cast<s32>(std::ceil(scrollWidth / 2)) - halfWidth);
+        }
+    }
     const f32 top = std::trunc(LegendsN64Frame::kHeight * kTopicsShare / 2 -
                                static_cast<f32>(halfContentHeight));
-    const Vec2 corner =
-        LegendsN64Frame::toCanvas({kFrameMiddle - static_cast<f32>(halfWidth + kMarginColumns),
-                                   top - static_cast<f32>(kMarginRows)});
+    const Vec2 corner = LegendsN64Frame::toCanvas(
+        {kFrameMiddle - static_cast<f32>(halfWidth + margin), top - static_cast<f32>(kMarginRows)});
     MenuDefinition result;
     result.items.assign(topics.begin(), topics.end());
     result.scale = kTopicGlyphScale;
@@ -155,8 +223,8 @@ LegendsDialogue::nativeTopics(std::string_view title, std::span<const MenuItem> 
     result.backdrop = "TEXTSCROLL";
     result.backdropX = static_cast<s32>(corner.x);
     result.backdropY = static_cast<s32>(corner.y);
-    result.backdropWidth = static_cast<s32>(static_cast<f32>((halfWidth + kMarginColumns) * 2) *
-                                            LegendsN64Frame::kColumn);
+    result.backdropWidth =
+        static_cast<s32>(static_cast<f32>((halfWidth + margin) * 2) * LegendsN64Frame::kColumn);
     result.backdropHeight =
         static_cast<s32>(static_cast<f32>(contentHeight + kMarginRows * 2) * LegendsN64Frame::kRow);
     const auto middle = static_cast<f32>(canvasMiddle());

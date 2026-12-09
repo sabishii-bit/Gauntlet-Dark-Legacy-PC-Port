@@ -2,7 +2,10 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string_view>
+#include <vector>
 
 #include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
@@ -29,6 +32,11 @@ public:
     const MenuTextures* menuTextures() const override { return &m_menuTextures; }
     std::optional<MenuDefinition> nativeTopics(std::string_view title,
                                                std::span<const MenuItem> topics) const override;
+    /** The port's own lists, whose rows may be longer than any the N64 wrote: laid out as the
+     * topics are, on a scroll widened until each row stands on what the picture paints of
+     * it, clear of its torn sides. */
+    std::optional<MenuDefinition> nativeChoices(std::string_view title,
+                                                std::span<const MenuItem> choices) const override;
     bool drawTopicsBackdrop(Canvas& canvas, const OptionMenu& menu,
                             std::string_view title) const override;
     /** e086098c's automatic Tower captions, distinct from modal scrolls; the
@@ -45,6 +53,19 @@ public:
               u8 promptAlpha) const override;
 
 private:
+    /** The topic menu's layout; `onPaint` widens the scroll's margins for rows its torn sides
+     * would leave hanging. */
+    std::optional<MenuDefinition> topicMenu(std::string_view title,
+                                            std::span<const MenuItem> topics, bool onPaint) const;
+    /** The share of the scroll's width left unpainted at its worse side, over the rows between
+     * the shares `top` and `bottom` of its height; a half where nothing is painted at all. */
+    f32 unpaintedShare(f32 top, f32 bottom) const;
+
+    /** The first and last columns a row of the scroll's picture paints. */
+    struct PaintedRow {
+        s32 first = 0;
+        s32 last = -1;
+    };
     /** e00717a0's wrap for its 350-wide long-page scroll, the last of the wraps at e00ac0cc. */
     static constexpr s32 kWrap = 240;
     BitmapFont m_font;
@@ -52,6 +73,8 @@ private:
     std::unique_ptr<Texture> m_fontSheet;
     std::unique_ptr<Texture> m_titleFontSheet;
     std::unique_ptr<Texture> m_scroll;
+    std::vector<PaintedRow> m_scrollPaint; ///< a row of the scroll's picture each
+    s32 m_scrollColumns = 0;
     TextPainter m_text;
     TextPainter m_titleText;
     MenuTextures m_menuTextures;
