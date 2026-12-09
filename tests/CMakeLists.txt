@@ -158,6 +158,7 @@ add_executable(tests
     game/app/ConsoleRosterTests.cpp
     game/app/OnlineConsoleCommandsTests.cpp
     game/app/ViewConsoleCommandsTests.cpp
+    game/app/RumbleConsoleCommandTests.cpp
     game/app/InspectConsoleFormTests.cpp
     game/app/PartyCountCommandTests.cpp
     game/app/ProfileConsoleCommandsTests.cpp

@@ -147,6 +147,8 @@ add_library(game STATIC
     app/OnlineConsoleCommands.cpp
     app/ViewConsoleCommands.h
     app/ViewConsoleCommands.cpp
+    app/RumbleConsoleCommand.h
+    app/RumbleConsoleCommand.cpp
     app/InspectConsoleForm.h
     app/InspectConsoleForm.cpp
     app/PartyCountCommand.h

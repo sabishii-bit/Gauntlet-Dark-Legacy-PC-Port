@@ -11,6 +11,7 @@
 #include "game/app/ConsoleActionRoute.h"
 #include "game/app/ConsoleRoster.h"
 #include "game/app/Gauntlet.h"
+#include "game/app/RumbleConsoleCommand.h"
 #include "game/characters/CharacterSave.h"
 #include "game/console/ConsolePolicy.h"
 #include "game/console/NoclipMotion.h"
@@ -77,6 +78,14 @@ void Gauntlet::setUpConsole() {
                           [this](ConsoleHost& host, ConsoleListings& listings) {
                               registerLegendsConsole(host, listings);
                           });
+    // This machine's own devices, outside the roster the shared console's wire counts.
+    registerRumbleConsoleCommand(m_console.host(),
+                                 {.config = [this]() -> const GameConfig& { return m_config; },
+                                  .input = [this]() -> const Input& { return input(); },
+                                  .pulse =
+                                      [this](s32 pad, u16 low, u16 high, u32 milliseconds) {
+                                          return window().rumble(pad, low, high, milliseconds, 1);
+                                      }});
 }
 
 ConsoleSession Gauntlet::consoleSession() const {
