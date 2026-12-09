@@ -54,6 +54,22 @@ s32 stageOrder(s32 world, s32 stage) {
     return (realm << 8) | (stage + 1);
 }
 
+/** The wings TowerInit (8c065860) finds open, a bit each by realmOf: the first always, the next
+ * three by their gates' obelisks, the battlefield's by the first shard won from Skorne. */
+u32 openRealms(const LegendsProgress& progress) {
+    u32 realms = 1;
+    constexpr std::array<u64, 3> kObelisks{0x38, 7, 0x1c0};
+    for (usize i = 0; i < kObelisks.size(); ++i) {
+        if ((progress.obelisks & kObelisks[i]) == kObelisks[i]) {
+            realms |= 1U << (i + 1);
+        }
+    }
+    if ((progress.shards & 0x20) != 0) {
+        realms |= 1U << 5;
+    }
+    return realms;
+}
+
 bool finite(Vec3 point) {
     return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
 }
@@ -143,16 +159,7 @@ bool LegendsDreamcastPortalPolicy::allows(std::string_view map,
     if (realm < 0) {
         return false;
     }
-    u32 realms = 1;
-    constexpr std::array<u64, 3> kObelisks{0x38, 7, 0x1c0};
-    for (usize i = 0; i < kObelisks.size(); ++i) {
-        if ((progress.obelisks & kObelisks[i]) == kObelisks[i]) {
-            realms |= 1U << (i + 1);
-        }
-    }
-    if ((progress.shards & 0x20) != 0) {
-        realms |= 1U << 5;
-    }
+    const u32 realms = openRealms(progress);
     s32 completed = 0;
     for (const auto& stage : m_stages) {
         if (progress.hasCompleted(stage.map)) {
@@ -166,6 +173,30 @@ bool LegendsDreamcastPortalPolicy::allows(std::string_view map,
             (destination->order <= completed + 1 || (destination->order & 255) == 1)) ||
            (destination->world == 5 && (progress.shards & 0x1e) == 0x1e) ||
            (destination->world == 6 && (progress.runestones & 0x91fff) == 0x91fff);
+}
+
+usize LegendsDreamcastPortalPolicy::towerEntrance(std::string_view left,
+                                                  const LegendsProgress& progress) const {
+    const auto* stage = find(left);
+    if (stage == nullptr) {
+        return 0;
+    }
+    /** A wing's world, the stage of it that comes back to the hall, and the wing's entrance. */
+    struct Wing {
+        s32 world = 0;
+        s32 last = 0;
+        usize entrance = 0;
+    };
+    constexpr std::array<Wing, 6> kWings{
+        {{1, 4, 2}, {7, 4, 2}, {2, 5, 1}, {3, 4, 4}, {4, 4, 5}, {8, 2, 3}}};
+    const s32 realm = realmOf(stage->world);
+    for (const Wing& wing : kWings) {
+        if (wing.world == stage->world && wing.last != stage->stage && realm >= 0 &&
+            (openRealms(progress) & (1U << realm)) != 0) {
+            return wing.entrance;
+        }
+    }
+    return 0;
 }
 
 std::optional<LegendsDreamcastPortal>

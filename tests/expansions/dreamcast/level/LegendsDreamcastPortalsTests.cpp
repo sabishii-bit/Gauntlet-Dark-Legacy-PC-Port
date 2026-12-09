@@ -108,6 +108,60 @@ TEST_CASE("Dreamcast portal policy follows its own realm gates and stage orderin
     CHECK_FALSE(policy.allows("mount1", progress));
 }
 
+TEST_CASE("the Dreamcast Tower stands a returning party at the entrance of the wing it left",
+          "[legends][dreamcast-portals][tower-return]") {
+    LegendsDreamcastPortalPolicy policy;
+    policy.addWorld(roster(1, std::array<std::string_view, 5>{"A1", "A2", "A3", "A4", "A5"}));
+    policy.addWorld(roster(2, std::array<std::string_view, 6>{"B1", "B2", "B3", "B4", "B5", "B6"}));
+    policy.addWorld(roster(3, std::array<std::string_view, 5>{"C1", "C2", "C3", "C4", "C5"}));
+    policy.addWorld(roster(4, std::array<std::string_view, 5>{"D1", "D2", "D3", "D4", "D5"}));
+    policy.addWorld(roster(5, std::array<std::string_view, 2>{"E1", "E2"}));
+    policy.addWorld(roster(6, std::array<std::string_view, 2>{"F1", "F2"}));
+    policy.addWorld(roster(7, std::array<std::string_view, 5>{"G1", "G2", "G3", "G4", "G5"}));
+    policy.addWorld(roster(8, std::array<std::string_view, 4>{"H1", "H2", "H3", "H4"}));
+
+    // The mountain's wing is always open; its last stage comes back to the hall.
+    LegendsProgress progress;
+    CHECK(policy.towerEntrance("levelb1", progress) == 1);
+    CHECK(policy.towerEntrance("LEVELB5", progress) == 1);
+    CHECK(policy.towerEntrance("levelb6", progress) == 0);
+    // A wing still shut stands the party in the hall.
+    for (const auto* const shut : {"levela1", "levelg1", "levelc1", "leveld1", "levelh1"}) {
+        CAPTURE(shut);
+        CHECK(policy.towerEntrance(shut, progress) == 0);
+    }
+    // Each gate's obelisks open its wing: the castle and the town share one.
+    progress.obelisks = 0x38;
+    CHECK(policy.towerEntrance("levela1", progress) == 2);
+    CHECK(policy.towerEntrance("levelg4", progress) == 2);
+    CHECK(policy.towerEntrance("levela5", progress) == 0);
+    CHECK(policy.towerEntrance("levelg5", progress) == 0);
+    CHECK(policy.towerEntrance("levelc1", progress) == 0);
+    progress.obelisks = 0x7;
+    CHECK(policy.towerEntrance("levelc4", progress) == 4);
+    CHECK(policy.towerEntrance("levelc5", progress) == 0);
+    CHECK(policy.towerEntrance("levela1", progress) == 0);
+    progress.obelisks = 0x1c0;
+    CHECK(policy.towerEntrance("leveld2", progress) == 5);
+    CHECK(policy.towerEntrance("leveld5", progress) == 0);
+    // The battlefield's opens with the first shard won from Skorne.
+    progress.obelisks = 0x1ff;
+    CHECK(policy.towerEntrance("levelh1", progress) == 0);
+    progress.shards = 0x20;
+    CHECK(policy.towerEntrance("levelh1", progress) == 3);
+    CHECK(policy.towerEntrance("levelh4", progress) == 3);
+    CHECK(policy.towerEntrance("levelh3", progress) == 0);
+    // The temple and the underworld are entered from the hall, and come back to it.
+    progress.shards = ~u64{0};
+    progress.runestones = ~u64{0};
+    CHECK(policy.towerEntrance("levele1", progress) == 0);
+    CHECK(policy.towerEntrance("levelf2", progress) == 0);
+    // So does a stage the Tower does not know.
+    CHECK(policy.towerEntrance("levelz1", progress) == 0);
+    CHECK(policy.towerEntrance("../levelb1", progress) == 0);
+    CHECK(policy.towerEntrance("", progress) == 0);
+}
+
 TEST_CASE("Dreamcast malformed portal metadata is rejected atomically",
           "[legends][dreamcast-portals]") {
     LegendsDreamcastPortalPolicy policy;

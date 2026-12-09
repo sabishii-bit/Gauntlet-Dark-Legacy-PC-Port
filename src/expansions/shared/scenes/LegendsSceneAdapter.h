@@ -46,6 +46,7 @@
 #include "expansions/shared/level/LegendsGates.h"
 #include "expansions/shared/level/LegendsItems.h"
 #include "expansions/shared/level/LegendsPortalVisitor.h"
+#include "expansions/shared/level/LegendsTowerSections.h"
 #include "game/combat/CombatArenaTarget.h"
 #include "game/level/ImportedActors.h"
 #include "game/level/ImportedGenerators.h"
@@ -87,6 +88,14 @@ public:
     void faceDreamcastSumner(f32 yaw);
     void cueDreamcastBossArena(Vec3 boss);
     const LegendsProgress& partyProgress() const { return m_partyProgress; }
+    /** The places this tower stands an arriving party, the hall's first, of a map whose
+     * entrances are `starts`; none outside a tower. */
+    std::vector<LegendsTowerSection>
+    towerSections(std::span<const formats::LegendsMapStart> starts) const;
+    /** Which of towerSections() a party holding `held` among it stands in when it comes back
+     * from the stage `left`, by the native tower's own rule: that stage's wing while it is open
+     * to the party, else the hall, the first. */
+    usize towerSection(std::string_view left, const LegendsProgress& held) const;
     const LegendsTowerCeremony* towerCeremony() const {
         return m_towerCeremony ? &*m_towerCeremony : nullptr;
     }

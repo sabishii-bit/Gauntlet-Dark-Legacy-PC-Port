@@ -349,6 +349,36 @@ TEST_CASE("a scenario can stage pending tower promotions", "[game][scenario][pro
     REQUIRE_THROWS_AS(Scenario::fromJson(R"({"party":[{"promotedLevel":0}]})"), FormatError);
 }
 
+TEST_CASE("a scenario can visit another game's map from the tower, as if back from a stage",
+          "[game][scenario][visit]") {
+    const auto scenario = Scenario::fromJson(R"({"party":[{"level":30,"promotedLevel":29}],
+        "visit":{"map":"tower2","from":"castle1","obelisks":[0,1,2],"shards":[5]}})");
+    REQUIRE(scenario.visit);
+    CHECK(scenario.visit->map == "tower2");
+    CHECK(scenario.visit->from == "castle1");
+    CHECK(scenario.visit->obelisks == std::vector<s32>{0, 1, 2});
+    CHECK(scenario.visit->shards == std::vector<s32>{5});
+    // The stage come back from and the relics held are optional; the map is not.
+    const auto plain = Scenario::fromJson(R"({"party":[{}],"visit":{"map":"levelt1"}})");
+    REQUIRE(plain.visit);
+    CHECK(plain.visit->from.empty());
+    CHECK(plain.visit->obelisks.empty());
+    CHECK_FALSE(Scenario::fromJson(R"({"party":[{}]})").visit);
+    REQUIRE_THROWS_AS(Scenario::fromJson(R"({"party":[{}],"visit":{}})"), FormatError);
+    // A visit leaves from the tower: not from a level, nor from the shop.
+    REQUIRE_THROWS_AS(Scenario::fromJson(R"({"party":[{}],"level":"G1","visit":{"map":"tower2"}})"),
+                      FormatError);
+    REQUIRE_THROWS_AS(
+        Scenario::fromJson(R"({"party":[{}],"screen":"shop","visit":{"map":"tower2"}})"),
+        FormatError);
+    REQUIRE_THROWS_AS(
+        Scenario::fromJson(R"({"party":[{}],"visit":{"map":"tower2","obelisks":[64]}})"),
+        FormatError);
+    REQUIRE_THROWS_AS(
+        Scenario::fromJson(R"({"party":[{}],"visit":{"map":"tower2","shards":[-1]}})"),
+        FormatError);
+}
+
 TEST_CASE("a scenario describes a party, where it stands and whether it is welcomed",
           "[game][scenario]") {
     const Scenario scenario = Scenario::fromJson(R"({

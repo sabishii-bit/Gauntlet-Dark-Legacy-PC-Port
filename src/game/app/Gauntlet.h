@@ -74,6 +74,7 @@ namespace gdl::game {
 
 struct LegendsAdviceState;
 struct LegendsOpening;
+struct ScenarioVisit;
 
 /** The game: owns the top-level game flow and drives the engine each frame. */
 class Gauntlet final : public Application {
@@ -254,6 +255,10 @@ private:
     /** Takes the party through Sumner's gateway to the tower of `world`, a Legends campaign's,
      * once the departure covers the view; false, with a log line, when it does not open. */
     bool openGatewayWorld(u8 world);
+    /** Opens the map a scenario visits from the tower it has just opened, its party holding
+     * what the visit gives it; false, with the reason logged, when the map is not installed
+     * or cannot be opened. */
+    bool openScenarioVisit(const ScenarioVisit& visit);
     /** Takes the party home through Sumner's gateway: Dark Legacy's Tower opens afresh and the
      * visit to the Legends campaigns is over; false, with a log line, when the Tower does not
      * open, the party staying where it stood. */

@@ -28,6 +28,7 @@
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsMapCatalog.h"
 #include "game/app/Gauntlet.h"
+#include "game/app/Scenario.h"
 #include "game/console/ConsoleHost.h"
 #include "game/console/ConsoleListings.h"
 #include "game/tower/TowerGateways.h"
@@ -64,6 +65,29 @@ bool Gauntlet::GatewayRouting::depart(const GatewayDestination& destination) {
         m_unopened.push_back(*destination.world);
     }
     return false;
+}
+
+bool Gauntlet::openScenarioVisit(const ScenarioVisit& visit) {
+    const auto found = findLegendsMap(visit.map, std::nullopt);
+    if (!found) {
+        log::error("Scenario: no installed Legends map is named {}", visit.map);
+        return false;
+    }
+    auto party = m_play->scene.party();
+    for (PartyMember& member : party) {
+        LegendsProgress& progress = member.save.progress().legendsProgress(found->first);
+        for (const s32 obelisk : visit.obelisks) {
+            progress.add(LegendsRelic::Obelisk, obelisk);
+        }
+        for (const s32 shard : visit.shards) {
+            progress.add(LegendsRelic::Shard, shard);
+        }
+    }
+    return openLegendsMap(m_console,
+                          {.platform = found->first,
+                           .directory = found->second,
+                           .party = std::move(party),
+                           .left = visit.from.empty() ? std::nullopt : std::optional{visit.from}});
 }
 
 bool Gauntlet::openGatewayWorld(u8 world) {
@@ -355,9 +379,37 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             }
             ClassDataSet classes;
             classes.load(m_options.unpackedDirectory / "pdata");
+            // A tower stands a party come back from a stage where the native tower does: in
+            // that stage's wing while it is open to the party, else at its own entrance.
+            std::optional<formats::LegendsMapStart> arrival;
+            if (adapter->isTower()) {
+                const auto* departed = dynamic_cast<const LegendsLevel*>(imported);
+                const std::optional<std::string> left =
+                    opening.left ? opening.left
+                    : departed != nullptr && departed->platform() == opening.platform
+                        ? std::optional{paths::utf8(departed->directory().filename())}
+                        : std::nullopt;
+                if (left) {
+                    LegendsProgress held;
+                    for (const PartyMember& member : party) {
+                        if (member.fallen) {
+                            continue;
+                        }
+                        const LegendsProgress& own =
+                            member.save.progress().legendsProgress(opening.platform);
+                        held.obelisks |= own.obelisks;
+                        held.shards |= own.shards;
+                    }
+                    const auto sections = adapter->towerSections(map.starts);
+                    const usize section = adapter->towerSection(*left, held);
+                    if (section > 0 && section < sections.size()) {
+                        arrival = sections[section].entrance;
+                    }
+                }
+            }
             LegendsTraversal entrance;
             entrance.open(map, selected->player, selected->save,
-                          classes.stats(selected->save.character));
+                          classes.stats(selected->save.character), arrival);
             Vec3 low = entrance.start();
             Vec3 high = low;
             for (const auto& face : map.collision) {

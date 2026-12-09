@@ -184,6 +184,24 @@ Scenario Scenario::fromJson(std::string_view text) {
     }
     scenario.level = root.value("level", std::string{});
     scenario.tower.arrivalWorld = root.value("arrivalWorld", 0U);
+    if (root.contains("visit")) {
+        const Json& entry = root.at("visit");
+        ScenarioVisit visit;
+        visit.map = entry.value("map", std::string{});
+        visit.from = entry.value("from", std::string{});
+        visit.obelisks = entry.value("obelisks", std::vector<s32>{});
+        visit.shards = entry.value("shards", std::vector<s32>{});
+        const auto invalidRelic = [](s32 relic) {
+            return relic < 0 || relic >= LegendsProgress::kMaxRelics;
+        };
+        if (visit.map.empty() || !scenario.level.empty() || scenario.afterLevel ||
+            std::ranges::any_of(visit.obelisks, invalidRelic) ||
+            std::ranges::any_of(visit.shards, invalidRelic)) {
+            throw FormatError("scenario: a visit needs a map, the tower to leave from, and "
+                              "relics in range");
+        }
+        scenario.visit = std::move(visit);
+    }
     for (const Json& entry : root.value("items", Json::array())) {
         DroppedItem item;
         item.name = entry.value("name", std::string{});

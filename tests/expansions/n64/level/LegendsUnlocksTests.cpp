@@ -76,6 +76,63 @@ TEST_CASE("N64 stage admission requires realm keys and preceding native stages",
     CHECK_FALSE(policy.allows("mount1", progress));
 }
 
+TEST_CASE("the N64 Tower stands a returning party in the wing of the realm it left",
+          "[legends][unlocks][tower-return]") {
+    const auto policy = LegendsN64Unlocks::decode(program());
+    LegendsProgress party;
+    // The mountain's wing asks no obelisk; its place in the Tower's table is the second.
+    CHECK(policy.towerWing("mount1", party) == 1);
+    CHECK(policy.towerWing("MOUNT2", party) == 1);
+    // The castle's is shut until its obelisks are held: the party stands at the entrance.
+    CHECK_FALSE(policy.towerWing("castle1", party));
+    party.obelisks = 3;
+    CHECK_FALSE(policy.towerWing("castle6", party));
+    party.obelisks = 7;
+    CHECK(policy.towerWing("castle1", party) == 0);
+    CHECK(policy.towerWing("castle6", party) == 0);
+    // A stage the Tower does not know leaves the party at the entrance.
+    CHECK_FALSE(policy.towerWing("town1", party));
+    CHECK_FALSE(policy.towerWing("../mount1", party));
+    CHECK_FALSE(policy.towerWing("", party));
+    CHECK_FALSE(LegendsN64Unlocks{}.towerWing("mount1", party));
+}
+
+TEST_CASE("the N64 Tower keeps a wing for five realms and none for the rest",
+          "[legends][unlocks][tower-return][assets]") {
+    const auto path =
+        test::dataDirectory().parent_path() / "assets/n64/extracted/_program/game.bin";
+    if (!std::filesystem::is_regular_file(path)) {
+        SKIP("Native N64 Legends extraction is not installed");
+    }
+    const auto policy = LegendsN64Unlocks::decode(readFile(path));
+    LegendsProgress party;
+    party.obelisks = ~u64{0};
+    // The table's order (e006eedc): castle, mountain, town, ice, battlefield.
+    CHECK(policy.towerWing("castle1", party) == 0);
+    CHECK(policy.towerWing("castle5", party) == 0);
+    CHECK(policy.towerWing("mount6", party) == 1);
+    CHECK(policy.towerWing("town3", party) == 2);
+    CHECK(policy.towerWing("ice2", party) == 3);
+    CHECK(policy.towerWing("battle1", party) == 4);
+    // The underworld, the cathedral and the secret stages come back to the Tower's entrance,
+    // as the Tower itself does.
+    for (const auto& stage : policy.stages()) {
+        if (stage.realm == 5 || stage.realm == 13 || stage.realm == 14 || stage.realm == 8) {
+            CAPTURE(stage.map);
+            CHECK_FALSE(policy.towerWing(stage.map, party));
+        }
+    }
+    CHECK_FALSE(policy.towerWing("hell1", party));
+    CHECK_FALSE(policy.towerWing("boss1", party));
+    // Each wing but the mountain's is shut without its door's obelisks.
+    party.obelisks = 0;
+    CHECK(policy.towerWing("mount1", party) == 1);
+    for (const auto* const shut : {"castle1", "town1", "ice1", "battle1"}) {
+        CAPTURE(shut);
+        CHECK_FALSE(policy.towerWing(shut, party));
+    }
+}
+
 TEST_CASE("Native tower developer unlock is bounded to its own policy roster",
           "[legends][unlocks][native-progress-flow]") {
     const auto policy = LegendsN64Unlocks::decode(program());

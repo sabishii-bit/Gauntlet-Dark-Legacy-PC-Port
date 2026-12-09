@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -16,11 +17,17 @@ struct LegendsN64CameraMarker {
     f32 pitch = 0;
 };
 
+/** The realms of the Tower's wings, in the order of game.bin's table of them at e006eedc. */
+inline constexpr std::array<u32, 5> kLegendsN64TowerWingRealms{0, 3, 7, 6, 12};
+
 struct LegendsN64CameraData {
     // IST entry zero supplies the opening orbit centre, not a nearest-marker
     // candidate. Native entry truncates that XYZ to whole units and takes its
     // orientation from the nearest ordinary marker, not marker zero's angles.
     std::vector<LegendsN64CameraMarker> markers;
+    /** The Tower's point for each wing, in kLegendsN64TowerWingRealms' order: where a party
+     * come back from that realm stands (e006ebd0), and the direction the Tower's camera takes
+     * to the wing (e0869a6c). Empty outside the Tower. */
     std::vector<Vec3> towerExits;
     bool tower = false;
     // Boss-stage e006b110 supplies a fixed arena focus in addition to the party.

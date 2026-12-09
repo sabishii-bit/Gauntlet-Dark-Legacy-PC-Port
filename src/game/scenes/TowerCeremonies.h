@@ -11,6 +11,8 @@
 #include "game/audio/LevelSoundscape.h"
 #include "game/audio/SceneSoundEvents.h"
 #include "game/audio/SpeechTiming.h"
+#include "game/level/ImportedLevel.h"
+#include "game/level/LevelItemArchives.h"
 #include "game/level/NativeStateResources.h"
 #include "game/party/PlayerRuntime.h"
 #include "game/tower/LevelBeaten.h"
@@ -49,6 +51,11 @@ public:
      * level `beaten` on the way back when it calls for one. */
     void open(const Scene& scene, const MessageTable& hudStrings, const MessageTable& scrollStrings,
               ExitPortals& portals, const std::optional<LevelBeaten>& beaten);
+    /** Begins the promotions a party arriving in an imported tower has earned, awarded at
+     * `stage` by the base tower's own wizard, whose archive is loaded for them; the relics are
+     * the base tower's alone. */
+    void openImported(const Scene& scene, const MessageTable& hudStrings,
+                      const ImportedPromotionStage& stage);
     /** Forgets the ceremonies and their voices; the retained costumes stay until
      * releaseFigures(), after the soundscape that borrows their voices has closed. */
     void clearCeremonies();
@@ -102,6 +109,7 @@ private:
     };
 
     TowerPromotion m_promotion;
+    LevelItemArchives m_visitingWizard; ///< the base tower's archive, lent to an imported tower
     TowerRelics m_relics;
     LevelSoundscape::Speech m_relicVoice;
     LevelSoundscape::Speech m_promotionVoice;

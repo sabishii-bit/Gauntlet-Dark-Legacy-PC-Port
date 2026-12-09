@@ -175,6 +175,42 @@ TEST_CASE("tower wizard exports include and render his animated body",
     }
 }
 
+TEST_CASE("a promotion stands the wizard where a tower without marks says, seen from its view",
+          "[game][promotion][assets]") {
+    const auto root =
+        test::assetOrSkip("ITEMS/LEVELL/ANIM.PS2").parent_path().parent_path().parent_path();
+    test::FakeRenderDevice device;
+    ItemArchive items;
+    REQUIRE(items.load(root / "ITEMS/LEVELL"));
+    std::array<PlayerRuntime, 1> party;
+    spawn(party[0], 0, 30, 29);
+    MessageTable strings;
+    texts(strings);
+    WorldCamera view;
+    view.position = {4, 20, -30};
+    view.pitch = 0.3f;
+    view.yaw = 0.5f;
+    // With nobody owed a promotion nothing is stood.
+    TowerPromotion idle;
+    idle.stand(device, items, {1, 2, 3}, 0, view);
+    CHECK_FALSE(idle.camera());
+    CHECK(idle.tree() == nullptr);
+
+    TowerPromotion promotion;
+    promotion.begin(party, strings);
+    REQUIRE(promotion.active());
+    promotion.stand(device, items, {10, 2, 30}, kPi / 2, view);
+    REQUIRE(promotion.camera());
+    CHECK(*promotion.camera() == view);
+    CHECK(Vec3{promotion.wizardTransform()[3]} == Vec3{10, 2, 30});
+    // Turned a quarter about, his front looks along +x.
+    const Vec3 facing{promotion.wizardTransform()[2]};
+    CHECK(facing.x > 0.99f);
+    REQUIRE(promotion.tree() != nullptr);
+    promotion.draw(device, Mat4{1}, {});
+    CHECK(device.draws.size() >= 25);
+}
+
 TEST_CASE("the tower wizard's posed head and hands ride above his robe",
           "[game][promotion][assets]") {
     const auto root =

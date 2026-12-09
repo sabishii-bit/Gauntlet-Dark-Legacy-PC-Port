@@ -162,6 +162,19 @@ void TowerPromotion::bind(RenderDevice& device, ItemArchive& items, const WorldL
         m_sim.camera->pitch = camera->rotation.x;
         m_sim.camera->yaw = camera->rotation.y;
     }
+    bindWizard(device, items);
+}
+void TowerPromotion::stand(RenderDevice& device, ItemArchive& items, const Vec3& position, f32 yaw,
+                           const WorldCamera& view) {
+    m_localBinding = std::make_shared<const u8>(0);
+    if (!active()) {
+        return;
+    }
+    m_sim.transform = portable::rotate(glm::translate(Mat4{1}, position), yaw, Vec3{0, 1, 0});
+    m_sim.camera = view;
+    bindWizard(device, items);
+}
+void TowerPromotion::bindWizard(RenderDevice& device, ItemArchive& items) {
     const auto index = items.trees.find("WIZARD");
     if (!index.has_value()) {
         return;

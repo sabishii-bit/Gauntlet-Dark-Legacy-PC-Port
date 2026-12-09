@@ -38,8 +38,14 @@ public:
         std::string voice;
     };
     void begin(std::span<const PlayerRuntime> players, const MessageTable& strings);
+    /** Stands the wizard of `items` at the event mark of `layout` nearest the party, seen from
+     * the mark's own camera. */
     void bind(RenderDevice& device, ItemArchive& items, const WorldLayout& layout,
               std::span<const PlayerRuntime> players);
+    /** Stands the wizard of `items` at `position` turned to `yaw`, seen from `view`: for a tower
+     * whose layout has no marks of its own. */
+    void stand(RenderDevice& device, ItemArchive& items, const Vec3& position, f32 yaw,
+               const WorldCamera& view);
     void clear();
     Cue update(s32 ticks, bool voicePlaying);
     void animate(f32 seconds);
@@ -95,6 +101,8 @@ public:
 private:
     void appendState(NativeStateDigest& digest, const Simulation& state,
                      const TextureAnimator::Clock& clock) const;
+    /** Binds the wizard's tree of `items` and starts it where the transform already set says. */
+    void bindWizard(RenderDevice& device, ItemArchive& items);
     Simulation m_sim;
     std::shared_ptr<const u8> m_localBinding = std::make_shared<const u8>(0);
     mutable TreeModel m_model;

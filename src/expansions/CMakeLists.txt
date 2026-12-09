@@ -276,6 +276,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/level/LegendsItems.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/level/LegendsItems.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/level/LegendsPortalVisitor.h"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/level/LegendsTowerSections.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/level/LegendsTowerSections.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsFiles.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsFiles.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsLevel.cpp"

@@ -9,6 +9,11 @@ bool PlayScene::ceremoniesWaiting() const {
     return spawning() || m_messages.active();
 }
 
+bool PlayScene::importedScriptHolds() const {
+    const auto* imported = m_world != nullptr ? m_world->imported() : nullptr;
+    return imported != nullptr && !imported->opponentsReady();
+}
+
 bool PlayScene::relicCeremonyOn() const {
     return m_ceremonies.relics().active() && !ceremoniesWaiting() &&
            (!m_ceremonies.promotion().active() || relicsLead()) &&

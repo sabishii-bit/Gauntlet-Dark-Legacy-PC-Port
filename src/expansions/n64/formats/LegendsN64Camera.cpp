@@ -72,7 +72,7 @@ LegendsN64CameraData decodeLegendsN64Camera(std::span<const u8> settings,
         // e0869a6c projects the tower target onto the nearest entry in this
         // native realm-return table. The five directions are NOT IST markers.
         constexpr usize kTable = 0xe006eedcU - 0xe0000400U;
-        constexpr std::array<u32, 5> kRealms{0, 3, 7, 6, 12};
+        constexpr auto& kRealms = kLegendsN64TowerWingRealms;
         range(program, kTable, (kRealms.size() + 1) * 16);
         for (usize i = 0; i < kRealms.size(); ++i) {
             const usize at = kTable + i * 16;

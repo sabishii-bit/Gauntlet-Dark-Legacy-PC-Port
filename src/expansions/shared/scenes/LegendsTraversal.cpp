@@ -25,7 +25,8 @@ bool validPosition(const Vec3& point) {
 } // namespace
 
 void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const CharacterSave& save,
-                            const ClassStats* stats) {
+                            const ClassStats* stats,
+                            const std::optional<formats::LegendsMapStart>& arrival) {
     if (player < 0 || player >= 4 || save.character < 0 || save.character >= kClassCount) {
         throw FormatError("Legends traversal: invalid character");
     }
@@ -122,7 +123,7 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
     std::optional<Vec3> start;
     f32 facing = 0;
     bool authored = false;
-    for (const auto& marker : map.starts) {
+    const auto stand = [&](const formats::LegendsMapStart& marker) {
         if (!validPosition(marker.position) || !std::isfinite(marker.facingRadians)) {
             throw FormatError("Legends traversal: invalid start marker");
         }
@@ -130,7 +131,14 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
             start = point;
             facing = marker.facingRadians;
             authored = true;
-            break;
+        }
+        return authored;
+    };
+    if (!arrival || !stand(*arrival)) {
+        for (const auto& marker : map.starts) {
+            if (stand(marker)) {
+                break;
+            }
         }
     }
     if (!start) {

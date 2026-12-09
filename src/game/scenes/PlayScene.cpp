@@ -300,6 +300,16 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
     if (world.isTower()) {
         m_ceremonies.open(ceremonyScene(), m_hud.strings(), m_messages.strings(), m_portals,
                           m_levelBeaten);
+    } else if (const auto* imported = world.imported(); imported != nullptr && !m_players.empty()) {
+        // An imported tower awards the promotions a party arrives owed, about where it stands.
+        Vec3 centre{0};
+        for (const auto& runtime : m_players) {
+            centre += runtime.actor.position();
+        }
+        centre /= static_cast<f32>(m_players.size());
+        if (const auto stage = imported->promotionStage(centre, world.collision())) {
+            m_ceremonies.openImported(ceremonyScene(), m_hud.strings(), *stage);
+        }
     }
     log::info("Tower: {} in the party", m_players.size());
     log::info("Level {} ({}): {} exit portals", world.ref().name, world.ref().title,
@@ -1321,7 +1331,8 @@ PlayOutcome PlayScene::advanceNative(f64 deltaSeconds, const Inputs& inputs) {
         advanceEntrance(ticks, seconds, inputs);
         return PlayOutcome::Running;
     }
-    if (m_ceremonies.promotion().active() && !m_sim.welcome.cutting() && !relicsLead()) {
+    if (m_ceremonies.promotion().active() && !m_sim.welcome.cutting() && !relicsLead() &&
+        !importedScriptHolds()) {
         updatePromotion(ticks, seconds);
         return PlayOutcome::Running;
     }
@@ -2115,7 +2126,7 @@ void PlayScene::render(RenderDevice& device, const Mat4& frameProjection, f32 fr
     PartyFigures::drawEffects(device, m_players, figureScene(frameBlend), clip, effectCamera);
     // The wizards add onto the frame without writing depth, so the translucent scenery behind
     // them (the portals' horizon sheets) must be down first or it paints over them.
-    if (!ceremoniesWaiting() && !relicsLead()) {
+    if (!ceremoniesWaiting() && !relicsLead() && !importedScriptHolds()) {
         m_ceremonies.promotion().draw(device, clip, m_world->lighting(), effectBlend);
     }
     if (relicCeremonyOn()) {

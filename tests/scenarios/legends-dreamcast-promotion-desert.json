@@ -1,0 +1,9 @@
+{
+  "screen": "tower",
+  "welcome": false,
+  "party": [
+    {"player": 0, "class": "WAR", "color": "YEL", "name": "THIRTY", "level": 30, "promotedLevel": 29},
+    {"player": 1, "class": "VAL", "color": "BLU", "name": "EIGHTY", "level": 80, "promotedLevel": 79}
+  ],
+  "visit": {"map": "levelt1", "from": "levelc1", "obelisks": [0, 1, 2, 3, 4, 5, 6, 7, 8], "shards": [5]}
+}

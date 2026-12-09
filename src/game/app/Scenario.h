@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +43,15 @@ struct ScenarioMember {
                                      ///< each realm's next portal by the one before
 };
 
+/** A map another game brought, to open onto as the console's goto opens it once the tower is
+ * up: for a party that comes to that game's own tower as if back from one of its stages. */
+struct ScenarioVisit {
+    std::string map;           ///< the map's name, as the console's `list maps` gives it
+    std::string from;          ///< the stage of that game the party comes back from; none if empty
+    std::vector<s32> obelisks; ///< that game's obelisks every member holds, indexed from zero
+    std::vector<s32> shards;   ///< and its shards
+};
+
 /**
  * A described start for testing: the party to bring into the tower, where they stand and
  * whether Sumner's welcome plays, read from a JSON file so a session can open straight onto
@@ -55,6 +65,7 @@ struct Scenario {
     bool ending = false;     ///< play the final boss's movie before its normal results/save flow
     ShopVisit shopVisit = ShopVisit::Level;
     std::vector<LevelResults> results;
+    std::optional<ScenarioVisit> visit; ///< none stays in the tower
 
     /** Throws FormatError on malformed text, an unknown class or colour, or an empty party. */
     static Scenario fromJson(std::string_view text);

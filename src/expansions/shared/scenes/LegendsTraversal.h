@@ -20,9 +20,11 @@ bool correctImportedSceneryStep(PlayerActor& actor, const PlayerActor& before,
  * character's runtime copy; the application controls return and save boundaries. */
 class LegendsTraversal {
 public:
-    /** Throws FormatError if no safe starting floor can be found. */
+    /** Stands the visitor at `arrival` when there is safe floor there, else at the map's first
+     * entrance that has some. Throws FormatError if no safe starting floor can be found. */
     void open(const formats::LegendsMap& map, s32 player, const CharacterSave& save,
-              const ClassStats* stats = nullptr);
+              const ClassStats* stats = nullptr,
+              const std::optional<formats::LegendsMapStart>& arrival = std::nullopt);
     void step(const MoveInput& input, f32 cameraYaw, f32 seconds,
               const std::optional<Vec3>& aim = {}, bool freeMove = false);
     /** Revalidates a scenery-adjusted horizontal step through the same native

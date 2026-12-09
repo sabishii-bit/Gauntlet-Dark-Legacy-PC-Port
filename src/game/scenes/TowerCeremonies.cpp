@@ -7,6 +7,8 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/core/Log.h"
+
 #include "game/characters/ClassData.h"
 #include "game/effects/EffectTrees.h"
 #include "game/level/ExitPortals.h"
@@ -48,8 +50,24 @@ void TowerCeremonies::open(const Scene& scene, const MessageTable& hudStrings,
     revealRoutes(scene.world, portals);
 }
 
+void TowerCeremonies::openImported(const Scene& scene, const MessageTable& hudStrings,
+                                   const ImportedPromotionStage& stage) {
+    m_promotion.begin(scene.players, hudStrings);
+    if (!m_promotion.active()) {
+        return;
+    }
+    // Without the base tower's archive the awards are still spoken and given, unseen.
+    if (!m_visitingWizard.load(scene.unpackedRoot, LevelRef::tower())) {
+        log::warn("Tower promotion: the base tower's items are missing; no wizard is shown");
+        return;
+    }
+    m_promotion.stand(scene.device, m_visitingWizard.primary(), stage.apparition, stage.yaw,
+                      stage.view);
+}
+
 void TowerCeremonies::clearCeremonies() {
     m_promotion.clear();
+    m_visitingWizard.clear();
     m_relics.clear();
     m_relicVoice = {};
     m_promotionVoice = {};

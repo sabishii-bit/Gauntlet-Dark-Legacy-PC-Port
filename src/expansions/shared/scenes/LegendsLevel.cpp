@@ -44,6 +44,7 @@ LegendsLevel::LegendsLevel(RenderDevice& device, const formats::LegendsMap& map,
     if (!map.starts.empty()) {
         m_playerStart = map.starts.front().position;
     }
+    m_towerSections = m_world.adapter()->towerSections(map.starts);
     m_classes.load(characterRoot / "pdata");
     if (platform() == LegendsPlatform::Dreamcast) {
         const auto nativeRoot = m_directory.parent_path().parent_path();

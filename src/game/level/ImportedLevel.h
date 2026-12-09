@@ -103,6 +103,15 @@ struct ImportedExit {
     bool waiting = false;    ///< on it while not every living member is
 };
 
+/** Where an imported tower awards the promotions a party arrives owed, as the base game's tower
+ * does at its own marks: where the wizard's apparition stands, the way it faces, and the view
+ * that holds it and the party. */
+struct ImportedPromotionStage {
+    Vec3 apparition{0};
+    f32 yaw = 0;
+    WorldCamera view;
+};
+
 /** Native level presentation and scenery rules hosted by the ordinary gameplay scene.
  * Character controls, combat, inventory, HUD and pause remain PlayScene responsibilities.
  * Implementations retain their native archive resources for as long as LevelWorld uses them.
@@ -147,6 +156,12 @@ public:
                                  const WorldCamera& /*view*/, f32 /*alpha*/, s32 /*id*/,
                                  const SelectionHighlight& /*highlight*/) const {}
 
+    /** Where this level awards promotions to a party standing about `party`, its collision
+     * `collision`; none for a level that is no tower, where they wait for one. */
+    virtual std::optional<ImportedPromotionStage>
+    promotionStage(const Vec3& /*party*/, const WorldCollision& /*collision*/) const {
+        return std::nullopt;
+    }
     virtual void resetCamera(std::span<const CameraSubject> /*subjects*/) {}
     /** Live boss floor anchor once the encounter has begun; null removes a defeated boss.
      * The native adapter owns its camera focus offset and fitting radius. */

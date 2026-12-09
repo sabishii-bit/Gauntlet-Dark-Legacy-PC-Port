@@ -32,6 +32,11 @@ public:
     std::span<const LegendsDreamcastStage> stages() const { return m_stages; }
     const LegendsDreamcastStage* find(std::string_view map) const;
     bool allows(std::string_view map, const LegendsProgress& progress) const;
+    /** Which of the Tower's entrances a party stands at that comes back from the stage `left`
+     * (1ST_READ.BIN 8c065660, as TowerInit 8c065860 calls it): the entrance of that stage's
+     * wing while the wing is open to the party, and the hall's, the first, from a wing's last
+     * stage, from the temple, the underworld, or any stage the Tower does not know. */
+    usize towerEntrance(std::string_view left, const LegendsProgress& progress) const;
 
 private:
     std::vector<LegendsDreamcastStage> m_stages;

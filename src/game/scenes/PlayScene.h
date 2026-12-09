@@ -926,6 +926,9 @@ private:
     /** Whether the tower's ceremonies still wait unseen: while the party materialises and while
      * a scroll is up, both of which hold them back. */
     bool ceremoniesWaiting() const;
+    /** Whether an imported level's own opening script still holds play, and with it the
+     * promotions the party arrived owed: they follow it. */
+    bool importedScriptHolds() const;
     bool relicCeremonyOn() const;
     /** Whether the arrival's relics go before its promotions: a route revealed first. */
     bool relicsLead() const;

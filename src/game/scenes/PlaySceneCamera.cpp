@@ -14,8 +14,8 @@ std::optional<Vec3> PlayScene::cursorAim(Vec2 cursor, const Vec3& position) cons
 
 bool PlayScene::scriptedCamera() const {
     return m_sim.switchCutscene.showing() || m_arrival.camera().active() ||
-           m_sim.welcome.camera().has_value() || m_ceremonies.promotion().active() ||
-           relicCeremonyOn();
+           m_sim.welcome.camera().has_value() ||
+           (m_ceremonies.promotion().active() && !importedScriptHolds()) || relicCeremonyOn();
 }
 
 bool PlayScene::cameraContinuous() const {
@@ -129,7 +129,7 @@ WorldCamera PlayScene::simulationCamera() const {
     }
     if (const auto& promotion = m_ceremonies.promotion().camera();
         promotion.has_value() && !ceremoniesWaiting() && m_ceremonies.promotion().active() &&
-        !relicsLead()) {
+        !relicsLead() && !importedScriptHolds()) {
         return *promotion;
     }
     if (const auto& ceremony = m_ceremonies.relics().camera();

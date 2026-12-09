@@ -45,6 +45,30 @@ void LegendsSceneAdapter::updateGates() {
     }
 }
 
+std::vector<LegendsTowerSection>
+LegendsSceneAdapter::towerSections(std::span<const formats::LegendsMapStart> starts) const {
+    if (!isTower()) {
+        return {};
+    }
+    if (m_platform == LegendsPlatform::Dreamcast) {
+        return legendsDreamcastTowerSections(starts, m_dreamcastCameraMarkers);
+    }
+    return legendsN64TowerSections(starts, m_camera ? std::span<const Vec3>{m_camera->towerExits}
+                                                    : std::span<const Vec3>{});
+}
+
+usize LegendsSceneAdapter::towerSection(std::string_view left, const LegendsProgress& held) const {
+    if (!isTower()) {
+        return 0;
+    }
+    if (m_platform == LegendsPlatform::Dreamcast) {
+        return m_dreamcastPortalPolicy.towerEntrance(left, held);
+    }
+    // The hall is the first section; the wings follow in the native table's order.
+    const auto wing = m_stageUnlocks.towerWing(left, held);
+    return wing ? *wing + 1 : 0;
+}
+
 void LegendsSceneAdapter::synchronizeProgress(std::span<const CharacterSave* const> party) {
     LegendsProgress combined;
     for (const auto* save : party) {

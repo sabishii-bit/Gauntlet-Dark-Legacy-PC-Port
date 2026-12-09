@@ -17,6 +17,7 @@
 #include "expansions/n64/level/LegendsAdvice.h"
 #include "expansions/n64/level/LegendsBlast.h"
 #include "expansions/n64/level/LegendsSumner.h"
+#include "expansions/shared/level/LegendsTowerSections.h"
 #include "expansions/shared/scenes/LegendsPreview.h"
 #include "game/bosses/LegendProfile.h"
 #include "game/level/ImportedLevel.h"
@@ -67,6 +68,10 @@ public:
     }
     void draw(RenderDevice& device, const Mat4& clip, const WorldCamera& view, TreeModel::Pass pass,
               f32 alpha) const override;
+    std::optional<ImportedPromotionStage>
+    promotionStage(const Vec3& party, const WorldCollision& collision) const override {
+        return legendsPromotionStage(m_towerSections, party, collision);
+    }
     void resetCamera(std::span<const CameraSubject> subjects) override;
     void trackBoss(std::optional<Vec3> floorAnchor) override;
     void trackBoss(const BossCameraSubject& subject) override;
@@ -299,7 +304,8 @@ private:
     bool m_bossDefeated = false;
     f64 m_bossDepartureSeconds = 0;
     Vec3 m_playerStart{0};
-    mutable WorldCollision* m_collision = nullptr; ///< borrowed from the hosting LevelWorld
+    mutable WorldCollision* m_collision = nullptr;    ///< borrowed from the hosting LevelWorld
+    std::vector<LegendsTowerSection> m_towerSections; ///< a tower's arrival places; else none
 };
 
 } // namespace gdl::game

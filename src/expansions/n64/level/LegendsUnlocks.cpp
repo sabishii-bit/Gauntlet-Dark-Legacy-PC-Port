@@ -8,6 +8,8 @@
 #include "engine/core/Error.h"
 #include "engine/io/ByteReader.h"
 
+#include "expansions/n64/formats/LegendsN64Camera.h"
+
 namespace gdl::game {
 namespace {
 constexpr u32 kProgramBase = 0xe0000400U;
@@ -94,6 +96,25 @@ bool LegendsN64Unlocks::isTower(std::string_view map) const {
     }
     const auto found = std::ranges::find(m_stages, *identity, &LegendsStageUnlock::map);
     return found != m_stages.end() && found->realm == 8;
+}
+
+std::optional<usize> LegendsN64Unlocks::towerWing(std::string_view left,
+                                                  const LegendsProgress& party) const {
+    const auto identity = LegendsProgress::mapIdentity(left);
+    if (!identity) {
+        return std::nullopt;
+    }
+    const auto stage = std::ranges::find(m_stages, *identity, &LegendsStageUnlock::map);
+    if (stage == m_stages.end() ||
+        (party.obelisks & stage->requiredObelisks) != stage->requiredObelisks) {
+        return std::nullopt;
+    }
+    for (usize wing = 0; wing < formats::kLegendsN64TowerWingRealms.size(); ++wing) {
+        if (formats::kLegendsN64TowerWingRealms[wing] == stage->realm) {
+            return wing;
+        }
+    }
+    return std::nullopt;
 }
 
 bool LegendsN64Unlocks::allows(std::string_view map, const LegendsProgress& party) const {

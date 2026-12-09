@@ -263,7 +263,10 @@ bool Gauntlet::startScenario(const std::filesystem::path& file) {
             }
             return startLevel(*level, scenario.partyMembers(), scenario.tower);
         }
-        return startTower(scenario.partyMembers(), scenario.tower);
+        if (!startTower(scenario.partyMembers(), scenario.tower)) {
+            return false;
+        }
+        return !scenario.visit || openScenarioVisit(*scenario.visit);
     } catch (const std::exception& e) {
         log::error("Scenario {}: {}", paths::utf8(file), e.what());
         return false;
