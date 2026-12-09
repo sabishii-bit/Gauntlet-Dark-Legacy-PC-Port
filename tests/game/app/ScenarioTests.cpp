@@ -438,9 +438,11 @@ TEST_CASE("the gateways scenario brings a character back from Garm, owed Sumner'
           "[game][scenario][gateways]") {
     const auto scenario =
         Scenario::load(test::dataDirectory().parent_path() / "tests/scenarios/tower-gateways.json");
-    // Back in the tower by the Battlefield's portal, with no welcome asked for.
+    // In the tower's hall, at its own entrance: the Battlefield's portal stands in a wing a
+    // character without the gargoyles' pieces is shut into. No welcome is asked for.
     CHECK(scenario.level.empty());
-    CHECK(scenario.tower.arrivalWorld == static_cast<u32>(TowerAccess::kBattlefieldWorld));
+    CHECK(scenario.tower.arrivalWorld == 0);
+    CHECK_FALSE(scenario.tower.position.has_value());
     CHECK(scenario.tower.welcome == std::optional{false});
     const std::vector<PartyMember> party = scenario.partyMembers();
     REQUIRE(party.size() == 1);

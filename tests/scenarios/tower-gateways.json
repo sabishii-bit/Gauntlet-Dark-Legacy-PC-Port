@@ -1,7 +1,6 @@
 {
   "screen": "tower",
   "welcome": false,
-  "arrivalWorld": 8,
   "party": [
     { "player": 0, "class": "WAR", "color": "YEL", "name": "TEST", "level": 99,
       "promotedLevel": 99, "health": 9999,
