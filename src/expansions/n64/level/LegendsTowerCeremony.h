@@ -36,8 +36,11 @@ public:
         std::string_view gesture; ///< Garm's WIZMOVES sequence
         f32 gestureFrame = 0;
         f32 garmOpacity = 1;
-        f32 effectScale = 0; ///< BOSSDEATHFX's uniform scale; none once it has shrunk away
-        f32 effectDrop = 0;  ///< how far its node has sunk under the circle
+        /** BOSSDEATHFX's height as a share of its own: the script writes the Y of its node's
+         * matrix (+0x1c) alone, so the flames keep the circle's width. None once they have
+         * burnt down. Their tree's one sequence plays once from the script's start and holds. */
+        f32 flameHeight = 0;
+        f32 flameDrop = 0; ///< how far its node has sunk under the circle
     };
     /** Where a caption stands on the native frame: its top, its size, and the width of the
      * container its words are taken to lines within; no width draws it as one line. */
@@ -325,8 +328,8 @@ private:
     bool m_garmShown = false; ///< until e0866624 frees him
     Gesture m_garm;           ///< Garm's own animation object
     f32 m_garmOpacity = 1;
-    f32 m_effectScale = 0;
-    f32 m_effectDrop = 0;
+    f32 m_flameHeight = 0;
+    f32 m_flameDrop = 0;
     s32 m_flightFrame = -1;
     std::array<FlightPose, kFlightPoses> m_flight{};
     std::optional<PaneBytes> m_paneBytes; ///< from the install until the pane settles

@@ -106,11 +106,12 @@ constexpr LegendsCameraChannel::Times kEndingOrbitTimes{
     .acceleration = 2, .cruise = 6, .braking = 2};
 constexpr LegendsCameraChannel::Times kEndingCircleTimes{
     .acceleration = 2, .cruise = 4, .braking = 1};
-/// BOSSDEATHFX stands at a fifth of its size, swells to six fifths as Garm struggles and
-/// shrinks away with him; its node then drops under the floor.
-constexpr f32 kEndingEffectScale = .2f;
-constexpr f32 kEndingEffectSwell = 1.2f;
-constexpr f32 kEndingEffectDrop = 2;
+/// BOSSDEATHFX burns a fifth of its height from the first (e0866624 writes .2 to the Y of its
+/// node's matrix at time 0), rises to six fifths as Garm struggles and burns down with him;
+/// its node then drops under the floor.
+constexpr f32 kEndingFlameHeight = .2f;
+constexpr f32 kEndingFlameSwell = 1.2f;
+constexpr f32 kEndingFlameDrop = 2;
 
 Vec3 above(const Vec3& point, f32 height) {
     return {point.x, point.y + height, point.z};
@@ -588,8 +589,8 @@ void LegendsTowerCeremony::select() {
         m_banishing = true;
         m_garmShown = true;
         m_garmOpacity = 1;
-        m_effectScale = kEndingEffectScale;
-        m_effectDrop = 0;
+        m_flameHeight = kEndingFlameHeight;
+        m_flameDrop = 0;
         m_garm = {};
         start(m_garm, kReady);
         for (const EndingCaption& line : kEndingCaptions) {
@@ -635,9 +636,9 @@ bool LegendsTowerCeremony::endingScript() {
         perform(kBanish);
     }
     if (now >= kEndingStruggleTime && now < kEndingDeathTime) {
-        m_effectScale =
+        m_flameHeight =
             static_cast<f32>(now - kEndingStruggleTime) / static_cast<f32>(kEndingSwellUpdates) +
-            kEndingEffectScale;
+            kEndingFlameHeight;
     }
     if (now == kEndingDeathTime + 1) {
         start(m_garm, kGarmDeath);
@@ -646,14 +647,14 @@ bool LegendsTowerCeremony::endingScript() {
         const f32 left =
             1 - static_cast<f32>(now - kEndingDeathTime) / static_cast<f32>(kEndingFadeUpdates);
         m_garmOpacity = left;
-        m_effectScale = left * kEndingEffectSwell;
+        m_flameHeight = left * kEndingFlameSwell;
     }
     if (now == kEndingGoneTime) {
         // Garm's actor is freed and the spent flames' node sinks out of sight.
         m_garmShown = false;
         m_garmOpacity = 0;
-        m_effectScale = 0;
-        m_effectDrop = kEndingEffectDrop;
+        m_flameHeight = 0;
+        m_flameDrop = kEndingFlameDrop;
     }
     if (now >= kEndingEndTime) {
         m_banishing = false;
@@ -676,8 +677,8 @@ std::optional<LegendsTowerCeremony::Banishment> LegendsTowerCeremony::banishment
                       .gesture = m_garm.name,
                       .gestureFrame = m_garm.frame,
                       .garmOpacity = m_garmOpacity,
-                      .effectScale = m_effectScale,
-                      .effectDrop = m_effectDrop};
+                      .flameHeight = m_flameHeight,
+                      .flameDrop = m_flameDrop};
 }
 
 LegendsTowerCeremony::CaptionLayout LegendsTowerCeremony::captionLayout() const {

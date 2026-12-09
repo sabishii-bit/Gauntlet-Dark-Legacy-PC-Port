@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -556,7 +557,7 @@ TEST_CASE("The N64 Tower plays its ending for a party come from Skorne's fall, t
     bool garmShown = false;
     bool garmFaded = false;
     bool flamesShown = false;
-    f32 widestFlames = 0;
+    f32 tallestFlames = 0;
     std::vector<u32> captions;
     constexpr u32 kLongest = 60 * 30;
     for (u32 update = 0; update < kLongest && (ceremony->pending() || ceremony->active());
@@ -567,11 +568,16 @@ TEST_CASE("The N64 Tower plays its ending for a party come from Skorne's fall, t
         }
         if (const auto banishment = ceremony->banishment()) {
             garmFaded = garmFaded || (garmShown && !banishment->garmShown);
-            // His flames burn about him from the first and swell to swallow him.
-            if (banishment->effectScale > 0) {
-                CHECK(fixture.level->adapter().towerEndingFire() != nullptr);
+            // His flames burn low about the circle from the first and rise to swallow him: only
+            // their height is the script's, their width the circle's own.
+            if (banishment->flameHeight > 0) {
+                const ItemFigure* const fire = fixture.level->adapter().towerEndingFire();
+                REQUIRE(fire != nullptr);
+                CHECK(fire->transform()[0][0] == Catch::Approx(1.0f));
+                CHECK(fire->transform()[1][1] == Catch::Approx(banishment->flameHeight));
+                CHECK(fire->transform()[2][2] == Catch::Approx(1.0f));
                 flamesShown = true;
-                widestFlames = std::max(widestFlames, banishment->effectScale);
+                tallestFlames = std::max(tallestFlames, banishment->flameHeight);
             }
         }
         // The cutscene has the screen to itself until it hands play back.
@@ -590,7 +596,7 @@ TEST_CASE("The N64 Tower plays its ending for a party come from Skorne's fall, t
     CHECK(garmShown);
     CHECK(garmFaded);
     CHECK(flamesShown);
-    CHECK(widestFlames > 1);
+    CHECK(tallestFlames > 1);
     CHECK(fixture.level->adapter().towerGarm() == nullptr);
     CHECK(fixture.level->adapter().towerEndingFire() == nullptr);
     // Sumner's four lines over it, each in the game's own text.

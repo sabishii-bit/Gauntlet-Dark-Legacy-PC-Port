@@ -215,8 +215,8 @@ TEST_CASE("N64 ending ceremony runs e0866624's clock: Garm stands in his flames 
         CHECK(garm->garmShown);
         CHECK(garm->gesture == "REDY");
         CHECK(garm->garmOpacity == 1);
-        CHECK(garm->effectScale == Catch::Approx(0.2f));
-        CHECK(garm->effectDrop == 0);
+        CHECK(garm->flameHeight == Catch::Approx(0.2f));
+        CHECK(garm->flameDrop == 0);
         CHECK(garm->yaw == Catch::Approx(kPi));
     }
     CHECK(value.gesture() == "REDY");
@@ -251,30 +251,30 @@ TEST_CASE("N64 ending ceremony runs e0866624's clock: Garm stands in his flames 
     // strikes, and the flames swell to six fifths over the three seconds after.
     at(840);
     CHECK(value.banishment()->gesture == "REDY");
-    CHECK(value.banishment()->effectScale == Catch::Approx(0.2f));
+    CHECK(value.banishment()->flameHeight == Catch::Approx(0.2f));
     at(841);
     CHECK(value.banishment()->gesture == "WEBR");
     CHECK(value.gesture() == "APBR");
     at(885);
-    CHECK(value.banishment()->effectScale == Catch::Approx(0.7f));
+    CHECK(value.banishment()->flameHeight == Catch::Approx(0.7f));
     at(929);
-    CHECK(value.banishment()->effectScale == Catch::Approx(89.0f / 90 + 0.2f));
+    CHECK(value.banishment()->flameHeight == Catch::Approx(89.0f / 90 + 0.2f));
 
     // At thirty-one he dies, an update after its signal, fading with his flames over a second.
     at(930);
     CHECK(value.banishment()->gesture == "WEBR");
     CHECK(value.banishment()->garmOpacity == 1);
-    CHECK(value.banishment()->effectScale == Catch::Approx(1.2f));
+    CHECK(value.banishment()->flameHeight == Catch::Approx(1.2f));
     at(931);
     CHECK(value.banishment()->gesture == "DETH");
     at(945);
     CHECK(value.banishment()->garmShown);
     CHECK(value.banishment()->garmOpacity == Catch::Approx(0.5f));
-    CHECK(value.banishment()->effectScale == Catch::Approx(0.6f));
+    CHECK(value.banishment()->flameHeight == Catch::Approx(0.6f));
     at(960);
     CHECK_FALSE(value.banishment()->garmShown);
-    CHECK(value.banishment()->effectScale == 0);
-    CHECK(value.banishment()->effectDrop == 2);
+    CHECK(value.banishment()->flameHeight == 0);
+    CHECK(value.banishment()->flameDrop == 2);
 
     // The script hands back at thirty-seven seconds; the return to play follows as after
     // any ceremony.

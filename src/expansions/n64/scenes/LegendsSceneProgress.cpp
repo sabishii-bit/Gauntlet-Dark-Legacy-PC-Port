@@ -391,12 +391,21 @@ void LegendsSceneAdapter::updateTowerCeremony(f32 seconds) {
         }
     }
     if (m_towerEndingFire) {
-        const bool burning = banishment && banishment->effectScale > 0;
+        const bool burning = banishment && banishment->flameHeight > 0;
+        const bool lit = burning && m_hiddenFixtures[*m_towerEndingFire];
         m_hiddenFixtures[*m_towerEndingFire] = !burning;
+        if (lit) {
+            // The script creates the tree as it starts (e002f278): its sequence runs from
+            // its first frame, once unless its header repeats it, and then holds.
+            auto& fire = m_fixtures[*m_towerEndingFire];
+            const auto* sequence = fire.sequenceInfo(0);
+            fire.play(0, sequence != nullptr && sequence->repeats ? ItemFigure::Playback::Loop
+                                                                  : ItemFigure::Playback::Once);
+        }
         if (burning) {
             m_fixtures[*m_towerEndingFire].placeAt(glm::scale(
-                glm::translate(Mat4{1}, banishment->position - Vec3{0, banishment->effectDrop, 0}),
-                Vec3{banishment->effectScale}));
+                glm::translate(Mat4{1}, banishment->position - Vec3{0, banishment->flameDrop, 0}),
+                Vec3{1, banishment->flameHeight, 1}));
         }
     }
     if (!ceremony.active()) {
