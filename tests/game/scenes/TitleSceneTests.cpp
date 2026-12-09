@@ -173,6 +173,40 @@ TEST_CASE("Start opens Local and Netplay and Local leads into story mode",
     REQUIRE(ticks == TitleScene::kLoadingTicks);
 }
 
+TEST_CASE("Escape backs out of the title's menus and never quits", "[game][title][assets]") {
+    test::FakeRenderDevice device;
+    const Fixture f;
+    const auto context = f.context(nullptr); // Resolve SKIP before entering an assertion.
+    TitleScene scene;
+    REQUIRE(scene.open(device, context));
+    const MenuInput escape{.escape = true};
+    // On the bare title Escape opens nothing and ends nothing.
+    REQUIRE(scene.step(1, escape) == TitleOutcome::Running);
+    REQUIRE_FALSE(scene.menuOpen());
+    scene.step(1, MenuInput{.start = true});
+    REQUIRE(scene.menuOpen());
+    // From the start page it returns to the menu, as Back does.
+    scene.step(1, MenuInput{.select = true});
+    REQUIRE(scene.startMenuOpen());
+    REQUIRE(scene.step(1, escape) == TitleOutcome::Running);
+    REQUIRE(scene.menuOpen());
+    REQUIRE_FALSE(scene.startMenuOpen());
+    // Out of the question it leaves the game running, whichever answer the arrow is on.
+    scene.step(1, MenuInput{.down = true});
+    scene.step(1, MenuInput{.down = true});
+    scene.step(1, MenuInput{.select = true});
+    REQUIRE(scene.quitConfirmOpen());
+    scene.step(1, MenuInput{.down = true}); // Yes
+    REQUIRE(scene.step(1, escape) == TitleOutcome::Running);
+    REQUIRE(scene.menuOpen());
+    REQUIRE_FALSE(scene.quitConfirmOpen());
+    // From the menu it closes the menu, and the title stays.
+    REQUIRE(scene.step(1, escape) == TitleOutcome::Running);
+    REQUIRE_FALSE(scene.menuOpen());
+    REQUIRE(scene.isOpen());
+    scene.close();
+}
+
 TEST_CASE("Quit to Desktop asks first and quits on Yes", "[game][title][assets]") {
     test::FakeRenderDevice device;
     const Fixture f;

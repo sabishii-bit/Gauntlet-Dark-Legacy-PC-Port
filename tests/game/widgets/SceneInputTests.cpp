@@ -150,7 +150,7 @@ TEST_CASE("a slot's binding press counts its own keys and pad, never the mouse o
     CHECK_FALSE(reassigned.pressed(0, keys, {}));
 }
 
-TEST_CASE("the recovery key is Escape and the quit keys are the settings' own",
+TEST_CASE("the recovery key is Escape and the escape keys are the settings' own",
           "[game][menu][input]") {
     GameConfig config;
     config.menu.escape = {Key::Q};
@@ -158,17 +158,19 @@ TEST_CASE("the recovery key is Escape and the quit keys are the settings' own",
     config.controls[0].menu.escape = {Key::F1};
     Input input;
     const SceneInput scene{input, config};
-    CHECK_FALSE(scene.quitPressed());
+    // The settings' escape, as the screens that share one menu read it.
+    const auto escape = [&] { return readMenuInput(input, config.menu).escape; };
+    CHECK_FALSE(escape());
     CHECK_FALSE(scene.recoveryPressed());
 
     input.setKey(Key::F1, true);
     CHECK(scene.slot(0).escape);
-    CHECK_FALSE(scene.quitPressed()); // a slot's own escape is not the settings' quit
+    CHECK_FALSE(escape()); // a slot's own escape is not the settings'
 
     input.beginPoll();
     input.setKey(Key::F1, false);
     input.setKey(Key::Q, true);
-    CHECK(scene.quitPressed());
+    CHECK(escape());
     CHECK_FALSE(scene.recoveryPressed());
     CHECK_FALSE(scene.slot(0).escape);
 
@@ -176,19 +178,18 @@ TEST_CASE("the recovery key is Escape and the quit keys are the settings' own",
     input.setKey(Key::Q, false);
     input.setKey(Key::Escape, true);
     CHECK(scene.recoveryPressed());
-    CHECK_FALSE(scene.quitPressed());
+    CHECK_FALSE(escape());
     // The settings are read when asked, so a change made during the update is seen.
     config.menu.escape = {Key::Escape};
-    CHECK(scene.quitPressed());
+    CHECK(escape());
 
-    // Neither needs a slot to hold the keyboard.
+    // The recovery key needs no slot to hold the keyboard.
     GameConfig unassigned;
     for (auto& profile : unassigned.controls) {
         profile.device = "none";
     }
     const SceneInput nobody{input, unassigned};
     CHECK(nobody.recoveryPressed());
-    CHECK(nobody.quitPressed());
 }
 
 TEST_CASE("scene input reads what the menu readers read from the same devices",

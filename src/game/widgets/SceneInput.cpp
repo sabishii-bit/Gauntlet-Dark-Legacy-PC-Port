@@ -64,10 +64,6 @@ bool SceneInput::movieVote(s32 inputSlot) const {
     return readOnlineMovieSkipInput(m_devices, m_config, inputSlot);
 }
 
-bool SceneInput::quitPressed() const {
-    return readMenuInput(m_devices, m_config.menu).escape;
-}
-
 bool SceneInput::recoveryPressed() const {
     return m_devices.wasKeyPressed(kRecoveryKey);
 }

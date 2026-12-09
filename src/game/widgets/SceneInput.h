@@ -41,8 +41,6 @@ public:
     MenuInput pause(s32 owner) const;
     MenuInput movie(std::optional<s32> inputSlot = std::nullopt) const;
     bool movieVote(s32 inputSlot) const;
-    /** The settings' global quit keys, not a slot's own. */
-    bool quitPressed() const;
     bool recoveryPressed() const;
     /** A binding press on `inputSlot`'s own devices by the menus' rules; mouse buttons do not
      * count. */

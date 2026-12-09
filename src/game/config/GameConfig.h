@@ -125,7 +125,7 @@ struct MenuBindings {
     std::vector<Key> select{Key::Enter, Key::Space};
     std::vector<Key> back{Key::Backspace};
     std::vector<Key> start{Key::Enter};
-    std::vector<Key> escape{Key::Escape};      ///< leaves a name being typed; quits elsewhere
+    std::vector<Key> escape{Key::Escape};      ///< leaves a name being typed; backs out of a menu
     std::vector<Key> shopSell{Key::Backspace}; ///< sells the selected row only in the shop
     std::vector<Key> shopExit{Key::Escape};    ///< jumps to the shop's Exit row
     std::vector<Key> console{Key::Grave};      ///< slides the developer console down or up

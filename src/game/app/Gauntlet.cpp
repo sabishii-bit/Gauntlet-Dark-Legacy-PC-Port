@@ -408,12 +408,8 @@ void Gauntlet::onUpdate(f64 deltaSeconds) {
         window().stopRumble();
         return;
     }
-    // Gameplay and editable menus own Escape; only passive screens treat it as quit.
-    if (sceneInput.quitPressed() && !m_play->scene.isOpen() && !m_pause.isOpen() &&
-        !m_journey.has_value() && !(m_title.isOpen() && m_title.optionsOpen()) &&
-        !(m_select.isOpen() && m_select.typing())) {
-        requestQuit();
-    }
+    // Escape never ends the game by itself: each screen gives it its own meaning, and the game is
+    // left through the title menu's Quit, which asks first, the pause menu, or the window.
 
     if (m_pause.isOpen()) {
         updatePause(deltaSeconds, sceneInput);

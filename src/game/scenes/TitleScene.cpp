@@ -327,7 +327,11 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
     }
 
     if (m_titleMenu.isOpen()) {
-        const MenuEvent event = m_titleMenu.update(input, ticks);
+        // Escape backs out of the menu as Back does: out of the question, the start page, then the
+        // menu itself. It never quits; only the question's Yes does.
+        MenuInput menuInput = input;
+        menuInput.back |= input.escape;
+        const MenuEvent event = m_titleMenu.update(menuInput, ticks);
         if (m_quitConfirm) {
             // Asked, the player quits with Yes; No or backing out returns to the menu.
             if (event.action == MenuAction::Choice && event.code == kConfirmYes) {
