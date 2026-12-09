@@ -358,7 +358,9 @@ TEST_CASE(
     CHECK(fixture.listings.words() == Words{"maps", "items", "inventory", "enemies", "critters",
                                             "generators", "objects", "switches", "characters"});
     // With no level catalogued, list maps says only what the expansion adds.
-    CHECK(fixture.say("list maps") == "N64 Legends maps (goto <name>): castle1, tower2");
+    CHECK(fixture.say("list maps") == "N64 Legends maps (goto <name>):\n"
+                                      "  castle: castle1\n"
+                                      "  tower:  tower2");
     // The expansion's goto form answers its own words offline, and is refused online.
     CHECK(fixture.say("goto lab") == "walked");
     CHECK(fixture.say("goto lab", {.role = ConsoleRole::Guest}) ==

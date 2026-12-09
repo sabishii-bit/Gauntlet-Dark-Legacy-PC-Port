@@ -158,11 +158,16 @@ TEST_CASE("a word names a Legends platform, and a platform its maps on a line",
     CHECK(legendsPlatformName(LegendsPlatform::N64) == "N64");
     CHECK(legendsPlatformName(LegendsPlatform::Dreamcast) == "Dreamcast");
     CHECK(legendsMapLines(LegendsPlatform::N64, {}).empty());
-    const Words names{"castle", "forest"};
-    CHECK(legendsMapLines(LegendsPlatform::Dreamcast, names) ==
-          Words{"Dreamcast Legends maps (goto <name>): castle, forest"});
+    // Each realm's maps stand on a line of their own under the platform's, the realms' names
+    // in a column: a realm is a map's name up to the number that ends it.
+    const Words names{"castle1", "castle3", "ice1", "tower2", "ice2", "effects"};
     CHECK(legendsMapLines(LegendsPlatform::N64, names) ==
-          Words{"N64 Legends maps (goto <name>): castle, forest"});
+          Words{"N64 Legends maps (goto <name>):", "  castle:  castle1, castle3",
+                "  ice:     ice1, ice2", "  tower:   tower2", "  effects: effects"});
+    const Words discs{"levela1", "levela2", "levelt1"};
+    CHECK(legendsMapLines(LegendsPlatform::Dreamcast, discs) ==
+          Words{"Dreamcast Legends maps (goto <name>):", "  levela: levela1, levela2",
+                "  levelt: levelt1"});
     // A preview admits help and goto alone.
     CHECK(kLegendsPreviewWords == std::array<std::string_view, 2>{"help", "goto"});
 }
@@ -190,8 +195,12 @@ TEST_CASE("installed Legends maps keep goto's help, usage and words as they are 
     CHECK(fixture.suggestion("goto 1 p") == "review");
     // list maps names them afresh, a platform without any saying nothing.
     const s32 rescans = fixture.asked.rescans;
-    CHECK(fixture.say("list maps") ==
-          "N64 Legends maps (goto <name>): battle1, boss1, castle1, tower2, town1");
+    CHECK(fixture.say("list maps") == "N64 Legends maps (goto <name>):\n"
+                                      "  battle: battle1\n"
+                                      "  boss:   boss1\n"
+                                      "  castle: castle1\n"
+                                      "  tower:  tower2\n"
+                                      "  town:   town1");
     CHECK(fixture.asked.rescans == rescans + 1);
 }
 

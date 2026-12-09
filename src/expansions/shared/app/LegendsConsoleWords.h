@@ -24,7 +24,8 @@ inline constexpr std::array<std::string_view, 2> kLegendsPreviewWords{"help", "g
 std::optional<LegendsPlatform> legendsPlatformOf(std::string_view word);
 /** The platform's name as the console and the level's realm show it: "N64" or "Dreamcast". */
 std::string_view legendsPlatformName(LegendsPlatform platform);
-/** A platform's installed Legends maps on one line, as `goto` takes them; none when none are
+/** A platform's installed Legends maps as `goto` takes them, under a line naming the platform:
+ * each realm's on a line of its own, as `list maps` sets out Dark Legacy's; none when none are
  * installed. */
 std::vector<std::string> legendsMapLines(LegendsPlatform platform,
                                          std::span<const std::string> names);

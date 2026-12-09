@@ -1,7 +1,11 @@
 #include "expansions/shared/app/LegendsConsoleWords.h"
 
+#include <algorithm>
 #include <format>
+#include <iterator>
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include "engine/core/Assert.h"
 #include "engine/core/Strings.h"
@@ -115,13 +119,36 @@ std::vector<std::string> legendsMapLines(LegendsPlatform platform,
     if (names.empty()) {
         return {};
     }
-    std::string joined;
+    // A realm's maps share their name up to the number that ends it (castle1, castle3;
+    // levela1, levela2): each realm takes a line, in the order its first map is named.
+    const auto realmOf = [](std::string_view name) {
+        usize end = name.size();
+        while (end > 0 && name[end - 1] >= '0' && name[end - 1] <= '9') {
+            --end;
+        }
+        return end > 0 ? name.substr(0, end) : name;
+    };
+    std::vector<std::pair<std::string_view, std::string>> realms;
+    usize widest = 0;
     for (const std::string& name : names) {
-        joined += joined.empty() ? "" : ", ";
-        joined += name;
+        const std::string_view realm = realmOf(name);
+        auto found =
+            std::ranges::find(realms, realm, &std::pair<std::string_view, std::string>::first);
+        if (found == realms.end()) {
+            realms.emplace_back(realm, std::string{});
+            found = std::prev(realms.end());
+            widest = std::max(widest, realm.size());
+        }
+        found->second += found->second.empty() ? "" : ", ";
+        found->second += name;
     }
-    return {
-        std::format("{} Legends maps (goto <name>): {}", legendsPlatformName(platform), joined)};
+    std::vector<std::string> lines;
+    lines.reserve(realms.size() + 1);
+    lines.push_back(std::format("{} Legends maps (goto <name>):", legendsPlatformName(platform)));
+    for (const auto& [realm, maps] : realms) {
+        lines.push_back(std::format("  {:<{}} {}", std::format("{}:", realm), widest + 1, maps));
+    }
+    return lines;
 }
 
 void registerLegendsConsoleWords(ConsoleHost& host, ConsoleListings& listings,

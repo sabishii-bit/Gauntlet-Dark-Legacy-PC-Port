@@ -26,7 +26,7 @@ void Gauntlet::setUpConsole() {
     if (!m_console.load(renderDevice(), m_options.unpackedDirectory)) {
         log::warn("Developer console: the 8x8 font is missing; its screen will be blank");
     }
-    m_console.print(std::format("CGaunt++ {}", m_buildLabel.text()));
+    m_console.print(std::format("CGaunt++ Engine - {}", m_buildLabel.text()));
     m_console.print("Type help for the commands.");
     const auto playScene = [this]() -> PlayScene* {
         return m_play->scene.isOpen() ? &m_play->scene : nullptr;
