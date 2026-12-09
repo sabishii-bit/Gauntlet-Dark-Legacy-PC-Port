@@ -13,6 +13,9 @@
 #include "game/characters/Progression.h"
 #include "game/players/TurboMeter.h"
 #include "game/scenes/MapPicture.h"
+#include "game/widgets/MenuFont.h"
+#include "game/widgets/OptionMenu.h"
+#include "game/widgets/TextHighlight.h"
 
 namespace gdl::game {
 namespace {
@@ -21,6 +24,15 @@ constexpr std::array<Vec2, 4> kTilePositions{
     {{0, 0}, {kTileSize, 0}, {0, kTileSize}, {kTileSize, kTileSize}}};
 constexpr f32 kDashSeconds = 0.5f;
 constexpr usize kMaxDashes = 8;
+/** Where do_mapscreen's DrawGlowText puts "Loading..." once the preview is whole: its left
+ * edge and top on the 512x384 screen, at the font's own size (0x8001A26C). */
+constexpr s32 kLoadingX = 340;
+constexpr s32 kLoadingY = 320;
+constexpr std::string_view kLoadingText = "map.loading";
+constexpr std::string_view kFontSheet = "FONT32";
+constexpr std::string_view kGlowSheet = "FONT32_GLOW";
+constexpr s32 kFontSpaceWidth = 16;
+constexpr f32 kTicksPerSecond = 60;
 } // namespace
 
 bool LevelLoadingScreen::movieWanted(std::string_view movie, std::span<const PartyMember> party) {
@@ -66,6 +78,22 @@ void LevelLoadingScreen::open(RenderDevice& device, const GameServices& services
     }
     m_name = level.name;
     m_sounds = services.sounds;
+    // Without the font or the game's strings the preview simply waits unlabelled.
+    if (services.strings != nullptr && m_static.load(services.unpackedRoot / "STATIC") &&
+        loadMenuFont(m_font, services.unpackedRoot, kFontSpaceWidth)) {
+        try {
+            if (const auto sheet = m_static.find(kFontSheet)) {
+                m_text.setFont(&m_font, &m_static.texture(device, *sheet));
+                m_loading = services.strings->get(kLoadingText);
+            }
+            if (const auto glow = m_static.find(kGlowSheet)) {
+                m_glow = &m_static.texture(device, *glow);
+            }
+        } catch (const std::exception& e) {
+            log::warn("Loading screen text: {}", e.what());
+            m_loading.clear();
+        }
+    }
     m_textures.load(services.unpackedRoot / "MAPS" / ("LEVEL" + level.name));
     m_map = join(device, "MAP_" + m_name);
     m_preview = join(device, "LDMAP_" + m_name);
@@ -101,6 +129,11 @@ void LevelLoadingScreen::close() {
     m_preview = {};
     m_textures.releaseTextures();
     m_textures = {};
+    m_text.setFont(nullptr, nullptr);
+    m_glow = nullptr;
+    m_loading.clear();
+    m_static.releaseTextures();
+    m_static = {};
     m_transition.release();
     m_points.clear();
     m_name.clear();
@@ -141,6 +174,10 @@ usize LevelLoadingScreen::dashCount() const {
 f32 LevelLoadingScreen::previewAlpha() const {
     const f32 routeSeconds = static_cast<f32>(m_dashes > 0 ? m_dashes - 1 : 0) * kDashSeconds;
     return std::clamp((m_seconds - routeSeconds - kMapSeconds) / kCrossfadeSeconds, 0.0f, 1.0f);
+}
+
+bool LevelLoadingScreen::loadingShown() const {
+    return m_active && !m_transitionOnly && previewAlpha() >= 1.0f;
 }
 
 bool LevelLoadingScreen::update(f32 seconds) {
@@ -233,12 +270,23 @@ void LevelLoadingScreen::draw(Canvas& canvas, RenderDevice& device) {
             const f32 glow = static_cast<f32>(std::clamp((59 + ramp * 255) / 60, 4, 250)) / 255;
             tile(canvas, device, "MAP_" + m_name + "GLOW", m_points.front(), glow);
         }
-        picture(canvas, device, m_preview, "LDMAP_" + m_name, previewAlpha());
     }
-    // Keep the complete status panels, including their upper strips and meter artwork,
-    // above both the map and the crossfading preview.
+    // The panels stand before the map and the static picture and behind the preview: the
+    // original gives its blits the depths 64100 for the map, 64000 for the panels and 63950
+    // for the preview (init_mapscreen 0x8001A67C, create_player_blits 0x8007C3FC).
     for (usize i = 0; i < m_status.size(); ++i) {
         m_boxes.draw(canvas, static_cast<s32>(i), m_status[i], StatusBoxPainter::Strip::Play);
+    }
+    if (m_transitionOnly) {
+        return;
+    }
+    picture(canvas, device, m_preview, "LDMAP_" + m_name, previewAlpha());
+    if (loadingShown() && !m_loading.empty() && m_text.ready()) {
+        const auto ticks = static_cast<s32>(m_seconds * kTicksPerSecond);
+        TextHighlight::draw(
+            canvas, m_text, kLoadingX, kLoadingY, m_loading, 1.0f, m_glow,
+            pulseOpacity(ticks, TextHighlight::kPulseTicks, TextHighlight::kPulseHoldTicks),
+            Color::white(), OptionMenu::kGlowExpand);
     }
 }
 

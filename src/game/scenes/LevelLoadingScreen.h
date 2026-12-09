@@ -6,10 +6,12 @@
 #include <string>
 #include <vector>
 
+#include "engine/assets/BitmapFont.h"
 #include "engine/assets/SoundSet.h"
 #include "engine/assets/TextureSet.h"
 #include "engine/core/Types.h"
 #include "engine/ui/Canvas.h"
+#include "engine/ui/TextPainter.h"
 
 #include "game/characters/Party.h"
 #include "game/context/GameServices.h"
@@ -18,8 +20,11 @@
 
 namespace gdl::game {
 
-/** World route, destination highlight and stage preview shown before entering a level.
- * Owns artwork and sound clips; close before the borrowed sound output is destroyed. */
+/** World route, destination highlight and stage preview shown before entering a level. The
+ * status panels stand over the route map; the stage's preview comes up over map and panels
+ * alike, and once it hides them a glowing "Loading..." waits on it (do_mapscreen,
+ * 0x8001A26C). Owns artwork and sound clips; close before the borrowed sound output is
+ * destroyed. */
 class LevelLoadingScreen {
 public:
     static constexpr f32 kMapSeconds = 3.5f;
@@ -31,9 +36,11 @@ public:
               std::span<const PartyMember> party = {}, bool transitionOnly = false);
     void close();
     bool update(f32 seconds);
-    /** Draws map and status panels together in the retail 512x384 canvas. */
+    /** Draws the screen in the retail 512x384 canvas. */
     void draw(Canvas& canvas, RenderDevice& device);
     bool active() const { return m_active; }
+    /** Whether the preview hides the map and the panels, the "Loading..." showing over it. */
+    bool loadingShown() const;
     f32 previewAlpha() const;
     usize dashCount() const;
     const std::string& movie() const { return m_movie; }
@@ -59,6 +66,11 @@ private:
     Picture m_map;
     Picture m_preview;
     TransitionScreen m_transition;
+    TextureSet m_static; ///< the menu font's sheets
+    BitmapFont m_font;
+    TextPainter m_text;
+    const Texture* m_glow = nullptr; ///< the font's glow sheet, borrowed from m_static
+    std::string m_loading;           ///< the waiting text; none without the game's strings
     StatusBoxPainter m_boxes;
     std::array<StatusBoxView, 4> m_status;
     SoundSet m_bank;

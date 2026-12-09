@@ -1474,7 +1474,10 @@ PlayOutcome PlayScene::advanceDeparture(s32 ticks, f32 seconds, const Inputs& in
             imported->followCamera(subjects, seconds);
         }
     }
-    if (!nativeDeparture && m_departure.finished()) {
+    // The picture starts up with the exit itself, over the sinking party, not after it
+    // (do_exit raises the flag as a player's exit begins and world_update starts the blit
+    // that frame, 0x80077D38 and 0x8005674C).
+    if (!nativeDeparture && m_departure.started()) {
         m_transition.comeUp();
     }
     m_world->update(seconds, PlayerPowerups::timeStopped(m_players));

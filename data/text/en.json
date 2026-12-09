@@ -281,6 +281,7 @@
   "title.pressStart": "Press Start",
   "scroll.pressButton": "Press any button to continue",
   "title.loading": "Loading...",
+  "map.loading": "Loading...",
   "menu.start": "Start",
   "menu.local": "Local",
   "menu.netplay": "Netplay",

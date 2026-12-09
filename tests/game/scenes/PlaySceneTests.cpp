@@ -1943,9 +1943,10 @@ TEST_CASE("the whole party on one of the tower's portals travels to the level it
             }
         }
         REQUIRE(outcome == PlayOutcome::Travel);
-        // Fifty ticks of sinking/spinning precede the two-second covering transition.
-        REQUIRE(leavingFrames >= 165);
-        REQUIRE(leavingFrames <= 175);
+        // The two-second covering transition starts with the fifty ticks of sinking and
+        // spinning, not after them (do_exit 0x80077D38, world_update 0x8005674C).
+        REQUIRE(leavingFrames >= 118);
+        REQUIRE(leavingFrames <= 125);
         REQUIRE(scene.transition().covering());
         REQUIRE(scene.destination().name == "G1");
         REQUIRE(scene.destination().realmId == 7);
@@ -2157,7 +2158,8 @@ TEST_CASE("Temple and Underworld exits descend directly to their boss arenas",
         sounds.update();
     }
     REQUIRE(heardFlame);
-    REQUIRE(departing >= 165);
+    // The two-second transition runs from the exit's first tick.
+    REQUIRE(departing >= 118);
     REQUIRE(outcome == PlayOutcome::Travel);
     REQUIRE(scene.destination().name == arena);
     REQUIRE(scene.destination().index == 1);

@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "engine/assets/StringTable.h"
 #include "engine/assets/TextureSet.h"
 #include "engine/assets/WorldData.h"
 #include "engine/audio/AudioMixer.h"
@@ -91,15 +92,20 @@ TEST_CASE("travel keeps a map before the stage preview and skips both for tower 
     CHECK(screen.movie().empty());
 }
 
-TEST_CASE("loading pictures retain complete native HUD tops through crossfades and resizing",
+TEST_CASE("the stage preview comes up over the status panels and then says it is loading",
           "[level-loading][assets]") {
     const auto root =
         test::assetOrSkip("MAPS/LEVELG1/textures.ngc").parent_path().parent_path().parent_path();
     test::assetOrSkip("STATIC/textures.ngc");
     test::assetOrSkip("SELECT/textures.ngc");
     test::FakeRenderDevice device;
+    StringTable strings;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    // The original's own words (main.dol 0x801116FC).
+    REQUIRE(strings.get("map.loading") == "Loading...");
     GameServices context;
     context.unpackedRoot = root;
+    context.strings = &strings;
     LevelCatalog catalog;
     REQUIRE(catalog.load(root));
     const auto level = catalog.byName("G1");
@@ -125,6 +131,8 @@ TEST_CASE("loading pictures retain complete native HUD tops through crossfades a
     const auto& activeStrip = texture(artwork, "BK_RUNE_STONE_02");
     const auto& glint = texture(artwork, "TRBO_GLINT");
     const auto& meter = texture(artwork, "TRBO_FULL_NEW");
+    const auto& fontSheet = texture(artwork, "FONT32");
+    const auto& glowSheet = texture(artwork, "FONT32_GLOW");
     std::array<const test::FakeTexture*, 4> previewTiles{};
     for (usize i = 0; i < previewTiles.size(); ++i) {
         previewTiles[i] = &texture(maps, std::format("LDMAP_G1_{:02}", i));
@@ -177,12 +185,15 @@ TEST_CASE("loading pictures retain complete native HUD tops through crossfades a
             usize glints = 0;
             usize meters = 0;
             usize previews = 0;
+            usize letters = 0;
             for (const auto& draw : device.draws) {
                 if (joinedPreview(draw)) {
                     ++previews;
                 }
                 if (matches(draw, strip) || matches(draw, activeStrip)) {
-                    CHECK(previews == 1);
+                    // The panels go down before the preview, which covers them as it comes
+                    // up (their blits' depth is 64000 to the preview's 63950).
+                    CHECK(previews == 0);
                     const Vec2 corner = test::minCorner(draw);
                     const auto slot = static_cast<usize>(corner.x / StatusBoxPainter::kWidth);
                     REQUIRE(slot < strips.size());
@@ -203,7 +214,7 @@ TEST_CASE("loading pictures retain complete native HUD tops through crossfades a
                 }
                 if (matches(draw, glint)) {
                     ++glints;
-                    CHECK(previews == 1);
+                    CHECK(previews == 0);
                     CHECK(test::minCorner(draw) == Vec2{256, StatusBoxPainter::kTurboY});
                     CHECK(test::maxCorner(draw) ==
                           Vec2{256 + static_cast<f32>(glint.width()),
@@ -213,7 +224,23 @@ TEST_CASE("loading pictures retain complete native HUD tops through crossfades a
                 if (matches(draw, meter)) {
                     ++meters;
                 }
+                if (matches(draw, fontSheet) || matches(draw, glowSheet)) {
+                    // The words go over the preview, their left edge at 340 and top at 320
+                    // of the 512x384 screen, give or take a glyph's own inset and glow.
+                    ++letters;
+                    CHECK(previews == 1);
+                    CHECK(draw.transform == transform);
+                    CHECK(test::minCorner(draw).x >= 330);
+                    CHECK(test::minCorner(draw).x <= 350);
+                    CHECK(test::minCorner(draw).y >= 310);
+                    CHECK(test::maxCorner(draw).x <= 512);
+                    CHECK(test::maxCorner(draw).y <= 384);
+                }
             }
+            CHECK(previews == 1);
+            // They wait until the preview hides the map and the panels entirely.
+            CHECK(screen.loadingShown() == (screen.previewAlpha() >= 1));
+            CHECK((letters > 0) == screen.loadingShown());
             CHECK(strips == std::array{true, true, true, true});
             CHECK(glints == 1); // Empty and fallen slots have strips, but no live meter.
             CHECK(meters == 1); // The two meter layers share one texture batch.

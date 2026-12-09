@@ -12,9 +12,9 @@ namespace gdl::game {
 
 /**
  * The picture that covers the play view between levels, as the original's does: it comes up
- * over two seconds once the party has gone through a portal and stays while the next level
- * loads, which then cuts in over it (the original never fades it out). It covers the view
- * above the status boxes, which stay in sight.
+ * over two seconds from the moment the party's exit through a portal begins and stays while
+ * the next level loads, which then cuts in over it (the original never fades it out). It
+ * covers the view above the status boxes, which stay in sight.
  */
 class TransitionScreen {
 public:
