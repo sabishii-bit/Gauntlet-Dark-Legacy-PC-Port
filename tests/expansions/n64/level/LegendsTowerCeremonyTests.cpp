@@ -193,6 +193,7 @@ TEST_CASE("N64 ending ceremony runs e0866624's clock: Garm stands in his flames 
     CHECK_FALSE(value.pending());
     CHECK_FALSE(value.banishment());
     CHECK(value.captionLayout().top == 30);
+    CHECK(value.captionLayout().width == 0);
     value.queueEnding();
     REQUIRE(value.pending());
     REQUIRE(value.entries().size() == 1);
@@ -221,7 +222,10 @@ TEST_CASE("N64 ending ceremony runs e0866624's clock: Garm stands in his flames 
     CHECK(value.gesture() == "REDY");
     // The ending's captions stand higher and smaller than the other ceremonies'.
     CHECK(value.captionLayout().top == 15);
-    CHECK(value.captionLayout().scale == Catch::Approx(0.8f));
+    CHECK(value.captionLayout().scale < 0.8f);
+    // Their several lines wrap within a container narrower than the 416-wide frame.
+    CHECK(value.captionLayout().width > 0);
+    CHECK(value.captionLayout().width < 416);
     // Four captions, ten, eight, eight and ten seconds each, one after another.
     at(1);
     CHECK(value.caption() == 556);

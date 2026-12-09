@@ -91,7 +91,10 @@ struct EndingCaption {
     f32 seconds = 0;
 };
 constexpr std::array<EndingCaption, 4> kEndingCaptions{{{556, 10}, {557, 8}, {558, 8}, {559, 10}}};
-constexpr LegendsTowerCeremony::CaptionLayout kEndingCaptionLayout{.top = 15, .scale = .8f};
+/// The native top; the size is a little under the native .8 and the container three
+/// quarters of the 416-wide frame, which keeps the lines clear of the scene below them.
+constexpr LegendsTowerCeremony::CaptionLayout kEndingCaptionLayout{
+    .top = 15, .scale = .65f, .width = 312};
 /// Its first shot turns about the party and Sumner from behind to before them; its second
 /// looks down on the circle.
 constexpr f32 kEndingOrbitDistance = 20;

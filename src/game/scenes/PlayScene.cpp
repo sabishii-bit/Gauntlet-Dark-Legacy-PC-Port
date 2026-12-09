@@ -2235,16 +2235,20 @@ void PlayScene::render(RenderDevice& device, const Mat4& frameProjection, f32 fr
         m_hudStyle.run(m_darkLegacyHud, [&](HudPainter& look) { (look.*part)(frame, view); });
     };
     drawHud(&HudPainter::prepare);
+    // An imported level's own cutscene has the view to itself, like the cuts above, without
+    // their bars: no names, arrows, boxes, meters or selectors until it hands play back.
+    const bool hudOff =
+        cut || (m_world->imported() != nullptr && m_world->imported()->cutscenePlaying());
     // Rendering can precede the first simulation tick, before PartyNames has observed the hold.
-    if (!spawning()) {
+    if (!spawning() && (cut || !hudOff)) {
         m_names.draw(m_canvas, m_players, clip, canvasProjection, frameBlend);
     }
-    if (!cut && !optionsOpen && !m_viewOverride) {
+    if (!hudOff && !optionsOpen && !m_viewOverride) {
         // The way to each companion off this view, over the world and under the boxes.
         m_arrows.draw(m_canvas, m_players, arrowOwnSeats(), camera, clip, canvasProjection, width,
                       height, m_hudStyle.painter(m_darkLegacyHud).statusTop(), frameBlend);
     }
-    if (!cut) {
+    if (!hudOff) {
         drawHud(&HudPainter::drawStatus);
         drawHud(&HudPainter::drawRuneMeter);
         drawHud(&HudPainter::drawHourglass);
@@ -2261,7 +2265,7 @@ void PlayScene::render(RenderDevice& device, const Mat4& frameProjection, f32 fr
     if (cut) {
         drawCinematicBars(m_canvas, height);
     }
-    if (!cut) {
+    if (!hudOff) {
         drawHud(&HudPainter::drawSelectors);
         drawHud(&HudPainter::drawHelp);
     }

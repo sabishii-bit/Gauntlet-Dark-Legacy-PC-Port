@@ -350,7 +350,7 @@ void LegendsLevel::drawEntranceTitle(Canvas& canvas, f32 width) const {
                     const auto layout = ceremony->captionLayout();
                     dialogue->drawCeremonyCaption(canvas, m_strings->get(key),
                                                   ceremony->captionOpacity(), layout.top,
-                                                  layout.scale);
+                                                  layout.scale, layout.width);
                 }
             }
         }
@@ -545,6 +545,14 @@ bool LegendsLevel::opponentsReady() const {
             !adapter().dreamcastCameraConfig() ||
             (m_dreamcastCamera && !m_dreamcastCamera->introActive())) &&
            (!adapter().cameraConfig() || (m_camera && !m_camera->introActive()));
+}
+
+bool LegendsLevel::cutscenePlaying() const {
+    // The ending opens the visit and hands straight on to the page that closes Sumner's
+    // history: the HUD stays off from the arrival until that scroll is up, with no frame of
+    // it before the cut or between the two.
+    const auto* ceremony = adapter().towerCeremony();
+    return ceremony != nullptr && (ceremony->active() || m_endingPageOwed);
 }
 
 Vec3 LegendsLevel::resolveMovement(const Vec3& from, const Vec3& to, f32 radius, f32 height) const {

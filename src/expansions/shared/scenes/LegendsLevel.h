@@ -82,6 +82,8 @@ public:
     bool playerLevelGrowth() const override { return false; }
     s32 healthLimit(s32 level) const override;
     bool opponentsReady() const override;
+    /** The N64 Tower's ceremonies, from their cut to the hand-back. */
+    bool cutscenePlaying() const override;
     bool protectsParty() const override { return m_dreamcastBoss && m_bossDefeated; }
     /** Whether the N64's last boss has fallen here: its level whites out and goes straight
      * to the Tower's ending, with no tally or shop between (game.bin state 0x14's realm 5

@@ -126,18 +126,54 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
     return true;
 }
 
+std::vector<std::string> LegendsDialogue::wrapCaption(const TextPainter& painter,
+                                                      std::string_view text, f32 width, f32 scale) {
+    std::vector<std::string> lines;
+    std::string line;
+    usize at = 0;
+    while (at < text.size()) {
+        const usize start = text.find_first_not_of(" \n\t\r", at);
+        if (start == std::string_view::npos) {
+            break;
+        }
+        const usize end = std::min(text.find_first_of(" \n\t\r", start), text.size());
+        const std::string_view word = text.substr(start, end - start);
+        const std::string joined =
+            line.empty() ? std::string{word} : line + ' ' + std::string{word};
+        if (!line.empty() && static_cast<f32>(painter.measure(joined, scale)) > width) {
+            lines.push_back(std::move(line));
+            line = word;
+        } else {
+            line = joined;
+        }
+        at = end;
+    }
+    if (!line.empty()) {
+        lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
 void LegendsDialogue::drawCeremonyCaption(Canvas& canvas, std::string_view text, f32 opacity,
-                                          s32 top, f32 scale) const {
+                                          s32 top, f32 scale, f32 width) const {
     if (text.empty() || opacity <= 0 || !m_text.ready()) {
         return;
     }
     // Tower e0860620 selects font5, scale1, y30. e086098c centres each
     // caption at native x208 and fades over .3 seconds at both ends.
     const CanvasFrame frame{canvas, LegendsN64Frame::transform()};
-    m_text.draw(canvas, -static_cast<s32>(kFrameMiddle), top, text,
-                {.scale = scale,
-                 .color = Color::white().withAlpha(
-                     static_cast<u8>(std::clamp(opacity, 0.0f, 1.0f) * 255))});
+    const TextStyle style{
+        .scale = scale,
+        .color = Color::white().withAlpha(static_cast<u8>(std::clamp(opacity, 0.0f, 1.0f) * 255))};
+    if (width <= 0) {
+        m_text.draw(canvas, -static_cast<s32>(kFrameMiddle), top, text, style);
+        return;
+    }
+    s32 y = top;
+    for (const std::string& line : wrapCaption(m_text, text, width, scale)) {
+        m_text.draw(canvas, -static_cast<s32>(kFrameMiddle), y, line, style);
+        y += m_text.lineHeight(scale);
+    }
 }
 
 f32 LegendsDialogue::unpaintedShare(f32 top, f32 bottom) const {

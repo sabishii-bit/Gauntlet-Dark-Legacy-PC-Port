@@ -41,10 +41,15 @@ public:
                             std::string_view title) const override;
     /** e086098c's automatic Tower captions, distinct from modal scrolls; the
      * caller looks the line up in the string table. */
-    /** `top` and `scale` are the caption's on the native frame: the ceremonies' 30 and 1,
-     * the ending's 15 and .8. */
+    /** `top` and `scale` are the caption's on the native frame. With a `width` its words,
+     * whatever breaks and spacing it was written with, are taken to as many centred lines
+     * as that container needs; without one it is drawn as the one line it is. */
     void drawCeremonyCaption(Canvas& canvas, std::string_view text, f32 opacity, s32 top = 30,
-                             f32 scale = 1) const;
+                             f32 scale = 1, f32 width = 0) const;
+    /** The words of `text` on lines no wider than `width` at `scale`; a word wider than
+     * that has a line to itself. */
+    static std::vector<std::string> wrapCaption(const TextPainter& painter, std::string_view text,
+                                                f32 width, f32 scale);
     /** Pages are measured and drawn in the frame's own units. */
     f32 scale() const override { return 1; }
     /** The N64 breaks a line once it reaches the wrap (game.bin FUN_e00189c0), the shared pager

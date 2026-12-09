@@ -106,6 +106,8 @@ public:
     const ItemFigure* towerStaff() const;
     /** The N64 Tower's Garm as its ending shows him; null while he is not shown. */
     const ItemFigure* towerGarm() const;
+    /** The flames its ending stands him in; null while they do not burn. */
+    const ItemFigure* towerEndingFire() const;
     /** Every gesture's figure of the N64 Tower's Sumner, the shown one among them; none outside
      * the N64 Tower. */
     std::vector<const ItemFigure*> towerSumnerFigures() const;

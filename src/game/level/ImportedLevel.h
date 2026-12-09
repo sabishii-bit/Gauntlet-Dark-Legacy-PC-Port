@@ -185,6 +185,9 @@ public:
      * puts it back to after each update: the base game's limit unless the native game keeps
      * one of its own. */
     virtual s32 healthLimit(s32 /*level*/) const { return kHealthLimit; }
+    /** Whether a cutscene of the level's own is playing, from its cut to the hand-back of
+     * play: the scene keeps its HUD off the screen for it. */
+    virtual bool cutscenePlaying() const { return false; }
     /** Native opening cameras may hold both placed enemies and generator births.
      * Ordinary imported maps without a scripted opening are ready immediately. */
     virtual bool opponentsReady() const { return true; }

@@ -121,7 +121,7 @@ void LegendsSceneAdapter::drawFixture(usize index, RenderDevice& device, const M
     }
     // skodeath's display list clears G_CULL_BACK for every fire panel.
     // The circle must remain visible from inside as well as outside.
-    appearance.doubleSided = m_towerRunePortal == index;
+    appearance.doubleSided = m_towerRunePortal == index || m_towerEndingFire == index;
     const f32 opacity = m_towerShardPortal == index ? m_towerPortals[0].charge(presentationAlpha)
                                                     : m_fixtureOpacity[index];
     m_fixtures[index].draw(device, clip, WorldLighting{}, opacity, 1, &camera, pass,

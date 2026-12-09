@@ -555,6 +555,8 @@ TEST_CASE("The N64 Tower plays its ending for a party come from Skorne's fall, t
     // The ceremony holds play through its thirty-seven seconds and the return after them.
     bool garmShown = false;
     bool garmFaded = false;
+    bool flamesShown = false;
+    f32 widestFlames = 0;
     std::vector<u32> captions;
     constexpr u32 kLongest = 60 * 30;
     for (u32 update = 0; update < kLongest && (ceremony->pending() || ceremony->active());
@@ -565,6 +567,16 @@ TEST_CASE("The N64 Tower plays its ending for a party come from Skorne's fall, t
         }
         if (const auto banishment = ceremony->banishment()) {
             garmFaded = garmFaded || (garmShown && !banishment->garmShown);
+            // His flames burn about him from the first and swell to swallow him.
+            if (banishment->effectScale > 0) {
+                CHECK(fixture.level->adapter().towerEndingFire() != nullptr);
+                flamesShown = true;
+                widestFlames = std::max(widestFlames, banishment->effectScale);
+            }
+        }
+        // The cutscene has the screen to itself until it hands play back.
+        if (ceremony->active()) {
+            CHECK(fixture.level->cutscenePlaying());
         }
         if (const auto caption = ceremony->caption();
             caption && (captions.empty() || captions.back() != *caption)) {
@@ -577,7 +589,10 @@ TEST_CASE("The N64 Tower plays its ending for a party come from Skorne's fall, t
     REQUIRE_FALSE(ceremony->active());
     CHECK(garmShown);
     CHECK(garmFaded);
+    CHECK(flamesShown);
+    CHECK(widestFlames > 1);
     CHECK(fixture.level->adapter().towerGarm() == nullptr);
+    CHECK(fixture.level->adapter().towerEndingFire() == nullptr);
     // Sumner's four lines over it, each in the game's own text.
     CHECK(captions == std::vector<u32>{556, 557, 558, 559});
     for (const u32 caption : captions) {
@@ -590,6 +605,7 @@ TEST_CASE("The N64 Tower plays its ending for a party come from Skorne's fall, t
         fixture.step({}, 1.0 / 30);
     }
     REQUIRE(fixture.scene.scroll().active());
+    CHECK_FALSE(fixture.level->cutscenePlaying());
     std::string page;
     for (const auto& line : fixture.scene.scroll().lines()) {
         page += line + ' ';

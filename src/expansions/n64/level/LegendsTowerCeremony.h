@@ -39,10 +39,12 @@ public:
         f32 effectScale = 0; ///< BOSSDEATHFX's uniform scale; none once it has shrunk away
         f32 effectDrop = 0;  ///< how far its node has sunk under the circle
     };
-    /** Where e086098c draws a caption on the native 320x240 frame: its top and its size. */
+    /** Where a caption stands on the native frame: its top, its size, and the width of the
+     * container its words are taken to lines within; no width draws it as one line. */
     struct CaptionLayout {
         s32 top = 30;
         f32 scale = 1;
+        f32 width = 0;
     };
     /** The input seats e0860d1c turns: the native four players' records. */
     static constexpr usize kSeats = 4;
@@ -78,7 +80,9 @@ public:
     /** Garm and his flames while the ending's script runs; none otherwise. */
     std::optional<Banishment> banishment() const;
     /** The layout of the caption on screen: the ending's stand higher and smaller
-     * (e086add8..e086ade0 hold 15, style 8 and .8 to the others' 30, 5 and 1). */
+     * (e086add8..e086ade0 hold 15, style 8 and .8 to the others' 30, 5 and 1). Its several
+     * lines are too wide for the frame in the font drawn here, so its words wrap within a
+     * container at a size a little under the native one. */
     CaptionLayout captionLayout() const;
     bool pending() const { return m_next < m_entries.size(); }
     bool active() const { return m_started; }

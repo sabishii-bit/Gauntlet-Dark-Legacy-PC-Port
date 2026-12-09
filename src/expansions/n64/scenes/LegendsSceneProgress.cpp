@@ -295,6 +295,12 @@ const ItemFigure* LegendsSceneAdapter::towerGarm() const {
     return nullptr;
 }
 
+const ItemFigure* LegendsSceneAdapter::towerEndingFire() const {
+    return m_towerEndingFire && !m_hiddenFixtures[*m_towerEndingFire]
+               ? &m_fixtures[*m_towerEndingFire]
+               : nullptr;
+}
+
 const ItemFigure* LegendsSceneAdapter::towerStaff() const {
     return m_towerStaff ? &m_fixtures[*m_towerStaff] : nullptr;
 }
