@@ -30,6 +30,7 @@
 #include "game/app/LevelCompletion.h"
 #include "game/app/LevelDebugOverlay.h"
 #include "game/app/OnlineRun.h"
+#include "game/audio/LevelSoundtracks.h"
 #include "game/audio/MusicDuck.h"
 #include "game/camera/FreeCamera.h"
 #include "game/characters/CharacterSave.h"
@@ -138,6 +139,18 @@ private:
         Gauntlet& m_game;
         std::vector<HudStyleOffer> m_offers; ///< what the last ask found
     };
+    /** The soundtracks the expansions built into the game offer for Dark Legacy's levels, looked
+     * for afresh at each ask where the game's own data is found, and their tracks
+     * (GauntletSoundtracks.cpp). */
+    class SoundtrackRouting final : public LevelSoundtracks {
+    public:
+        explicit SoundtrackRouting(Gauntlet& game) : m_game(game) {}
+        std::vector<SoundtrackOffer> offers(std::string_view level) override;
+        std::shared_ptr<StreamSource> open(std::string_view id, std::string_view level) override;
+
+    private:
+        Gauntlet& m_game;
+    };
     /** Saves the online game's local characters as the party in play is saved. */
     class PartyRouting final : public PartyStore {
     public:
@@ -172,6 +185,9 @@ private:
         GraphicsApi renderer() const override;
         /** The HUD looks the expansions offer, as m_hudStyles finds them (GauntletHud.cpp). */
         std::vector<HudStyleOffer> hudStyles() override;
+        /** The soundtracks offered for the level in play, as m_soundtracks finds them
+         * (GauntletSoundtracks.cpp). */
+        std::vector<SoundtrackOffer> soundtracks() override;
 
     private:
         Gauntlet& m_game;
@@ -335,8 +351,9 @@ private:
     std::string m_version;
     RumbleRouting m_rumble{*this}; ///< outlives every scene and online game that rumbles
     UnlockRouting m_unlocks{*this};
-    GatewayRouting m_gateways{*this}; ///< outlives every offline scene that asks it
-    HudRouting m_hudStyles{*this};    ///< outlives every menu and scene that asks it
+    GatewayRouting m_gateways{*this};       ///< outlives every offline scene that asks it
+    HudRouting m_hudStyles{*this};          ///< outlives every menu and scene that asks it
+    SoundtrackRouting m_soundtracks{*this}; ///< outlives every menu and scene that asks it
     PartyRouting m_partyStore{*this};
     SettingsRouting m_liveSettings{*this}; ///< outlives the title and pause menus that edit it
     LabelRouting m_controlLabels{*this};   ///< outlives every screen that shows a prompt

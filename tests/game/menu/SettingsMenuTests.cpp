@@ -437,6 +437,179 @@ s32 selectedCode(const SettingsMenu& menu) {
     return menu.menu().definition().items[static_cast<usize>(menu.menu().selection())].code;
 }
 
+constexpr s32 kAudioCode = 0;      ///< the code of the root's row that opens Audio
+constexpr s32 kSoundtrackCode = 4; ///< the code of the Audio row that opens the Soundtrack page
+
+/** Offers the fixture's settings three soundtracks besides Dark Legacy's, each named by text of
+ * its own: one heard here, one whose expansion is not installed, and one installed that has no
+ * version of the level in play; and opens the settings over them. */
+void offerSoundtracks(Fixture& f, SettingsMenu::Scope scope = SettingsMenu::Scope::Level) {
+    const auto texts = test::scratchDirectory("settings-soundtracks");
+    writeTextFile(texts / "en.json", R"({"soundtrack.here": "Here Track",
+                                         "soundtrack.away": "Away Track",
+                                         "soundtrack.other": "Other Track"})");
+    REQUIRE(f.strings.layer(texts));
+    f.settings.soundtrackOffers = {
+        {.id = "here", .label = "soundtrack.here", .installed = true, .hasTrack = true},
+        {.id = "away", .label = "soundtrack.away", .installed = false, .hasTrack = false},
+        {.id = "other", .label = "soundtrack.other", .installed = true, .hasTrack = false}};
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {}, scope);
+}
+
+/** Opens the Soundtrack page as a player does from the root: Audio, then its Soundtrack row. */
+void enterSoundtrackPage(Fixture& f) {
+    f.choose(kAudioCode);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Audio);
+    f.choose(kSoundtrackCode);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Soundtrack);
+}
+
+TEST_CASE("the Audio page offers the Soundtrack page under its other rows while a soundtrack is "
+          "offered",
+          "[settings][soundtrack-settings]") {
+    Fixture f;
+    // With none offered the page is as it was: three sliders and the stereo row.
+    f.choose(kAudioCode);
+    CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 2, 3});
+    for (const SettingsMenu::Scope scope : kScopes) {
+        CAPTURE(static_cast<s32>(scope));
+        offerSoundtracks(f, scope);
+        f.choose(kAudioCode);
+        CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 2, 3, kSoundtrackCode});
+        const auto& definition = f.menu.menu().definition();
+        CHECK(definition.items.back().text == "Soundtrack");
+        // The rows go down the column, none placed by hand: with room for them the sliders
+        // keep their spacing and the rows under them stand closer.
+        CHECK(definition.itemPositions.empty());
+        const OptionMenu& menu = f.menu.menu();
+        CHECK(menu.itemY(1) - menu.itemY(0) == 70);
+        CHECK(menu.itemY(3) - menu.itemY(2) == 70);
+        CHECK(menu.itemY(4) - menu.itemY(3) == 36);
+    }
+    // Left and right on the row move no slider and save nothing.
+    const AudioConfig before = f.menu.config().audio;
+    f.focus(kSoundtrackCode);
+    f.right();
+    f.release();
+    CHECK(f.menu.page() == SettingsMenu::Page::Audio);
+    CHECK(f.menu.config().audio.musicVolume == before.musicVolume);
+    CHECK(f.menu.config().audio.effectsVolume == before.effectsVolume);
+    CHECK(f.settings.writes == 0);
+}
+
+TEST_CASE("the Audio page stays on the parchment when the Soundtrack row is added to it",
+          "[settings][soundtrack-settings][fit]") {
+    const MenuDefinition parchment = MenuDefinition::parchment();
+    const auto lastBottom = [](const OptionMenu& menu) {
+        return menu.itemY(menu.definition().items.size() - 1) + menu.lineHeight();
+    };
+    Fixture f;
+    // Three sliders and the stereo row have the room they were drawn for.
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, parchment);
+    f.choose(kAudioCode);
+    REQUIRE(f.menu.menu().definition().items.size() == 4);
+    CHECK(f.menu.menu().definition().scale == 0.7f);
+    CHECK(f.menu.menu().itemY(1) - f.menu.menu().itemY(0) == 70);
+    CHECK(lastBottom(f.menu.menu()) <= parchment.fitBottom);
+
+    // A fifth row would run onto the parchment's foot: labels, bars and the steps between
+    // them come down together, and every row still shows.
+    f.settings.soundtrackOffers = {
+        {.id = "here", .label = "soundtrack.n64", .installed = true, .hasTrack = true}};
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, parchment);
+    f.choose(kAudioCode);
+    const OptionMenu& menu = f.menu.menu();
+    REQUIRE(menu.definition().items.size() == 5);
+    const f32 scale = menu.definition().scale;
+    CHECK(scale < 0.7f);
+    CHECK(scale >= 0.7f * OptionMenu::kFitFloor);
+    CHECK(menu.itemY(1) - menu.itemY(0) < 70);
+    CHECK(menu.windowRows() == 5);
+    CHECK(lastBottom(menu) <= parchment.fitBottom);
+    // Each bar is the column's size and ends above the next row.
+    for (usize i = 0; i < 3; ++i) {
+        const Rect bar =
+            AudioSlider::track(160, static_cast<f32>(menu.itemY(i) + menu.lineHeight()), scale);
+        CHECK(bar.y + bar.height <= static_cast<f32>(menu.itemY(i + 1)));
+    }
+    // And is taken hold of where it is drawn: its far end is the whole volume.
+    const Rect music =
+        AudioSlider::track(160, static_cast<f32>(menu.itemY(0) + menu.lineHeight()), scale);
+    MenuInput drag;
+    drag.pointer = Vec2{music.x + music.width, music.y + 1};
+    drag.pointerPressed = true;
+    drag.pointerHeld = true;
+    f.menu.update(drag, 1);
+    CHECK(AudioSlider::value(f.menu.config().audio.musicVolume) == 255);
+    drag.pointer = Vec2{music.x + music.width / 2, music.y + 1};
+    drag.pointerPressed = false;
+    f.menu.update(drag, 1);
+    CHECK(std::abs(AudioSlider::value(f.menu.config().audio.musicVolume) - 128) <= 1);
+}
+
+TEST_CASE("the Soundtrack page lists every soundtrack, greys what cannot be heard here and saves "
+          "the one chosen",
+          "[settings][soundtrack-settings]") {
+    Fixture f;
+    offerSoundtracks(f);
+    enterSoundtrackPage(f);
+    {
+        const auto& definition = f.menu.menu().definition();
+        CHECK(definition.title == "Soundtrack");
+        REQUIRE(definition.items.size() == 4);
+        CHECK(definition.items[0].text == "Dark Legacy");
+        CHECK(definition.items[1].text == "Here Track");
+        CHECK(definition.items[2].text == "Away Track");
+        CHECK(definition.items[3].text == "Other Track");
+        // Dark Legacy's is always there to choose; one not installed, or with no version of
+        // this level, is listed and greyed.
+        CHECK(definition.items[0].enabled);
+        CHECK(definition.items[1].enabled);
+        CHECK_FALSE(definition.items[2].enabled);
+        CHECK_FALSE(definition.items[3].enabled);
+    }
+    CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0, 0});
+    CHECK(f.menu.menu().selection() == 0);
+    // The music plays on under the page, as under Audio, so a choice is heard.
+    CHECK(f.menu.playsMusic());
+    CHECK(f.menu.depth() == 2);
+    CHECK(f.settings.writes == 0);
+
+    f.choose(1);
+    CHECK(f.settings.writes == 1);
+    CHECK(f.config.audio.soundtrack == "here");
+    CHECK(rowMarks(f.menu) == std::vector<s32>{0, 1, 0, 0});
+    // The arrow steps past the greyed rows.
+    f.down();
+    CHECK(selectedCode(f.menu) == 0);
+    f.choose(0);
+    CHECK(f.settings.writes == 2);
+    CHECK(f.config.audio.soundtrack == kDarkLegacySoundtrack);
+
+    // Back lands on Audio's Soundtrack row.
+    f.back();
+    CHECK(f.menu.page() == SettingsMenu::Page::Audio);
+    CHECK(selectedCode(f.menu) == kSoundtrackCode);
+    CHECK(f.menu.playsMusic());
+}
+
+TEST_CASE("a saved soundtrack keeps its mark where it is greyed, with the arrow on Dark Legacy's",
+          "[settings][soundtrack-settings]") {
+    Fixture f;
+    f.config.audio.soundtrack = "other"; // installed, with no version of the level in play
+    offerSoundtracks(f);
+    enterSoundtrackPage(f);
+    CHECK(rowMarks(f.menu) == std::vector<s32>{0, 0, 0, 1});
+    CHECK(f.menu.menu().selection() == 0);
+    // One no offer names is heard as Dark Legacy's, and that row is marked; nothing is rewritten.
+    f.config.audio.soundtrack = "future";
+    offerSoundtracks(f);
+    enterSoundtrackPage(f);
+    CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0, 0});
+    CHECK(f.settings.writes == 0);
+    CHECK(f.config.audio.soundtrack == "future");
+}
+
 TEST_CASE("the settings' root has no HUD row in any scope whatever looks can be drawn",
           "[settings][hud-settings]") {
     Fixture f;

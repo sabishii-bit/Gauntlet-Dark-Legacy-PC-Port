@@ -22,6 +22,7 @@
 #include "engine/world/WorldCamera.h"
 
 #include "game/audio/LevelSoundscape.h"
+#include "game/audio/LevelSoundtracks.h"
 #include "game/bosses/BossSequence.h"
 #include "game/camera/BossCamera.h"
 #include "game/camera/CameraShake.h"
@@ -156,6 +157,9 @@ struct PlaySceneLinks {
     /** The looks the HUD may be drawn in, offline and online alike; without them it is Dark
      * Legacy's. */
     HudStyles* hudStyles = nullptr;
+    /** The soundtracks a level's music may be taken from, offline and online alike; without
+     * them it is Dark Legacy's. */
+    LevelSoundtracks* soundtracks = nullptr;
 };
 
 enum class PlayOutcome : u8 {
@@ -373,6 +377,10 @@ public:
     PlayInput captureNativeInput(s32 player, PlayInput input) const;
     /** Silence ambience and drain loops before the options menu stops gameplay updates. */
     void pauseGameplaySounds();
+    /** Has the soundtrack the settings now name heard, at once and as far along as the level's
+     * music has come: the pause menu changes it while the scene stands still. Nothing the game
+     * counts changes. */
+    void followSoundtrackSetting() { settleSoundtrack(false); }
     /** The pause menu holds the level's sounds and speech where they are, and lets them go. */
     void holdSounds() { m_audio.holdSounds(); }
     void releaseSounds() { m_audio.releaseSounds(); }
@@ -839,6 +847,12 @@ private:
                     bool otherLook) const;
     /** The look the settings ask for: their id, else Dark Legacy's. */
     std::string_view configuredHudStyle() const;
+    /** Gives the soundscape every other soundtrack's track for this level, to set out with the
+     * level's own music whichever is heard. */
+    void offerSoundtracks();
+    /** Has the soundtrack the settings name heard, when that changed since it was last
+     * settled: at once, whatever the scene is doing. */
+    void settleSoundtrack(bool force);
     /** The party as its HUD look takes its art for it, a member a seat. */
     std::vector<HudMember> hudMembers() const;
     /** Whether a tick now would heed `seat`'s selector: no hold owns it and the seat's member
@@ -972,6 +986,8 @@ private:
     PartyHud m_hud;
     DarkLegacyHudPainter m_darkLegacyHud; ///< the boxes' own look, and the art others borrow
     HudStyleSlot m_hudStyle; ///< the look chosen; presentation only, never rewound or digested
+    /** The soundtrack the music was last settled on; presentation only, as the look is. */
+    std::string m_soundtrack{kDarkLegacySoundtrack};
     PickupRouting m_pickupRouting{*this}; ///< what the pickups put up
     Canvas m_canvas;
     TowerCamera m_camera;

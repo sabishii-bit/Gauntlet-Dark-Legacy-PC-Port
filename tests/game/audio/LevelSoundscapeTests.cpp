@@ -1327,6 +1327,222 @@ TEST_CASE("music areas go over at once, after a fade or at the part's end",
     }
 }
 
+namespace {
+/** A track of another soundtrack: one endless tone, which counts what is read of it. */
+class ToneTrack final : public StreamSource {
+public:
+    explicit ToneTrack(u32 sampleRate = 48000) : m_sampleRate(sampleRate) {}
+    AudioStreamDesc desc() const override { return {.sampleRate = m_sampleRate, .channels = 2}; }
+    bool read(std::vector<f32>& out, usize frames) override {
+        out.insert(out.end(), frames * 2, kLevel);
+        m_read += frames;
+        return true;
+    }
+    void rewind() override {
+        ++m_rewinds;
+        m_read = 0;
+    }
+    static constexpr f32 kLevel = 0.25f;
+    usize framesRead() const { return m_read; }
+    s32 rewinds() const { return m_rewinds; }
+
+private:
+    u32 m_sampleRate;
+    usize m_read = 0;
+    s32 m_rewinds = 0;
+};
+
+/** What the mixer puts out once its gain ramps have settled. */
+f32 heardLevel(AudioMixer& mixer) {
+    std::array<f32, 1024> output{};
+    mixer.mix(output);
+    mixer.mix(output);
+    return output.back();
+}
+
+/** How many voices still play once those stopped have faded out and been dropped. */
+usize voicesLeft(AudioMixer& mixer, SoundPlayer& player) {
+    heardLevel(mixer);
+    player.update();
+    return player.voiceCount();
+}
+} // namespace
+
+TEST_CASE("another soundtrack's track plays beside the level's streams, heard or not",
+          "[game][world][soundscape][soundtrack]") {
+    AreaFixture f("soundscape-soundtrack", 6144);
+    const SoundHandle own = f.soundscape.music();
+    REQUIRE(f.player.isPlaying(own));
+    const auto tone = std::make_shared<ToneTrack>();
+    // Offered while the music plays, it starts at once, unheard: the level's streams sound.
+    f.soundscape.offerSoundtracks({{.id = "other", .track = tone}});
+    REQUIRE(f.player.voiceCount() == 2);
+    REQUIRE(f.soundscape.soundtrackHeard().empty());
+    REQUIRE(tone->framesRead() > 0);
+    CHECK(heardLevel(f.mixer) < 0.01f);
+    // It moves on all the while nobody hears it.
+    const usize before = tone->framesRead();
+    f.drain();
+    const usize unheard = tone->framesRead();
+    CHECK(unheard > before);
+
+    // Chosen, it is heard from where it has come to: nothing starts again, and the level's own
+    // stream plays on in silence under it.
+    f.soundscape.chooseSoundtrack("other");
+    CHECK(f.soundscape.soundtrackHeard() == "other");
+    CHECK(tone->rewinds() == 0);
+    CHECK(tone->framesRead() >= unheard);
+    CHECK(f.soundscape.music() == own);
+    CHECK(f.player.isPlaying(own));
+    CHECK(f.player.voiceCount() == 2);
+    // At its own loudness, not the level's half.
+    CHECK(heardLevel(f.mixer) == Catch::Approx(ToneTrack::kLevel));
+
+    // The zones' switches and the boss's waking move the level's streams as ever, unheard: the
+    // track is every area's, and the fade down to a switch is not its own.
+    f.soundscape.selectMusicArea(2, MusicSwitch::AtOnce);
+    f.frames(2);
+    CHECK(f.soundscape.musicArea() == 2);
+    CHECK(heardLevel(f.mixer) == Catch::Approx(ToneTrack::kLevel));
+    f.soundscape.selectMusicArea(1, MusicSwitch::Faded);
+    f.frames(3);
+    CHECK(f.soundscape.musicLevel() < LevelSoundscape::kFullLevel);
+    CHECK(heardLevel(f.mixer) == Catch::Approx(ToneTrack::kLevel));
+    f.frames(200);
+    CHECK(f.soundscape.musicArea() == 1);
+    // The fourth area, whose own stream is missing, is the track's as well.
+    f.soundscape.selectMusicArea(3, MusicSwitch::AtOnce);
+    f.frames(2);
+    CHECK(f.soundscape.musicArea() == 3);
+    CHECK(f.soundscape.soundtrackHeard() == "other");
+    CHECK(heardLevel(f.mixer) == Catch::Approx(ToneTrack::kLevel));
+    // A duck holds it down, as it holds the level's own.
+    f.soundscape.duckMusic(1.0f, 0.5f);
+    f.frames(20); // eight a frame down to half, within the duck's second
+    CHECK(heardLevel(f.mixer) == Catch::Approx(ToneTrack::kLevel * 127.0f / 255.0f));
+    f.frames(200);
+    CHECK(heardLevel(f.mixer) == Catch::Approx(ToneTrack::kLevel));
+    CHECK(tone->rewinds() == 0);
+
+    // The level's own again, as far along as it has come: the track plays on unheard.
+    f.soundscape.selectMusicArea(0, MusicSwitch::AtOnce);
+    f.frames(2);
+    const SoundHandle area = f.soundscape.music();
+    const usize heard = tone->framesRead();
+    f.soundscape.chooseSoundtrack("darkLegacy");
+    CHECK(f.soundscape.soundtrackHeard().empty());
+    CHECK(f.soundscape.music() == area);
+    CHECK(f.player.isPlaying(area));
+    CHECK(voicesLeft(f.mixer, f.player) == 2);
+    CHECK(heardLevel(f.mixer) < 0.01f);
+    f.drain();
+    CHECK(tone->framesRead() > heard);
+    CHECK(tone->rewinds() == 0);
+}
+
+TEST_CASE("a soundtrack with no track that plays leaves the level its own streams",
+          "[game][world][soundscape][soundtrack]") {
+    AreaFixture f("soundscape-soundtrack-none");
+    // One has nothing to give, and one's track cannot be played.
+    f.soundscape.offerSoundtracks({{.id = "none", .track = nullptr},
+                                   {.id = "mute", .track = std::make_shared<ToneTrack>(0)}});
+    CHECK(f.player.voiceCount() == 1);
+    for (const std::string_view id : {"none", "mute", "unknown", ""}) {
+        CAPTURE(id);
+        f.soundscape.chooseSoundtrack(id);
+        CHECK(f.soundscape.soundtrackHeard().empty());
+        CHECK(f.player.isPlaying(f.soundscape.music()));
+    }
+    f.soundscape.selectMusicArea(2, MusicSwitch::AtOnce);
+    f.frames(2);
+    CHECK(f.soundscape.musicArea() == 2);
+    CHECK(f.player.isPlaying(f.soundscape.music()));
+}
+
+TEST_CASE("every soundtrack's track sets out with the music, and again after a stop",
+          "[game][world][soundscape][soundtrack]") {
+    const auto root = test::scratchDirectory("soundscape-soundtrack-start");
+    std::filesystem::create_directories(root / "STREAMS");
+    writeFile(root / "STREAMS/test.ads", dspStream());
+    const LevelAudioInfo info{.bank = {}, .stream = "test"};
+    AudioMixer mixer(48000);
+    SoundPlayer player(mixer);
+    const AssetLocator assets(root);
+    LevelSoundscape soundscape;
+    soundscape.open(root, &player, &info);
+    const auto chosen = std::make_shared<ToneTrack>();
+    const auto other = std::make_shared<ToneTrack>();
+    soundscape.offerSoundtracks(
+        {{.id = "chosen", .track = chosen}, {.id = "other", .track = other}});
+    soundscape.chooseSoundtrack("chosen");
+    // Nothing plays before the music does.
+    CHECK(player.voiceCount() == 0);
+    CHECK(chosen->framesRead() == 0);
+    CHECK(soundscape.soundtrackHeard().empty());
+    soundscape.startMusic(&assets, 0.5f);
+    // The level's stream and both tracks set out together, the chosen one heard.
+    CHECK(player.voiceCount() == 3);
+    CHECK(soundscape.soundtrackHeard() == "chosen");
+    CHECK(chosen->framesRead() > 0);
+    CHECK(other->framesRead() == chosen->framesRead());
+    CHECK(heardLevel(mixer) == Catch::Approx(ToneTrack::kLevel));
+    // The music's stop is theirs, and its next start takes each from its beginning again.
+    soundscape.stopCues();
+    CHECK(soundscape.soundtrackHeard().empty());
+    CHECK(voicesLeft(mixer, player) == 0);
+    soundscape.startMusic(&assets, 0.5f);
+    CHECK(chosen->rewinds() == 1);
+    CHECK(other->rewinds() == 1);
+    CHECK(soundscape.soundtrackHeard() == "chosen");
+    // A scene's close forgets the tracks and the choice with the level.
+    soundscape.close();
+    CHECK(voicesLeft(mixer, player) == 0);
+    soundscape.open(root, &player, &info);
+    soundscape.startMusic(&assets, 0.5f);
+    CHECK(player.voiceCount() == 1);
+    CHECK(soundscape.soundtrackHeard().empty());
+    CHECK(chosen->rewinds() == 1);
+    soundscape.close();
+}
+
+TEST_CASE("machines that chose different soundtracks ask the same of their music",
+          "[game][world][soundscape][soundtrack][soundscape-local-rewind]") {
+    AreaFixture own("soundscape-soundtrack-own", 6144);
+    AreaFixture other("soundscape-soundtrack-other", 6144);
+    other.soundscape.offerSoundtracks({{.id = "other", .track = std::make_shared<ToneTrack>()}});
+    other.soundscape.chooseSoundtrack("other");
+    REQUIRE(other.soundscape.soundtrackHeard() == "other");
+    const auto advance = [](LevelSoundscape& sounds, s32 tick) {
+        if (tick % 17 == 0) {
+            sounds.selectMusicArea((tick / 17) % 3, MusicSwitch::AtPartEnd);
+        }
+        if (tick % 23 == 0) {
+            sounds.selectMusicArea((tick / 23 + 1) % 3, MusicSwitch::Faded);
+        }
+        if (tick % 29 == 0) {
+            sounds.duckMusic(0.5f, 0.2f);
+        }
+        sounds.bossAwake(tick % 47 < 20);
+        sounds.updateMusic(1.0f / 60);
+    };
+    for (s32 tick = 0; tick < 400; ++tick) {
+        CAPTURE(tick);
+        advance(own.soundscape, tick);
+        advance(other.soundscape, tick);
+        REQUIRE(own.soundscape.desiredMusic() == other.soundscape.desiredMusic());
+        REQUIRE(own.soundscape.musicRequest() == other.soundscape.musicRequest());
+        // What plays of the level's own streams is the same too, heard or not.
+        REQUIRE(own.soundscape.musicArea() == other.soundscape.musicArea());
+        REQUIRE(own.soundscape.musicLevel() == other.soundscape.musicLevel());
+    }
+    // Going over to another soundtrack, or back, asks nothing new of the music either.
+    const LevelSoundscape::MusicRequest before = other.soundscape.desiredMusic();
+    other.soundscape.chooseSoundtrack({});
+    CHECK(other.soundscape.desiredMusic() == before);
+    other.soundscape.chooseSoundtrack("other");
+    CHECK(other.soundscape.desiredMusic() == before);
+}
+
 TEST_CASE("a rune sting ducks music temporarily without losing area selection",
           "[game][world][soundscape][music-areas]") {
     AreaFixture f("soundscape-rune-duck");

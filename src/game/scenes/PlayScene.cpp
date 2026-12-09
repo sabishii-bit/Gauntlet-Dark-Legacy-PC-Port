@@ -252,6 +252,8 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
         m_sim.bossCamera.reset(bossSubject(), subjects, *level->bossCamera, cameraView(),
                                world.cameraMarkers());
     }
+    offerSoundtracks();
+    settleSoundtrack(true);
     m_audio.startMusic(services.assets,
                        world.level() != nullptr ? world.level()->musicVolume : 1.0f);
     // The party materialises first; Sumner's welcome, or the scroll for the level it has just
@@ -1032,6 +1034,7 @@ PlayScene::LocalStep PlayScene::step(f64 deltaSeconds, const Inputs& inputs,
         // The HUD's look changes only here, between ticks, once the device has finished the
         // frames that may still draw the look let go. Online play never comes here: its look
         // is fixed for the room, and its presses are browsed as they are sampled.
+        settleSoundtrack(false);
         const std::string_view look = configuredHudStyle();
         if (m_hudStyle.unsettled(look)) {
             m_device->waitIdle();

@@ -5,6 +5,7 @@
 #include "engine/platform/DisplayMode.h"
 #include "engine/render/RenderTypes.h"
 
+#include "game/audio/LevelSoundtracks.h"
 #include "game/config/GameConfig.h"
 #include "game/hud/HudStyles.h"
 
@@ -27,5 +28,8 @@ public:
     /** The HUD looks the expansions offer and whether each can be drawn, as they stand now;
      * none by default. */
     virtual std::vector<HudStyleOffer> hudStyles() { return {}; }
+    /** The soundtracks the expansions offer for the level in play, or for none in particular
+     * with no level open, as they stand now; none by default. */
+    virtual std::vector<SoundtrackOffer> soundtracks() { return {}; }
 };
 } // namespace gdl::game

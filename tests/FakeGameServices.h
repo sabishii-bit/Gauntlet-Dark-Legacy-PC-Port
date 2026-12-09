@@ -117,6 +117,7 @@ public:
     DisplayOptions display() const override { return displayOptions; }
     GraphicsApi renderer() const override { return drawingApi; }
     std::vector<game::HudStyleOffer> hudStyles() override { return hudOffers; }
+    std::vector<game::SoundtrackOffer> soundtracks() override { return soundtrackOffers; }
 
     game::GameConfig* target = nullptr; ///< where a save is written back; nowhere without one
     std::function<void(const game::GameConfig&)> hook;  ///< runs first on every save
@@ -125,6 +126,8 @@ public:
     DisplayOptions displayOptions;
     GraphicsApi drawingApi = GraphicsApi::Vulkan;
     std::vector<game::HudStyleOffer> hudOffers; ///< usable or not, in the order offered
+    /** Installed and with a track or not, in the order offered. */
+    std::vector<game::SoundtrackOffer> soundtrackOffers;
     s32 writes = 0;
     bool fail = false;
 };

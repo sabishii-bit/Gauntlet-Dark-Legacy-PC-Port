@@ -60,12 +60,18 @@ struct CameraConfig {
     bool compass = false;
 };
 
+/** The id of Dark Legacy's own soundtrack; the optional expansions name their own. */
+inline constexpr std::string_view kDarkLegacySoundtrack = "darkLegacy";
+
 struct AudioConfig {
     f32 masterVolume = 1.0f;
     f32 musicVolume = 128.0f / 255.0f;
     f32 effectsVolume = 128.0f / 255.0f;
     f32 movieVolume = 1.0f;
     bool stereo = true;
+    /** The soundtrack the levels' music is taken from, by id. One no installed expansion
+     * offers, or with no track for a level, is kept and heard as Dark Legacy's there. */
+    std::string soundtrack{kDarkLegacySoundtrack};
 };
 
 struct TextConfig {

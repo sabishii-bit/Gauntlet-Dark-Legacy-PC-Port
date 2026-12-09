@@ -298,14 +298,16 @@ PlayScene::Links Gauntlet::playLinks() {
             .unlocks = &m_unlocks,
             .stopTimeTotal = &m_stopTimeTotal,
             .gateways = &m_gateways,
-            .hudStyles = &m_hudStyles};
+            .hudStyles = &m_hudStyles,
+            .soundtracks = &m_soundtracks};
 }
 
 OnlineRun::Links Gauntlet::onlineLinks() {
     return {.haptics = &m_rumble,
             .unlocks = &m_unlocks,
             .store = &m_partyStore,
-            .hudStyles = &m_hudStyles};
+            .hudStyles = &m_hudStyles,
+            .soundtracks = &m_soundtracks};
 }
 
 void Gauntlet::RumbleRouting::vibrate(s32 player, s32 frames, ControlFeedback cue) {
@@ -984,6 +986,10 @@ bool Gauntlet::applySettings(const GameConfig& config, bool persist) {
                                 : config.display.maxFrameRate);
         }
         resetPlayInput();
+        // The level paused under the menu takes a newly chosen soundtrack while it stands still.
+        if (m_play->scene.isOpen()) {
+            m_play->scene.followSoundtrackSetting();
+        }
         return true;
     } catch (const std::exception& e) {
         log::warn("Could not save settings: {}", e.what());

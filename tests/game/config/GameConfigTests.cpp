@@ -567,6 +567,7 @@ constexpr std::string_view kDefaultSettingsFile = R"json({
     "masterVolume": 1.0,
     "movieVolume": 1.0,
     "musicVolume": 0.501960813999176,
+    "soundtrack": "darkLegacy",
     "stereo": true
   },
   "camera": {
@@ -851,6 +852,7 @@ constexpr std::string_view kChangedSettingsFile = R"json({
     "masterVolume": 0.501960813999176,
     "movieVolume": 0.25,
     "musicVolume": 0.10000000149011612,
+    "soundtrack": "fake",
     "stereo": false
   },
   "camera": {
@@ -1352,6 +1354,7 @@ GameConfig awayFromDefaults() {
     config.audio.effectsVolume = 0.0f;
     config.audio.movieVolume = 0.25f;
     config.audio.stereo = false;
+    config.audio.soundtrack = "fake";
     config.text.language = "fr";
     config.save.directory = R"(D:\Saves\sävé-日本)";
     config.save.slots = 3;
@@ -1648,6 +1651,32 @@ TEST_CASE("the HUD look defaults to Dark Legacy's, and one this build does not k
     CHECK(merged.warnings.empty());
     CHECK(threwTypeError(merged, "302"));
     CHECK(number.display.hudStyle == kDarkLegacyHudStyle);
+}
+
+TEST_CASE("the soundtrack defaults to Dark Legacy's, and one this build does not know is kept",
+          "[game][config][settings-file]") {
+    CHECK(GameConfig{}.audio.soundtrack == kDarkLegacySoundtrack);
+    GameConfig shipped;
+    REQUIRE(shipped.loadFile(test::dataDirectory() / "config.json"));
+    CHECK(shipped.audio.soundtrack == kDarkLegacySoundtrack);
+    // An id is kept as the file spells it, whether or not a soundtrack answers to it: one whose
+    // expansion is away is heard as Dark Legacy's and comes back with it.
+    for (const auto* id : {"future", "n64"}) {
+        CAPTURE(id);
+        GameConfig config;
+        const auto merged =
+            mergeLogged(config, R"({"audio":{"soundtrack":")" + std::string(id) + R"("}})");
+        CHECK(merged.warnings.empty());
+        CHECK(merged.failure == nullptr);
+        CHECK(config.audio.soundtrack == id);
+        GameConfig restored;
+        restored.mergeJson(config.toJson());
+        CHECK(restored.audio.soundtrack == id);
+    }
+    // A file written before the setting leaves it Dark Legacy's.
+    GameConfig older;
+    older.mergeJson(R"({"audio":{"stereo":false}})");
+    CHECK(older.audio.soundtrack == kDarkLegacySoundtrack);
 }
 
 TEST_CASE("texture filtering and sample counts not offered fall back to their plainest",

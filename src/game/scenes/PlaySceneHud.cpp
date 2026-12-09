@@ -77,6 +77,37 @@ HudView PlayScene::hudView(const Mat4& clip, const Mat4& canvasProjection, f32 w
     return view;
 }
 
+void PlayScene::offerSoundtracks() {
+    std::vector<LevelSoundscape::Soundtrack> tracks;
+    LevelSoundtracks* offered = m_links.soundtracks;
+    // A level an expansion brought has its own music, which is not the soundscape's to change.
+    if (offered != nullptr && m_world != nullptr && m_world->imported() == nullptr &&
+        !m_world->ref().name.empty()) {
+        const std::string& level = m_world->ref().name;
+        for (SoundtrackOffer& offer : offered->offers(level)) {
+            if (!offer.usable()) {
+                continue;
+            }
+            if (std::shared_ptr<StreamSource> track = offered->open(offer.id, level)) {
+                tracks.push_back({.id = std::move(offer.id), .track = std::move(track)});
+            }
+        }
+    }
+    m_audio.offerSoundtracks(std::move(tracks));
+}
+
+void PlayScene::settleSoundtrack(bool force) {
+    const std::string_view asked = m_services->config != nullptr
+                                       ? std::string_view{m_services->config->audio.soundtrack}
+                                       : kDarkLegacySoundtrack;
+    if (!force && asked == m_soundtrack) {
+        return;
+    }
+    m_soundtrack = asked;
+    // Dark Legacy's name is no track's: the level's own streams are heard.
+    m_audio.chooseSoundtrack(asked);
+}
+
 std::string_view PlayScene::configuredHudStyle() const {
     return m_services->config != nullptr ? std::string_view{m_services->config->display.hudStyle}
                                          : kDarkLegacyHudStyle;

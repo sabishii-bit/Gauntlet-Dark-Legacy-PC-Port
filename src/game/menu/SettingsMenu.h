@@ -31,7 +31,8 @@ public:
         Graphics,
         Controls,
         Combat,
-        Hud
+        Hud,
+        Soundtrack
     };
     enum class Scope : u8 { Title, Tower, Level };
     /** `settings` saves and previews the edits and says which displays the Video page offers
@@ -53,8 +54,10 @@ public:
     bool isOpen() const { return m_menu.isOpen(); }
     Page page() const { return m_page; }
     /** Whether the music plays on under the page shown: only under Audio, so that its slider
-     * can be heard (options.c 984). */
-    [[nodiscard]] bool playsMusic() const { return m_page == Page::Audio; }
+     * can be heard (options.c 984), and under its Soundtrack page, so that a choice can. */
+    [[nodiscard]] bool playsMusic() const {
+        return m_page == Page::Audio || m_page == Page::Soundtrack;
+    }
     /** Whether the page shown carries the menu's seal, as the root's and Compass's retail
      * records do (8011E390/8011E638, 8011EF60); the other pages have none. */
     [[nodiscard]] bool showsSeal() const { return m_page == Page::Root || m_page == Page::Compass; }
@@ -83,6 +86,9 @@ private:
     void refreshDisplay();
     /** Takes the HUD looks the running game offers now that can be drawn, when there is one. */
     void refreshHudStyles();
+    /** Takes the soundtracks the running game offers now for the level in play, when there is
+     * one. */
+    void refreshSoundtracks();
     bool flushAudio();
     void commit(GameConfig next);
     /** The volume the Audio page's slider `row` sets. */
@@ -104,6 +110,10 @@ private:
     /** The looks besides Dark Legacy's that the HUD page lists, as they stood when last asked:
      * only those this installation can draw. The Game page offers the HUD page while any is. */
     std::vector<HudStyleOffer> m_hudOffers;
+    /** The soundtracks besides Dark Legacy's that the Soundtrack page lists, as they stood when
+     * last asked: every one offered, the unusable greyed. The Audio page offers the page while
+     * any is offered. */
+    std::vector<SoundtrackOffer> m_soundtrackOffers;
     std::vector<Extent2D> resolutions() const;
     /** The display the Video page shows: the one chosen, else the one the window is on. */
     s32 shownMonitor() const;

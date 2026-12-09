@@ -1,0 +1,42 @@
+#pragma once
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace gdl {
+class StreamSource;
+}
+
+namespace gdl::game {
+
+/** A soundtrack besides Dark Legacy's own that a level's music may be taken from. */
+struct SoundtrackOffer {
+    std::string id;         ///< as the settings name it; never kDarkLegacySoundtrack
+    std::string label;      ///< the text id of its name
+    bool installed = false; ///< whether this installation holds it and this build can play it
+    /** Whether it has a track for the level asked about; as `installed` with no level named. */
+    bool hasTrack = false;
+
+    /** Whether choosing it is heard where it was asked about. */
+    bool usable() const { return installed && hasTrack; }
+    bool operator==(const SoundtrackOffer&) const = default;
+};
+
+/** The soundtracks the optional expansions offer for Dark Legacy's levels, and their tracks.
+ * Nothing is looked for until asked. */
+class LevelSoundtracks {
+public:
+    virtual ~LevelSoundtracks() = default;
+    /** The soundtracks offered for `level`, the level's name in the catalogue ("G1"), or for no
+     * level in particular when it is empty, installed or not, in the order the menu lists
+     * them; each ask looks on disk afresh. */
+    virtual std::vector<SoundtrackOffer> offers(std::string_view level) = 0;
+    /** Soundtrack `id`'s track for `level`, ready to loop from its start at its own loudness;
+     * null, with one log line from the opener when a track that should open does not, when it
+     * has none. */
+    virtual std::shared_ptr<StreamSource> open(std::string_view id, std::string_view level) = 0;
+};
+
+} // namespace gdl::game

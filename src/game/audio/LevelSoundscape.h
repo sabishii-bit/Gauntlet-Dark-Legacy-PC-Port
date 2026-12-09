@@ -106,6 +106,26 @@ public:
     /** Starts the first area's stream at `volume`, the level's; `assets` is borrowed for the
      * other areas' streams and corrected requests until close(). */
     void startMusic(const AssetLocator* assets, f32 volume);
+    /** Another soundtrack's track for this level. */
+    struct Soundtrack {
+        std::string id;                      ///< the soundtrack, as the settings name it
+        std::shared_ptr<StreamSource> track; ///< ready to loop from its start
+    };
+    /** Gives the level the other soundtracks' tracks for it, until close(). Each starts with
+     * the music and plays on beside the level's own streams, heard or not, so that whichever
+     * is listened to is as far along as the others: going from one to another picks the music
+     * up where the level has come to, not at a track's start. One offered while the music
+     * plays starts at once. */
+    void offerSoundtracks(std::vector<Soundtrack> tracks);
+    /** Has soundtrack `id`'s track heard in place of the level's own streams, or the level's
+     * own when `id` names none that plays. The one track stands for every area: it is heard
+     * through the zones' and the boss's switches, which the level's streams make unheard, at
+     * the level the ducks give it and at its own loudness in place of the level's.
+     * Presentation only: what the level asks of its music is unchanged, so machines that chose
+     * differently agree. */
+    void chooseSoundtrack(std::string_view id);
+    /** The soundtrack heard, or nothing while the level's own streams are. */
+    std::string_view soundtrackHeard() const;
     /** Desired music is native state; stream progress and output fades are not. */
     struct MusicRequest {
         s32 area = 0;
@@ -341,7 +361,23 @@ private:
     void setupStreams();
     /** Replaces the stream with an area's, from its first part, at the level of the moment. */
     void playArea(s32 area);
+    /** One of the other soundtracks' tracks and the voice it plays under. */
+    struct Track {
+        std::string id;
+        std::shared_ptr<StreamSource> source;
+        SoundHandle voice = kNoSound;
+        bool played = false; ///< read from since it was last at its start
+    };
+    /** The track heard in place of the level's streams: the chosen one, while it plays. */
+    const Track* heardTrack() const;
+    /** Starts every track from its start, beside the level's streams. */
+    void startTracks();
+    void stopTracks();
+    /** The level's own streams' volume: nothing while a track is heard in their place. */
     f32 musicVolume() const;
+    f32 trackVolume(const Track& track) const;
+    /** Gives the level's stream and every track the volume of the moment. */
+    void applyMusicVolume();
     void stopMusic();
     /** Reconcile a corrected native request at a service boundary, never during restore. */
     void applyMusicRequest();
@@ -373,17 +409,22 @@ private:
     bool m_boss = false;
     const AssetLocator* m_assets = nullptr; ///< stage binding retained until close()
     std::shared_ptr<StreamPlaylist> m_playlist;
-    f32 m_musicVolume = 1.0f;   ///< the level's
-    bool m_musicOn = false;     ///< started and not stopped (sSelectStreamHandle held)
-    bool m_musicSilent = false; ///< the area asked for had no stream: silent until another
-    s32 m_playingArea = -1;     ///< sSelectStreamState
-    s32 m_followArea = -1;      ///< the area waiting for the part's end
-    usize m_followsTaken = 0;   ///< the playlist's continuations seen through
+    f32 m_musicVolume = 1.0f;    ///< the level's
+    bool m_musicOn = false;      ///< started and not stopped (sSelectStreamHandle held)
+    bool m_musicSilent = false;  ///< the area asked for had no stream: silent until another
+    std::vector<Track> m_tracks; ///< the other soundtracks', playing beside the level's own
+    std::string m_chosen;        ///< the soundtrack to hear; empty or unknown for the level's
+    s32 m_playingArea = -1;      ///< sSelectStreamState
+    s32 m_followArea = -1;       ///< the area waiting for the part's end
+    usize m_followsTaken = 0;    ///< the playlist's continuations seen through
     struct MusicPlayback {
         MusicRequest applied;
         s32 area = 0;
         MusicSwitch how = MusicSwitch::AtPartEnd;
         s32 level = kFullLevel;
+        /** The level a track heard in the streams' place plays at: it follows the ducks, and
+         * not the fade down to an area's switch, which is not a switch of its own. */
+        s32 trackLevel = kFullLevel;
         f32 frames = 0;
         f32 ambientDuck = 0;
         f32 ambientDuckScale = 1;

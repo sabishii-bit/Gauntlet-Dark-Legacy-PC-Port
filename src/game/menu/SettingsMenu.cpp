@@ -47,6 +47,10 @@ constexpr std::array<AudioRow, 3> kAudioRows{{{"settings.music", &AudioConfig::m
 constexpr usize kAudioSliderCount = kAudioRows.size();
 /** The Mono/Stereo row, numbered on after the sliders. */
 constexpr s32 kStereoCode = static_cast<s32>(kAudioSliderCount);
+/** The Audio page's row that opens the Soundtrack page, under the stereo row. */
+constexpr s32 kSoundtrackCode = kStereoCode + 1;
+/** The Soundtrack page's rows: Dark Legacy's own, then each soundtrack offered. */
+constexpr s32 kDarkLegacySoundtrackCode = 0;
 /** The effects slider, whose steps are heard as samples. */
 constexpr s32 kEffectsSlider = 1;
 static_assert(kAudioRows[static_cast<usize>(kEffectsSlider)].volume == &AudioConfig::effectsVolume);
@@ -54,7 +58,12 @@ static_assert(kAudioRows[static_cast<usize>(kEffectsSlider)].volume == &AudioCon
 constexpr s32 kLowNoticeY = 348;
 constexpr s32 kNoticeY = 276;
 constexpr s32 kAudioX = 160;
+constexpr s32 kAudioY = 96;
 constexpr f32 kAudioScale = 0.7f;
+/** From one Audio slider's label to the next row's: the label and its bar. */
+constexpr s32 kAudioBarStep = 70;
+/** From the Audio page's stereo row to the row under it. */
+constexpr s32 kAudioLineStep = 36;
 constexpr std::array<u32, 3> kFrameRates{30, 60, 0};
 constexpr std::array<u32, 3> kSampleCounts{1, 2, 4};
 constexpr std::array<u32, 6> kTextureFiltering{0, 1, 2, 4, 8, 16};
@@ -95,6 +104,10 @@ constexpr std::array<PageLink, 5> kRootLinks{{{0, "menu.audio", Page::Audio},
                                               {2, "menu.compass", Page::Compass},
                                               {kGraphicsCode, "menu.graphics", Page::Graphics},
                                               {3, "menu.controls", Page::Controls}}};
+/** The Soundtrack page's code for the soundtrack offered at `offer`. */
+s32 soundtrackCodeOf(usize offer) {
+    return kDarkLegacySoundtrackCode + 1 + static_cast<s32>(offer);
+}
 /** The HUD page's code for the look offered at `offer`. */
 s32 hudCodeOf(usize offer) {
     return kDarkLegacyHudCode + 1 + static_cast<s32>(offer);
@@ -469,6 +482,7 @@ void SettingsMenu::open(const GameConfig& config, const StringTable* strings,
     m_page = Page::Root;
     m_notice.clear();
     m_hudOffers.clear(); // asked for as the pages that list them are shown
+    m_soundtrackOffers.clear();
     rebuild();
 }
 void SettingsMenu::close() {
@@ -486,6 +500,10 @@ void SettingsMenu::refreshHudStyles() {
     m_hudOffers = m_settings != nullptr ? m_settings->hudStyles() : std::vector<HudStyleOffer>{};
     // A look this installation cannot draw is not offered at all.
     std::erase_if(m_hudOffers, [](const HudStyleOffer& offer) { return !offer.usable; });
+}
+void SettingsMenu::refreshSoundtracks() {
+    m_soundtrackOffers =
+        m_settings != nullptr ? m_settings->soundtracks() : std::vector<SoundtrackOffer>{};
 }
 s32 SettingsMenu::shownMonitor() const {
     const auto count = static_cast<s32>(m_display.monitors.size());
@@ -540,6 +558,8 @@ void SettingsMenu::rebuild(s32 selection) {
         constexpr s32 kRowTop = 104; ///< under the title's cell; twelve rows to the actions
         constexpr s32 kRowStep = 16;
         constexpr s32 kActionY = 316;
+        // These rows are placed by hand: one more than the room holds fails here, not on screen.
+        static_assert(kRowTop + kVideoRows * kRowStep <= kActionY);
         constexpr s32 kActionGap = 24;
         if (m_confirmVideo) {
             m_countdown = m_video.remaining();
@@ -627,20 +647,20 @@ void SettingsMenu::rebuild(s32 selection) {
     }
     case Page::Audio: {
         definition.title = text("menu.audio");
-        definition.x = kAudioX;
-        definition.y = 96;
-        definition.scale = kAudioScale;
-        definition.cursorScale = kAudioScale;
+        rows.column(kAudioX, kAudioY, kAudioScale);
         definition.selectLabel.clear();
+        // The rows stand in the column, which keeps itself on the parchment however many
+        // they come to. A slider's row holds its label and its bar.
         for (usize i = 0; i < kAudioSliderCount; ++i) {
-            definition.items.push_back({text(kAudioRows[i].label), static_cast<s32>(i)});
+            rows.step(rows.choice(text(kAudioRows[i].label), static_cast<s32>(i)), kAudioBarStep);
         }
-        definition.items.push_back({text("settings.mono"), kStereoCode, 0, true,
-                                    text("settings.stereo"), m_config.audio.stereo ? 2 : 1});
-        constexpr s32 kAudioRowStep = 70;
-        for (usize i = 0; i < definition.items.size(); ++i) {
-            definition.itemPositions.emplace_back(kAudioX, definition.y +
-                                                               static_cast<s32>(i) * kAudioRowStep);
+        MenuItem& stereo = rows.choice(text("settings.mono"), kStereoCode);
+        stereo.alternate = text("settings.stereo");
+        stereo.markedPart = m_config.audio.stereo ? 2 : 1;
+        // The Soundtrack page is not offered while no soundtrack but Dark Legacy's is known of.
+        if (!m_soundtrackOffers.empty()) {
+            rows.step(stereo, kAudioLineStep);
+            rows.choice(text("menu.soundtrack"), kSoundtrackCode);
         }
         break;
     }
@@ -704,6 +724,18 @@ void SettingsMenu::rebuild(s32 selection) {
         }
         // The looks' names come from the expansions: the rows, each with room for its mark,
         // shrink to stay on the parchment.
+        rows.fit(definition.scale, m_screen.width, " ~");
+        break;
+    case Page::Soundtrack:
+        definition.title = text("menu.soundtrack");
+        rows.marked(text("soundtrack.darkLegacy"), kDarkLegacySoundtrackCode,
+                    choice == kDarkLegacySoundtrackCode);
+        for (usize i = 0; i < m_soundtrackOffers.size(); ++i) {
+            // One that is not installed, or has no version of the level in play, is greyed.
+            rows.marked(text(m_soundtrackOffers[i].label), soundtrackCodeOf(i),
+                        choice == soundtrackCodeOf(i))
+                .enabled = m_soundtrackOffers[i].usable();
+        }
         rows.fit(definition.scale, m_screen.width, " ~");
         break;
     }
@@ -814,6 +846,11 @@ void SettingsMenu::change(s32 direction) {
         next.display.hudStyle = code == kDarkLegacyHudCode
                                     ? std::string(kDarkLegacyHudStyle)
                                     : m_hudOffers[static_cast<usize>(code - hudCodeOf(0))].id;
+    } else if (m_page == Page::Soundtrack) {
+        next.audio.soundtrack =
+            code == kDarkLegacySoundtrackCode
+                ? std::string(kDarkLegacySoundtrack)
+                : m_soundtrackOffers[static_cast<usize>(code - soundtrackCodeOf(0))].id;
     } else if (m_page == Page::Combat) {
         if (!flipSwitch(kCombatSwitches, code, next.combat)) {
             return;
@@ -888,10 +925,13 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
         if (input.pointer && !input.pointerNormalized) {
             for (usize i = 0; i < kAudioSliderCount; ++i) {
                 const auto area = AudioSlider::track(
-                    kAudioX, static_cast<f32>(m_menu.itemY(i) + m_menu.lineHeight()), kAudioScale);
-                const bool inside =
-                    input.pointer->x >= area.x && input.pointer->x <= area.x + area.width &&
-                    input.pointer->y >= area.y && input.pointer->y < area.y + area.height;
+                    kAudioX, static_cast<f32>(m_menu.itemY(i) + m_menu.lineHeight()),
+                    m_menu.definition().scale);
+                // A slider scrolled out of the window has no bar to take hold of.
+                const bool inside = m_menu.shown(i) && input.pointer->x >= area.x &&
+                                    input.pointer->x <= area.x + area.width &&
+                                    input.pointer->y >= area.y &&
+                                    input.pointer->y < area.y + area.height;
                 if (inside && (m_audioPointer != input.pointer || input.pointerPressed)) {
                     m_menu.focus(i);
                 }
@@ -902,7 +942,8 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             m_audioPointer = input.pointer;
             if (m_audioDrag && (input.pointerHeld || input.pointerPressed)) {
                 m_menu.focus(*m_audioDrag);
-                const auto volume = AudioSlider::volumeAt(input.pointer->x, kAudioX, kAudioScale);
+                const auto volume =
+                    AudioSlider::volumeAt(input.pointer->x, kAudioX, m_menu.definition().scale);
                 const auto current = audioVolume(*m_audioDrag);
                 change(AudioSlider::value(volume) - AudioSlider::value(current));
                 return {};
@@ -913,8 +954,9 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
         if (!input.pointerHeld) {
             m_audioDrag.reset();
         }
+        const bool slider = m_menu.selection() < static_cast<s32>(kAudioSliderCount);
         const bool stereo = m_menu.selection() == static_cast<s32>(kAudioSliderCount);
-        if ((!stereo && horizontal && ticks > 0) || (stereo && (input.left || input.right))) {
+        if ((slider && horizontal && ticks > 0) || (stereo && (input.left || input.right))) {
             change((input.left || input.leftHeld ? -1 : 1) * (stereo ? 1 : ticks));
             return stereo ? MenuEvent{MenuAction::Moved, 0} : MenuEvent{};
         }
@@ -959,6 +1001,15 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
         if (m_page == Page::Root) {
             return {MenuAction::Back, 0};
         }
+        // Back from the Audio page's Soundtrack page lands on the row that opened it.
+        if (m_page == Page::Soundtrack) {
+            m_page = Page::Audio;
+            m_audioSampleTicks = 0;
+            m_notice.clear();
+            refreshSoundtracks();
+            rebuildOn(kSoundtrackCode);
+            return {};
+        }
         // Back from one of the Game page's own pages lands on the row that opened it, the
         // page shown afresh with the HUD looks as they stand now.
         if (const PageLink* link = linkTo(kGameLinks, m_page)) {
@@ -989,6 +1040,7 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             m_page = link->page;
             if (m_page == Page::Audio) {
                 m_audioSampleTicks = 0;
+                refreshSoundtracks();
             }
             if (m_page == Page::Game) {
                 refreshHudStyles();
@@ -1014,8 +1066,14 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             m_notice.clear();
             rebuild(currentChoice());
         } else if (m_page == Page::Audio) {
-            if (event.code == kStereoCode && event.part != 0 &&
-                m_config.audio.stereo != (event.part == 2)) {
+            if (event.code == kSoundtrackCode) {
+                flushAudio();
+                m_page = Page::Soundtrack;
+                refreshSoundtracks();
+                m_notice.clear();
+                rebuild(currentChoice());
+            } else if (event.code == kStereoCode && event.part != 0 &&
+                       m_config.audio.stereo != (event.part == 2)) {
                 change(1);
                 flushAudio();
             }
@@ -1037,6 +1095,14 @@ s32 SettingsMenu::currentChoice() const {
     case Page::Multiplayer:
     case Page::Compass: return chosen().value_or(kNormalDifficultyRow);
     case Page::Hud: return chosen().value_or(kDarkLegacyHudCode);
+    case Page::Soundtrack: {
+        // The row marked takes the arrow unless it is greyed here, when Dark Legacy's does.
+        const s32 marked = chosen().value_or(kDarkLegacySoundtrackCode);
+        const bool greyed =
+            marked != kDarkLegacySoundtrackCode &&
+            !m_soundtrackOffers[static_cast<usize>(marked - soundtrackCodeOf(0))].usable();
+        return greyed ? kDarkLegacySoundtrackCode : marked;
+    }
     default: return 0;
     }
 }
@@ -1059,6 +1125,15 @@ std::optional<s32> SettingsMenu::chosen() const {
                    ? kDarkLegacyHudCode
                    : hudCodeOf(static_cast<usize>(offer - m_hudOffers.begin()));
     }
+    case Page::Soundtrack: {
+        // The saved soundtrack keeps its mark though it is greyed here; one the page does not
+        // list is heard as Dark Legacy's, so that one is marked.
+        const std::string& saved = m_config.audio.soundtrack;
+        const auto offer = std::ranges::find(m_soundtrackOffers, saved, &SoundtrackOffer::id);
+        return saved == kDarkLegacySoundtrack || offer == m_soundtrackOffers.end()
+                   ? kDarkLegacySoundtrackCode
+                   : soundtrackCodeOf(static_cast<usize>(offer - m_soundtrackOffers.begin()));
+    }
     default: return std::nullopt;
     }
 }
@@ -1066,8 +1141,8 @@ s32 SettingsMenu::depth() const {
     if (m_page == Page::Root) {
         return 0;
     }
-    const bool nested =
-        linkTo(kGameLinks, m_page) != nullptr || (m_page == Page::Controls && m_controls.editing());
+    const bool nested = linkTo(kGameLinks, m_page) != nullptr || m_page == Page::Soundtrack ||
+                        (m_page == Page::Controls && m_controls.editing());
     return nested ? 2 : 1;
 }
 void SettingsMenu::draw(Canvas& canvas, const TextPainter& painter,
@@ -1077,11 +1152,15 @@ void SettingsMenu::draw(Canvas& canvas, const TextPainter& painter,
     }
     m_menu.draw(canvas, painter, textures);
     if (m_page == Page::Audio) {
+        // The bars are the size the column settled on, and scroll with their rows.
         for (usize i = 0; i < kAudioSliderCount; ++i) {
+            if (!m_menu.shown(i)) {
+                continue;
+            }
             textures.audioSlider.draw(
                 canvas, kAudioX, static_cast<f32>(m_menu.itemY(i) + m_menu.lineHeight()),
                 m_config.audio.*kAudioRows[i].volume, m_menu.selection() == static_cast<s32>(i),
-                m_menu.fadeOpacity(), kAudioScale);
+                m_menu.fadeOpacity(), m_menu.definition().scale);
         }
     }
     TextStyle style;
@@ -1092,8 +1171,8 @@ void SettingsMenu::draw(Canvas& canvas, const TextPainter& painter,
         notice = text("settings.rendererRestart");
     }
     if (!notice.empty()) {
-        const bool low = m_page == Page::Audio || m_page == Page::Graphics;
-        painter.draw(canvas, -m_screen.width / 2, low ? kLowNoticeY : kNoticeY, notice, style);
+        const s32 row = m_page == Page::Audio || m_page == Page::Graphics ? kLowNoticeY : kNoticeY;
+        painter.draw(canvas, -m_screen.width / 2, row, notice, style);
     }
 }
 } // namespace gdl::game

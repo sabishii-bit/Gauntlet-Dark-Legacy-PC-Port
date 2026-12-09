@@ -410,6 +410,66 @@ void LevelSoundscape::startMusic(const AssetLocator* assets, f32 volume) {
     applyMusicRequest();
 }
 
+void LevelSoundscape::offerSoundtracks(std::vector<Soundtrack> tracks) {
+    requirePresentation("offering soundtracks during a native tick");
+    stopTracks();
+    m_tracks.clear();
+    for (Soundtrack& offered : tracks) {
+        if (offered.track != nullptr) {
+            m_tracks.push_back({.id = std::move(offered.id), .source = std::move(offered.track)});
+        }
+    }
+    if (m_musicOn) {
+        startTracks();
+    }
+}
+
+void LevelSoundscape::chooseSoundtrack(std::string_view id) {
+    requirePresentation("choosing a soundtrack during a native tick");
+    m_chosen = id;
+    applyMusicVolume();
+}
+
+std::string_view LevelSoundscape::soundtrackHeard() const {
+    const Track* heard = heardTrack();
+    return heard != nullptr ? std::string_view{heard->id} : std::string_view{};
+}
+
+const LevelSoundscape::Track* LevelSoundscape::heardTrack() const {
+    if (m_output == nullptr) {
+        return nullptr;
+    }
+    for (const Track& track : m_tracks) {
+        // A track that would not play leaves the level its own streams.
+        if (track.id == m_chosen && m_output->isPlaying(track.voice)) {
+            return &track;
+        }
+    }
+    return nullptr;
+}
+
+void LevelSoundscape::startTracks() {
+    if (m_output == nullptr) {
+        return;
+    }
+    for (Track& track : m_tracks) {
+        stop(track.voice);
+        if (track.played) {
+            track.source->rewind();
+        }
+        track.played = true;
+        track.voice = m_output->playStream(track.source, true, 0.0f, SoundCategory::Music);
+    }
+    applyMusicVolume();
+}
+
+void LevelSoundscape::stopTracks() {
+    for (Track& track : m_tracks) {
+        stop(track.voice);
+        track.voice = kNoSound;
+    }
+}
+
 void LevelSoundscape::selectMusicArea(s32 area, MusicSwitch how) {
     m_sim.music.area = area;
     m_sim.music.how = how;
@@ -428,6 +488,7 @@ void LevelSoundscape::applyMusicRequest() {
     m_musicPlayback.how = requested.how;
     if (!requested.enabled) {
         stopMusic();
+        stopTracks();
         m_musicOn = false;
         m_musicSilent = false;
         m_playingArea = -1;
@@ -436,10 +497,13 @@ void LevelSoundscape::applyMusicRequest() {
     m_musicOn = true;
     if (restart) {
         m_musicPlayback.level = kFullLevel;
+        m_musicPlayback.trackLevel = kFullLevel;
         m_musicPlayback.frames = 0;
         m_musicPlayback.ambientDuck = 0;
         if (m_output != nullptr && m_assets != nullptr) {
             playArea(std::clamp(requested.area, 0, m_streamAreas - 1));
+            // The other soundtracks' tracks set out with the level's own.
+            startTracks();
         }
     }
 }
@@ -453,17 +517,17 @@ void LevelSoundscape::followMusic(const AssetLocator* assets, s32 area, s32 leve
     m_assets = assets;
     m_musicVolume = volume;
     m_musicPlayback.level = level;
+    m_musicPlayback.trackLevel = level;
     if (area == -1) {
         stopMusic();
+        stopTracks();
         m_playingArea = -1;
         return;
     }
     if (area != m_playingArea) {
         playArea(area);
     }
-    if (m_music != kNoSound) {
-        m_output->setVolume(m_music, musicVolume());
-    }
+    applyMusicVolume();
 }
 
 void LevelSoundscape::bossAwake(bool awake) {
@@ -518,23 +582,25 @@ void LevelSoundscape::serviceMusic(f32 seconds) {
 
 void LevelSoundscape::stepMusic() {
     setupStreams();
-    s32 target = kFullLevel;
+    s32 ducked = kFullLevel;
+    if (m_sim.duck > 0.0f || m_musicPlayback.ambientDuck > 0.0f) {
+        const auto scale = m_sim.duck > 0 ? m_sim.duckScale : m_musicPlayback.ambientDuckScale;
+        ducked = static_cast<s32>(static_cast<f32>(kFullLevel) * scale);
+    }
+    s32 target = ducked;
     if (m_musicPlayback.how == MusicSwitch::Faded && m_musicPlayback.area != m_playingArea &&
         m_streamAreas > 1) {
         target = m_musicPlayback.level > kFadedLevel ? m_musicPlayback.level - kFadeStep
                                                      : m_musicPlayback.level;
-    } else if (m_sim.duck > 0.0f || m_musicPlayback.ambientDuck > 0.0f) {
-        const auto scale = m_sim.duck > 0 ? m_sim.duckScale : m_musicPlayback.ambientDuckScale;
-        target = static_cast<s32>(static_cast<f32>(kFullLevel) * scale);
     }
     const s32 step = std::clamp(target - m_musicPlayback.level, -kRiseStep, kRiseStep);
-    if (step == 0) {
+    const s32 trackStep = std::clamp(ducked - m_musicPlayback.trackLevel, -kRiseStep, kRiseStep);
+    if (step == 0 && trackStep == 0) {
         return;
     }
     m_musicPlayback.level += step;
-    if (m_music != kNoSound) {
-        m_output->setVolume(m_music, musicVolume());
-    }
+    m_musicPlayback.trackLevel += trackStep;
+    applyMusicVolume();
 }
 
 void LevelSoundscape::setupStreams() {
@@ -603,7 +669,31 @@ void LevelSoundscape::playArea(s32 area) {
 }
 
 f32 LevelSoundscape::musicVolume() const {
+    if (heardTrack() != nullptr) {
+        return 0.0f;
+    }
     return static_cast<f32>(m_musicPlayback.level) / static_cast<f32>(kFullLevel) * m_musicVolume;
+}
+
+f32 LevelSoundscape::trackVolume(const Track& track) const {
+    // The level's volume is its own streams': another soundtrack's track comes at its own.
+    return &track == heardTrack()
+               ? static_cast<f32>(m_musicPlayback.trackLevel) / static_cast<f32>(kFullLevel)
+               : 0.0f;
+}
+
+void LevelSoundscape::applyMusicVolume() {
+    if (m_output == nullptr) {
+        return;
+    }
+    if (m_music != kNoSound) {
+        m_output->setVolume(m_music, musicVolume());
+    }
+    for (const Track& track : m_tracks) {
+        if (track.voice != kNoSound) {
+            m_output->setVolume(track.voice, trackVolume(track));
+        }
+    }
 }
 
 void LevelSoundscape::stopMusic() {
@@ -657,6 +747,7 @@ void LevelSoundscape::suspend() {
     if (m_events != nullptr && !recording()) {
         m_events->pausePlayback();
         stopMusic();
+        stopTracks();
     }
     m_narration.clear();
     m_barks.clear();
@@ -694,6 +785,9 @@ void LevelSoundscape::close() {
     m_promotions = SoundSet{};
     m_pickup.reset();
     m_stream.clear();
+    stopTracks();
+    m_tracks.clear();
+    m_chosen.clear();
     m_streamAreas = 1;
     m_streamParts.fill(0);
     m_musicVolume = 1.0f;

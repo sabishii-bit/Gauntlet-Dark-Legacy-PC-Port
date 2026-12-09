@@ -672,6 +672,7 @@ add_executable(tests
     game/scenes/PlaySceneTests.cpp
     game/scenes/PlaySceneHudDrawTests.cpp
     game/scenes/PlaySceneHudStyleTests.cpp
+    game/scenes/PlaySceneSoundtrackTests.cpp
     game/scenes/PlaySceneG4Tests.cpp
     game/scenes/MultiplayerJourneyTests.cpp
     game/party/PartyMotionTests.cpp
@@ -1067,6 +1068,7 @@ target_sources(tests PRIVATE
     expansions/shared/app/LegendsCompletionTests.cpp
     expansions/shared/app/LegendsGatewaysTests.cpp
     expansions/shared/app/LegendsHudStylesTests.cpp
+    expansions/shared/app/LegendsSoundtracksTests.cpp
     expansions/shared/app/LegendsTravelTests.cpp
     expansions/shared/audio/RestoredSpeechTests.cpp
     expansions/n64/audio/LegendsAnnouncementsTests.cpp

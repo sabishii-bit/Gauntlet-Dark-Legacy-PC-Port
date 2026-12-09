@@ -4,6 +4,7 @@ namespace gdl::game {
 class ClassUnlocks;
 class Haptics;
 class HudStyles;
+class LevelSoundtracks;
 class PartyStore;
 
 /** The application's owners an online game answers through: this machine's controllers'
@@ -13,6 +14,7 @@ struct OnlineLinks {
     Haptics* haptics = nullptr;
     ClassUnlocks* unlocks = nullptr;
     PartyStore* store = nullptr;
-    HudStyles* hudStyles = nullptr; ///< without them the HUD is Dark Legacy's
+    HudStyles* hudStyles = nullptr;          ///< without them the HUD is Dark Legacy's
+    LevelSoundtracks* soundtracks = nullptr; ///< without them the music is Dark Legacy's
 };
 } // namespace gdl::game

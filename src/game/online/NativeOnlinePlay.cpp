@@ -255,8 +255,9 @@ struct NativeOnlinePlay::Data {
     Haptics* appHaptics = nullptr; ///< this machine's controllers, by local device
     ClassUnlocks* unlocks = nullptr;
     PartyStore* store = nullptr;
-    HudStyles* hudStyles = nullptr; ///< the looks this machine's scenes draw their HUD in
-    SeatRumble seatRumble{*this};   ///< what the scenes rumble through; outlives them
+    HudStyles* hudStyles = nullptr;          ///< the looks this machine's scenes draw their HUD in
+    LevelSoundtracks* soundtracks = nullptr; ///< where this machine's levels take their music
+    SeatRumble seatRumble{*this};            ///< what the scenes rumble through; outlives them
     std::unique_ptr<Level> level, parent;
     std::vector<PartyMember> levelMembers; ///< the party the current level was loaded with
     bool levelResumed = false;  ///< a parent brought back from a challenge cannot be reloaded
@@ -321,6 +322,7 @@ struct NativeOnlinePlay::Data {
         unlocks = nullptr;
         store = nullptr;
         hudStyles = nullptr;
+        soundtracks = nullptr;
         options = {};
         phase = Phase::Closed;
         failure = Failure::None;
@@ -708,7 +710,8 @@ struct NativeOnlinePlay::Data {
                                         .unlocks = nullptr,
                                         .stopTimeTotal = &setup->stopTimeTotal(),
                                         .gateways = nullptr,
-                                        .hudStyles = hudStyles})) {
+                                        .hudStyles = hudStyles,
+                                        .soundtracks = soundtracks})) {
                 fail(Failure::Assets);
                 return false;
             }
@@ -852,7 +855,8 @@ struct NativeOnlinePlay::Data {
                                         .unlocks = nullptr,
                                         .stopTimeTotal = &setup->stopTimeTotal(),
                                         .gateways = nullptr,
-                                        .hudStyles = hudStyles})) {
+                                        .hudStyles = hudStyles,
+                                        .soundtracks = soundtracks})) {
                 return fail(Failure::Assets);
             }
             candidate->scene.setLocalSeats(seatMask(session->seats()));
@@ -1267,6 +1271,7 @@ bool NativeOnlinePlay::open(RenderDevice& device, const GameServices& services,
     data.unlocks = links.unlocks;
     data.store = links.store;
     data.hudStyles = links.hudStyles;
+    data.soundtracks = links.soundtracks;
     data.phase = Phase::Loading;
     return true;
 }
