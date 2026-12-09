@@ -1,5 +1,7 @@
 
 #include <array>
+#include <optional>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -7,6 +9,7 @@
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 
+#include "FakeGameServices.h"
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "game/app/Scenario.h"
@@ -16,6 +19,8 @@
 #include "game/characters/Vitality.h"
 #include "game/level/LevelWorld.h"
 #include "game/level/TowerAccess.h"
+#include "game/tower/TowerGateways.h"
+#include "game/tower/TowerWelcome.h"
 
 namespace {
 
@@ -427,6 +432,34 @@ TEST_CASE("a scenario with an unknown class, colour, screen or no party is refus
     REQUIRE_THROWS_AS(Scenario::fromJson(R"({"party": [{"player": 9}]})"), FormatError);
     REQUIRE_THROWS_AS(Scenario::fromJson(R"({"party": [{"name": "TOOLONGNAME"}]})"), FormatError);
     REQUIRE_THROWS_AS(Scenario::fromJson(R"({"party": [{}], "position": [1, 2]})"), FormatError);
+}
+
+TEST_CASE("the gateways scenario brings a character back from Garm, owed Sumner's word",
+          "[game][scenario][gateways]") {
+    const auto scenario =
+        Scenario::load(test::dataDirectory().parent_path() / "tests/scenarios/tower-gateways.json");
+    // Back in the tower by the Battlefield's portal, with no welcome asked for.
+    CHECK(scenario.level.empty());
+    CHECK(scenario.tower.arrivalWorld == static_cast<u32>(TowerAccess::kBattlefieldWorld));
+    CHECK(scenario.tower.welcome == std::optional{false});
+    const std::vector<PartyMember> party = scenario.partyMembers();
+    REQUIRE(party.size() == 1);
+    const CharacterSave& save = party.front().save;
+    // Garm's is the eleventh piece, the one his level awards; nothing waits for a ceremony.
+    CHECK(LevelRef::orderOf(TowerAccess::kBattlefieldWorld) == 11);
+    CHECK(beatenGarm(save));
+    CHECK_FALSE(save.gatewaysAnnounced);
+    CHECK(save.progress().relics.pendingShards == 0);
+    CHECK(save.progress().relics.pendingRunes == 0);
+    // So its arrival opens Sumner's scroll while one Legends tower is installed, and none
+    // without one.
+    test::FixedGateways gateways;
+    gateways.offered = {{0, "a", false}, {1, "b", true}};
+    CHECK(TowerWelcome::owesGateways(party, &gateways));
+    gateways.offered[1].usable = false;
+    CHECK_FALSE(TowerWelcome::owesGateways(party, &gateways));
+    // A piece past Garm's is no shard.
+    REQUIRE_THROWS_AS(Scenario::fromJson(R"({"party": [{"shards": [12]}]})"), FormatError);
 }
 
 TEST_CASE("a scenario loads from a file", "[game][scenario]") {

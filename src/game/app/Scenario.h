@@ -32,9 +32,11 @@ struct ScenarioMember {
     std::vector<PowerupSlot> powerups; ///< carried and worn
     std::vector<s32> legends;          ///< the legend items carried, by the realm of their boss
     std::vector<s32> runes;            ///< installed runestones, indexed from zero
-    std::vector<s32> shards;           ///< installed window pieces, tower realm order 1..8
-    std::vector<s32> gargoylePieces;   ///< serpent, eagle and lion collection counts
-    std::vector<s32> newRunes;         ///< awaiting the return ceremony
+    /** Installed window pieces, tower realm order 1..8; 9 and 10 are the victories over Skorne
+     * and 11 the one over Garm, which wakes Sumner's gateways. */
+    std::vector<s32> shards;
+    std::vector<s32> gargoylePieces; ///< serpent, eagle and lion collection counts
+    std::vector<s32> newRunes;       ///< awaiting the return ceremony
     std::vector<s32> newShards;
     std::vector<std::string> beaten; ///< levels beaten, by exit tag ("g1"): the tower opens
                                      ///< each realm's next portal by the one before
