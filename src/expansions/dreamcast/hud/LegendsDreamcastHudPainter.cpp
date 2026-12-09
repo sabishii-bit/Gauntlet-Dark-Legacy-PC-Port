@@ -300,7 +300,6 @@ void LegendsDreamcastHudPainter::release() {
     m_thermometerBase = m_thermometerColumn = m_timer = m_timerSand = nullptr;
     m_grains = {};
     m_helpScrolls = {};
-    m_darkLegacyCards.clear();
     m_countIcons.clear();
     m_plainStrips = {};
     m_plainPanels = {};
@@ -379,12 +378,6 @@ void LegendsDreamcastHudPainter::loadStatic(RenderDevice& device,
         const std::string_view scroll = Layout::kHelpScrolls.at(colour);
         const Texture* taken = m_art.find(scroll);
         m_helpScrolls.at(colour) = taken != nullptr ? taken : take(scroll);
-    }
-    // FUN_8c0b7560's six cards, each standing for one or more of Dark Legacy's.
-    for (const LegendsDreamcastCardKind& kind : Layout::kCards) {
-        if (!kind.face.empty() && m_art.find(kind.face) == nullptr) {
-            take(kind.face);
-        }
     }
     for (const std::string_view sheet : {kSmallSheet, kScoreSheet, kLargeSheet}) {
         take(sheet);
@@ -489,14 +482,6 @@ void LegendsDreamcastHudPainter::loadTimer(RenderDevice& device,
 }
 
 void LegendsDreamcastHudPainter::borrowPictures(DarkLegacyHudArt& darkLegacy) {
-    for (const LegendsDreamcastCardKind& kind : Layout::kCards) {
-        if (!kind.face.empty()) {
-            continue;
-        }
-        if (const Texture* picture = darkLegacy.staticArt(kind.card)) {
-            m_darkLegacyCards.emplace(std::string{kind.card}, picture);
-        }
-    }
     for (std::string& icon : PickupHud::countIcons()) {
         if (const Texture* picture = darkLegacy.countArt(icon)) {
             m_countIcons.emplace(std::move(icon), picture);
@@ -583,8 +568,9 @@ void LegendsDreamcastHudPainter::drawStatus(HudFrame& frame, const HudView& view
             }
         }
     }
-    // FUN_8c0b76a0's cards rise over every box, and Dark Legacy's counts stand over them.
-    drawCards(canvas, view);
+    // The port's: no card rises over a box for what is picked up, as none does in the N64's
+    // look. The Dreamcast's own (FUN_8c0b76a0) cover six kinds of Dark Legacy's ten, and Dark
+    // Legacy's cards for the rest are drawn for wider boxes; its counts alone say what was taken.
     drawCounts(canvas, view);
 }
 
@@ -921,32 +907,6 @@ void LegendsDreamcastHudPainter::drawFallen(Canvas& canvas, usize seat, const Hu
     if (shown.box.inTower) {
         write(canvas, m_small.text, centre, Layout::kInTowerTop, words(view, Layout::kInTowerText),
               TextStyle{.color = inkOf(seatColour(shown, seat))});
-    }
-}
-
-void LegendsDreamcastHudPainter::drawCards(Canvas& canvas, const HudView& view) const {
-    if (view.pickups == nullptr) {
-        return;
-    }
-    for (const PickupCard& card : view.pickups->cards()) {
-        const auto shown = dreamcastCard(card.texture);
-        if (!shown || card.player < 0 || static_cast<usize>(card.player) >= view.seats.size()) {
-            continue;
-        }
-        const auto seat = static_cast<usize>(card.player);
-        const auto left = static_cast<f32>(dreamcastSeatX(seat) + Layout::kArtLeft);
-        drawWhole(canvas, colourPicture(m_plainStrips, seatColour(view.seats.at(seat), seat)), left,
-                  static_cast<f32>(card.y));
-        const auto top = static_cast<f32>(card.y + Layout::kCardStripRows);
-        if (!shown->darkLegacy) {
-            drawWhole(canvas, m_art.find(shown->art), left, top);
-            continue;
-        }
-        // Dark Legacy's card, as tall as its own boxes show it and as wide as this box's lane.
-        if (const auto lent = m_darkLegacyCards.find(shown->art); lent != m_darkLegacyCards.end()) {
-            canvas.draw(*lent->second, Rect{left, top, static_cast<f32>(Layout::kLaneWidth),
-                                            static_cast<f32>(StatusBoxPainter::kHeight)});
-        }
     }
 }
 

@@ -152,11 +152,6 @@ std::vector<std::string> staticPictures() {
         names.push_back(std::format("SM_KEY_{}", colour));
     }
     names.insert(names.end(), Layout::kHelpScrolls.begin(), Layout::kHelpScrolls.end());
-    for (const LegendsDreamcastCardKind& card : Layout::kCards) {
-        if (!card.face.empty()) {
-            names.emplace_back(card.face);
-        }
-    }
     return names;
 }
 
@@ -514,15 +509,10 @@ TEST_CASE("the Dreamcast look opens on the player's own art, and the GameCube da
     CHECK(dreamcast.loaded);
     CHECK(dreamcast.warnings.empty());
 
-    // As it opens it asks Dark Legacy's art for the STATIC cards of the pickups the Dreamcast
-    // has no card for, and the SELECT pictures of the legend items it has no icon for. A count's
-    // icon is STATIC's or a level's own, which no level lends here.
+    // As it opens it asks Dark Legacy's art for the SELECT pictures of the legend items it has
+    // no icon for, and for no pickup's card: it draws none. A count's icon is STATIC's or a
+    // level's own, which no level lends here.
     std::vector<test::DarkLegacyLookup> wanted;
-    for (const LegendsDreamcastCardKind& card : Layout::kCards) {
-        if (card.face.empty()) {
-            wanted.push_back({Set::Static, std::string{card.card}});
-        }
-    }
     for (const LegendsDreamcastLegend& legend : Layout::kLegends) {
         if (legend.icon.empty()) {
             wanted.push_back({Set::Select, std::string{legend.picture}});

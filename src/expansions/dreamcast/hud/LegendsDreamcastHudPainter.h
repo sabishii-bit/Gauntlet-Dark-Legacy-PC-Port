@@ -35,8 +35,8 @@ namespace gdl::game {
 /**
  * The Dreamcast's look of the play HUD, drawn from the player's own Dreamcast extraction on its
  * 512x384 frame, the canvas's own: each seat's status box, a seat nobody joined showing the
- * coloured kind-0 box, with the middle pieces between the second and third, the pickup cards
- * and counts over the boxes, the runestone finder, the hourglass, the boss meters, the
+ * coloured kind-0 box, with the middle pieces between the second and third, the pickup counts
+ * over the boxes, the runestone finder, the hourglass, the boss meters, the
  * selectors' labels and the help. It shows Dark Legacy's state, never the typed name, and where
  * the extraction has no art for a part it shows Dark Legacy's. LegendsDreamcastHudLayout says
  * where each part stands.
@@ -112,8 +112,7 @@ private:
                      DarkLegacyHudArt& darkLegacy);
     /** Takes the hourglass from the powerups bank's `pictures`: all of it, or none. */
     void loadTimer(RenderDevice& device, std::span<const formats::LegendsMapTexture> pictures);
-    /** Takes Dark Legacy's cards of the pickups the Dreamcast has none for, and the icons of its
-     * counts, so that drawing looks nothing up. */
+    /** Takes the icons of Dark Legacy's pickup counts, so that drawing looks nothing up. */
     void borrowPictures(DarkLegacyHudArt& darkLegacy);
     /** Picture `name` of the bank in `folder`, as `pictures` decoded it, uploaded once under the
      * bank's name and its own; null when the bank has none. */
@@ -144,7 +143,6 @@ private:
     void drawWaitHere(Canvas& canvas, usize seat, const HudSeat& shown, const HudView& view) const;
     /** What a fallen player's box says: IN TOWER while it waits there, or the prompt. */
     void drawFallen(Canvas& canvas, usize seat, const HudSeat& shown, const HudView& view) const;
-    void drawCards(Canvas& canvas, const HudView& view) const;
     void drawCounts(Canvas& canvas, const HudView& view) const;
 
     LegendsHudArt m_art;
@@ -175,8 +173,6 @@ private:
     std::array<const Texture*, StatusBoxPainter::kKeyCount> m_keys{};
     std::array<LegendArt, Relics::kRealmCount> m_legends{}; ///< by the realm of each item's boss
     std::array<std::array<ClassArt, kColorCount>, kClassCount> m_classes{};
-    /** Dark Legacy's cards of the pickups the Dreamcast has none for, by name; borrowed. */
-    std::map<std::string, const Texture*, std::less<>> m_darkLegacyCards;
     /** Dark Legacy's pictures of what a pickup count counts, by name; borrowed. */
     std::map<std::string, const Texture*, std::less<>> m_countIcons;
     Font m_small; ///< font 1: the level and the box's words

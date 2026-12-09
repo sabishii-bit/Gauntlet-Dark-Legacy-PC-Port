@@ -41,12 +41,6 @@ struct LegendsDreamcastTurboZone {
     f32 span = 0;
 };
 
-/** A pickup card of Dark Legacy's and the Dreamcast's card of the same kind. */
-struct LegendsDreamcastCardKind {
-    std::string_view card; ///< Dark Legacy's STATIC card, as its pickups name it
-    std::string_view face; ///< the Dreamcast's static set's card; empty for none
-};
-
 /**
  * Where 1ST_READ.BIN's HUD puts the parts of a status box. Its frame is 512x384, the canvas's
  * own, so every number is in canvas units. Each seat keeps its column X whatever the size of
@@ -166,34 +160,6 @@ struct LegendsDreamcastHudLayout {
      * picture squeezed into 32x32. */
     static constexpr LegendsDreamcastPoint kItBadge{26, 349};
     static constexpr s32 kItBadgeSize = 32;
-
-    // FUN_8c0b7560's six kinds of card (names at 8c125004..8c12502c): gold, keys, food, food gone
-    // bad, potions and powerups, each 128x128 under the taker's coloured strip, S3_W<colour>
-    // (FUN_8c0b76a0). Dark Legacy's runestone, legend, crystal and gargoyle cards have none, and
-    // keep Dark Legacy's own 128x64 card. Dark Legacy's motion carries them all.
-    static constexpr std::array<LegendsDreamcastCardKind, 15> kCards{{
-        {.card = "GOLD", .face = "GOLD"},
-        {.card = "JUNK", .face = "GOLD"},
-        {.card = "COINHUD", .face = "GOLD"},
-        {.card = "KEY", .face = "KEY"},
-        {.card = "KEY_RING", .face = "KEY"},
-        {.card = "MEAT", .face = "FOOD"},
-        {.card = "FRUIT", .face = "FOOD"},
-        {.card = "BADMEAT", .face = "POISN_FOOD"},
-        {.card = "BADFRUIT", .face = "POISN_FOOD"},
-        {.card = "MAGIC", .face = "MAGIC"},
-        {.card = "SPECIALS", .face = "SPECIALS"},
-        {.card = "RUNESTONE", .face = {}},
-        {.card = "LEGEND", .face = {}},
-        {.card = "CRYSTAL", .face = {}},
-        {.card = "GOLDNICON", .face = {}},
-    }};
-    /** A card hangs under its strip, which is this tall. */
-    static constexpr s32 kCardStripRows = 16;
-    /** The port's: a box shows this many of its art's 128 columns, the next seat's art, the
-     * middle pieces or the frame's edge standing over the rest. The Dreamcast's cards are drawn
-     * for that; Dark Legacy's own, drawn for all 128, are fitted to it so none is cut. */
-    static constexpr s32 kLaneWidth = 112;
 
     /** The port's: the Dreamcast has no ticker. Dark Legacy's counts stand in Dark Legacy's rows,
      * centred on the box, written in font 1 at the size Dark Legacy writes them. */
@@ -352,18 +318,6 @@ std::optional<std::string_view> dreamcastPanelColour(s32 color);
 /** Class `classIndex`'s code in the Dreamcast's costume banks and banners; none for a class it
  * has no bank of. */
 std::optional<std::string_view> dreamcastClassCode(s32 classIndex);
-
-/** A pickup card as the Dreamcast's boxes show it. */
-struct LegendsDreamcastCard {
-    std::string_view art; ///< its picture
-    bool darkLegacy =
-        false; ///< Dark Legacy's own STATIC card, for a kind the Dreamcast has none of
-    bool operator==(const LegendsDreamcastCard&) const = default;
-};
-
-/** How the boxes show Dark Legacy's card `card`: the Dreamcast's card of its kind, or Dark
- * Legacy's own where the Dreamcast has none; none for a card Dark Legacy never shows. */
-std::optional<LegendsDreamcastCard> dreamcastCard(std::string_view card);
 
 /** Whether a seat's box says WAIT HERE... at the look's step `step` (FUN_8c0c16e0): while it
  * waits at an exit with `joined` seats in the game, more than one, four steps in eight. The

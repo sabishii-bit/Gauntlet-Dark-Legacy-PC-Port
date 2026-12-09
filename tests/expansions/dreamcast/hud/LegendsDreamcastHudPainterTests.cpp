@@ -958,18 +958,6 @@ TEST_CASE("the middle pieces stand between the second and third seats' boxes wha
     const auto middle = std::ranges::find_if(withKey, isMiddle);
     REQUIRE(middle != withKey.end());
     CHECK(std::distance(withKey.begin(), middle) < std::distance(withKey.begin(), key));
-    // A card rises over them, as over every box.
-    PickupHud pickups;
-    pickups.addCard(1, "GOLD");
-    HudView view = dreamcast.viewOf(parties.back());
-    view.pickups = &pickups;
-    const std::vector<Quad> carded = dreamcast.boxes(view);
-    REQUIRE(carded.size() > 4);
-    const std::span<const Quad> tail = std::span{carded}.last(4);
-    CHECK(Names{Fixture::pictureOf(tail[0].texture).name, Fixture::pictureOf(tail[1].texture).name,
-                Fixture::pictureOf(tail[2].texture).name,
-                Fixture::pictureOf(tail[3].texture).name} ==
-          Names{"S3_MID", "S4_MID", "S3_WBLUE", "GOLD"});
 }
 
 TEST_CASE("a fallen player's Dreamcast box says IN TOWER on the kind-0 panel",
@@ -1554,74 +1542,52 @@ TEST_CASE("a dying player's box keeps what it carries and its runestones, and lo
     CHECK(picturesIn(dreamcast.boxes(view), "KEY_ICON").empty());
 }
 
-TEST_CASE("Dreamcast cards stand on the seat's strip, with Dark Legacy's art where the Dreamcast "
-          "has none",
+TEST_CASE("no card rises over a Dreamcast box for what a player picks up",
           "[legends][dreamcast-hud]") {
     using Set = test::DarkLegacyLookup::Set;
-    // Dark Legacy lends its crystal card, and its gold card, which the Dreamcast has its own of.
+    // Dark Legacy stands ready to lend its crystal and gold cards.
     const std::array<test::DarkLegacyLookup, 2> lend{
         {{Set::Static, "CRYSTAL"}, {Set::Static, "GOLD"}}};
-    // A red warrior in seat 0 and a green wizard in seat 2: each strip takes its costume's
-    // colour.
     const std::array<HudMember, 2> party{{
         {.seat = 0, .classIndex = kWarriorClass, .color = 2},
         {.seat = 2, .classIndex = kWizardClass, .color = 3},
     }};
     LoadedLook dreamcast("dreamcast-hud-cards", party, lend);
-    const Texture* crystal = dreamcast.art.staticArt(PickupHud::kCrystalCard);
-    const Texture* darkLegacyGold = dreamcast.art.staticArt("GOLD");
-    REQUIRE(crystal != nullptr);
-    REQUIRE(darkLegacyGold != nullptr);
+    // The look asks for neither as it opens.
+    for (const test::DarkLegacyLookup& lookup : dreamcast.art.lookups) {
+        CHECK(lookup.set != Set::Static);
+    }
+    HudView view =
+        dreamcast.viewOf({standing(kWarriorClass, 2), {}, standing(kWizardClass, 3), {}});
+    const std::vector<Quad> bare = dreamcast.boxes(view);
+
     // Seat 0 took junk, its card risen to rest over the box; seat 2 a crystal, its card still
-    // rising, as Dark Legacy's cards move.
+    // rising, as Dark Legacy's cards move. The boxes are drawn as they are without them: the
+    // port's, as the N64's look shows none (the Dreamcast's own, FUN_8c0b76a0, cover six
+    // kinds of Dark Legacy's ten).
     PickupHud pickups;
     pickups.addCard(0, "JUNK");
     pickups.step(PickupHud::kCardStartY - PickupHud::kCardRestY, 0);
     pickups.addCard(2, PickupHud::kCrystalCard);
     pickups.step(20, 0);
     REQUIRE(pickups.cards().size() == 2);
-    REQUIRE(pickups.cards()[0].y == 304);
-    REQUIRE(pickups.cards()[1].y == 364);
-    HudView view =
-        dreamcast.viewOf({standing(kWarriorClass, 2), {}, standing(kWizardClass, 3), {}});
     view.pickups = &pickups;
     const std::vector<Quad> quads = dreamcast.boxes(view);
-
-    // FUN_8c0b76a0: the taker's coloured strip, S3_W<colour>, from 8 left of its column, with
-    // the card under it. Junk shows the Dreamcast's GOLD card, 128 square, of which the screen
-    // shows the top half; the crystal, which the Dreamcast has no card of, Dark Legacy's own,
-    // as tall as Dark Legacy's boxes draw it and fitted to the 112 columns the box shows, so
-    // that the next seat's art or the frame's edge cuts none of it. They come after every box.
-    REQUIRE(quads.size() > 4);
-    const std::span<const Quad> cards = std::span{quads}.last(4);
-    CHECK(Fixture::pictureOf(cards[0].texture).name == "S3_WRED");
-    checkRect(cards[0].area, {0, 304, 128, 16});
-    CHECK(Fixture::pictureOf(cards[1].texture).name == "GOLD");
-    CHECK(Fixture::pictureOf(cards[1].texture).folder == Fixture::kStaticFolder);
-    checkRect(cards[1].area, {0, 320, 128, 128});
-    CHECK(Fixture::pictureOf(cards[2].texture).name == "S3_WGREEN");
-    checkRect(cards[2].area, {288, 364, 128, 16});
-    CHECK(cards[3].texture == crystal);
-    checkRect(cards[3].area, {288, 380, 112, 64});
-    // All of its art is shown, whatever the width it is given.
-    checkRect(cards[3].uv, {0, 0, 1, 1});
-    for (const Quad& card : cards) {
-        CHECK(card.color == Color::white());
+    REQUIRE(quads.size() == bare.size());
+    for (usize i = 0; i < quads.size(); ++i) {
+        CAPTURE(i);
+        CHECK(quads[i].texture == bare[i].texture);
+        checkRect(quads[i].area, bare[i].area);
     }
-    // Before the cards, the boxes alone: a standing player's box has no coloured strip, and the
-    // seats nobody joined show their own colours' kind-0 boxes.
-    const std::span<const Quad> boxes = std::span{quads}.first(quads.size() - cards.size());
-    for (const Quad& quad : boxes) {
+    // A standing player's box has no coloured strip, a taker's neither; the seats nobody
+    // joined show their own colours' kind-0 boxes.
+    for (const Quad& quad : quads) {
         if (seatOf(quad) == 0 || seatOf(quad) == 2) {
             CHECK_FALSE(Fixture::pictureOf(quad.texture).name.starts_with("S3_W"));
         }
     }
-    CHECK(pictureOrder(boxes, 1) == Names{"S3_WBLUE", "S4_WBLUE"});
-    CHECK(pictureOrder(boxes, 3) == Names{"S3_WGREEN", "S4_WGREEN"});
-    // Dark Legacy's gold card never stands for the Dreamcast's.
-    for (const Quad& quad : quads) {
-        CHECK(quad.texture != darkLegacyGold);
-    }
+    CHECK(pictureOrder(quads, 1) == Names{"S3_WBLUE", "S4_WBLUE"});
+    CHECK(pictureOrder(quads, 3) == Names{"S3_WGREEN", "S4_WGREEN"});
 }
 
 TEST_CASE("the ticker writes Dark Legacy's counts in the Dreamcast's small font",
@@ -1632,10 +1598,8 @@ TEST_CASE("the ticker writes Dark Legacy's counts in the Dreamcast's small font"
     LoadedLook dreamcast("dreamcast-hud-ticker", kWarriorAndWizard, lend);
     const Texture* crystal = dreamcast.art.countArt(PickupHud::crystalIcon(2));
     REQUIRE(crystal != nullptr);
-    // Seat 1 gathers a crystal and a serpent's fangs, whose icon Dark Legacy does not lend, and
-    // its card rises over the box.
+    // Seat 1 gathers a crystal and a serpent's fangs, whose icon Dark Legacy does not lend.
     PickupHud pickups;
-    pickups.addCard(1, "MAGIC");
     pickups.showCount(1, PickupHud::crystalIcon(2), 3, 15);
     pickups.showCount(1, PickupHud::kGargoyleIcons[0], 2, 12);
     HudView view =
@@ -1653,22 +1617,15 @@ TEST_CASE("the ticker writes Dark Legacy's counts in the Dreamcast's small font"
         REQUIRE(width == 56);
         const s32 left = 168 - (width / 2);
         std::optional<usize> icon;
-        std::optional<usize> card;
         for (usize index = 0; index < quads.size(); ++index) {
             if (quads[index].texture == crystal) {
                 REQUIRE_FALSE(icon);
                 icon = index;
             }
-            if (Fixture::pictureOf(quads[index].texture).name == "MAGIC") {
-                card = index;
-            }
         }
         REQUIRE(icon);
-        REQUIRE(card);
         checkRect(quads[*icon].area, {static_cast<f32>(left), static_cast<f32>(bottom), 16, 16});
         CHECK(quads[*icon].color == Color::white());
-        // Over the cards.
-        CHECK(*icon > *card);
         std::vector<Line> counts;
         for (const Line& line : linesOf(quads, Fixture::kSmallFont, kScale)) {
             if (line.y < static_cast<f32>(StatusBoxPainter::kBarY)) {
@@ -1875,16 +1832,13 @@ TEST_CASE("the Dreamcast look takes every picture it borrows as it opens",
     REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
     LegendsDreamcastHudPainter look;
     REQUIRE(look.load(device, files.root(), art, kWarriorAndWizard));
-    // As it opens it takes SELECT's pictures of the legend items the Dreamcast has no icon of,
-    // STATIC's cards of the pickups it has no card of, and every icon a count may show, and
-    // nothing else of Dark Legacy's: the boxes, the runestones, the keys, the thirteenth rune,
-    // the other legend items and the other cards are the Dreamcast's own art.
+    // As it opens it takes SELECT's pictures of the legend items the Dreamcast has no icon of
+    // and every icon a count may show, and nothing else of Dark Legacy's: the boxes, the
+    // runestones, the keys, the thirteenth rune and the other legend items are the Dreamcast's
+    // own art, and no pickup's card is drawn.
     std::vector<test::DarkLegacyLookup> borrowed;
     for (const std::string_view name : {"BOOK", "FIRE_SCROLL", "LANTERN", "JAVILIN"}) {
         borrowed.push_back({Set::Select, std::string{name}});
-    }
-    for (const std::string_view name : {"RUNESTONE", "LEGEND", "CRYSTAL", "GOLDNICON"}) {
-        borrowed.push_back({Set::Static, std::string{name}});
     }
     for (const std::string& icon : PickupHud::countIcons()) {
         borrowed.push_back({Set::Count, icon});
@@ -1907,9 +1861,9 @@ TEST_CASE("the Dreamcast look takes every picture it borrows as it opens",
     // Every seat state and every part of the HUD, over a blink's round of steps: nothing is
     // looked up or uploaded while drawing. Seat 0 carries everything a box shows, among it a
     // legend item the Dreamcast has no icon of in the place of one it has, and a powerup its
-    // selector names over the box; it is IT and waits at an exit, under a card of each kind and
-    // a count, with its help over its head. The finder and the hourglass show, and a boss's
-    // meter.
+    // selector names over the box; it is IT and waits at an exit, under a card of each kind,
+    // which is not drawn, and a count, with its help over its head. The finder and the
+    // hourglass show, and a boss's meter.
     Inventory carried;
     carried.powerups[0] = PowerupSlot{30, powerup::kSpecial, 0, powerup::kInvisible, true};
     Holder holder(carried, 0, kWarriorClass, 0);
@@ -1981,11 +1935,11 @@ TEST_CASE("the Dreamcast look takes every picture it borrows as it opens",
     }
     // Once a frame, in its own place.
     CHECK(books == static_cast<usize>(kSteps));
-    // The badge, the blinking scroll, the middle pieces, the Dreamcast's card, the finder, the
-    // hourglass and the help's scroll were all drawn, and so was the meter.
+    // The badge, the blinking scroll, the middle pieces, the finder, the hourglass and the
+    // help's scroll were all drawn, and so was the meter.
     for (const std::string_view name :
-         {"IT", "TEXTSCROLL", "S3_MID", "S4_MID", "GOLD", "THERMBASE", "THERMCOL", "TIMER",
-          "TIMER_SAND", "SAND_ANIM02", "YEL_TEXTSCROLL"}) {
+         {"IT", "TEXTSCROLL", "S3_MID", "S4_MID", "THERMBASE", "THERMCOL", "TIMER", "TIMER_SAND",
+          "SAND_ANIM02", "YEL_TEXTSCROLL"}) {
         CAPTURE(name);
         CHECK(std::ranges::find(drawn, name) != drawn.end());
     }

@@ -115,7 +115,7 @@ struct DreamcastCostume {
 };
 
 /** A synthetic Dreamcast native extraction holding what the Dreamcast look draws from: the
- * static set's pictures, its cards and scrolls among them, and the fonts' sheets, beside one
+ * static set's pictures, its scrolls among them, and the fonts' sheets, beside one
  * picture the look does not draw; the three fonts; the warrior's costume banks in every colour,
  * the wizard's in blue and the dwarf's in red; and the powerups bank's legend icons and
  * hourglass, beside one picture the look does not draw. */
@@ -150,7 +150,7 @@ public:
         .sheet = {.name = "FONT32", .width = 256, .height = 32, .mark = 62}};
     /** The static set: the look's pictures at the sizes the original's are, the fonts' sheets,
      * and RUNE_COUNT, which the look does not draw. */
-    static constexpr std::array<DreamcastPicture, 59> kStaticPictures{{
+    static constexpr std::array<DreamcastPicture, 53> kStaticPictures{{
         {.name = "BK_RUNE_STONE_02", .width = 128, .height = 16, .mark = 10},
         {.name = "S3_WYELO", .width = 128, .height = 16, .mark = 11},
         {.name = "S3_WBLUE", .width = 128, .height = 16, .mark = 12},
@@ -194,12 +194,6 @@ public:
         {.name = "RUNE13", .width = 16, .height = 16, .mark = 80},
         {.name = "IT", .width = 64, .height = 64, .mark = 32},
         {.name = "TEXTSCROLL", .width = 256, .height = 256, .mark = 39},
-        {.name = "GOLD", .width = 128, .height = 128, .mark = 33},
-        {.name = "KEY", .width = 128, .height = 128, .mark = 34},
-        {.name = "FOOD", .width = 128, .height = 128, .mark = 35},
-        {.name = "POISN_FOOD", .width = 128, .height = 128, .mark = 36},
-        {.name = "MAGIC", .width = 128, .height = 128, .mark = 37},
-        {.name = "SPECIALS", .width = 128, .height = 128, .mark = 38},
         {.name = "THERMBASE", .width = 128, .height = 128, .mark = 87},
         {.name = "THERMCOL", .width = 128, .height = 128, .mark = 88},
         {.name = "YEL_TEXTSCROLL", .width = 64, .height = 64, .mark = 89},
