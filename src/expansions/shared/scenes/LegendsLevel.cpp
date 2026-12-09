@@ -268,6 +268,19 @@ std::optional<ImportedDeparture> LegendsLevel::departure(f32 alpha) const {
                             : std::lerp(m_previousDepartureSeconds, m_departureSeconds,
                                         static_cast<f64>(std::clamp(alpha, 0.0f, 1.0f)));
     const auto sample = legendsPortalDeparture(static_cast<f32>(elapsed));
+    if (endsCampaign()) {
+        // The final victory takes the party where it stands and whites the level out: no
+        // spin, no exit sound (those are e004e1a8's, which this path never calls). Its two
+        // seconds of fog run the cathedral exit's curve (e006a360..e006a524) from the
+        // level's own fog start, for which the Tower's default stands in here.
+        ImportedDeparture result;
+        result.finished = sample.finished;
+        result.keepVisible = true;
+        result.transportSound = false;
+        result.fog = legendsCathedralFog(static_cast<f32>(elapsed));
+        result.whiteFade = sample.finished ? 1.0f : 0.0f;
+        return result;
+    }
     if (const auto tower = m_world.adapter()->towerDeparture()) {
         ImportedDeparture result;
         result.finished = sample.finished;
@@ -334,8 +347,10 @@ void LegendsLevel::drawEntranceTitle(Canvas& canvas, f32 width) const {
             if (const auto caption = ceremony->caption()) {
                 if (const auto key = legendsN64CeremonyCaptionKey(*caption);
                     !key.empty() && m_strings->has(key)) {
+                    const auto layout = ceremony->captionLayout();
                     dialogue->drawCeremonyCaption(canvas, m_strings->get(key),
-                                                  ceremony->captionOpacity());
+                                                  ceremony->captionOpacity(), layout.top,
+                                                  layout.scale);
                 }
             }
         }

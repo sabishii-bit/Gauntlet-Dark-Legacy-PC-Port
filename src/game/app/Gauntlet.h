@@ -402,9 +402,10 @@ private:
     LegendsWorldMusic m_legendsMusic;
     /** Starts a Legends world's music on a player of its own: the stage's own track and each
      * other soundtrack's for the same stage, the one chosen for that game's worlds heard
-     * (GauntletSoundtracks.cpp). */
+     * (GauntletSoundtracks.cpp). `song` plays that song of the world's own game in place of
+     * the level's. */
     void startLegendsMusic(const std::filesystem::path& levelDirectory, LegendsPlatform platform,
-                           DevConsole& console);
+                           DevConsole& console, std::optional<u16> song = std::nullopt);
     /** Has the soundtrack now chosen for the Legends world walked heard, when that changed. */
     void followLegendsSoundtrack();
     std::unique_ptr<AssetLocator> m_assets;

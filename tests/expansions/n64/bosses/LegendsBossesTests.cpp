@@ -156,8 +156,8 @@ TEST_CASE("native Legends boss stages preserve placements and deferred pickup re
         } else {
             CHECK(encounter->rewards.empty());
             CHECK(encounter->sharedObelisk == -1);
-            CHECK(encounter->departureSeconds == 5.5f);
-            CHECK(encounter->clearsRunestones);
+            // The party keeps its feet for 450 of the native clock's 150 a second.
+            CHECK(encounter->departureSeconds == 3.0f);
             CHECK(encounter->finalNativeGrant == 0x300290U);
         }
     }

@@ -1074,16 +1074,45 @@ void LegendsSceneAdapter::loadN64Tower(RenderDevice& device, const std::filesyst
     // absent from IPR. Staff remains hidden outside ceremonies, as in retail.
     variants(native.sumner,
              {"LKDN", "READ", "PAGE", "CNJ1", "CNJ2", "CNJ3", "REDY", "MKRU", "SHD1", "SHDR",
-              "STRT", "ODOR"},
+              "STRT", "ODOR", "MAGC", "APBR"},
              tower.sumner);
     variants(native.podium, {"REDY", "FLIP"}, tower.podium);
+    // The ending's Garm (Tower.bin e0866624) is his own bank's body in Sumner's WIZMOVES, at
+    // the rune circle, turned about; his trees share their names with Sumner's, so they are
+    // looked for in his bank alone.
+    formats::LegendsN64TowerFigure garm = native.sumner;
+    garm.models = "garm";
+    garm.position = m_towerPortals[1].definition().position;
+    garm.yaw = kPi;
+    if (auto archive = loadLegendsN64Archive(root / garm.models, m_warnings, program,
+                                             root / garm.animations)) {
+        ItemArchive* const bank = archive.get();
+        m_archives.push_back(std::move(archive));
+        ItemInstance instance;
+        instance.position = garm.position;
+        instance.rotation.y = garm.yaw;
+        for (const std::string_view sequence : {"REDY", "WEBR", "DETH"}) {
+            const usize slot = m_fixtures.size();
+            place(device, formats::legendsN64TreeName(garm.group, sequence), instance, 1, 0, bank);
+            if (m_fixtures.size() != slot) {
+                m_fixtures.back().play(0, ItemFigure::Playback::Once);
+                m_hiddenFixtures[slot] = true;
+                tower.garm.push_back({std::string{sequence}, slot});
+            }
+        }
+    }
     std::vector<LegendsTowerCeremony::Sequence> ceremonySequences;
-    for (const auto& variant : tower.sumner) {
-        if (const auto* sequence = m_fixtures[variant.figure].sequenceInfo(0)) {
-            ceremonySequences.push_back(
-                {variant.sequence, sequence->frames,
-                 static_cast<f32>(sequence->frameRate > 0 ? sequence->frameRate : 30) / 900,
-                 sequence->repeats});
+    for (const auto* figures : {&tower.sumner, &tower.garm}) {
+        for (const auto& variant : *figures) {
+            const auto* sequence = m_fixtures[variant.figure].sequenceInfo(0);
+            if (sequence != nullptr && std::ranges::find(ceremonySequences, variant.sequence,
+                                                         &LegendsTowerCeremony::Sequence::name) ==
+                                           ceremonySequences.end()) {
+                ceremonySequences.push_back(
+                    {variant.sequence, sequence->frames,
+                     static_cast<f32>(sequence->frameRate > 0 ? sequence->frameRate : 30) / 900,
+                     sequence->repeats});
+            }
         }
     }
     m_towerCeremony->bindSequences(std::move(ceremonySequences));
@@ -1177,6 +1206,15 @@ void LegendsSceneAdapter::loadN64Tower(RenderDevice& device, const std::filesyst
             m_fixtures[figure].play(0, sequence != nullptr && sequence->repeats
                                            ? ItemFigure::Playback::Loop
                                            : ItemFigure::Playback::Once);
+        }
+        // The ending stands Garm in a second tree of the same flames (e0866624), sized
+        // and sunk by its script.
+        const usize ending = m_fixtures.size();
+        fire.position = m_towerPortals[1].definition().position;
+        place(device, formats::legendsN64TreeName("BOSSDEATHFX", {}), fire);
+        if (m_fixtures.size() != ending) {
+            m_towerEndingFire = ending;
+            m_hiddenFixtures[ending] = true;
         }
     }
     const auto activate = [&](std::span<const TowerPresentation::Variant> variants,

@@ -104,10 +104,15 @@ public:
      * null outside the N64 Tower or without their artwork. */
     const ItemFigure* towerSumner() const;
     const ItemFigure* towerStaff() const;
+    /** The N64 Tower's Garm as its ending shows him; null while he is not shown. */
+    const ItemFigure* towerGarm() const;
     /** Every gesture's figure of the N64 Tower's Sumner, the shown one among them; none outside
      * the N64 Tower. */
     std::vector<const ItemFigure*> towerSumnerFigures() const;
-    void queueTowerCeremonies(const LegendsProgress& before, const LegendsProgress& after);
+    /** `ending` queues Sumner's banishing of Garm after them, for a party come straight
+     * from Skorne's fall in the Underworld. */
+    void queueTowerCeremonies(const LegendsProgress& before, const LegendsProgress& after,
+                              bool ending = false);
     /** Opens the queued ceremonies from the gameplay view, about `party`, the mean feet of the
      * party standing in the Tower. */
     void startTowerCeremonies(const WorldCamera& camera, const Vec3& attention, const Vec3& party);
@@ -635,6 +640,7 @@ private:
         };
         std::vector<Variant> sumner;
         std::vector<Variant> podium;
+        std::vector<Variant> garm; ///< hidden but for the ending's ceremony
         usize activeSumner = 0;
         usize activePodium = 0;
         LegendsTowerIdle idle;
@@ -658,6 +664,7 @@ private:
     std::optional<usize> m_towerShardPortal;
     std::vector<usize> m_towerPortalHiddenMeshes;
     std::optional<usize> m_towerRunePortal;
+    std::optional<usize> m_towerEndingFire; ///< the flames Garm stands in at the ending
     std::optional<usize> m_cathedralBeam;
     std::vector<formats::LegendsN64TowerVolume> m_towerResidentVolumes;
     std::vector<std::string> m_initiallyHiddenWorldObjects;

@@ -200,11 +200,13 @@ legendsN64Boss(std::string_view map, std::span<const u8> program, std::span<cons
     if (stage->realm == 13) {
         result.sharedObelisk = 7; // e08898d8 calls e0068000(8), unlocking Battlefield.
     } else if (stage->realm == 5) {
-        // Native final victory has an ending fade, not the ordinary twelve-second
-        // exit. The adapter returns to Tower after this interval; it does not
-        // claim to reproduce that ending cinematic or the opaque inventory grant.
-        result.departureSeconds = 825.0f / 150.0f;
-        result.clearsRunestones = true;
+        // The final victory (game.bin e006a134 with stage kind 8 and realm 5) leaves the
+        // players their feet for 450 of its 150-a-second clock, then takes them and whites
+        // the level out over two more seconds; at 750 it loads the Tower. Its limit of 825
+        // (e006a594) is never the trigger. Its call to strip the runestones
+        // (e0054bf0(player, 0x8210), Boss.bin e0889b40) compares twelve bits of each item's
+        // id with all sixteen of that word and so removes nothing: the stones stay.
+        result.departureSeconds = 450.0f / 150.0f;
         result.finalNativeGrant = 0x300290U;
     }
     return result;

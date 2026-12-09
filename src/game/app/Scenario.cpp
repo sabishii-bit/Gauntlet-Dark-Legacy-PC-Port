@@ -191,12 +191,15 @@ Scenario Scenario::fromJson(std::string_view text) {
         visit.from = entry.value("from", std::string{});
         visit.obelisks = entry.value("obelisks", std::vector<s32>{});
         visit.shards = entry.value("shards", std::vector<s32>{});
+        visit.runestones = entry.value("runestones", std::vector<s32>{});
+        visit.ending = entry.value("ending", false);
         const auto invalidRelic = [](s32 relic) {
             return relic < 0 || relic >= LegendsProgress::kMaxRelics;
         };
         if (visit.map.empty() || !scenario.level.empty() || scenario.afterLevel ||
             std::ranges::any_of(visit.obelisks, invalidRelic) ||
-            std::ranges::any_of(visit.shards, invalidRelic)) {
+            std::ranges::any_of(visit.shards, invalidRelic) ||
+            std::ranges::any_of(visit.runestones, invalidRelic)) {
             throw FormatError("scenario: a visit needs a map, the tower to leave from, and "
                               "relics in range");
         }

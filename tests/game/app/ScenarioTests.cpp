@@ -19,6 +19,8 @@
 #include "game/characters/LevelRecord.h"
 #include "game/characters/Progression.h"
 #include "game/characters/Vitality.h"
+#include "game/combat/ArmorFlags.h"
+#include "game/combat/PowerupFlags.h"
 #include "game/level/LevelWorld.h"
 #include "game/level/TowerAccess.h"
 #include "game/tower/TowerGateways.h"
@@ -360,6 +362,17 @@ TEST_CASE("a scenario can visit another game's map from the tower, as if back fr
     CHECK(scenario.visit->from == "castle1");
     CHECK(scenario.visit->obelisks == std::vector<s32>{0, 1, 2});
     CHECK(scenario.visit->shards == std::vector<s32>{5});
+    CHECK(scenario.visit->runestones.empty());
+    CHECK_FALSE(scenario.visit->ending);
+    // A visit can also come back from its game's last stage, just won, holding its stones.
+    const auto won = Scenario::fromJson(R"({"party":[{}],
+        "visit":{"map":"tower2","from":"hell2","runestones":[0,12],"ending":true}})");
+    REQUIRE(won.visit);
+    CHECK(won.visit->ending);
+    CHECK(won.visit->runestones == std::vector<s32>{0, 12});
+    REQUIRE_THROWS_AS(
+        Scenario::fromJson(R"({"party":[{}],"visit":{"map":"tower2","runestones":[64]}})"),
+        FormatError);
     // The stage come back from and the relics held are optional; the map is not.
     const auto plain = Scenario::fromJson(R"({"party":[{}],"visit":{"map":"levelt1"}})");
     REQUIRE(plain.visit);
@@ -387,7 +400,9 @@ TEST_CASE("the shipped tower-return scenarios each visit a tower as if back from
     usize found = 0;
     for (const auto& entry : std::filesystem::directory_iterator(root)) {
         const std::string name = entry.path().filename().string();
-        if (!name.starts_with("legends-") || entry.path().extension() != ".json") {
+        if (!name.starts_with("legends-") || entry.path().extension() != ".json" ||
+            (name.find("-promotion-") == std::string::npos &&
+             name.find("-return-") == std::string::npos)) {
             continue;
         }
         CAPTURE(name);
@@ -405,6 +420,32 @@ TEST_CASE("the shipped tower-return scenarios each visit a tower as if back from
         }
     }
     CHECK(found == 18);
+}
+
+TEST_CASE("the shipped N64 ending scenarios open on the last fight and on the Tower after it",
+          "[game][scenario][visit]") {
+    const auto root = test::dataDirectory().parent_path() / "tests/scenarios";
+    const Scenario fight = Scenario::load(root / "legends-n64-skorne.json");
+    REQUIRE(fight.visit);
+    CHECK(fight.visit->map == "hell2");
+    CHECK_FALSE(fight.visit->ending);
+    // The character comes to the fight without the halo it is fought for.
+    const auto fighter = fight.partyMembers();
+    CHECK(fighter.front().save.progress().inventory.powerup(powerup::kArmor, armor::kAntiDeath) ==
+          nullptr);
+
+    const Scenario ending = Scenario::load(root / "legends-n64-ending.json");
+    REQUIRE(ending.visit);
+    CHECK(ending.visit->map == "tower2");
+    CHECK(ending.visit->from == "hell2");
+    CHECK(ending.visit->ending);
+    CHECK(ending.visit->runestones.size() == 13);
+    // It arrives wearing the halo the victory gave it, held for good.
+    const auto winner = ending.partyMembers();
+    const PowerupSlot* const halo =
+        winner.front().save.progress().inventory.powerup(powerup::kArmor, armor::kAntiDeath);
+    REQUIRE(halo != nullptr);
+    CHECK(halo->strength < 0);
 }
 
 TEST_CASE("a scenario describes a party, where it stands and whether it is welcomed",

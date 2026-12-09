@@ -78,7 +78,7 @@ struct SumnerScene {
      * `firstFallen` the first member comes home fallen, waiting outside the visit. With
      * `offline` the scene has Sumner's gateways, as offline play gives them. */
     explicit SumnerScene(std::optional<LegendsProgress> brought = std::nullopt,
-                         bool firstFallen = false, bool offline = false)
+                         bool firstFallen = false, bool offline = false, bool ending = false)
         : characters(test::assetOrSkip("PDATA/WAR.WAD").parent_path().parent_path()),
           assets(characters) {
         if (!std::filesystem::is_regular_file(directory / "worlds.wad") ||
@@ -119,8 +119,8 @@ struct SumnerScene {
             native.obelisks |= brought->obelisks;
         }
         level->initializeParty(party);
-        if (brought) {
-            level->announceProgress(left, party);
+        if (brought || ending) {
+            level->announceProgress(left, party, ending);
         }
         LegendsTraversal traversal;
         traversal.open(map, 0, save, classes.stats(save.character));
@@ -143,7 +143,7 @@ struct SumnerScene {
         PlayOptions options;
         options.welcome = false;
         const auto links = offline ? PlayScene::Links{.gateways = &gateways} : PlayScene::Links{};
-        if (brought) {
+        if (brought || ending) {
             options.position = traversal.start();
             options.yaw = arrivalYaw = traversal.actor().yaw();
             REQUIRE(scene.open(device, context, world, party, options, links));
@@ -542,6 +542,59 @@ TEST_CASE("Native Tower return presents new milestones once and restores the mat
     fixture.approach();
     fixture.choose(5);
     CHECK(fixture.readPages() == words(fixture.strings.get(legendsN64SumnerHistoryKey(12))));
+}
+
+TEST_CASE("The N64 Tower plays its ending for a party come from Skorne's fall, then gives "
+          "Sumner's last page",
+          "[legends][sumner-integration][tower-ceremony][ending][assets]") {
+    SumnerScene fixture{std::nullopt, false, false, true};
+    const auto* ceremony = fixture.level->adapter().towerCeremony();
+    REQUIRE(ceremony);
+    REQUIRE(ceremony->pending());
+    CHECK(fixture.level->adapter().towerGarm() == nullptr);
+    // The ceremony holds play through its thirty-seven seconds and the return after them.
+    bool garmShown = false;
+    bool garmFaded = false;
+    std::vector<u32> captions;
+    constexpr u32 kLongest = 60 * 30;
+    for (u32 update = 0; update < kLongest && (ceremony->pending() || ceremony->active());
+         ++update) {
+        fixture.step({}, 1.0 / 30);
+        if (fixture.level->adapter().towerGarm() != nullptr) {
+            garmShown = true;
+        }
+        if (const auto banishment = ceremony->banishment()) {
+            garmFaded = garmFaded || (garmShown && !banishment->garmShown);
+        }
+        if (const auto caption = ceremony->caption();
+            caption && (captions.empty() || captions.back() != *caption)) {
+            captions.push_back(*caption);
+        }
+        if (ceremony->active()) {
+            CHECK_FALSE(fixture.level->opponentsReady());
+        }
+    }
+    REQUIRE_FALSE(ceremony->active());
+    CHECK(garmShown);
+    CHECK(garmFaded);
+    CHECK(fixture.level->adapter().towerGarm() == nullptr);
+    // Sumner's four lines over it, each in the game's own text.
+    CHECK(captions == std::vector<u32>{556, 557, 558, 559});
+    for (const u32 caption : captions) {
+        CAPTURE(caption);
+        CHECK(fixture.strings.has(legendsN64CeremonyCaptionKey(caption)));
+    }
+    // Back in play, the page that closes his history opens unasked: the one that names the
+    // halo the victory gave.
+    for (u32 update = 0; update < 120 && !fixture.scene.scroll().active(); ++update) {
+        fixture.step({}, 1.0 / 30);
+    }
+    REQUIRE(fixture.scene.scroll().active());
+    std::string page;
+    for (const auto& line : fixture.scene.scroll().lines()) {
+        page += line + ' ';
+    }
+    CHECK(words(page).find("Halo of Light") != std::string::npos);
 }
 
 TEST_CASE("A Tower return opens on its ceremony with the party standing, turned to face Sumner",

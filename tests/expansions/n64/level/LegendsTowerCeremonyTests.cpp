@@ -183,6 +183,136 @@ TEST_CASE("N64 Tower setup presents one new piece of each kind and leaves the re
     CHECK(value.displayedProgress() == now);
 }
 
+TEST_CASE("N64 ending ceremony runs e0866624's clock: Garm stands in his flames and is banished",
+          "[legends][tower-ceremony][ending]") {
+    auto value = nativeCeremony({{"MAGC", 40, 1.0f / 30},
+                                 {"APBR", 30, 1.0f / 30},
+                                 {"WEBR", 30, 1.0f / 30},
+                                 {"DETH", 30, 1.0f / 30}});
+    value.begin({}, {});
+    CHECK_FALSE(value.pending());
+    CHECK_FALSE(value.banishment());
+    CHECK(value.captionLayout().top == 30);
+    value.queueEnding();
+    REQUIRE(value.pending());
+    REQUIRE(value.entries().size() == 1);
+    CHECK(value.entries().front().kind == LegendsTowerCeremony::Kind::Ending);
+    value.start(WorldCamera{}, Vec3{0, 0, 1}, Vec3{0, 0, -10});
+    CHECK_FALSE(value.banishment()); // until the dispatcher selects it
+
+    // The update that selects the script is its time 0; each one after adds one.
+    s32 time = -1;
+    const auto at = [&](s32 target) {
+        REQUIRE(target >= time);
+        ticks(value, target - time);
+        time = target;
+    };
+    at(0);
+    {
+        const auto garm = value.banishment();
+        REQUIRE(garm);
+        CHECK(garm->garmShown);
+        CHECK(garm->gesture == "REDY");
+        CHECK(garm->garmOpacity == 1);
+        CHECK(garm->effectScale == Catch::Approx(0.2f));
+        CHECK(garm->effectDrop == 0);
+        CHECK(garm->yaw == Catch::Approx(kPi));
+    }
+    CHECK(value.gesture() == "REDY");
+    // The ending's captions stand higher and smaller than the other ceremonies'.
+    CHECK(value.captionLayout().top == 15);
+    CHECK(value.captionLayout().scale == Catch::Approx(0.8f));
+    // Four captions, ten, eight, eight and ten seconds each, one after another.
+    at(1);
+    CHECK(value.caption() == 556);
+    at(150);
+    CHECK(value.caption() == 556);
+    CHECK(value.captionOpacity() == 1);
+    at(310);
+    CHECK(value.caption() == 557);
+
+    // Sumner's spell at eighteen seconds; REDY again once it has played.
+    at(539);
+    CHECK(value.gesture() == "REDY");
+    at(540);
+    CHECK(value.gesture() == "MAGC");
+    at(550);
+    CHECK(value.caption() == 558);
+    at(600);
+    CHECK(value.gesture() == "REDY");
+    at(790);
+    CHECK(value.caption() == 559);
+
+    // At twenty-eight seconds a signal is raised: an update later Garm struggles and Sumner
+    // strikes, and the flames swell to six fifths over the three seconds after.
+    at(840);
+    CHECK(value.banishment()->gesture == "REDY");
+    CHECK(value.banishment()->effectScale == Catch::Approx(0.2f));
+    at(841);
+    CHECK(value.banishment()->gesture == "WEBR");
+    CHECK(value.gesture() == "APBR");
+    at(885);
+    CHECK(value.banishment()->effectScale == Catch::Approx(0.7f));
+    at(929);
+    CHECK(value.banishment()->effectScale == Catch::Approx(89.0f / 90 + 0.2f));
+
+    // At thirty-one he dies, an update after its signal, fading with his flames over a second.
+    at(930);
+    CHECK(value.banishment()->gesture == "WEBR");
+    CHECK(value.banishment()->garmOpacity == 1);
+    CHECK(value.banishment()->effectScale == Catch::Approx(1.2f));
+    at(931);
+    CHECK(value.banishment()->gesture == "DETH");
+    at(945);
+    CHECK(value.banishment()->garmShown);
+    CHECK(value.banishment()->garmOpacity == Catch::Approx(0.5f));
+    CHECK(value.banishment()->effectScale == Catch::Approx(0.6f));
+    at(960);
+    CHECK_FALSE(value.banishment()->garmShown);
+    CHECK(value.banishment()->effectScale == 0);
+    CHECK(value.banishment()->effectDrop == 2);
+
+    // The script hands back at thirty-seven seconds; the return to play follows as after
+    // any ceremony.
+    at(1109);
+    CHECK(value.banishment());
+    CHECK(value.active());
+    at(1110);
+    CHECK_FALSE(value.banishment());
+    CHECK(value.active());
+    CHECK_FALSE(value.pending());
+    CHECK(value.captionLayout().top == 30);
+    for (s32 i = 0; i < 300 && value.active(); ++i) {
+        ticks(value, 1);
+    }
+    CHECK_FALSE(value.active());
+    CHECK_FALSE(value.caption());
+}
+
+TEST_CASE("N64 ending ceremony follows the pieces the party brought and lacks no gesture to end",
+          "[legends][tower-ceremony][ending]") {
+    // With a new stone the dispatcher takes the rune first and the ending last.
+    auto value = nativeCeremony();
+    LegendsProgress after;
+    after.runestones = 1;
+    value.begin({}, after);
+    value.queueEnding();
+    REQUIRE(value.entries().size() == 2);
+    CHECK(value.entries()[0].kind == LegendsTowerCeremony::Kind::Rune);
+    CHECK(value.entries()[1].kind == LegendsTowerCeremony::Kind::Ending);
+    // A WIZMOVES without the ending's gestures leaves Garm and Sumner as they stood; the
+    // script's clock still runs to its end.
+    auto bare = nativeCeremony();
+    bare.begin({}, {});
+    bare.queueEnding();
+    bare.start(WorldCamera{}, Vec3{0, 0, 1}, Vec3{0, 0, -10});
+    ticks(bare, 1 + 1110);
+    CHECK_FALSE(bare.banishment());
+    // begin() forgets a queued ending.
+    bare.begin({}, {});
+    CHECK_FALSE(bare.pending());
+}
+
 TEST_CASE("N64 runestone ceremony uses its recorded flight and restores control after its camera",
           "[legends][tower-ceremony][assets]") {
     auto value = ceremony();

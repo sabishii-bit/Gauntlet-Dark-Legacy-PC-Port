@@ -48,9 +48,10 @@ std::filesystem::path stageFolder(const std::filesystem::path& levelDirectory) {
  * why, when it has none or it will not open. */
 std::shared_ptr<StreamSource> openStageMusic(const std::filesystem::path& directory,
                                              LegendsPlatform platform, DevConsole& console,
-                                             std::string& name) {
+                                             std::string& name, std::optional<u16> override) {
     if (platform == LegendsPlatform::N64) {
-        const auto song = legendsN64SongForLevel(paths::utf8(directory.filename()));
+        const auto song =
+            override ? override : legendsN64SongForLevel(paths::utf8(directory.filename()));
         if (!song) {
             console.print("No native soundtrack binding was found for this N64 directory.");
             return nullptr;
@@ -127,7 +128,8 @@ SoundtrackChoices Gauntlet::SettingsRouting::soundtracks() {
 }
 
 void Gauntlet::startLegendsMusic(const std::filesystem::path& levelDirectory,
-                                 LegendsPlatform platform, DevConsole& console) {
+                                 LegendsPlatform platform, DevConsole& console,
+                                 std::optional<u16> song) {
     if (m_legendsSounds) {
         m_legendsSounds->stopAll();
         m_legendsSounds.reset();
@@ -136,7 +138,8 @@ void Gauntlet::startLegendsMusic(const std::filesystem::path& levelDirectory,
     try {
         const std::filesystem::path directory = stageFolder(levelDirectory);
         std::string ownName;
-        std::shared_ptr<StreamSource> own = openStageMusic(directory, platform, console, ownName);
+        std::shared_ptr<StreamSource> own =
+            openStageMusic(directory, platform, console, ownName, song);
         if (!own) {
             return;
         }

@@ -36,6 +36,11 @@ constexpr std::string_view kDoorSpell = "STRT";
 constexpr std::string_view kDoorRelease = "ODOR";
 constexpr std::string_view kShardSpell = "SHD1";
 constexpr std::string_view kShardRestore = "SHDR";
+// The ending's: Sumner's spell and his banishing stroke, Garm's struggle and his death.
+constexpr std::string_view kEndingSpell = "MAGC";
+constexpr std::string_view kBanish = "APBR";
+constexpr std::string_view kGarmStruggle = "WEBR";
+constexpr std::string_view kGarmDeath = "DETH";
 /// The shortest frame period a bound sequence may claim.
 constexpr f32 kMinimumPeriod = .0001f;
 
@@ -70,6 +75,39 @@ constexpr auto kRadiansPerDegree = std::bit_cast<f32>(0x3bb60b61U);
 constexpr LegendsCameraChannel::Times kShotTimes{.acceleration = .7f, .cruise = 1, .braking = .3f};
 constexpr LegendsCameraChannel::Times kReturnTimes{
     .acceleration = .5f, .cruise = 1, .braking = .3f};
+
+// e0866624's time line, in updates from its setup (its clock adds dt * 30).
+constexpr s32 kEndingShotTime = 390;
+constexpr s32 kEndingSpellTime = 540;
+constexpr s32 kEndingStruggleTime = 840;
+constexpr s32 kEndingDeathTime = 930;
+constexpr s32 kEndingGoneTime = 960;
+constexpr s32 kEndingEndTime = 1110;
+constexpr s32 kEndingSwellUpdates = kEndingDeathTime - kEndingStruggleTime;
+constexpr s32 kEndingFadeUpdates = kEndingGoneTime - kEndingDeathTime;
+/// Its four captions (strlib 556 to 559) and the seconds e08608e8 keeps each.
+struct EndingCaption {
+    u32 id = 0;
+    f32 seconds = 0;
+};
+constexpr std::array<EndingCaption, 4> kEndingCaptions{{{556, 10}, {557, 8}, {558, 8}, {559, 10}}};
+constexpr LegendsTowerCeremony::CaptionLayout kEndingCaptionLayout{.top = 15, .scale = .8f};
+/// Its first shot turns about the party and Sumner from behind to before them; its second
+/// looks down on the circle.
+constexpr f32 kEndingOrbitDistance = 20;
+constexpr f32 kEndingOrbitPitch = 10 * kRadiansPerDegree;
+constexpr f32 kEndingOrbitFrom = 200 * kRadiansPerDegree;
+constexpr f32 kEndingOrbitTo = 80 * kRadiansPerDegree;
+constexpr f32 kEndingCirclePitch = 25 * kRadiansPerDegree;
+constexpr LegendsCameraChannel::Times kEndingOrbitTimes{
+    .acceleration = 2, .cruise = 6, .braking = 2};
+constexpr LegendsCameraChannel::Times kEndingCircleTimes{
+    .acceleration = 2, .cruise = 4, .braking = 1};
+/// BOSSDEATHFX stands at a fifth of its size, swells to six fifths as Garm struggles and
+/// shrinks away with him; its node then drops under the floor.
+constexpr f32 kEndingEffectScale = .2f;
+constexpr f32 kEndingEffectSwell = 1.2f;
+constexpr f32 kEndingEffectDrop = 2;
 
 Vec3 above(const Vec3& point, f32 height) {
     return {point.x, point.y + height, point.z};
@@ -202,6 +240,8 @@ void LegendsTowerCeremony::begin(const LegendsProgress& before, const LegendsPro
     m_unrevealed = {};
     m_captions.clear();
     m_sounds.clear();
+    m_banishing = false;
+    m_garmShown = false;
     // e0862fc4 shows CATH_BEAM and the whole panes only when the seen shards make the window.
     const bool window = (before.shards & kWholeWindow) == kWholeWindow;
     m_windowReveal = window ? 1.0f : 0.0f;
@@ -357,24 +397,28 @@ Vec3 LegendsTowerCeremony::podium() const {
 }
 
 void LegendsTowerCeremony::play(std::string_view name) {
+    start(m_gesture, name);
+}
+
+void LegendsTowerCeremony::start(Gesture& gesture, std::string_view name) const {
     // e002f708 leaves the current sequence ended and frozen (0x9000) when it finds none.
     const auto* found = findSequence(m_sequences, name);
     if (!found) {
-        m_gesture.done = true;
-        m_gesture.frozen = true;
+        gesture.done = true;
+        gesture.frozen = true;
         return;
     }
     // e002f7a0: frame 0, held through the next pass, at 16 / rate frames a pass. Its
     // mask 0xfffb6f00 keeps the Tower's once flag and the previous frame (+0x30).
-    m_gesture.name = found->name;
-    m_gesture.frames = found->frames;
-    m_gesture.step = kTick / std::max(found->secondsPerFrame, kMinimumPeriod);
-    m_gesture.repeats = found->repeats;
-    m_gesture.frame = 0;
-    m_gesture.reversed = false;
-    m_gesture.held = true;
-    m_gesture.done = false;
-    m_gesture.frozen = false;
+    gesture.name = found->name;
+    gesture.frames = found->frames;
+    gesture.step = kTick / std::max(found->secondsPerFrame, kMinimumPeriod);
+    gesture.repeats = found->repeats;
+    gesture.frame = 0;
+    gesture.reversed = false;
+    gesture.held = true;
+    gesture.done = false;
+    gesture.frozen = false;
 }
 
 void LegendsTowerCeremony::perform(std::string_view name) {
@@ -387,8 +431,14 @@ void LegendsTowerCeremony::perform(std::string_view name) {
 }
 
 void LegendsTowerCeremony::passGesture() {
+    pass(m_gesture);
+    if (m_banishing && m_garmShown) {
+        pass(m_garm);
+    }
+}
+
+void LegendsTowerCeremony::pass(Gesture& gesture) {
     // e00327e4 as e0032c80 runs it after the callback, skipping a frozen object.
-    auto& gesture = m_gesture;
     if (gesture.frozen || gesture.frames <= 0) {
         return;
     }
@@ -453,7 +503,7 @@ void LegendsTowerCeremony::stepCaptions() {
     switch (front.stage) {
     case Caption::Stage::Queued: front.stage = Caption::Stage::FadingIn; [[fallthrough]];
     case Caption::Stage::FadingIn: {
-        const f32 elapsed = kCaptionSeconds - front.remaining;
+        const f32 elapsed = front.seconds - front.remaining;
         if (elapsed >= kCaptionFade) {
             front.transparency = 0;
             front.stage = Caption::Stage::Shown;
@@ -526,6 +576,29 @@ void LegendsTowerCeremony::select() {
         // e0863410 only resets the script; the camera steps from its next update.
         m_shardCase = ShardCase::Captions;
         break;
+    case Kind::Ending:
+        // e08665fc resets the script, whose first call (e0866624) stands Garm in his flames
+        // at the rune circle, queues the four captions, sets the first shot's times and cuts
+        // the orbit behind the party and Sumner before starting it round, and starts Garm
+        // and Sumner on REDY.
+        m_endingTime = 0;
+        m_banishing = true;
+        m_garmShown = true;
+        m_garmOpacity = 1;
+        m_effectScale = kEndingEffectScale;
+        m_effectDrop = 0;
+        m_garm = {};
+        start(m_garm, kReady);
+        for (const EndingCaption& line : kEndingCaptions) {
+            m_captions.push_back(
+                {.id = line.id, .seconds = line.seconds, .remaining = line.seconds});
+        }
+        m_rig.setTimes(kEndingOrbitTimes);
+        m_rig.setOrbit(kEndingOrbitDistance, kEndingOrbitPitch, kEndingOrbitFrom, true);
+        m_rig.setOrbit(kEndingOrbitDistance, kEndingOrbitPitch, kEndingOrbitTo, false);
+        play(kReady);
+        stepCamera(0);
+        break;
     }
 }
 
@@ -536,8 +609,76 @@ bool LegendsTowerCeremony::runScript(const Entry& entry) {
     case Kind::Rune: ++m_runeTime; return runeScript(entry);
     case Kind::Door: return doorScript(entry);
     case Kind::Shard: return shardScript(entry);
+    case Kind::Ending: ++m_endingTime; return endingScript();
     }
     return false;
+}
+
+bool LegendsTowerCeremony::endingScript() {
+    // e0866624's events fall on whole updates since its setup; a signal raised on one update
+    // (Garm's struggle and his death) acts on the next.
+    const s32 now = m_endingTime;
+    if (now == kEndingShotTime) {
+        const Vec3 focus = above(m_runePoint, kFocusLift);
+        m_rig.setTimes(kEndingCircleTimes);
+        shot(kShotDistance, kEndingCirclePitch, 0, focus);
+        face(focus);
+    }
+    if (now == kEndingSpellTime) {
+        perform(kEndingSpell);
+    }
+    if (now == kEndingStruggleTime + 1) {
+        start(m_garm, kGarmStruggle);
+        perform(kBanish);
+    }
+    if (now >= kEndingStruggleTime && now < kEndingDeathTime) {
+        m_effectScale =
+            static_cast<f32>(now - kEndingStruggleTime) / static_cast<f32>(kEndingSwellUpdates) +
+            kEndingEffectScale;
+    }
+    if (now == kEndingDeathTime + 1) {
+        start(m_garm, kGarmDeath);
+    }
+    if (now >= kEndingDeathTime && now < kEndingGoneTime) {
+        const f32 left =
+            1 - static_cast<f32>(now - kEndingDeathTime) / static_cast<f32>(kEndingFadeUpdates);
+        m_garmOpacity = left;
+        m_effectScale = left * kEndingEffectSwell;
+    }
+    if (now == kEndingGoneTime) {
+        // Garm's actor is freed and the spent flames' node sinks out of sight.
+        m_garmShown = false;
+        m_garmOpacity = 0;
+        m_effectScale = 0;
+        m_effectDrop = kEndingEffectDrop;
+    }
+    if (now >= kEndingEndTime) {
+        m_banishing = false;
+        return true;
+    }
+    return false;
+}
+
+void LegendsTowerCeremony::queueEnding() {
+    m_entries.push_back({.kind = Kind::Ending});
+}
+
+std::optional<LegendsTowerCeremony::Banishment> LegendsTowerCeremony::banishment() const {
+    if (!m_banishing) {
+        return std::nullopt;
+    }
+    return Banishment{.position = m_runePoint,
+                      .yaw = kPi,
+                      .garmShown = m_garmShown,
+                      .gesture = m_garm.name,
+                      .gestureFrame = m_garm.frame,
+                      .garmOpacity = m_garmOpacity,
+                      .effectScale = m_effectScale,
+                      .effectDrop = m_effectDrop};
+}
+
+LegendsTowerCeremony::CaptionLayout LegendsTowerCeremony::captionLayout() const {
+    return m_banishing ? kEndingCaptionLayout : CaptionLayout{};
 }
 
 bool LegendsTowerCeremony::runeScript(const Entry& entry) {

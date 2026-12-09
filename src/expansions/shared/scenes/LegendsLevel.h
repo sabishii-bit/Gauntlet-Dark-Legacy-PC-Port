@@ -83,6 +83,10 @@ public:
     s32 healthLimit(s32 level) const override;
     bool opponentsReady() const override;
     bool protectsParty() const override { return m_dreamcastBoss && m_bossDefeated; }
+    /** Whether the N64's last boss has fallen here: its level whites out and goes straight
+     * to the Tower's ending, with no tally or shop between (game.bin state 0x14's realm 5
+     * branch, e0045400). */
+    bool endsCampaign() const;
     Vec3 resolveMovement(const Vec3& from, const Vec3& to, f32 radius, f32 height) const override;
     void touchScenery(s32 player, const Vec3& from, const Vec3& to, f32 radius,
                       f32 height) override;
@@ -95,7 +99,10 @@ public:
     void holdParty(std::span<PlayerActor* const> party) override;
     void updateParty(std::span<PlayerActor*> players, f32 seconds, bool activatePowerups) override;
     void initializeParty(std::span<const PartyMember> party);
-    void announceProgress(std::span<const PartyMember> before, std::span<const PartyMember> after);
+    /** `ending` adds the N64 Tower's ending for a party come straight from Skorne's fall in
+     * the Underworld: Sumner banishes Garm, then gives the page that closes his history. */
+    void announceProgress(std::span<const PartyMember> before, std::span<const PartyMember> after,
+                          bool ending = false);
     /** Only the app's completed native departure calls this; console jumps do not. */
     void completeTravel(std::span<PartyMember> party) const;
     std::vector<ImportedPickup> takePickups() override;
@@ -241,6 +248,7 @@ private:
     u32 m_interactionButtons = 0;
     bool m_shopRequested = false;
     u32 m_historyMilestone = 14;
+    bool m_endingPageOwed = false; ///< the ending's ceremony is to be followed by its page
     f32 m_cameraTickSeconds = 1.0f / 60.0f;
     std::optional<std::string> m_destination;
     bool m_departureFailed = false;

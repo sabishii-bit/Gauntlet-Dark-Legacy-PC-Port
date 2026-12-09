@@ -108,10 +108,11 @@ void LegendsLevel::touchScenery(s32 player, const Vec3& from, const Vec3& to, f3
 }
 
 void LegendsLevel::announceProgress(std::span<const PartyMember> before,
-                                    std::span<const PartyMember> after) {
+                                    std::span<const PartyMember> after, bool ending) {
     if (!m_sumner) {
         return;
     }
+    m_endingPageOwed = ending;
     const auto progress = [](std::span<const PartyMember> party) {
         std::vector<LegendsProgress> result;
         for (const auto& member : party) {
@@ -133,7 +134,7 @@ void LegendsLevel::announceProgress(std::span<const PartyMember> before,
         }
         return result;
     };
-    m_world.adapter()->queueTowerCeremonies(combined(old), combined(current));
+    m_world.adapter()->queueTowerCeremonies(combined(old), combined(current), ending);
     m_historyMilestone = m_sumner->milestone(current);
 }
 
@@ -164,6 +165,20 @@ bool LegendsLevel::updateN64Sumner(std::span<PlayerActor*> players, f32 seconds,
             }
         }
         return true;
+    }
+    if (m_endingPageOwed && !visitors.empty()) {
+        // Back in play after the ending, the milestone switch opens the page that closes
+        // Sumner's history, adv_t1_17 (game.bin e0044ba8, e0071bc8(0x11, -1)).
+        m_endingPageOwed = false;
+        constexpr u8 kEndingPage = 17;
+        if (const auto key = legendsN64SumnerHistoryKey(kEndingPage); !key.empty()) {
+            ImportedPickup page;
+            page.player = visitors.front().seat;
+            page.scrollPages = {key};
+            page.scrollKeys = true;
+            m_pickups.push_back(std::move(page));
+        }
+        return false;
     }
     const auto owner = m_sumner->update(seconds, visitors, blocked || m_dialogueOpen);
     if (!owner) {

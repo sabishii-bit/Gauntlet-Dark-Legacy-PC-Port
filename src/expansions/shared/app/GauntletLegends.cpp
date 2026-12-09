@@ -19,6 +19,7 @@
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/n64/level/LegendsAdvice.h"
 #include "expansions/n64/level/LegendsUnlocks.h"
+#include "expansions/n64/scenes/LegendsN64Music.h"
 #include "expansions/shared/app/LegendsCompletion.h"
 #include "expansions/shared/app/LegendsConsoleWords.h"
 #include "expansions/shared/app/LegendsGateways.h"
@@ -82,12 +83,16 @@ bool Gauntlet::openScenarioVisit(const ScenarioVisit& visit) {
         for (const s32 shard : visit.shards) {
             progress.add(LegendsRelic::Shard, shard);
         }
+        for (const s32 runestone : visit.runestones) {
+            progress.add(LegendsRelic::Runestone, runestone);
+        }
     }
     return openLegendsMap(m_console,
                           {.platform = found->first,
                            .directory = found->second,
                            .party = std::move(party),
-                           .left = visit.from.empty() ? std::nullopt : std::optional{visit.from}});
+                           .left = visit.from.empty() ? std::nullopt : std::optional{visit.from},
+                           .ending = visit.ending});
 }
 
 bool Gauntlet::openGatewayWorld(u8 world) {
@@ -365,6 +370,8 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                 return false;
             }
         }
+        // The N64 Tower plays its ending for a party come straight from its last victory.
+        bool ending = false;
         if (opening.playable) {
             auto party = opening.party ? std::move(*opening.party) : m_play->scene.party();
             if (internalTravel && !opening.completionRecorded) {
@@ -432,9 +439,15 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             // Within a visit the N64 Tower shows what the party has brought it since its last stay
             // there; a first visit queues nothing, as the native Tower opens straight into play.
             const bool visiting = !m_legendsEntryParty.empty();
-            if (n64 && native->adapter().isTower() && visiting) {
-                native->announceProgress(
-                    m_legendsTowerParty.empty() ? m_legendsEntryParty : m_legendsTowerParty, party);
+            const auto* const won = dynamic_cast<const LegendsLevel*>(imported);
+            ending = n64 && native->adapter().isTower() &&
+                     (opening.ending || (won != nullptr && won->endsCampaign()));
+            if (n64 && native->adapter().isTower() && (visiting || ending)) {
+                const std::vector<PartyMember>& seen = !visiting ? party
+                                                       : m_legendsTowerParty.empty()
+                                                           ? m_legendsEntryParty
+                                                           : m_legendsTowerParty;
+                native->announceProgress(seen, party, ending);
             }
             auto next = std::make_unique<PlaySession>();
             LevelRef ref;
@@ -502,7 +515,9 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             m_legendsPreview.open(renderDevice(), map, std::move(adapter));
             m_play->scene.holdSounds();
         }
-        startLegendsMusic(files.root(), opening.platform, console);
+        // That ending has a song of its own in place of the Tower's (game.bin e0044a18).
+        startLegendsMusic(files.root(), opening.platform, console,
+                          ending ? std::optional{kLegendsN64EndingSong} : std::nullopt);
         window().stopRumble();
         resetPlayInput();
         console.print(std::format("Legends native map: {} objects.", map.objects.size()));

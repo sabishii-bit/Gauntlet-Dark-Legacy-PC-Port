@@ -242,11 +242,14 @@ void LegendsSceneAdapter::updateTowerProgress(bool initial) {
 }
 
 void LegendsSceneAdapter::queueTowerCeremonies(const LegendsProgress& before,
-                                               const LegendsProgress& after) {
+                                               const LegendsProgress& after, bool ending) {
     if (!m_tower || !m_towerCeremony) {
         return;
     }
     m_towerCeremony->begin(before, after);
+    if (ending) {
+        m_towerCeremony->queueEnding();
+    }
     if (!m_towerCeremony->pending()) {
         return;
     }
@@ -279,6 +282,17 @@ void LegendsSceneAdapter::startTowerCeremonies(const WorldCamera& camera, const 
 
 const ItemFigure* LegendsSceneAdapter::towerSumner() const {
     return m_tower ? &m_fixtures[m_tower->activeSumner] : nullptr;
+}
+
+const ItemFigure* LegendsSceneAdapter::towerGarm() const {
+    if (m_tower) {
+        for (const auto& variant : m_tower->garm) {
+            if (!m_hiddenFixtures[variant.figure]) {
+                return &m_fixtures[variant.figure];
+            }
+        }
+    }
+    return nullptr;
 }
 
 const ItemFigure* LegendsSceneAdapter::towerStaff() const {
@@ -353,6 +367,30 @@ void LegendsSceneAdapter::updateTowerCeremony(f32 seconds) {
     if (entry && entry->kind == LegendsTowerCeremony::Kind::Shard) {
         if (const auto figure = m_towerShards[entry->index]) {
             m_fixtureOpacity[*figure] = ceremony.shardOpacity();
+        }
+    }
+    // The ending's Garm stands in his flames at the rune circle in whichever of his gestures
+    // the script plays, and both go as it banishes him.
+    const auto banishment = ceremony.banishment();
+    for (const auto& variant : tower.garm) {
+        const bool shown =
+            banishment && banishment->garmShown && variant.sequence == banishment->gesture;
+        m_hiddenFixtures[variant.figure] = !shown;
+        m_heldFixtures[variant.figure] = shown;
+        if (shown) {
+            m_fixtures[variant.figure].placeAt(
+                itemPlacement(banishment->position, Vec3{0, banishment->yaw, 0}));
+            m_fixtures[variant.figure].poseFrame(banishment->gestureFrame);
+            m_fixtureOpacity[variant.figure] = banishment->garmOpacity;
+        }
+    }
+    if (m_towerEndingFire) {
+        const bool burning = banishment && banishment->effectScale > 0;
+        m_hiddenFixtures[*m_towerEndingFire] = !burning;
+        if (burning) {
+            m_fixtures[*m_towerEndingFire].placeAt(glm::scale(
+                glm::translate(Mat4{1}, banishment->position - Vec3{0, banishment->effectDrop, 0}),
+                Vec3{banishment->effectScale}));
         }
     }
     if (!ceremony.active()) {

@@ -34,6 +34,9 @@ struct LegendsOpening {
     /** The stage a party opening a tower comes back from, by its map's name; else the Legends
      * level of the same game it leaves, if it leaves one. */
     std::optional<std::string> left = std::nullopt;
+    /** The stage left was its game's last, just won: the tower plays its ending. Taken from
+     * the Legends level left when that level says so itself. */
+    bool ending = false;
 };
 
 /** What a Legends map's opening makes of the visit to the Legends campaigns and of the scene

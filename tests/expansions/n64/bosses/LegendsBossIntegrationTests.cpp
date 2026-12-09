@@ -22,6 +22,8 @@
 #include "expansions/n64/level/LegendsBossEruption.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsTraversal.h"
+#include "game/combat/ArmorFlags.h"
+#include "game/combat/PowerupFlags.h"
 #include "game/critters/CombatantAssets.h"
 #include "game/enemies/LevelOpponents.h"
 #include "game/enemies/ScriptedOpponents.h"
@@ -477,7 +479,16 @@ TEST_CASE("All native Legends boss arenas open through the common opponent owner
                       .progress()
                       .legendsProgress(LegendsPlatform::N64)
                       .runestones ==
-                  0x1fff); // final unsupported permanent reward cannot eat earned runestones
+                  0x1fff); // the final victory's call to strip them removes nothing
+            // Only the final victory grants its halo: an Anti-Death held for good, switched on.
+            const PowerupSlot* const halo = players[0].actor.save().progress().inventory.powerup(
+                powerup::kArmor, armor::kAntiDeath);
+            CHECK((halo != nullptr) == (encounter->finalNativeGrant != 0));
+            if (halo != nullptr) {
+                CHECK(halo->strength < 0);
+                CHECK(halo->working());
+            }
+            CHECK(imported->endsCampaign() == (encounter->finalNativeGrant != 0));
             imported->completeTravel(party);
             CHECK_FALSE(
                 party[0].save.progress().legendsProgress(LegendsPlatform::N64).hasCompleted(name));
@@ -493,10 +504,21 @@ TEST_CASE("All native Legends boss arenas open through the common opponent owner
             CHECK(*imported->destination() == "tower2");
             REQUIRE(imported->departure());
             CHECK_FALSE(imported->departure()->finished);
+            // The final victory takes the party where it stands and whites the level out;
+            // the others spin it away.
+            const bool whiteOut = encounter->finalNativeGrant != 0;
+            CHECK(imported->departure()->keepVisible == whiteOut);
+            CHECK(imported->departure()->transportSound != whiteOut);
+            CHECK(imported->departure()->fog.has_value() == whiteOut);
+            CHECK(imported->departure()->whiteFade.has_value() == whiteOut);
             for (s32 frame = 0; frame < 121; ++frame) {
                 imported->update(kStep, false);
             }
             REQUIRE(imported->departure()->finished);
+            if (whiteOut) {
+                CHECK(imported->departure()->whiteFade == 1.0f);
+                CHECK(imported->departure()->covered(false));
+            }
             party[0].save = players[0].actor.save();
             imported->completeTravel(party);
             CHECK(

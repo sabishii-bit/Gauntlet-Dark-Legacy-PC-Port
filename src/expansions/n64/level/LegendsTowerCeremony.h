@@ -18,14 +18,32 @@
 namespace gdl::game {
 
 /** Local Tower presentation, independent of ownership/save transactions. Native
- * e086736c dispatches rune, door and shard scripts while gameplay is held. Each
+ * e086736c dispatches rune, door and shard scripts, and the ending's after them, while
+ * gameplay is held. Each
  * 30 Hz tick runs one dispatcher case, then e0860d1c's turns, ready restart and caption
  * clock on script and return ticks, then the gesture pass (e0032c80), so a script
  * reads the frame and end flag that the previous tick's pass left. After the hand-back
  * the ticks go on as state 0x11's e0860d1c while Sumner's staff shrinks away. */
 class LegendsTowerCeremony {
 public:
-    enum class Kind { Rune, Door, Shard };
+    enum class Kind { Rune, Door, Shard, Ending };
+    /** Garm as the ending's script (e0866624) shows him at the rune circle, and the
+     * BOSSDEATHFX about his feet. */
+    struct Banishment {
+        Vec3 position{0};
+        f32 yaw = 0;
+        bool garmShown = false;
+        std::string_view gesture; ///< Garm's WIZMOVES sequence
+        f32 gestureFrame = 0;
+        f32 garmOpacity = 1;
+        f32 effectScale = 0; ///< BOSSDEATHFX's uniform scale; none once it has shrunk away
+        f32 effectDrop = 0;  ///< how far its node has sunk under the circle
+    };
+    /** Where e086098c draws a caption on the native 320x240 frame: its top and its size. */
+    struct CaptionLayout {
+        s32 top = 30;
+        f32 scale = 1;
+    };
     /** The input seats e0860d1c turns: the native four players' records. */
     static constexpr usize kSeats = 4;
     struct Entry {
@@ -52,6 +70,16 @@ public:
      * save never manufactures a newly acquired piece. Setup e08694e4 selects one new
      * piece of each kind for the dispatcher, which runs each selected script once. */
     void begin(const LegendsProgress& before, const LegendsProgress& after);
+    /** Queues Sumner's banishing of Garm after whatever begin() queued, for a party come
+     * straight from Skorne's fall in the Underworld: the boss's death leaves e0045d34 at 10
+     * (Boss.bin e0889bd0), which the Tower's setup turns into its pending flag (e0869538)
+     * and the dispatcher's case 1 takes last, as case 0x32. */
+    void queueEnding();
+    /** Garm and his flames while the ending's script runs; none otherwise. */
+    std::optional<Banishment> banishment() const;
+    /** The layout of the caption on screen: the ending's stand higher and smaller
+     * (e086add8..e086ade0 hold 15, style 8 and .8 to the others' 30, 5 and 1). */
+    CaptionLayout captionLayout() const;
     bool pending() const { return m_next < m_entries.size(); }
     bool active() const { return m_started; }
     /** Its scripts run, or Sumner's staff still shrinks away after them. */
@@ -196,6 +224,7 @@ private:
     struct Caption {
         enum class Stage : u8 { Queued, FadingIn, Shown, FadingOut };
         u32 id = 0;
+        f32 seconds = kCaptionSeconds; ///< how long it stays in all
         f32 remaining = kCaptionSeconds;
         Stage stage = Stage::Queued;
         u8 transparency = kTransparent;
@@ -227,6 +256,12 @@ private:
     bool runeScript(const Entry& entry);
     bool doorScript(const Entry& entry);
     bool shardScript(const Entry& entry);
+    bool endingScript();
+    /** e002f7a0 for `gesture`: the named sequence from its first frame, or ended and frozen
+     * when Sumner's archive has none of that name. */
+    void start(Gesture& gesture, std::string_view name) const;
+    /** One e00327e4 pass of `gesture`. */
+    static void pass(Gesture& gesture);
     void attend();
     void stepCaptions();
     void play(std::string_view name);
@@ -281,6 +316,13 @@ private:
     s32 m_settledAt = -1;           ///< slot 3, or slot 0 for the thirteenth stone
     bool m_readySuppressed = false; ///< e086ada0: no ready restart while the shard spell runs
     Gesture m_gesture;
+    s32 m_endingTime = 0;     ///< e0866624's clock in updates: dt * 30 is one a tick
+    bool m_banishing = false; ///< the ending's script runs
+    bool m_garmShown = false; ///< until e0866624 frees him
+    Gesture m_garm;           ///< Garm's own animation object
+    f32 m_garmOpacity = 1;
+    f32 m_effectScale = 0;
+    f32 m_effectDrop = 0;
     s32 m_flightFrame = -1;
     std::array<FlightPose, kFlightPoses> m_flight{};
     std::optional<PaneBytes> m_paneBytes; ///< from the install until the pane settles

@@ -24,6 +24,10 @@ std::optional<LegendsCompletedTravel> completedLegendsTravel(const PlayScene& sc
         dreamcastContinuesRun(paths::utf8(level->directory().filename()), *level->destination())) {
         return std::nullopt;
     }
+    // The N64's final victory goes straight to its Tower's ending.
+    if (level->endsCampaign()) {
+        return std::nullopt;
+    }
     const auto departure = level->departure();
     if (departure ? !departure->covered(scene.transition().covering())
                   : !scene.transition().covering() || !scene.departure().finished()) {

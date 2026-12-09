@@ -25,8 +25,6 @@ namespace {
 /** The frame's middle column, where e086098c centres the Tower captions and the topic menu
  * stands its column. */
 constexpr f32 kFrameMiddle = LegendsN64Frame::kWidth / 2;
-/** Tower e0860620's caption row. */
-constexpr s32 kCaptionTop = 30;
 
 /** e00717a0/e0071a10's long-page scroll: 350 wide at (40, 40) of the frame, sixteen rows taller
  * than its text, which starts six rows under its top and 60 in (the width's 12/70, rounded). */
@@ -128,16 +126,17 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
     return true;
 }
 
-void LegendsDialogue::drawCeremonyCaption(Canvas& canvas, std::string_view text,
-                                          f32 opacity) const {
+void LegendsDialogue::drawCeremonyCaption(Canvas& canvas, std::string_view text, f32 opacity,
+                                          s32 top, f32 scale) const {
     if (text.empty() || opacity <= 0 || !m_text.ready()) {
         return;
     }
     // Tower e0860620 selects font5, scale1, y30. e086098c centres each
     // caption at native x208 and fades over .3 seconds at both ends.
     const CanvasFrame frame{canvas, LegendsN64Frame::transform()};
-    m_text.draw(canvas, -static_cast<s32>(kFrameMiddle), kCaptionTop, text,
-                {.color = Color::white().withAlpha(
+    m_text.draw(canvas, -static_cast<s32>(kFrameMiddle), top, text,
+                {.scale = scale,
+                 .color = Color::white().withAlpha(
                      static_cast<u8>(std::clamp(opacity, 0.0f, 1.0f) * 255))});
 }
 

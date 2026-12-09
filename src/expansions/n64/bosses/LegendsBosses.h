@@ -26,12 +26,17 @@ struct LegendsBossEncounter {
     u32 nativeRealm = 0;
     std::string nativeArchive; ///< provenance; combat intentionally uses the GDL counterpart
     std::vector<LegendsBossReward> rewards;
+    /** From the boss's death to the party's being taken: the ordinary twelve-second exit, or
+     * the three seconds the party keeps its feet before the final victory's white-out. */
     f32 departureSeconds = 12;
     std::string destination = "tower2";
     s32 sharedObelisk = -1; ///< zero-based native identity, awarded after the death finishes
     s32 consumedLegend = -1;
-    bool clearsRunestones = false;
-    u32 finalNativeGrant = 0; ///< retained explicitly until its inventory consumer is supported
+    /** The inventory word the final victory grants each player (Boss.bin e0889b4c): id 0x290,
+     * a second Anti-Death that is never timed, locked on (0x200000) and active at once
+     * (0x100000). None for every other boss. Its fall also ends the campaign: the level
+     * whites out and the Tower plays its ending, with no tally between. */
+    u32 finalNativeGrant = 0;
 };
 
 /** Reads US script tables, authenticating both executable overlays before using

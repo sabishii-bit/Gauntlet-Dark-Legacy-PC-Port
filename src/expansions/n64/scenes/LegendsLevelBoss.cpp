@@ -6,6 +6,8 @@
 
 #include "expansions/n64/bosses/LegendsBossAssets.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
+#include "game/combat/ArmorFlags.h"
+#include "game/combat/PowerupFlags.h"
 #include "game/level/BossKinds.h"
 
 namespace gdl::game {
@@ -73,17 +75,22 @@ void LegendsLevel::n64BossDefeated(const Vec3& /*keySpot*/, std::span<PlayerActo
         if (m_boss->sharedObelisk >= 0) {
             progress.add(LegendsRelic::Obelisk, m_boss->sharedObelisk);
         }
-        if (m_boss->clearsRunestones && m_boss->finalNativeGrant == 0) {
-            progress.runestones = 0;
+        if (m_boss->finalNativeGrant != 0) {
+            // The final victory's halo: the native item is Anti-Death's effect and icon under
+            // an id of its own that no clock runs down (e0055cb4 ticks only timed nodes) and
+            // that is saved with the character (e00731c4). The common inventory keeps such a
+            // powerup as one held for good.
+            constexpr f32 kForGood = -1;
+            actor->save().progress().inventory.addPowerup(powerup::kArmor, armor::kAntiDeath, 0,
+                                                          kForGood);
         }
     }
     // The N64 drops no key; its rewards flew as the death played (bossDeathPlayed).
-    if (m_boss->finalNativeGrant != 0) {
-        // Native 0x300290 is permanent, locked Anti-Death. GDL's timed,
-        // toggleable inventory must not silently turn it into another reward.
-        log::warn("Legends final victory: permanent Anti-Death reward is not yet supported; "
-                  "retaining runestones");
-    }
+}
+
+bool LegendsLevel::endsCampaign() const {
+    return platform() == LegendsPlatform::N64 && m_boss && m_bossDefeated &&
+           m_boss->finalNativeGrant != 0;
 }
 
 } // namespace gdl::game

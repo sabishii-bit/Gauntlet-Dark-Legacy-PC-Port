@@ -29,6 +29,8 @@ TEST_CASE("N64 level music uses native routing instead of filename inference",
     CHECK(legendsN64SongForLevel("boss1") == 28);
     CHECK(legendsN64SongForLevel("boss2") == 21);
     CHECK(legendsN64SongForLevel("tower2") == 17);
+    // The Tower plays the cathedral's while its ending runs: token 0x201c, song 28 (e0044a18).
+    CHECK(gdl::kLegendsN64EndingSong == 28);
     CHECK(legendsN64SongForLevel("TOWER2") == 17);
     CHECK(legendsN64SongForLevel("MoUnT1") == 0);
     CHECK(legendsN64SongForLevel("ICE2") == 7);
