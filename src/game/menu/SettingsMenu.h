@@ -32,7 +32,8 @@ public:
         Controls,
         Combat,
         Hud,
-        Soundtrack
+        Soundtrack,
+        Volume
     };
     enum class Scope : u8 { Title, Tower, Level };
     /** `settings` saves and previews the edits and says which displays the Video page offers
@@ -53,16 +54,17 @@ public:
     void close();
     bool isOpen() const { return m_menu.isOpen(); }
     Page page() const { return m_page; }
-    /** Whether the music plays on under the page shown: only under Audio, so that its slider
-     * can be heard (options.c 984), and under its Soundtrack page, so that a choice can. */
+    /** Whether the music plays on under the page shown: only under Audio and its pages, so
+     * that the Volume page's slider can be heard (options.c 984) and the Soundtrack page's
+     * choice can. */
     [[nodiscard]] bool playsMusic() const {
-        return m_page == Page::Audio || m_page == Page::Soundtrack;
+        return m_page == Page::Audio || m_page == Page::Volume || m_page == Page::Soundtrack;
     }
     /** Whether the page shown carries the menu's seal, as the root's and Compass's retail
      * records do (8011E390/8011E638, 8011EF60); the other pages have none. */
     [[nodiscard]] bool showsSeal() const { return m_page == Page::Root || m_page == Page::Compass; }
-    /** How far in the menu is: the root, a page, or one of Game Options' own pages or a
-     * player's controls within Controls. A scene hears a step back as the depth falls. */
+    /** How far in the menu is: the root, a page, or one of Game Options' or Audio's own pages
+     * or a player's controls within Controls. A scene hears a step back as the depth falls. */
     s32 depth() const;
     const GameConfig& config() const { return m_config; }
     /** The renderer chosen is not the one drawing: it takes effect at the next start. */
@@ -91,7 +93,7 @@ private:
     void refreshSoundtracks();
     bool flushAudio();
     void commit(GameConfig next);
-    /** The volume the Audio page's slider `row` sets. */
+    /** The volume the Volume page's slider `row` sets. */
     f32& audioVolume(usize row);
     std::string text(std::string_view id) const;
     /** The mechanic the Game page's row `code` switches, if it is one. */
@@ -111,9 +113,11 @@ private:
      * only those this installation can draw. The Game page offers the HUD page while any is. */
     std::vector<HudStyleOffer> m_hudOffers;
     /** The soundtracks the Soundtrack page lists and the game the choice is for, as they stood
-     * when last asked: every one offered, the unusable greyed. The Audio page offers the page
-     * while there is more than one to choose among. */
+     * when last asked: every one offered, the unusable greyed. */
     SoundtrackChoices m_soundtracks;
+    /** Whether Audio lists its pages, Soundtrack over Volume: while there is more than one
+     * soundtrack to choose among. Otherwise Audio is the Volume page itself. */
+    bool listsAudioPages() const;
     /** The row of the game's own soundtrack, which is heard where the one saved cannot be:
      * the first row when the page does not list it. */
     usize ownSoundtrackRow() const;

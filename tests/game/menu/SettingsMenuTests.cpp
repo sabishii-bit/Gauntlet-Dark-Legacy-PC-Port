@@ -146,7 +146,7 @@ TEST_CASE("mouse operates settings pages sliders and graphics without keyboard c
         f.menu.update(input, 1);
     };
     click(0);
-    REQUIRE(f.menu.page() == SettingsMenu::Page::Audio);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Volume);
     CHECK(f.settings.writes == 0);
     const auto track = AudioSlider::track(
         160, static_cast<f32>(f.menu.menu().itemY(0) + f.menu.menu().lineHeight()), 0.7f);
@@ -197,7 +197,7 @@ TEST_CASE("mouse operates settings pages sliders and graphics without keyboard c
 TEST_CASE("settings audio changes persist transactionally and stay bounded", "[settings]") {
     Fixture f;
     f.select();
-    REQUIRE(f.menu.page() == SettingsMenu::Page::Audio);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Volume);
     MenuInput left;
     left.left = true;
     f.menu.update(left, 1);
@@ -438,7 +438,8 @@ s32 selectedCode(const SettingsMenu& menu) {
 }
 
 constexpr s32 kAudioCode = 0;      ///< the code of the root's row that opens Audio
-constexpr s32 kSoundtrackCode = 4; ///< the code of the Audio row that opens the Soundtrack page
+constexpr s32 kSoundtrackCode = 0; ///< the code of Audio's row that opens the Soundtrack page
+constexpr s32 kVolumeCode = 1;     ///< the code of Audio's row that opens the Volume page
 
 /** Offers the fixture's settings Dark Legacy's soundtrack and three more, each named by text of
  * its own: one heard here, one whose expansion is not installed, and one installed that has no
@@ -472,40 +473,84 @@ void enterSoundtrackPage(Fixture& f) {
     REQUIRE(f.menu.page() == SettingsMenu::Page::Soundtrack);
 }
 
-TEST_CASE("the Audio page offers the Soundtrack page under its other rows while a soundtrack is "
-          "offered",
+TEST_CASE("Audio lists Soundtrack over Volume while a soundtrack is offered, and is the Volume "
+          "page itself otherwise",
           "[settings][soundtrack-settings]") {
     Fixture f;
-    // With none offered the page is as it was: three sliders and the stereo row.
+    // With none offered Audio is as it was: three sliders and the stereo row, under its name.
     f.choose(kAudioCode);
+    CHECK(f.menu.page() == SettingsMenu::Page::Volume);
+    CHECK(f.menu.menu().definition().title == "Audio");
     CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 2, 3});
+    CHECK(f.menu.depth() == 1);
+    CHECK(f.menu.playsMusic());
+    f.back();
+    CHECK(f.menu.page() == SettingsMenu::Page::Root);
+    CHECK(selectedCode(f.menu) == kAudioCode);
     for (const SettingsMenu::Scope scope : kScopes) {
         CAPTURE(static_cast<s32>(scope));
         offerSoundtracks(f, scope);
         f.choose(kAudioCode);
-        CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 2, 3, kSoundtrackCode});
+        CHECK(f.menu.page() == SettingsMenu::Page::Audio);
         const auto& definition = f.menu.menu().definition();
-        CHECK(definition.items.back().text == "Soundtrack");
-        // The rows go down the column, none placed by hand: with room for them the sliders
-        // keep their spacing and the rows under them stand closer.
-        CHECK(definition.itemPositions.empty());
-        const OptionMenu& menu = f.menu.menu();
-        CHECK(menu.itemY(1) - menu.itemY(0) == 70);
-        CHECK(menu.itemY(3) - menu.itemY(2) == 70);
-        CHECK(menu.itemY(4) - menu.itemY(3) == 36);
+        CHECK(definition.title == "Audio");
+        REQUIRE(rowCodes(f.menu) == std::vector<s32>{kSoundtrackCode, kVolumeCode});
+        CHECK(definition.items[0].text == "Soundtrack");
+        CHECK(definition.items[1].text == "Volume");
+        CHECK(f.menu.menu().selection() == 0);
+        CHECK(f.menu.depth() == 1);
+        // The music plays on under the list as under its pages.
+        CHECK(f.menu.playsMusic());
     }
-    // Left and right on the row move no slider and save nothing.
+    // Left and right on the list change nothing.
     const AudioConfig before = f.menu.config().audio;
-    f.focus(kSoundtrackCode);
     f.right();
     f.release();
     CHECK(f.menu.page() == SettingsMenu::Page::Audio);
     CHECK(f.menu.config().audio.musicVolume == before.musicVolume);
-    CHECK(f.menu.config().audio.effectsVolume == before.effectsVolume);
+    CHECK(f.menu.config().audio.stereo == before.stereo);
     CHECK(f.settings.writes == 0);
+    f.back();
+    CHECK(f.menu.page() == SettingsMenu::Page::Root);
+    CHECK(selectedCode(f.menu) == kAudioCode);
 }
 
-TEST_CASE("the Audio page stays on the parchment when the Soundtrack row is added to it",
+TEST_CASE("Audio's Volume row opens the sliders and the stereo row, and back lands on it",
+          "[settings][soundtrack-settings]") {
+    Fixture f;
+    offerSoundtracks(f);
+    f.choose(kAudioCode);
+    f.choose(kVolumeCode);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Volume);
+    CHECK(f.menu.menu().definition().title == "Volume");
+    CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 2, 3});
+    CHECK(f.menu.menu().definition().itemPositions.empty());
+    CHECK(f.menu.menu().itemY(1) - f.menu.menu().itemY(0) == 70);
+    CHECK(f.menu.depth() == 2);
+    CHECK(f.menu.playsMusic());
+    // A slider moves and is saved as the direction is let go.
+    const f32 before = f.config.audio.musicVolume;
+    MenuInput left;
+    left.left = true;
+    f.menu.update(left, 1);
+    CHECK(f.menu.config().audio.musicVolume < before);
+    CHECK(f.settings.writes == 0);
+    f.release();
+    CHECK(f.settings.writes == 1);
+    CHECK(f.config.audio.musicVolume < before);
+    f.back();
+    CHECK(f.menu.page() == SettingsMenu::Page::Audio);
+    CHECK(selectedCode(f.menu) == kVolumeCode);
+    CHECK(f.menu.depth() == 1);
+    // A change that cannot be saved keeps the page, as it does where the page is Audio.
+    f.choose(kVolumeCode);
+    f.settings.fail = true;
+    f.menu.update(left, 1);
+    f.back();
+    CHECK(f.menu.page() == SettingsMenu::Page::Volume);
+}
+
+TEST_CASE("the Volume page's bars shrink with its rows on a shorter parchment",
           "[settings][soundtrack-settings][fit]") {
     const MenuDefinition parchment = MenuDefinition::parchment();
     const auto lastBottom = [](const OptionMenu& menu) {
@@ -520,25 +565,21 @@ TEST_CASE("the Audio page stays on the parchment when the Soundtrack row is adde
     CHECK(f.menu.menu().itemY(1) - f.menu.menu().itemY(0) == 70);
     CHECK(lastBottom(f.menu.menu()) <= parchment.fitBottom);
 
-    // A fifth row would run onto the parchment's foot: labels, bars and the steps between
-    // them come down together, and every row still shows.
-    f.settings.soundtrackChoices = {
-        .game = std::string(kDarkLegacySoundtrack),
-        .offers = {{.id = std::string(kDarkLegacySoundtrack),
-                    .label = std::string(kDarkLegacySoundtrackLabel),
-                    .installed = true,
-                    .hasTrack = true},
-                   {.id = "here", .label = "soundtrack.n64", .installed = true, .hasTrack = true}}};
-    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, parchment);
+    // With less room the labels, bars and the steps between them come down together, and
+    // every row still shows.
+    constexpr s32 kRoomTaken = 30;
+    MenuDefinition shorter = parchment;
+    shorter.fitBottom -= kRoomTaken;
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, shorter);
     f.choose(kAudioCode);
     const OptionMenu& menu = f.menu.menu();
-    REQUIRE(menu.definition().items.size() == 5);
+    REQUIRE(menu.definition().items.size() == 4);
     const f32 scale = menu.definition().scale;
     CHECK(scale < 0.7f);
     CHECK(scale >= 0.7f * OptionMenu::kFitFloor);
     CHECK(menu.itemY(1) - menu.itemY(0) < 70);
-    CHECK(menu.windowRows() == 5);
-    CHECK(lastBottom(menu) <= parchment.fitBottom);
+    CHECK(menu.windowRows() == 4);
+    CHECK(lastBottom(menu) <= shorter.fitBottom);
     // Each bar is the column's size and ends above the next row.
     for (usize i = 0; i < 3; ++i) {
         const Rect bar =
@@ -606,6 +647,7 @@ TEST_CASE("the Soundtrack page lists every soundtrack, greys what cannot be hear
     CHECK(f.menu.page() == SettingsMenu::Page::Audio);
     CHECK(selectedCode(f.menu) == kSoundtrackCode);
     CHECK(f.menu.playsMusic());
+    CHECK(f.menu.depth() == 1);
 }
 
 TEST_CASE("a saved soundtrack keeps its mark where it is greyed, with the arrow on the game's own",
@@ -661,7 +703,7 @@ TEST_CASE("in another game's world the Soundtrack page marks that game's own and
     CHECK(f.menu.menu().selection() == 0);
 }
 
-TEST_CASE("with no soundtrack but the game's own the Audio page offers no Soundtrack page",
+TEST_CASE("with no soundtrack but the game's own Audio is the Volume page",
           "[settings][soundtrack-settings]") {
     Fixture f;
     f.settings.soundtrackChoices = {.game = std::string(kDarkLegacySoundtrack),
@@ -671,6 +713,7 @@ TEST_CASE("with no soundtrack but the game's own the Audio page offers no Soundt
                                                 .hasTrack = true}}};
     f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {});
     f.choose(kAudioCode);
+    CHECK(f.menu.page() == SettingsMenu::Page::Volume);
     CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 2, 3});
 }
 
@@ -1078,7 +1121,7 @@ TEST_CASE("movie volume supports keys and mouse dragging without touching other 
     CHECK(f.config.audio.movieVolume == 1);
     f.settings.fail = true;
     f.back();
-    CHECK(f.menu.page() == SettingsMenu::Page::Audio);
+    CHECK(f.menu.page() == SettingsMenu::Page::Volume);
     CHECK(f.config.audio.movieVolume == 1);
     f.settings.fail = false;
     f.release();
@@ -1334,7 +1377,7 @@ TEST_CASE("audio sliders use timed native samples instead of a cursor tick per v
           "[settings][audio-samples]") {
     Fixture f;
     f.select();
-    REQUIRE(f.menu.page() == SettingsMenu::Page::Audio);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Volume);
     MenuInput held;
     held.rightHeld = true;
     CHECK(f.menu.update(held, 6).action == MenuAction::None);
@@ -1360,7 +1403,7 @@ TEST_CASE("audio sliders use timed native samples instead of a cursor tick per v
     f.menu.update({}, 100);
     CHECK(f.menu.audioSample().empty());
     f.select();
-    REQUIRE(f.menu.page() == SettingsMenu::Page::Audio);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Volume);
     f.menu.update({}, 100);
     CHECK(f.menu.audioSample().empty()); // music row never emits effects samples
 }

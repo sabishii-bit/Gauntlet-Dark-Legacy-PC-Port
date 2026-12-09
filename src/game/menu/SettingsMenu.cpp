@@ -35,33 +35,29 @@ constexpr s32 kDarkLegacyHudCode = 0;
 constexpr s32 kNormalDifficultyRow = 1;
 static_assert(DifficultyConfig::kNames[static_cast<usize>(kNormalDifficultyRow)] == "normal");
 
-/** One of the Audio page's sliders: its label and the volume it sets. */
+/** One of the Volume page's sliders: its label and the volume it sets. */
 struct AudioRow {
     std::string_view label;
     f32 AudioConfig::*volume = nullptr;
 };
-/** The Audio page's sliders in the order shown, each one's code its place. */
+/** The Volume page's sliders in the order shown, each one's code its place. */
 constexpr std::array<AudioRow, 3> kAudioRows{{{"settings.music", &AudioConfig::musicVolume},
                                               {"settings.effects", &AudioConfig::effectsVolume},
                                               {"settings.movies", &AudioConfig::movieVolume}}};
 constexpr usize kAudioSliderCount = kAudioRows.size();
 /** The Mono/Stereo row, numbered on after the sliders. */
 constexpr s32 kStereoCode = static_cast<s32>(kAudioSliderCount);
-/** The Audio page's row that opens the Soundtrack page, under the stereo row. */
-constexpr s32 kSoundtrackCode = kStereoCode + 1;
 /** The effects slider, whose steps are heard as samples. */
 constexpr s32 kEffectsSlider = 1;
 static_assert(kAudioRows[static_cast<usize>(kEffectsSlider)].volume == &AudioConfig::effectsVolume);
-/** Where a notice stands under the Audio sliders and the Video action row. */
+/** Where a notice stands under the Volume sliders and the Video action row. */
 constexpr s32 kLowNoticeY = 348;
 constexpr s32 kNoticeY = 276;
-constexpr s32 kAudioX = 160;
-constexpr s32 kAudioY = 96;
-constexpr f32 kAudioScale = 0.7f;
-/** From one Audio slider's label to the next row's: the label and its bar. */
-constexpr s32 kAudioBarStep = 70;
-/** From the Audio page's stereo row to the row under it. */
-constexpr s32 kAudioLineStep = 36;
+constexpr s32 kVolumeX = 160;
+constexpr s32 kVolumeY = 96;
+constexpr f32 kVolumeScale = 0.7f;
+/** From one Volume slider's label to the next row's: the label and its bar. */
+constexpr s32 kVolumeBarStep = 70;
 constexpr std::array<u32, 3> kFrameRates{30, 60, 0};
 constexpr std::array<u32, 3> kSampleCounts{1, 2, 4};
 constexpr std::array<u32, 6> kTextureFiltering{0, 1, 2, 4, 8, 16};
@@ -102,6 +98,9 @@ constexpr std::array<PageLink, 5> kRootLinks{{{0, "menu.audio", Page::Audio},
                                               {2, "menu.compass", Page::Compass},
                                               {kGraphicsCode, "menu.graphics", Page::Graphics},
                                               {3, "menu.controls", Page::Controls}}};
+/** Audio's own pages, in the order listed. */
+constexpr std::array<PageLink, 2> kAudioLinks{
+    {{0, "menu.soundtrack", Page::Soundtrack}, {1, "menu.volume", Page::Volume}}};
 /** The Soundtrack page's code for the soundtrack offered at `offer`: its place. */
 s32 soundtrackCodeOf(usize offer) {
     return static_cast<s32>(offer);
@@ -132,6 +131,14 @@ const PageLink* linkTo(std::span<const PageLink> links, Page page) {
         }
     }
     return nullptr;
+}
+/** The link the row `code` of `page` follows to one of the page's own pages, if it is one. */
+const PageLink* ownLink(Page page, s32 code) {
+    switch (page) {
+    case Page::Game: return linkOf(kGameLinks, code);
+    case Page::Audio: return linkOf(kAudioLinks, code);
+    default: return nullptr;
+    }
 }
 
 /** An On/Off row bound to its setting. */
@@ -502,6 +509,9 @@ void SettingsMenu::refreshHudStyles() {
 void SettingsMenu::refreshSoundtracks() {
     m_soundtracks = m_settings != nullptr ? m_settings->soundtracks() : SoundtrackChoices{};
 }
+bool SettingsMenu::listsAudioPages() const {
+    return m_soundtracks.offers.size() > 1;
+}
 usize SettingsMenu::ownSoundtrackRow() const {
     const auto own =
         std::ranges::find(m_soundtracks.offers, m_soundtracks.game, &SoundtrackOffer::id);
@@ -649,23 +659,25 @@ void SettingsMenu::rebuild(s32 selection) {
         definition.cursorScale = definition.scale;
         break;
     }
-    case Page::Audio: {
+    case Page::Audio:
         definition.title = text("menu.audio");
-        rows.column(kAudioX, kAudioY, kAudioScale);
+        for (const PageLink& link : kAudioLinks) {
+            add(text(link.label), link.code);
+        }
+        break;
+    case Page::Volume: {
+        // Where Audio lists no pages this one stands in its place, under its name.
+        definition.title = text(listsAudioPages() ? "menu.volume" : "menu.audio");
+        rows.column(kVolumeX, kVolumeY, kVolumeScale);
         definition.selectLabel.clear();
         // The rows stand in the column, which keeps itself on the parchment however many
         // they come to. A slider's row holds its label and its bar.
         for (usize i = 0; i < kAudioSliderCount; ++i) {
-            rows.step(rows.choice(text(kAudioRows[i].label), static_cast<s32>(i)), kAudioBarStep);
+            rows.step(rows.choice(text(kAudioRows[i].label), static_cast<s32>(i)), kVolumeBarStep);
         }
         MenuItem& stereo = rows.choice(text("settings.mono"), kStereoCode);
         stereo.alternate = text("settings.stereo");
         stereo.markedPart = m_config.audio.stereo ? 2 : 1;
-        // The Soundtrack page is not offered while there is no soundtrack but the game's own.
-        if (m_soundtracks.offers.size() > 1) {
-            rows.step(stereo, kAudioLineStep);
-            rows.choice(text("menu.soundtrack"), kSoundtrackCode);
-        }
         break;
     }
     case Page::Game:
@@ -783,7 +795,7 @@ void SettingsMenu::change(s32 direction) {
     refreshDisplay();
     const s32 code = m_menu.definition().items[static_cast<usize>(m_menu.selection())].code;
     auto next = m_config;
-    if (m_page == Page::Audio) {
+    if (m_page == Page::Volume) {
         if (code == kStereoCode) {
             m_config.audio.stereo = !m_config.audio.stereo;
         } else {
@@ -921,12 +933,12 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
         }
         return {MenuAction::Moved, 0};
     }
-    if (m_page == Page::Audio && !m_menu.closing()) {
+    if (m_page == Page::Volume && !m_menu.closing()) {
         m_audioSampleTicks = std::min(61, m_audioSampleTicks + std::max(0, ticks));
         if (input.pointer && !input.pointerNormalized) {
             for (usize i = 0; i < kAudioSliderCount; ++i) {
                 const auto area = AudioSlider::track(
-                    kAudioX, static_cast<f32>(m_menu.itemY(i) + m_menu.lineHeight()),
+                    kVolumeX, static_cast<f32>(m_menu.itemY(i) + m_menu.lineHeight()),
                     m_menu.definition().scale);
                 // A slider scrolled out of the window has no bar to take hold of.
                 const bool inside = m_menu.shown(i) && input.pointer->x >= area.x &&
@@ -944,7 +956,7 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             if (m_audioDrag && (input.pointerHeld || input.pointerPressed)) {
                 m_menu.focus(*m_audioDrag);
                 const auto volume =
-                    AudioSlider::volumeAt(input.pointer->x, kAudioX, m_menu.definition().scale);
+                    AudioSlider::volumeAt(input.pointer->x, kVolumeX, m_menu.definition().scale);
                 const auto current = audioVolume(*m_audioDrag);
                 change(AudioSlider::value(volume) - AudioSlider::value(current));
                 return {};
@@ -1002,13 +1014,12 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
         if (m_page == Page::Root) {
             return {MenuAction::Back, 0};
         }
-        // Back from the Audio page's Soundtrack page lands on the row that opened it.
-        if (m_page == Page::Soundtrack) {
+        // Back from one of Audio's own pages lands on the row that opened it.
+        if (const PageLink* link = linkTo(kAudioLinks, m_page);
+            link != nullptr && listsAudioPages()) {
             m_page = Page::Audio;
-            m_audioSampleTicks = 0;
             m_notice.clear();
-            refreshSoundtracks();
-            rebuildOn(kSoundtrackCode);
+            rebuildOn(link->code);
             return {};
         }
         // Back from one of the Game page's own pages lands on the row that opened it, the
@@ -1020,7 +1031,8 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             rebuildOn(link->code);
             return {};
         }
-        const PageLink* link = linkTo(kRootLinks, m_page);
+        // The Volume page standing in Audio's place goes back to the root's Audio row.
+        const PageLink* link = linkTo(kRootLinks, m_page == Page::Volume ? Page::Audio : m_page);
         m_page = Page::Root;
         m_notice.clear();
         rebuildOn(link != nullptr ? link->code : 0);
@@ -1040,8 +1052,12 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             }
             m_page = link->page;
             if (m_page == Page::Audio) {
-                m_audioSampleTicks = 0;
                 refreshSoundtracks();
+                // With no soundtrack to choose, Audio is its Volume page.
+                if (!listsAudioPages()) {
+                    m_page = Page::Volume;
+                    m_audioSampleTicks = 0;
+                }
             }
             if (m_page == Page::Game) {
                 refreshHudStyles();
@@ -1058,23 +1074,22 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             }
             m_notice.clear();
             rebuild(currentChoice());
-        } else if (const PageLink* link =
-                       m_page == Page::Game ? linkOf(kGameLinks, event.code) : nullptr) {
+        } else if (const PageLink* link = ownLink(m_page, event.code)) {
             m_page = link->page;
             if (m_page == Page::Hud) {
                 refreshHudStyles();
             }
+            if (m_page == Page::Soundtrack) {
+                refreshSoundtracks();
+            }
+            if (m_page == Page::Volume) {
+                m_audioSampleTicks = 0;
+            }
             m_notice.clear();
             rebuild(currentChoice());
-        } else if (m_page == Page::Audio) {
-            if (event.code == kSoundtrackCode) {
-                flushAudio();
-                m_page = Page::Soundtrack;
-                refreshSoundtracks();
-                m_notice.clear();
-                rebuild(currentChoice());
-            } else if (event.code == kStereoCode && event.part != 0 &&
-                       m_config.audio.stereo != (event.part == 2)) {
+        } else if (m_page == Page::Volume) {
+            if (event.code == kStereoCode && event.part != 0 &&
+                m_config.audio.stereo != (event.part == 2)) {
                 change(1);
                 flushAudio();
             }
@@ -1082,7 +1097,7 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             change(1);
         }
     }
-    if (m_page == Page::Audio && m_menu.selection() == kEffectsSlider && m_audioSampleTicks > 60 &&
+    if (m_page == Page::Volume && m_menu.selection() == kEffectsSlider && m_audioSampleTicks > 60 &&
         (event.action == MenuAction::None || event.action == MenuAction::Moved)) {
         m_audioSample = m_audioSampleMagic ? "S_PICKUPMAGIC" : "S_WARN";
         m_audioSampleMagic = !m_audioSampleMagic;
@@ -1143,7 +1158,8 @@ s32 SettingsMenu::depth() const {
     if (m_page == Page::Root) {
         return 0;
     }
-    const bool nested = linkTo(kGameLinks, m_page) != nullptr || m_page == Page::Soundtrack ||
+    const bool nested = linkTo(kGameLinks, m_page) != nullptr ||
+                        (linkTo(kAudioLinks, m_page) != nullptr && listsAudioPages()) ||
                         (m_page == Page::Controls && m_controls.editing());
     return nested ? 2 : 1;
 }
@@ -1153,14 +1169,14 @@ void SettingsMenu::draw(Canvas& canvas, const TextPainter& painter,
         return;
     }
     m_menu.draw(canvas, painter, textures);
-    if (m_page == Page::Audio) {
+    if (m_page == Page::Volume) {
         // The bars are the size the column settled on, and scroll with their rows.
         for (usize i = 0; i < kAudioSliderCount; ++i) {
             if (!m_menu.shown(i)) {
                 continue;
             }
             textures.audioSlider.draw(
-                canvas, kAudioX, static_cast<f32>(m_menu.itemY(i) + m_menu.lineHeight()),
+                canvas, kVolumeX, static_cast<f32>(m_menu.itemY(i) + m_menu.lineHeight()),
                 m_config.audio.*kAudioRows[i].volume, m_menu.selection() == static_cast<s32>(i),
                 m_menu.fadeOpacity(), m_menu.definition().scale);
         }
@@ -1173,7 +1189,7 @@ void SettingsMenu::draw(Canvas& canvas, const TextPainter& painter,
         notice = text("settings.rendererRestart");
     }
     if (!notice.empty()) {
-        const s32 row = m_page == Page::Audio || m_page == Page::Graphics ? kLowNoticeY : kNoticeY;
+        const s32 row = m_page == Page::Volume || m_page == Page::Graphics ? kLowNoticeY : kNoticeY;
         painter.draw(canvas, -m_screen.width / 2, row, notice, style);
     }
 }

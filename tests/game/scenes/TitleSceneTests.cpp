@@ -416,7 +416,7 @@ TEST_CASE("title options persist edits without beginning a game",
     scene.step(1, MenuInput{.down = true});
     scene.step(1, MenuInput{.select = true}); // root options
     scene.step(1, MenuInput{.select = true}); // audio
-    REQUIRE(scene.settings().page() == SettingsMenu::Page::Audio);
+    REQUIRE(scene.settings().page() == SettingsMenu::Page::Volume);
     MenuInput left;
     left.left = true;
     CHECK(scene.step(1, left) == TitleOutcome::Running);
