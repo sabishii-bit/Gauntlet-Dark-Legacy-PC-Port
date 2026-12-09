@@ -1590,7 +1590,8 @@ TEST_CASE("Dreamcast cards stand on the seat's strip, with Dark Legacy's art whe
     // FUN_8c0b76a0: the taker's coloured strip, S3_W<colour>, from 8 left of its column, with
     // the card under it. Junk shows the Dreamcast's GOLD card, 128 square, of which the screen
     // shows the top half; the crystal, which the Dreamcast has no card of, Dark Legacy's own,
-    // 128 by 64 as Dark Legacy's boxes draw it. They come after every box.
+    // as tall as Dark Legacy's boxes draw it and fitted to the 112 columns the box shows, so
+    // that the next seat's art or the frame's edge cuts none of it. They come after every box.
     REQUIRE(quads.size() > 4);
     const std::span<const Quad> cards = std::span{quads}.last(4);
     CHECK(Fixture::pictureOf(cards[0].texture).name == "S3_WRED");
@@ -1601,7 +1602,9 @@ TEST_CASE("Dreamcast cards stand on the seat's strip, with Dark Legacy's art whe
     CHECK(Fixture::pictureOf(cards[2].texture).name == "S3_WGREEN");
     checkRect(cards[2].area, {288, 364, 128, 16});
     CHECK(cards[3].texture == crystal);
-    checkRect(cards[3].area, {288, 380, 128, 64});
+    checkRect(cards[3].area, {288, 380, 112, 64});
+    // All of its art is shown, whatever the width it is given.
+    checkRect(cards[3].uv, {0, 0, 1, 1});
     for (const Quad& card : cards) {
         CHECK(card.color == Color::white());
     }

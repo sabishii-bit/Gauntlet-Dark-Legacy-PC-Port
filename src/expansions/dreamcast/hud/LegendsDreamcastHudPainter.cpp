@@ -942,9 +942,9 @@ void LegendsDreamcastHudPainter::drawCards(Canvas& canvas, const HudView& view) 
             drawWhole(canvas, m_art.find(shown->art), left, top);
             continue;
         }
-        // Dark Legacy's card, as its own boxes size it.
+        // Dark Legacy's card, as tall as its own boxes show it and as wide as this box's lane.
         if (const auto lent = m_darkLegacyCards.find(shown->art); lent != m_darkLegacyCards.end()) {
-            canvas.draw(*lent->second, Rect{left, top, static_cast<f32>(StatusBoxPainter::kWidth),
+            canvas.draw(*lent->second, Rect{left, top, static_cast<f32>(Layout::kLaneWidth),
                                             static_cast<f32>(StatusBoxPainter::kHeight)});
         }
     }

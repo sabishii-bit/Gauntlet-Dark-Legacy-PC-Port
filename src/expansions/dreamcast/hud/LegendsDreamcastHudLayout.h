@@ -190,6 +190,10 @@ struct LegendsDreamcastHudLayout {
     }};
     /** A card hangs under its strip, which is this tall. */
     static constexpr s32 kCardStripRows = 16;
+    /** The port's: a box shows this many of its art's 128 columns, the next seat's art, the
+     * middle pieces or the frame's edge standing over the rest. The Dreamcast's cards are drawn
+     * for that; Dark Legacy's own, drawn for all 128, are fitted to it so none is cut. */
+    static constexpr s32 kLaneWidth = 112;
 
     /** The port's: the Dreamcast has no ticker. Dark Legacy's counts stand in Dark Legacy's rows,
      * centred on the box, written in font 1 at the size Dark Legacy writes them. */

@@ -342,6 +342,12 @@ TEST_CASE("the Dreamcast's middle pieces fill the gap between the second and thi
     constexpr s32 kBoxWidth = 128;
     CHECK(Layout::kMiddleLeft + kMiddleWidth == dreamcastSeatX(2) + Layout::kArtLeft);
     CHECK(dreamcastSeatX(1) + Layout::kArtLeft + kBoxWidth - Layout::kMiddleLeft == 16);
+    // So every box shows the same lane of its art: up to the next seat's, the middle pieces or
+    // the frame's right edge. A Dark Legacy card is fitted to that lane.
+    CHECK(dreamcastSeatX(1) - dreamcastSeatX(0) == Layout::kLaneWidth);
+    CHECK(Layout::kMiddleLeft - (dreamcastSeatX(1) + Layout::kArtLeft) == Layout::kLaneWidth);
+    CHECK(dreamcastSeatX(3) - dreamcastSeatX(2) == Layout::kLaneWidth);
+    CHECK(Layout::kFrameWidth - (dreamcastSeatX(3) + Layout::kArtLeft) == Layout::kLaneWidth);
 }
 
 TEST_CASE("the Dreamcast's colours and classes run in Dark Legacy's orders",
