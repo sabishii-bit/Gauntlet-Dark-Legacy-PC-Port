@@ -19,6 +19,8 @@ namespace gdl::game {
 
 /** The id of the play HUD's own look; the optional expansions name their own looks' ids. */
 inline constexpr std::string_view kDarkLegacyHudStyle = "darkLegacy";
+/** The id of the results and shop screen's own look; the expansions name their own looks'. */
+inline constexpr std::string_view kDarkLegacyShopStyle = "darkLegacy";
 
 struct DisplayConfig {
     /** The graphics API the game draws with, from its next start: Vulkan, or OpenGL for a
@@ -43,6 +45,9 @@ struct DisplayConfig {
     /** The play HUD's look, by id. One no installed expansion offers is kept and drawn as
      * Dark Legacy's. */
     std::string hudStyle{kDarkLegacyHudStyle};
+    /** The look of the results and shop after a level, by id, kept and drawn as Dark Legacy's
+     * like hudStyle when no installed expansion offers it. */
+    std::string shopStyle{kDarkLegacyShopStyle};
     u32 sampleCount = 1;      ///< MSAA samples: 1 (off), 2 or 4; limited by the graphics device
     u32 textureFiltering = 8; ///< off (0), trilinear (1), or 2/4/8/16x anisotropic
     u32 maxFrameRate = 30;    ///< menu presentation cap; 0 follows the monitor, even without V-Sync

@@ -19,6 +19,7 @@ namespace {
 constexpr s32 kGraphicsCode = 4;
 constexpr s32 kLanguageCode = 5;
 constexpr s32 kHudCode = 6;            ///< the Game page's row that opens the HUD page
+constexpr s32 kShopLookCode = 7;       ///< the Game page's row for the results and shop's look
 constexpr s32 kFirstMechanicCode = 16; ///< the Game page's mechanics, one code each in order
 constexpr s32 kDisplayCode = 13;
 constexpr s32 kRendererCode = 14;
@@ -109,12 +110,13 @@ s32 soundtrackCodeOf(usize offer) {
 s32 hudCodeOf(usize offer) {
     return kDarkLegacyHudCode + 1 + static_cast<s32>(offer);
 }
-/** The Game page's own pages, its first rows in the order listed; the HUD page is not offered
- * while no look but Dark Legacy's can be drawn. */
-constexpr std::array<PageLink, 4> kGameLinks{{{0, "settings.difficulty", Page::Difficulty},
+/** The Game page's own pages, its first rows in the order listed; the HUD page and the results
+ * and shop's are not offered while no look of theirs but Dark Legacy's can be drawn. */
+constexpr std::array<PageLink, 5> kGameLinks{{{0, "settings.difficulty", Page::Difficulty},
                                               {1, "settings.multiplayer", Page::Multiplayer},
                                               {2, "settings.combat", Page::Combat},
-                                              {kHudCode, "menu.hud", Page::Hud}}};
+                                              {kHudCode, "menu.hud", Page::Hud},
+                                              {kShopLookCode, "menu.shopLook", Page::ShopLook}}};
 
 const PageLink* linkOf(std::span<const PageLink> links, s32 code) {
     for (const PageLink& link : links) {
@@ -487,6 +489,7 @@ void SettingsMenu::open(const GameConfig& config, const StringTable* strings,
     m_page = Page::Root;
     m_notice.clear();
     m_hudOffers.clear(); // asked for as the pages that list them are shown
+    m_shopOffers.clear();
     m_soundtracks = {};
     rebuild();
 }
@@ -505,6 +508,10 @@ void SettingsMenu::refreshHudStyles() {
     m_hudOffers = m_settings != nullptr ? m_settings->hudStyles() : std::vector<HudStyleOffer>{};
     // A look this installation cannot draw is not offered at all.
     std::erase_if(m_hudOffers, [](const HudStyleOffer& offer) { return !offer.usable; });
+}
+void SettingsMenu::refreshShopStyles() {
+    m_shopOffers = m_settings != nullptr ? m_settings->shopStyles() : std::vector<ShopStyleOffer>{};
+    std::erase_if(m_shopOffers, [](const ShopStyleOffer& offer) { return !offer.usable; });
 }
 void SettingsMenu::refreshSoundtracks() {
     m_soundtracks = m_settings != nullptr ? m_settings->soundtracks() : SoundtrackChoices{};
@@ -685,7 +692,10 @@ void SettingsMenu::rebuild(s32 selection) {
         rows.column();
         rows.switches();
         for (const PageLink& link : kGameLinks) {
-            if (link.page != Page::Hud || !m_hudOffers.empty()) {
+            const bool listed = link.page == Page::Hud        ? !m_hudOffers.empty()
+                                : link.page == Page::ShopLook ? !m_shopOffers.empty()
+                                                              : true;
+            if (listed) {
                 add(text(link.label), link.code);
             }
         }
@@ -740,6 +750,15 @@ void SettingsMenu::rebuild(s32 selection) {
         }
         // The looks' names come from the expansions: the rows, each with room for its mark,
         // shrink to stay on the parchment.
+        rows.fit(definition.scale, m_screen.width, " ~");
+        break;
+    case Page::ShopLook:
+        // The same page as the HUD's, for the screen after a level; the looks share its names.
+        definition.title = text("menu.shopLook");
+        rows.marked(text("hud.style.darkLegacy"), kDarkLegacyHudCode, choice == kDarkLegacyHudCode);
+        for (usize i = 0; i < m_shopOffers.size(); ++i) {
+            rows.marked(text(m_shopOffers[i].label), hudCodeOf(i), choice == hudCodeOf(i));
+        }
         rows.fit(definition.scale, m_screen.width, " ~");
         break;
     case Page::Soundtrack:
@@ -860,6 +879,10 @@ void SettingsMenu::change(s32 direction) {
         next.display.hudStyle = code == kDarkLegacyHudCode
                                     ? std::string(kDarkLegacyHudStyle)
                                     : m_hudOffers[static_cast<usize>(code - hudCodeOf(0))].id;
+    } else if (m_page == Page::ShopLook) {
+        next.display.shopStyle = code == kDarkLegacyHudCode
+                                     ? std::string(kDarkLegacyShopStyle)
+                                     : m_shopOffers[static_cast<usize>(code - hudCodeOf(0))].id;
     } else if (m_page == Page::Soundtrack) {
         // The choice is the game's whose level is in play: the others keep theirs.
         next.audio.soundtracks[m_soundtracks.game] =
@@ -1028,6 +1051,7 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             m_page = Page::Game;
             m_notice.clear();
             refreshHudStyles();
+            refreshShopStyles();
             rebuildOn(link->code);
             return {};
         }
@@ -1061,6 +1085,7 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             }
             if (m_page == Page::Game) {
                 refreshHudStyles();
+                refreshShopStyles();
             }
             if (m_page == Page::Graphics) {
                 refreshDisplay();
@@ -1078,6 +1103,9 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             m_page = link->page;
             if (m_page == Page::Hud) {
                 refreshHudStyles();
+            }
+            if (m_page == Page::ShopLook) {
+                refreshShopStyles();
             }
             if (m_page == Page::Soundtrack) {
                 refreshSoundtracks();
@@ -1110,7 +1138,8 @@ s32 SettingsMenu::currentChoice() const {
     case Page::Difficulty:
     case Page::Multiplayer:
     case Page::Compass: return chosen().value_or(kNormalDifficultyRow);
-    case Page::Hud: return chosen().value_or(kDarkLegacyHudCode);
+    case Page::Hud:
+    case Page::ShopLook: return chosen().value_or(kDarkLegacyHudCode);
     case Page::Soundtrack: {
         // The row marked takes the arrow unless it is greyed here, when the game's own does,
         // the one heard in its place.
@@ -1141,6 +1170,13 @@ std::optional<s32> SettingsMenu::chosen() const {
         return saved == kDarkLegacyHudStyle || offer == m_hudOffers.end()
                    ? kDarkLegacyHudCode
                    : hudCodeOf(static_cast<usize>(offer - m_hudOffers.begin()));
+    }
+    case Page::ShopLook: {
+        const std::string& saved = m_config.display.shopStyle;
+        const auto offer = std::ranges::find(m_shopOffers, saved, &ShopStyleOffer::id);
+        return saved == kDarkLegacyShopStyle || offer == m_shopOffers.end()
+                   ? kDarkLegacyHudCode
+                   : hudCodeOf(static_cast<usize>(offer - m_shopOffers.begin()));
     }
     case Page::Soundtrack: {
         // The soundtrack saved for the game keeps its mark though it is greyed here; one the

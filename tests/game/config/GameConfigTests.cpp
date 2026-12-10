@@ -808,6 +808,7 @@ constexpr std::string_view kDefaultSettingsFile = R"json({
     "monitor": -1,
     "renderer": "vulkan",
     "sampleCount": 1,
+    "shopStyle": "darkLegacy",
     "smoothSprites": false,
     "textureFiltering": 8,
     "virtualHeight": 384,
@@ -1283,6 +1284,7 @@ constexpr std::string_view kChangedSettingsFile = R"json({
     "monitor": 2,
     "renderer": "opengl",
     "sampleCount": 4,
+    "shopStyle": "other",
     "smoothSprites": true,
     "textureFiltering": 16,
     "virtualHeight": 480,
@@ -1345,6 +1347,7 @@ GameConfig awayFromDefaults() {
     display.smoothSprites = true;
     display.authoredSilhouettes = false;
     display.hudStyle = "fake";
+    display.shopStyle = "other";
     display.sampleCount = 4;
     display.textureFiltering = 16;
     display.maxFrameRate = 0;
@@ -1654,6 +1657,31 @@ TEST_CASE("the HUD look defaults to Dark Legacy's, and one this build does not k
     CHECK(merged.warnings.empty());
     CHECK(threwTypeError(merged, "302"));
     CHECK(number.display.hudStyle == kDarkLegacyHudStyle);
+}
+
+TEST_CASE("the results and shop look defaults to Dark Legacy's, and an unknown one is kept",
+          "[game][config][settings-file]") {
+    CHECK(GameConfig{}.display.shopStyle == kDarkLegacyShopStyle);
+    GameConfig shipped;
+    REQUIRE(shipped.loadFile(test::dataDirectory() / "config.json"));
+    CHECK(shipped.display.shopStyle == kDarkLegacyShopStyle);
+    for (const auto* id : {"future", "DarkLegacy"}) {
+        CAPTURE(id);
+        GameConfig config;
+        const auto merged =
+            mergeLogged(config, R"({"display":{"shopStyle":")" + std::string(id) + R"("}})");
+        CHECK(merged.warnings.empty());
+        CHECK(merged.failure == nullptr);
+        CHECK(config.display.shopStyle == id);
+        CHECK(config.display.hudStyle == kDarkLegacyHudStyle); // the HUD's look is its own
+        GameConfig restored;
+        restored.mergeJson(config.toJson());
+        CHECK(restored.display.shopStyle == id);
+    }
+    GameConfig number;
+    const auto merged = mergeLogged(number, R"({"display":{"shopStyle":5}})");
+    CHECK(threwTypeError(merged, "302"));
+    CHECK(number.display.shopStyle == kDarkLegacyShopStyle);
 }
 
 TEST_CASE("each game's worlds play their own soundtrack until another is chosen for them",

@@ -62,6 +62,7 @@ bool AfterLevelScene::open(RenderDevice& device, const GameServices& services,
     m_device = &device;
     m_time = 0;
     m_frameTime = 0;
+    m_elapsed = 0;
     try {
         ShopCatalog catalog;
         ClassDataSet classes;
@@ -117,6 +118,7 @@ bool AfterLevelScene::open(RenderDevice& device, const GameServices& services,
         for (const auto& lane : m_session.lanes()) {
             texture(std::format("SHOP_TOP_{}", colorCode(lane.member.save.color)));
         }
+        openLook(party);
         m_open = true;
     } catch (const std::exception& e) {
         log::warn("After-level screen: {}", e.what());
@@ -166,7 +168,35 @@ void AfterLevelScene::loadVoices(std::span<const PartyMember> party) {
         bank.load(m_services->unpackedRoot / kSoundDirectory / classCode(named));
     }
 }
+void AfterLevelScene::openLook(std::span<const PartyMember> party) {
+    ShopStyles* const styles = m_services->shopStyles;
+    if (styles == nullptr || m_services->config == nullptr) {
+        return;
+    }
+    // The campaign's last results and Final Stats are Dark Legacy's own pages: no other game
+    // has them to show.
+    if (m_session.visit() == ShopVisit::Completion || m_session.visit() == ShopVisit::FinalStats) {
+        return;
+    }
+    const std::string& chosen = m_services->config->display.shopStyle;
+    // A look no installed expansion offers is kept in the settings and drawn as Dark Legacy's.
+    if (chosen == kDarkLegacyShopStyle ||
+        std::ranges::find(styles->offers(), chosen, &ShopStyleOffer::id) ==
+            styles->offers().end()) {
+        return;
+    }
+    m_look = styles->open(chosen, *m_device, m_lender, party);
+}
+void AfterLevelScene::releaseLook() {
+    if ((m_look != nullptr || m_retiredLook != nullptr) && m_device != nullptr) {
+        // Its last frame may still be drawing: direct backends keep no lease on its pictures.
+        m_device->waitIdle();
+    }
+    m_look.reset();
+    m_retiredLook.reset();
+}
 void AfterLevelScene::close() {
+    releaseLook();
     if (m_services->sounds != nullptr) {
         for (const auto handle : m_outputEffects) {
             m_services->sounds->stop(handle);
@@ -297,8 +327,13 @@ bool AfterLevelScene::update(f64 seconds, const ShopSession::Inputs& inputs,
     if (!m_open || !std::isfinite(seconds) || seconds < 0) {
         return false;
     }
+    if (m_retiredLook != nullptr) {
+        m_device->waitIdle(); // the frame it threw in is drawn
+        m_retiredLook.reset();
+    }
     advanceEffects(seconds);
     m_lastSounds.clear();
+    m_elapsed += seconds;
     m_time = std::fmod(m_time + seconds, 85.0 / 60.0);
     m_frameTime = std::fmod(m_frameTime + seconds, 2.5);
     std::array<bool, 4> wasScrolling{};
@@ -386,7 +421,10 @@ bool AfterLevelScene::focusOnline(s32 seat, usize row) {
     return m_open && m_session.focus(seat, row);
 }
 
-Rect AfterLevelScene::laneArea(const ShopLane& lane) {
+Rect AfterLevelScene::laneArea(const ShopLane& lane) const {
+    if (m_look != nullptr) {
+        return m_look->laneArea(lane.member.player);
+    }
     return {static_cast<f32>(lane.member.player * StatusBoxPainter::kWidth), 0,
             StatusBoxPainter::kWidth, StatusBoxPainter::kY};
 }

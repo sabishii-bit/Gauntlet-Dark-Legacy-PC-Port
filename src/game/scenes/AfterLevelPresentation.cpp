@@ -1,8 +1,10 @@
 #include <algorithm>
 #include <array>
+#include <exception>
 #include <format>
 #include <string>
 
+#include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
 #include "game/effects/ShopFrameLight.h"
@@ -356,6 +358,22 @@ void AfterLevelScene::drawLane(const ShopLane& lane) {
     status.inTower = lane.member.fallen;
     m_boxes.draw(m_canvas, lane.member.player, status, StatusBoxPainter::Strip::None);
 }
+bool AfterLevelScene::drawLook(RenderDevice& device) {
+    try {
+        ShopLookFrame frame{m_canvas, device, m_lender, m_pointerTargets};
+        const ShopLookView view{m_session, m_hoverTargets, m_elapsed};
+        m_look->draw(frame, view);
+        return true;
+    } catch (const std::exception& error) {
+        log::warn("Results and shop look {} is let go, Dark Legacy's draws on: {}", m_look->id(),
+                  error.what());
+        // What it drew of this frame is covered, and what it laid out for the mouse forgotten.
+        m_retiredLook = std::move(m_look);
+        m_pointerTargets.clear();
+        m_canvas.fillScreen(Color::black());
+        return false;
+    }
+}
 void AfterLevelScene::render(RenderDevice& device, const Mat4& projection, f32 width, f32 height) {
     if (!m_open) {
         return;
@@ -364,6 +382,10 @@ void AfterLevelScene::render(RenderDevice& device, const Mat4& projection, f32 w
     m_pointerTransform = makeVirtualScreenTransform(projection, 512, 384, width, height);
     m_canvas.begin(device, m_pointerTransform);
     m_canvas.fillScreen(Color::black());
+    if (m_look != nullptr && drawLook(device)) {
+        m_canvas.end();
+        return;
+    }
     for (s32 player = 0; player < 4; ++player) {
         drawBackground(player);
     }

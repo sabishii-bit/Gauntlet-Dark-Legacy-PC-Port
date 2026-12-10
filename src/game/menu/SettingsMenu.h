@@ -32,6 +32,7 @@ public:
         Controls,
         Combat,
         Hud,
+        ShopLook,
         Soundtrack,
         Volume
     };
@@ -88,6 +89,8 @@ private:
     void refreshDisplay();
     /** Takes the HUD looks the running game offers now that can be drawn, when there is one. */
     void refreshHudStyles();
+    /** Takes the results and shop looks the running game offers now that can be drawn. */
+    void refreshShopStyles();
     /** Takes the soundtracks the running game offers now for the level in play, when there is
      * one. */
     void refreshSoundtracks();
@@ -112,6 +115,8 @@ private:
     /** The looks besides Dark Legacy's that the HUD page lists, as they stood when last asked:
      * only those this installation can draw. The Game page offers the HUD page while any is. */
     std::vector<HudStyleOffer> m_hudOffers;
+    /** The same for the results and shop's page. */
+    std::vector<ShopStyleOffer> m_shopOffers;
     /** The soundtracks the Soundtrack page lists and the game the choice is for, as they stood
      * when last asked: every one offered, the unusable greyed. */
     SoundtrackChoices m_soundtracks;

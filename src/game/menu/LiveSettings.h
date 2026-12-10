@@ -8,6 +8,7 @@
 #include "game/audio/LevelSoundtracks.h"
 #include "game/config/GameConfig.h"
 #include "game/hud/HudStyles.h"
+#include "game/shop/ShopStyleOffer.h"
 
 namespace gdl::game {
 /** The running game's settings: applied and saved, previewed, and the display and the HUD looks
@@ -28,6 +29,9 @@ public:
     /** The HUD looks the expansions offer and whether each can be drawn, as they stand now;
      * none by default. */
     virtual std::vector<HudStyleOffer> hudStyles() { return {}; }
+    /** The looks the expansions offer for the results and shop and whether each can be drawn,
+     * as they stand now; none by default. */
+    virtual std::vector<ShopStyleOffer> shopStyles() { return {}; }
     /** The soundtracks to choose among for the level in play, or for none in particular with
      * no level open, as they stand now, and the game the choice is for; none by default. */
     virtual SoundtrackChoices soundtracks() { return {}; }

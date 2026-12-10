@@ -15,13 +15,22 @@
 #include "game/characters/Party.h"
 #include "game/context/GameServices.h"
 #include "game/hud/StatusBox.h"
+#include "game/shop/ShopLook.h"
 #include "game/shop/ShopSession.h"
 #include "game/widgets/PointerTargets.h"
 
 namespace gdl::game {
-/** Presentation and sound for the tally/shop; ShopSession owns transactions and flow. */
+/** Presentation and sound for the tally/shop; ShopSession owns transactions and flow. The
+ * screen is drawn in Dark Legacy's own look, or in the look the settings choose among those
+ * the services' ShopStyles offer: that one draws every frame until it throws, when it is let
+ * go and Dark Legacy's draws on. Either way the sounds, the catalog and the timing are these. */
 class AfterLevelScene {
 public:
+    AfterLevelScene() = default;
+    ~AfterLevelScene() = default;
+    /** What it lends a look points back at it: the screen stays where it was made. */
+    AfterLevelScene(const AfterLevelScene&) = delete;
+    AfterLevelScene& operator=(const AfterLevelScene&) = delete;
     /** The screen keeps reading `services`, which must outlive it. */
     bool open(RenderDevice& device, const GameServices& services,
               std::span<const PartyMember> party, std::span<const LevelResults> results,
@@ -45,6 +54,10 @@ public:
     bool abandonLane(s32 seat);
     void render(RenderDevice& device, const Mat4& projection, f32 width, f32 height);
     const ShopSession& session() const { return m_session; }
+    /** The look drawing the screen besides Dark Legacy's own, by id; empty for none. */
+    std::string_view lookId() const {
+        return m_look != nullptr ? m_look->id() : std::string_view{};
+    }
     /** The sounds the last update asked for, by name, whether or not audio is on. */
     const std::vector<std::string>& lastSounds() const { return m_lastSounds; }
     /** While a backlog of online steps is caught up, only the newest steps' menu cues are
@@ -57,18 +70,28 @@ private:
         SoundHandle handle = kNoSound;
         SpeechTiming timing;
     };
-    enum class PointerAction : u8 { Buy, Sell, Previous, Next, Continue };
-    /** What a mouse control in a lane does: its seat's lane, the phase it is shown in, and
-     * for Buy and Sell the catalog row. */
-    struct ShopControl {
-        s32 seat = 0;
-        ShopPhase phase = ShopPhase::Done;
-        PointerAction action = PointerAction::Continue;
-        usize row = 0;
-        bool operator==(const ShopControl&) const = default;
+    using PointerAction = ShopPointerAction;
+    using ShopControl = ShopPointerControl;
+    /** The part of the screen `lane`'s controls answer in: in Dark Legacy's look its column
+     * above the status boxes, in another's what that look says. */
+    Rect laneArea(const ShopLane& lane) const;
+    /** What the screen lends another look: its own pictures, lettering and words. */
+    class Lender final : public DarkLegacyShopArt {
+    public:
+        explicit Lender(AfterLevelScene& scene) : m_scene(scene) {}
+        const Texture* art(std::string_view name) override { return m_scene.texture(name); }
+        const TextPainter& lettering() const override { return m_scene.m_text; }
+        std::string_view words(std::string_view id) const override { return m_scene.text(id); }
+
+    private:
+        AfterLevelScene& m_scene;
     };
-    /** The part of the screen `lane`'s controls answer in: its column above the status boxes. */
-    static Rect laneArea(const ShopLane& lane);
+    /** Opens the look the settings choose, if an expansion offers it. */
+    void openLook(std::span<const PartyMember> party);
+    /** Draws the frame in the chosen look; false, the look let go, once it throws. */
+    bool drawLook(RenderDevice& device);
+    /** Frees a look let go, once the device has drawn its last frame. */
+    void releaseLook();
     void pointerInput(ShopSession::Inputs& inputs, const std::array<bool, 4>& scrolling,
                       std::array<s32, 4>* focus = nullptr, s32 onlyPlayer = -1);
     bool pointerHovered(const ShopLane& lane, PointerAction action, usize row = 0) const;
@@ -118,8 +141,12 @@ private:
     std::array<std::optional<Vec2>, 4> m_lastPointer;
     f64 m_time = 0;
     f64 m_frameTime = 0;
+    f64 m_elapsed = 0; ///< since the screen opened, for a look's own animation
     StatusBoxPainter m_boxes;
     Canvas m_canvas;
+    Lender m_lender{*this};
+    std::unique_ptr<ShopLook> m_look;        ///< the chosen look, while it draws
+    std::unique_ptr<ShopLook> m_retiredLook; ///< one that threw, until it can be freed
     SoundSet m_musicBank;
     SoundSet m_common;
     SoundSet m_narrator;              ///< VOICE1

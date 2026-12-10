@@ -13,6 +13,8 @@
 
 namespace gdl::game {
 
+class ShopStyles;
+
 /** What every screen reads from the running game: settings, text, the controls' labels, sound,
  * the game's own files and the unpacked data. The game owns one view, and a screen keeps it
  * from opening, so it must outlive every screen opened with it. */
@@ -25,6 +27,8 @@ struct GameServices {
     const AssetLocator* assets = nullptr; ///< the game's files as shipped, for its streams
     const LevelCatalog* levels = nullptr; ///< where exit portals lead; without it they are dead
     const MechanicCatalog* mechanics = nullptr; ///< what the build lays over play; none without
+    /** The looks the results and shop may be drawn in besides Dark Legacy's; none without. */
+    ShopStyles* shopStyles = nullptr;
     std::filesystem::path unpackedRoot;
 
     /** The view a screen reads before it is first opened: nothing set. */

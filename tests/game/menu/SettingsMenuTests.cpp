@@ -432,6 +432,23 @@ void enterHudPage(Fixture& f) {
     REQUIRE(f.menu.page() == SettingsMenu::Page::Hud);
 }
 
+constexpr s32 kShopLookCode = 7; ///< the code of the Game Options row for the results and shop
+/** Game Options' codes with that row alone, and with the HUD's before it. */
+const std::vector<s32> kGameCodesWithShopLook{0, 1, 2, kShopLookCode, 3, 4, 5};
+const std::vector<s32> kGameCodesWithBothLooks{0, 1, 2, kHudCode, kShopLookCode, 3, 4, 5};
+
+/** Offers the fixture's settings two looks for the results and shop, the first of which this
+ * installation cannot draw, and opens the settings over them. */
+void offerShopLooks(Fixture& f) {
+    const auto texts = test::scratchDirectory("settings-shop-looks");
+    writeTextFile(texts / "en.json", R"({"shop.style.gone": "Gone Shop",
+                                         "shop.style.fake": "Fake Shop"})");
+    REQUIRE(f.strings.layer(texts));
+    f.settings.shopOffers = {{.id = "gone", .label = "shop.style.gone", .usable = false},
+                             {.id = "fake", .label = "shop.style.fake", .usable = true}};
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {});
+}
+
 /** The code of the row selected on the page shown. */
 s32 selectedCode(const SettingsMenu& menu) {
     return menu.menu().definition().items[static_cast<usize>(menu.menu().selection())].code;
@@ -922,6 +939,73 @@ TEST_CASE("choosing a look saves its id and a refused save leaves the setting",
     CHECK(f.config.display.hudStyle == kDarkLegacyHudStyle);
     CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0});
     CHECK(f.settings.writes == 2);
+}
+
+TEST_CASE("Game Options lists the Shop/Results page only while another look of it can be drawn",
+          "[settings][shop-look-settings]") {
+    Fixture f;
+    const auto gameCodes = [&] {
+        f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {});
+        f.choose(kGameOptionsCode);
+        REQUIRE(f.menu.page() == SettingsMenu::Page::Game);
+        return rowCodes(f.menu);
+    };
+    CHECK(gameCodes() == kGameCodes);
+    f.settings.shopOffers = {{.id = "gone", .label = "shop.style.gone", .usable = false}};
+    CHECK(gameCodes() == kGameCodes); // hidden, not greyed
+    f.settings.shopOffers.push_back({.id = "fake", .label = "shop.style.fake", .usable = true});
+    CHECK(gameCodes() == kGameCodesWithShopLook);
+    CHECK(f.menu.menu().definition().items[3].text == "Shop/Results");
+    // It stands after the HUD's row when both are listed, and neither hides the other.
+    f.settings.hudOffers = {{.id = "fake", .label = "hud.style.darkLegacy", .usable = true}};
+    CHECK(gameCodes() == kGameCodesWithBothLooks);
+    f.settings.shopOffers.clear();
+    CHECK(gameCodes() == kGameCodesWithHud);
+}
+
+TEST_CASE("the Shop/Results page lists Dark Legacy's look and each that can be drawn, and saves "
+          "the one chosen apart from the HUD's",
+          "[settings][shop-look-settings]") {
+    Fixture f;
+    offerShopLooks(f);
+    f.choose(kGameOptionsCode);
+    f.choose(kShopLookCode);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::ShopLook);
+    {
+        const auto& definition = f.menu.menu().definition();
+        CHECK(definition.title == "Shop/Results");
+        REQUIRE(definition.items.size() == 2);
+        CHECK(definition.items[0].text == "Dark Legacy");
+        CHECK(definition.items[1].text == "Fake Shop");
+    }
+    CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0});
+    CHECK(f.settings.writes == 0);
+    f.choose(1);
+    CHECK(f.config.display.shopStyle == "fake");
+    CHECK(f.config.display.hudStyle == kDarkLegacyHudStyle);
+    CHECK(f.settings.writes == 1);
+    CHECK(rowMarks(f.menu) == std::vector<s32>{0, 1});
+    f.release();
+    f.choose(0);
+    CHECK(f.config.display.shopStyle == kDarkLegacyShopStyle);
+    // Back lands on its row in Game Options.
+    f.release();
+    f.back();
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Game);
+    CHECK(selectedCode(f.menu) == kShopLookCode);
+}
+
+TEST_CASE("a saved Shop/Results look that cannot be drawn stays saved, Dark Legacy's marked",
+          "[settings][shop-look-settings]") {
+    Fixture f;
+    f.config.display.shopStyle = "gone";
+    offerShopLooks(f);
+    f.choose(kGameOptionsCode);
+    f.choose(kShopLookCode);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::ShopLook);
+    CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0});
+    CHECK(f.config.display.shopStyle == "gone");
+    CHECK(f.settings.writes == 0);
 }
 
 TEST_CASE("Back from the HUD page lands on its row in Game Options", "[settings][hud-settings]") {
