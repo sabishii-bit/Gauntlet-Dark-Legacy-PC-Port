@@ -152,6 +152,8 @@ private:
         std::unique_ptr<ShopLook> open(std::string_view id, RenderDevice& device,
                                        DarkLegacyShopArt& darkLegacy,
                                        std::span<const PartyMember> party) override;
+        std::unique_ptr<ShopSounds> openSounds(std::string_view id,
+                                               const ShopSoundsSetup& setup) override;
 
     private:
         Gauntlet& m_game;

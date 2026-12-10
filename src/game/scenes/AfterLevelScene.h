@@ -17,13 +17,15 @@
 #include "game/hud/StatusBox.h"
 #include "game/shop/ShopLook.h"
 #include "game/shop/ShopSession.h"
+#include "game/shop/ShopSounds.h"
 #include "game/widgets/PointerTargets.h"
 
 namespace gdl::game {
 /** Presentation and sound for the tally/shop; ShopSession owns transactions and flow. The
  * screen is drawn in Dark Legacy's own look, or in the look the settings choose among those
  * the services' ShopStyles offer: that one draws every frame until it throws, when it is let
- * go and Dark Legacy's draws on. Either way the sounds, the catalog and the timing are these. */
+ * go and Dark Legacy's draws on. A chosen look's own game may be heard in place of Dark
+ * Legacy's sounds; either way the catalog and the timing are these. */
 class AfterLevelScene {
 public:
     AfterLevelScene() = default;
@@ -31,15 +33,17 @@ public:
     /** What it lends a look points back at it: the screen stays where it was made. */
     AfterLevelScene(const AfterLevelScene&) = delete;
     AfterLevelScene& operator=(const AfterLevelScene&) = delete;
-    /** The screen keeps reading `services`, which must outlive it. */
+    /** The screen keeps reading `services`, which must outlive it. `worldGame` is the look id
+     * of the world whose own music the caller holds under the screen; empty for none. */
     bool open(RenderDevice& device, const GameServices& services,
               std::span<const PartyMember> party, std::span<const LevelResults> results,
               const std::array<s32, 3>& maxima, std::string_view levelName,
-              ShopVisit visit = ShopVisit::Level, bool bossLevel = false);
+              ShopVisit visit = ShopVisit::Level, bool bossLevel = false,
+              std::string_view worldGame = {});
     /** The screen keeps the services it is opened with, so they may not be a temporary. */
     bool open(RenderDevice&, const GameServices&&, std::span<const PartyMember>,
               std::span<const LevelResults>, const std::array<s32, 3>&, std::string_view,
-              ShopVisit = ShopVisit::Level, bool = false) = delete;
+              ShopVisit = ShopVisit::Level, bool = false, std::string_view = {}) = delete;
     void close();
     bool isOpen() const { return m_open; }
     /** True once every lane is done and its effects' simulation-time durations have elapsed. */
@@ -58,7 +62,13 @@ public:
     std::string_view lookId() const {
         return m_look != nullptr ? m_look->id() : std::string_view{};
     }
-    /** The sounds the last update asked for, by name, whether or not audio is on. */
+    /** Whether the music of the world the screen was opened from is to play on under it, as
+     * the chosen look's own game has it. */
+    bool keepsWorldMusic() const {
+        return m_lookSounds != nullptr && m_lookSounds->keepsWorldMusic();
+    }
+    /** The sounds the last update asked for, by Dark Legacy's names, whether or not audio is on
+     * and whatever the look's own game is heard saying in their place. */
     const std::vector<std::string>& lastSounds() const { return m_lastSounds; }
     /** While a backlog of online steps is caught up, only the newest steps' menu cues are
      * heard. Level-up announcements always are, each waiting for the one before, so a backlog
@@ -86,8 +96,11 @@ private:
     private:
         AfterLevelScene& m_scene;
     };
-    /** Opens the look the settings choose, if an expansion offers it. */
-    void openLook(std::span<const PartyMember> party);
+    /** Opens the look the settings choose, if an expansion offers it, and what its own game
+     * is heard saying when audio is on. */
+    void openLook(const ShopSoundsSetup& setup);
+    /** The chosen look's answer for a sound, Dark Legacy's own when it has none or fails. */
+    template <class Ask> std::optional<SoundHandle> askLookSounds(Ask ask);
     /** Draws the frame in the chosen look; false, the look let go, once it throws. */
     bool drawLook(RenderDevice& device);
     /** Frees a look let go, once the device has drawn its last frame. */
@@ -117,6 +130,8 @@ private:
     void loadVoices(std::span<const PartyMember> party);
     void playCue(const ShopEvent& event);
     void announceLevel(s32 player);
+    /** Keeps a handle the look's sounds gave, to be stopped as the screen closes. */
+    void keepLookSound(std::optional<SoundHandle> handle);
     /** Admits a native duration regardless of optional playback, preserving phrase order. */
     Effect effect(SoundSet& bank, std::string_view name, bool heard = true);
     Effect effect(SoundSet& bank, std::string_view name, const Effect& after, bool heard = true);
@@ -154,9 +169,13 @@ private:
     SoundSet m_narrator;              ///< VOICE1
     SoundSet m_narratorSecond;        ///< VOICE2
     std::array<SoundSet, 4> m_voices; ///< each player's class bank, for its name
+    /** What the chosen look's own game is heard saying, apart from the look: it outlives one
+     * that throws. Stopped after the handles it gave, before the banks go. */
+    std::unique_ptr<ShopSounds> m_lookSounds;
     SoundHandle m_music = kNoSound;
     SoundHandle m_tallySound = kNoSound;
     std::optional<u32> m_tallyCue;
+    bool m_tallySilent = false; ///< the look's game counts the tally without the shared loop
     std::vector<SpeechTiming> m_effects;
     /** The tail of the last "has gained a level": the next one is said after it. */
     Effect m_announcement;

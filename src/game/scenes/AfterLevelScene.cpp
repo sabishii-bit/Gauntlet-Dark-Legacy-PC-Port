@@ -36,6 +36,21 @@ constexpr std::string_view kPojoName = "S_POJO2";
 constexpr std::string_view kSoundDirectory = "audio";
 constexpr s32 kInitialScrollSpeed = 2; ///< pixels per 60 Hz tick
 
+/** Dark Legacy's sound for `cue` from COMMON; none for the level gained, which is a line. */
+std::string_view cueSound(ShopCue cue) {
+    switch (cue) {
+    case ShopCue::Select: return kSelectSound;
+    case ShopCue::CursorNext: return kCursorNextSound;
+    case ShopCue::CursorPrevious: return kCursorPreviousSound;
+    case ShopCue::Bought:
+    case ShopCue::Sold: return kTradeSound;
+    case ShopCue::Refused: return kRefusedSound;
+    case ShopCue::InventoryShown: return kInventorySound;
+    case ShopCue::LevelGained: break;
+    }
+    return {};
+}
+
 MenuInput shopInput(MenuInput input, const GameConfig& config, s32 player) {
     if (input.devices == nullptr) {
         return input;
@@ -50,13 +65,25 @@ MenuInput shopInput(MenuInput input, const GameConfig& config, s32 player) {
     return input;
 }
 } // namespace
+template <class Ask> std::optional<SoundHandle> AfterLevelScene::askLookSounds(Ask ask) {
+    if (m_lookSounds == nullptr || m_services->sounds == nullptr) {
+        return std::nullopt;
+    }
+    try {
+        return ask(*m_lookSounds);
+    } catch (const std::exception& error) {
+        log::warn("Results and shop look sounds: {}", error.what());
+        return std::nullopt;
+    }
+}
 MenuInput AfterLevelScene::captureShopInput(MenuInput input, const GameConfig& config, s32 player) {
     return shopInput(std::move(input), config, player);
 }
 bool AfterLevelScene::open(RenderDevice& device, const GameServices& services,
                            std::span<const PartyMember> party,
                            std::span<const LevelResults> results, const std::array<s32, 3>& maxima,
-                           std::string_view levelName, ShopVisit visit, bool bossLevel) {
+                           std::string_view levelName, ShopVisit visit, bool bossLevel,
+                           std::string_view worldGame) {
     close();
     m_bossLevel = bossLevel;
     m_services = &services;
@@ -119,7 +146,11 @@ bool AfterLevelScene::open(RenderDevice& device, const GameServices& services,
         for (const auto& lane : m_session.lanes()) {
             texture(std::format("SHOP_TOP_{}", colorCode(lane.member.save.color)));
         }
-        openLook(party);
+        openLook({.visit = m_session.visit(),
+                  .levelName = levelName,
+                  .bossLevel = bossLevel,
+                  .party = party,
+                  .worldGame = worldGame});
         m_open = true;
     } catch (const std::exception& e) {
         log::warn("After-level screen: {}", e.what());
@@ -135,17 +166,24 @@ bool AfterLevelScene::open(RenderDevice& device, const GameServices& services,
         log::warn("Shop sound sources: {}", e.what());
     }
     if (m_services->sounds != nullptr) {
+        const auto ownMusic =
+            askLookSounds([&](ShopSounds& look) { return look.startMusic(*m_services->sounds); });
         try {
+            // Dark Legacy's bank stays loaded under the look's music: the tally may loop it.
             const std::string bank = std::format("SHOP_{}", shopMusicRealm(levelName));
             if (m_musicBank.load(services.unpackedRoot / kSoundDirectory / bank)) {
                 m_tallyCue = m_musicBank.find(std::format("S_TALLYSFX{}", bank.back()));
-                if (const auto music = m_musicBank.find("S_" + bank); music.has_value()) {
+                const auto music = m_musicBank.find("S_" + bank);
+                if (!ownMusic.has_value() && music.has_value()) {
                     m_music = m_services->sounds->play(m_musicBank.sequence(*music), 1,
                                                        SoundCategory::Music);
                 }
             }
         } catch (const std::exception& e) {
             log::warn("Shop audio: {}", e.what());
+        }
+        if (ownMusic.has_value()) {
+            m_music = *ownMusic;
         }
     }
     // The panel alone opens straight onto its cue; the rest follow the player's presses.
@@ -169,7 +207,7 @@ void AfterLevelScene::loadVoices(std::span<const PartyMember> party) {
         bank.load(m_services->unpackedRoot / kSoundDirectory / classCode(named));
     }
 }
-void AfterLevelScene::openLook(std::span<const PartyMember> party) {
+void AfterLevelScene::openLook(const ShopSoundsSetup& setup) {
     ShopStyles* const styles = m_services->shopStyles;
     if (styles == nullptr || m_services->config == nullptr) {
         return;
@@ -190,7 +228,21 @@ void AfterLevelScene::openLook(std::span<const PartyMember> party) {
     if (offered == offers.end() || !offered->usable) {
         return;
     }
-    m_look = styles->open(chosen, *m_device, m_lender, party);
+    m_look = styles->open(chosen, *m_device, m_lender, setup.party);
+    if (m_look == nullptr || m_services->sounds == nullptr) {
+        return;
+    }
+    try {
+        m_lookSounds = styles->openSounds(chosen, setup);
+    } catch (const std::exception& error) {
+        log::warn("Results and shop look {}: its sounds did not open, Dark Legacy's are heard: {}",
+                  chosen, error.what());
+    }
+}
+void AfterLevelScene::keepLookSound(std::optional<SoundHandle> handle) {
+    if (handle.has_value() && *handle != kNoSound) {
+        m_outputEffects.push_back(*handle);
+    }
 }
 void AfterLevelScene::releaseLook() {
     if ((m_look != nullptr || m_retiredLook != nullptr) && m_device != nullptr) {
@@ -218,6 +270,18 @@ void AfterLevelScene::close() {
         m_services->sounds->stop(m_music);
     }
     m_music = kNoSound;
+    m_tallySilent = false;
+    if (m_lookSounds != nullptr) {
+        // Every handle it gave is stopped above; the rest are its own.
+        try {
+            if (m_services->sounds != nullptr) {
+                m_lookSounds->stop(*m_services->sounds);
+            }
+        } catch (const std::exception& error) {
+            log::warn("Results and shop look sounds: {}", error.what());
+        }
+        m_lookSounds.reset();
+    }
     m_effects.clear();
     m_announcement = Effect{};
     m_lastSounds.clear();
@@ -301,31 +365,42 @@ void AfterLevelScene::announceLevel(s32 player) {
     }
     const CharacterSave& save = lane->member.save;
     // Sumner speaks of one player at a time: a second announcement waits for the first to
-    // end, in the order the players reached their level panels.
+    // end, in the order the players reached their level panels. The look's own game may say
+    // the whole line instead, Dark Legacy's still timing it.
+    const auto own = askLookSounds([&](ShopSounds& look) {
+        return look.levelGained(*m_services->sounds, lane->member, m_announcement.handle);
+    });
+    const bool heard = !own.has_value();
     Effect after = m_announcement;
     if (PickupVoices::carriesPojo(save)) {
         after = effect(m_narratorSecond.find(kPojoName) ? m_narratorSecond : m_narrator, kPojoName,
-                       after);
+                       after, heard);
     } else {
         after = effect(m_voices[static_cast<usize>(std::clamp(player, 0, 3))],
-                       PickupVoices::nameOf(save.character, save.color), after);
+                       PickupVoices::nameOf(save.character, save.color), after, heard);
     }
     for (const std::string_view name : {kHasSound, kGainedLevelSound}) {
-        after = effect(m_narratorSecond.find(name) ? m_narratorSecond : m_narrator, name, after);
+        after =
+            effect(m_narratorSecond.find(name) ? m_narratorSecond : m_narrator, name, after, heard);
+    }
+    if (own.has_value()) {
+        after.handle = *own;
+        keepLookSound(own);
     }
     m_announcement = after;
 }
 void AfterLevelScene::playCue(const ShopEvent& event) {
-    switch (event.cue) {
-    case ShopCue::Select: effect(m_common, kSelectSound, m_cuesHeard); break;
-    case ShopCue::CursorNext: effect(m_common, kCursorNextSound, m_cuesHeard); break;
-    case ShopCue::CursorPrevious: effect(m_common, kCursorPreviousSound, m_cuesHeard); break;
-    case ShopCue::Bought:
-    case ShopCue::Sold: effect(m_common, kTradeSound, m_cuesHeard); break;
-    case ShopCue::Refused: effect(m_common, kRefusedSound, m_cuesHeard); break;
-    case ShopCue::InventoryShown: effect(m_common, kInventorySound, m_cuesHeard); break;
-    case ShopCue::LevelGained: announceLevel(event.player); break;
+    if (event.cue == ShopCue::LevelGained) {
+        announceLevel(event.player);
+        return;
     }
+    std::optional<SoundHandle> own;
+    if (m_cuesHeard) {
+        own = askLookSounds(
+            [&](ShopSounds& look) { return look.playCue(*m_services->sounds, event); });
+    }
+    effect(m_common, cueSound(event.cue), m_cuesHeard && !own.has_value());
+    keepLookSound(own);
 }
 bool AfterLevelScene::update(f64 seconds, const ShopSession::Inputs& inputs,
                              const std::array<s32, 4>* potions, ShopSession::Inputs* accepted,
@@ -392,6 +467,13 @@ bool AfterLevelScene::update(f64 seconds, const ShopSession::Inputs& inputs,
         playCue(event);
         if (m_look != nullptr) {
             m_lookEvents.push_back(event);
+        }
+    }
+    if (m_lookSounds != nullptr && m_services->sounds != nullptr) {
+        try {
+            m_lookSounds->update(*m_services->sounds, m_session, m_cuesHeard);
+        } catch (const std::exception& error) {
+            log::warn("Results and shop look sounds: {}", error.what());
         }
     }
     // Retain do_shop's final-effect wait, but measure native clip durations in
@@ -515,7 +597,7 @@ void AfterLevelScene::pointerInput(ShopSession::Inputs& inputs,
     }
 }
 void AfterLevelScene::updateTallySound() {
-    if (m_services->sounds == nullptr || !m_tallyCue.has_value()) {
+    if (m_services->sounds == nullptr) {
         return;
     }
     const bool growing = std::ranges::any_of(m_session.lanes(), [](const ShopLane& lane) {
@@ -527,7 +609,17 @@ void AfterLevelScene::updateTallySound() {
             m_services->sounds->stop(m_tallySound);
             m_tallySound = kNoSound;
         }
-    } else if (!m_services->sounds->isPlaying(m_tallySound)) {
+    } else if (!m_tallySilent && !m_services->sounds->isPlaying(m_tallySound)) {
+        const auto own = askLookSounds(
+            [&](ShopSounds& look) { return look.startTallyLoop(*m_services->sounds); });
+        if (own.has_value()) {
+            m_tallySound = *own;
+            m_tallySilent = *own == kNoSound;
+            return;
+        }
+        if (!m_tallyCue.has_value()) {
+            return;
+        }
         try {
             m_tallySound = m_services->sounds->play(m_musicBank.sequence(*m_tallyCue));
         } catch (const std::exception& e) {

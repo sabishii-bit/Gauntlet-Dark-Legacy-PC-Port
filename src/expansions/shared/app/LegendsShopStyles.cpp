@@ -29,15 +29,22 @@ using LookOpener = std::unique_ptr<ShopLook> (*)(RenderDevice& device,
                                                  DarkLegacyShopArt& darkLegacy,
                                                  std::span<const PartyMember> party);
 
+/** Opens what a look's own game is heard saying, from its campaign's extraction; null when
+ * those sounds do not open. */
+using SoundsOpener = std::unique_ptr<ShopSounds> (*)(const std::filesystem::path& root,
+                                                     const ShopSoundsSetup& setup);
+
 /** A Legends look of the results and shop: the campaign whose art it draws, the files under
- * that campaign's extraction it cannot be drawn without, and its opener. It answers to its
- * game's HUD look's id and is listed under that look's name. */
+ * that campaign's extraction it cannot be drawn without, its opener and the opener of its own
+ * game's sounds, none while Dark Legacy's are heard with it. It answers to its game's HUD
+ * look's id and is listed under that look's name. */
 struct LegendsShopLook {
     std::string_view id;
     std::string_view label;
     LegendsPlatform platform;
     std::span<const std::string_view> required;
     LookOpener open;
+    SoundsOpener openSounds;
 };
 
 template <class Look>
@@ -53,10 +60,10 @@ std::unique_ptr<ShopLook> openLook(RenderDevice& device, const std::filesystem::
 
 constexpr std::array kLooks{
     LegendsShopLook{kLegendsN64HudStyle, kLegendsN64HudLabel, LegendsPlatform::N64,
-                    LegendsN64ShopLook::kRequiredFiles, &openLook<LegendsN64ShopLook>},
+                    LegendsN64ShopLook::kRequiredFiles, &openLook<LegendsN64ShopLook>, nullptr},
     LegendsShopLook{kLegendsDreamcastHudStyle, kLegendsDreamcastHudLabel,
                     LegendsPlatform::Dreamcast, LegendsDreamcastShopLook::kRequiredFiles,
-                    &openLook<LegendsDreamcastShopLook>}};
+                    &openLook<LegendsDreamcastShopLook>, nullptr}};
 
 const LegendsShopLook* lookOf(std::string_view id) {
     // MSVC's checked array iterator is not a pointer; keep the portable iterator type.
@@ -129,6 +136,31 @@ std::unique_ptr<ShopLook> openLegendsShopLook(std::string_view id, RenderDevice&
         cause = error.what();
     }
     log::warn("Shop: the {} look could not be opened ({}); drawing Dark Legacy's", id, cause);
+    return nullptr;
+}
+
+std::unique_ptr<ShopSounds> openLegendsShopSounds(std::string_view id, const ShopSoundsSetup& setup,
+                                                  const LegendsHudRoots& roots) {
+    const LegendsShopLook* look = lookOf(id);
+    if (look == nullptr || look->openSounds == nullptr) {
+        return nullptr;
+    }
+    std::string cause;
+    try {
+        // The sounds are an optional part of the extraction: none is required of it.
+        if (const auto root = legendsHudRoot(look->platform, roots)) {
+            if (auto opened = look->openSounds(*root, setup)) {
+                return opened;
+            }
+            cause = "they did not load";
+        } else {
+            cause = "no extraction of its campaign was found";
+        }
+    } catch (const std::exception& error) {
+        cause = error.what();
+    }
+    log::warn("Shop: the {} look's sounds could not be opened ({}); Dark Legacy's are heard", id,
+              cause);
     return nullptr;
 }
 

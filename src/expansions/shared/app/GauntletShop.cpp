@@ -12,6 +12,7 @@
 #include "expansions/shared/app/LegendsShopStyles.h"
 #include "game/app/Gauntlet.h"
 #include "game/shop/ShopLook.h"
+#include "game/shop/ShopSounds.h"
 
 namespace gdl::game {
 namespace {
@@ -35,6 +36,11 @@ std::unique_ptr<ShopLook> Gauntlet::ShopRouting::open(std::string_view id, Rende
                                                       std::span<const PartyMember> party) {
     return openLegendsShopLook(id, device, darkLegacy, party,
                                shopRoots(m_game.m_options.unpackedDirectory));
+}
+
+std::unique_ptr<ShopSounds> Gauntlet::ShopRouting::openSounds(std::string_view id,
+                                                              const ShopSoundsSetup& setup) {
+    return openLegendsShopSounds(id, setup, shopRoots(m_game.m_options.unpackedDirectory));
 }
 
 std::vector<ShopStyleOffer> Gauntlet::SettingsRouting::shopStyles() {

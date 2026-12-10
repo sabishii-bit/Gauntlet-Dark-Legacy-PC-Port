@@ -9,6 +9,7 @@
 
 #include "expansions/shared/app/LegendsHudStyles.h"
 #include "game/shop/ShopLook.h"
+#include "game/shop/ShopSounds.h"
 
 namespace gdl::game {
 
@@ -28,5 +29,11 @@ std::unique_ptr<ShopLook> openLegendsShopLook(std::string_view id, RenderDevice&
                                               DarkLegacyShopArt& darkLegacy,
                                               std::span<const PartyMember> party,
                                               const LegendsHudRoots& roots);
+
+/** Opens what Legends look `id`'s own game is heard saying on the results and shop screen,
+ * from its campaign's extraction; null, Dark Legacy's sounds heard, when that look has nothing
+ * of its own, or, with one warning saying why, when its sounds do not open. */
+std::unique_ptr<ShopSounds> openLegendsShopSounds(std::string_view id, const ShopSoundsSetup& setup,
+                                                  const LegendsHudRoots& roots);
 
 } // namespace gdl::game

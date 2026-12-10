@@ -24,6 +24,7 @@
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
 #include "game/characters/Progression.h"
 #include "game/scenes/AfterLevelScene.h"
+#include "game/shop/ShopSounds.h"
 
 namespace {
 using namespace gdl;
@@ -851,6 +852,17 @@ TEST_CASE("the Legends shop looks are offered where their campaign's files are f
         CHECK_FALSE(offer.usable);
     }
     static_cast<void>(native);
+}
+
+TEST_CASE("a Legends look's own sounds are none where no look or extraction is",
+          "[legends][shop-look][shop-look-sounds]") {
+    const auto empty = test::scratchDirectory("shop-look-sounds-none");
+    const LegendsHudRoots nowhere{
+        .assetRoot = empty, .executableDirectory = empty, .workingDirectory = empty};
+    const ShopSoundsSetup setup{.visit = ShopVisit::Level, .levelName = "G1"};
+    CHECK(openLegendsShopSounds("darkLegacy", setup, nowhere) == nullptr);
+    CHECK(openLegendsShopSounds(kLegendsDreamcastHudStyle, setup, nowhere) == nullptr);
+    CHECK(openLegendsShopSounds(kLegendsN64HudStyle, setup, nowhere) == nullptr);
 }
 
 } // namespace

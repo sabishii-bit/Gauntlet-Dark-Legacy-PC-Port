@@ -1149,13 +1149,15 @@ bool Gauntlet::openImportedShop(ShopVisit visit) {
     journey.party = m_play->scene.party();
     journey.resumeImported = true;
     if (!m_afterLevel.open(renderDevice(), services(), journey.party, {}, {1000, 100, 1000},
-                           m_play->world.ref().name, visit)) {
+                           m_play->world.ref().name, visit, false,
+                           m_play->world.imported()->hudStyleId())) {
         return false;
     }
     // Menu voices use the same mixer, so suspend only the scene's own handles.
     // Its camera, enemies and fixtures remain at precisely this tick.
     m_play->scene.suspendForImportedLevel();
-    if (m_legendsSounds) {
+    // The world's music plays on under a look whose own game keeps it there.
+    if (m_legendsSounds && !m_afterLevel.keepsWorldMusic()) {
         m_legendsSounds->setCategoryPaused(SoundCategory::Music, true);
     }
     m_journey = std::move(journey);

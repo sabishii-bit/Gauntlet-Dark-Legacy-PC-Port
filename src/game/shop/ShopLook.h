@@ -15,6 +15,7 @@
 
 #include "game/characters/Party.h"
 #include "game/shop/ShopSession.h"
+#include "game/shop/ShopSounds.h"
 #include "game/shop/ShopStyleOffer.h"
 #include "game/widgets/PointerTargets.h"
 
@@ -96,6 +97,12 @@ public:
     virtual std::unique_ptr<ShopLook> open(std::string_view id, RenderDevice& device,
                                            DarkLegacyShopArt& darkLegacy,
                                            std::span<const PartyMember> party) = 0;
+    /** Opens what look `id`'s own game is heard saying on the screen; null, Dark Legacy's
+     * sounds heard, when it has nothing of its own or it cannot be opened. */
+    virtual std::unique_ptr<ShopSounds> openSounds(std::string_view /*id*/,
+                                                   const ShopSoundsSetup& /*setup*/) {
+        return nullptr;
+    }
 };
 
 } // namespace gdl::game
