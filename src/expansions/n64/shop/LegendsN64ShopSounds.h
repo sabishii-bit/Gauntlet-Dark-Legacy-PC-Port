@@ -23,11 +23,11 @@ namespace gdl::game {
 /**
  * What the N64 game says on its tally and shop panels (Transitions.bin's screens 0x28 and
  * 0x15), heard on Dark Legacy's results and shop with the N64 look. The tally is silent but
- * for each seat's count (effect 6 while a count runs, 0x3f as it ends); the shop plays over
- * the Tower's song, which the N64 never stops on its way there. Presses are the panels' own
- * effects, and a level gained is the effect and the phrase game.bin says as experience is
- * awarded (FUN_e004d2b0). Dark Legacy's own sound is heard for the inventory's glass, and for
- * a level gained by one the N64 has no name for.
+ * for each seat's count (effect 6 while a count runs, 0x3f as it ends); once every seat has
+ * left it the Tower's song plays, which the N64 never stops on its way to the shop. Presses
+ * are the panels' own effects, and a level gained is the effect and the phrase game.bin says
+ * as experience is awarded (FUN_e004d2b0). Dark Legacy's own sound is heard for the
+ * inventory's glass, and for a level gained by one the N64 has no name for.
  */
 class LegendsN64ShopSounds final : public ShopSounds {
 public:
@@ -40,6 +40,8 @@ public:
     static constexpr u16 kSoldEffect = 0x7a;      ///< FUN_e0812d2c, a sale
     static constexpr u16 kRefusedEffect = 299;    ///< FUN_e0812d2c, a trade refused
     static constexpr u16 kLevelUpEffect = 0x4f;   ///< FUN_e004d2b0, before its phrase
+    static constexpr u16 kTalliedEffect = 0x9f;   ///< e0042614, as every seat leaves the tally
+    static constexpr u16 kClosedEffect = 0x5d;    ///< e0042614, as every seat leaves the shop
     /** The phrase groups FUN_e004d2b0 says of a level reached: colour, class and a rank at
      * 10, 25, 50 and 75 (groups 2, 3, 4 and 0 of e007cc2c), else colour, class and one word
      * (group 1). */
@@ -78,6 +80,8 @@ public:
     std::optional<SoundHandle> levelGained(SoundPlayer& output, const PartyMember& member,
                                            SoundHandle after) override;
     std::optional<SoundHandle> startTallyLoop(SoundPlayer& output) override;
+    /** Also renders, as a seat is first seen, the line its level gained will say, so that
+     * `levelGained` only plays it. */
     void update(SoundPlayer& output, const ShopSession& session, bool heard) override;
     void stop(SoundPlayer& output) override;
     /** How many of its sounds it has rendered, each once, since it was last stopped. */
@@ -89,6 +93,9 @@ private:
     struct Count {
         std::optional<s32> done;
         SoundHandle effect = kNoSound;
+        /** A pressed it to its end, which stops the effect without a sting (e080c770's
+         * FUN_e0814df8). */
+        bool skipped = false;
     };
     /** `source` rendered whole, up to the longest line; null when empty. */
     static std::unique_ptr<SoundClip> render(const std::shared_ptr<StreamSource>& source);
@@ -96,6 +103,9 @@ private:
     const SoundClip* sting();
     /** What `cue` says, rendered at its first ask; null when empty. */
     const SoundClip* words(const LegendsSpeechCue& cue);
+    /** The phrase said of `member` reaching its level from `entryLevel`; none where the N64
+     * has no name for it. */
+    std::optional<LegendsSpeechCue> phrase(const PartyMember& member, s32 entryLevel) const;
     void startSong(SoundPlayer& output);
 
     LegendsSounds m_effects;
@@ -106,6 +116,8 @@ private:
     bool m_keepsWorldMusic = false;
     std::array<Count, 4> m_counts;
     std::array<std::optional<s32>, 4> m_entryLevels;
+    bool m_tallied = false; ///< every seat has left the tally
+    bool m_closed = false;  ///< every seat is done
     /** Rendered once each, kept while they may play. */
     std::optional<std::unique_ptr<SoundClip>> m_sting;
     std::map<std::vector<u16>, std::unique_ptr<SoundClip>> m_words;

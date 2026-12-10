@@ -63,6 +63,14 @@ ClassDataSet classes() {
     return data;
 }
 
+/** How many voices `output` holds once those stopped have faded out and gone. */
+usize playing(AudioMixer& mixer, SoundPlayer& output) {
+    std::vector<f32> heard(480 * 2); // ten milliseconds, past a stop's fade
+    mixer.mix(heard);
+    output.update();
+    return output.voiceCount();
+}
+
 std::vector<u16> clipsOf(std::initializer_list<u16> tokens) {
     std::vector<u16> clips;
     for (const u16 token : tokens) {
@@ -158,7 +166,8 @@ TEST_CASE("the N64 shop's effects have no routing row of their own",
     // which MusyX's seven bits put a step left of it).
     for (const u16 id : {Sounds::kCountEffect, Sounds::kCountedEffect, Sounds::kAcceptEffect,
                          Sounds::kNextEffect, Sounds::kPreviousEffect, Sounds::kBoughtEffect,
-                         Sounds::kSoldEffect, Sounds::kRefusedEffect, Sounds::kLevelUpEffect}) {
+                         Sounds::kSoldEffect, Sounds::kRefusedEffect, Sounds::kLevelUpEffect,
+                         Sounds::kTalliedEffect, Sounds::kClosedEffect}) {
         CAPTURE(id);
         const auto cue = effects.resolve(id);
         REQUIRE(cue);
@@ -169,8 +178,8 @@ TEST_CASE("the N64 shop's effects have no routing row of their own",
     }
 }
 
-TEST_CASE("the N64 results are silent but for each seat's count, and its shop plays the Tower's "
-          "song",
+TEST_CASE("the N64 results are silent but for each seat's count, and a promotion is the "
+          "N64's line",
           "[legends][n64-shop-look][shop-look-sounds][assets]") {
     const auto root = nativeRootOrSkip();
     AudioMixer mixer{48000};
@@ -189,26 +198,25 @@ TEST_CASE("the N64 results are silent but for each seat's count, and its shop pl
     CHECK(sounds.startTallyLoop(output) == kNoSound);
     sounds.update(output, session, true);
     CHECK(output.voiceCount() == 2);
+    // The level the first seat gained is rendered as it is first seen, effect and phrase.
+    CHECK(sounds.renders() == 2);
     // The panels' A, and Dark Legacy's glass for its inventory.
     const auto accept = sounds.playCue(output, {.player = 0, .cue = ShopCue::Select});
     REQUIRE(accept);
     CHECK(output.isPlaying(*accept));
     CHECK(sounds.playCue(output, {.player = 0, .cue = ShopCue::InventoryShown}) == std::nullopt);
 
-    // Past the tally the Tower's song begins, and a promotion is the effect and its phrase
-    // after what speaks already.
+    // A promotion is the effect and its phrase after what speaks already, rendered before.
     ShopSession::Inputs inputs{};
     inputs[0].select = true;
     session.update(0, inputs);
     session.update(0, inputs);
     REQUIRE(session.lanes()[0].phase == ShopPhase::BeforeStats);
-    const usize voices = output.voiceCount();
     sounds.update(output, session, true);
-    CHECK(output.voiceCount() > voices);
     const auto line = sounds.levelGained(output, session.lanes()[0].member, *accept);
     REQUIRE(line);
     CHECK(output.isPlaying(*line));
-    // The effect and the phrase are rendered once: the same line again renders nothing new.
+    // Neither the line nor the same line again renders anything new.
     CHECK(sounds.renders() == 2);
     const auto again = sounds.levelGained(output, session.lanes()[0].member, *line);
     REQUIRE(again);
@@ -227,6 +235,106 @@ TEST_CASE("the N64 results are silent but for each seat's count, and its shop pl
     CHECK_FALSE(output.isPlaying(*line));
     CHECK_FALSE(output.isPlaying(*again));
     CHECK(sounds.renders() == 0);
+}
+
+TEST_CASE("an N64 seat's tally cut short by A ends without its sting",
+          "[legends][n64-shop-look][shop-look-sounds][assets]") {
+    // The tally's A (e080c770) runs FUN_e0814df8, which stops the count's effect 6 alone.
+    const auto root = nativeRootOrSkip();
+    AudioMixer mixer{48000};
+    SoundPlayer output{mixer};
+    const std::array<PartyMember, 1> party{{{0, saveOf(kWarriorClass, 0)}}};
+    const std::array<LevelResults, 1> results{{{0, {100, 3, 0}}}};
+    ShopSession session;
+    session.start(party, results, {100, 10, 100}, classes(), catalog());
+    Sounds sounds;
+    REQUIRE(sounds.open(root, {.visit = ShopVisit::Level, .levelName = "G1", .party = party}));
+    sounds.update(output, session, true);
+    REQUIRE(playing(mixer, output) == 1);
+    ShopSession::Inputs inputs{};
+    inputs[0].select = true;
+    session.update(0, inputs);
+    REQUIRE(session.lanes()[0].tally.finished());
+    REQUIRE(session.lanes()[0].phase == ShopPhase::Tally);
+    for (const auto& event : session.takeEvents()) {
+        sounds.playCue(output, event);
+    }
+    // The count's effect gives way to the press's, and nothing stings.
+    REQUIRE(playing(mixer, output) == 2);
+    sounds.update(output, session, true);
+    CHECK(playing(mixer, output) == 1);
+    sounds.update(output, session, true);
+    CHECK(playing(mixer, output) == 1);
+    sounds.stop(output);
+}
+
+TEST_CASE("the N64 tally ends with a sting and the Tower's song once every seat has left it",
+          "[legends][n64-shop-look][shop-look-sounds][assets]") {
+    // e0042614 waits for every seat (e0816708) before effect 0x9f and the Tower's state.
+    const auto root = nativeRootOrSkip();
+    AudioMixer mixer{48000};
+    SoundPlayer output{mixer};
+    const std::array<PartyMember, 3> party{{{0, saveOf(kWarriorClass, 0)},
+                                            {1, saveOf(kWarriorClass, 1)},
+                                            {2, saveOf(kWarriorClass, 2)}}};
+    const std::array<LevelResults, 3> results{
+        {{0, {100, 3, 0}}, {1, {100, 3, 0}}, {2, {50, 1, 0}}}};
+    // The second seat fell: nobody waits for it.
+    auto fallen = party;
+    fallen[1].fallen = true;
+    ShopSession session;
+    session.start(fallen, results, {100, 10, 100}, classes(), catalog());
+    Sounds sounds;
+    REQUIRE(sounds.open(root, {.visit = ShopVisit::Level, .levelName = "G1", .party = fallen}));
+    sounds.update(output, session, true);
+    REQUIRE(playing(mixer, output) == 2);
+    const auto leave = [&](s32 player) {
+        ShopSession::Inputs inputs{};
+        inputs[static_cast<usize>(player)].select = true;
+        session.update(0, inputs);
+        session.update(0, inputs);
+        session.takeEvents();
+        sounds.update(output, session, true);
+    };
+    // The first seat leaves: its count stops, and the other still counts in silence.
+    leave(0);
+    REQUIRE(session.lanes()[0].phase != ShopPhase::Tally);
+    CHECK(playing(mixer, output) == 1);
+    // The last leaves: its count stops, and the sting and the song begin.
+    leave(2);
+    CHECK(playing(mixer, output) == 2);
+    sounds.update(output, session, true);
+    CHECK(playing(mixer, output) == 2);
+    sounds.stop(output);
+    CHECK(playing(mixer, output) == 0);
+}
+
+TEST_CASE("the N64 shop closes with a sting that outlives the screen",
+          "[legends][n64-shop-look][shop-look-sounds][assets]") {
+    // e0042614 plays 0x5d once every seat has left the shop (e0816790).
+    const auto root = nativeRootOrSkip();
+    AudioMixer mixer{48000};
+    SoundPlayer output{mixer};
+    const std::array<PartyMember, 1> party{{{0, saveOf(kWarriorClass, 0)}}};
+    ShopSession session;
+    session.start(party, {}, {100, 10, 100}, classes(), catalog(), ShopVisit::Shop);
+    Sounds sounds;
+    REQUIRE(sounds.open(root, {.visit = ShopVisit::Shop, .levelName = "T1", .party = party}));
+    REQUIRE(sounds.startMusic(output));
+    sounds.update(output, session, true);
+    REQUIRE(playing(mixer, output) == 1);
+    ShopSession::Inputs inputs{};
+    inputs[0].select = true;
+    for (s32 step = 0; step < 8 && !session.finished(); ++step) {
+        session.update(1, inputs);
+        sounds.update(output, session, true);
+    }
+    REQUIRE(session.finished());
+    CHECK(playing(mixer, output) == 2);
+    sounds.update(output, session, true);
+    CHECK(playing(mixer, output) == 2);
+    sounds.stop(output);
+    CHECK(playing(mixer, output) == 1);
 }
 
 TEST_CASE("the N64 shop plays the Tower's song from the first, or keeps its own Tower's",

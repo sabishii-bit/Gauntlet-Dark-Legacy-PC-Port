@@ -73,9 +73,10 @@ bool LegendsN64ShopSounds::open(const std::filesystem::path& nativeRoot,
     m_visit = setup.visit;
     // A visit from the N64's own Tower plays on over its song, as Sumner's shop does.
     m_keepsWorldMusic = setup.visit != ShopVisit::Level && setup.worldGame == kLegendsN64HudStyle;
-    constexpr std::array<u32, 9> kPlayed{kCountEffect, kCountedEffect,  kAcceptEffect,
-                                         kNextEffect,  kPreviousEffect, kBoughtEffect,
-                                         kSoldEffect,  kRefusedEffect,  kLevelUpEffect};
+    constexpr std::array<u32, 11> kPlayed{kCountEffect,   kCountedEffect,  kAcceptEffect,
+                                          kNextEffect,    kPreviousEffect, kBoughtEffect,
+                                          kSoldEffect,    kRefusedEffect,  kLevelUpEffect,
+                                          kTalliedEffect, kClosedEffect};
     if (!m_effects.openN64(nativeRoot, kPlayed)) {
         return false;
     }
@@ -117,6 +118,11 @@ std::optional<SoundHandle> LegendsN64ShopSounds::playCue(SoundPlayer& output,
     const auto effect = cueEffect(event.cue);
     if (!effect) {
         return std::nullopt;
+    }
+    if (const auto seat = seatOf(event.player); seat && event.cue == ShopCue::Select) {
+        // A press while a seat still counts ends its counts; the next update stops the effect.
+        Count& count = m_counts.at(*seat);
+        count.skipped = !count.done || *count.done < kCounts;
     }
     const SoundHandle handle = m_effects.play(output, *effect);
     if (handle == kNoSound) {
@@ -163,18 +169,24 @@ const SoundClip* LegendsN64ShopSounds::words(const LegendsSpeechCue& cue) {
     return found->second.get();
 }
 
-std::optional<SoundHandle> LegendsN64ShopSounds::levelGained(SoundPlayer& output,
-                                                             const PartyMember& member,
-                                                             SoundHandle after) {
+std::optional<LegendsSpeechCue> LegendsN64ShopSounds::phrase(const PartyMember& member,
+                                                             s32 entryLevel) const {
     if (!m_speech.opened()) {
         return std::nullopt;
     }
     const CharacterSave& save = member.save;
     const s32 level = experienceLevel(save.experience());
+    const AnnouncementSubject subject{save.character, save.color, PickupVoices::carriesPojo(save)};
+    return m_speech.resolve(levelPhrase(entryLevel, level), subject, level);
+}
+
+std::optional<SoundHandle> LegendsN64ShopSounds::levelGained(SoundPlayer& output,
+                                                             const PartyMember& member,
+                                                             SoundHandle after) {
+    const s32 level = experienceLevel(member.save.experience());
     const auto seat = seatOf(member.player);
     const s32 entry = seat && m_entryLevels.at(*seat) ? *m_entryLevels.at(*seat) : level - 1;
-    const AnnouncementSubject subject{save.character, save.color, PickupVoices::carriesPojo(save)};
-    const auto cue = m_speech.resolve(levelPhrase(entry, level), subject, level);
+    const auto cue = phrase(member, entry);
     if (!cue) {
         return std::nullopt; // Pojo, Sumner and the classes the N64 never had
     }
@@ -206,23 +218,41 @@ std::optional<SoundHandle> LegendsN64ShopSounds::startTallyLoop(SoundPlayer& /*o
 
 void LegendsN64ShopSounds::update(SoundPlayer& output, const ShopSession& session, bool heard) {
     std::erase_if(m_started, [&](SoundHandle started) { return !output.isPlaying(started); });
-    bool pastTally = false;
+    bool seated = false;
+    bool counting = false;
     for (const ShopLane& lane : session.lanes()) {
         const auto seat = seatOf(lane.member.player);
         if (!seat) {
             continue;
         }
+        if (!m_entryLevels.at(*seat)) {
+            // Rendered now, not in the frame the level panel opens on.
+            if (const auto cue = phrase(lane.member, lane.entryLevel);
+                cue && !lane.member.fallen &&
+                lane.entryLevel != experienceLevel(lane.member.save.experience())) {
+                words(*cue);
+                sting();
+            }
+        }
         m_entryLevels.at(*seat) = lane.entryLevel;
+        seated = seated || !lane.member.fallen;
         Count& count = m_counts.at(*seat);
         if (lane.phase != ShopPhase::Tally || lane.member.fallen) {
             // A count cut short by leaving the tally ends without its sting.
             output.stop(count.effect);
             count.effect = kNoSound;
-            pastTally = pastTally || !lane.member.fallen;
+            count.skipped = false;
             continue;
         }
+        counting = true;
         const s32 done = countsDone(legendsTallyLines(
             lane.tally, LegendsN64ShopLook::tallyWeights(lane.tally.results().totals)));
+        if (std::exchange(count.skipped, false)) {
+            output.stop(count.effect);
+            count.effect = kNoSound;
+            count.done = done;
+            continue;
+        }
         const CountStep step = countStep(count.done, done);
         count.done = done;
         if (step.stopsCount) {
@@ -239,9 +269,27 @@ void LegendsN64ShopSounds::update(SoundPlayer& output, const ShopSession& sessio
             count.effect = m_effects.play(output, kCountEffect);
         }
     }
-    // The Tower's song is heard again once the tally is left (the shop is reached from it).
-    if (m_visit == ShopVisit::Level && !m_keepsWorldMusic && pastTally) {
-        startSong(output);
+    // e0042614 leaves the tally once every seat waits: a sting, then the Tower and its song.
+    if (m_visit == ShopVisit::Level && seated && !counting && !m_tallied) {
+        m_tallied = true;
+        if (heard) {
+            if (const SoundHandle tallied = m_effects.play(output, kTalliedEffect);
+                tallied != kNoSound) {
+                m_started.push_back(tallied);
+            }
+        }
+        if (!m_keepsWorldMusic) {
+            startSong(output);
+        }
+    }
+    // And once every seat has left the shop: this sting outlives the screen, as the N64's
+    // outlives its panels, and holds nothing of this object's.
+    const bool shopped = m_visit == ShopVisit::Level || m_visit == ShopVisit::Shop;
+    if (shopped && seated && session.finished() && !m_closed) {
+        m_closed = true;
+        if (heard) {
+            m_effects.play(output, kClosedEffect);
+        }
     }
 }
 
