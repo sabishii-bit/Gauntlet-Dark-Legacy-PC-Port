@@ -210,30 +210,6 @@ Color litAt(Color color, s32 level) {
     return Color::rgba(scaled(color.r), scaled(color.g), scaled(color.b));
 }
 
-/** Draws `texture` mirrored about its first texel to twice its width, and twice its height too
- * when `down`, from frame point (left, top), as a mirrored blit draws it. */
-void drawMirrored(Canvas& canvas, const Texture& texture, f32 left, f32 top, bool down,
-                  Color color) {
-    const auto width = static_cast<f32>(texture.width());
-    const auto height = static_cast<f32>(texture.height());
-    const auto columns = legendsN64MirroredSpan(left, 2 * width, 0, width);
-    const auto rows =
-        down ? legendsN64MirroredSpan(top, 2 * height, 0, height)
-             : std::array<std::optional<LegendsN64SpanPart>, 2>{
-                   LegendsN64SpanPart{.start = top, .length = height, .from = 0, .to = 1},
-                   std::nullopt};
-    for (const auto& row : rows) {
-        for (const auto& column : columns) {
-            if (row && column) {
-                canvas.draw(
-                    texture, Rect{column->start, row->start, column->length, row->length},
-                    Rect{column->from, row->from, column->to - column->from, row->to - row->from},
-                    color);
-            }
-        }
-    }
-}
-
 /** Draws `texture` whole with its centre at `centre` of the panel at (left, top), turned about
  * when `turned`. */
 void drawCentred(Canvas& canvas, const Texture& texture, f32 left, f32 top, LegendsN64Point centre,
@@ -417,6 +393,48 @@ std::array<std::optional<LegendsN64SpanPart>, 2> legendsN64MirroredSpan(f32 star
     return parts;
 }
 
+void drawLegendsN64Mirrored(Canvas& canvas, const Texture& texture, f32 left, f32 top, bool down,
+                            Color color) {
+    const auto width = static_cast<f32>(texture.width());
+    const auto height = static_cast<f32>(texture.height());
+    const auto columns = legendsN64MirroredSpan(left, 2 * width, 0, width);
+    const auto rows =
+        down ? legendsN64MirroredSpan(top, 2 * height, 0, height)
+             : std::array<std::optional<LegendsN64SpanPart>, 2>{
+                   LegendsN64SpanPart{.start = top, .length = height, .from = 0, .to = 1},
+                   std::nullopt};
+    for (const auto& row : rows) {
+        for (const auto& column : columns) {
+            if (row && column) {
+                canvas.draw(
+                    texture, Rect{column->start, row->start, column->length, row->length},
+                    Rect{column->from, row->from, column->to - column->from, row->to - row->from},
+                    color);
+            }
+        }
+    }
+}
+
+void drawLegendsN64EmptyPanel(Canvas& canvas, const Texture* background, const Texture* border,
+                              f32 left, Color shade) {
+    const auto top = static_cast<f32>(Layout::kStripTop);
+    if (background != nullptr) {
+        canvas.draw(*background,
+                    Rect{left, top, static_cast<f32>(background->width()),
+                         static_cast<f32>(background->height())},
+                    shade);
+    }
+    if (border != nullptr) {
+        drawLegendsN64Mirrored(canvas, *border, left, top, false, Color::white());
+    }
+}
+
+void makeLegendsN64BackgroundOpaque(std::span<u8> pixels) {
+    for (usize alpha = 3; alpha < pixels.size(); alpha += 4) {
+        pixels[alpha] = kOpaque;
+    }
+}
+
 LegendsN64HelpBox legendsN64HelpBox(s32 widest, usize lines, s32 lineHeight, Vec2 centre) {
     // FUN_e00717a0 tries each width in turn until its wrap holds the text's widest line in no
     // more than three lines; Dark Legacy's lines stand as they are, whatever the width.
@@ -574,11 +592,7 @@ void LegendsN64HudPainter::loadPictures(RenderDevice& device, const std::filesys
         }
         std::vector<u8>& pixels = picture->image.pixels;
         if (name == kColor || name == kEmpty) {
-            // I8 decodes each texel's intensity as its alpha too; the N64 draws these
-            // backgrounds opaque (FUN_e0057f50's combiner).
-            for (usize alpha = 3; alpha < pixels.size(); alpha += 4) {
-                pixels[alpha] = kOpaque;
-            }
+            makeLegendsN64BackgroundOpaque(pixels);
         }
         m_art.add(std::string{name},
                   uploadHudTexture(device, picture->image.width, picture->image.height, pixels));
@@ -1156,7 +1170,7 @@ void LegendsN64HudPainter::drawPanel(Canvas& canvas, usize seat, const HudSeat& 
     const bool items = page == Page::Powerups || page == Page::Quest;
     const Color bright = shadeOf(Layout::kBright, box.color);
     if (m_color != nullptr) {
-        drawMirrored(canvas, *m_color, left, top, true, bright);
+        drawLegendsN64Mirrored(canvas, *m_color, left, top, true, bright);
     }
     if (!items && box.classIndex >= 0 && box.classIndex < kClassCount) {
         const Portrait& portrait = m_portraits.at(static_cast<usize>(box.classIndex));
@@ -1169,10 +1183,10 @@ void LegendsN64HudPainter::drawPanel(Canvas& canvas, usize seat, const HudSeat& 
         }
     }
     if (m_border != nullptr) {
-        drawMirrored(canvas, *m_border, left, top, false, Color::white());
+        drawLegendsN64Mirrored(canvas, *m_border, left, top, false, Color::white());
     }
     if (m_turbo != nullptr) {
-        drawMirrored(canvas, *m_turbo, left, top, false, Color::white());
+        drawLegendsN64Mirrored(canvas, *m_turbo, left, top, false, Color::white());
     }
     // FUN_e0056acc names the key and the bottle only while some are carried. Dark Legacy's
     // health may stand past its level's most, which is full health still.
@@ -1317,16 +1331,7 @@ const Texture* LegendsN64HudPainter::borrowed(std::string_view name) const {
 }
 
 void LegendsN64HudPainter::drawEmpty(Canvas& canvas, f32 left, Color shade) const {
-    const auto top = static_cast<f32>(Layout::kStripTop);
-    if (m_empty != nullptr) {
-        canvas.draw(*m_empty,
-                    Rect{left, top, static_cast<f32>(m_empty->width()),
-                         static_cast<f32>(m_empty->height())},
-                    shade);
-    }
-    if (m_border != nullptr) {
-        drawMirrored(canvas, *m_border, left, top, false, Color::white());
-    }
+    drawLegendsN64EmptyPanel(canvas, m_empty, m_border, left, shade);
 }
 
 void LegendsN64HudPainter::drawWords(Canvas& canvas, usize seat, const HudSeat& shown,
@@ -1453,11 +1458,11 @@ void LegendsN64HudPainter::drawPlaque(Canvas& canvas, usize seat, const HudSeat&
     // The port's own, as the N64's pictures are made: the panel's lit background and frame,
     // the realm's name in gold and the level's under it in white, in the N64's fonts.
     if (m_color != nullptr) {
-        drawMirrored(canvas, *m_color, left, top, true,
-                     shadeOf(Layout::kBright, shown.box.color).withAlpha(opacity));
+        drawLegendsN64Mirrored(canvas, *m_color, left, top, true,
+                               shadeOf(Layout::kBright, shown.box.color).withAlpha(opacity));
     }
     if (m_border != nullptr) {
-        drawMirrored(canvas, *m_border, left, top, false, clear);
+        drawLegendsN64Mirrored(canvas, *m_border, left, top, false, clear);
     }
     const f32 centre = left + static_cast<f32>(Layout::kPanelWidth) / 2;
     // A level outside the realms Dark Legacy's scrolls name shows its title alone.

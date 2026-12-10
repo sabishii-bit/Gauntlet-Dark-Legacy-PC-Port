@@ -123,6 +123,25 @@ TEST_CASE("the N64 draws nine of Dark Legacy's classes, and names a Pojo carrier
     }
 }
 
+TEST_CASE("a waiting portrait is named by the class's letter and the colour's code",
+          "[legends][n64-hud][n64-hud-icons]") {
+    // FUN_e0815f94: "WVZAPMFJTS"[class] (e081c814), then YEL, BLU, RED or GRN (e081b73c).
+    CHECK(legendsN64WaitingPortrait(kWarriorClass, 0) == "WYEL");
+    CHECK(legendsN64WaitingPortrait(kValkyrieClass, 1) == "VBLU");
+    CHECK(legendsN64WaitingPortrait(kWizardClass, 2) == "ZRED");
+    CHECK(legendsN64WaitingPortrait(kArcherClass, 3) == "AGRN");
+    CHECK(legendsN64WaitingPortrait(kMinotaurClass, 0) == "MYEL");
+    CHECK(legendsN64WaitingPortrait(kFalconessClass, 0) == "FYEL");
+    CHECK(legendsN64WaitingPortrait(kJackalClass, 0) == "JYEL");
+    CHECK(legendsN64WaitingPortrait(kTigressClass, 0) == "TYEL");
+    CHECK(legendsN64WaitingPortrait(kSumnerClass, 0) == "SYEL");
+    // None past green, and none for a class the N64 has no portrait of.
+    CHECK_FALSE(legendsN64WaitingPortrait(kWarriorClass, 4).has_value());
+    CHECK_FALSE(legendsN64WaitingPortrait(kWarriorClass, -1).has_value());
+    CHECK_FALSE(legendsN64WaitingPortrait(-1, 0).has_value());
+    CHECK_FALSE(legendsN64WaitingPortrait(kClassCount, 0).has_value());
+}
+
 TEST_CASE("potion bottles follow Dark Legacy's kinds", "[legends][n64-hud][n64-hud-icons]") {
     // Dark Legacy's kinds colour its own icons red, red, blue, yellow and green; an empty stack
     // is kind 0.

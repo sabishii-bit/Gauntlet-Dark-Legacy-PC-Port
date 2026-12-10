@@ -483,6 +483,44 @@ TEST_CASE("the N64 look keeps the companion arrows above its panels", "[legends]
     CHECK(device.draws.empty());
 }
 
+TEST_CASE("an empty N64 panel is its background in a shade under its border mirrored across",
+          "[legends][n64-hud]") {
+    // I8 backgrounds draw opaque, whatever their intensity left as alpha.
+    std::vector<u8> pixels{10, 20, 30, 40, 50, 60, 70, 0};
+    makeLegendsN64BackgroundOpaque(pixels);
+    CHECK(pixels == std::vector<u8>{10, 20, 30, 255, 50, 60, 70, 255});
+
+    test::FakeRenderDevice device;
+    const std::vector<u8> texels(static_cast<usize>(104 * 50 * 4), 255);
+    const auto background = device.createTexture(TextureDesc{.width = 104, .height = 50}, texels);
+    const auto border = device.createTexture(TextureDesc{.width = 52, .height = 50},
+                                             std::span{texels}.first(52 * 50 * 4));
+    Canvas canvas;
+    canvas.begin(device, Mat4{1.0f});
+    drawLegendsN64EmptyPanel(canvas, background.get(), border.get(), 208, Layout::kDark[2]);
+    canvas.end();
+    const auto quads = test::quadsOf(device);
+    REQUIRE(quads.size() == 3);
+    CHECK(quads[0].texture == background.get());
+    test::checkRect(quads[0].area, {208, 170, 104, 50});
+    CHECK(quads[0].color == Layout::kDark[2]);
+    // BORDER down the left, then turned about down the right, in white.
+    CHECK(quads[1].texture == border.get());
+    test::checkRect(quads[1].area, {208, 170, 52, 50});
+    CHECK(quads[1].uv.width < 0);
+    test::checkRect(quads[2].area, {260, 170, 52, 50});
+    CHECK(quads[2].uv.width > 0);
+    CHECK(quads[2].color == Color::white());
+
+    // Either picture may be missing.
+    device.draws.clear();
+    canvas.begin(device, Mat4{1.0f});
+    drawLegendsN64EmptyPanel(canvas, nullptr, border.get(), 0, Layout::kDark[0]);
+    drawLegendsN64EmptyPanel(canvas, nullptr, nullptr, 0, Layout::kDark[0]);
+    canvas.end();
+    CHECK(test::quadsOf(device).size() == 2);
+}
+
 TEST_CASE("N64 panels stand in four slots along the bottom whatever the party size",
           "[legends][n64-hud]") {
     LoadedLook n64("n64-hud-slots", kWarriorAndWizard);

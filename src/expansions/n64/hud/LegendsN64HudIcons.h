@@ -2,6 +2,7 @@
 
 #include <array>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -25,6 +26,11 @@ std::optional<std::string_view> legendsN64ClassCode(s32 classIndex);
 /** The english/game.wad string the N64 panel names class `classIndex` by, Pojo's for a
  * character carrying him; none for a class the N64 has no word for. */
 std::optional<s32> legendsN64ClassText(s32 classIndex, bool pojo);
+
+/** The char_select bank's waiting portrait of class `classIndex` in costume colour `color`, the
+ * class's letter and the colour's code (FUN_e0815f94): WYEL for a yellow warrior; none for a
+ * class the N64 has no portrait of or a colour past green. */
+std::optional<std::string> legendsN64WaitingPortrait(s32 classIndex, s32 color);
 
 /** The HUD bank's icon (HUD_) the N64 carousel shows Dark Legacy's powerup of `kind` and
  * `flags` by, matched as Dark Legacy names its powerups: a pair that carries flags first, every

@@ -61,6 +61,21 @@ struct LegendsN64SpanPart {
 std::array<std::optional<LegendsN64SpanPart>, 2> legendsN64MirroredSpan(f32 start, f32 length,
                                                                         f32 s, f32 size);
 
+/** Draws `texture` mirrored about its first texel to twice its width, and twice its height too
+ * when `down`, from frame point (left, top), as a mirrored blit draws it. */
+void drawLegendsN64Mirrored(Canvas& canvas, const Texture& texture, f32 left, f32 top, bool down,
+                            Color color);
+
+/** A seat's empty panel at frame column `left` of the HUD strip (FUN_e0059144): `background`
+ * (COLORI) in `shade`, then `border` (BORDER) mirrored across it; either may be missing. */
+void drawLegendsN64EmptyPanel(Canvas& canvas, const Texture* background, const Texture* border,
+                              f32 left, Color shade);
+
+/** Makes the RGBA pixels of a panel background (COLOR, COLORI) opaque: I8 decodes each texel's
+ * intensity as its alpha too, and the N64 draws these backgrounds opaque (FUN_e0057f50's
+ * combiner). */
+void makeLegendsN64BackgroundOpaque(std::span<u8> pixels);
+
 /** Where an advice scroll stands in the frame, and where its first line starts. */
 struct LegendsN64HelpBox {
     s32 x = 0;

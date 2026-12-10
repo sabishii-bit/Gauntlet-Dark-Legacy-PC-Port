@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -23,25 +24,30 @@ constexpr std::array<std::string_view, 5> kBottles{"POTIONR", "POTIONR", "POTION
 static_assert(kBottles.size() == StatusBoxPainter::kPotionIcons.size());
 
 /** A Dark Legacy class the N64 draws: its portraits' bank and code (FUN_e006b110's banks,
- * e005a2f0 and e005a318's names) and its word (e005a288). */
+ * e005a2f0 and e005a318's names), its word (e005a288) and the letter of its waiting portrait
+ * (Transitions e081c814, "WVZAPMFJTS"). */
 struct NativeClass {
     s32 classIndex = 0;
     std::string_view bank;
     std::string_view code;
     s32 text = 0;
+    char letter = 0;
 };
 
 constexpr std::array kNativeClasses{
-    NativeClass{kWarriorClass, "hud/warf", "WAR", 129},
-    NativeClass{kValkyrieClass, "hud/valf", "VAL", 132},
-    NativeClass{kWizardClass, "hud/wizf", "WIZ", 130},
-    NativeClass{kArcherClass, "hud/arcf", "ARC", 131},
-    NativeClass{kMinotaurClass, "hud/minf", "MIN", 134},
-    NativeClass{kFalconessClass, "hud/falf", "FAL", 137},
-    NativeClass{kJackalClass, "hud/jacf", "JAC", 135},
-    NativeClass{kTigressClass, "hud/tigf", "TIG", 136},
-    NativeClass{kSumnerClass, "hud/sumf", "SUM", 138},
+    NativeClass{kWarriorClass, "hud/warf", "WAR", 129, 'W'},
+    NativeClass{kValkyrieClass, "hud/valf", "VAL", 132, 'V'},
+    NativeClass{kWizardClass, "hud/wizf", "WIZ", 130, 'Z'},
+    NativeClass{kArcherClass, "hud/arcf", "ARC", 131, 'A'},
+    NativeClass{kMinotaurClass, "hud/minf", "MIN", 134, 'M'},
+    NativeClass{kFalconessClass, "hud/falf", "FAL", 137, 'F'},
+    NativeClass{kJackalClass, "hud/jacf", "JAC", 135, 'J'},
+    NativeClass{kTigressClass, "hud/tigf", "TIG", 136, 'T'},
+    NativeClass{kSumnerClass, "hud/sumf", "SUM", 138, 'S'},
 };
+
+/** e081b73c: the costume colours' codes in the waiting portraits' names. */
+constexpr std::array<std::string_view, 4> kPortraitColours{"YEL", "BLU", "RED", "GRN"};
 
 /** The N64's word for its class 4, which Dark Legacy has no class for: a character carrying
  * Pojo is named by it, as Dark Legacy's messages name such a character Pojo. */
@@ -225,6 +231,14 @@ std::optional<s32> legendsN64ClassText(s32 classIndex, bool pojo) {
     }
     const NativeClass* found = nativeClassOf(classIndex);
     return found != nullptr ? std::optional{found->text} : std::nullopt;
+}
+
+std::optional<std::string> legendsN64WaitingPortrait(s32 classIndex, s32 color) {
+    const NativeClass* found = nativeClassOf(classIndex);
+    if (found == nullptr || color < 0 || color >= static_cast<s32>(kPortraitColours.size())) {
+        return std::nullopt;
+    }
+    return std::string(1, found->letter) + std::string(kPortraitColours[static_cast<usize>(color)]);
 }
 
 std::optional<std::string_view> legendsN64PowerupIcon(s32 kind, u32 flags) {
