@@ -2,11 +2,13 @@
 
 #include <array>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "engine/assets/BitmapFont.h"
 #include "engine/core/Types.h"
@@ -16,6 +18,7 @@
 
 #include "expansions/shared/hud/LegendsHudArt.h"
 #include "game/shop/ShopLook.h"
+#include "game/shop/ShopPurchase.h"
 
 namespace gdl::game {
 
@@ -27,10 +30,14 @@ namespace gdl::game {
  * panel's foot and their figures under it; the shop is a parchment that shows one item at a
  * time between its Sell and Buy arrows.
  *
+ * Under the panels game.bin's HUD strip shows each seat's empty panel throughout, and a seat
+ * done waits on its class portrait.
+ *
  * What is tallied, sold and pressed stays Dark Legacy's. The N64 reaches its shop from
  * Sumner and buys with right and sells with left: here its parchment shows the row Dark
- * Legacy's cursor is on, and the prompts for the N64's own controls are left off. It has no
- * stats or inventory page: Dark Legacy's are lettered on the parchment and the panel.
+ * Legacy's cursor is on, and on Dark Legacy's way out the N64's "Save and Return" prompt; the
+ * prompts for the N64's other controls are left off. It has no stats or inventory page: Dark
+ * Legacy's are lettered on the parchment and the panel.
  */
 class LegendsN64ShopLook final : public ShopLook {
 public:
@@ -64,6 +71,22 @@ public:
     static constexpr f64 kPulseStepsPerSecond = 46875000.0 / 2097152.0;
     /** How long a pressed arrow or a traded item's arrow stays lit, in thirtieths (e0812e68). */
     static constexpr s32 kFlashTicks = 7;
+    /** The widest name the N64's shop letters (Electric Amulet in font 2): a wider one is drawn
+     * at the font's own smaller scales, 0.5 + n / 128 (FUN_e080e350), and past half size on two
+     * lines. */
+    static constexpr s32 kNameWidth = 87;
+    static constexpr f32 kLeastNameScale = 0.5f;
+    static constexpr s32 kNameScaleSteps = 128;
+    /** The name box: the font's H in rows, less one, and a row over and under (FUN_e0801894). */
+    static constexpr s32 kNameBoxMargin = 2;
+
+    /** An item's name as the parchment letters it. */
+    struct NameFit {
+        std::vector<std::string> lines; ///< one, or two past half size
+        f32 scaleX = 1;
+        f32 scaleY = 1;
+    };
+    using Measure = std::function<s32(std::string_view)>;
 
     bool load(RenderDevice& device, const std::filesystem::path& root,
               DarkLegacyShopArt& darkLegacy, std::span<const PartyMember> party);
@@ -86,6 +109,28 @@ public:
     /** The meter value `fraction` of the way to `target`, climbing in steps of two to at most
      * 255, as the meter rises a tick at a time. */
     static s32 meterValue(s32 target, f32 fraction);
+    /** A row's name on one line in capitals: its lines trimmed and joined by a space, or by none
+     * beside a hyphen at a line's end, so "Hand|-of-|Death" reads HAND-OF-DEATH. */
+    static std::string nameLine(std::string_view description);
+    /** The scale a name `width` units wide at full size is lettered at: whole within kNameWidth,
+     * else the largest of the font's steps that fits; under kLeastNameScale when none does. */
+    static f32 nameScale(s32 width);
+    /** How `description` is lettered within kNameWidth, measured at full size by `measure`: on
+     * one line, shrunk as nameScale says, else on two (Dark Legacy's own lines, or halves at a
+     * space) at half size, squeezed across further where a line is wider still. */
+    static NameFit fitName(std::string_view description, const Measure& measure);
+    /** The left end of a line `width` wide centred on `anchor`, half its width rounded
+     * (FUN_e080e350). */
+    static s32 centredLeft(s32 anchor, f32 width);
+    /** `color` as the N64 writes text: five bits a channel, each read back shifted up three
+     * (FUN_e0814b9c, FUN_e00180e0). */
+    static Color fiveBit(Color color);
+    /** The tally's running line's ink for heap `heap`: from white to the heap's colour as
+     * `counted` of `total` is counted, the colour itself for nothing to count (FUN_e0814a38). */
+    static Color runningInk(usize heap, s32 total, s32 counted);
+    /** A tally row's transparency: opaque before its count and after, fading in as it counts
+     * (FUN_e0814b9c). */
+    static u8 rowTransparency(s32 total, s32 counted, bool counting);
 
 private:
     struct Font {
@@ -95,9 +140,10 @@ private:
     };
     /** What a seat's shop remembers between frames. */
     struct Lane {
-        s32 cursor = -1;            ///< the row it last showed; -1 before any
-        s32 moved = 0;              ///< which arrow its last move lit: -1 up, 1 down
-        std::optional<f64> movedAt; ///< when
+        s32 moved = 0;                           ///< which arrow its last press lit: -1 up, 1 down
+        std::optional<f64> movedAt;              ///< when
+        ShopResult traded = ShopResult::Invalid; ///< its last trade, Bought or Sold
+        std::optional<f64> tradedAt;             ///< when
     };
     const Texture* art(std::string_view name) const { return m_art.find(name); }
     void loadBank(RenderDevice& device, const std::filesystem::path& file, std::string_view bank,
@@ -115,6 +161,15 @@ private:
                   const Lane& state, bool lettering) const;
     void drawStats(ShopLookFrame& frame, const ShopLane& lane) const;
     void drawExit(ShopLookFrame& frame, const ShopLane& lane) const;
+    /** The N64's way out of its shop, A and "Save and Return", on Dark Legacy's EXIT row. */
+    void drawWayOut(ShopLookFrame& frame, const ShopLane& lane) const;
+    void drawName(ShopLookFrame& frame, s32 x, const ShopItem& item) const;
+    /** A seat done: its class portrait over the glow of its colour (screen 0x21). */
+    void drawWaiting(ShopLookFrame& frame, const ShopLane& lane) const;
+    void drawStrip(ShopLookFrame& frame, const std::array<const ShopLane*, 4>& seated) const;
+    void drawInventory(ShopLookFrame& frame, const ShopLane& lane) const;
+    /** Notes the presses and trades the session gave since the last frame. */
+    void takeEvents(const ShopLookView& view);
     void control(ShopLookFrame& frame, const ShopLane& lane, const Rect& area,
                  ShopPointerAction action, usize row = 0) const;
 
@@ -122,6 +177,7 @@ private:
     Font m_small;
     Font m_name;
     Font m_title;
+    s32 m_nameRows = 0; ///< the rows of the small font's H
     std::array<Lane, 4> m_lanes;
 };
 
