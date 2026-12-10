@@ -274,6 +274,27 @@ TEST_CASE("Dreamcast level starts one native proximity voice and stops it outsid
     CHECK(mixTicks(mixer, output, 12) == 0);
 }
 
+TEST_CASE("A Dreamcast level silenced under the next one's loading screen can be taken up again",
+          "[dreamcast-ambient][dreamcast-ambient-playback][assets]") {
+    AudioMixer mixer{48000};
+    SoundPlayer output{mixer};
+    TempleAmbientFixture fixture;
+    const Vec3 organist{33, -.0625f, -120.25f};
+    fixture.level->playSounds(output, organist);
+    REQUIRE(output.voiceCount() == 1);
+    fixture.level->silenceScenery();
+    CHECK_FALSE(fixture.level->ambientMusicDuck());
+    mixTicks(mixer, output, 2);
+    CHECK(output.voiceCount() == 0);
+    CHECK(mixTicks(mixer, output, 12) == 0);
+    // It keeps its sound output, for its announcer and for a way on that did not open.
+    CHECK_FALSE(fixture.level->announcerBusy());
+    fixture.level->playSounds(output, organist);
+    REQUIRE(output.voiceCount() == 1);
+    CHECK(mixTicks(mixer, output, 12) > .001);
+    fixture.level->stopSounds();
+}
+
 TEST_CASE("Dreamcast organist resumes the same native PCM cursor after an effects pause",
           "[dreamcast-ambient][dreamcast-ambient-playback][assets]") {
     AudioMixer mixer{48000};

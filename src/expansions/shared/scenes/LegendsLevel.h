@@ -191,6 +191,11 @@ public:
     std::optional<MusicDuck> ambientMusicDuck() const override { return m_ambientMusicDuck; }
     void pauseSounds() override;
     void stopSounds() override;
+    /** Stops the level's ambience and every sound of its scenery still playing, and leaves
+     * its announcer speaking: the screen shown while the next level loads has the rest of
+     * the stage to itself, as the original's scene reset leaves it. The sounds start again
+     * with playSounds should the level be taken up once more. */
+    void silenceScenery();
     const std::optional<std::string>& destination() const { return m_destination; }
     bool cancelDeparture() override;
     std::optional<u32> exitReminder() const { return m_exitReminder; }

@@ -811,8 +811,16 @@ bool Gauntlet::saveLegendsCompletion() {
 bool Gauntlet::openImportedLoading(const Journey::ImportedDestination& destination) {
     // Its sounds play on the game's own player, which outlives every level and journey. The
     // Legends music player does not: opening a map replaces it, under the screen.
-    return m_legendsLoading.open(renderDevice(), destination.platform, destination.directory,
-                                 m_sounds.get());
+    if (!m_legendsLoading.open(renderDevice(), destination.platform, destination.directory,
+                               m_sounds.get())) {
+        return false;
+    }
+    // The level left is heard no more under it, but for what its announcer is still saying.
+    if (auto* left = dynamic_cast<LegendsLevel*>(m_play->world.imported())) {
+        left->silenceScenery();
+    }
+    log::info("Legends loading screen before {}", paths::utf8(destination.directory.filename()));
+    return true;
 }
 
 bool Gauntlet::updateImportedLoading(Journey& journey, f64 deltaSeconds) {

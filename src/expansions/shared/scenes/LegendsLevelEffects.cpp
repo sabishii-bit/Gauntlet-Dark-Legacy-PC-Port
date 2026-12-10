@@ -302,12 +302,9 @@ void LegendsLevel::pauseSounds() {
     m_motionSounds.clear();
 }
 
-void LegendsLevel::stopSounds() {
-    m_dreamcastVisit.stopSounds();
+void LegendsLevel::silenceScenery() {
     pauseSounds();
     if (m_soundOutput) {
-        m_speech.stop(*m_soundOutput);
-        m_dreamcastSpeech.stop(*m_soundOutput);
         m_soundOutput->stop(m_dreamcastAmbientHandle);
         for (const auto& sound : m_ambientSounds) {
             m_soundOutput->stop(sound.handle);
@@ -322,6 +319,15 @@ void LegendsLevel::stopSounds() {
     m_dreamcastAmbientHandle = kNoSound;
     m_dreamcastAmbientIndex.reset();
     m_ambientMusicDuck.reset();
+}
+
+void LegendsLevel::stopSounds() {
+    m_dreamcastVisit.stopSounds();
+    silenceScenery();
+    if (m_soundOutput) {
+        m_speech.stop(*m_soundOutput);
+        m_dreamcastSpeech.stop(*m_soundOutput);
+    }
     m_soundOutput = nullptr;
     m_deathDrainContact = false;
 }
