@@ -529,6 +529,7 @@ add_executable(tests
     expansions/dreamcast/scenes/LegendsDreamcastTowerBlendingTests.cpp
     expansions/dreamcast/shop/LegendsDreamcastShopLookTests.cpp
     expansions/dreamcast/shop/LegendsDreamcastPlateInkTests.cpp
+    expansions/dreamcast/shop/LegendsDreamcastShopSoundsTests.cpp
     expansions/dreamcast/scenes/LegendsDreamcastMoviesTests.cpp
     formats/GcTextureTests.cpp
     formats/FontFileTests.cpp

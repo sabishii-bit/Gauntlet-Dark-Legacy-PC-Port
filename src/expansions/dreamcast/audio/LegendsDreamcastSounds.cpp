@@ -104,7 +104,8 @@ const DreamcastBankSample* LegendsDreamcastSounds::sample(u32 token) {
     return &found->second[index];
 }
 
-SoundHandle LegendsDreamcastSounds::play(SoundPlayer& output, u32 token, f32 volume, bool loop) {
+SoundHandle LegendsDreamcastSounds::play(SoundPlayer& output, u32 token, f32 volume, bool loop,
+                                         SoundCategory category) {
     if (!std::isfinite(volume) || volume <= 0) {
         return kNoSound;
     }
@@ -118,7 +119,7 @@ SoundHandle LegendsDreamcastSounds::play(SoundPlayer& output, u32 token, f32 vol
     sequence.bank = "dreamcast/" + m_directoryTable.banks[bank].file;
     sequence.call = index;
     sequence.steps.push_back({&decoded->clip, true, loop || decoded->loop});
-    return output.play(sequence, std::min(volume, 1.0f), SoundCategory::Effects);
+    return output.play(sequence, std::min(volume, 1.0f), category);
 }
 
 std::optional<SoundSequence> LegendsDreamcastSounds::phrase(std::span<const u32> tokens) {

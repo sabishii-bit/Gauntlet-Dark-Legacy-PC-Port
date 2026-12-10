@@ -25,7 +25,8 @@ public:
      * the first available family when a realm has no dedicated pair. */
     std::optional<std::array<u32, 2>> motionTokens(char realmLetter, s32 slot,
                                                    bool boss = false) const;
-    SoundHandle play(SoundPlayer& output, u32 token, f32 volume = 1, bool loop = false);
+    SoundHandle play(SoundPlayer& output, u32 token, f32 volume = 1, bool loop = false,
+                     SoundCategory category = SoundCategory::Effects);
     /** Finite non-spatial narration. The returned sequence borrows this router's
      * decoded samples, so its owner must outlive every playing/queued handle. */
     std::optional<SoundSequence> phrase(std::span<const u32> tokens);

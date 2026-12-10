@@ -14,6 +14,7 @@
 #include "engine/platform/Paths.h"
 
 #include "expansions/dreamcast/shop/LegendsDreamcastShopLook.h"
+#include "expansions/dreamcast/shop/LegendsDreamcastShopSounds.h"
 #include "expansions/n64/shop/LegendsN64ShopLook.h"
 #include "expansions/shared/characters/LegendsProgress.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
@@ -58,12 +59,22 @@ std::unique_ptr<ShopLook> openLook(RenderDevice& device, const std::filesystem::
     return look;
 }
 
+template <class Sounds>
+std::unique_ptr<ShopSounds> openSounds(const std::filesystem::path& root,
+                                       const ShopSoundsSetup& setup) {
+    auto sounds = std::make_unique<Sounds>();
+    if (!sounds->open(root, setup)) {
+        return nullptr;
+    }
+    return sounds;
+}
+
 constexpr std::array kLooks{
     LegendsShopLook{kLegendsN64HudStyle, kLegendsN64HudLabel, LegendsPlatform::N64,
                     LegendsN64ShopLook::kRequiredFiles, &openLook<LegendsN64ShopLook>, nullptr},
     LegendsShopLook{kLegendsDreamcastHudStyle, kLegendsDreamcastHudLabel,
                     LegendsPlatform::Dreamcast, LegendsDreamcastShopLook::kRequiredFiles,
-                    &openLook<LegendsDreamcastShopLook>, nullptr}};
+                    &openLook<LegendsDreamcastShopLook>, &openSounds<LegendsDreamcastShopSounds>}};
 
 const LegendsShopLook* lookOf(std::string_view id) {
     // MSVC's checked array iterator is not a pointer; keep the portable iterator type.

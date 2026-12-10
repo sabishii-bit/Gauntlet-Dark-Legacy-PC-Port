@@ -253,6 +253,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/shop/LegendsDreamcastShopLook.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/shop/LegendsDreamcastPlateInk.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/shop/LegendsDreamcastPlateInk.h"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/shop/LegendsDreamcastShopSounds.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/shop/LegendsDreamcastShopSounds.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/shop/LegendsN64ShopLook.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/shop/LegendsN64ShopLook.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/app/GauntletLegends.cpp"
