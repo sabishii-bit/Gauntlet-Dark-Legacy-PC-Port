@@ -67,6 +67,7 @@
 #include "game/scenes/PlayerSelectScene.h"
 #include "game/scenes/SmokeTestScene.h"
 #include "game/scenes/TitleScene.h"
+#include "game/shop/ShopLook.h"
 #include "game/tower/LevelExitSpeech.h"
 #include "game/tower/TowerGateways.h"
 #include "game/widgets/SceneInput.h"
@@ -142,6 +143,20 @@ private:
         Gauntlet& m_game;
         std::vector<HudStyleOffer> m_offers; ///< what the last ask found
     };
+    /** The looks of the results and shop the expansions built into the game offer, looked for
+     * afresh at each ask where the game's own data is found (GauntletShop.cpp). */
+    class ShopRouting final : public ShopStyles {
+    public:
+        explicit ShopRouting(Gauntlet& game) : m_game(game) {}
+        std::span<const ShopStyleOffer> offers() override;
+        std::unique_ptr<ShopLook> open(std::string_view id, RenderDevice& device,
+                                       DarkLegacyShopArt& darkLegacy,
+                                       std::span<const PartyMember> party) override;
+
+    private:
+        Gauntlet& m_game;
+        std::vector<ShopStyleOffer> m_offers; ///< what the last ask found
+    };
     /** The soundtracks the expansions built into the game offer for Dark Legacy's levels, looked
      * for afresh at each ask where the game's own data is found, and their tracks
      * (GauntletSoundtracks.cpp). */
@@ -188,6 +203,8 @@ private:
         GraphicsApi renderer() const override;
         /** The HUD looks the expansions offer, as m_hudStyles finds them (GauntletHud.cpp). */
         std::vector<HudStyleOffer> hudStyles() override;
+        /** The results and shop looks, as m_shopStyles finds them (GauntletShop.cpp). */
+        std::vector<ShopStyleOffer> shopStyles() override;
         /** The soundtracks to choose among for the level in play and the game the choice is
          * for: Dark Legacy's own and those m_soundtracks finds, as each stands for the level,
          * or for the stage of a Legends world walked (GauntletSoundtracks.cpp). */
@@ -367,6 +384,7 @@ private:
     UnlockRouting m_unlocks{*this};
     GatewayRouting m_gateways{*this};       ///< outlives every offline scene that asks it
     HudRouting m_hudStyles{*this};          ///< outlives every menu and scene that asks it
+    ShopRouting m_shopStyles{*this};        ///< outlives every menu and shop that asks it
     SoundtrackRouting m_soundtracks{*this}; ///< outlives every menu and scene that asks it
     PartyRouting m_partyStore{*this};
     SettingsRouting m_liveSettings{*this}; ///< outlives the title and pause menus that edit it
