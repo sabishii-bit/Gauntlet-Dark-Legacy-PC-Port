@@ -17,9 +17,12 @@ public:
     LevelCompletion(s32 bossKind, bool defeated)
         : m_movie(defeated ? movieOf(bossKind) : std::string_view{}),
           m_stage(!m_movie.empty() ? Stage::Movie : Stage::Results),
-          m_visit(defeated && completesGame(bossKind) ? ShopVisit::Completion : ShopVisit::Level) {}
+          m_visit(defeated && completesGame(bossKind) ? ShopVisit::Completion : ShopVisit::Level),
+          m_bossLevel(bossKind >= 0) {}
 
     Stage stage() const { return m_stage; }
+    /** Whether the level completed was a boss's. */
+    bool bossLevel() const { return m_bossLevel; }
     std::string_view movie() const { return m_movie; }
     ShopVisit visit() const { return m_visit; }
     /** Movie end (or unavailable media), all results accepted, all character menus done. */
@@ -47,5 +50,6 @@ private:
     std::string_view m_movie;
     Stage m_stage;
     ShopVisit m_visit;
+    bool m_bossLevel;
 };
 } // namespace gdl::game

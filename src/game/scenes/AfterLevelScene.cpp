@@ -56,8 +56,9 @@ MenuInput AfterLevelScene::captureShopInput(MenuInput input, const GameConfig& c
 bool AfterLevelScene::open(RenderDevice& device, const GameServices& services,
                            std::span<const PartyMember> party,
                            std::span<const LevelResults> results, const std::array<s32, 3>& maxima,
-                           std::string_view levelName, ShopVisit visit) {
+                           std::string_view levelName, ShopVisit visit, bool bossLevel) {
     close();
+    m_bossLevel = bossLevel;
     m_services = &services;
     m_device = &device;
     m_time = 0;

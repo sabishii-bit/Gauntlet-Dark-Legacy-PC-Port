@@ -361,7 +361,7 @@ void AfterLevelScene::drawLane(const ShopLane& lane) {
 bool AfterLevelScene::drawLook(RenderDevice& device) {
     try {
         ShopLookFrame frame{m_canvas, device, m_lender, m_pointerTargets};
-        const ShopLookView view{m_session, m_hoverTargets, m_elapsed};
+        const ShopLookView view{m_session, m_hoverTargets, m_elapsed, m_bossLevel};
         m_look->draw(frame, view);
         return true;
     } catch (const std::exception& error) {

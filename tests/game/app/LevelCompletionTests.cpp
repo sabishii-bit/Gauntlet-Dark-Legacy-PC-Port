@@ -84,6 +84,8 @@ TEST_CASE("only completed final bosses play ending movies before results and sav
             REQUIRE(flow.movie() == (movie ? (kind == 44 ? "victory" : "garm") : ""));
             REQUIRE(flow.visit() ==
                     (defeated && kind == 44 ? ShopVisit::Completion : ShopVisit::Level));
+            // The results are told a boss's level from any other (the Dreamcast look's text).
+            CHECK(flow.bossLevel() == (kind >= 0));
             if (movie) {
                 flow.advance(); // end of media OR missing media: never loop/replay or skip save
             }

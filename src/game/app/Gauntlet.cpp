@@ -245,7 +245,8 @@ bool Gauntlet::startScenario(const std::filesystem::path& file) {
                 journey.completion =
                     Journey::Completion{flow, scenario.results, level->shopMaxima, levelName};
             } else if (!m_afterLevel.open(renderDevice(), game, journey.party, scenario.results,
-                                          level->shopMaxima, levelName, scenario.shopVisit)) {
+                                          level->shopMaxima, levelName, scenario.shopVisit,
+                                          level->bossType >= 0)) {
                 return false;
             }
             m_loadingPicture.load(renderDevice(), m_options.unpackedDirectory);
@@ -1243,7 +1244,8 @@ bool Gauntlet::updateCompletion(f64 deltaSeconds) {
         return true;
     case LevelCompletion::Stage::Results:
         if (!m_afterLevel.open(renderDevice(), services(), journey.party, completion.results,
-                               completion.maxima, completion.levelName, completion.flow.visit())) {
+                               completion.maxima, completion.levelName, completion.flow.visit(),
+                               completion.flow.bossLevel())) {
             log::warn("Completion results unavailable; preserving rewards and offering save.");
             completion.flow.advance();
         }

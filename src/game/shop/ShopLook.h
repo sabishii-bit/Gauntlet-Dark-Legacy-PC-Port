@@ -66,6 +66,7 @@ struct ShopLookView {
     /** What each seat's pointer rests on, if anything. */
     std::span<const std::optional<ShopPointerControl>, 4> hovered;
     f64 seconds = 0; ///< how long the screen has been open, by the time its updates were given
+    bool bossLevel = false; ///< the level the results are for was a boss's
 };
 
 /** A look of the results and shop screen. It takes all its art as it is opened and draws the

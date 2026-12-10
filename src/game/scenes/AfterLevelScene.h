@@ -35,11 +35,11 @@ public:
     bool open(RenderDevice& device, const GameServices& services,
               std::span<const PartyMember> party, std::span<const LevelResults> results,
               const std::array<s32, 3>& maxima, std::string_view levelName,
-              ShopVisit visit = ShopVisit::Level);
+              ShopVisit visit = ShopVisit::Level, bool bossLevel = false);
     /** The screen keeps the services it is opened with, so they may not be a temporary. */
     bool open(RenderDevice&, const GameServices&&, std::span<const PartyMember>,
               std::span<const LevelResults>, const std::array<s32, 3>&, std::string_view,
-              ShopVisit = ShopVisit::Level) = delete;
+              ShopVisit = ShopVisit::Level, bool = false) = delete;
     void close();
     bool isOpen() const { return m_open; }
     /** True once every lane is done and its effects' simulation-time durations have elapsed. */
@@ -123,6 +123,7 @@ private:
     void advanceEffects(f64 seconds);
     void updateTallySound();
     bool m_open = false;
+    bool m_bossLevel = false; ///< the level the results are for was a boss's
     const GameServices* m_services = &GameServices::none(); ///< the game's, from open on
     RenderDevice* m_device = nullptr;
     ShopSession m_session;
