@@ -61,9 +61,10 @@ public:
     bool arrowBound() const { return m_arrow.bound(); }
 
 private:
-    /** Quit Game on the tower's main page leads to QuitGame, the choice between the main
-     * menu and the desktop, each taken at once. A level's Quit Level asks on QuitLevel, the
-     * retail Abort Level dialog, before the party returns to the tower. */
+    /** Quit Game on a tower's main page, the base game's or an imported game's own, leads to
+     * QuitGame, the choice between the main menu and the desktop, each taken at once. A
+     * level's Quit Level asks on QuitLevel, the retail Abort Level dialog, before the party
+     * returns to the tower. */
     enum class Page : u8 { Main, Options, QuitLevel, QuitGame };
     void showMain();
     void showQuitLevel();
@@ -107,6 +108,7 @@ private:
     TickAccumulator m_ticks{kTicks};
     bool m_open = false;
     bool m_inTower = true;
+    bool m_inImportedTower = false; ///< an imported game's own tower: quit from like ours
     bool m_inSecretWorld = false;
 };
 } // namespace gdl::game

@@ -89,6 +89,7 @@ public:
     /** Whether the N64's last boss has fallen here: its level whites out and goes straight
      * to the Tower's ending, with no tally or shop between (game.bin state 0x14's realm 5
      * branch, e0045400). */
+    bool isTower() const override { return adapter().isTower(); }
     bool endsCampaign() const;
     /** The movies its game plays between this level, won, and the tally: the Dreamcast's
      * ending after the Underworld's Skorne, none for any other level. */

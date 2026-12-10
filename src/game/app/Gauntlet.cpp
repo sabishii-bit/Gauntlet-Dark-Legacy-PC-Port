@@ -1065,7 +1065,7 @@ void Gauntlet::updatePause(f64 deltaSeconds, const SceneInput& sceneInput) {
             m_legendsSounds->stopAll();
             m_legendsSounds.reset();
         }
-        if (!m_play->world.isTower()) {
+        if (!m_play->world.isTower() && !m_play->world.isImportedTower()) {
             party = m_play->scene.abandonedParty(party);
             keepVisitProgress(party);
         }

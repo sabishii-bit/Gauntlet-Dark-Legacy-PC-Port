@@ -808,6 +808,80 @@ TEST_CASE("level abort uses the retail parchment dialog without character-file w
         (outcome == PauseOutcome::ReturnTower || menu.update(1, {}) == PauseOutcome::ReturnTower));
 }
 
+/** An imported level that says whether it is its game's tower, and nothing else. */
+class ImportedPlace final : public ImportedLevel {
+public:
+    explicit ImportedPlace(bool tower) : m_tower(tower) {}
+    bool isTower() const override { return m_tower; }
+    void capturePresentation() override {}
+    void update(f32 /*seconds*/, bool /*stopped*/) override {}
+    void draw(RenderDevice& /*device*/, const Mat4& /*clip*/, const WorldCamera& /*camera*/,
+              TreeModel::Pass /*pass*/, f32 /*alpha*/) const override {}
+
+private:
+    bool m_tower;
+};
+
+TEST_CASE("an imported game's tower is quit from as ours is, its levels as levels",
+          "[pause][assets]") {
+    test::FakeRenderDevice device;
+    StringTable strings;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    const auto root = test::assetOrSkip("STATIC/textures.ngc").parent_path().parent_path();
+    const auto imported = [&](LevelWorld& world, bool tower) {
+        CollisionTriangle floor;
+        floor.normal = {0, 1, 0};
+        floor.vertices = {{{-20, 0, -20}, {0, 0, 20}, {20, 0, -20}}};
+        WorldCollision collision;
+        collision.build({floor});
+        LevelRef reference;
+        reference.realmId = -1; // an imported level's realm is never the base tower's
+        reference.name = "imported";
+        const bool loaded = world.loadImported(
+            device, root, reference, WorldLayout::fromDecoded({}, {}, {-20, 0, -20}, {20, 30, 20}),
+            std::move(collision), std::make_shared<ImportedPlace>(tower));
+        REQUIRE(loaded);
+    };
+    GameServices context;
+    context.unpackedRoot = root;
+    context.strings = &strings;
+    const std::array party{PartyMember{}};
+    MenuInput down;
+    down.down = true;
+    MenuInput select;
+    select.select = true;
+
+    LevelWorld level;
+    imported(level, false);
+    CHECK_FALSE(level.isImportedTower());
+    PauseMenu inLevel;
+    REQUIRE(inLevel.open(device, context, party, 0, nullptr, &level));
+    REQUIRE(inLevel.menu().definition().items.size() == 2);
+    CHECK(inLevel.menu().definition().title == strings.get("pause.game"));
+    CHECK(inLevel.menu().definition().items[1].text == strings.get("pause.quitLevel"));
+
+    LevelWorld tower;
+    imported(tower, true);
+    CHECK(tower.isImportedTower());
+    CHECK_FALSE(tower.isTower());
+    PauseMenu menu;
+    REQUIRE(menu.open(device, context, party, 0, nullptr, &tower));
+    // No level to quit, and none of the base tower's party and shop pages.
+    REQUIRE(menu.menu().definition().items.size() == 2);
+    CHECK(menu.menu().definition().title == strings.get("pause.tower"));
+    CHECK(menu.menu().definition().items[0].text == strings.get("pause.settings"));
+    CHECK(menu.menu().definition().items[1].text == strings.get("pause.quit"));
+    menu.update(1.0 / 60, down);
+    menu.update(1.0 / 60, select);
+    // Quit Game's choice, as in the base tower: the main menu or the desktop.
+    REQUIRE(menu.menu().definition().items.size() == 2);
+    CHECK(menu.menu().definition().items[0].text == strings.get("pause.returnMainMenu"));
+    CHECK(menu.menu().definition().items[1].text == strings.get("menu.quitDesktop"));
+    menu.update(1, {});
+    const auto outcome = menu.update(1.0 / 60, select);
+    CHECK((outcome == PauseOutcome::Title || menu.update(1, {}) == PauseOutcome::Title));
+}
+
 TEST_CASE("the secret world cannot be quit from its menu", "[pause][assets]") {
     // options.c 1462: OPT_QUITLEVEL's value is -1 (greyed) while sMusicTrackHi is 12.
     test::FakeRenderDevice device;

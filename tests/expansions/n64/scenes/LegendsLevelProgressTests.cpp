@@ -197,6 +197,7 @@ TEST_CASE("Completed native departures record only attending characters' departi
     auto party = progressionParty();
     const auto entry = party;
     REQUIRE_FALSE(fixture.level->adapter().isTower());
+    CHECK_FALSE(fixture.level->isTower());
 
     // A console close/jump has no admitted, completed departure to grant.
     fixture.level->completeTravel(party);
@@ -243,6 +244,7 @@ TEST_CASE("Leaving the native Tower never records Tower or destination completio
     ProgressFixture fixture{"tower2"};
     auto party = progressionParty();
     REQUIRE(fixture.level->adapter().isTower());
+    CHECK(fixture.level->isTower());
     fixture.admit(party, "mount1");
     const auto before = party;
     fixture.level->update(kLegendsPortalDepartureSeconds, false);

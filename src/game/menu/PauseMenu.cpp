@@ -41,6 +41,7 @@ bool PauseMenu::open(RenderDevice& device, const GameServices& services,
     m_party.assign(party.begin(), party.end());
     m_player = player;
     m_inTower = level == nullptr || level->isTower();
+    m_inImportedTower = level != nullptr && level->isImportedTower();
     m_inSecretWorld = level != nullptr && level->ref().isSecret();
     if (std::ranges::none_of(party,
                              [player](const auto& member) { return member.player == player; })) {
@@ -210,14 +211,18 @@ MenuDefinition PauseMenu::backdrop() const {
 void PauseMenu::showMain() {
     m_page = Page::Main;
     auto menu = backdrop();
-    menu.title = text(m_inTower ? "pause.tower" : "pause.game");
+    menu.title = text(m_inTower || m_inImportedTower ? "pause.tower" : "pause.game");
     menu.items = {{text("pause.settings"), kOptionsCode}};
     // The tower's menu manages the party and, through Quit Game, leaves for the main menu
     // or the desktop; a level's offers Quit Level, back to the tower, as the original does.
+    // An imported game's tower has no level to quit either: it offers Quit Game as ours does,
+    // without the base tower's party and shop pages.
     if (m_inTower) {
         menu.items.push_back({text("pause.manage"), kManageCode});
         menu.items.push_back({text("pause.shop"), kShopCode});
         menu.items.push_back({text("pause.inventory"), kInventoryCode});
+        menu.items.push_back({text("pause.quit"), kQuitGameCode});
+    } else if (m_inImportedTower) {
         menu.items.push_back({text("pause.quit"), kQuitGameCode});
     } else {
         // The secret world cannot be quit (options.c 1462: OPT_QUITLEVEL greyed for world 12).

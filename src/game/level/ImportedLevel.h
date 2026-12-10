@@ -185,6 +185,9 @@ public:
      * puts it back to after each update: the base game's limit unless the native game keeps
      * one of its own. */
     virtual s32 healthLimit(s32 /*level*/) const { return kHealthLimit; }
+    /** Whether this is its game's tower, the place its stages are entered from: there is no
+     * level to quit in it, and a party leaving the game from it gives nothing up. */
+    virtual bool isTower() const { return false; }
     /** Whether a cutscene of the level's own is playing, from its cut to the hand-back of
      * play: the scene keeps its HUD off the screen for it. */
     virtual bool cutscenePlaying() const { return false; }

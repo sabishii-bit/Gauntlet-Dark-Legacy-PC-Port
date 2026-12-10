@@ -117,6 +117,8 @@ public:
     /** The level loaded. */
     const LevelRef& ref() const { return m_ref; }
     bool isTower() const { return m_ref.isTower(); }
+    /** Whether the level is an imported game's own tower. */
+    bool isImportedTower() const { return m_imported != nullptr && m_imported->isTower(); }
     void clear();
     bool built() const { return m_imported != nullptr || m_scene.built(); }
 

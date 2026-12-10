@@ -1019,6 +1019,7 @@ TEST_CASE("Only the Underworld's Skorne, once fallen, is followed by the Dreamca
                  std::pair{"levelb6", usize{0}});
     CAPTURE(arena);
     const BossFixture fixture{arena};
+    CHECK_FALSE(fixture.level->isTower());
     auto party = bossParty();
     fixture.level->initializeParty(party);
     const auto* const boss = fixture.level->importedBoss();
@@ -1031,6 +1032,12 @@ TEST_CASE("Only the Underworld's Skorne, once fallen, is followed by the Dreamca
     if (movies == 1) {
         CHECK(found[0].picture.filename() == "ENDWIN.M1V");
     }
+}
+
+TEST_CASE("The Dreamcast Tower says it is a tower, so it is quit from as one",
+          "[legends][dreamcast-boss-completion][dreamcast-tower][assets]") {
+    const BossFixture fixture{"levelt1"};
+    CHECK(fixture.level->isTower());
 }
 
 } // namespace
