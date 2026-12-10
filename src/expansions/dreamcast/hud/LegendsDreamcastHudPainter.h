@@ -18,6 +18,7 @@
 #include "engine/ui/TextPainter.h"
 
 #include "expansions/dreamcast/hud/LegendsDreamcastHudLayout.h"
+#include "expansions/dreamcast/hud/LegendsDreamcastPlayerBox.h"
 #include "expansions/shared/formats/LegendsMap.h"
 #include "expansions/shared/hud/LegendsHudArt.h"
 #include "expansions/shared/hud/LegendsHudClock.h"
@@ -146,14 +147,9 @@ private:
     void drawCounts(Canvas& canvas, const HudView& view) const;
 
     LegendsHudArt m_art;
-    const Texture* m_strip = nullptr;             ///< BK_RUNE_STONE_02
-    const Texture* m_levelLabel = nullptr;        ///< BTMBK_LEVL
-    const Texture* m_goldLabel = nullptr;         ///< BTMBK_GOLD
-    const Texture* m_healthLabel = nullptr;       ///< BTMBK_HELTH
-    const Texture* m_key = nullptr;               ///< KEY_ICON
-    const Texture* m_glow = nullptr;              ///< TURBO_GLOW
-    const Texture* m_thirteenthRune = nullptr;    ///< RUNE13
-    const Texture* m_it = nullptr;                ///< IT
+    LegendsDreamcastBoxArt m_box;    ///< a player's box: strip, labels, key, potions, runestones
+    const Texture* m_glow = nullptr; ///< TURBO_GLOW
+    const Texture* m_it = nullptr;   ///< IT
     const Texture* m_waitScroll = nullptr;        ///< TEXTSCROLL
     const Texture* m_middleStrip = nullptr;       ///< S3_MID
     const Texture* m_middlePanel = nullptr;       ///< S4_MID
@@ -167,8 +163,6 @@ private:
     std::array<const Texture*, LegendsDreamcastHudLayout::kHelpScrolls.size()> m_helpScrolls{};
     ColourPictures m_plainStrips{}; ///< S3_W<colour>
     ColourPictures m_plainPanels{}; ///< S4_W<colour>
-    /** SM_RUNE_<colour>_0<n>, the runestones in their order. */
-    std::array<const Texture*, StatusBoxPainter::kRuneCount> m_runes{};
     /** SM_KEY_<colour>, the bosses' keys in their order, which share the four colours' pictures. */
     std::array<const Texture*, StatusBoxPainter::kKeyCount> m_keys{};
     std::array<LegendArt, Relics::kRealmCount> m_legends{}; ///< by the realm of each item's boss

@@ -128,6 +128,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/hud/LegendsDreamcastHudLayout.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/hud/LegendsDreamcastHudPainter.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/hud/LegendsDreamcastHudPainter.h"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/hud/LegendsDreamcastPlayerBox.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/hud/LegendsDreamcastPlayerBox.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastSumner.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastContainers.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastGates.cpp"

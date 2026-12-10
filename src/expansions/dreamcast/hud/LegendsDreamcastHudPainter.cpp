@@ -31,6 +31,7 @@
 
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "expansions/dreamcast/hud/LegendsDreamcastHudLayout.h"
+#include "expansions/dreamcast/hud/LegendsDreamcastPlayerBox.h"
 #include "expansions/shared/formats/LegendsMap.h"
 #include "expansions/shared/hud/LegendsBossMeters.h"
 #include "expansions/shared/hud/LegendsHudArt.h"
@@ -53,12 +54,6 @@ namespace {
 
 using Layout = LegendsDreamcastHudLayout;
 
-constexpr std::string_view kStrip = "BK_RUNE_STONE_02";
-constexpr std::string_view kLevelLabel = "BTMBK_LEVL";
-constexpr std::string_view kGoldLabel = "BTMBK_GOLD";
-constexpr std::string_view kHealthLabel = "BTMBK_HELTH";
-constexpr std::string_view kKeyIcon = "KEY_ICON";
-constexpr std::string_view kThirteenthRuneArt = "RUNE13";
 constexpr std::string_view kItArt = "IT";
 constexpr std::string_view kWaitScrollArt = "TEXTSCROLL";
 constexpr std::string_view kThermometerBase = "THERMBASE";
@@ -167,18 +162,6 @@ void drawWhole(Canvas& canvas, const Texture* texture, f32 left, f32 top) {
     }
 }
 
-/** Draws panel `texture` whole from `left` at the panels' top, squeezed into the panels' rows
- * as its texture record's half-height flag has the blit drawn. */
-void drawPanelArt(Canvas& canvas, const Texture* texture, f32 left) {
-    if (texture == nullptr) {
-        return;
-    }
-    canvas.draw(*texture,
-                Rect{left, static_cast<f32>(Layout::kPanelTop), static_cast<f32>(texture->width()),
-                     static_cast<f32>(Layout::kPanelRows)},
-                Color::white());
-}
-
 /** Writes `text` with `font` from (x, y), a negative x centring it on -x. */
 void write(Canvas& canvas, const TextPainter& font, s32 x, s32 y, std::string_view text,
            const TextStyle& style) {
@@ -219,13 +202,16 @@ s32 seatColour(const HudSeat& shown, usize seat) {
     return shown.box.active ? shown.box.color : static_cast<s32>(seat);
 }
 
-/** The static set's picture of runestone `rune`, three of each colour (FUN_8c0ba060's
- * SM_RUNE_%s_%02d). */
-std::string runeArt(usize rune) {
-    return std::format("SM_RUNE_{}_{:02}",
-                       StatusBoxPainter::kRelicColours.at(
-                           rune / static_cast<usize>(StatusBoxPainter::kRunesInColour)),
-                       rune % static_cast<usize>(StatusBoxPainter::kRunesInColour) + 1);
+/** What box `box` shows of its player. */
+LegendsDreamcastBoxFigures figuresOf(const StatusBoxView& box) {
+    return {.level = box.level,
+            .gold = box.gold,
+            .health = box.health,
+            .keys = box.keys,
+            .potions = box.potions,
+            .potionKind = box.potionKind,
+            .runes = box.runes,
+            .color = box.color};
 }
 
 /** Whether `bits` holds bit `bit`. */
@@ -268,6 +254,8 @@ bool LegendsDreamcastHudPainter::load(RenderDevice& device, const std::filesyste
         loadFont(*smallFont, kSmallFontFile, kSmallSpace, kSmallSheet, m_small);
         loadFont(*scoreFont, kScoreFontFile, kScoreSpace, kScoreSheet, m_score);
         loadFont(*largeFont, kLargeFontFile, kLargeSpace, kLargeSheet, m_large);
+        m_box.small = &m_small.text;
+        m_box.score = &m_score.text;
     } catch (...) {
         release();
         throw;
@@ -294,15 +282,15 @@ void LegendsDreamcastHudPainter::release() {
         font->text.setFont(nullptr, nullptr);
         font->glyphs = {};
     }
-    m_strip = m_levelLabel = m_goldLabel = m_healthLabel = m_key = m_glow = nullptr;
-    m_thirteenthRune = m_it = m_waitScroll = m_middleStrip = m_middlePanel = nullptr;
+    m_box = {};
+    m_glow = nullptr;
+    m_it = m_waitScroll = m_middleStrip = m_middlePanel = nullptr;
     m_thermometerBase = m_thermometerColumn = m_timer = m_timerSand = nullptr;
     m_grains = {};
     m_helpScrolls = {};
     m_countIcons.clear();
     m_plainStrips = {};
     m_plainPanels = {};
-    m_runes = {};
     m_keys = {};
     m_legends = {};
     m_classes = {};
@@ -331,11 +319,12 @@ void LegendsDreamcastHudPainter::loadStatic(RenderDevice& device,
         m_art.add(std::string{name}, upload(device, *picture));
         return m_art.find(name);
     };
-    m_strip = take(kStrip);
-    m_levelLabel = take(kLevelLabel);
-    m_goldLabel = take(kGoldLabel);
-    m_healthLabel = take(kHealthLabel);
-    m_key = take(kKeyIcon);
+    // The player's box: its strip, labels, key, potions and runestones. Dark Legacy's potion
+    // icons are the Dreamcast's, by the same kinds (8c14bd20).
+    m_box = LegendsDreamcastBoxArt::of([&](std::string_view name) {
+        const Texture* taken = m_art.find(name);
+        return taken != nullptr ? taken : take(name);
+    });
     for (usize color = 0; color < Layout::kPanelColours.size(); ++color) {
         const std::string_view colour = Layout::kPanelColours.at(color);
         m_plainStrips.at(color) = take(std::format("{}{}", kPlainStripPrefix, colour));
@@ -343,20 +332,11 @@ void LegendsDreamcastHudPainter::loadStatic(RenderDevice& device,
     }
     m_middleStrip = take(kMiddleStrip);
     m_middlePanel = take(kMiddlePanel);
-    // Dark Legacy's potion icons are the Dreamcast's, by the same kinds (8c14bd20).
-    for (const std::string_view icon : StatusBoxPainter::kPotionIcons) {
-        if (m_art.find(icon) == nullptr) {
-            take(icon);
-        }
-    }
     for (const LegendsDreamcastTurboZone& zone : Layout::kTurboZones) {
         take(zone.art);
     }
     take(Layout::kTurboFullArt);
     m_glow = take(Layout::kTurboGlowArt);
-    for (usize rune = 0; rune < m_runes.size(); ++rune) {
-        m_runes.at(rune) = take(runeArt(rune));
-    }
     // FUN_8c0ba060's SM_KEY_%s: Dark Legacy's eight keys share the Dreamcast's four pictures, by
     // the colours Dark Legacy gives them.
     for (const std::string_view colour : StatusBoxPainter::kRelicColours) {
@@ -367,7 +347,6 @@ void LegendsDreamcastHudPainter::loadStatic(RenderDevice& device,
             }
         }
     }
-    m_thirteenthRune = take(kThirteenthRuneArt);
     m_it = take(kItArt);
     m_waitScroll = take(kWaitScrollArt);
     m_thermometerBase = take(kThermometerBase);
@@ -685,11 +664,8 @@ void LegendsDreamcastHudPainter::drawBack(Canvas& canvas, usize seat, const HudS
         return;
     }
     // The stone strip over the costume's panel.
-    const auto left = static_cast<f32>(dreamcastSeatX(seat) + Layout::kArtLeft);
-    drawWhole(canvas, m_strip, left, static_cast<f32>(Layout::kStripTop));
-    if (const ClassArt* art = classArtOf(shown.box.classIndex, shown.box.color)) {
-        drawPanelArt(canvas, art->panel, left);
-    }
+    const ClassArt* art = classArtOf(shown.box.classIndex, shown.box.color);
+    drawDreamcastBoxBack(canvas, m_box, seat, art != nullptr ? art->panel : nullptr);
 }
 
 void LegendsDreamcastHudPainter::drawFront(Canvas& canvas, usize seat, const HudSeat& shown,
@@ -734,48 +710,19 @@ void LegendsDreamcastHudPainter::drawPlain(Canvas& canvas, usize seat, s32 color
     const auto left = static_cast<f32>(dreamcastSeatX(seat) + Layout::kArtLeft);
     drawWhole(canvas, colourPicture(m_plainStrips, color), left,
               static_cast<f32>(Layout::kPlainStripTop));
-    drawPanelArt(canvas, colourPicture(m_plainPanels, color), left);
+    drawDreamcastPanelArt(canvas, colourPicture(m_plainPanels, color), left);
 }
 
 void LegendsDreamcastHudPainter::drawNumbers(Canvas& canvas, usize seat,
                                              const StatusBoxView& box) const {
-    const s32 x = dreamcastSeatX(seat);
-    const TextStyle ink{.color = inkOf(box.color)};
-    drawWhole(canvas, m_levelLabel, static_cast<f32>(x + Layout::kLevelLabel.x),
-              static_cast<f32>(Layout::kLevelLabel.y));
-    drawWhole(canvas, m_goldLabel, static_cast<f32>(x + Layout::kGoldLabel.x),
-              static_cast<f32>(Layout::kGoldLabel.y));
-    drawWhole(canvas, m_healthLabel, static_cast<f32>(x + Layout::kHealthLabel.x),
-              static_cast<f32>(Layout::kHealthLabel.y));
-    write(canvas, m_small.text, -dreamcastSeatCentre(seat), Layout::kLevelTop,
-          std::format("{}", box.level), TextStyle{});
     // FUN_8c0c0f40 writes the gold for a dying player too (state 11); it leaves it out only in
     // states 5 and 6, which state 3 leads to (8c0bf120..8c0bf16e), not a death.
-    const std::string gold = std::format("{}", std::clamp(box.gold, 0, Layout::kMostGold));
-    write(canvas, m_score.text, dreamcastGoldLeft(m_score.text.measure(gold), x),
-          Layout::kNumbersTop, gold, ink);
-    const std::string health = std::format("{}", std::clamp(box.health, 0, Layout::kMostHealth));
-    write(canvas, m_score.text, x + Layout::kHealthRight - m_score.text.measure(health),
-          Layout::kNumbersTop, health, ink);
+    drawDreamcastBoxNumbers(canvas, m_box, seat, figuresOf(box));
 }
 
 void LegendsDreamcastHudPainter::drawCarried(Canvas& canvas, usize seat,
                                              const StatusBoxView& box) const {
-    const s32 x = dreamcastSeatX(seat);
-    const TextStyle ink{.color = inkOf(box.color)};
-    if (box.keys > 0) {
-        drawWhole(canvas, m_key, static_cast<f32>(x + Layout::kKeyIcon.x),
-                  static_cast<f32>(Layout::kKeyIcon.y));
-        write(canvas, m_score.text, x + Layout::kKeyCount.x, Layout::kKeyCount.y,
-              std::format("{}", box.keys), ink);
-    }
-    if (box.potions > 0) {
-        drawWhole(canvas, m_art.find(StatusBoxPainter::potionIcon(box.potionKind)),
-                  static_cast<f32>(x + Layout::kPotionIcon.x),
-                  static_cast<f32>(Layout::kPotionIcon.y));
-        write(canvas, m_score.text, x + Layout::kPotionCount.x, Layout::kPotionCount.y,
-              std::format("{}", box.potions), ink);
-    }
+    drawDreamcastBoxCarried(canvas, m_box, seat, figuresOf(box));
 }
 
 void LegendsDreamcastHudPainter::drawTurbo(Canvas& canvas, usize seat, const HudSeat& shown) const {
@@ -799,20 +746,7 @@ void LegendsDreamcastHudPainter::drawTurbo(Canvas& canvas, usize seat, const Hud
 
 void LegendsDreamcastHudPainter::drawRunes(Canvas& canvas, usize seat,
                                            const StatusBoxView& box) const {
-    const s32 x = dreamcastSeatX(seat);
-    for (usize rune = 0; rune < m_runes.size(); ++rune) {
-        if (held(box.runes, rune)) {
-            const auto index = static_cast<s32>(rune);
-            const s32 trio = index / StatusBoxPainter::kRunesInColour;
-            const s32 left = x + Layout::kRuneLeft + (index * Layout::kRuneStep) + trio;
-            drawWhole(canvas, m_runes.at(rune), static_cast<f32>(left),
-                      static_cast<f32>(Layout::kRuneTop));
-        }
-    }
-    if ((box.runes & StatusBoxPainter::kThirteenthRune) != 0) {
-        drawWhole(canvas, m_thirteenthRune, static_cast<f32>(x + Layout::kThirteenthRune.x),
-                  static_cast<f32>(Layout::kThirteenthRune.y));
-    }
+    drawDreamcastBoxRunes(canvas, m_box, seat, figuresOf(box));
 }
 
 void LegendsDreamcastHudPainter::drawBossKeys(Canvas& canvas, usize seat,
