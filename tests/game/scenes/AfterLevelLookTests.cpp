@@ -89,8 +89,17 @@ TEST_CASE("the results and shop are Dark Legacy's own until another look is chos
     CHECK_FALSE(f.drewMarker());
     scene.close();
 
-    // An id no expansion offers is kept in the settings and drawn as Dark Legacy's.
+    // An id no expansion offers is kept in the settings and drawn as Dark Legacy's. The catalog,
+    // which builds its list afresh at each ask, is asked once.
     f.config.display.shopStyle = "future";
+    REQUIRE(f.open(scene));
+    CHECK(scene.lookId().empty());
+    CHECK(f.styles.opened.empty());
+    CHECK(f.styles.asks == 1);
+    scene.close();
+
+    // So is one offered but not usable on this installation.
+    f.config.display.shopStyle = "gone";
     REQUIRE(f.open(scene));
     CHECK(scene.lookId().empty());
     CHECK(f.styles.opened.empty());

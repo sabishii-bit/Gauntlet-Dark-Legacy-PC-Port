@@ -179,10 +179,14 @@ void AfterLevelScene::openLook(std::span<const PartyMember> party) {
         return;
     }
     const std::string& chosen = m_services->config->display.shopStyle;
-    // A look no installed expansion offers is kept in the settings and drawn as Dark Legacy's.
-    if (chosen == kDarkLegacyShopStyle ||
-        std::ranges::find(styles->offers(), chosen, &ShopStyleOffer::id) ==
-            styles->offers().end()) {
+    if (chosen == kDarkLegacyShopStyle) {
+        return;
+    }
+    // A look no installed expansion offers, or offers unusable, is kept in the settings and
+    // drawn as Dark Legacy's. The catalog looks on disk afresh at each ask: ask it once.
+    const auto offers = styles->offers();
+    const auto offered = std::ranges::find(offers, chosen, &ShopStyleOffer::id);
+    if (offered == offers.end() || !offered->usable) {
         return;
     }
     m_look = styles->open(chosen, *m_device, m_lender, party);

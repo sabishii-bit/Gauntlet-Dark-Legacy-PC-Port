@@ -73,9 +73,12 @@ private:
 class FakeShopStyles final : public game::ShopStyles {
 public:
     explicit FakeShopStyles(const u32& idleWaits) : m_idleWaits(idleWaits) {}
+    /** Each ask builds the list afresh, as the game's catalog does: a span from an earlier ask
+     * points at a list since freed. */
     std::span<const game::ShopStyleOffer> offers() override {
         ++asks;
-        return offered;
+        m_built = std::vector<game::ShopStyleOffer>(offered);
+        return m_built;
     }
     std::unique_ptr<game::ShopLook> open(std::string_view id, RenderDevice& /*device*/,
                                          game::DarkLegacyShopArt& /*darkLegacy*/,
@@ -98,6 +101,7 @@ public:
 
 private:
     const u32& m_idleWaits;
+    std::vector<game::ShopStyleOffer> m_built;
 };
 
 } // namespace gdl::test
