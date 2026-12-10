@@ -9,6 +9,7 @@
 
 #include "engine/codec/AdsAudio.h"
 #include "engine/codec/AviReader.h"
+#include "engine/codec/Mpeg1Video.h"
 #include "engine/codec/VqVideoDecoder.h"
 #include "engine/core/Types.h"
 #include "engine/render/Image.h"
@@ -26,16 +27,28 @@ struct MovieInfo {
     u32 audioChannels = 0;
 };
 
+/** A movie's sound kept apart from its picture: interleaved samples in [-1, 1]. */
+struct MovieSound {
+    u32 sampleRate = 0;
+    u32 channels = 0;
+    std::vector<f32> samples;
+
+    usize frames() const { return channels == 0 ? 0 : samples.size() / channels; }
+};
+
 /**
- * Drives a VQ movie in real time without touching the GPU or the sound card: demuxes the
- * file, decodes the frames that are due, and hands out audio samples as they arrive.
+ * Drives a movie in real time without touching the GPU or the sound card: reads the file,
+ * decodes the frames that are due, and hands out audio samples as they arrive. A movie is an
+ * AVI of VQ video with its sound inside, or an MPEG-1 video stream with its sound kept apart.
  */
 class MoviePlayback {
 public:
-    /** Opens a movie file; logs and returns false when it cannot be played. */
-    bool open(const std::filesystem::path& path);
+    /** Opens a movie file; logs and returns false when it cannot be played. `sound` is the
+     * whole sound of a movie that carries none itself, played once from the picture's start
+     * however long either lasts; a movie with its own sound ignores it. */
+    bool open(const std::filesystem::path& path, MovieSound sound = {});
     void close();
-    bool isOpen() const { return m_reader != nullptr; }
+    bool isOpen() const { return m_reader != nullptr || m_mpeg != nullptr; }
 
     const MovieInfo& info() const { return m_info; }
 
@@ -59,7 +72,11 @@ public:
 private:
     enum class AudioCoding : u8 { Unknown, Pcm, Ads };
 
+    void openAvi(const std::filesystem::path& path);
+    void openMpeg(const std::filesystem::path& path, MovieSound sound);
+    bool decodeFrame();
     void fillLookahead();
+    void queueSound();
     bool demuxNext();
     void queueAudio(std::span<const u8> data);
     void queuePcm(std::span<const u8> data);
@@ -68,6 +85,9 @@ private:
 
     std::unique_ptr<AviReader> m_reader;
     std::unique_ptr<VqVideoDecoder> m_decoder;
+    std::unique_ptr<Mpeg1VideoDecoder> m_mpeg;
+    MovieSound m_sound;  ///< the sound kept apart from an MPEG-1 picture
+    usize m_soundAt = 0; ///< how many of its samples have been handed out
     MovieInfo m_info;
     AviAudioFormat m_audioFormat;
     AudioCoding m_audioCoding = AudioCoding::Unknown;

@@ -16,6 +16,7 @@
 #include "engine/platform/Paths.h"
 
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
+#include "expansions/dreamcast/scenes/LegendsDreamcastMovies.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/n64/level/LegendsAdvice.h"
 #include "expansions/n64/level/LegendsUnlocks.h"
@@ -87,12 +88,28 @@ bool Gauntlet::openScenarioVisit(const ScenarioVisit& visit) {
             progress.add(LegendsRelic::Runestone, runestone);
         }
     }
-    return openLegendsMap(m_console,
-                          {.platform = found->first,
+    LegendsOpening opening{.platform = found->first,
                            .directory = found->second,
                            .party = std::move(party),
                            .left = visit.from.empty() ? std::nullopt : std::optional{visit.from},
-                           .ending = visit.ending});
+                           .ending = visit.ending};
+    // The Dreamcast's ending is its two movies, played before its Tower opens again.
+    MovieQueue movies;
+    if (visit.ending && found->first == LegendsPlatform::Dreamcast) {
+        for (MovieSource& movie :
+             legendsDreamcastEndingMovies(found->second.parent_path().parent_path())) {
+            movies.add(std::move(movie));
+        }
+    }
+    if (movies.empty()) {
+        return openLegendsMap(m_console, std::move(opening));
+    }
+    playMovies(std::move(movies), [this, opening = std::move(opening)] {
+        if (!openLegendsMap(m_console, opening)) {
+            log::error("Scenario: the Legends map did not open after its ending's movies");
+        }
+    });
+    return true;
 }
 
 bool Gauntlet::openGatewayWorld(u8 world) {
@@ -721,6 +738,9 @@ void Gauntlet::finishLegendsTravel() {
                                                  paths::utf8(completed->source.filename())};
         // Native bosses have already completed their own ceremony. Do not
         // dispatch the GameCube final-boss movie or completion-only shop route.
+        for (MovieSource& movie : completed->movies) {
+            journey.movies.add(std::move(movie));
+        }
         m_play->scene.suspendForImportedLevel(true);
         if (m_legendsSounds) {
             m_legendsSounds->setCategoryPaused(SoundCategory::Music, true);

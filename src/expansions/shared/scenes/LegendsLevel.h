@@ -21,6 +21,7 @@
 #include "expansions/shared/scenes/LegendsPreview.h"
 #include "game/bosses/LegendProfile.h"
 #include "game/level/ImportedLevel.h"
+#include "game/scenes/MovieScene.h"
 #include "game/widgets/DialoguePresentation.h"
 
 namespace gdl::game {
@@ -89,6 +90,9 @@ public:
      * to the Tower's ending, with no tally or shop between (game.bin state 0x14's realm 5
      * branch, e0045400). */
     bool endsCampaign() const;
+    /** The movies its game plays between this level, won, and the tally: the Dreamcast's
+     * ending after the Underworld's Skorne, none for any other level. */
+    std::vector<MovieSource> victoryMovies() const;
     Vec3 resolveMovement(const Vec3& from, const Vec3& to, f32 radius, f32 height) const override;
     void touchScenery(s32 player, const Vec3& from, const Vec3& to, f32 radius,
                       f32 height) override;

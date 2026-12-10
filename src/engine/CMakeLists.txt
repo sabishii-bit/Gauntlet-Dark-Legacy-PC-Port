@@ -104,6 +104,8 @@ add_library(engine STATIC
     codec/DspAdpcm.h
     codec/AdsAudio.h
     codec/AdsAudio.cpp
+    codec/Mpeg1Video.h
+    codec/Mpeg1Video.cpp
     codec/MoviePlayback.h
     codec/MoviePlayback.cpp
     audio/AudioStream.h

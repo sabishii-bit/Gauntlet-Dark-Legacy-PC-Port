@@ -1,0 +1,12 @@
+{
+  "screen": "tower",
+  "welcome": false,
+  "party": [
+    {"player": 0, "class": "WAR", "color": "YEL", "name": "LEGEND", "level": 99, "promotedLevel": 99,
+     "health": 9999, "powerups": [{"kind": 6, "flags": 65536, "strength": -1}]}
+  ],
+  "visit": {"map": "levelf2",
+            "obelisks": [0, 1, 2, 3, 4, 5, 6, 7, 8],
+            "runestones": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+            "shards": [1, 2, 3, 4, 5]}
+}

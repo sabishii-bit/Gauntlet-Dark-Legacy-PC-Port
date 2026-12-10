@@ -448,6 +448,25 @@ TEST_CASE("the shipped N64 ending scenarios open on the last fight and on the To
     CHECK(halo->strength < 0);
 }
 
+TEST_CASE("the shipped Dreamcast ending scenarios open on the last fight and on its ending",
+          "[game][scenario][visit]") {
+    const auto root = test::dataDirectory().parent_path() / "tests/scenarios";
+    const Scenario fight = Scenario::load(root / "legends-dreamcast-skorne.json");
+    REQUIRE(fight.visit);
+    CHECK(fight.visit->map == "levelf2");
+    CHECK(fight.visit->from.empty());
+    CHECK_FALSE(fight.visit->ending);
+
+    // The ending's movies play before the Tower the party comes back to.
+    const Scenario ending = Scenario::load(root / "legends-dreamcast-ending.json");
+    REQUIRE(ending.visit);
+    CHECK(ending.visit->map == "levelt1");
+    CHECK(ending.visit->from == "levelf2");
+    CHECK(ending.visit->ending);
+    // The Underworld's shard, the sixth, is the one its Skorne's fall gives.
+    CHECK(std::ranges::find(ending.visit->shards, 6) != ending.visit->shards.end());
+}
+
 TEST_CASE("a scenario describes a party, where it stands and whether it is welcomed",
           "[game][scenario]") {
     const Scenario scenario = Scenario::fromJson(R"({

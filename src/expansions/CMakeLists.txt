@@ -90,6 +90,7 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastArenaRocks.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastArena.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastBossCompletion.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastMovies.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsLevelBoss.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastBossCeremony.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/assets/LegendsDreamcastArchive.cpp"

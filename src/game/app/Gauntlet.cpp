@@ -494,7 +494,33 @@ void Gauntlet::updateAttract(f64 deltaSeconds, const SceneInput& sceneInput) {
     }
 }
 
+void Gauntlet::playMovies(MovieQueue movies, std::function<void()> then) {
+    m_movieRun = MovieRun{std::move(movies), std::move(then)};
+    // The game's own music waits for them.
+    m_sounds->setCategoryPaused(SoundCategory::Music, true);
+    updateMovieRun(0.0);
+}
+
+void Gauntlet::updateMovieRun(f64 deltaSeconds) {
+    GDL_VERIFY(m_movieRun.has_value(), "No movies are playing by themselves");
+    if (m_movieRun->movies.update(m_movie, deltaSeconds,
+                                  [this](const MovieSource& movie) { return startMovie(movie); })) {
+        return;
+    }
+    m_movieActive = false;
+    m_sounds->setCategoryPaused(SoundCategory::Music, false);
+    const std::function<void()> then = std::move(m_movieRun->then);
+    m_movieRun.reset();
+    if (then) {
+        then();
+    }
+}
+
 void Gauntlet::updateMovie(f64 deltaSeconds, const SceneInput& sceneInput) {
+    if (m_movieRun) {
+        updateMovieRun(deltaSeconds);
+        return;
+    }
     const MenuInput menu = sceneInput.movie();
     const bool toTitle = m_options.playMovie.empty() && m_attract.canSkipToTitle() && menu.start;
     const bool playing = !menu.start && !menu.select && m_movie.update(deltaSeconds);
@@ -1233,6 +1259,14 @@ void Gauntlet::updateJourney(f64 deltaSeconds, const SceneInput& sceneInput) {
     if (!journey.shown) {
         return;
     }
+    if (!journey.movies.empty()) {
+        journey.movieStarted = journey.movies.update(
+            m_movie, deltaSeconds, [this](const MovieSource& movie) { return startMovie(movie); });
+        if (journey.movieStarted) {
+            return;
+        }
+        m_movieActive = false;
+    }
     if (updateCompletion(deltaSeconds)) {
         return;
     }
@@ -1615,6 +1649,15 @@ bool Gauntlet::startMovie(std::string_view name) {
         return false;
     }
     if (!m_movie.open(renderDevice(), m_audio->mixer(), *file)) {
+        return false;
+    }
+    m_movieActive = true;
+    return true;
+}
+
+bool Gauntlet::startMovie(const MovieSource& movie) {
+    m_movie.setVolume(m_config.audio.masterVolume * m_config.audio.movieVolume);
+    if (!m_movie.open(renderDevice(), m_audio->mixer(), movie.picture, movie.sound)) {
         return false;
     }
     m_movieActive = true;

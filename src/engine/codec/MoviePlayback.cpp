@@ -1,13 +1,16 @@
 #include "engine/codec/MoviePlayback.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <exception>
+#include <utility>
 
 #include "engine/core/Error.h"
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 #include "engine/io/ByteReader.h"
+#include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
 namespace gdl {
@@ -26,47 +29,17 @@ constexpr f64 kMicrosecondsPerSecond = 1'000'000.0;
 
 } // namespace
 
-bool MoviePlayback::open(const std::filesystem::path& path) {
+bool MoviePlayback::open(const std::filesystem::path& path, MovieSound sound) {
     close();
     try {
-        m_reader = std::make_unique<AviReader>(path);
-        const AviHeader& header = m_reader->header();
-        const AviStream* video = nullptr;
-        const AviStream* audio = nullptr;
-        for (u32 i = 0; i < header.streams.size(); ++i) {
-            const AviStream& stream = header.streams[i];
-            if (stream.type == kVideoStreamType && video == nullptr) {
-                video = &stream;
-                m_videoStream = i;
-            } else if (stream.type == kAudioStreamType && audio == nullptr) {
-                audio = &stream;
-                m_audioStream = i;
-            }
-        }
-        if (video == nullptr || !video->video.has_value()) {
-            throw FormatError("movie has no video stream");
-        }
-        if (video->video->compression != kVqCodec) {
-            throw FormatError("movie video is not MVDV");
-        }
-
-        m_info = MovieInfo{};
-        m_info.width = video->video->width;
-        m_info.height = static_cast<u32>(std::abs(video->video->height));
-        m_info.frameCount = video->length != 0 ? video->length : header.totalFrames;
-        if (video->scale != 0 && video->rate != 0) {
-            m_info.framesPerSecond = static_cast<f64>(video->rate) / video->scale;
-        } else if (header.microSecondsPerFrame != 0) {
-            m_info.framesPerSecond = kMicrosecondsPerSecond / header.microSecondsPerFrame;
+        std::array<u8, 4> start{};
+        const bool mpeg =
+            FileStream{path}.read(start) == start.size() && Mpeg1VideoDecoder::startsStream(start);
+        if (mpeg) {
+            openMpeg(path, std::move(sound));
         } else {
-            throw FormatError("movie has no frame rate");
+            openAvi(path);
         }
-        if (audio != nullptr && audio->audio.has_value() && audio->audio->formatTag == kPcmFormat &&
-            audio->audio->channels > 0) {
-            m_audioFormat = *audio->audio;
-            m_info.hasAudio = true;
-        }
-        m_decoder = std::make_unique<VqVideoDecoder>(m_info.width, m_info.height);
     } catch (const std::exception& e) {
         log::warn("Cannot play {}: {}", paths::utf8(path), e.what());
         close();
@@ -75,7 +48,9 @@ bool MoviePlayback::open(const std::filesystem::path& path) {
 
     fillLookahead();
     const char* audioNote = "";
-    if (m_info.audioReady) {
+    if (m_mpeg && m_info.hasAudio) {
+        audioNote = ", sound kept apart";
+    } else if (m_info.audioReady) {
         audioNote = m_audioCoding == AudioCoding::Ads ? ", ADPCM audio" : ", PCM audio";
     }
     log::info("Movie {}: {}x{} @ {:.2f} fps, {} frames{}", paths::utf8(path.filename()),
@@ -83,9 +58,69 @@ bool MoviePlayback::open(const std::filesystem::path& path) {
     return true;
 }
 
+void MoviePlayback::openMpeg(const std::filesystem::path& path, MovieSound sound) {
+    m_mpeg = std::make_unique<Mpeg1VideoDecoder>(readFile(path));
+    m_info = MovieInfo{};
+    m_info.width = m_mpeg->width();
+    m_info.height = m_mpeg->height();
+    m_info.framesPerSecond = m_mpeg->framesPerSecond();
+    m_info.frameCount = m_mpeg->pictureCount();
+    if (sound.sampleRate != 0 && sound.channels != 0 && sound.frames() != 0) {
+        m_info.hasAudio = true;
+        m_info.audioReady = true;
+        m_info.audioSampleRate = sound.sampleRate;
+        m_info.audioChannels = sound.channels;
+        m_sound = std::move(sound);
+    }
+}
+
+void MoviePlayback::openAvi(const std::filesystem::path& path) {
+    m_reader = std::make_unique<AviReader>(path);
+    const AviHeader& header = m_reader->header();
+    const AviStream* video = nullptr;
+    const AviStream* audio = nullptr;
+    for (u32 i = 0; i < header.streams.size(); ++i) {
+        const AviStream& stream = header.streams[i];
+        if (stream.type == kVideoStreamType && video == nullptr) {
+            video = &stream;
+            m_videoStream = i;
+        } else if (stream.type == kAudioStreamType && audio == nullptr) {
+            audio = &stream;
+            m_audioStream = i;
+        }
+    }
+    if (video == nullptr || !video->video.has_value()) {
+        throw FormatError("movie has no video stream");
+    }
+    if (video->video->compression != kVqCodec) {
+        throw FormatError("movie video is not MVDV");
+    }
+
+    m_info = MovieInfo{};
+    m_info.width = video->video->width;
+    m_info.height = static_cast<u32>(std::abs(video->video->height));
+    m_info.frameCount = video->length != 0 ? video->length : header.totalFrames;
+    if (video->scale != 0 && video->rate != 0) {
+        m_info.framesPerSecond = static_cast<f64>(video->rate) / video->scale;
+    } else if (header.microSecondsPerFrame != 0) {
+        m_info.framesPerSecond = kMicrosecondsPerSecond / header.microSecondsPerFrame;
+    } else {
+        throw FormatError("movie has no frame rate");
+    }
+    if (audio != nullptr && audio->audio.has_value() && audio->audio->formatTag == kPcmFormat &&
+        audio->audio->channels > 0) {
+        m_audioFormat = *audio->audio;
+        m_info.hasAudio = true;
+    }
+    m_decoder = std::make_unique<VqVideoDecoder>(m_info.width, m_info.height);
+}
+
 void MoviePlayback::close() {
     m_reader.reset();
     m_decoder.reset();
+    m_mpeg.reset();
+    m_sound = MovieSound{};
+    m_soundAt = 0;
     m_info = MovieInfo{};
     m_audioFormat = AviAudioFormat{};
     m_audioCoding = AudioCoding::Unknown;
@@ -105,6 +140,9 @@ void MoviePlayback::close() {
 
 const Image& MoviePlayback::frame() const {
     static const Image kEmpty;
+    if (m_mpeg) {
+        return m_mpeg->frame();
+    }
     return m_decoder ? m_decoder->frame() : kEmpty;
 }
 
@@ -127,21 +165,7 @@ bool MoviePlayback::update(f64 deltaSeconds, std::optional<f64> audioSeconds) {
     const u32 due =
         std::min(static_cast<u32>(m_playTime * m_info.framesPerSecond), m_info.frameCount);
     u32 steps = 0;
-    while (m_decodedFrames < due && steps < kMaxFramesPerUpdate) {
-        fillLookahead();
-        if (m_pendingVideo.empty()) {
-            break;
-        }
-        const std::vector<u8> chunk = std::move(m_pendingVideo.front());
-        m_pendingVideo.pop_front();
-        try {
-            m_decoder->decode(chunk);
-        } catch (const FormatError& e) {
-            if (!m_reportedDecodeError) {
-                log::warn("Movie frame {} failed to decode: {}", m_decodedFrames, e.what());
-                m_reportedDecodeError = true;
-            }
-        }
+    while (m_decodedFrames < due && steps < kMaxFramesPerUpdate && decodeFrame()) {
         ++m_decodedFrames;
         m_frameChanged = true;
         ++steps;
@@ -154,12 +178,53 @@ bool MoviePlayback::update(f64 deltaSeconds, std::optional<f64> audioSeconds) {
     return !noMoreFrames || dueFrames < static_cast<f64>(m_decodedFrames);
 }
 
+bool MoviePlayback::decodeFrame() {
+    try {
+        if (m_mpeg) {
+            if (!m_mpeg->decodeNext()) {
+                m_endOfStream = true;
+                return false;
+            }
+            return true;
+        }
+        fillLookahead();
+        if (m_pendingVideo.empty()) {
+            return false;
+        }
+        const std::vector<u8> chunk = std::move(m_pendingVideo.front());
+        m_pendingVideo.pop_front();
+        m_decoder->decode(chunk);
+    } catch (const FormatError& e) {
+        // The frame before stays up in the place of one that cannot be read.
+        if (!m_reportedDecodeError) {
+            log::warn("Movie frame {} failed to decode: {}", m_decodedFrames, e.what());
+            m_reportedDecodeError = true;
+        }
+    }
+    return true;
+}
+
 void MoviePlayback::takeAudio(std::vector<f32>& out) {
     out.insert(out.end(), m_audio.begin(), m_audio.end());
     m_audio.clear();
 }
 
+void MoviePlayback::queueSound() {
+    const f64 ahead = (m_playTime + kAudioLookaheadSeconds) * m_sound.sampleRate;
+    const usize due = std::min(m_sound.frames(), static_cast<usize>(ahead)) * m_sound.channels;
+    if (due > m_soundAt) {
+        m_audio.insert(m_audio.end(),
+                       m_sound.samples.begin() + static_cast<std::ptrdiff_t>(m_soundAt),
+                       m_sound.samples.begin() + static_cast<std::ptrdiff_t>(due));
+        m_soundAt = due;
+    }
+}
+
 void MoviePlayback::fillLookahead() {
+    if (m_mpeg) {
+        queueSound();
+        return;
+    }
     while (!m_endOfStream &&
            (m_pendingVideo.size() < kVideoLookahead ||
             (m_info.hasAudio && m_audioQueuedSeconds < m_playTime + kAudioLookaheadSeconds))) {

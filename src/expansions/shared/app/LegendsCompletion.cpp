@@ -44,9 +44,12 @@ std::optional<LegendsCompletedTravel> completedLegendsTravel(const PlayScene& sc
     for (auto& member : party) {
         member.resultsCheckpoint.reset();
     }
-    return LegendsCompletedTravel{level->platform(), level->directory(),
+    return LegendsCompletedTravel{level->platform(),
+                                  level->directory(),
                                   level->directory().parent_path() / *level->destination(),
-                                  std::move(party), std::move(results)};
+                                  std::move(party),
+                                  std::move(results),
+                                  level->victoryMovies()};
 }
 
 std::vector<PartyMember> legendsCompletionParty(std::span<const PartyMember> completed,

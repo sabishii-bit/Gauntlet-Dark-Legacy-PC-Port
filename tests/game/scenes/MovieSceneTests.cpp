@@ -9,18 +9,22 @@
 #include "engine/app/Application.h"
 #include "engine/audio/AudioMixer.h"
 #include "engine/core/Types.h"
+#include "engine/io/File.h"
 #include "engine/math/Math.h"
 #include "engine/render/RenderDevice.h"
 #include "engine/render/RenderTypes.h"
 
 #include "FakeRenderDevice.h"
+#include "Mpeg1TestStream.h"
 #include "TestSupport.h"
 #include "game/scenes/MovieScene.h"
 
 namespace {
 
 using namespace gdl;
+using gdl::game::MovieQueue;
 using gdl::game::MovieScene;
+using gdl::game::MovieSource;
 
 class MovieProbe final : public Application {
 public:
@@ -124,6 +128,52 @@ TEST_CASE("movie volume controls decoded audio including mute changes and reopen
     }
     adjusted.close();
     reference.close();
+}
+
+TEST_CASE("queued movies play one after another, each to its end", "[game][movie][mpeg1]") {
+    const auto directory = test::scratchDirectory("movie-queue");
+    writeFile(directory / "first.m1v", test::mpeg1GreyRamp(3));
+    writeFile(directory / "second.m1v", test::mpeg1GreyRamp(5));
+    test::FakeRenderDevice device;
+    AudioMixer mixer{48000};
+    MovieScene scene;
+    std::vector<std::string> started;
+    const MovieQueue::Start start = [&](const MovieSource& movie) {
+        started.push_back(movie.picture.filename().string());
+        return scene.open(device, mixer, movie.picture, movie.sound);
+    };
+
+    MovieQueue queue;
+    CHECK(queue.empty());
+    CHECK_FALSE(queue.update(scene, 1.0 / 30.0, start));
+    queue.add({directory / "first.m1v", SoundClip{8000, 1, std::vector<f32>(800, 0.25f)}});
+    queue.add({directory / "missing.m1v", {}});
+    queue.add({directory / "second.m1v", {}});
+    CHECK(queue.size() == 3);
+
+    // Each movie opens on one update and its clock starts on the next; a movie that cannot
+    // be opened is passed over within the update its turn comes on.
+    std::vector<usize> ended; // the update each movie was last on
+    s32 updates = 0;
+    usize left = queue.size();
+    while (queue.update(scene, 1.0 / 30.0, start) && updates < 200) {
+        ++updates;
+        CHECK(scene.isOpen());
+        if (queue.size() != left) {
+            ended.push_back(static_cast<usize>(updates));
+            left = queue.size();
+        }
+    }
+    CHECK(started == std::vector<std::string>{"first.m1v", "missing.m1v", "second.m1v"});
+    CHECK(queue.empty());
+    CHECK_FALSE(scene.isOpen());
+    // Three frames at thirty a second, then five: neither is cut short nor held.
+    REQUIRE(ended.size() == 1);
+    CHECK(ended[0] >= 4);
+    CHECK(ended[0] <= 7);
+    CHECK(updates - static_cast<s32>(ended[0]) >= 5);
+    CHECK(updates - static_cast<s32>(ended[0]) <= 9);
+    CHECK_FALSE(queue.update(scene, 1.0 / 30.0, start));
 }
 
 } // namespace

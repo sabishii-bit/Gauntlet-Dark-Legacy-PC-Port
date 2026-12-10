@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/audio/AudioMixer.h"
 #include "engine/io/AssetLocator.h"
@@ -1009,6 +1010,28 @@ TEST_CASE("Dreamcast Chimera entrance cannot pre-arm the platform activation dea
     REQUIRE(engaged >= 0);
     // f32 sums of 1/60 first reach two seconds at 121 additions.
     CHECK(woke - engaged >= 121);
+}
+
+TEST_CASE("Only the Underworld's Skorne, once fallen, is followed by the Dreamcast ending's movies",
+          "[legends][dreamcast-boss-completion][dreamcast-movies][assets]") {
+    const auto [arena, movies] =
+        GENERATE(std::pair{"levelf2", usize{2}}, std::pair{"levele2", usize{0}},
+                 std::pair{"levelb6", usize{0}});
+    CAPTURE(arena);
+    const BossFixture fixture{arena};
+    auto party = bossParty();
+    fixture.level->initializeParty(party);
+    const auto* const boss = fixture.level->importedBoss();
+    REQUIRE(boss);
+    BossPlayers players{party, boss->position};
+    CHECK(fixture.level->victoryMovies().empty());
+    fixture.level->bossDefeated(boss->position, players.standing);
+    const auto found = fixture.level->victoryMovies();
+    REQUIRE(found.size() == movies);
+    if (movies == 2) {
+        CHECK(found[0].picture.filename() == "ENDWIN.M1V");
+        CHECK(found[1].picture.filename() == "GARM.M1V");
+    }
 }
 
 } // namespace

@@ -197,10 +197,16 @@ private:
     };
 
     bool startMovie(std::string_view name);
+    /** Starts a movie kept outside the game's own movie folder. */
+    bool startMovie(const MovieSource& movie);
+    /** Plays `movies` in order with no button ending them, then does `then`; at once when
+     * none of them can be played. */
+    void playMovies(MovieQueue movies, std::function<void()> then);
     bool startTitleScreen();
     void startNextAttractScreen();
     // Each screen's update reads its devices through the one SceneInput onUpdate makes.
     void updateMovie(f64 deltaSeconds, const SceneInput& sceneInput);
+    void updateMovieRun(f64 deltaSeconds);
     void updateAttract(f64 deltaSeconds, const SceneInput& sceneInput);
     bool updateIdle(f64 deltaSeconds);
     void updateTitle(f64 deltaSeconds, const SceneInput& sceneInput);
@@ -450,6 +456,8 @@ private:
             std::string levelName;
         };
         std::optional<Completion> completion;
+        /** Movies played in order before anything else of the journey, none of them skipped. */
+        MovieQueue movies;
         LevelRef destination;
         std::vector<PartyMember> party;
         PlayOptions options;
@@ -481,6 +489,12 @@ private:
     Canvas m_canvas;
     SmokeTestScene m_smokeTest;
     bool m_movieActive = false;
+    /** Movies playing by themselves, and what follows the last of them. */
+    struct MovieRun {
+        MovieQueue movies;
+        std::function<void()> then;
+    };
+    std::optional<MovieRun> m_movieRun;
     bool m_titleWarned = false;
 };
 

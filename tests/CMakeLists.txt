@@ -275,6 +275,7 @@ add_executable(tests
     engine/codec/VqVideoDecoderTests.cpp
     engine/codec/DspAdpcmTests.cpp
     engine/codec/AdsAudioTests.cpp
+    engine/codec/Mpeg1VideoTests.cpp
     engine/codec/MoviePlaybackTests.cpp
     engine/audio/AudioStreamTests.cpp
     engine/audio/AudioMixerTests.cpp
@@ -519,6 +520,7 @@ add_executable(tests
     expansions/dreamcast/hud/LegendsDreamcastHudPainterTests.cpp
     expansions/dreamcast/hud/LegendsDreamcastHudTextTests.cpp
     expansions/dreamcast/scenes/LegendsDreamcastTravelTests.cpp
+    expansions/dreamcast/scenes/LegendsDreamcastMoviesTests.cpp
     formats/GcTextureTests.cpp
     formats/FontFileTests.cpp
     formats/TextRomTests.cpp

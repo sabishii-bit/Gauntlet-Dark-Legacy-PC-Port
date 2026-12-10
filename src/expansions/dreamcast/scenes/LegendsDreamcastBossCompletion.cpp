@@ -3,6 +3,7 @@
 
 #include "engine/platform/Paths.h"
 
+#include "expansions/dreamcast/scenes/LegendsDreamcastMovies.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 
 namespace gdl::game {
@@ -52,6 +53,14 @@ void LegendsLevel::dreamcastBossDefeated(const Vec3& position, std::span<PlayerA
     }
     m_bossDefeated = true;
     trackBoss(std::nullopt);
+}
+
+std::vector<MovieSource> LegendsLevel::victoryMovies() const {
+    if (!m_dreamcastBoss || !m_bossDefeated ||
+        !legendsDreamcastEndsCampaign(m_dreamcastBoss->nativeKind)) {
+        return {};
+    }
+    return legendsDreamcastEndingMovies(m_directory.parent_path().parent_path());
 }
 
 } // namespace gdl::game

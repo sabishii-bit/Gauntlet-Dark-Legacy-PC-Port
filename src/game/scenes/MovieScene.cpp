@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "engine/core/Types.h"
 
@@ -13,12 +14,15 @@ constexpr f32 kMovieDepth = 0.5f;
 
 } // namespace
 
-bool MovieScene::open(RenderDevice& device, AudioMixer& mixer, const std::filesystem::path& file) {
-    return open(device, &mixer, file);
+bool MovieScene::open(RenderDevice& device, AudioMixer& mixer, const std::filesystem::path& file,
+                      SoundClip sound) {
+    return open(device, &mixer, file, std::move(sound));
 }
-bool MovieScene::open(RenderDevice& device, AudioMixer* mixer, const std::filesystem::path& file) {
+bool MovieScene::open(RenderDevice& device, AudioMixer* mixer, const std::filesystem::path& file,
+                      SoundClip sound) {
     close();
-    if (!m_playback.open(file)) {
+    if (!m_playback.open(file,
+                         MovieSound{sound.sampleRate, sound.channels, std::move(sound.samples)})) {
         return false;
     }
     const MovieInfo& info = m_playback.info();
@@ -88,6 +92,26 @@ void MovieScene::render(RenderDevice& device, const Mat4& projection, const Rect
     m_batch.clear();
     m_batch.rect(frame, kMovieDepth, Color::white());
     device.draw(m_batch, *m_texture, projection);
+}
+
+bool MovieQueue::update(MovieScene& scene, f64 deltaSeconds, const Start& start) {
+    while (!m_movies.empty()) {
+        if (m_playing) {
+            if (scene.update(deltaSeconds)) {
+                return true;
+            }
+            scene.close();
+            m_playing = false;
+            m_movies.pop_front();
+        } else if (start(m_movies.front())) {
+            // Its first frame is shown before its clock moves.
+            m_playing = true;
+            return true;
+        } else {
+            m_movies.pop_front();
+        }
+    }
+    return false;
 }
 
 } // namespace gdl::game

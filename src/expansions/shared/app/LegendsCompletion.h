@@ -10,6 +10,7 @@
 
 #include "expansions/shared/characters/LegendsProgress.h"
 #include "game/characters/Party.h"
+#include "game/scenes/MovieScene.h"
 
 namespace gdl::game {
 class PlayScene;
@@ -26,6 +27,7 @@ struct LegendsCompletedTravel {
     std::filesystem::path destination;
     std::vector<PartyMember> party;
     std::vector<LevelResults> results;
+    std::vector<MovieSource> movies; ///< played in order before the tally
 };
 
 /** Captures the real scene's cumulative results and records completion only on

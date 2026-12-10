@@ -51,7 +51,9 @@ struct ScenarioVisit {
     std::vector<s32> obelisks; ///< that game's obelisks every member holds, indexed from zero
     std::vector<s32> shards;   ///< and its shards
     std::vector<s32> runestones; ///< and its runestones
-    bool ending = false;         ///< that stage was the game's last, just won: its ending plays
+    /** That stage was the game's last, just won, and its ending plays: in its tower as that
+     * opens, or as movies before it does. */
+    bool ending = false;
 };
 
 /**
