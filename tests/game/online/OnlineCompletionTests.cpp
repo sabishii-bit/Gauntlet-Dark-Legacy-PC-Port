@@ -45,6 +45,8 @@ TEST_CASE("online completion selects only defeated final boss movies and final r
                   (defeated && kind == 44 ? ShopVisit::Completion : ShopVisit::Level));
             CHECK(route.arrivalWorld == static_cast<u32>(source.realmId));
             CHECK_FALSE(route.skippable);
+            // The results are told a boss's level, its boss defeated or not.
+            CHECK(route.bossLevel == (kind >= 0));
         }
     }
     source.realmId = -1;

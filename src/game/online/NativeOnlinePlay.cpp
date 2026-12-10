@@ -551,9 +551,9 @@ struct NativeOnlinePlay::Data {
         for (const auto& member : boundary->members) {
             results.push_back({member.player, received->totals[static_cast<usize>(member.player)]});
         }
-        const auto visit = completion.selection().visit;
+        const auto& route = completion.selection();
         if (!shop.open(*device, services, boundary->members, results, received->maxima,
-                       source->name, visit)) {
+                       source->name, route.visit, route.bossLevel)) {
             fail(Failure::Assets);
             return false;
         }

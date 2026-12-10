@@ -28,6 +28,7 @@ struct LegendsCompletedTravel {
     std::vector<PartyMember> party;
     std::vector<LevelResults> results;
     std::vector<MovieSource> movies; ///< played in order before the tally
+    bool bossLevel = false;          ///< the level left has a boss of its own
 };
 
 /** Captures the real scene's cumulative results and records completion only on

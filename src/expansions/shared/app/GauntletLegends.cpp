@@ -735,7 +735,7 @@ void Gauntlet::finishLegendsTravel() {
         journey.party = std::move(completed->party);
         journey.importedDestination =
             Journey::ImportedDestination{completed->platform, std::move(completed->destination)};
-        journey.completion = Journey::Completion{LevelCompletion{-1, false},
+        journey.completion = Journey::Completion{LevelCompletion::resultsOnly(completed->bossLevel),
                                                  std::move(completed->results),
                                                  {1000, 100, 1000},
                                                  paths::utf8(completed->source.filename())};

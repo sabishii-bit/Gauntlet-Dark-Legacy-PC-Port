@@ -24,6 +24,7 @@ public:
         ShopVisit visit = ShopVisit::Level;
         u32 arrivalWorld = 0;
         bool skippable = false;
+        bool bossLevel = false; ///< the level left was a boss's, as the results are told
     };
 
     OnlineCompletion() = default;

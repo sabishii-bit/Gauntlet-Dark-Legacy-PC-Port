@@ -188,6 +188,8 @@ TEST_CASE("Dreamcast Skorne chains retain approach results through the boss's fi
             boss.defeatBoss();
             const auto final = completedLegendsTravel(boss.scene);
             REQUIRE(final);
+            CHECK(final->bossLevel); // the results are told a boss's level
+            CHECK(LevelCompletion::resultsOnly(final->bossLevel).bossLevel());
             REQUIRE(final->results.size() == 1);
             REQUIRE(final->party.size() == 1);
             CHECK_FALSE(final->party[0].resultsCheckpoint);
@@ -271,6 +273,7 @@ TEST_CASE("Native level exits retain their results through piles and shopping",
             REQUIRE(completion->party.size() == 1);
             REQUIRE(completion->results.size() == 1);
             CHECK(completion->platform == platform);
+            CHECK_FALSE(completion->bossLevel);
             CHECK(completion->destination ==
                   fixture.native->directory().parent_path() / *fixture.native->destination());
             CHECK(completion->party[0].slot == 3);

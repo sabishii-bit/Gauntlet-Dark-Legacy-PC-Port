@@ -20,6 +20,14 @@ public:
           m_visit(defeated && completesGame(bossKind) ? ShopVisit::Completion : ShopVisit::Level),
           m_bossLevel(bossKind >= 0) {}
 
+    /** The results alone, for a level whose own rules have seen to its boss's fall: no movie
+     * and no completion visit, though the results are still told whether it was a boss's. */
+    static LevelCompletion resultsOnly(bool bossLevel) {
+        LevelCompletion flow{-1, false};
+        flow.m_bossLevel = bossLevel;
+        return flow;
+    }
+
     Stage stage() const { return m_stage; }
     /** Whether the level completed was a boss's. */
     bool bossLevel() const { return m_bossLevel; }

@@ -21,6 +21,7 @@ f32 movieVolume(const GameServices& services) {
 OnlineCompletion::Route OnlineCompletion::route(const LevelRef& source, s32 bossKind,
                                                 bool defeated) {
     Route result;
+    result.bossLevel = bossKind >= 0;
     if (const BossStage* stage = bossStageOf(bossKind);
         defeated && stage != nullptr && stage->finale.has_value()) {
         result.movie = stage->finale->movie;

@@ -49,7 +49,8 @@ std::optional<LegendsCompletedTravel> completedLegendsTravel(const PlayScene& sc
                                   level->directory().parent_path() / *level->destination(),
                                   std::move(party),
                                   std::move(results),
-                                  level->victoryMovies()};
+                                  level->victoryMovies(),
+                                  level->importedBoss() != nullptr};
 }
 
 std::vector<PartyMember> legendsCompletionParty(std::span<const PartyMember> completed,

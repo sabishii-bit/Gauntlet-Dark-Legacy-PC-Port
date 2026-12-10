@@ -84,7 +84,7 @@ TEST_CASE("only completed final bosses play ending movies before results and sav
             REQUIRE(flow.movie() == (movie ? (kind == 44 ? "victory" : "garm") : ""));
             REQUIRE(flow.visit() ==
                     (defeated && kind == 44 ? ShopVisit::Completion : ShopVisit::Level));
-            // The results are told a boss's level from any other (the Dreamcast look's text).
+            // The results are told whether the level left was a boss's.
             CHECK(flow.bossLevel() == (kind >= 0));
             if (movie) {
                 flow.advance(); // end of media OR missing media: never loop/replay or skip save
@@ -135,6 +135,20 @@ TEST_CASE("every boss code keeps its ending movie and results visit whether defe
         CHECK(abandoned.movie().empty());
         CHECK(abandoned.visit() == ShopVisit::Level);
         CHECK(abandoned.stage() == LevelCompletion::Stage::Results);
+    }
+}
+
+TEST_CASE("results alone play no movie and take no completion visit, but know a boss's level",
+          "[game][level-completion]") {
+    for (const bool boss : {false, true}) {
+        CAPTURE(boss);
+        LevelCompletion flow = LevelCompletion::resultsOnly(boss);
+        CHECK(flow.stage() == LevelCompletion::Stage::Results);
+        CHECK(flow.movie().empty());
+        CHECK(flow.visit() == ShopVisit::Level);
+        CHECK(flow.bossLevel() == boss);
+        flow.advance();
+        CHECK(flow.stage() == LevelCompletion::Stage::Characters);
     }
 }
 
