@@ -857,7 +857,8 @@ void LegendsDreamcastShopLook::drawEmptyPanel(ShopLookFrame& frame, s32 seat) co
     const auto column = static_cast<usize>(seat);
     const s32 x = kColumnX[column];
     picture(frame, std::format("S3_W{}", kColumnColours[column]), x, kStripY, kColumnWidth, 16);
-    picture(frame, std::format("S4_W{}", kColumnColours[column]), x, kPanelY, kColumnWidth, 64);
+    drawDreamcastPanelArt(frame.canvas, art(std::format("S4_W{}", kColumnColours[column])),
+                          static_cast<f32>(x));
 }
 
 void LegendsDreamcastShopLook::drawFallenPanel(ShopLookFrame& frame, const ShopLane& lane) const {
@@ -870,7 +871,8 @@ void LegendsDreamcastShopLook::drawFallenPanel(ShopLookFrame& frame, const ShopL
     const s32 x = kColumnX[*seat];
     const auto worn = static_cast<usize>(std::clamp(lane.member.save.color, 0, 3));
     picture(frame, std::format("S3_W{}", kColumnColours[worn]), x, kStripY, kColumnWidth, 16);
-    picture(frame, std::format("S4_W{}", kColumnColours[worn]), x, kPanelY, kColumnWidth, 64);
+    drawDreamcastPanelArt(frame.canvas, art(std::format("S4_W{}", kColumnColours[worn])),
+                          static_cast<f32>(x));
     m_small.text.draw(frame.canvas, -kColumnCentre[*seat], kInShopY,
                       frame.darkLegacy.words(LegendsDreamcastHudLayout::kInTowerText),
                       TextStyle{1.0f, kSeatInk[worn]});
@@ -929,7 +931,7 @@ void LegendsDreamcastShopLook::drawPanel(ShopLookFrame& frame, const ShopLookVie
     constexpr std::array<std::string_view, 4> kPanels{"S4_SHOP_YEL", "S4_SHOP_BLU", "S4_SHOP_RED",
                                                       "S4_SHOP_GREN"};
     picture(frame, std::format("S3_W{}", kColumnColours[worn]), x, kStripY, kColumnWidth, 16);
-    picture(frame, kPanels[worn], x, kPanelY, kColumnWidth, 64);
+    drawDreamcastPanelArt(frame.canvas, art(kPanels[worn]), static_cast<f32>(x));
     if (const Texture* const banner = m_banners[*seat]) {
         frame.canvas.draw(*banner,
                           Rect{static_cast<f32>(x), static_cast<f32>(kBannerNameY),

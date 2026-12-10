@@ -118,9 +118,9 @@ public:
     /** "BUY POWERUPS" (8c126c50) at the screen's middle, y 144, typed out over 120 ticks. */
     static constexpr s32 kBannerY = 144;
     static constexpr s32 kBannerTicks = 120;
-    /** The panel at a column's foot (FUN_8c0c08a0's mode 5): its strip and its picture. */
+    /** The strip over the panel at a column's foot (FUN_8c0c08a0's mode 5); the panel under it
+     * is drawn as the HUD draws its own (drawDreamcastPanelArt). */
     static constexpr s32 kStripY = 304;
-    static constexpr s32 kPanelY = 320;
     static constexpr s32 kBannerNameY = 20;
     /** The port's stats page: a word fitted in the room its figure leaves, four units short of
      * it, and the figure on a line of its own when the word would be smaller than this. */
