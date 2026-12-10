@@ -7,6 +7,7 @@
 #include <format>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -45,9 +46,13 @@ constexpr Color kWhite = Color::rgba(248, 248, 248);
 constexpr std::array<Color, 3> kRunning{Color::rgba(255, 192, 0), Color::rgba(255, 96, 64),
                                         Color::rgba(160, 160, 255)};
 constexpr std::array<Color, 3> kRowInk{kGold, kKills, kExperience};
-/** FUN_e0814240's prim colours of the waiting panel's glow, by costume colour (e081c780). */
-constexpr std::array<Color, 4> kGlowInk{Color::rgba(255, 255, 64), Color::rgba(64, 64, 255),
-                                        Color::rgba(255, 64, 64), Color::rgba(64, 255, 64)};
+/** The waiting panel's glow colours by costume colour, the prim and env pair FUN_e0814240
+ * gives (jump table e081c780): the prim opaque, the env clear. */
+constexpr std::array<Color, 4> kGlowPrim{Color::rgba(255, 255, 64), Color::rgba(64, 64, 255),
+                                         Color::rgba(255, 64, 64), Color::rgba(64, 255, 64)};
+constexpr std::array<Color, 4> kGlowEnv{Color::rgba(255, 255, 0, 0), Color::rgba(0, 0, 255, 0),
+                                        Color::rgba(255, 0, 0, 0), Color::rgba(0, 255, 0, 0)};
+constexpr std::string_view kGlow = "FACE_GLOW";
 /** The waiting panel's glow and portrait stand at (3, 13) of the panel (e080a3b4). */
 constexpr f32 kWaitingX = 3;
 constexpr f32 kWaitingY = 13;
@@ -283,6 +288,25 @@ Color LegendsN64ShopLook::runningInk(usize heap, s32 total, s32 counted) {
     return fiveBit(Color::rgba(blend(target.r), blend(target.g), blend(target.b)));
 }
 
+std::vector<u8> LegendsN64ShopLook::glowPixels(std::span<const u8> intensity, s32 colour) {
+    const auto at =
+        static_cast<usize>(std::clamp(colour, 0, static_cast<s32>(kGlowPrim.size()) - 1));
+    const Color prim = kGlowPrim.at(at);
+    const Color env = kGlowEnv.at(at);
+    const auto mix = [](u8 from, u8 to, u8 amount) {
+        return static_cast<u8>(from + ((to - from) * amount + 127) / 255);
+    };
+    std::vector<u8> pixels(intensity.size());
+    for (usize texel = 0; texel + 3 < intensity.size(); texel += 4) {
+        const u8 amount = intensity[texel];
+        pixels[texel] = mix(env.r, prim.r, amount);
+        pixels[texel + 1] = mix(env.g, prim.g, amount);
+        pixels[texel + 2] = mix(env.b, prim.b, amount);
+        pixels[texel + 3] = static_cast<u8>(prim.a * amount / 255);
+    }
+    return pixels;
+}
+
 u8 LegendsN64ShopLook::rowTransparency(s32 total, s32 counted, bool counting) {
     if (!counting || total <= 0) {
         return 0;
@@ -307,6 +331,14 @@ void LegendsN64ShopLook::loadBank(RenderDevice& device, const std::filesystem::p
             m_art.add(std::format("{}:{}", prefix, name),
                       uploadHudTexture(device, picture.image.width, picture.image.height,
                                        picture.image.pixels));
+            if (prefix == "pile" && name == kGlow) {
+                // The blitter mixes the glow's colours by its intensity: one picture a colour.
+                for (s32 colour = 0; colour < static_cast<s32>(kGlowPrim.size()); ++colour) {
+                    m_art.add(std::format("pile:{}_{}", kGlow, colour),
+                              uploadHudTexture(device, picture.image.width, picture.image.height,
+                                               glowPixels(picture.image.pixels, colour)));
+                }
+            }
         }
     }
 }
@@ -769,11 +801,11 @@ void LegendsN64ShopLook::drawWaiting(ShopLookFrame& frame, const ShopLane& lane)
     // (FUN_e0814564); a class the N64 has no portrait of shows the glow alone.
     const f32 x = static_cast<f32>(*seat * kPanelWidth) + kWaitingX;
     const s32 colour = colourOf(lane);
-    if (const Texture* const glow = art("pile:FACE_GLOW")) {
+    if (const Texture* const glow = art(std::format("pile:{}_{}", kGlow, colour))) {
         frame.canvas.draw(
             *glow,
             Rect{x, kWaitingY, static_cast<f32>(glow->width()), static_cast<f32>(glow->height())},
-            kGlowInk.at(static_cast<usize>(colour)));
+            Color::white());
     }
     if (const auto portrait = legendsN64WaitingPortrait(lane.member.save.character, colour)) {
         picture(frame, std::format("pile:{}", *portrait), x, kWaitingY);

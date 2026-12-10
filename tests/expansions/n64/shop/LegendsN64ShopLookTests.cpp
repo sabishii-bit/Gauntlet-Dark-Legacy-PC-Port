@@ -165,6 +165,21 @@ TEST_CASE("the N64 tally's line runs from white to its heap's colour, and its ro
     CHECK(Look::rowTransparency(0, 0, true) == 0);
 }
 
+TEST_CASE("the N64 waiting panel's glow mixes its env toward its prim by face_glow's intensity",
+          "[legends][n64-shop-look]") {
+    // (PRIM - ENV) * I + ENV, alpha PRIM_A * I (FUN_e0015438 with flag 0x10; FUN_e0814240's
+    // pairs): saturated wherever the glow is, as clear as it is faint.
+    const std::vector<u8> texels{137, 137, 137, 137, 0, 0, 0, 0, 255, 255, 255, 255};
+    CHECK(Look::glowPixels(texels, 0) ==
+          std::vector<u8>{255, 255, 34, 137, 255, 255, 0, 0, 255, 255, 64, 255});
+    CHECK(Look::glowPixels(texels, 1) ==
+          std::vector<u8>{34, 34, 255, 137, 0, 0, 255, 0, 64, 64, 255, 255});
+    CHECK(Look::glowPixels(texels, 2) ==
+          std::vector<u8>{255, 34, 34, 137, 255, 0, 0, 0, 255, 64, 64, 255});
+    CHECK(Look::glowPixels(texels, 3) ==
+          std::vector<u8>{34, 255, 34, 137, 0, 255, 0, 0, 64, 255, 64, 255});
+}
+
 std::filesystem::path n64RootOrSkip() {
     const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";
     if (!std::filesystem::is_regular_file(root / "shop/objects.wad") ||
@@ -718,12 +733,15 @@ TEST_CASE("a seat done with the N64 shop waits on its class's portrait over its 
     f.selectUntil(0, ShopPhase::Inventory);
     f.selectUntil(0, ShopPhase::Done);
     const auto quads = f.frame();
-    // face_glow in yellow's prim colour, then WYEL over it, at (3, 13) (FUN_e0814324,
-    // FUN_e0814564); seat 2 still shops.
-    const auto glow = Fixture::drawn(quads, Fixture::picture(f.piles, "FACE_GLOW"));
+    // face_glow mixed in yellow, then WYEL over it, at (3, 13) (FUN_e0814324, FUN_e0814564);
+    // seat 2 still shops.
+    const Image& intensity = Fixture::picture(f.piles, "FACE_GLOW");
+    const Image yellow{intensity.width, intensity.height, Look::glowPixels(intensity.pixels, 0)};
+    CHECK(Fixture::drawn(quads, intensity).empty());
+    const auto glow = Fixture::drawn(quads, yellow);
     REQUIRE(glow.size() == 1);
     test::checkRect(glow[0].area, {3, 13, 98, 94});
-    CHECK(glow[0].color == Color::rgba(255, 255, 64));
+    CHECK(glow[0].color == Color::white());
     const auto portrait = Fixture::drawn(quads, Fixture::picture(f.piles, "WYEL"));
     REQUIRE(portrait.size() == 1);
     test::checkRect(portrait[0].area, {3, 13, 98, 94});

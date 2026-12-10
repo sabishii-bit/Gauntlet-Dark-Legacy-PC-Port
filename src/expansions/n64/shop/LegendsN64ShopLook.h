@@ -128,6 +128,12 @@ public:
     /** The tally's running line's ink for heap `heap`: from white to the heap's colour as
      * `counted` of `total` is counted, the colour itself for nothing to count (FUN_e0814a38). */
     static Color runningInk(usize heap, s32 total, s32 counted);
+    /** The waiting panel's glow in costume colour `colour` (yellow, blue, red, green) from
+     * face_glow's I8 texels `intensity`, RGBA with R = G = B = A: the env colour mixed toward
+     * the prim by the intensity, as clear as the intensity is faint. game.bin's blitter
+     * (FUN_e0015438) draws an I texture with the sprite flag 0x10 that FUN_e080dfb0 sets on it
+     * by (PRIM - ENV) * TEX0 + ENV, alpha PRIM_A * TEX0, blended over what is under it. */
+    static std::vector<u8> glowPixels(std::span<const u8> intensity, s32 colour);
     /** A tally row's transparency: opaque before its count and after, fading in as it counts
      * (FUN_e0814b9c). */
     static u8 rowTransparency(s32 total, s32 counted, bool counting);
