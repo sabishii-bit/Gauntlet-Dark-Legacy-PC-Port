@@ -13,9 +13,11 @@
 #include "engine/core/Strings.h"
 #include "engine/io/AssetLocator.h"
 #include "engine/io/File.h"
+#include "engine/ui/Canvas.h"
 
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "expansions/dreamcast/hud/LegendsDreamcastHudLayout.h"
+#include "expansions/dreamcast/hud/LegendsDreamcastPlayerBox.h"
 #include "expansions/shared/formats/LegendsMap.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
 #include "expansions/shared/shop/LegendsTally.h"
@@ -41,22 +43,26 @@ constexpr s32 kSmallSpace = 8;
 constexpr s32 kScoreSpace = 9;
 constexpr s32 kLargeSpace = 16;
 constexpr s32 kTallySpace = 12;
-constexpr s32 kStatSpace = 9;
+constexpr s32 kStatSpace = 8; ///< FUN_8c072100("shop_att9", 8) at 8c0d8f72
 /** Table 8c14bb98: the ink of the figures at a column's foot, by the colour its player wears. */
 constexpr std::array<Color, 4> kSeatInk{Color::rgba(255, 255, 128), Color::rgba(135, 206, 235),
                                         Color::rgba(255, 192, 224), Color::rgba(128, 255, 128)};
-/** The plates' lettering: black edged with gold, and red on orange while a row is traded. */
-constexpr Color kPlateInk = Color::rgba(16, 12, 8);
-constexpr Color kPlateEdge = Color::rgba(214, 160, 44);
-constexpr Color kTradedInk = Color::rgba(214, 28, 16);
-constexpr Color kTradedEdge = Color::rgba(255, 150, 20);
-/** Where a row's parts stand in its 128 columns, as the Dreamcast's plates lay theirs out. */
-constexpr s32 kRowIconX = 12;
-constexpr s32 kRowIconSize = 24;
-constexpr s32 kRowTextX = 39;
-constexpr s32 kRowRight = 99;
-constexpr f32 kRowScale = 0.36f;
-constexpr f32 kRowSmallScale = 0.3f;
+/** The plates' lettering, as measured on SHP_KEY and SHP_KEY_ACT: dark brown edged with
+ * amber, and red edged with orange while a row is bought. */
+constexpr Color kPlateInk = Color::rgba(45, 25, 0);
+constexpr Color kPlateEdge = Color::rgba(185, 110, 2);
+constexpr Color kTradedInk = Color::rgba(150, 20, 0);
+constexpr Color kTradedEdge = Color::rgba(205, 80, 5);
+/** A name's lines on a plate: their size and each line's top, for one, two or three lines. */
+struct PlateLines {
+    f32 scale = 0;
+    std::array<s32, 3> tops{};
+};
+constexpr std::array<PlateLines, 3> kPlateLines{{
+    {.scale = 0.40f, .tops = {9, 0, 0}},
+    {.scale = 0.31f, .tops = {3, 13, 0}},
+    {.scale = 0.26f, .tops = {2, 10, 18}},
+}};
 /** The stat words at a column's foot (8c0ba2c4, 8c0c11c6) and their figures (8c0c0fa6). */
 constexpr std::array<std::string_view, 4> kStatWords{"S4_STRNGTH", "S4_SPEED", "S4_ARMOR",
                                                      "S4_MAGIC"};
@@ -71,6 +77,13 @@ constexpr s32 kKeyY = 325;
 constexpr s32 kPotionY = 347;
 constexpr s32 kCountX = 18;
 constexpr s32 kInShopY = 344;
+/** A column's room for a line of the tally's hand: from its inset to its figures' edge. */
+constexpr s32 kLineRoom = LegendsDreamcastShopLook::kValueRight[0] -
+                          LegendsDreamcastShopLook::kColumnX[0] -
+                          LegendsDreamcastShopLook::kTallyInset;
+/** How far a word's size is stepped down to fit its room. */
+constexpr f32 kFitStep = 0.01f;
+constexpr f32 kLeastFit = 0.05f;
 /** The shop rows a stat word shimmers for: Dark Legacy's strength, speed, armor and magic. */
 constexpr std::array<s32, 4> kStatItemTypes{5, 6, 7, 8};
 /** Table 8c14bd20: the potion picture by the potion's kind. */
@@ -98,6 +111,30 @@ Color withTransparency(Color color, u8 transparency) {
     return color.withAlpha(static_cast<u8>(255 - transparency));
 }
 
+/** Whether `item` is the way out of the shop, a word alone on its plate. */
+bool wayOut(const ShopItem& item) {
+    return item.type == ShopItem::kExit || item.texture.empty() || item.price <= 0;
+}
+
+/** `text` without the spaces about it. */
+std::string_view trimmed(std::string_view text) {
+    const auto first = text.find_first_not_of(' ');
+    if (first == std::string_view::npos) {
+        return {};
+    }
+    return text.substr(first, text.find_last_not_of(' ') - first + 1);
+}
+
+/** The largest size from `most` down at which `text` measures within `room`. */
+f32 fittedScale(const LegendsDreamcastShopLook::Measure& measure, std::string_view text, s32 room,
+                f32 most) {
+    f32 scale = most;
+    while (scale > kLeastFit && measure(text, scale) > room) {
+        scale -= kFitStep;
+    }
+    return std::max(scale, kLeastFit);
+}
+
 /** The seat a lane is shown in, when it is one of the four. */
 std::optional<usize> seatOf(const ShopLane& lane) {
     const s32 seat = lane.member.player;
@@ -109,12 +146,15 @@ LegendsTallyLines tallyLines(const LevelTally& tally) {
     return legendsTallyLines(tally, LegendsDreamcastShopLook::tallyWeights(tally.results().totals));
 }
 
+/** The eight places about a letter its edge is drawn at, as the plates' rims go round. */
+constexpr std::array<std::pair<s32, s32>, 8> kEdgeOffsets{
+    {{-1, 0}, {1, 0}, {0, -1}, {0, 1}, {-1, -1}, {1, -1}, {-1, 1}, {1, 1}}};
+
 /** Text with an edge of another colour, as the plates' lettering is drawn. */
 void edged(Canvas& canvas, const TextPainter& text, s32 x, s32 y, std::string_view value, f32 scale,
            Color ink, Color edge) {
     const s32 left = text.leftEdge(x, value, scale);
-    for (const auto& [dx, dy] :
-         {std::pair{-1, 0}, std::pair{1, 0}, std::pair{0, -1}, std::pair{0, 1}}) {
+    for (const auto& [dx, dy] : kEdgeOffsets) {
         text.draw(canvas, left + dx, y + dy, value, TextStyle{scale, edge});
     }
     text.draw(canvas, left, y, value, TextStyle{scale, ink});
@@ -126,9 +166,22 @@ std::string_view LegendsDreamcastShopLook::id() const {
     return kLegendsDreamcastHudStyle;
 }
 
-f32 LegendsDreamcastShopLook::pileRise(f32 rows) {
-    const f32 span = LevelTally::kMaxHeight - LevelTally::kInitialHeight;
-    return std::clamp((rows - LevelTally::kInitialHeight) / span, 0.0f, 1.0f) * kPileRows;
+LegendsDreamcastShopLook::Foot LegendsDreamcastShopLook::footOf(const ShopLane& lane) {
+    if (lane.member.fallen) {
+        return Foot::Fallen;
+    }
+    // Leaving the shop ends a seat's shopping there and then (FUN_8c0d9a00 sets its state to 8):
+    // Dark Legacy's stats and inventory pages after Exit are that seat's.
+    switch (lane.phase) {
+    case ShopPhase::Tally:
+    case ShopPhase::BeforeStats:
+    case ShopPhase::Shopping: return Foot::Shop;
+    case ShopPhase::AfterStats:
+    case ShopPhase::Inventory:
+    case ShopPhase::FinalStats:
+    case ShopPhase::Done: return Foot::Finished;
+    }
+    return Foot::Finished;
 }
 
 f32 LegendsDreamcastShopLook::tallyPileRise(s32 counted, usize pile) {
@@ -160,24 +213,127 @@ u8 LegendsDreamcastShopLook::rowTransparency(f32 y, u8 base) {
     return static_cast<u8>(std::clamp(transparency, 0.0f, 255.0f));
 }
 
-s32 LegendsDreamcastShopLook::windowTop(s32 top, s32 before, s32 cursor, s32 count) {
+s32 LegendsDreamcastShopLook::windowTop(s32 top, s32 before, s32 cursor, s32 count, bool atOnce) {
     const s32 last = std::max(count - kRowsShown, 0);
-    if (std::abs(cursor - before) > 1) {
+    if (atOnce) {
         // A wrap or a pick by the mouse: the window is put about the row at once.
         return std::clamp(cursor - kRowsShown / 2, 0, last);
     }
-    if (cursor > before && before - top > 2 && top < last) {
-        ++top;
-    } else if (cursor < before && before - top <= 3 && top > 0) {
-        --top;
-    }
-    const s32 row = cursor - top;
-    if (row > kRowsShown - 1) {
-        top += row - (kRowsShown - 1);
-    } else if (row < 0) {
-        top = cursor;
+    // A press that passed rows the seat cannot choose moves the window a row for each.
+    const s32 way = cursor > before ? 1 : -1;
+    for (s32 from = before; from != cursor; from += way) {
+        const s32 to = from + way;
+        if (to > from && from - top > 2 && top < last) {
+            ++top;
+        } else if (to < from && from - top <= 3 && top > 0) {
+            --top;
+        }
+        const s32 row = to - top;
+        if (row > kRowsShown - 1) {
+            top += row - (kRowsShown - 1);
+        } else if (row < 0) {
+            top = to;
+        }
+        top = std::clamp(top, 0, last);
     }
     return std::clamp(top, 0, last);
+}
+
+bool LegendsDreamcastShopLook::movedAtOnce(std::span<const ShopItem> items, const ShopLane& lane,
+                                           s32 before, s32 cursor) {
+    const auto count = static_cast<s32>(items.size());
+    if (before < 0 || cursor < 0 || before >= count || cursor >= count) {
+        return true;
+    }
+    for (s32 row = std::min(before, cursor) + 1; row < std::max(before, cursor); ++row) {
+        if (lane.selectable(items[static_cast<usize>(row)])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool LegendsDreamcastShopLook::rowTraded(const ShopLane& lane, usize row) {
+    return row == lane.flashRow && lane.flashTicks > ShopLane::kFlashTicks - kTradeFlashTicks;
+}
+
+f32 LegendsDreamcastShopLook::shopPileStep(f32 shown, f32 target, f32 ticks) {
+    const f32 step = kShopPilePerTick * ticks;
+    return shown < target ? std::min(shown + step, target) : std::max(shown - step, target);
+}
+
+bool LegendsDreamcastShopLook::bannerWanted(std::span<const ShopLane> lanes,
+                                            std::span<const ShopItem> items) {
+    bool anyone = false;
+    for (const ShopLane& lane : lanes) {
+        if (footOf(lane) != Foot::Shop) {
+            continue;
+        }
+        anyone = true;
+        // Dark Legacy's rows stand for the Dreamcast's test of the cheapest price
+        // (FUN_8c0d7c00): a seat that can buy nothing holds the banner back.
+        const bool buys = std::ranges::any_of(
+            items, [&](const ShopItem& item) { return !wayOut(item) && lane.selectable(item); });
+        if (lane.phase != ShopPhase::Shopping || !buys) {
+            return false;
+        }
+    }
+    return anyone;
+}
+
+LegendsDreamcastShopLook::StatsRowFit
+LegendsDreamcastShopLook::fitStatsRow(const Measure& measure, std::string_view word,
+                                      std::string_view figure) {
+    const s32 room = kLineRoom - measure(figure, kTallyScale) - kStatsGap;
+    const f32 beside = fittedScale(measure, word, room, kTallyScale);
+    if (beside >= kLeastStatsScale) {
+        return {.scale = beside, .ownLine = false};
+    }
+    return {.scale = fittedScale(measure, word, kLineRoom, kTallyScale), .ownLine = true};
+}
+
+Rect LegendsDreamcastShopLook::inventoryArea(const Rect& area, s32 columnX) {
+    const auto left = static_cast<f32>(columnX);
+    return {left + (area.x - left) * kInventoryScale, area.y * kInventoryScale,
+            area.width * kInventoryScale, area.height * kInventoryScale};
+}
+
+std::vector<std::string> LegendsDreamcastShopLook::nameLines(std::string_view description,
+                                                             const Measure& measure, s32 room) {
+    std::vector<std::string> lines;
+    for (std::string_view rest = description; !rest.empty();) {
+        const auto end = rest.find('\n');
+        if (const std::string_view line = trimmed(rest.substr(0, end)); !line.empty()) {
+            lines.emplace_back(line);
+        }
+        if (end == std::string_view::npos) {
+            break;
+        }
+        rest.remove_prefix(end + 1);
+    }
+    if (lines.size() != 1) {
+        return lines;
+    }
+    const std::string one = lines.front();
+    const s32 width = measure(one, kPlateLines[0].scale);
+    if (width <= 0 || static_cast<f32>(room) / static_cast<f32>(width) >= kNameBreakSqueeze) {
+        return lines;
+    }
+    // Broken at the space nearest its middle, as the plates' two-line names are.
+    usize best = std::string::npos;
+    for (usize at = one.find(' '); at != std::string::npos; at = one.find(' ', at + 1)) {
+        const auto middle = one.size() / 2;
+        if (best == std::string::npos ||
+            std::abs(static_cast<s64>(at) - static_cast<s64>(middle)) <
+                std::abs(static_cast<s64>(best) - static_cast<s64>(middle))) {
+            best = at;
+        }
+    }
+    if (best == std::string::npos) {
+        return lines;
+    }
+    return {std::string{trimmed(std::string_view{one}.substr(0, best))},
+            std::string{trimmed(std::string_view{one}.substr(best + 1))}};
 }
 
 void LegendsDreamcastShopLook::loadFont(const std::filesystem::path& file, std::string_view name,
@@ -241,15 +397,25 @@ bool LegendsDreamcastShopLook::load(RenderDevice& device, const std::filesystem:
             }
         }
     }
-    for (const std::string_view name :
-         {"SHP_GOLD", "SHP_BONES", "SHP_EXP", "SHP_SCROLL_TOP", "SHP_SCROLL_BOT",
-          "SHP_SCROLL_TOPFLAP", "S3_LOWR_BORDR", "SHP_BORDER_BOT", "SELECT_BOARDER"}) {
+    for (const std::string_view name : {"SHP_GOLD", "SHP_BONES", "SHP_EXP", "SHP_SCROLL_TOP",
+                                        "SHP_SCROLL_BOT", "SHP_SCROLL_TOPFLAP", "S3_LOWR_BORDR",
+                                        "SHP_BORDER_BOT", "SELECT_BOARDER", "S3_MID", "S4_MID"}) {
         if (art(name) == nullptr) {
             throw FormatError(std::format("the shop set has no {}", name));
         }
     }
-    // A seat's class name is in its own costume's bank (FUN_8c0c08a0); a class the Dreamcast
-    // has none of goes without.
+    // The play box a seat shows once it has left the shop, from the static set.
+    m_box = LegendsDreamcastBoxArt::of([&](std::string_view name) {
+        const Texture* const picture = art(name);
+        if (picture == nullptr) {
+            throw FormatError(std::format("the static set has no {}", name));
+        }
+        return picture;
+    });
+    m_box.small = &m_small.text;
+    m_box.score = &m_score.text;
+    // A seat's class name and its play box's panel are in its own costume's bank
+    // (FUN_8c0c08a0); a class the Dreamcast has none of goes without.
     for (const PartyMember& member : party) {
         const s32 seat = member.player;
         const s32 color = member.save.color;
@@ -275,8 +441,17 @@ bool LegendsDreamcastShopLook::load(RenderDevice& device, const std::filesystem:
                                                 banner->image.pixels));
                 m_banners.at(static_cast<usize>(seat)) = art(key);
             }
+            const auto colour = dreamcastPanelColour(color);
+            if (const auto* panel =
+                    colour ? pictureIn(bank, std::format("BTMBK_{}", *colour)) : nullptr) {
+                const std::string key = std::format("panel:{}", seat);
+                m_art.add(key, uploadHudTexture(device, panel->image.width, panel->image.height,
+                                                panel->image.pixels));
+                m_panels.at(static_cast<usize>(seat)) = art(key);
+            }
         } catch (const std::exception& error) {
-            log::warn("Dreamcast shop: {}: {}; its name is left out", folder, error.what());
+            log::warn("Dreamcast shop: {}: {}; its name and panel are left out", folder,
+                      error.what());
         }
     }
     return true;
@@ -388,6 +563,47 @@ void LegendsDreamcastShopLook::drawTallyLines(ShopLookFrame& frame, const ShopLa
     drawContinue(frame, lane, kExperienceY + 20);
 }
 
+s32 LegendsDreamcastShopLook::plateWidth(std::string_view text, f32 scale) const {
+    const f32 small = static_cast<f32>(m_large.text.lineHeight(scale)) /
+                      static_cast<f32>(std::max(m_small.text.lineHeight(1.0f), 1));
+    s32 width = 0;
+    for (const char letter : text) {
+        const std::string_view one{&letter, 1};
+        const bool large =
+            letter == ' ' || m_large.glyphs.glyph(static_cast<u8>(letter)) != nullptr;
+        width += large ? m_large.text.measure(one, scale) : m_small.text.measure(one, small);
+    }
+    return width;
+}
+
+void LegendsDreamcastShopLook::letterPlate(Canvas& canvas, s32 left, s32 top, std::string_view text,
+                                           f32 scale, f32 squeeze, Color ink, Color edge) const {
+    // FONT32 has no colon or hyphen: those are 8hi_fonts5's, as tall as the line.
+    const f32 small = static_cast<f32>(m_large.text.lineHeight(scale)) /
+                      static_cast<f32>(std::max(m_small.text.lineHeight(1.0f), 1));
+    const CanvasFrame squeezed(
+        canvas, glm::scale(glm::translate(Mat4{1.0f}, Vec3{static_cast<f32>(left),
+                                                           static_cast<f32>(top), 0.0f}),
+                           Vec3{squeeze, 1.0f, 1.0f}));
+    const auto pass = [&](Color color, s32 dx, s32 dy) {
+        s32 x = 0;
+        for (const char letter : text) {
+            const std::string_view one{&letter, 1};
+            if (letter == ' ' || m_large.glyphs.glyph(static_cast<u8>(letter)) != nullptr) {
+                m_large.text.draw(canvas, x + dx, dy, one, TextStyle{scale, color});
+                x += m_large.text.measure(one, scale);
+            } else {
+                m_small.text.draw(canvas, x + dx, dy, one, TextStyle{small, color});
+                x += m_small.text.measure(one, small);
+            }
+        }
+    };
+    for (const auto& [dx, dy] : kEdgeOffsets) {
+        pass(edge, dx, dy);
+    }
+    pass(ink, 0, 0);
+}
+
 void LegendsDreamcastShopLook::drawRow(ShopLookFrame& frame, const ShopLane& lane,
                                        const ShopItem& item, s32 y, u8 transparency,
                                        bool traded) const {
@@ -398,21 +614,21 @@ void LegendsDreamcastShopLook::drawRow(ShopLookFrame& frame, const ShopLane& lan
     const s32 x = kColumnX[*seat];
     const Color ink = withTransparency(traded ? kTradedInk : kPlateInk, transparency);
     const Color edge = withTransparency(traded ? kTradedEdge : kPlateEdge, transparency);
-    std::vector<std::string_view> lines;
-    for (std::string_view rest = item.description; !rest.empty();) {
-        const auto end = rest.find('\n');
-        lines.push_back(rest.substr(0, end));
-        if (end == std::string_view::npos) {
-            break;
-        }
-        rest.remove_prefix(end + 1);
-    }
-    if (item.texture.empty() || item.price <= 0) {
-        // The way out is a word alone, in the plate's middle.
-        const std::string_view word = lines.empty() ? std::string_view{} : lines.front();
-        edged(frame.canvas, m_large.text, -(x + kColumnWidth / 2),
-              y + (kRowHeight - m_large.text.lineHeight(kRowScale)) / 2, word, kRowScale, ink,
-              edge);
+    const Measure measure = [this](std::string_view text, f32 scale) {
+        return plateWidth(text, scale);
+    };
+    if (wayOut(item)) {
+        // The way out is a word alone, as SHP_EXIT letters it: high on the plate, on the
+        // column's middle, squeezed into its 31 units.
+        const auto lines = nameLines(item.description, measure, kExitWidth);
+        const std::string word = lines.empty() ? std::string{} : lines.front();
+        const s32 width = plateWidth(word, kExitScale);
+        const f32 squeeze =
+            width > 0 ? std::min(1.0f, static_cast<f32>(kExitWidth) / static_cast<f32>(width))
+                      : 1.0f;
+        const auto shown = static_cast<s32>(static_cast<f32>(width) * squeeze);
+        letterPlate(frame.canvas, x + kExitCentre - shown / 2, y + kExitY, word, kExitScale,
+                    squeeze, ink, edge);
         return;
     }
     if (const Texture* const icon = frame.darkLegacy.art(item.texture)) {
@@ -420,45 +636,55 @@ void LegendsDreamcastShopLook::drawRow(ShopLookFrame& frame, const ShopLane& lan
         const f32 scale = larger > 0 ? static_cast<f32>(kRowIconSize) / larger : 1.0f;
         const f32 width = static_cast<f32>(icon->width()) * scale;
         const f32 height = static_cast<f32>(icon->height()) * scale;
-        frame.canvas.draw(
-            *icon,
-            Rect{static_cast<f32>(x + kRowIconX) + (static_cast<f32>(kRowIconSize) - width) / 2,
-                 static_cast<f32>(y) + (static_cast<f32>(kRowHeight) - height) / 2, width, height},
-            withTransparency(Color::white(), transparency));
+        const auto box = static_cast<f32>(kRowIconSize);
+        frame.canvas.draw(*icon,
+                          Rect{static_cast<f32>(x + kRowIconX) + (box - width) / 2,
+                               static_cast<f32>(y + kRowIconY) + (box - height) / 2, width, height},
+                          withTransparency(Color::white(), transparency));
     }
-    // The price to the right; under it what an owned one sells for.
-    std::vector<std::string> prices{std::to_string(item.price)};
+    // The price ends where the plates' painted prices end, in the score font at their height;
+    // what an owned one sells for goes under it, both in font 1, which has the colon.
+    s32 priceLeft = x + kRowRight;
     if (ownsShopItem(lane.member.save, item)) {
-        prices.push_back(
-            std::format("{}{}", frame.darkLegacy.words("shop.sell"), item.price * 3 / 4));
+        const std::array<std::string, 2> prices{
+            std::to_string(item.price),
+            std::format("{}{}", frame.darkLegacy.words("shop.sell"), item.price * 3 / 4)};
+        for (usize line = 0; line < prices.size(); ++line) {
+            const s32 left = x + kRowRight - m_small.text.measure(prices[line], 1.0f);
+            edged(frame.canvas, m_small.text, left, y + kRowSellY[line], prices[line], 1.0f, ink,
+                  edge);
+            priceLeft = std::min(priceLeft, left);
+        }
+    } else {
+        const std::string price = std::to_string(item.price);
+        priceLeft = x + kRowRight - m_score.text.measure(price, 1.0f);
+        edged(frame.canvas, m_score.text, priceLeft, y + kRowPriceY, price, 1.0f, ink, edge);
     }
-    const f32 priceScale = prices.size() > 1 ? kRowSmallScale : kRowScale;
-    s32 priceWidth = 0;
-    for (const std::string& price : prices) {
-        priceWidth = std::max(priceWidth, m_large.text.measure(price, priceScale));
+    // The name between the picture and the price, never reaching it: on as many lines as the
+    // catalog gives it, squeezed across to fit, and smaller only past half its width.
+    const s32 room = priceLeft - kRowNameGap - (x + kRowNameX);
+    const auto lines = nameLines(item.description, measure, room);
+    if (lines.empty() || room <= 0) {
+        return;
     }
-    const s32 priceHeight = m_large.text.lineHeight(priceScale);
-    s32 priceY = y + (kRowHeight - priceHeight * static_cast<s32>(prices.size())) / 2;
-    for (const std::string& price : prices) {
-        edged(frame.canvas, m_large.text, x + kRowRight - m_large.text.measure(price, priceScale),
-              priceY, price, priceScale, ink, edge);
-        priceY += priceHeight;
-    }
-    // The name in what room is left, on one line or two, shrunk to fit.
-    f32 scale = lines.size() > 1 ? kRowSmallScale : kRowScale;
-    const s32 room = std::max(kRowRight - kRowTextX - priceWidth - 3, 8);
-    s32 widest = 0;
-    for (const std::string_view line : lines) {
-        widest = std::max(widest, m_large.text.measure(line, scale));
-    }
-    if (widest > room) {
-        scale *= static_cast<f32>(room) / static_cast<f32>(widest);
-    }
-    const s32 lineHeight = m_large.text.lineHeight(scale);
-    s32 lineY = y + (kRowHeight - lineHeight * static_cast<s32>(lines.size())) / 2;
-    for (const std::string_view line : lines) {
-        edged(frame.canvas, m_large.text, x + kRowTextX, lineY, line, scale, ink, edge);
-        lineY += lineHeight;
+    const PlateLines& layout = kPlateLines.at(std::min(lines.size(), kPlateLines.size()) - 1);
+    for (usize line = 0; line < std::min(lines.size(), kPlateLines.size()); ++line) {
+        f32 scale = layout.scale;
+        s32 width = plateWidth(lines[line], scale);
+        if (width > 0 && static_cast<f32>(room) < static_cast<f32>(width) * kLeastSqueeze) {
+            scale = fittedScale(
+                [&](std::string_view text, f32 at) {
+                    return static_cast<s32>(static_cast<f32>(plateWidth(text, at)) * kLeastSqueeze);
+                },
+                lines[line], room, scale);
+            width = plateWidth(lines[line], scale);
+        }
+        const f32 squeeze =
+            width > 0 ? std::min(1.0f, static_cast<f32>(room) / static_cast<f32>(width)) : 1.0f;
+        const s32 top =
+            y + layout.tops.at(line) +
+            (m_large.text.lineHeight(layout.scale) - m_large.text.lineHeight(scale)) / 2;
+        letterPlate(frame.canvas, x + kRowNameX, top, lines[line], scale, squeeze, ink, edge);
     }
 }
 
@@ -473,14 +699,14 @@ void LegendsDreamcastShopLook::drawRows(ShopLookFrame& frame, const ShopLookView
     const auto cursor = static_cast<s32>(lane.cursor);
     if (state.cursor != cursor) {
         const s32 before = state.cursor < 0 ? cursor : state.cursor;
+        const bool atOnce = state.cursor < 0 || movedAtOnce(items, lane, before, cursor);
         const s32 top = state.cursor < 0 ? std::clamp(cursor - kRowsShown / 2, 0,
                                                       std::max(count - kRowsShown, 0))
-                                         : windowTop(state.top, before, cursor, count);
+                                         : windowTop(state.top, before, cursor, count, atOnce);
         // The rows start where they stood and move to the window's new place; a jump puts
         // them there at once.
-        state.scroll = std::abs(cursor - before) > 1 || state.cursor < 0
-                           ? 0.0f
-                           : state.scroll + static_cast<f32>((top - state.top) * kRowPitch);
+        state.scroll =
+            atOnce ? 0.0f : state.scroll + static_cast<f32>((top - state.top) * kRowPitch);
         state.top = top;
         state.cursor = cursor;
     }
@@ -502,7 +728,7 @@ void LegendsDreamcastShopLook::drawRows(ShopLookFrame& frame, const ShopLookView
         if (transparency == 255) {
             continue;
         }
-        const bool traded = lane.flashTicks > 0 && static_cast<usize>(row) == lane.flashRow;
+        const bool traded = rowTraded(lane, static_cast<usize>(row));
         drawRow(frame, lane, item, static_cast<s32>(y), transparency, traded);
         if (available && transparency == 0) {
             frame.controls.add(
@@ -511,8 +737,12 @@ void LegendsDreamcastShopLook::drawRows(ShopLookFrame& frame, const ShopLookView
                 laneArea(lane.member.player));
         }
     }
-    // The silver border goes to its row four rows of the screen a tick, at once from afar.
+    // The silver border waits while the rows move (8c1724cc), then goes to its row four rows
+    // of the screen a tick, at once from afar.
     const f32 target = rowY(cursor) - static_cast<f32>(kCursorAbove);
+    if (state.cursorY && state.scroll != 0) {
+        return;
+    }
     if (!state.cursorY || std::abs(*state.cursorY - target) > kCursorSnap) {
         state.cursorY = target;
     } else {
@@ -528,33 +758,50 @@ void LegendsDreamcastShopLook::drawStats(ShopLookFrame& frame, const ShopLane& l
         return;
     }
     // The Dreamcast has no page of a character's growth: Dark Legacy's is lettered on the
-    // column, in the tally's hand and at its lines' pitch.
-    constexpr std::array<std::string_view, 5> kWords{"shop.strength", "shop.armor", "shop.magic",
-                                                     "shop.speed", "shop.health"};
-    constexpr s32 kPitch = 14;
+    // column, in the tally's hand and at its lines' pitch, each word fitted beside its figure
+    // or over it. The last row is Dark Legacy's most health, named so beside the play box's
+    // health at the foot.
+    constexpr std::array<std::string_view, 4> kWords{"shop.strength", "shop.armor", "shop.magic",
+                                                     "shop.speed"};
+    std::array<std::string, 5> words;
+    for (usize i = 0; i < kWords.size(); ++i) {
+        words.at(i) = capitals(frame.darkLegacy.words(kWords.at(i)));
+    }
+    words.back() = capitals(std::format("{} {}", frame.darkLegacy.words("shop.max"),
+                                        frame.darkLegacy.words("shop.health")));
+    const Measure measure = [this](std::string_view text, f32 scale) {
+        return m_tally.text.measure(text, scale);
+    };
     drawLevel(frame, lane, true);
     const auto before = lane.statsValues(true);
     const auto after = lane.statsValues(false);
     const auto reveal = lane.statsRevealTicks();
     const f64 ticks = lane.phaseSeconds * 60;
     const bool promotion = lane.phase == ShopPhase::BeforeStats;
-    for (usize i = 0; i < kWords.size(); ++i) {
-        const bool revealed = ticks > reveal[i] && (i < 4 || promotion);
-        const bool changed = before[i] != after[i] && revealed;
-        const TextStyle style{
-            kTallyScale,
+    const s32 left = kColumnX[*seat] + kTallyInset;
+    const s32 lineHeight = m_tally.text.lineHeight(kTallyScale);
+    s32 y = kGoldY;
+    for (usize i = 0; i < words.size(); ++i) {
+        const bool revealed = ticks > reveal.at(i) && (i < 4 || promotion);
+        const bool changed = before.at(i) != after.at(i) && revealed;
+        const Color ink =
             changed ? kSeatInk[static_cast<usize>(std::clamp(lane.member.save.color, 0, 3))]
-                    : Color::white()};
-        const s32 y = kGoldY + static_cast<s32>(i) * kPitch;
-        const std::string figure = std::to_string(revealed ? after[i] : before[i]);
-        m_tally.text.draw(frame.canvas, kColumnX[*seat] + kTallyInset, y,
-                          capitals(frame.darkLegacy.words(kWords[i])), style);
+                    : Color::white();
+        const std::string figure = std::to_string(revealed ? after.at(i) : before.at(i));
+        const StatsRowFit fit = fitStatsRow(measure, words.at(i), figure);
+        m_tally.text.draw(frame.canvas, left,
+                          y + (lineHeight - m_tally.text.lineHeight(fit.scale)) / 2, words.at(i),
+                          TextStyle{fit.scale, ink});
+        if (fit.ownLine) {
+            y += kStatsPitch;
+        }
         m_tally.text.draw(frame.canvas,
                           kValueRight[*seat] - m_tally.text.measure(figure, kTallyScale), y, figure,
-                          style);
+                          TextStyle{kTallyScale, ink});
+        y += kStatsPitch;
     }
     if (lane.statsReady()) {
-        drawContinue(frame, lane, kGoldY + static_cast<s32>(kWords.size()) * kPitch + 8);
+        drawContinue(frame, lane, y + 8);
     }
 }
 
@@ -563,30 +810,36 @@ void LegendsDreamcastShopLook::drawInventory(ShopLookFrame& frame, const ShopLan
     if (!seat) {
         return;
     }
-    // Nor has it a page of what a character carries: Dark Legacy's own, on the column.
+    // Nor has it a page of what a character carries: Dark Legacy's own, drawn into the
+    // column's 112 units from its 128.
     const s32 x = kColumnX[*seat];
     for (const InventoryPiece& piece : lane.inventory.pieces(x)) {
         const Texture* const pixels = frame.darkLegacy.art(piece.texture);
         if (pixels == nullptr) {
             continue;
         }
-        const auto width = static_cast<s32>(static_cast<f32>(pixels->width()) * piece.size);
-        const auto height = static_cast<s32>(static_cast<f32>(pixels->height()) * piece.size);
-        frame.canvas.draw(*pixels,
-                          Rect{static_cast<f32>(piece.x), static_cast<f32>(piece.y),
-                               static_cast<f32>(width), static_cast<f32>(height)},
-                          Color::white().withAlpha(piece.opacity));
+        const auto width = static_cast<f32>(pixels->width()) * piece.size;
+        const auto height = static_cast<f32>(pixels->height()) * piece.size;
+        frame.canvas.draw(
+            *pixels,
+            inventoryArea(Rect{static_cast<f32>(piece.x), static_cast<f32>(piece.y), width, height},
+                          x),
+            Color::white().withAlpha(piece.opacity));
     }
     const TextPainter& lettering = frame.darkLegacy.lettering();
     for (const InventoryCount& count : lane.inventory.counts(x)) {
-        const TextStyle style{count.scale, Color::white().withAlpha(count.opacity)};
+        const Rect place =
+            inventoryArea(Rect{static_cast<f32>(count.x), static_cast<f32>(count.y), 0, 0}, x);
+        const f32 scale = count.scale * kInventoryScale;
+        const TextStyle style{scale, Color::white().withAlpha(count.opacity)};
         const std::string have = std::to_string(count.n);
-        lettering.draw(frame.canvas, count.x - lettering.measure(have, count.scale), count.y, have,
-                       style);
-        lettering.draw(frame.canvas, count.x, count.y, std::format("/{}", count.m), style);
+        const auto countX = static_cast<s32>(place.x);
+        const auto countY = static_cast<s32>(place.y);
+        lettering.draw(frame.canvas, countX - lettering.measure(have, scale), countY, have, style);
+        lettering.draw(frame.canvas, countX, countY, std::format("/{}", count.m), style);
     }
     if (lane.inventory.showsPrompt()) {
-        drawContinue(frame, lane, InventoryPanel::kPromptY);
+        drawContinue(frame, lane, kInventoryPromptY);
     }
 }
 
@@ -595,6 +848,61 @@ void LegendsDreamcastShopLook::drawEmptyPanel(ShopLookFrame& frame, s32 seat) co
     const s32 x = kColumnX[column];
     picture(frame, std::format("S3_W{}", kColumnColours[column]), x, kStripY, kColumnWidth, 16);
     picture(frame, std::format("S4_W{}", kColumnColours[column]), x, kPanelY, kColumnWidth, 64);
+}
+
+void LegendsDreamcastShopLook::drawFallenPanel(ShopLookFrame& frame, const ShopLane& lane) const {
+    const auto seat = seatOf(lane);
+    if (!seat) {
+        return;
+    }
+    // Mode 0 in the colour its player wears, and IN TOWER (FUN_8c0c16e0, state 14): nothing
+    // more, neither name nor figures.
+    const s32 x = kColumnX[*seat];
+    const auto worn = static_cast<usize>(std::clamp(lane.member.save.color, 0, 3));
+    picture(frame, std::format("S3_W{}", kColumnColours[worn]), x, kStripY, kColumnWidth, 16);
+    picture(frame, std::format("S4_W{}", kColumnColours[worn]), x, kPanelY, kColumnWidth, 64);
+    m_small.text.draw(frame.canvas, -kColumnCentre[*seat], kInShopY,
+                      frame.darkLegacy.words(LegendsDreamcastHudLayout::kInTowerText),
+                      TextStyle{1.0f, kSeatInk[worn]});
+}
+
+void LegendsDreamcastShopLook::drawFinishedBox(ShopLookFrame& frame, const ShopLookView& view,
+                                               const ShopLane& lane) const {
+    const auto seat = seatOf(lane);
+    if (!seat) {
+        return;
+    }
+    // FUN_8c0c08a0's mode 2, which a seat done with the shop takes: the play box, its name
+    // gone from the column's head (FUN_8c0c16e0, state 8).
+    const auto& save = lane.member.save;
+    const auto& inventory = save.progress().inventory;
+    const auto worn = static_cast<usize>(std::clamp(save.color, 0, 3));
+    const Texture* panel = m_panels[*seat];
+    if (panel == nullptr) {
+        panel = art(std::format("S4_W{}", kColumnColours[worn]));
+    }
+    drawDreamcastBoxBack(frame.canvas, m_box, *seat, panel);
+    const LegendsDreamcastBoxFigures figures{.level = experienceLevel(save.experience()),
+                                             .gold = save.gold,
+                                             .health = save.health(),
+                                             .keys = inventory.keys,
+                                             .potions = static_cast<s32>(inventory.potions.size()),
+                                             .potionKind = inventory.nextPotion(),
+                                             .runes = save.progress().relics.runes,
+                                             .color = save.color};
+    drawDreamcastBoxNumbers(frame.canvas, m_box, *seat, figures);
+    drawDreamcastBoxCarried(frame.canvas, m_box, *seat, figures);
+    drawDreamcastBoxRunes(frame.canvas, m_box, *seat, figures);
+    // IN SHOP (8c1256ac) centred, or after a boss's level "Congratulations!" (8c125690) from
+    // the panel's left.
+    const TextStyle ink{1.0f, kSeatInk[worn]};
+    if (view.bossLevel) {
+        m_small.text.draw(frame.canvas, kPanelX[*seat], kInShopY,
+                          frame.darkLegacy.words("legends.dreamcast.shop.congratulations"), ink);
+    } else {
+        m_small.text.draw(frame.canvas, -kColumnCentre[*seat], kInShopY,
+                          frame.darkLegacy.words("legends.dreamcast.shop.inShop"), ink);
+    }
 }
 
 void LegendsDreamcastShopLook::drawPanel(ShopLookFrame& frame, const ShopLookView& view,
@@ -620,13 +928,6 @@ void LegendsDreamcastShopLook::drawPanel(ShopLookFrame& frame, const ShopLookVie
                           Color::white());
     }
     const Color ink = kSeatInk[worn];
-    if (lane.phase == ShopPhase::Done) {
-        // A seat done with the shop waits under these words (8c1256ac).
-        m_small.text.draw(frame.canvas, -kColumnCentre[*seat], kInShopY,
-                          frame.darkLegacy.words("legends.dreamcast.shop.inShop"),
-                          TextStyle{1.0f, ink});
-        return;
-    }
     // Strength, speed, armor and magic: the word, shimmering while the cursor is on its row
     // of the shop, and the figure.
     const auto values = lane.statsValues(false); // strength, armor, magic, speed, health
@@ -676,10 +977,12 @@ void LegendsDreamcastShopLook::draw(ShopLookFrame& frame, const ShopLookView& vi
                 kColumnWidth, 64);
     }
     for (const ShopLane& lane : lanes) {
-        if (!seatOf(lane)) {
+        const auto seat = seatOf(lane);
+        if (!seat) {
             continue;
         }
-        if (lane.phase == ShopPhase::Tally) {
+        if (lane.phase == ShopPhase::Tally || lane.phase == ShopPhase::BeforeStats) {
+            // The piles stand while the tally counts and after it, until the shop opens.
             constexpr std::array<std::string_view, 3> kPiles{"SHP_GOLD", "SHP_BONES", "SHP_EXP"};
             const LegendsTallyLines lines = tallyLines(lane.tally);
             for (usize pile = 0; pile < kPiles.size(); ++pile) {
@@ -687,15 +990,15 @@ void LegendsDreamcastShopLook::draw(ShopLookFrame& frame, const ShopLookView& vi
                          tallyPileRise(lines[pile].counted, pile));
             }
         } else if (lane.phase == ShopPhase::Shopping) {
-            if (const auto rows = view.session.shopPile(lane)) {
-                drawPile(frame, "SHP_GOLD", lane.member.player, pileRise(*rows));
-            }
+            // The gold pile drops to the floor as the shop opens and climbs to the purse.
+            Lane& state = m_lanes[*seat];
+            state.goldPile = shopPileStep(state.goldPile.value_or(0.0f),
+                                          tallyPileRise(lane.member.save.gold, 0), ticks);
+            drawPile(frame, "SHP_GOLD", lane.member.player, *state.goldPile);
         }
     }
-    bool everyoneShops = !lanes.empty();
     for (const ShopLane& lane : lanes) {
         const auto seat = seatOf(lane);
-        everyoneShops = everyoneShops && lane.phase == ShopPhase::Shopping;
         if (!seat || lane.phase != ShopPhase::Shopping) {
             continue;
         }
@@ -723,12 +1026,21 @@ void LegendsDreamcastShopLook::draw(ShopLookFrame& frame, const ShopLookView& vi
         }
     }
     for (usize seat = 0; seat < seated.size(); ++seat) {
-        if (seated[seat] != nullptr) {
-            drawPanel(frame, view, *seated[seat]);
-        } else {
+        if (seated[seat] == nullptr) {
             drawEmptyPanel(frame, static_cast<s32>(seat));
+            continue;
+        }
+        switch (footOf(*seated[seat])) {
+        case Foot::Shop: drawPanel(frame, view, *seated[seat]); break;
+        case Foot::Finished: drawFinishedBox(frame, view, *seated[seat]); break;
+        case Foot::Fallen: drawFallenPanel(frame, *seated[seat]); break;
         }
     }
+    // The purple middle pieces between the second and third columns, as in play (FUN_8c0ba600,
+    // made as the shop opens), before the hooded figure.
+    using Hud = LegendsDreamcastHudLayout;
+    picture(frame, "S3_MID", Hud::kMiddleLeft, Hud::kMiddleStripTop, 64, 16);
+    picture(frame, "S4_MID", Hud::kMiddleLeft, Hud::kMiddlePanelTop, 64, 64);
     picture(frame, "S1_MID_GHO", kCentreX, kUpperTop, 64, 256);
     picture(frame, "S2_MID_GHO", kCentreX, kLowerTop, 64, 64);
 
@@ -761,17 +1073,15 @@ void LegendsDreamcastShopLook::draw(ShopLookFrame& frame, const ShopLookView& vi
         if (lane.phase != ShopPhase::Shopping) {
             state.cursor = -1;
             state.cursorY.reset();
+            state.goldPile.reset();
         }
     }
-    // "BUY POWERUPS" is typed out across the screen's middle, a letter every four ticks, once
-    // every seat in play is shopping, and is gone when the last is typed.
-    if (!everyoneShops) {
-        m_bannerStarted.reset();
-    } else {
-        if (!m_bannerStarted) {
-            m_bannerStarted = view.seconds;
-        }
-        const auto typed = static_cast<s64>((view.seconds - *m_bannerStarted) * 60.0);
+    // "BUY POWERUPS" is typed out across the screen's middle, a letter every four ticks, while
+    // every seat still in play shops and can buy something; its count waits while that does not
+    // hold, and once typed it is gone for the visit (FUN_8c0d8c60).
+    if (bannerWanted(lanes, view.session.catalog().items())) {
+        const auto typed = static_cast<s64>(m_bannerTicks);
+        m_bannerTicks += ticks;
         if (typed < kBannerTicks) {
             const std::string_view banner = frame.darkLegacy.words("legends.dreamcast.shop.banner");
             const auto letters = static_cast<usize>((typed >> 2) + 1);
