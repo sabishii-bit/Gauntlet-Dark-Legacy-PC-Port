@@ -19,11 +19,13 @@ namespace gdl::game {
 /**
  * What the Dreamcast game says on its tally and shop (1ST_READ.BIN's shop module), heard on Dark
  * Legacy's results and shop with the Dreamcast look: the realm's S_SHOP_<letter> song
- * (FUN_8c0dcf20), its S_TALLYSFX<letter> loop while anything counts (FUN_8c0de180), COMMON's
- * cursor clicks, purchase and refusal, and the announcer's "<colour> <class> has gained a level"
- * from the ENGLISH bank (FUN_8c0dda60). Dark Legacy's own sound is heard for what the Dreamcast
- * has none of: the pages' confirm and the inventory's glass, and a class or a phrase the disc
- * cannot say. Its decoded clips stay with it while anything it started plays.
+ * (FUN_8c0dcf20), its S_TALLYSFX<letter> loop while anything counts (FUN_8c0de180), and COMMON's
+ * cursor clicks, purchase and refusal. Dark Legacy's shop announcement of a level gained is
+ * voiced with the Dreamcast's in-game one, "<colour> <class> has gained a level" from the
+ * ENGLISH bank (FUN_8c0ddc40 to FUN_8c0dda60), which its own shop never plays. Dark Legacy's own
+ * sound is heard for what the Dreamcast has none of: the pages' confirm and the inventory's
+ * glass, and a class or a phrase the disc cannot say. Its decoded clips stay with it while
+ * anything it started plays.
  */
 class LegendsDreamcastShopSounds final : public ShopSounds {
 public:
