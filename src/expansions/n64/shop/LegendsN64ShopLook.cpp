@@ -622,14 +622,17 @@ void LegendsN64ShopLook::drawShop(ShopLookFrame& frame, const ShopLookView& view
                                                                                : kRestingArrow);
         control(frame, lane, Rect{left + 45, 32, 15, 10}, ShopPointerAction::Previous);
         control(frame, lane, Rect{left + 45, 118, 15, 10}, ShopPointerAction::Next);
+        const bool traded = lit(state.tradedAt, view.seconds);
         if (wayOut) {
             // Nothing to trade on the way out: both plates dimmed, as the N64 shows an item
-            // neither bought nor sold (FUN_e08128d8).
-            picture(frame, "shop:SELL_OFF", left + 3, 63, kDimmed);
-            picture(frame, "shop:BUY_OFF", left + 63, 63, kDimmed);
+            // neither bought nor sold (FUN_e08128d8). A trade the cursor backed up here from
+            // still lights its plate: FUN_e0812d2c lights it whatever is selected after.
+            const bool sold = traded && state.traded == ShopResult::Sold;
+            const bool bought = traded && state.traded == ShopResult::Bought;
+            picture(frame, sold ? "shop:SELL_ON" : "shop:SELL_OFF", left + 3, 63, kDimmed);
+            picture(frame, bought ? "shop:BUY_ON" : "shop:BUY_OFF", left + 63, 63, kDimmed);
             return;
         }
-        const bool traded = lit(state.tradedAt, view.seconds);
         const bool bought = (traded && state.traded == ShopResult::Bought) ||
                             (canBuy && hovered(ShopPointerAction::Buy));
         const bool sold = (traded && state.traded == ShopResult::Sold) ||

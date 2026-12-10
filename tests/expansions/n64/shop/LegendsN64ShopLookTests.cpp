@@ -779,6 +779,50 @@ TEST_CASE("the N64 shop's arrows light for the press and the trade, not for wher
     CHECK(Fixture::drawn(f.frame(), Fixture::picture(f.shop, "BUY_ON")).empty());
 }
 
+TEST_CASE("the N64 shop lights a trade's plate when the cursor backs up to the way out",
+          "[legends][n64-shop-look][assets]") {
+    Fixture f;
+    f.shopping();
+    const auto& items = f.scene.session().catalog().items();
+    const auto key = std::ranges::find(items, ShopItem::kKey, &ShopItem::type);
+    REQUIRE(key != items.end());
+    const auto keyRow = static_cast<usize>(key - items.begin());
+    const s32 price = key->price;
+    REQUIRE(price > 0);
+    // Gold for one key alone: buying it leaves nothing, and the cursor backs up to the way out.
+    CharacterSave exact;
+    exact.name = "LOOKD";
+    exact.gold = price;
+    const std::array<PartyMember, 1> members{{{0, exact}}};
+    const std::array<LevelResults, 1> gains{{{0, {0, 0, 0}}}};
+    f.reopen(members, gains);
+    f.scene.update(10, {});
+    f.press(0, [](MenuInput& input) { input.select = true; });
+    REQUIRE(f.phase(0) == ShopPhase::Shopping);
+    for (s32 tries = 0; tries < 40 && f.scene.session().lanes()[0].cursor != keyRow; ++tries) {
+        f.press(0, [](MenuInput& input) { input.down = true; });
+    }
+    REQUIRE(f.scene.session().lanes()[0].cursor == keyRow);
+    f.scene.update(1.0, {});
+    f.press(0, [](MenuInput& input) { input.select = true; });
+    const ShopLane& lane = f.scene.session().lanes()[0];
+    REQUIRE(lane.member.save.progress().inventory.keys == 1);
+    REQUIRE(lane.cursor == 0);
+    const auto plate = [&](std::string_view name) {
+        return Fixture::drawn(f.frame(), Fixture::picture(f.shop, name));
+    };
+    // BUY_ON for seven thirtieths, dimmed as the way out's plates are (FUN_e0812d2c).
+    const auto lit = plate("BUY_ON");
+    REQUIRE(lit.size() == 1);
+    CHECK(lit[0].color.a < 255);
+    CHECK(plate("BUY_OFF").empty());
+    f.scene.update(0.2, {});
+    CHECK(plate("BUY_ON").size() == 1);
+    f.scene.update(0.1, {});
+    CHECK(plate("BUY_ON").empty());
+    CHECK(plate("BUY_OFF").size() == 1);
+}
+
 TEST_CASE("on Dark Legacy's way out the N64 shop offers its Save and Return, not a Buy arrow",
           "[legends][n64-shop-look][mouse][assets]") {
     Fixture f;
