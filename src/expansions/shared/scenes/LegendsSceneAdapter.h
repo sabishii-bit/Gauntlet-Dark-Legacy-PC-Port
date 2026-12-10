@@ -72,6 +72,21 @@ public:
     void draw(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
               TreeModel::Pass pass, f32 presentationAlpha = -1) const;
     usize fixtureCount() const { return m_fixtures.size(); }
+    /** Whether the fixtures' blended parts are drawn among the world's translucent pieces,
+     * the farthest first, through blendedFixtureAnchor, drawBlendedFixture and
+     * drawBlendedEffects, instead of after them all. The Dreamcast's are: its world's flames
+     * are added to the picture without writing depth, so a portal drawn after them, standing
+     * behind a torch, was painted over its flame. (The console's PowerVR can order translucent
+     * polygons itself; whether this game has it do so was not read from the program.) */
+    bool depthOrdersBlending() const { return m_platform == LegendsPlatform::Dreamcast; }
+    /** Where fixture `index` stands, to order its blended parts by; none while it is not shown. */
+    std::optional<Vec3> blendedFixtureAnchor(usize index) const;
+    /** One fixture's part of draw's blended pass. */
+    void drawBlendedFixture(usize index, RenderDevice& device, const Mat4& clip,
+                            const CameraFrame& camera, f32 presentationAlpha = -1) const;
+    /** What draw's blended pass draws besides the fixtures. */
+    void drawBlendedEffects(RenderDevice& device, const Mat4& clip,
+                            const CameraFrame& camera) const;
     /** Console-only identity range, separate from native world and combat IDs.
      * Animated variants of one fixture retain the same identity. */
     static constexpr s32 kFixtureObjectBase = 0x01000000;

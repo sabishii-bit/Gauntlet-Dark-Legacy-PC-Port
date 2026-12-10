@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <map>
 #include <tuple>
@@ -441,22 +442,47 @@ void LegendsPreview::drawWorld(RenderDevice& device, const Mat4& transform, cons
     if (m_adapter && pass != TreeModel::Pass::Blended) {
         m_adapter->draw(device, transform, frame, TreeModel::Pass::Opaque, presentationAlpha);
     }
-    // Keep translucent native scenery after players, shadows and opaque fixtures.
+    // Keep translucent native scenery after players, shadows and opaque fixtures, the
+    // farthest ahead of the view first.
     if (pass != TreeModel::Pass::Opaque) {
+        struct Blended {
+            f32 ahead = 0;
+            const Batch* batch = nullptr; ///< a piece of the world, or else...
+            usize fixture = 0;            ///< ...this fixture's blended parts
+        };
         const Vec3 forward = view.forward();
-        std::stable_sort(translucent.begin(), translucent.end(),
-                         [&](const Batch* a, const Batch* b) {
-                             const auto centre = [&](const Batch* batch) {
-                                 return Vec3{batchPlacement(*batch, view, presentationAlpha) *
-                                             Vec4{batch->centre, 1}};
-                             };
-                             return glm::dot(centre(a) - view.position, forward) >
-                                    glm::dot(centre(b) - view.position, forward);
-                         });
+        const auto ahead = [&](const Vec3& point) {
+            return glm::dot(point - view.position, forward);
+        };
+        std::vector<Blended> queue;
+        queue.reserve(translucent.size());
         for (const auto* batch : translucent) {
-            draw(*batch);
+            queue.push_back({ahead(Vec3{batchPlacement(*batch, view, presentationAlpha) *
+                                        Vec4{batch->centre, 1}}),
+                             batch, 0});
         }
-        if (m_adapter) {
+        // The Dreamcast's fixtures' effects take their places among the world's by distance;
+        // the N64's follow the world's, as they were drawn before.
+        const bool together = m_adapter && m_adapter->depthOrdersBlending();
+        if (together) {
+            for (usize fixture = 0; fixture < m_adapter->fixtureCount(); ++fixture) {
+                if (const auto anchor = m_adapter->blendedFixtureAnchor(fixture)) {
+                    queue.push_back({ahead(*anchor), nullptr, fixture});
+                }
+            }
+        }
+        std::ranges::stable_sort(queue, std::ranges::greater{}, &Blended::ahead);
+        for (const Blended& blended : queue) {
+            if (blended.batch != nullptr) {
+                draw(*blended.batch);
+            } else {
+                m_adapter->drawBlendedFixture(blended.fixture, device, transform, frame,
+                                              presentationAlpha);
+            }
+        }
+        if (together) {
+            m_adapter->drawBlendedEffects(device, transform, frame);
+        } else if (m_adapter) {
             m_adapter->draw(device, transform, frame, TreeModel::Pass::Blended, presentationAlpha);
         }
     }

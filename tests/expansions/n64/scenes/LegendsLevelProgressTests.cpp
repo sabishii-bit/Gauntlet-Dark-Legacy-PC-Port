@@ -245,6 +245,8 @@ TEST_CASE("Leaving the native Tower never records Tower or destination completio
     auto party = progressionParty();
     REQUIRE(fixture.level->adapter().isTower());
     CHECK(fixture.level->isTower());
+    // The N64 draws its fixtures' effects after the world's translucent pieces, as it did.
+    CHECK_FALSE(fixture.level->adapter().depthOrdersBlending());
     fixture.admit(party, "mount1");
     const auto before = party;
     fixture.level->update(kLegendsPortalDepartureSeconds, false);

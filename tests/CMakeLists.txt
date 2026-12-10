@@ -521,6 +521,7 @@ add_executable(tests
     expansions/dreamcast/hud/LegendsDreamcastHudTextTests.cpp
     expansions/dreamcast/scenes/LegendsDreamcastTravelTests.cpp
     expansions/dreamcast/scenes/LegendsDreamcastMapScreenTests.cpp
+    expansions/dreamcast/scenes/LegendsDreamcastTowerBlendingTests.cpp
     expansions/dreamcast/scenes/LegendsDreamcastMoviesTests.cpp
     formats/GcTextureTests.cpp
     formats/FontFileTests.cpp

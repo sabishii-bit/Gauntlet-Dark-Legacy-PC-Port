@@ -1525,6 +1525,24 @@ void LegendsSceneAdapter::draw(RenderDevice& device, const Mat4& clip, const Cam
     }
 }
 
+std::optional<Vec3> LegendsSceneAdapter::blendedFixtureAnchor(usize index) const {
+    if (!fixtureVisible(index)) {
+        return std::nullopt;
+    }
+    return m_fixtures[index].position();
+}
+
+void LegendsSceneAdapter::drawBlendedFixture(usize index, RenderDevice& device, const Mat4& clip,
+                                             const CameraFrame& camera,
+                                             f32 presentationAlpha) const {
+    drawFixture(index, device, clip, camera, TreeModel::Pass::Blended, presentationAlpha);
+}
+
+void LegendsSceneAdapter::drawBlendedEffects(RenderDevice& device, const Mat4& clip,
+                                             const CameraFrame& camera) const {
+    drawObeliskEffects(device, clip, camera);
+}
+
 std::vector<std::string> LegendsSceneAdapter::collect(PlayerActor& actor, f32 powerupTime,
                                                       bool activatePowerups,
                                                       const PickupObserver& observer,
