@@ -125,6 +125,10 @@ public:
     static constexpr f32 kLeastSqueeze = 0.55f;
     static constexpr f32 kNameJoinSqueeze = 0.62f;
     static constexpr f32 kNameBreakSqueeze = 0.55f;
+    /** A name line that beside the full price would be lettered under this share of its lines'
+     * size raises the price to the sale's upper figure, giving the lines under that figure the
+     * plate's width to kRowRight. */
+    static constexpr f32 kLeastLegible = 0.75f;
     /** The way out as SHP_EXIT letters it: capitals 8 high from row 6, within 25 units about
      * x 56, on a filled pad from (41, 4) to (72, 17) half a unit into its outer ring. */
     static constexpr f32 kExitCentre = 56;
@@ -209,10 +213,11 @@ public:
         std::string_view saleMark;
         std::optional<s32> sale;
     };
-    /** A row's lettering, and where on its plate the sale's mark and figure stand, if it has
-     * one. */
+    /** A row's lettering, where on its plate its price stands (nothing for the way out), and
+     * where the sale's mark and figure stand, if it has one. */
     struct RowPlate {
         PlateLettering lettering;
+        Rect price;
         std::optional<Rect> sale;
     };
 

@@ -404,17 +404,22 @@ TEST_CASE("a Dreamcast plate's name never reaches its price, and all stays in th
                                    .saleMark = "S:",
                                    .sale = selling ? std::optional{price * 3 / 4} : std::nullopt});
                 const f32 digits = static_cast<f32>(std::to_string(price).size());
-                const f32 priceLeft =
-                    selling
-                        ? std::min(row.sale->x, Look::kRowRight - digits * 8 * Look::kSaleAcross)
-                        : Look::kRowRight - digits * 6;
+                const bool raised = row.price.y == Look::kSaleBuyTop;
+                const f32 across = selling || raised ? 8 * Look::kSaleAcross : 6;
+                CHECK(row.price.x == Catch::Approx(Look::kRowRight - digits * across));
+                const f32 priceLeft = selling ? std::min(row.sale->x, row.price.x) : row.price.x;
                 REQUIRE(selling == row.sale.has_value());
-                // The three units before the price are clear.
+                // The three units before the price are clear, in every row a raised price
+                // leaves no line under it.
                 const auto first =
                     static_cast<s32>(std::ceil((priceLeft - Look::kRowNameGap) * kPlateTexels));
                 const auto last = static_cast<s32>(std::floor(priceLeft * kPlateTexels));
+                const s32 below = raised ? static_cast<s32>(std::floor(
+                                               (Look::kSaleBuyTop + Look::kSaleFigureHeight) *
+                                               static_cast<f32>(kPlateTexels)))
+                                         : PlateLettering::kHeight * kPlateTexels;
                 for (s32 x = first; x < last; ++x) {
-                    for (s32 y = 0; y < PlateLettering::kHeight * kPlateTexels; ++y) {
+                    for (s32 y = 0; y < below; ++y) {
                         CAPTURE(x, y);
                         CHECK(row.lettering.coverage(x, y) == 0);
                     }
@@ -432,6 +437,47 @@ TEST_CASE("a Dreamcast plate's name never reaches its price, and all stays in th
             }
         }
     }
+}
+
+TEST_CASE("a Dreamcast plate raises its price for a name line too long to read beside it",
+          "[legends][dreamcast-shop-look]") {
+    const MadeFonts made;
+    const auto key = Look::letterRow(made.fonts(), {.name = "Key", .price = 1000});
+    CHECK(key.price.y == Look::kRowPriceY);
+    CHECK(key.price.height == Look::kPriceHeight);
+    // INVULNERABILITY is 137 units at its lines' size: beside the full price it would be
+    // lettered under half of it, under the raised price in the plate's 62 units at 0.82.
+    const auto row =
+        Look::letterRow(made.fonts(), {.name = "Gold\nInvulnerability", .price = 1000});
+    CHECK(row.price.y == Look::kSaleBuyTop);
+    CHECK(row.price.height == Look::kSaleFigureHeight);
+    CHECK(row.price.x == Catch::Approx(Look::kRowRight - 4 * 8 * Look::kSaleAcross));
+    const auto under = static_cast<s32>(
+        std::ceil((Look::kSaleBuyTop + Look::kSaleFigureHeight) * static_cast<f32>(kPlateTexels)));
+    s32 top = -1;
+    s32 bottom = -1;
+    s32 right = -1;
+    for (s32 y = under; y < PlateLettering::kHeight * kPlateTexels; ++y) {
+        for (s32 x = 0; x < PlateLettering::kWidth * kPlateTexels; ++x) {
+            if (row.lettering.coverage(x, y) > 0) {
+                top = top < 0 ? y : top;
+                bottom = y;
+                right = std::max(right, x);
+            }
+        }
+    }
+    REQUIRE(top >= 0);
+    const f32 lineHeight = 24 * Look::kNameLines[1].scale;
+    CHECK(static_cast<f32>(bottom + 1 - top) / static_cast<f32>(kPlateTexels) >=
+          Look::kLeastLegible * lineHeight - 1);
+    CHECK(static_cast<f32>(right) / static_cast<f32>(kPlateTexels) > row.price.x);
+    CHECK(static_cast<f32>(right) / static_cast<f32>(kPlateTexels) <= Look::kRowRight);
+    // A row being sold from keeps its stacked figures.
+    const auto selling = Look::letterRow(
+        made.fonts(),
+        {.name = "Gold\nInvulnerability", .price = 1000, .saleMark = "S:", .sale = 750});
+    CHECK(selling.price.y == Look::kSaleBuyTop);
+    REQUIRE(selling.sale.has_value());
 }
 
 TEST_CASE("a Dreamcast plate letters what FONT32 lacks in 8hi_fonts5, dropping nothing",

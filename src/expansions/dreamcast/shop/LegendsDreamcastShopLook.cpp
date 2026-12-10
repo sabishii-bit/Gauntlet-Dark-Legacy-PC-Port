@@ -189,6 +189,24 @@ void letterLine(PlateLettering& plate, const LegendsDreamcastShopLook::PlateFont
     }
 }
 
+/** A name line's size and squeeze within `room`: squeezed across to fit, and smaller about the
+ * same middle past kLeastSqueeze. */
+struct LineFit {
+    f32 scale = 0;
+    f32 squeeze = 1;
+};
+
+LineFit fitLine(const LegendsDreamcastShopLook::PlateFonts& fonts, std::string_view line, f32 scale,
+                f32 room) {
+    const f32 width = plateWidth(fonts, line, scale);
+    LineFit fit{.scale = scale, .squeeze = width > 0 ? std::min(1.0f, room / width) : 1.0f};
+    if (fit.squeeze < LegendsDreamcastShopLook::kLeastSqueeze) {
+        fit.scale *= fit.squeeze / LegendsDreamcastShopLook::kLeastSqueeze;
+        fit.squeeze = LegendsDreamcastShopLook::kLeastSqueeze;
+    }
+    return fit;
+}
+
 } // namespace
 
 std::string_view LegendsDreamcastShopLook::id() const {
@@ -445,6 +463,9 @@ LegendsDreamcastShopLook::RowPlate LegendsDreamcastShopLook::letterRow(const Pla
     }
     const f32 scoreHeight = static_cast<f32>(std::max(fonts.score.glyphs->height(), 1));
     const std::string price = std::to_string(text.price);
+    const auto measure = [&](std::string_view line, f32 scale) {
+        return static_cast<s32>(std::ceil(plateWidth(fonts, line, scale)));
+    };
     f32 priceLeft = kRowRight;
     if (text.sale) {
         // The price over what the row sells for, each half the plate high.
@@ -461,37 +482,59 @@ LegendsDreamcastShopLook::RowPlate LegendsDreamcastShopLook::letterRow(const Pla
         plate.lettering.text(fonts.small, text.saleMark, markLeft, kSaleTop, kSaleMarkAcross,
                              markDown);
         plate.sale = Rect{markLeft, kSaleTop, kRowRight - markLeft, kSaleFigureHeight};
+        plate.price = Rect{buyLeft, kSaleBuyTop, kRowRight - buyLeft, kSaleFigureHeight};
         priceLeft = std::min(buyLeft, markLeft);
     } else {
         priceLeft = kRowRight - fonts.score.width(price, kPriceAcross);
-        plate.lettering.text(fonts.score, price, priceLeft, kRowPriceY, kPriceAcross,
-                             kPriceHeight / scoreHeight);
+        plate.price = Rect{priceLeft, kRowPriceY, kRowRight - priceLeft, kPriceHeight};
     }
-    // The name between the picture and the price, never reaching it: squeezed across to fit,
-    // and smaller about the same middle past kLeastSqueeze.
+    // The name between the picture and the price, never reaching it.
     const f32 room = priceLeft - kRowNameGap - kRowNameX;
-    const auto lines = nameLines(
-        name,
-        [&](std::string_view line, f32 scale) {
-            return static_cast<s32>(std::ceil(plateWidth(fonts, line, scale)));
-        },
-        room);
-    if (lines.empty() || !(room > 0)) {
-        return plate;
-    }
-    const NameLines& layout = kNameLines.at(std::min(lines.size(), kNameLines.size()) - 1);
-    constexpr f32 kCapitalMiddle = (kCapitalTop + kCapitalBottom) / 2;
-    for (usize line = 0; line < std::min(lines.size(), kNameLines.size()); ++line) {
-        f32 scale = layout.scale;
-        const f32 width = plateWidth(fonts, lines[line], scale);
-        f32 squeeze = width > 0 ? std::min(1.0f, room / width) : 1.0f;
-        if (squeeze < kLeastSqueeze) {
-            scale *= squeeze / kLeastSqueeze;
-            squeeze = kLeastSqueeze;
+    const auto lines = nameLines(name, measure, room);
+    const NameLines& layout =
+        kNameLines.at(std::clamp(lines.size(), usize{1}, kNameLines.size()) - 1);
+    const usize shown = std::min(lines.size(), kNameLines.size());
+    std::array<f32, kNameLines.size()> rooms{};
+    rooms.fill(room);
+    f32 priceAcross = kPriceAcross;
+    const auto smallest = [&](const std::array<f32, kNameLines.size()>& within) {
+        f32 least = 1.0f;
+        for (usize line = 0; line < shown; ++line) {
+            least =
+                std::min(least, fitLine(fonts, lines[line], layout.scale, within.at(line)).scale /
+                                    layout.scale);
         }
+        return least;
+    };
+    if (!text.sale && smallest(rooms) < kLeastLegible) {
+        // Too small beside the full price: the price raised to the sale's upper figure, and the
+        // lines under it given the plate's width.
+        const f32 raisedLeft = kRowRight - fonts.score.width(price, kSaleAcross);
+        std::array<f32, kNameLines.size()> raised{};
+        for (usize line = 0; line < shown; ++line) {
+            raised.at(line) = layout.tops.at(line) >= kSaleBuyTop + kSaleFigureHeight
+                                  ? kRowRight - kRowNameX
+                                  : raisedLeft - kRowNameGap - kRowNameX;
+        }
+        if (smallest(raised) > smallest(rooms)) {
+            rooms = raised;
+            priceAcross = kSaleAcross;
+            plate.price = Rect{raisedLeft, kSaleBuyTop, kRowRight - raisedLeft, kSaleFigureHeight};
+        }
+    }
+    if (!text.sale) {
+        plate.lettering.text(fonts.score, price, plate.price.x, plate.price.y, priceAcross,
+                             plate.price.height / scoreHeight);
+    }
+    constexpr f32 kCapitalMiddle = (kCapitalTop + kCapitalBottom) / 2;
+    for (usize line = 0; line < shown; ++line) {
+        if (!(rooms.at(line) > 0)) {
+            continue;
+        }
+        const LineFit fit = fitLine(fonts, lines[line], layout.scale, rooms.at(line));
         const f32 middle = layout.tops.at(line) + (kCapitalMiddle - kCapitalTop) * layout.scale;
-        letterLine(plate.lettering, fonts, lines[line], kRowNameX, middle - kCapitalMiddle * scale,
-                   scale, squeeze);
+        letterLine(plate.lettering, fonts, lines[line], kRowNameX,
+                   middle - kCapitalMiddle * fit.scale, fit.scale, fit.squeeze);
     }
     return plate;
 }
