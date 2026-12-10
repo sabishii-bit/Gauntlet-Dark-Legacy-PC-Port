@@ -316,6 +316,31 @@ TEST_CASE("the Dreamcast look lists the shop on its parchment and the mouse buys
     CHECK(f.scene.session().lanes()[1].cursor == 0);
 }
 
+TEST_CASE("the Dreamcast look letters the word to continue in the seat's ink under the mouse",
+          "[legends][dreamcast-shop-look][mouse][assets]") {
+    Fixture f;
+    f.scene.update(10, {});
+    // The word stands centred on the first column, 20 under the experience line.
+    constexpr Color kYellowInk = Color::rgba(255, 255, 128);
+    const auto inked = [&](const std::vector<test::Quad>& quads) {
+        return std::ranges::count_if(quads, [&](const test::Quad& quad) {
+            return quad.color == kYellowInk && quad.area.y >= Look::kExperienceY + 18 &&
+                   quad.area.y < Look::kExperienceY + 32;
+        });
+    };
+    CHECK(inked(f.frame()) == 0);
+    ShopSession::Inputs rest;
+    rest[0].pointer =
+        Vec2{static_cast<f32>(Look::kColumnCentre[0]), static_cast<f32>(Look::kExperienceY + 23)};
+    f.scene.update(0, rest);
+    CHECK(f.scene.session().lanes()[0].phase == ShopPhase::Tally); // resting presses nothing
+    CHECK(inked(f.frame()) > 0);
+    // Away from it, white again.
+    rest[0].pointer = Vec2{static_cast<f32>(Look::kColumnCentre[0]), 200};
+    f.scene.update(0, rest);
+    CHECK(inked(f.frame()) == 0);
+}
+
 TEST_CASE("the Legends shop looks are offered where their campaign's files are found",
           "[legends][dreamcast-shop-look][shop-look][assets]") {
     const auto native = nativeRootOrSkip();

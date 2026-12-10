@@ -389,17 +389,29 @@ void LegendsN64ShopLook::drawShop(ShopLookFrame& frame, const ShopLookView& view
     };
     if (!lettering) {
         // The arrows: a C arrow is lit for seven thirtieths after it moves the list, and the
-        // Buy or Sell arrow after it trades; one that can do nothing now is dimmed.
+        // Buy or Sell arrow after it trades; one that can do nothing now is dimmed. An arrow the
+        // mouse rests on is lit as a press would light it.
+        const auto hovered = [&](ShopPointerAction action) {
+            const auto& resting = view.hovered[static_cast<usize>(*seat)];
+            return resting && resting->seat == lane.member.player && resting->phase == lane.phase &&
+                   resting->action == action &&
+                   (action == ShopPointerAction::Previous || action == ShopPointerAction::Next ||
+                    resting->row == lane.cursor);
+        };
         const bool lit =
             state.movedAt && (view.seconds - *state.movedAt) * 30.0 < static_cast<f64>(kFlashTicks);
         picture(frame, "column:CUBUTTON", left + 45, 32,
-                lit && state.moved < 0 ? u8{0} : kRestingArrow);
+                (lit && state.moved < 0) || hovered(ShopPointerAction::Previous) ? u8{0}
+                                                                                 : kRestingArrow);
         picture(frame, "column:CDBUTTON", left + 45, 118,
-                lit && state.moved > 0 ? u8{0} : kRestingArrow);
+                (lit && state.moved > 0) || hovered(ShopPointerAction::Next) ? u8{0}
+                                                                             : kRestingArrow);
         control(frame, lane, Rect{left + 45, 32, 15, 10}, ShopPointerAction::Previous);
         control(frame, lane, Rect{left + 45, 118, 15, 10}, ShopPointerAction::Next);
-        const bool bought = traded && lane.feedback == ShopResult::Bought;
-        const bool sold = traded && lane.feedback == ShopResult::Sold;
+        const bool bought = (traded && lane.feedback == ShopResult::Bought) ||
+                            (!wayOut && hovered(ShopPointerAction::Buy));
+        const bool sold = (traded && lane.feedback == ShopResult::Sold) ||
+                          (!wayOut && hovered(ShopPointerAction::Sell));
         if (!wayOut) {
             picture(frame, sold ? "shop:SELL_ON" : "shop:SELL_OFF", left + 3, 63,
                     owned ? u8{0} : kDimmed);

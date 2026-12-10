@@ -333,15 +333,21 @@ void LegendsDreamcastShopLook::drawContinue(ShopLookFrame& frame, const ShopLane
     if (!seat) {
         return;
     }
-    // The Dreamcast goes on by itself; Dark Legacy waits for its word, lettered here.
+    // The Dreamcast goes on by itself; Dark Legacy waits for its word, lettered here, in the
+    // seat's ink while the mouse rests on it.
+    const ShopPointerControl control{lane.member.player, lane.phase, ShopPointerAction::Continue,
+                                     0};
+    const bool hovered = m_hovered[*seat] == control;
     const std::string word = capitals(frame.darkLegacy.words("shop.continue"));
     const s32 width = m_tally.text.measure(word, kTallyScale);
     const s32 left = kColumnCentre[*seat] - width / 2;
-    m_tally.text.draw(frame.canvas, left, y, word, TextStyle{kTallyScale, Color::white()});
+    const Color ink = hovered
+                          ? kSeatInk[static_cast<usize>(std::clamp(lane.member.save.color, 0, 3))]
+                          : Color::white();
+    m_tally.text.draw(frame.canvas, left, y, word, TextStyle{kTallyScale, ink});
     frame.controls.add(Rect{static_cast<f32>(left), static_cast<f32>(y), static_cast<f32>(width),
                             static_cast<f32>(m_tally.text.lineHeight(kTallyScale))},
-                       {lane.member.player, lane.phase, ShopPointerAction::Continue, 0},
-                       laneArea(lane.member.player));
+                       control, laneArea(lane.member.player));
 }
 
 void LegendsDreamcastShopLook::drawTallyLines(ShopLookFrame& frame, const ShopLane& lane,
@@ -654,6 +660,7 @@ void LegendsDreamcastShopLook::drawPanel(ShopLookFrame& frame, const ShopLookVie
 void LegendsDreamcastShopLook::draw(ShopLookFrame& frame, const ShopLookView& view) {
     const f64 passed = m_drawn ? std::max(view.seconds - m_lastSeconds, 0.0) : 0.0;
     m_lastSeconds = view.seconds;
+    std::ranges::copy(view.hovered, m_hovered.begin());
     m_drawn = true;
     const auto ticks = static_cast<f32>(passed * 60.0);
     const auto& lanes = view.session.lanes();

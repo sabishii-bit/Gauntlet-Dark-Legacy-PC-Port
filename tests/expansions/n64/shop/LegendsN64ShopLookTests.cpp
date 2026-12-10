@@ -319,6 +319,37 @@ TEST_CASE("the N64 look shows the shop's row on its parchment and its arrows mov
     CHECK(f.scene.session().lanes()[1].cursor == 0); // the other seat's shop is its own
 }
 
+TEST_CASE("the N64 look lights the arrow the mouse rests on as a press would",
+          "[legends][n64-shop-look][mouse][assets]") {
+    Fixture f;
+    f.scene.update(10, {});
+    ShopSession::Inputs select;
+    select[0].select = true;
+    select[2].select = true;
+    f.scene.update(0, select);
+    REQUIRE(f.scene.session().lanes()[0].phase == ShopPhase::Shopping);
+    const auto arrow = [&](std::string_view name) {
+        const auto found = Fixture::drawn(f.frame(), Fixture::picture(f.column, name));
+        REQUIRE(found.size() == 2);
+        return found[0].color.a;
+    };
+    CHECK(arrow("CDBUTTON") == 255 - 0x60);
+    ShopSession::Inputs rest;
+    rest[0].pointer = LegendsN64Frame::toCanvas({52, 123});
+    f.scene.update(0, rest);
+    CHECK(f.scene.session().lanes()[0].cursor == 0); // resting moves nothing
+    CHECK(arrow("CDBUTTON") == 255);
+    CHECK(arrow("CUBUTTON") == 255 - 0x60);
+    // Over the Buy arrow of a row that can be bought, the arrow is lit.
+    f.scene.update(0, Fixture::pressAt(0, {52, 123}));
+    f.scene.update(1.0, {});
+    REQUIRE(f.scene.session().lanes()[0].cursor == 2);
+    CHECK(Fixture::drawn(f.frame(), Fixture::picture(f.shop, "BUY_ON")).empty());
+    rest[0].pointer = LegendsN64Frame::toCanvas({80, 85});
+    f.scene.update(0, rest);
+    CHECK(Fixture::drawn(f.frame(), Fixture::picture(f.shop, "BUY_ON")).size() == 1);
+}
+
 TEST_CASE("the N64 shop look's words are the N64's own, keyed by their native ids",
           "[legends][n64-shop-look][n64-hud-text][assets]") {
     const auto root = n64RootOrSkip();

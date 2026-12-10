@@ -158,6 +158,9 @@ private:
     std::array<Lane, 4> m_lanes;
     std::array<const Texture*, 4> m_banners{}; ///< each seat's class name, where its bank has one
     std::optional<f64> m_bannerStarted;        ///< when every lane was first seen shopping
+    /** What each seat's pointer rests on this frame. A row it rests on has the cursor already:
+     * the scene moves the cursor to it. */
+    std::array<std::optional<ShopPointerControl>, 4> m_hovered{};
     f64 m_lastSeconds = 0;
     bool m_drawn = false;
 };
