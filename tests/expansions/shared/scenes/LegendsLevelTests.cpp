@@ -15,6 +15,9 @@
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "expansions/dreamcast/level/LegendsDreamcastPortals.h"
 #include "expansions/n64/formats/LegendsN64Portal.h"
+#include "expansions/shared/app/LegendsHudStyles.h"
+#include "expansions/shared/app/LegendsShopStyles.h"
+#include "expansions/shared/characters/LegendsProgress.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
 #include "expansions/shared/level/LegendsPortalVisitor.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
@@ -24,6 +27,8 @@
 #include "game/config/GameConfig.h"
 #include "game/level/ImportedLevel.h"
 #include "game/players/PlayerActor.h"
+#include "game/shop/ShopSession.h"
+#include "game/shop/ShopSounds.h"
 
 namespace {
 
@@ -113,6 +118,37 @@ TEST_CASE("an N64 level names the N64 HUD look as its own", "[legends][n64][hud-
     CHECK(imported.hudStyleId() == kLegendsN64HudStyle);
     CHECK(imported.hudStyleId() == legendsHudStyleOf(level.platform()));
     CHECK(imported.hudStyleId() != kDarkLegacyHudStyle);
+}
+
+TEST_CASE("the N64 Tower's shop keeps the Tower's song playing under the N64 look",
+          "[legends][n64][shop-look-sounds][assets]") {
+    // Gauntlet opens a Legends level's shop naming the level's own look as the world's game.
+    const auto scratch = test::scratchDirectory("legends-level-tower-shop");
+    test::FakeRenderDevice device;
+    formats::LegendsMap map;
+    formats::LegendsMapObject object;
+    object.mesh.vertices = {{{0, 0, 0}}, {{1, 0, 0}}, {{0, 0, 1}}};
+    object.mesh.parts.push_back({0, 0, {0, 1, 2}});
+    map.objects.push_back(std::move(object));
+    const LegendsLevel level(device, map, std::make_unique<LegendsSceneAdapter>(),
+                             scratch / "levels/tower2", scratch);
+    const ImportedLevel& imported = level;
+    REQUIRE(imported.hudStyleId() == kLegendsN64HudStyle);
+    const LegendsHudRoots roots{.assetRoot = test::dataDirectory().parent_path(),
+                                .executableDirectory = {},
+                                .workingDirectory = {}};
+    if (!legendsHudRoot(LegendsPlatform::N64, roots)) {
+        SKIP("Native N64 extraction is not installed");
+    }
+    const auto tower = openLegendsShopSounds(
+        kLegendsN64HudStyle, {.visit = ShopVisit::Shop, .worldGame = imported.hudStyleId()}, roots);
+    REQUIRE(tower != nullptr);
+    CHECK(tower->keepsWorldMusic());
+    // From Dark Legacy's own world the N64 look plays a song of its own.
+    const auto elsewhere =
+        openLegendsShopSounds(kLegendsN64HudStyle, {.visit = ShopVisit::Shop}, roots);
+    REQUIRE(elsewhere != nullptr);
+    CHECK_FALSE(elsewhere->keepsWorldMusic());
 }
 
 TEST_CASE("a Dreamcast level answers its exits' waits for the HUD",

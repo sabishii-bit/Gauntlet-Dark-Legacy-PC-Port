@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <format>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -23,7 +24,9 @@
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "expansions/dreamcast/shop/LegendsDreamcastPlateInk.h"
 #include "expansions/dreamcast/shop/LegendsDreamcastShopLook.h"
+#include "expansions/shared/app/LegendsHudStyles.h"
 #include "expansions/shared/app/LegendsShopStyles.h"
+#include "expansions/shared/characters/LegendsProgress.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
 #include "game/characters/Progression.h"
 #include "game/scenes/AfterLevelScene.h"
@@ -1170,6 +1173,27 @@ TEST_CASE("a Legends look's own sounds are none where no look or extraction is",
     CHECK(openLegendsShopSounds("darkLegacy", setup, nowhere) == nullptr);
     CHECK(openLegendsShopSounds(kLegendsDreamcastHudStyle, setup, nowhere) == nullptr);
     CHECK(openLegendsShopSounds(kLegendsN64HudStyle, setup, nowhere) == nullptr);
+}
+
+TEST_CASE("each Legends look's own sounds open from the extraction its art is found in",
+          "[legends][shop-look][shop-look-sounds][assets]") {
+    // As the game asks: the look's id, and the roots its art is looked for under.
+    const LegendsHudRoots roots{.assetRoot = test::dataDirectory().parent_path(),
+                                .executableDirectory = {},
+                                .workingDirectory = {}};
+    const ShopSoundsSetup setup{.visit = ShopVisit::Level, .levelName = "G1"};
+    const auto opens = [&](std::string_view id, LegendsPlatform platform) {
+        if (!legendsHudRoot(platform, roots)) {
+            SKIP(std::format("The {} look's Legends extraction is not installed", id));
+        }
+        CHECK(openLegendsShopSounds(id, setup, roots) != nullptr);
+    };
+    SECTION("the N64's") {
+        opens(kLegendsN64HudStyle, LegendsPlatform::N64);
+    }
+    SECTION("the Dreamcast's") {
+        opens(kLegendsDreamcastHudStyle, LegendsPlatform::Dreamcast);
+    }
 }
 
 } // namespace
