@@ -155,6 +155,9 @@ public:
     /** How far tally pile `pile` (gold, kills, experience) has risen with `counted` of it
      * counted: (min(counted, most) << 8) / most rows (FUN_8c0d93a0, 8c0d9420, 8c0d94a0). */
     static f32 tallyPileRise(s32 counted, usize pile);
+    /** What each of the tally's counts adds an update for gains `totals`, which it adds before
+     * it is first drawn (FUN_8c0d9a00 sets the rate, then counts, then draws). */
+    static std::array<s32, 3> tallyRates(const std::array<s32, 3>& totals);
     /** How long each of the tally's counts takes, in its updates, for gains `totals`: the gain
      * over its rate, one at the least. The look shares Dark Legacy's tally time out by these. */
     static std::array<f32, 3> tallyWeights(const std::array<s32, 3>& totals);

@@ -48,6 +48,9 @@ TEST_CASE("the Dreamcast tally's counts take their gain over their rate",
     CHECK(Look::tallyWeights({800, 65, 2400}) == std::array<f32, 3>{62, 65, 60});
     CHECK(Look::tallyWeights({120, 9, 300}) == std::array<f32, 3>{12, 9, 60});
     CHECK(Look::tallyWeights({0, 0, 0}) == std::array<f32, 3>{1, 1, 1});
+    CHECK(Look::tallyRates({800, 65, 2400}) == std::array<s32, 3>{13, 1, 40});
+    CHECK(Look::tallyRates({120, 9, 300}) == std::array<s32, 3>{10, 1, 5});
+    CHECK(Look::tallyRates({0, -4, 0}) == std::array<s32, 3>{10, 1, 2});
 }
 
 TEST_CASE("a Dreamcast shop row fades over a row's pitch above the first and below the seventh",
@@ -412,19 +415,26 @@ TEST_CASE("the Dreamcast look's piles rise behind the border with Dark Legacy's 
           "[legends][dreamcast-shop-look][assets]") {
     Fixture f;
     constexpr std::array<std::string_view, 3> kPiles{"SHP_GOLD", "SHP_BONES", "SHP_EXP"};
-    // Nothing counted, nothing shows; then gold counts first, though Dark Legacy grows the
-    // tallest of its own piles, the experience, first.
+    // Gold counts first, though Dark Legacy grows the tallest of its own piles, the experience,
+    // first; its first step is counted before the first frame, and nothing else shows.
     auto quads = f.frame();
-    for (const std::string_view pile : kPiles) {
-        CHECK(f.drawn(quads, pile).empty());
-    }
-    REQUIRE(f.scene.session().lanes()[0].tally.order()[0] == 2);
-    f.scene.update(0.5, {});
-    quads = f.frame();
     const auto firstSeat = [&](std::string_view pile) {
         return std::ranges::count_if(f.drawn(quads, pile),
                                      [](const Rect& area) { return area.x == 0; });
     };
+    const auto risen = [&](std::string_view pile) {
+        const auto areas = f.drawn(quads, pile);
+        REQUIRE_FALSE(areas.empty());
+        return Look::kPileFloor - areas[0].y;
+    };
+    REQUIRE(Look::tallyRates({800, 65, 2400})[0] == 13);
+    CHECK(firstSeat("SHP_GOLD") == 1);
+    CHECK(risen("SHP_GOLD") == Look::tallyPileRise(13, 0));
+    CHECK(firstSeat("SHP_BONES") == 0);
+    CHECK(firstSeat("SHP_EXP") == 0);
+    REQUIRE(f.scene.session().lanes()[0].tally.order()[0] == 2);
+    f.scene.update(0.5, {});
+    quads = f.frame();
     CHECK(firstSeat("SHP_GOLD") == 1);
     CHECK(firstSeat("SHP_BONES") == 0);
     CHECK(firstSeat("SHP_EXP") == 0);

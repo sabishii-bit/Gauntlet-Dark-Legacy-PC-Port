@@ -18,7 +18,8 @@ f32 legendsTallyProgress(const LevelTally& tally) {
     return whole > 0 ? std::clamp(grown / whole, 0.0f, 1.0f) : 1.0f;
 }
 
-LegendsTallyLines legendsTallyLines(const LevelTally& tally, const std::array<f32, 3>& weights) {
+LegendsTallyLines legendsTallyLines(const LevelTally& tally, const std::array<f32, 3>& weights,
+                                    const std::array<s32, 3>& firsts) {
     std::array<f32, 3> shares{};
     f32 whole = 0;
     for (usize line = 0; line < shares.size(); ++line) {
@@ -40,8 +41,11 @@ LegendsTallyLines legendsTallyLines(const LevelTally& tally, const std::array<f3
         shown.fraction = tally.finished() ? 1.0f
                          : share > 0      ? std::clamp((progress - before) / share, 0.0f, 1.0f)
                                           : (progress >= before ? 1.0f : 0.0f);
-        const auto total = static_cast<f32>(std::max(tally.results().totals[line], 0));
-        shown.counted = static_cast<s32>(std::floor(total * shown.fraction));
+        const s32 total = std::max(tally.results().totals[line], 0);
+        shown.counted = static_cast<s32>(std::floor(static_cast<f32>(total) * shown.fraction));
+        if (shown.started) {
+            shown.counted = std::min(std::max(shown.counted, firsts[line]), total);
+        }
         before += share;
     }
     return lines;

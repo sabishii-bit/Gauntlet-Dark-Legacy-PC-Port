@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -125,6 +126,47 @@ TEST_CASE("a Legends tally count with no share passes at once, and none at all s
     CHECK(lines[0].fraction == 1.0f);
     CHECK(lines[1].fraction == Catch::Approx(0.5f).margin(0.03));
     CHECK_FALSE(lines[2].started);
+}
+
+TEST_CASE("a Legends tally count shows its first step from the frame it begins",
+          "[legends][legends-tally][shop]") {
+    LevelTally tally = tallyOf({800, 6, 2400});
+    // What each count adds before it is first drawn: the gold's 13 shows at once, the kills'
+    // step never past their total, and no step while a count has yet to begin.
+    constexpr std::array<f32, 3> kWeights{1, 1, 1};
+    constexpr std::array<s32, 3> kFirsts{13, 10, 40};
+    auto lines = legendsTallyLines(tally, kWeights, kFirsts);
+    CHECK(lines[0].started);
+    CHECK(lines[0].fraction == 0.0f);
+    CHECK(lines[0].counted == 13);
+    CHECK_FALSE(lines[1].started);
+    CHECK(lines[1].counted == 0);
+    CHECK(lines[2].counted == 0);
+    // Without a step the first frame shows nothing counted.
+    CHECK(legendsTallyLines(tally, kWeights)[0].counted == 0);
+
+    const s32 ticks = ticksOf(tally);
+    for (s32 tick = 0; tick < ticks / 2; ++tick) {
+        tally.update(kTick);
+    }
+    lines = legendsTallyLines(tally, kWeights, kFirsts);
+    REQUIRE(lines[1].started);
+    CHECK(lines[0].counted == 800);
+    CHECK(lines[1].counted == 6); // a step past the total shows the total
+    CHECK_FALSE(lines[2].started);
+    CHECK(lines[2].counted == 0);
+
+    // Past its first step the count is the total's share as before.
+    for (s32 tick = ticks / 2; tick < ticks - 2; ++tick) {
+        tally.update(kTick);
+    }
+    lines = legendsTallyLines(tally, kWeights, kFirsts);
+    CHECK(lines[2].counted == static_cast<s32>(std::floor(2400.0f * lines[2].fraction)));
+    // A count with nothing to count shows nothing, step or not.
+    LevelTally empty = tallyOf({0, 0, 0});
+    for (const LegendsTallyLine& line : legendsTallyLines(empty, kWeights, kFirsts)) {
+        CHECK(line.counted == 0);
+    }
 }
 
 } // namespace

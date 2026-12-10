@@ -143,7 +143,9 @@ std::optional<usize> seatOf(const ShopLane& lane) {
 
 /** The tally's three counts as the Dreamcast shows them, in Dark Legacy's time. */
 LegendsTallyLines tallyLines(const LevelTally& tally) {
-    return legendsTallyLines(tally, LegendsDreamcastShopLook::tallyWeights(tally.results().totals));
+    const auto& totals = tally.results().totals;
+    return legendsTallyLines(tally, LegendsDreamcastShopLook::tallyWeights(totals),
+                             LegendsDreamcastShopLook::tallyRates(totals));
 }
 
 /** The eight places about a letter its edge is drawn at, as the plates' rims go round. */
@@ -189,12 +191,20 @@ f32 LegendsDreamcastShopLook::tallyPileRise(s32 counted, usize pile) {
     return static_cast<f32>((std::clamp(counted, 0, most) << 8) / most);
 }
 
+std::array<s32, 3> LegendsDreamcastShopLook::tallyRates(const std::array<s32, 3>& totals) {
+    std::array<s32, 3> rates{};
+    for (usize line = 0; line < rates.size(); ++line) {
+        rates[line] = std::max(std::max(totals[line], 0) / kTallyFrames, kTallyLeastRate[line]);
+    }
+    return rates;
+}
+
 std::array<f32, 3> LegendsDreamcastShopLook::tallyWeights(const std::array<s32, 3>& totals) {
+    const auto rates = tallyRates(totals);
     std::array<f32, 3> weights{};
     for (usize line = 0; line < weights.size(); ++line) {
         const s32 gain = std::max(totals[line], 0);
-        const s32 rate = std::max(gain / kTallyFrames, kTallyLeastRate[line]);
-        weights[line] = static_cast<f32>(std::max((gain + rate - 1) / rate, 1));
+        weights[line] = static_cast<f32>(std::max((gain + rates[line] - 1) / rates[line], 1));
     }
     return weights;
 }
