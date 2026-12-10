@@ -2,6 +2,7 @@
 
 #include <array>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -79,6 +80,8 @@ public:
     std::optional<SoundHandle> startTallyLoop(SoundPlayer& output) override;
     void update(SoundPlayer& output, const ShopSession& session, bool heard) override;
     void stop(SoundPlayer& output) override;
+    /** How many of its sounds it has rendered, each once, since it was last stopped. */
+    usize renders() const { return (m_sting ? 1 : 0) + m_words.size(); }
 
 private:
     /** A seat's count: how many have ended, none before it is first seen counting, and the
@@ -87,8 +90,12 @@ private:
         std::optional<s32> done;
         SoundHandle effect = kNoSound;
     };
-    /** `source` rendered whole into a clip this keeps while it may play; null when empty. */
-    const SoundClip* keep(const std::shared_ptr<StreamSource>& source);
+    /** `source` rendered whole, up to the longest line; null when empty. */
+    static std::unique_ptr<SoundClip> render(const std::shared_ptr<StreamSource>& source);
+    /** The level-up effect, rendered at its first ask; null when empty. */
+    const SoundClip* sting();
+    /** What `cue` says, rendered at its first ask; null when empty. */
+    const SoundClip* words(const LegendsSpeechCue& cue);
     void startSong(SoundPlayer& output);
 
     LegendsSounds m_effects;
@@ -99,7 +106,9 @@ private:
     bool m_keepsWorldMusic = false;
     std::array<Count, 4> m_counts;
     std::array<std::optional<s32>, 4> m_entryLevels;
-    std::vector<std::unique_ptr<SoundClip>> m_clips;
+    /** Rendered once each, kept while they may play. */
+    std::optional<std::unique_ptr<SoundClip>> m_sting;
+    std::map<std::vector<u16>, std::unique_ptr<SoundClip>> m_words;
     std::vector<SoundHandle> m_started;
 };
 

@@ -208,6 +208,12 @@ TEST_CASE("the N64 results are silent but for each seat's count, and its shop pl
     const auto line = sounds.levelGained(output, session.lanes()[0].member, *accept);
     REQUIRE(line);
     CHECK(output.isPlaying(*line));
+    // The effect and the phrase are rendered once: the same line again renders nothing new.
+    CHECK(sounds.renders() == 2);
+    const auto again = sounds.levelGained(output, session.lanes()[0].member, *line);
+    REQUIRE(again);
+    CHECK(*again != *line);
+    CHECK(sounds.renders() == 2);
     // Pojo, Sumner and Dark Legacy's own classes are left to Dark Legacy's whole line.
     CHECK(sounds.levelGained(output, {1, saveOf(kSumnerClass, 0, 10)}, kNoSound) == std::nullopt);
     CHECK(sounds.levelGained(output, {1, saveOf(kDwarfClass, 0, 10)}, kNoSound) == std::nullopt);
@@ -219,6 +225,8 @@ TEST_CASE("the N64 results are silent but for each seat's count, and its shop pl
     sounds.stop(output);
     CHECK_FALSE(output.isPlaying(*accept));
     CHECK_FALSE(output.isPlaying(*line));
+    CHECK_FALSE(output.isPlaying(*again));
+    CHECK(sounds.renders() == 0);
 }
 
 TEST_CASE("the N64 shop plays the Tower's song from the first, or keeps its own Tower's",

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <memory>
 #include <utility>
 
 #include "engine/audio/SoundClip.h"
@@ -125,7 +126,8 @@ std::optional<SoundHandle> LegendsN64ShopSounds::playCue(SoundPlayer& output,
     return handle;
 }
 
-const SoundClip* LegendsN64ShopSounds::keep(const std::shared_ptr<StreamSource>& source) {
+std::unique_ptr<SoundClip>
+LegendsN64ShopSounds::render(const std::shared_ptr<StreamSource>& source) {
     if (source == nullptr) {
         return nullptr;
     }
@@ -143,7 +145,22 @@ const SoundClip* LegendsN64ShopSounds::keep(const std::shared_ptr<StreamSource>&
     if (clip->samples.empty()) {
         return nullptr;
     }
-    return m_clips.emplace_back(std::move(clip)).get();
+    return clip;
+}
+
+const SoundClip* LegendsN64ShopSounds::sting() {
+    if (!m_sting) {
+        m_sting = render(m_effects.source(kLevelUpEffect));
+    }
+    return m_sting->get();
+}
+
+const SoundClip* LegendsN64ShopSounds::words(const LegendsSpeechCue& cue) {
+    auto found = m_words.find(cue.clips);
+    if (found == m_words.end()) {
+        found = m_words.emplace(cue.clips, render(m_speech.source(cue))).first;
+    }
+    return found->second.get();
 }
 
 std::optional<SoundHandle> LegendsN64ShopSounds::levelGained(SoundPlayer& output,
@@ -161,20 +178,20 @@ std::optional<SoundHandle> LegendsN64ShopSounds::levelGained(SoundPlayer& output
     if (!cue) {
         return std::nullopt; // Pojo, Sumner and the classes the N64 never had
     }
-    const SoundClip* const words = keep(m_speech.source(*cue));
-    if (words == nullptr) {
+    const SoundClip* const said = words(*cue);
+    if (said == nullptr) {
         return std::nullopt;
     }
     // The effect and the phrase start together: the effect is played, the phrase queued.
-    if (const SoundClip* const effect = keep(m_effects.source(kLevelUpEffect))) {
-        SoundSequence sting;
-        sting.steps.push_back({.clip = effect});
-        if (const SoundHandle handle = output.playAfter(after, sting); handle != kNoSound) {
+    if (const SoundClip* const effect = sting()) {
+        SoundSequence shot;
+        shot.steps.push_back({.clip = effect});
+        if (const SoundHandle handle = output.playAfter(after, shot); handle != kNoSound) {
             m_started.push_back(handle);
         }
     }
     SoundSequence line;
-    line.steps.push_back({.clip = words});
+    line.steps.push_back({.clip = said});
     const SoundHandle handle = output.playAfter(after, line);
     if (handle == kNoSound) {
         return std::nullopt;
@@ -240,7 +257,8 @@ void LegendsN64ShopSounds::stop(SoundPlayer& output) {
     }
     output.stop(m_songHandle);
     m_songHandle = kNoSound;
-    m_clips.clear();
+    m_sting.reset();
+    m_words.clear();
 }
 
 } // namespace gdl::game
