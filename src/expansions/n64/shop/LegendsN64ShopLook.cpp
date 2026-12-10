@@ -604,7 +604,8 @@ void LegendsN64ShopLook::drawShop(ShopLookFrame& frame, const ShopLookView& view
     if (!lettering) {
         // The arrows: a C arrow is lit for seven thirtieths after its press moves the list, and
         // the Buy or Sell arrow after it trades; one that can do nothing now is dimmed. An arrow
-        // the mouse rests on is lit as a press would light it.
+        // the mouse rests on is lit as a press would light it: a trade's only where one would be
+        // made.
         const auto hovered = [&](ShopPointerAction action) {
             const auto& resting = view.hovered[static_cast<usize>(*seat)];
             return resting && resting->seat == lane.member.player && resting->phase == lane.phase &&
@@ -629,10 +630,10 @@ void LegendsN64ShopLook::drawShop(ShopLookFrame& frame, const ShopLookView& view
             return;
         }
         const bool traded = lit(state.tradedAt, view.seconds);
-        const bool bought =
-            (traded && state.traded == ShopResult::Bought) || hovered(ShopPointerAction::Buy);
-        const bool sold =
-            (traded && state.traded == ShopResult::Sold) || hovered(ShopPointerAction::Sell);
+        const bool bought = (traded && state.traded == ShopResult::Bought) ||
+                            (canBuy && hovered(ShopPointerAction::Buy));
+        const bool sold = (traded && state.traded == ShopResult::Sold) ||
+                          (owned && hovered(ShopPointerAction::Sell));
         picture(frame, sold ? "shop:SELL_ON" : "shop:SELL_OFF", left + 3, 63,
                 owned ? u8{0} : kDimmed);
         picture(frame, bought ? "shop:BUY_ON" : "shop:BUY_OFF", left + 63, 63,

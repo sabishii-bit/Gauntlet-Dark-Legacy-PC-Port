@@ -515,6 +515,42 @@ TEST_CASE("the N64 look lights the arrow the mouse rests on as a press would",
     CHECK(Fixture::drawn(f.frame(), Fixture::picture(f.shop, "BUY_ON")).size() == 1);
 }
 
+TEST_CASE("the N64 look lights no dimmed plate the mouse rests on, as a press there trades nothing",
+          "[legends][n64-shop-look][mouse][assets]") {
+    Fixture f;
+    // No gold and a key: the key's row can be sold but not bought.
+    CharacterSave poor;
+    poor.name = "LOOKC";
+    poor.progress().inventory.keys = 1;
+    const std::array<PartyMember, 1> members{{{0, poor}}};
+    const std::array<LevelResults, 1> gains{{{0, {0, 0, 0}}}};
+    f.reopen(members, gains);
+    f.scene.update(10, {});
+    f.press(0, [](MenuInput& input) { input.select = true; });
+    REQUIRE(f.phase(0) == ShopPhase::Shopping);
+    f.press(0, [](MenuInput& input) { input.down = true; });
+    const ShopLane& lane = f.scene.session().lanes()[0];
+    REQUIRE(f.scene.session().catalog().items()[lane.cursor].type == ShopItem::kKey);
+    const auto plate = [&](std::string_view name) {
+        return Fixture::drawn(f.frame(), Fixture::picture(f.shop, name));
+    };
+    // Over the Buy plate, dimmed: it stays off, as a press there is refused.
+    ShopSession::Inputs rest;
+    rest[0].pointer = LegendsN64Frame::toCanvas({80, 85});
+    f.scene.update(1.0, rest);
+    CHECK(plate("BUY_ON").empty());
+    const auto off = plate("BUY_OFF");
+    REQUIRE(off.size() == 1);
+    CHECK(off[0].color.a < 255);
+    f.scene.update(0, Fixture::pressAt(0, {80, 85}));
+    CHECK(lane.member.save.progress().inventory.keys == 1);
+    // Over the Sell plate of what is held: lit, as a sale there would light it.
+    rest[0].pointer = LegendsN64Frame::toCanvas({20, 85});
+    f.scene.update(1.0, rest);
+    CHECK(plate("SELL_ON").size() == 1);
+    CHECK(plate("BUY_ON").empty());
+}
+
 /** Checks the frame `quads` shows game.bin's HUD strip under the panels: each seat's COLORI in
  * the dark shade of `colours`, BORDER mirrored over it, all before the first tower picture. */
 void checkStrip(const Fixture& f, const std::vector<test::Quad>& quads,
