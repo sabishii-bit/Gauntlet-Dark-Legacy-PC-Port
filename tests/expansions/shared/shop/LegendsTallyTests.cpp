@@ -163,7 +163,7 @@ TEST_CASE("a Legends tally count shows its first step from the frame it begins",
     lines = legendsTallyLines(tally, kWeights, kFirsts);
     CHECK(lines[2].counted == static_cast<s32>(std::floor(2400.0f * lines[2].fraction)));
     // A count with nothing to count shows nothing, step or not.
-    LevelTally empty = tallyOf({0, 0, 0});
+    const LevelTally empty = tallyOf({0, 0, 0});
     for (const LegendsTallyLine& line : legendsTallyLines(empty, kWeights, kFirsts)) {
         CHECK(line.counted == 0);
     }

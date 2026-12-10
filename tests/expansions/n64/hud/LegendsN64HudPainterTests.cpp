@@ -494,7 +494,7 @@ TEST_CASE("an empty N64 panel is its background in a shade under its border mirr
     const std::vector<u8> texels(static_cast<usize>(104 * 50 * 4), 255);
     const auto background = device.createTexture(TextureDesc{.width = 104, .height = 50}, texels);
     const auto border = device.createTexture(TextureDesc{.width = 52, .height = 50},
-                                             std::span{texels}.first(52 * 50 * 4));
+                                             std::span{texels}.first(usize{52} * 50 * 4));
     Canvas canvas;
     canvas.begin(device, Mat4{1.0f});
     drawLegendsN64EmptyPanel(canvas, background.get(), border.get(), 208, Layout::kDark[2]);

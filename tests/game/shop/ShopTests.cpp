@@ -294,7 +294,7 @@ TEST_CASE("a shop row tells the powerup its purchase carries and whether it is e
           "[shop]") {
     for (s32 type = 0; type <= 40; ++type) {
         CAPTURE(type);
-        const bool carried = !(type <= 1 || type == 3 || type == 17 || (type >= 5 && type <= 8));
+        const bool carried = type > 1 && type != 3 && type != 17 && (type < 5 || type > 8);
         const auto powerup = shopPowerup(item(type));
         REQUIRE(powerup.has_value() == carried);
         CHECK(sellableShopItem(item(type)) == (carried || type == 1 || type == 3));

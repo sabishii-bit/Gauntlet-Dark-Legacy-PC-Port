@@ -668,7 +668,8 @@ TEST_CASE("every Dark Legacy name fits the N64 parchment, shrunk by the font's o
     ShopCatalog catalog;
     REQUIRE(catalog.loadRoot(f.context.unpackedRoot));
     REQUIRE(expandShopCatalog(catalog, f.strings));
-    BitmapFont font = formats::LegendsN64Font::parse(readFile(f.native / "Font/4x6font.fnt")).font;
+    const BitmapFont font =
+        formats::LegendsN64Font::parse(readFile(f.native / "Font/4x6font.fnt")).font;
     TextPainter small;
     small.setFont(&font, nullptr);
     const Look::Measure measure = [&](std::string_view line) { return small.measure(line, 1.0f); };

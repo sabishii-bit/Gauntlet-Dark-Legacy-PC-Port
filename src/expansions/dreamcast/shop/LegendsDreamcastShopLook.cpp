@@ -188,7 +188,8 @@ LegendsDreamcastShopLook::Foot LegendsDreamcastShopLook::footOf(const ShopLane& 
 
 f32 LegendsDreamcastShopLook::tallyPileRise(s32 counted, usize pile) {
     const s32 most = kPileMaxima.at(pile);
-    return static_cast<f32>((std::clamp(counted, 0, most) << 8) / most);
+    const s32 rows = (std::clamp(counted, 0, most) << 8) / most; // whole rows, as the original
+    return static_cast<f32>(rows);
 }
 
 std::array<s32, 3> LegendsDreamcastShopLook::tallyRates(const std::array<s32, 3>& totals) {
