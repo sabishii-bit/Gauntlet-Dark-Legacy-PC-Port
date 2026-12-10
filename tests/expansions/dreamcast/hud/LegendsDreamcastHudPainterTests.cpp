@@ -575,8 +575,8 @@ TEST_CASE("a Dreamcast box draws strip, panel, banner, labels and numbers where 
     CHECK(folderOf(quads, "BTMBK_BLUE", 1) == "players/wiz/blu");
     CHECK(folderOf(quads, "WIZ_NAME", 1) == "players/wiz/blu");
 
-    // The art stands from 8 left of the column: the strip at 306, the panel's top half at 320,
-    // the banner at 338; the labels at (X+34, 323), (X+5, 357) and (X+53, 357).
+    // The art stands from 8 left of the column: the strip at 306, the panel whole at 320 in 64
+    // rows, the banner at 338; the labels at (X+34, 323), (X+5, 357) and (X+53, 357).
     const auto only = [&](std::string_view name, usize seat) {
         const std::vector<Quad> found = picturesIn(quads, name, seat);
         REQUIRE(found.size() == 1);
@@ -588,7 +588,7 @@ TEST_CASE("a Dreamcast box draws strip, panel, banner, labels and numbers where 
         checkRect(only("BK_RUNE_STONE_02", seat).area, {x - 8, 306, 128, 16});
         const Quad panel = only(seat == 0 ? "BTMBK_YELO" : "BTMBK_BLUE", seat);
         checkRect(panel.area, {x - 8, 320, 128, 64});
-        checkRect(panel.uv, {0, 0, 1, 0.5f});
+        checkRect(panel.uv, {0, 0, 1, 1});
         checkRect(only(seat == 0 ? "WAR_NAME" : "WIZ_NAME", seat).area, {x - 8, 338, 128, 16});
         checkRect(only("BTMBK_LEVL", seat).area, {x + 34, 323, 32, 8});
         checkRect(only("BTMBK_GOLD", seat).area, {x + 5, 357, 32, 8});
@@ -751,8 +751,8 @@ TEST_CASE("a seat nobody joined shows the kind-0 box in its own seat's colour; a
     CHECK(pictureOrder(quads, 1) == Names{"S3_WRED", "S4_WRED"});
     CHECK(pictureOrder(quads, 2) == Names{"S3_WRED", "S4_WRED"});
     CHECK(pictureOrder(quads, 3) == Names{"S3_WGREEN", "S4_WGREEN"});
-    // Each is the strip whole at 304 and the panel's top half at 320, from 8 left of its column,
-    // white, and none of them says anything.
+    // Each is the strip whole at 304 and the panel whole at 320 in 64 rows, from 8 left of its
+    // column, white, and none of them says anything.
     for (usize seat = 0; seat < HudView::kSeats; ++seat) {
         CAPTURE(seat);
         const std::vector<Quad> box = quadsIn(quads, seat);
@@ -761,7 +761,7 @@ TEST_CASE("a seat nobody joined shows the kind-0 box in its own seat's colour; a
         checkRect(box[0].area, {left, 304, 128, 16});
         checkRect(box[0].uv, {0, 0, 1, 1});
         checkRect(box[1].area, {left, 320, 128, 64});
-        checkRect(box[1].uv, {0, 0, 1, 0.5f});
+        checkRect(box[1].uv, {0, 0, 1, 1});
         for (const Quad& quad : box) {
             CHECK(quad.color == Color::white());
         }
@@ -985,7 +985,7 @@ TEST_CASE("a fallen player's Dreamcast box says IN TOWER on the kind-0 panel",
     REQUIRE(panel.size() == 1);
     checkRect(strip.front().area, {0, 304, 128, 16});
     checkRect(panel.front().area, {0, 320, 128, 64});
-    checkRect(panel.front().uv, {0, 0, 1, 0.5f});
+    checkRect(panel.front().uv, {0, 0, 1, 1});
     // FUN_8c0c16e0 writes IN TOWER (8c1256b4) in font 1, in the costume colour's ink, centred
     // on the box at 344, for the player waiting in the tower; the one asked whether to wait
     // there is asked instead, in the ink of its seat's place (FUN_8c0bda40). The dying player's

@@ -69,8 +69,9 @@ struct LegendsDreamcastHudLayout {
 
     // FUN_8c0ba060 and FUN_8c0c08a0: a box's art, from 8 left of its column. A player's box is
     // the stone strip over the costume's panel, with the class's banner on it; a kind-0 box,
-    // the coloured strip over the coloured panel alone. The panels are 128 rows tall, of which
-    // the screen shows the top 64.
+    // the coloured strip over the coloured panel alone. The panels are 128 rows tall, and their
+    // texture records set the flag (byte 3, 0x08) for which the blit (FUN_8c0ed980) halves the
+    // height: the whole picture is drawn in 64 rows.
     static constexpr s32 kArtLeft = -8;
     static constexpr s32 kStripTop = 306;      ///< BK_RUNE_STONE_02
     static constexpr s32 kPlainStripTop = 304; ///< S3_W<colour>

@@ -167,17 +167,16 @@ void drawWhole(Canvas& canvas, const Texture* texture, f32 left, f32 top) {
     }
 }
 
-/** Draws the rows of panel `texture` the screen shows, from `left` at the panels' top. */
+/** Draws panel `texture` whole from `left` at the panels' top, squeezed into the panels' rows
+ * as its texture record's half-height flag has the blit drawn. */
 void drawPanelArt(Canvas& canvas, const Texture* texture, f32 left) {
-    if (texture == nullptr || texture->height() == 0) {
+    if (texture == nullptr) {
         return;
     }
-    const auto height = static_cast<f32>(texture->height());
-    const f32 rows = std::min(static_cast<f32>(Layout::kPanelRows), height);
-    canvas.draw(
-        *texture,
-        Rect{left, static_cast<f32>(Layout::kPanelTop), static_cast<f32>(texture->width()), rows},
-        Rect{0, 0, 1, rows / height}, Color::white());
+    canvas.draw(*texture,
+                Rect{left, static_cast<f32>(Layout::kPanelTop), static_cast<f32>(texture->width()),
+                     static_cast<f32>(Layout::kPanelRows)},
+                Color::white());
 }
 
 /** Writes `text` with `font` from (x, y), a negative x centring it on -x. */
