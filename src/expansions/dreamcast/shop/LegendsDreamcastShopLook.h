@@ -3,10 +3,13 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "engine/assets/BitmapFont.h"
@@ -16,6 +19,7 @@
 #include "engine/ui/TextPainter.h"
 
 #include "expansions/dreamcast/hud/LegendsDreamcastPlayerBox.h"
+#include "expansions/dreamcast/shop/LegendsDreamcastPlateInk.h"
 #include "expansions/shared/hud/LegendsHudArt.h"
 #include "game/shop/ShopLook.h"
 
@@ -29,7 +33,8 @@ namespace gdl::game {
  *
  * What is tallied, sold and pressed stays Dark Legacy's, so the look adapts where the games
  * differ. The Dreamcast's seventeen item plates have their names and prices painted in; Dark
- * Legacy's items and prices are lettered in the same hand instead, with their own pictures.
+ * Legacy's items and prices are painted onto plates of their own in the same hand and inks,
+ * with their own pictures.
  * The Dreamcast has no word to continue on, no stats page and no inventory page: Dark Legacy's
  * are lettered on the column. A seat that has left the shop shows its play box at the foot, as a
  * Dreamcast seat does once its shopping is over. Final Stats keep Dark Legacy's own look.
@@ -87,24 +92,69 @@ public:
     static constexpr s32 kRowHiddenBelow = 274;
     static constexpr s32 kRowHeight = 32;
     /** Where a row's lettering stands on its plate, as the shop set's plates paint theirs: the
-     * picture in a 20-unit square from (12, 6), the name from 34, the price ending at 96 (the
-     * key's), FONT32's names a unit or more short of it, and EXIT on the column's middle. */
+     * picture in a 20-unit square from (12, 6), the name from 34 in FONT32's capitals, three
+     * units short of the price, and the price in the score font's figures squeezed to the
+     * plates' 6 across and 15 down, from row 6 to the key's right edge at 96. */
     static constexpr s32 kRowIconX = 12;
     static constexpr s32 kRowIconY = 6;
     static constexpr s32 kRowIconSize = 20;
-    static constexpr s32 kRowNameX = 34;
-    static constexpr s32 kRowRight = 96;
-    static constexpr s32 kRowNameGap = 3;
-    static constexpr s32 kRowPriceY = 6;                  ///< the score font's 16 rows to 22
-    static constexpr std::array<s32, 2> kRowSellY{7, 17}; ///< a price over what it sells for
-    static constexpr s32 kExitCentre = 56;
-    static constexpr s32 kExitY = 4;
-    static constexpr f32 kExitScale = 0.45f;
-    static constexpr s32 kExitWidth = 31; ///< SHP_EXIT's word, x 41..71
-    /** A name squeezed across no further than this, a one-line name with a space broken in
-     * two before it is squeezed past kNameBreakSqueeze. */
-    static constexpr f32 kLeastSqueeze = 0.5f;
+    static constexpr f32 kRowNameX = 34;
+    static constexpr f32 kRowRight = 96;
+    static constexpr f32 kRowNameGap = 3;
+    static constexpr f32 kRowPriceY = 6;
+    static constexpr f32 kPriceAcross = 0.75f;
+    static constexpr f32 kPriceHeight = 15;
+    /** FONT32's capitals fill its cells' rows 1 to 25. */
+    static constexpr f32 kCapitalTop = 1;
+    static constexpr f32 kCapitalBottom = 25;
+    /** A name's lines: their size and where each one's capitals begin, for one, two or three
+     * lines (SHP_POTION's 10-unit capitals, SHP_REFLECTSHLD's two lines 10 apart). */
+    struct NameLines {
+        f32 scale = 0;
+        std::array<f32, 3> tops{};
+    };
+    static constexpr std::array<NameLines, 3> kNameLines{{
+        {.scale = 0.40f, .tops = {8.6f, 0, 0}},
+        {.scale = 0.38f, .tops = {3.6f, 13.6f, 0}},
+        {.scale = 0.28f, .tops = {3.0f, 10.5f, 18.0f}},
+    }};
+    /** A name is squeezed across no further than this, and smaller past it; one of the
+     * catalog's two-line names goes on one line squeezed no further than kNameJoinSqueeze, and
+     * a one-line name with a space is broken in two before it is squeezed past
+     * kNameBreakSqueeze. */
+    static constexpr f32 kLeastSqueeze = 0.55f;
+    static constexpr f32 kNameJoinSqueeze = 0.62f;
     static constexpr f32 kNameBreakSqueeze = 0.55f;
+    /** The way out as SHP_EXIT letters it: capitals 8 high from row 6, within 25 units about
+     * x 56, on a filled pad from (41, 4) to (72, 17) half a unit into its outer ring. */
+    static constexpr f32 kExitCentre = 56;
+    static constexpr f32 kExitTop = 6;
+    static constexpr f32 kExitScale = 0.33f;
+    static constexpr f32 kExitWidth = 25;
+    static constexpr Rect kExitPad{41, 4, 31, 13};
+    static constexpr f32 kExitPadReach = 1.5f;
+    /** An owned row under the cursor that can be sold back: its price over what it sells for,
+     * each 10 high and 0.48 across, from rows 3 and 14, the sale's mark in 8hi_fonts5 10 high
+     * half a unit before its figure. */
+    static constexpr f32 kSaleFigureHeight = 10;
+    static constexpr f32 kSaleAcross = 0.48f;
+    static constexpr f32 kSaleMarkAcross = 1.0f;
+    static constexpr f32 kSaleBuyTop = 3;
+    static constexpr f32 kSaleTop = 14;
+    static constexpr f32 kSaleMarkGap = 0.5f;
+    /** The plates' inks, as SHP_KEY's and the other plates measure: dark brown on a pad of dark
+     * amber a unit about it and lighter amber to 1.8 units; bought (the _ACT plates), red on a
+     * glow out to 3.6 units. */
+    static constexpr Color kPlateInk = Color::rgba(36, 20, 0);
+    static constexpr std::array<PlateRing, 2> kPlateRings{
+        {{.reach = 1.0f, .color = Color::rgba(171, 101, 1)},
+         {.reach = 1.8f, .color = Color::rgba(195, 120, 2)}}};
+    static constexpr Color kTradedInk = Color::rgba(185, 13, 2);
+    static constexpr std::array<PlateRing, 4> kTradedRings{
+        {{.reach = 1.0f, .color = Color::rgba(195, 63, 10)},
+         {.reach = 2.0f, .color = Color::rgba(202, 93, 1)},
+         {.reach = 3.0f, .color = Color::rgba(202, 100, 1)},
+         {.reach = 3.6f, .color = Color::rgba(204, 108, 1)}}};
     static constexpr u8 kUnavailableTransparency = 160; ///< word 0xa0 at 8c0d815c
     static constexpr f32 kScrollPerTick = 2.0f;         ///< rows move two a tick
     static constexpr f32 kCursorPerTick = 4.0f;         ///< the border four (8c0d7dd0)
@@ -142,6 +192,28 @@ public:
     struct StatsRowFit {
         f32 scale = kTallyScale;
         bool ownLine = false;
+    };
+    /** The fonts a plate is lettered in: FONT32, the score font's figures and 8hi_fonts5, which
+     * has the marks FONT32 lacks. */
+    struct PlateFonts {
+        const PlateFont& large;
+        const PlateFont& score;
+        const PlateFont& small;
+    };
+    /** What a row's plate says: its name as the catalog gives it, its price (none for the way
+     * out), and for a row being sold from, the sale's mark and figure. */
+    struct PlateText {
+        std::string_view name;
+        s32 price = 0;
+        bool wayOut = false;
+        std::string_view saleMark;
+        std::optional<s32> sale;
+    };
+    /** A row's lettering, and where on its plate the sale's mark and figure stand, if it has
+     * one. */
+    struct RowPlate {
+        PlateLettering lettering;
+        std::optional<Rect> sale;
     };
 
     bool load(RenderDevice& device, const std::filesystem::path& root,
@@ -184,15 +256,24 @@ public:
     /** Whether "BUY POWERUPS" is typed (FUN_8c0d9a00's flag): every seat still in play, not
      * fallen and not done with the shop, is shopping and can buy something; at least one is. */
     static bool bannerWanted(std::span<const ShopLane> lanes, std::span<const ShopItem> items);
+    /** The size of a column's word `word` beside its figure `figure`: the tally's own, or
+     * smaller where it would come within kStatsGap of the figure. */
+    static f32 wordScale(const Measure& measure, std::string_view word, std::string_view figure);
     /** How a stats row's word `word` stands beside its figure `figure` in a column. */
     static StatsRowFit fitStatsRow(const Measure& measure, std::string_view word,
                                    std::string_view figure);
     /** Area `area` of Dark Legacy's inventory lane drawn in the column from `columnX`. */
     static Rect inventoryArea(const Rect& area, s32 columnX);
-    /** A row's name as lettered on its plate: the catalog's lines, trimmed, a long one-line
-     * name broken at its middle space when it would be squeezed too far into `room`. */
+    /** A row's name as lettered on its plate: the catalog's lines, trimmed; a name of several
+     * on one line when it fits `room` squeezed no further than kNameJoinSqueeze, and a long
+     * one-line name broken at its middle space when it would be squeezed past
+     * kNameBreakSqueeze. `measure` is asked at the one-line size. */
     static std::vector<std::string> nameLines(std::string_view description, const Measure& measure,
-                                              s32 room);
+                                              f32 room);
+    /** Letters `text` on a row's plate in `fonts`, in plate units: the price at the plate's
+     * right, the name in capitals between the picture and the price, or the way out's word
+     * alone on its pad. */
+    static RowPlate letterRow(const PlateFonts& fonts, const PlateText& text);
 
 private:
     struct Font {
@@ -214,20 +295,35 @@ private:
     void picture(ShopLookFrame& frame, std::string_view name, s32 x, s32 y, s32 width, s32 height,
                  Color color = Color::white()) const;
     void drawPile(ShopLookFrame& frame, std::string_view name, s32 seat, f32 rise) const;
+    /** A count's line in seat `seat`'s column: its word from the column's inset, smaller where
+     * it would meet the figure, and the figure to the column's edge. */
+    void drawCountLine(ShopLookFrame& frame, usize seat, s32 y, std::string_view word,
+                       std::string_view figure, Color ink) const;
     void drawTallyLines(ShopLookFrame& frame, const ShopLane& lane, f64 seconds, Lane& state) const;
     void drawLevel(ShopLookFrame& frame, const ShopLane& lane, bool shown) const;
     void drawContinue(ShopLookFrame& frame, const ShopLane& lane, s32 y) const;
+    /** A row's painted plate, made the first time it is shown. */
+    struct Plate {
+        std::unique_ptr<Texture> texture;
+        std::optional<Rect> sale;
+    };
+    /** What tells one plate from another. */
+    struct PlateKey {
+        std::string name;
+        s32 price = 0;
+        bool traded = false;
+        bool selling = false;
+        bool operator<(const PlateKey& other) const {
+            return std::tie(name, price, traded, selling) <
+                   std::tie(other.name, other.price, other.traded, other.selling);
+        }
+    };
     void drawRows(ShopLookFrame& frame, const ShopLookView& view, const ShopLane& lane, Lane& state,
-                  f32 ticks) const;
-    void drawRow(ShopLookFrame& frame, const ShopLane& lane, const ShopItem& item, s32 y,
-                 u8 transparency, bool traded) const;
-    /** How wide `text` is on a plate at `scale`: FONT32's, with 8hi_fonts5's for what it has no
-     * letter for. */
-    s32 plateWidth(std::string_view text, f32 scale) const;
-    /** Letters `text` on a plate from (left, top) at `scale`, squeezed across by `squeeze`, in
-     * `ink` edged with `edge`. */
-    void letterPlate(Canvas& canvas, s32 left, s32 top, std::string_view text, f32 scale,
-                     f32 squeeze, Color ink, Color edge) const;
+                  f32 ticks);
+    /** Draws row `row`; where its sale's mark and figure stand, when it shows them. */
+    std::optional<Rect> drawRow(ShopLookFrame& frame, const ShopLane& lane, const ShopItem& item,
+                                usize row, s32 y, u8 transparency, bool traded);
+    const Plate& plate(ShopLookFrame& frame, const ShopItem& item, bool traded, bool selling);
     void drawStats(ShopLookFrame& frame, const ShopLane& lane) const;
     void drawInventory(ShopLookFrame& frame, const ShopLane& lane) const;
     void drawPanel(ShopLookFrame& frame, const ShopLookView& view, const ShopLane& lane) const;
@@ -242,6 +338,10 @@ private:
     Font m_score;
     Font m_small;
     Font m_stat;
+    PlateFont m_largeInk; ///< the coverage of FONT32's, the score font's and 8hi_fonts5's sheets
+    PlateFont m_scoreInk;
+    PlateFont m_smallInk;
+    std::map<PlateKey, Plate> m_plates;
     std::array<Lane, 4> m_lanes;
     std::array<const Texture*, 4> m_banners{}; ///< each seat's class name, where its bank has one
     std::array<const Texture*, 4> m_panels{};  ///< each seat's BTMBK_<colour>, from the same bank

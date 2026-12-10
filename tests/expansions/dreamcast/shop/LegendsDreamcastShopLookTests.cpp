@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
@@ -11,6 +12,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/assets/BitmapFont.h"
 #include "engine/assets/StringTable.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
@@ -19,6 +21,7 @@
 #include "RecordedQuads.h"
 #include "TestSupport.h"
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
+#include "expansions/dreamcast/shop/LegendsDreamcastPlateInk.h"
 #include "expansions/dreamcast/shop/LegendsDreamcastShopLook.h"
 #include "expansions/shared/app/LegendsShopStyles.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
@@ -265,6 +268,18 @@ TEST_CASE("the Dreamcast look's stats words fit beside their figures or stand ov
     CHECK(Look::fitStatsRow(measure, "MAX HEALTH", "1500").ownLine);
 }
 
+TEST_CASE("a Dreamcast count's word stands clear of a long figure",
+          "[legends][dreamcast-shop-look]") {
+    const Look::Measure measure = tallyWidth;
+    // GOLD 800 has room at the tally's size; a purse of 20000 makes the word smaller, four
+    // units short of it.
+    CHECK(Look::wordScale(measure, "GOLD", "800") == Look::kTallyScale);
+    const f32 scale = Look::wordScale(measure, "GOLD", "20000");
+    CHECK(scale < Look::kTallyScale);
+    const s32 room = Look::kValueRight[0] - Look::kColumnX[0] - Look::kTallyInset;
+    CHECK(measure("GOLD", scale) + Look::kStatsGap + measure("20000", Look::kTallyScale) <= room);
+}
+
 TEST_CASE("Dark Legacy's inventory page is drawn into a Dreamcast column's 112 units",
           "[legends][dreamcast-shop-look]") {
     // The lane's 128 across become the column's 112, from its left edge and the screen's top.
@@ -273,10 +288,17 @@ TEST_CASE("Dark Legacy's inventory page is drawn into a Dreamcast column's 112 u
     CHECK(Look::kInventoryPromptY + 11 < Look::kLowerTop);
 }
 
-TEST_CASE("a Dreamcast plate letters a name on its lines, a long one broken at its middle",
+/** Every letter 10 units wide at the one-line size, 0.40. */
+s32 tenWide(std::string_view text, f32 scale) {
+    return static_cast<s32>(static_cast<f32>(text.size()) * 25.0f * scale);
+}
+
+TEST_CASE("a Dreamcast plate letters a name on its lines, joined or broken to fit",
           "[legends][dreamcast-shop-look]") {
-    const Look::Measure measure = tallyWidth;
-    // The catalog's lines, trimmed of the spaces some carry.
+    const Look::Measure measure = tenWide;
+    // The catalog's lines, trimmed of the spaces some carry, joined where the one line is
+    // squeezed no further than 0.62.
+    CHECK(Look::nameLines("3 Way\n Shot", measure, 70) == std::vector<std::string>{"3 Way Shot"});
     CHECK(Look::nameLines("3 Way\n Shot", measure, 40) ==
           std::vector<std::string>{"3 Way", "Shot"});
     CHECK(Look::nameLines("Hand\n-of-\nDeath", measure, 40) ==
@@ -285,6 +307,181 @@ TEST_CASE("a Dreamcast plate letters a name on its lines, a long one broken at i
     CHECK(Look::nameLines("Gas Mask", measure, 60) == std::vector<std::string>{"Gas Mask"});
     CHECK(Look::nameLines("Gas Mask", measure, 30) == std::vector<std::string>{"Gas", "Mask"});
     CHECK(Look::nameLines("Invulnerable", measure, 20) == std::vector<std::string>{"Invulnerable"});
+}
+
+/** A made-up font for the plates: `letters`, each `width` across, its cell `height` high with
+ * ink `alpha` in rows `inkTop` to `inkBottom`. */
+struct MadeFont {
+    BitmapFont glyphs;
+    std::vector<u8> rgba;
+    PlateFont ink;
+
+    MadeFont(std::string_view letters, s32 width, s32 height, s32 inkTop, s32 inkBottom, u8 alpha) {
+        std::vector<BitmapGlyph> cells;
+        const auto sheetWidth = static_cast<u32>(width * static_cast<s32>(letters.size()));
+        rgba.assign(usize{sheetWidth} * static_cast<usize>(height) * 4, 0);
+        for (usize i = 0; i < letters.size(); ++i) {
+            const s32 left = static_cast<s32>(i) * width;
+            cells.push_back({.code = static_cast<u8>(letters[i]), .width = width, .x = left});
+            for (s32 y = inkTop; y < inkBottom; ++y) {
+                for (s32 x = left; x < left + width; ++x) {
+                    rgba[(static_cast<usize>(y) * sheetWidth + static_cast<usize>(x)) * 4 + 3] =
+                        alpha;
+                }
+            }
+        }
+        glyphs = BitmapFont::fromGlyphs(height, width / 2, std::move(cells));
+        ink = PlateFont::of(glyphs, sheetWidth, static_cast<u32>(height), rgba);
+    }
+    ~MadeFont() = default;
+    MadeFont(const MadeFont&) = delete;
+    MadeFont& operator=(const MadeFont&) = delete;
+    MadeFont(MadeFont&&) = delete;
+    MadeFont& operator=(MadeFont&&) = delete;
+};
+
+/** FONT32's shape (capitals and figures, no '-' or ':', ink in rows 1 to 25 of 32), the score
+ * font's figures, and 8hi_fonts5 with the marks, fainter so that they can be told apart. */
+struct MadeFonts {
+    MadeFont large{"ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 24, 32, 1, 25, 255};
+    MadeFont score{"0123456789", 8, 16, 0, 16, 255};
+    MadeFont small{"-:S0123456789", 8, 8, 0, 8, 100};
+    Look::PlateFonts fonts() const {
+        return {.large = large.ink, .score = score.ink, .small = small.ink};
+    }
+};
+
+constexpr s32 kPlateTexels = PlateLettering::kDetail;
+
+/** The catalog's names, as SHOP.WAD gives them. */
+constexpr std::array<std::string_view, 33> kCatalogNames{"Cherry",
+                                                         "Key",
+                                                         "Levitation",
+                                                         "Meat",
+                                                         "Potion",
+                                                         "Growth",
+                                                         "Fire\nAmulet",
+                                                         "Electric\nAmulet",
+                                                         "Light\nAmulet",
+                                                         "Acid\nAmulet",
+                                                         "Fire\nBreath",
+                                                         "Lightning\nBreath",
+                                                         "Acid\nBreath",
+                                                         "Super\nShot",
+                                                         "Reflect\nShield",
+                                                         "Electric\nShield",
+                                                         "Fire\nShield",
+                                                         "Phoenix",
+                                                         "Rapid\nFire",
+                                                         "Hammer",
+                                                         "3 Way\n Shot",
+                                                         "Invisible",
+                                                         "Invulnerable",
+                                                         "Xray\n Glasses",
+                                                         "Gas Mask",
+                                                         "Anti\nDeath",
+                                                         "Hand\n-of-\nDeath",
+                                                         "Health\nVampire",
+                                                         "Mikey\nDecoy",
+                                                         "Add 10 to\nStrength",
+                                                         "Add 10 to\nSpeed",
+                                                         "Add 10 to\nArmor",
+                                                         "Add 10 to\nMagic"};
+
+TEST_CASE("a Dreamcast plate's name never reaches its price, and all stays in the border's window",
+          "[legends][dreamcast-shop-look]") {
+    const MadeFonts made;
+    for (const std::string_view name : kCatalogNames) {
+        for (const s32 price : {50, 250, 1000}) {
+            for (const bool selling : {false, true}) {
+                CAPTURE(name, price, selling);
+                const auto row = Look::letterRow(
+                    made.fonts(), {.name = name,
+                                   .price = price,
+                                   .saleMark = "S:",
+                                   .sale = selling ? std::optional{price * 3 / 4} : std::nullopt});
+                const f32 digits = static_cast<f32>(std::to_string(price).size());
+                const f32 priceLeft =
+                    selling
+                        ? std::min(row.sale->x, Look::kRowRight - digits * 8 * Look::kSaleAcross)
+                        : Look::kRowRight - digits * 6;
+                REQUIRE(selling == row.sale.has_value());
+                // The three units before the price are clear.
+                const auto first =
+                    static_cast<s32>(std::ceil((priceLeft - Look::kRowNameGap) * kPlateTexels));
+                const auto last = static_cast<s32>(std::floor(priceLeft * kPlateTexels));
+                for (s32 x = first; x < last; ++x) {
+                    for (s32 y = 0; y < PlateLettering::kHeight * kPlateTexels; ++y) {
+                        CAPTURE(x, y);
+                        CHECK(row.lettering.coverage(x, y) == 0);
+                    }
+                }
+                // Nothing above row 1 or from row 25 on, where the silver border closes.
+                for (s32 y = 0; y < PlateLettering::kHeight * kPlateTexels; ++y) {
+                    if (y >= kPlateTexels && y < 25 * kPlateTexels) {
+                        continue;
+                    }
+                    for (s32 x = 0; x < PlateLettering::kWidth * kPlateTexels; ++x) {
+                        CAPTURE(x, y);
+                        CHECK(row.lettering.coverage(x, y) == 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE("a Dreamcast plate letters what FONT32 lacks in 8hi_fonts5, dropping nothing",
+          "[legends][dreamcast-shop-look]") {
+    const MadeFonts made;
+    // Hand -of- Death's middle line begins and ends with the hyphens of the smaller font.
+    const auto row = Look::letterRow(made.fonts(), {.name = "Hand\n-of-\nDeath", .price = 1000});
+    const s32 y = 14 * kPlateTexels;
+    std::vector<f32> line;
+    // The price, 1000, begins 24 short of the plate's right, the name three units before.
+    const f32 nameEnd = Look::kRowRight - 24 - Look::kRowNameGap;
+    for (s32 x = 0; x < static_cast<s32>(nameEnd) * kPlateTexels; ++x) {
+        if (const f32 covered = row.lettering.coverage(x, y); covered > 0) {
+            line.push_back(covered);
+        }
+    }
+    REQUIRE(line.size() > 8);
+    constexpr f32 kFaint = 100.0f / 255.0f + 0.01f;
+    CHECK(*std::ranges::max_element(line.begin(), line.begin() + 4) <= kFaint);
+    CHECK(*std::ranges::max_element(line.end() - 4, line.end()) <= kFaint);
+    CHECK(*std::ranges::max_element(line) == Catch::Approx(1.0));
+}
+
+TEST_CASE("the Dreamcast way out is its word alone about x 56, on its filled pad",
+          "[legends][dreamcast-shop-look]") {
+    const MadeFonts made;
+    const auto row = Look::letterRow(made.fonts(), {.name = "EXIT", .wayOut = true});
+    s32 left = -1;
+    s32 right = -1;
+    for (s32 x = 0; x < PlateLettering::kWidth * kPlateTexels; ++x) {
+        for (s32 y = 0; y < PlateLettering::kHeight * kPlateTexels; ++y) {
+            if (row.lettering.coverage(x, y) > 0) {
+                left = left < 0 ? x : left;
+                right = x;
+            }
+        }
+    }
+    REQUIRE(left >= 0);
+    CHECK(static_cast<f32>(left + right + 1) / 2 / kPlateTexels ==
+          Catch::Approx(Look::kExitCentre).margin(0.5));
+    CHECK(static_cast<f32>(right + 1 - left) / kPlateTexels <= Look::kExitWidth + 0.5f);
+    CHECK_FALSE(row.sale);
+    const auto pixels = row.lettering.paint({.ink = Look::kPlateInk, .rings = Look::kPlateRings});
+    const auto alphaAt = [&](f32 x, f32 y) {
+        const auto line = static_cast<usize>(y * kPlateTexels);
+        const auto column = static_cast<usize>(x * kPlateTexels);
+        const auto texel =
+            (line * static_cast<usize>(PlateLettering::kWidth * kPlateTexels)) + column;
+        return pixels[texel * 4 + 3];
+    };
+    CHECK(alphaAt(41.5f, 4.5f) == 255);
+    CHECK(alphaAt(71.5f, 16.5f) == 255);
+    CHECK(alphaAt(80, 10) == 0);
 }
 
 std::filesystem::path nativeRootOrSkip() {
@@ -783,6 +980,116 @@ std::string tableSpelling(const NativeWord& word) {
     return word.text.ends_with(kFigure)
                ? std::string{word.text.substr(0, word.text.size() - kFigure.size())}
                : std::string{word.text};
+}
+
+/** Whether `quad` shows one of the look's painted plates. */
+bool showsPlate(const test::Quad& quad) {
+    return quad.texture != nullptr &&
+           quad.texture->width() ==
+               static_cast<u32>(PlateLettering::kWidth * PlateLettering::kDetail) &&
+           quad.texture->height() ==
+               static_cast<u32>(PlateLettering::kHeight * PlateLettering::kDetail);
+}
+
+TEST_CASE("a Dreamcast shop row is one painted plate and its picture, faded as a whole",
+          "[legends][dreamcast-shop-look][assets]") {
+    Fixture f;
+    f.openShop();
+    f.frame();
+    f.scene.update(3, {});
+    f.frame(); // BUY POWERUPS has been typed and is gone from the next
+    const auto quads = f.frame();
+    const auto& lane = f.scene.session().lanes()[0];
+    const auto& items = f.scene.session().catalog().items();
+    std::vector<test::Quad> plates;
+    std::ranges::copy_if(quads, std::back_inserter(plates), [](const test::Quad& quad) {
+        return showsPlate(quad) && quad.area.x == 0;
+    });
+    // The rows the window shows, each once: seven resting, none above the first.
+    REQUIRE(plates.size() >= static_cast<usize>(Look::kRowsShown));
+    for (const test::Quad& plate : plates) {
+        CAPTURE(plate.area.y);
+        CHECK(plate.area.width == 128);
+        CHECK(plate.area.height == 32);
+        const auto row = static_cast<usize>(
+            std::lround((plate.area.y - static_cast<f32>(Look::kFirstRowY)) / Look::kRowPitch));
+        REQUIRE(row < items.size());
+        const u8 base = lane.selectable(items[row]) ? u8{0} : Look::kUnavailableTransparency;
+        CHECK(plate.color.a == 255 - Look::rowTransparency(plate.area.y, base));
+        // Nothing but the plate and the row's picture is drawn in the row: no letter of its
+        // own, no outline.
+        const auto inRow = std::ranges::count_if(quads, [&](const test::Quad& quad) {
+            return quad.area.x >= 0 && quad.area.x < 128 && quad.area.width < 128 &&
+                   quad.area.y >= plate.area.y && quad.area.y < plate.area.y + 26;
+        });
+        CHECK(inRow <= 1);
+    }
+}
+
+TEST_CASE("the row under a Dreamcast cursor tells what it sells for, and the mouse sells there",
+          "[legends][dreamcast-shop-look][mouse][assets]") {
+    Fixture f;
+    f.openShop();
+    // The key, the third row, bought with a press on it; the cursor stays there.
+    ShopSession::Inputs press;
+    press[0].pointer = Vec2{static_cast<f32>(Look::kColumnX[0] + 60),
+                            static_cast<f32>(Look::kFirstRowY + 2 * Look::kRowPitch + 10)};
+    press[0].pointerPressed = true;
+    f.frame();
+    f.scene.update(0, press);
+    const auto& items = f.scene.session().catalog().items();
+    const ShopLane& lane = f.scene.session().lanes()[0];
+    REQUIRE(lane.cursor == 2);
+    const s32 keys = lane.member.save.progress().inventory.keys;
+    const s32 gold = lane.member.save.gold;
+    REQUIRE(keys > 0);
+    // Its plate differs from the same key's away from the cursor: it carries the sale.
+    f.scene.update(1, {}); // the purchase's plate is over
+    const auto quads = f.frame();
+    std::vector<const test::Quad*> plates;
+    for (const test::Quad& quad : quads) {
+        if (showsPlate(quad) && quad.area.x == 0) {
+            plates.push_back(&quad);
+        }
+    }
+    REQUIRE(plates.size() > 3);
+    // A press on what the key sells for, at the plate's right under its price, sells it.
+    const f32 rowY = plates[0]->area.y + static_cast<f32>(2 * Look::kRowPitch);
+    press[0].pointer =
+        Vec2{static_cast<f32>(Look::kColumnX[0]) + Look::kRowRight - 3, rowY + Look::kSaleTop + 5};
+    f.scene.update(0, press);
+    CHECK(lane.member.save.progress().inventory.keys == keys - 1);
+    CHECK(lane.member.save.gold == gold + items[2].price * 3 / 4);
+}
+
+TEST_CASE("the Dreamcast tally's and banner's letters are white, as opaque as they cover",
+          "[legends][dreamcast-shop-look][assets]") {
+    Fixture f;
+    f.scene.update(10, {});
+    // FONT32 and initials_font keep their soft texels grey: drawn white with their alpha as
+    // it is, no letter is rimmed darker than its ink.
+    const auto whiteOf = [](const Image& sheet) {
+        Image white = sheet;
+        for (usize i = 0; i + 3 < white.pixels.size(); i += 4) {
+            white.pixels[i] = white.pixels[i + 1] = white.pixels[i + 2] = 255;
+        }
+        return white;
+    };
+    const Image tally = whiteOf(f.picture("INITIALS_FONT"));
+    auto quads = f.frame();
+    CHECK(std::ranges::any_of(
+        quads, [&](const test::Quad& quad) { return test::showsPixels(quad, tally); }));
+    CHECK_FALSE(std::ranges::any_of(quads, [&](const test::Quad& quad) {
+        return test::showsPixels(quad, f.picture("INITIALS_FONT"));
+    }));
+    const Image large = whiteOf(f.picture("FONT32"));
+    ShopSession::Inputs select;
+    select[0].select = true;
+    select[2].select = true;
+    f.scene.update(0, select);
+    quads = f.frame();
+    CHECK(std::ranges::any_of(
+        quads, [&](const test::Quad& quad) { return test::showsPixels(quad, large); }));
 }
 
 TEST_CASE("the Dreamcast shop look's words are keyed", "[legends][dreamcast-shop-look]") {
