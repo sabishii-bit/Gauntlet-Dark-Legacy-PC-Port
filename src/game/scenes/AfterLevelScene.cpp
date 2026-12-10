@@ -383,10 +383,10 @@ void AfterLevelScene::announceLevel(s32 player) {
         after =
             effect(m_narratorSecond.find(name) ? m_narratorSecond : m_narrator, name, after, heard);
     }
-    if (own.has_value()) {
-        after.handle = *own;
-        keepLookSound(own);
+    if (own.has_value() && *own != kNoSound) {
+        after.handle = *own; // a silent line leaves the next waiting on the one before it
     }
+    keepLookSound(own);
     m_announcement = after;
 }
 void AfterLevelScene::playCue(const ShopEvent& event) {

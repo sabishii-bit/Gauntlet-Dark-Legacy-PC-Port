@@ -395,6 +395,48 @@ TEST_CASE("the screen stops every sound a look's game gave it before that game i
     CHECK_FALSE(scene.keepsWorldMusic());
 }
 
+TEST_CASE("a level line a look's game leaves silent keeps the next waiting on the one before",
+          "[shop][shop-look][shop-look-sounds][audio][assets]") {
+    Fixture f;
+    f.config.display.shopStyle = "fake";
+    f.styles.withSounds = true;
+    f.styles.answers = {.music = test::FakeSoundAnswer::Silence,
+                        .cues = test::FakeSoundAnswer::Silence,
+                        .lines = test::FakeSoundAnswer::Own,
+                        .tally = test::FakeSoundAnswer::Silence,
+                        .eachLine = {test::FakeSoundAnswer::Own, test::FakeSoundAnswer::Silence}};
+    AudioMixer mixer(48000);
+    SoundPlayer output(mixer);
+    f.context.sounds = &output;
+    // Three players reach their level panels together: the first line is the look's own, the
+    // second silent.
+    CharacterSave second = f.party[0].save;
+    second.name = "LOOKC";
+    std::array<PartyMember, 3> gaining{{f.party[0], {1, second}, f.party[1]}};
+    std::array<LevelResults, 3> results{{f.results[0], {1, f.results[0].totals}, f.results[1]}};
+    for (usize seat = 0; seat < gaining.size(); ++seat) {
+        gaining.at(seat).save.progress().experience = levelExperience(2);
+        results.at(seat).totals[2] = levelExperience(2);
+    }
+    AfterLevelScene scene;
+    REQUIRE(scene.open(f.device, f.context, gaining, results, {1000, 100, 1000}, "G1"));
+    scene.update(0.1, {});
+    scene.update(10, {});
+    ShopSession::Inputs accept;
+    for (const PartyMember& member : gaining) {
+        accept.at(static_cast<usize>(member.player)).select = true;
+    }
+    scene.update(0, accept);
+    const auto& record = f.styles.sounds;
+    REQUIRE(record.linesAfter.size() == 3);
+    REQUIRE(record.given.size() == 2); // the first line and the third
+    REQUIRE(record.given.front() != kNoSound);
+    CHECK(record.linesAfter[0] == kNoSound);
+    CHECK(record.linesAfter[1] == record.given.front());
+    CHECK(record.linesAfter[2] == record.given.front());
+    scene.close();
+}
+
 TEST_CASE("a look's game is asked for its sounds only with audio on and the look open",
           "[shop][shop-look][shop-look-sounds][assets]") {
     Fixture f;

@@ -108,6 +108,7 @@ public:
         FakeSoundAnswer lines = FakeSoundAnswer::Own;
         FakeSoundAnswer tally = FakeSoundAnswer::Own;
         bool keepsWorldMusic = false;
+        std::vector<FakeSoundAnswer> eachLine; ///< the nth level line's answer, `lines` past them
     };
 
     FakeShopSounds(FakeShopSoundsRecord& record, Answers answers)
@@ -143,9 +144,12 @@ public:
     }
     std::optional<SoundHandle> levelGained(SoundPlayer& output, const game::PartyMember& /*member*/,
                                            SoundHandle after) override {
+        const usize line = m_record.linesAfter.size();
         m_record.linesAfter.push_back(after);
-        if (m_answers.lines != FakeSoundAnswer::Own) {
-            return answer(output, m_answers.lines, m_shot, SoundCategory::Effects);
+        const FakeSoundAnswer how =
+            line < m_answers.eachLine.size() ? m_answers.eachLine[line] : m_answers.lines;
+        if (how != FakeSoundAnswer::Own) {
+            return answer(output, how, m_shot, SoundCategory::Effects);
         }
         m_output = &output;
         const SoundHandle handle = output.playAfter(after, m_shot);
