@@ -34,6 +34,28 @@ TEST_CASE("the Dreamcast shop look's piles rise their 256 rows over Dark Legacy'
     CHECK(Look::pileRise((LevelTally::kInitialHeight + LevelTally::kMaxHeight) / 2) == 128.0f);
 }
 
+TEST_CASE("the Dreamcast tally's piles stand by what is counted, whole at 2000, 200 and 2000",
+          "[legends][dreamcast-shop-look]") {
+    // FUN_8c0d93a0 and its two fellows: (min(count, most) << 8) / most rows over the floor.
+    CHECK(Look::tallyPileRise(0, 0) == 0);
+    CHECK(Look::tallyPileRise(2000, 0) == Look::kPileRows);
+    CHECK(Look::tallyPileRise(9000, 0) == Look::kPileRows);
+    CHECK(Look::tallyPileRise(1000, 0) == 128);
+    CHECK(Look::tallyPileRise(800, 0) == 102);
+    CHECK(Look::tallyPileRise(100, 1) == 128);
+    CHECK(Look::tallyPileRise(9, 1) == 11);
+    CHECK(Look::tallyPileRise(300, 2) == 38);
+    CHECK(Look::tallyPileRise(-5, 2) == 0);
+}
+
+TEST_CASE("the Dreamcast tally's counts take their gain over their rate",
+          "[legends][dreamcast-shop-look]") {
+    // A sixtieth of the gain an update, at least 10 gold, 1 kill and 2 experience (FUN_8c0d9a00).
+    CHECK(Look::tallyWeights({800, 65, 2400}) == std::array<f32, 3>{62, 65, 60});
+    CHECK(Look::tallyWeights({120, 9, 300}) == std::array<f32, 3>{12, 9, 60});
+    CHECK(Look::tallyWeights({0, 0, 0}) == std::array<f32, 3>{1, 1, 1});
+}
+
 TEST_CASE("a Dreamcast shop row fades over a row's pitch above the first and below the seventh",
           "[legends][dreamcast-shop-look]") {
     // 8c0d80be to 8c0d8196: rows rest at 93 to 249; 68 and 275 are a pitch away.
@@ -206,14 +228,31 @@ TEST_CASE("the Dreamcast look stands its columns, figure and panels where the or
 TEST_CASE("the Dreamcast look's piles rise behind the border with Dark Legacy's tally",
           "[legends][dreamcast-shop-look][assets]") {
     Fixture f;
+    constexpr std::array<std::string_view, 3> kPiles{"SHP_GOLD", "SHP_BONES", "SHP_EXP"};
+    // Nothing counted, nothing shows; then gold counts first, though Dark Legacy grows the
+    // tallest of its own piles, the experience, first.
+    auto quads = f.frame();
+    for (const std::string_view pile : kPiles) {
+        CHECK(f.drawn(quads, pile).empty());
+    }
+    REQUIRE(f.scene.session().lanes()[0].tally.order()[0] == 2);
+    f.scene.update(0.5, {});
+    quads = f.frame();
+    const auto firstSeat = [&](std::string_view pile) {
+        return std::ranges::count_if(f.drawn(quads, pile),
+                                     [](const Rect& area) { return area.x == 0; });
+    };
+    CHECK(firstSeat("SHP_GOLD") == 1);
+    CHECK(firstSeat("SHP_BONES") == 0);
+    CHECK(firstSeat("SHP_EXP") == 0);
+
     f.scene.update(10, {}); // every pile has settled
-    const auto quads = f.frame();
+    quads = f.frame();
     const ShopLane& lane = f.scene.session().lanes()[0];
     REQUIRE(lane.tally.finished());
-    constexpr std::array<std::string_view, 3> kPiles{"SHP_GOLD", "SHP_BONES", "SHP_EXP"};
     for (usize pile = 0; pile < kPiles.size(); ++pile) {
         CAPTURE(pile);
-        const f32 rise = Look::pileRise(lane.tally.height(pile));
+        const f32 rise = Look::tallyPileRise(lane.tally.results().totals[pile], pile);
         REQUIRE(rise > 0);
         const auto areas = f.drawn(quads, kPiles[pile]);
         REQUIRE_FALSE(areas.empty());

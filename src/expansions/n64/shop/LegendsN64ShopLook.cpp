@@ -19,6 +19,7 @@
 #include "expansions/n64/hud/LegendsN64Frame.h"
 #include "expansions/n64/hud/LegendsN64HudText.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
+#include "expansions/shared/shop/LegendsTally.h"
 #include "game/characters/Progression.h"
 #include "game/shop/InventoryPanel.h"
 #include "game/shop/ShopPurchase.h"
@@ -80,24 +81,9 @@ std::optional<s32> seatOf(const ShopLane& lane) {
     return seat >= 0 && seat < 4 ? std::optional{seat} : std::nullopt;
 }
 
-usize rankOf(const LevelTally& tally, usize pile) {
-    const auto& order = tally.order();
-    return static_cast<usize>(std::ranges::find(order, pile) - order.begin());
-}
-
-/** How far a heap of the tally has come, 0 to 1, as its figure counts with it. */
-f32 progressOf(const LevelTally& tally, usize pile) {
-    const usize rank = rankOf(tally, pile);
-    if (tally.finished() || rank < tally.growingRank()) {
-        return 1.0f;
-    }
-    if (rank > tally.growingRank()) {
-        return 0.0f;
-    }
-    const f32 span = tally.targetHeight(pile) - LevelTally::kInitialHeight;
-    return span > 0
-               ? std::clamp((tally.height(pile) - LevelTally::kInitialHeight) / span, 0.0f, 1.0f)
-               : 1.0f;
+/** The tally's three counts as the N64 shows them, in Dark Legacy's time. */
+LegendsTallyLines tallyLines(const LevelTally& tally) {
+    return legendsTallyLines(tally, LegendsN64ShopLook::tallyWeights(tally.results().totals));
 }
 
 /** The shop set's own picture for a Dark Legacy shop row's kind, where it has one. */
@@ -138,10 +124,30 @@ s32 LegendsN64ShopLook::meterRise(s32 value, s32 reach) {
     return std::clamp(value, 0, 255) * reach / 255;
 }
 
-s32 LegendsN64ShopLook::meterValue(f32 rows) {
-    const f32 span = LevelTally::kMaxHeight - LevelTally::kInitialHeight;
-    const f32 part = std::clamp((rows - LevelTally::kInitialHeight) / span, 0.0f, 1.0f);
-    return static_cast<s32>(part * 255.0f);
+std::array<s32, 3> LegendsN64ShopLook::meterTargets(const std::array<s32, 3>& totals) {
+    std::array<s32, 3> targets{};
+    for (usize heap = 0; heap < targets.size(); ++heap) {
+        const f32 part = static_cast<f32>(std::max(totals[heap], 0)) /
+                         static_cast<f32>(kMeterMaxima[heap]) * 255.0f;
+        targets[heap] = static_cast<s32>(std::min(part, 255.0f));
+    }
+    return targets;
+}
+
+std::array<f32, 3> LegendsN64ShopLook::tallyWeights(const std::array<s32, 3>& totals) {
+    std::array<f32, 3> weights{};
+    const auto targets = meterTargets(totals);
+    for (usize heap = 0; heap < weights.size(); ++heap) {
+        weights[heap] =
+            static_cast<f32>(std::max((targets[heap] + kMeterStep - 1) / kMeterStep, 1));
+    }
+    return weights;
+}
+
+s32 LegendsN64ShopLook::meterValue(s32 target, f32 fraction) {
+    const f32 reached = static_cast<f32>(target) * std::clamp(fraction, 0.0f, 1.0f);
+    const auto steps = static_cast<s32>(std::ceil(reached / static_cast<f32>(kMeterStep)));
+    return std::min(steps * kMeterStep, 255);
 }
 
 void LegendsN64ShopLook::loadBank(RenderDevice& device, const std::filesystem::path& file,
@@ -273,6 +279,8 @@ void LegendsN64ShopLook::drawHeaps(ShopLookFrame& frame, const ShopLane& lane) c
         return;
     }
     const auto x = static_cast<f32>(*seat * kPanelWidth);
+    const auto targets = meterTargets(lane.tally.results().totals);
+    const LegendsTallyLines lines = tallyLines(lane.tally);
     for (usize heap = 0; heap < kHeaps.size(); ++heap) {
         const Texture* const body = art(kHeaps[heap]);
         const Texture* const cap = art(kHeapCaps[heap]);
@@ -281,7 +289,8 @@ void LegendsN64ShopLook::drawHeaps(ShopLookFrame& frame, const ShopLane& lane) c
         }
         // The cap rises from row 154; the body's sixteen rows repeat under it down to the
         // panel's foot, hung from the cap so the pattern rises with it (FUN_e080f5dc).
-        const s32 rise = meterRise(meterValue(lane.tally.height(heap)), kMeterReach[heap]);
+        const s32 rise =
+            meterRise(meterValue(targets[heap], lines[heap].fraction), kMeterReach[heap]);
         const s32 top = kMeterY - rise;
         frame.canvas.draw(*cap,
                           Rect{x, static_cast<f32>(top), static_cast<f32>(kPanelWidth),
@@ -326,15 +335,13 @@ void LegendsN64ShopLook::drawTally(ShopLookFrame& frame, const ShopLane& lane) c
     m_title.text.draw(frame.canvas, middle, 9, word(kYouWord), TextStyle{1.0f, kMagenta});
     m_title.text.draw(frame.canvas, middle, 25, word(kLiveWord), TextStyle{1.0f, kMagenta});
     const LevelTally& tally = lane.tally;
-    const auto counted = [&](usize heap) {
-        return static_cast<s32>(
-            std::floor(static_cast<f32>(tally.results().totals[heap]) * progressOf(tally, heap)));
-    };
-    // The line under them counts the heap now rising, its ink running from white to the
-    // heap's own as it does (FUN_e0814a38); the last heap's stays.
-    const usize running =
-        tally.order()[std::min<usize>(tally.growingRank(), tally.order().size() - 1)];
-    const f32 part = progressOf(tally, running);
+    // Gold, then kills, then experience (FUN_e081509c). The line under them counts the heap
+    // now rising, its ink running from white to the heap's own as it does (FUN_e0814a38); the
+    // last heap's stays.
+    const LegendsTallyLines lines = tallyLines(tally);
+    const auto counted = [&](usize heap) { return lines[heap].counted; };
+    const usize running = legendsTallyRunning(lines);
+    const f32 part = lines[running].fraction;
     const Color target = kRunning[running];
     const auto blend = [&](u8 to) {
         return static_cast<u8>(255.0f + (static_cast<f32>(to) - 255.0f) * part);
@@ -347,7 +354,7 @@ void LegendsN64ShopLook::drawTally(ShopLookFrame& frame, const ShopLane& lane) c
     for (usize heap = 0; heap < kTallyWords.size(); ++heap) {
         const s32 total = tally.results().totals[heap];
         const s32 now = counted(heap);
-        const bool begun = tally.finished() || rankOf(tally, heap) <= tally.growingRank();
+        const bool begun = lines[heap].started;
         const u8 transparency =
             total > 0 ? static_cast<u8>((total - now) * 255 / total) : (begun ? u8{0} : u8{255});
         const TextStyle style{1.0f, faded(kRowInk[heap], transparency)};

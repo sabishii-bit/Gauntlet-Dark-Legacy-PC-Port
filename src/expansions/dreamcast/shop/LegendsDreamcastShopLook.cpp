@@ -18,6 +18,7 @@
 #include "expansions/dreamcast/hud/LegendsDreamcastHudLayout.h"
 #include "expansions/shared/formats/LegendsMap.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
+#include "expansions/shared/shop/LegendsTally.h"
 #include "formats/FontFile.h"
 #include "game/characters/Progression.h"
 #include "game/shop/InventoryPanel.h"
@@ -103,27 +104,9 @@ std::optional<usize> seatOf(const ShopLane& lane) {
     return seat >= 0 && seat < 4 ? std::optional{static_cast<usize>(seat)} : std::nullopt;
 }
 
-/** How far a pile of the tally has come, 0 to 1, as its figure counts with it. */
-f32 tallyProgress(const LevelTally& tally, usize pile) {
-    const auto& order = tally.order();
-    const auto rank = static_cast<usize>(std::ranges::find(order, pile) - order.begin());
-    if (tally.finished() || rank < tally.growingRank()) {
-        return 1.0f;
-    }
-    if (rank > tally.growingRank()) {
-        return 0.0f;
-    }
-    const f32 span = tally.targetHeight(pile) - LevelTally::kInitialHeight;
-    return span > 0
-               ? std::clamp((tally.height(pile) - LevelTally::kInitialHeight) / span, 0.0f, 1.0f)
-               : 1.0f;
-}
-
-/** Whether a pile of the tally has begun to count. */
-bool tallyStarted(const LevelTally& tally, usize pile) {
-    const auto& order = tally.order();
-    const auto rank = static_cast<usize>(std::ranges::find(order, pile) - order.begin());
-    return tally.finished() || rank <= tally.growingRank();
+/** The tally's three counts as the Dreamcast shows them, in Dark Legacy's time. */
+LegendsTallyLines tallyLines(const LevelTally& tally) {
+    return legendsTallyLines(tally, LegendsDreamcastShopLook::tallyWeights(tally.results().totals));
 }
 
 /** Text with an edge of another colour, as the plates' lettering is drawn. */
@@ -146,6 +129,21 @@ std::string_view LegendsDreamcastShopLook::id() const {
 f32 LegendsDreamcastShopLook::pileRise(f32 rows) {
     const f32 span = LevelTally::kMaxHeight - LevelTally::kInitialHeight;
     return std::clamp((rows - LevelTally::kInitialHeight) / span, 0.0f, 1.0f) * kPileRows;
+}
+
+f32 LegendsDreamcastShopLook::tallyPileRise(s32 counted, usize pile) {
+    const s32 most = kPileMaxima.at(pile);
+    return static_cast<f32>((std::clamp(counted, 0, most) << 8) / most);
+}
+
+std::array<f32, 3> LegendsDreamcastShopLook::tallyWeights(const std::array<s32, 3>& totals) {
+    std::array<f32, 3> weights{};
+    for (usize line = 0; line < weights.size(); ++line) {
+        const s32 gain = std::max(totals[line], 0);
+        const s32 rate = std::max(gain / kTallyFrames, kTallyLeastRate[line]);
+        weights[line] = static_cast<f32>(std::max((gain + rate - 1) / rate, 1));
+    }
+    return weights;
 }
 
 u8 LegendsDreamcastShopLook::rowTransparency(f32 y, u8 base) {
@@ -357,14 +355,13 @@ void LegendsDreamcastShopLook::drawTallyLines(ShopLookFrame& frame, const ShopLa
                                                      "legends.dreamcast.shop.exp"};
     constexpr std::array<s32, 3> kLineY{kGoldY, kKillsY, kExperienceY};
     const TextStyle style{kTallyScale, Color::white()};
+    // Gold, then kills, then experience, each line shown from when its count begins.
+    const LegendsTallyLines lines = tallyLines(lane.tally);
     for (usize pile = 0; pile < kWords.size(); ++pile) {
-        if (!tallyStarted(lane.tally, pile)) {
+        if (!lines[pile].started) {
             continue;
         }
-        // Each figure counts up with its pile.
-        const auto counted = static_cast<s32>(std::floor(
-            static_cast<f32>(lane.tally.results().totals[pile]) * tallyProgress(lane.tally, pile)));
-        const std::string figure = std::to_string(counted);
+        const std::string figure = std::to_string(lines[pile].counted);
         m_tally.text.draw(frame.canvas, kColumnX[*seat] + kTallyInset, kLineY[pile],
                           frame.darkLegacy.words(kWords[pile]), style);
         m_tally.text.draw(frame.canvas,
@@ -677,9 +674,10 @@ void LegendsDreamcastShopLook::draw(ShopLookFrame& frame, const ShopLookView& vi
         }
         if (lane.phase == ShopPhase::Tally) {
             constexpr std::array<std::string_view, 3> kPiles{"SHP_GOLD", "SHP_BONES", "SHP_EXP"};
+            const LegendsTallyLines lines = tallyLines(lane.tally);
             for (usize pile = 0; pile < kPiles.size(); ++pile) {
                 drawPile(frame, kPiles[pile], lane.member.player,
-                         pileRise(lane.tally.height(pile)));
+                         tallyPileRise(lines[pile].counted, pile));
             }
         } else if (lane.phase == ShopPhase::Shopping) {
             if (const auto rows = view.session.shopPile(lane)) {

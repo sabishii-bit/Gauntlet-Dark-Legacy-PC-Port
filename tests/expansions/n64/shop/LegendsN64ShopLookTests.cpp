@@ -48,12 +48,26 @@ TEST_CASE("the N64 panel's border rests half clear and flashes whole, piece afte
     CHECK(Look::borderTransparency(-44, 0, 0, 0) == 0); // before the clock's first turn too
 }
 
-TEST_CASE("the N64 heaps rise their own reach for Dark Legacy's tally piles",
+TEST_CASE("the N64 heaps rise their own reach by the N64's maxima, in steps of two",
           "[legends][n64-shop-look]") {
-    CHECK(Look::meterValue(0) == 0);
-    CHECK(Look::meterValue(LevelTally::kInitialHeight) == 0);
-    CHECK(Look::meterValue(LevelTally::kMaxHeight) == 255);
-    CHECK(Look::meterValue((LevelTally::kInitialHeight + LevelTally::kMaxHeight) / 2) == 127);
+    // trunc(total / maximum * 255) of 1000 gold, 500 kills and 5000 experience (FUN_e0814f00).
+    CHECK(Look::meterTargets({800, 65, 2400}) == std::array<s32, 3>{204, 33, 122});
+    CHECK(Look::meterTargets({0, 0, 0}) == std::array<s32, 3>{0, 0, 0});
+    CHECK(Look::meterTargets({5000, 9999, 5000}) == std::array<s32, 3>{255, 255, 255});
+    // A count lasts its goal in steps of two, a tick at the least.
+    CHECK(Look::tallyWeights({800, 65, 2400}) == std::array<f32, 3>{102, 17, 61});
+    CHECK(Look::tallyWeights({0, 0, 0}) == std::array<f32, 3>{1, 1, 1});
+    // The meter climbs two a tick and stops at or past its goal, never over 255.
+    CHECK(Look::meterValue(204, 1) == 204);
+    CHECK(Look::meterValue(33, 1) == 34);
+    CHECK(Look::meterValue(255, 1) == 255);
+    CHECK(Look::meterValue(0, 1) == 0);
+    CHECK(Look::meterValue(101, 0.5f) == 52);
+    CHECK(Look::meterValue(204, 0) == 0);
+    // So 800 gold, 65 kills and 2400 experience stand 83, 12 and 41 rows up.
+    CHECK(Look::meterRise(Look::meterValue(204, 1), Look::kMeterReach[0]) == 83);
+    CHECK(Look::meterRise(Look::meterValue(33, 1), Look::kMeterReach[1]) == 12);
+    CHECK(Look::meterRise(Look::meterValue(122, 1), Look::kMeterReach[2]) == 41);
     // value * reach / 255, the fraction dropped (FUN_e080f5dc): 104, 93 and 87 at the full.
     CHECK(Look::meterRise(255, Look::kMeterReach[0]) == 104);
     CHECK(Look::meterRise(255, Look::kMeterReach[1]) == 93);
@@ -211,14 +225,27 @@ TEST_CASE("the N64 look's heaps rise from row 154 with Dark Legacy's tally, and 
         test::checkRect(caps[0].area, {0, 154, 104, 16});
         test::checkRect(caps[1].area, {208, 154, 104, 16});
     }
+    // Gold counts first, though Dark Legacy grows its experience pile first.
+    REQUIRE(f.scene.session().lanes()[0].tally.order()[0] == 2);
+    f.scene.update(0.5, {});
+    quads = f.frame();
+    const auto risen = [&](std::string_view cap) {
+        const auto caps = Fixture::drawn(quads, Fixture::picture(f.piles, cap));
+        REQUIRE(caps.size() == 2);
+        return caps[0].area.y < 154;
+    };
+    CHECK(risen("GOLD_TOP"));
+    CHECK_FALSE(risen("SKULL_TOP"));
+    CHECK_FALSE(risen("EXP_TOP"));
     f.scene.update(10, {}); // every heap has settled
     quads = f.frame();
     const ShopLane& lane = f.scene.session().lanes()[0];
     REQUIRE(lane.tally.finished());
+    const auto targets = Look::meterTargets(lane.tally.results().totals);
     for (usize heap = 0; heap < kCaps.size(); ++heap) {
         CAPTURE(heap);
         const s32 rise =
-            Look::meterRise(Look::meterValue(lane.tally.height(heap)), Look::kMeterReach[heap]);
+            Look::meterRise(Look::meterValue(targets[heap], 1), Look::kMeterReach[heap]);
         REQUIRE(rise > 0);
         const auto caps = Fixture::drawn(quads, Fixture::picture(f.piles, kCaps[heap]));
         REQUIRE_FALSE(caps.empty());

@@ -61,6 +61,12 @@ public:
     /** A pile's top with nothing counted (63 of the bottom-up screen); it rises 256 rows. */
     static constexpr f32 kPileFloor = 321.0f;
     static constexpr f32 kPileRows = 256.0f;
+    /** The counts at which the gold, bone and weapon piles stand whole (8c0d902c..903c). */
+    static constexpr std::array<s32, 3> kPileMaxima{2000, 200, 2000};
+    /** A count adds a sixtieth of its gain an update, but never less than these (FUN_8c0d9a00's
+     * phases 0 to 2): gold, kills, experience. */
+    static constexpr s32 kTallyFrames = 60;
+    static constexpr std::array<s32, 3> kTallyLeastRate{10, 1, 2};
     /** The tally's lines (8c0d9942, 8c0d96fe, 8c0d97b6, 8c0d9876) at 0.45 (8c0d9bec). */
     static constexpr s32 kLevelY = 40;
     static constexpr s32 kGoldY = 54;
@@ -99,6 +105,12 @@ public:
     /** How much of a pile shows for `rows` of Dark Legacy's tally pile: none while that stands
      * at its first twenty rows, the Dreamcast's whole 256 at Dark Legacy's full 208. */
     static f32 pileRise(f32 rows);
+    /** How far tally pile `pile` (gold, kills, experience) has risen with `counted` of it
+     * counted: (min(counted, most) << 8) / most rows (FUN_8c0d93a0, 8c0d9420, 8c0d94a0). */
+    static f32 tallyPileRise(s32 counted, usize pile);
+    /** How long each of the tally's counts takes, in its updates, for gains `totals`: the gain
+     * over its rate, one at the least. The look shares Dark Legacy's tally time out by these. */
+    static std::array<f32, 3> tallyWeights(const std::array<s32, 3>& totals);
     /** A row's transparency at `y`, 0 to 255: `base` where it rests, fading out over a row's
      * pitch above the first resting place and below the last (8c0d80be to 8c0d8196). */
     static u8 rowTransparency(f32 y, u8 base);

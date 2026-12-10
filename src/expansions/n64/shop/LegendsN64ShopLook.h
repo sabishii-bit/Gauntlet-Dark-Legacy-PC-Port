@@ -53,6 +53,10 @@ public:
     static constexpr s32 kMeterY = 154;
     static constexpr std::array<s32, 3> kMeterReach{104, 93, 87};
     static constexpr s32 kMeterRows = 16;
+    /** The counts at which the gold, skull and weapon meters stand full (e081b6f4, e081b708,
+     * e081b71c), and the meter's climb a tick (the meters' step byte +0x18). */
+    static constexpr std::array<s32, 3> kMeterMaxima{1000, 500, 5000};
+    static constexpr s32 kMeterStep = 2;
     /** The border's pulse (FUN_e080fe78): 48 steps, eight of them a flash; about 22.35 steps a
      * second by the console's counter. */
     static constexpr s32 kPulseSteps = 48;
@@ -73,8 +77,15 @@ public:
     static u8 borderTransparency(s64 step, s32 seat, s32 column, s32 row);
     /** How far a heap has risen for meter value `value` of 255: value * reach / 255. */
     static s32 meterRise(s32 value, s32 reach);
-    /** The meter value, 0 to 255, for `rows` of Dark Legacy's tally pile. */
-    static s32 meterValue(f32 rows);
+    /** Each meter's goal, 0 to 255, for gains `totals`: trunc(total / maximum * 255), at most
+     * 255 (FUN_e0814f00); nothing gained stays flat. */
+    static std::array<s32, 3> meterTargets(const std::array<s32, 3>& totals);
+    /** How long each count takes, in ticks: its goal in steps of two, one at the least. The look
+     * shares Dark Legacy's tally time out by these. */
+    static std::array<f32, 3> tallyWeights(const std::array<s32, 3>& totals);
+    /** The meter value `fraction` of the way to `target`, climbing in steps of two to at most
+     * 255, as the meter rises a tick at a time. */
+    static s32 meterValue(s32 target, f32 fraction);
 
 private:
     struct Font {
