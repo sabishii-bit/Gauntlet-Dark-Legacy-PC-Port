@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "engine/audio/SoundClip.h"
@@ -112,7 +113,7 @@ public:
     };
 
     FakeShopSounds(FakeShopSoundsRecord& record, Answers answers)
-        : m_record(record), m_answers(answers) {
+        : m_record(record), m_answers(std::move(answers)) {
         constexpr u32 kRate = 8000;
         m_clip.sampleRate = kRate;
         m_clip.channels = 1;

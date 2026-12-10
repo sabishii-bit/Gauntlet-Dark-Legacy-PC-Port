@@ -65,7 +65,7 @@ ClassDataSet classes() {
 
 /** How many voices `output` holds once those stopped have faded out and gone. */
 usize playing(AudioMixer& mixer, SoundPlayer& output) {
-    std::vector<f32> heard(480 * 2); // ten milliseconds, past a stop's fade
+    std::vector<f32> heard(usize{480} * 2); // ten milliseconds, past a stop's fade
     mixer.mix(heard);
     output.update();
     return output.voiceCount();
