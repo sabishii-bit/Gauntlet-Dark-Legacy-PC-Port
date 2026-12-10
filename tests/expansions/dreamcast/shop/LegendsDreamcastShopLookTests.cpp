@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/assets/StringTable.h"
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
 
 #include "FakeRenderDevice.h"
@@ -21,6 +22,7 @@
 #include "expansions/dreamcast/shop/LegendsDreamcastShopLook.h"
 #include "expansions/shared/app/LegendsShopStyles.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
+#include "game/characters/Progression.h"
 #include "game/scenes/AfterLevelScene.h"
 
 namespace {
@@ -137,14 +139,44 @@ TEST_CASE("a Dreamcast seat's foot shows the shop's panel until it leaves the sh
 TEST_CASE("a Dreamcast shop list glides over rows it passes without stopping",
           "[legends][dreamcast-shop-look]") {
     const auto items = keysAt({100, 900, 900, 100});
-    const ShopLane lane = laneWith(500);
+    ShopLane lane = laneWith(500);
+    const std::array<ShopEvent, 1> down{{{0, ShopCue::CursorNext}}};
+    const std::array<ShopEvent, 1> up{{{0, ShopCue::CursorPrevious}}};
     // A press from the first key to the last passed two it cannot afford: a step.
-    CHECK_FALSE(Look::movedAtOnce(items, lane, 1, 4));
-    CHECK_FALSE(Look::movedAtOnce(items, lane, 4, 1));
-    CHECK_FALSE(Look::movedAtOnce(items, lane, 1, 2));
-    // From the way out to the last, past a row it could stop on: a wrap or a pick.
-    CHECK(Look::movedAtOnce(items, lane, 0, 4));
-    CHECK(Look::movedAtOnce(items, lane, 4, 0));
+    CHECK_FALSE(Look::movedAtOnce(items, lane, 1, 4, down, false));
+    CHECK_FALSE(Look::movedAtOnce(items, lane, 4, 1, up, false));
+    CHECK_FALSE(Look::movedAtOnce(items, lane, 1, 2, down, false));
+    // A held press that passed a row it could stop on glides all the same.
+    CHECK_FALSE(Look::movedAtOnce(items, lane, 0, 4, down, false));
+    // The mouse's pick past such a row puts the window about it at once.
+    CHECK(Look::movedAtOnce(items, lane, 0, 4, down, true));
+    CHECK_FALSE(Look::movedAtOnce(items, lane, 1, 4, down, true));
+    // After a trade the session backs the cursor up without a cue: a glide.
+    const std::array<ShopEvent, 1> bought{{{0, ShopCue::Bought}}};
+    CHECK_FALSE(Look::movedAtOnce(items, lane, 4, 1, bought, false));
+    // Another seat's cues are not this one's.
+    const std::array<ShopEvent, 2> others{{{2, ShopCue::CursorPrevious}, {0, ShopCue::CursorNext}}};
+    CHECK_FALSE(Look::movedAtOnce(items, lane, 1, 4, others, false));
+    // The session's own word for a wrap or a Start.
+    lane.scrollJump = true;
+    CHECK(Look::movedAtOnce(items, lane, 1, 2, down, false));
+}
+
+TEST_CASE("a Dreamcast shop list puts its window about a wrap or a Start at once",
+          "[legends][dreamcast-shop-look]") {
+    // Only the way out and the last key can be stopped on: nothing between them to tell a wrap
+    // by, but the cue, which goes against the move.
+    const auto items = keysAt({900, 900, 900, 100});
+    const ShopLane lane = laneWith(500);
+    const std::array<ShopEvent, 1> down{{{0, ShopCue::CursorNext}}};
+    const std::array<ShopEvent, 1> up{{{0, ShopCue::CursorPrevious}}};
+    CHECK(Look::movedAtOnce(items, lane, 0, 4, up, false));
+    CHECK(Look::movedAtOnce(items, lane, 4, 0, down, false));
+    CHECK_FALSE(Look::movedAtOnce(items, lane, 0, 4, down, false));
+    // Start's way back to the way out gives no cue.
+    CHECK(Look::movedAtOnce(items, lane, 4, 0, {}, false));
+    // Out of the list: at once.
+    CHECK(Look::movedAtOnce(items, lane, 0, 9, down, false));
 }
 
 TEST_CASE("a Dreamcast shop row shows its bought plate for eight ticks of Dark Legacy's thirty",
@@ -296,9 +328,9 @@ struct Fixture {
     AfterLevelScene scene;
 
     /** Opens `visit` after level G1, or after a boss's level, with the second seat's player
-     * fallen when `fallen`. */
+     * fallen when `fallen`, and gaining its second level there when `levelGain`. */
     explicit Fixture(bool bossLevel = false, bool fallen = false,
-                     ShopVisit visit = ShopVisit::Level) {
+                     ShopVisit visit = ShopVisit::Level, bool levelGain = false) {
         const auto root = test::assetOrSkip("SHPDATA/SHOP.WAD").parent_path().parent_path();
         test::assetOrSkip("SELECT/textures.ngc");
         test::assetOrSkip("INVENTORY/textures.ngc");
@@ -317,6 +349,10 @@ struct Fixture {
         third.character = 1;
         third.color = 2;
         third.gold = 300;
+        if (levelGain) {
+            third.progress().experience = levelExperience(2);
+            results[1] = {2, {120, 9, third.experience()}};
+        }
         party = {{{0, first}, {2, third}}};
         party[1].fallen = fallen;
         shop = formats::decodeLegendsDreamcastTextures(readFile(native / "shop/objects.rom"),
@@ -677,6 +713,115 @@ TEST_CASE("the tower's shop and inventory visits take the Dreamcast look's own r
         CHECK(f.drawn(quads, "S4_SHOP_YEL").empty());
         CHECK(std::ranges::none_of(
             quads, [](const test::Quad& quad) { return quad.area.y == Look::kBannerNameY; }));
+        // No shop is open: neither IN SHOP nor anything else under the boxes.
+        CHECK(lettered(quads, kYellowInk, 344).empty());
+        CHECK(lettered(quads, kRedInk, 344).empty());
+    }
+}
+
+TEST_CASE("a Dreamcast seat's panel keeps the figures its promotion page has not yet shown",
+          "[legends][dreamcast-shop-look][assets]") {
+    Fixture f{false, false, ShopVisit::Level, true};
+    /** Page order (strength, armor, magic, speed, health) to the panel's. */
+    const auto panel = [](const std::array<s32, 5>& values) {
+        return std::array<s32, 4>{values[0], values[3], values[1], values[2]};
+    };
+    const ShopLane& lane = f.scene.session().lanes()[1];
+    const auto before = lane.statsValues(true);
+    const auto after = lane.statsValues(false);
+    REQUIRE(panel(before) != panel(after));
+    // While it tallies, the figures it came in with.
+    CHECK(Look::footFigures(lane) == panel(before));
+    f.scene.update(10, {});
+    ShopSession::Inputs select;
+    select[2].select = true;
+    f.scene.update(0, select);
+    REQUIRE(lane.phase == ShopPhase::BeforeStats);
+    CHECK(Look::footFigures(lane) == panel(before));
+    // Each changed figure as the page reveals it, the first before the rest.
+    const auto reveal = lane.statsRevealTicks();
+    usize first = 0;
+    while (first < 4 && before.at(first) == after.at(first)) {
+        ++first;
+    }
+    REQUIRE(first < 4);
+    f.scene.update((reveal.at(first) + 1) / 60.0, {});
+    auto shown = before;
+    shown.at(first) = after.at(first);
+    CHECK(Look::footFigures(lane) == panel(shown));
+    f.scene.update(10, {});
+    REQUIRE(lane.statsReady());
+    CHECK(Look::footFigures(lane) == panel(after));
+}
+
+/** A word of the Dreamcast's shop: its id in the string table, where 1ST_READ.BIN keeps it, and
+ * how the executable spells it. */
+struct NativeWord {
+    std::string_view key;
+    u32 address = 0;
+    std::string_view text;
+};
+
+/** FUN_8c0d96c0, 8c0d97a0 and 8c0d9860's tally lines, FUN_8c0d9920's level (written
+ * "LEVEL %d"), FUN_8c0d8c60's banner and FUN_8c0c16e0's words under a finished seat's box. */
+constexpr std::array<NativeWord, 7> kShopWords{{
+    {.key = "legends.dreamcast.shop.gold", .address = 0x8c126cbc, .text = "GOLD"},
+    {.key = "legends.dreamcast.shop.kills", .address = 0x8c126cc8, .text = "KILLS"},
+    {.key = "legends.dreamcast.shop.exp", .address = 0x8c126cd0, .text = "EXP"},
+    {.key = "legends.dreamcast.shop.level", .address = 0x8c126cd4, .text = "LEVEL %d"},
+    {.key = "legends.dreamcast.shop.banner", .address = 0x8c126c50, .text = "BUY POWERUPS"},
+    {.key = "legends.dreamcast.shop.inShop", .address = 0x8c1256ac, .text = "IN SHOP"},
+    {.key = "legends.dreamcast.shop.congratulations",
+     .address = 0x8c125690,
+     .text = "Congratulations!"},
+}};
+
+/** What the string table holds for `word`: the level's figure is the look's own to add. */
+std::string tableSpelling(const NativeWord& word) {
+    constexpr std::string_view kFigure = " %d";
+    return word.text.ends_with(kFigure)
+               ? std::string{word.text.substr(0, word.text.size() - kFigure.size())}
+               : std::string{word.text};
+}
+
+TEST_CASE("the Dreamcast shop look's words are keyed", "[legends][dreamcast-shop-look]") {
+    StringTable text;
+    REQUIRE(text.load(test::dataDirectory() / "text", "en"));
+    for (const NativeWord& word : kShopWords) {
+        CAPTURE(word.key);
+        REQUIRE(text.has(word.key));
+        CHECK(text.get(word.key) == tableSpelling(word));
+    }
+}
+
+TEST_CASE("every Dreamcast shop look word matches 1ST_READ.BIN exactly",
+          "[legends][dreamcast-shop-look][assets]") {
+    const auto path =
+        test::dataDirectory().parent_path() / "assets/dreamcast/extracted/disc/1ST_READ.BIN";
+    if (!std::filesystem::exists(path)) {
+        SKIP("optional Dreamcast executable is not installed");
+    }
+    const std::vector<u8> image = readFile(path);
+    constexpr u32 kBase = 0x8c010000;
+    constexpr usize kLongestWord = 64;
+    /** The executable's text at `address`, up to its ending nought. */
+    const auto nativeText = [&](u32 address) {
+        REQUIRE(address >= kBase);
+        usize offset = address - kBase;
+        std::string found;
+        while (offset < image.size() && image[offset] != 0 && found.size() < kLongestWord) {
+            found.push_back(static_cast<char>(image[offset++]));
+        }
+        REQUIRE(offset < image.size());
+        REQUIRE(image[offset] == 0);
+        return found;
+    };
+    StringTable text;
+    REQUIRE(text.load(test::dataDirectory() / "text", "en"));
+    for (const NativeWord& word : kShopWords) {
+        CAPTURE(word.key, word.address);
+        CHECK(word.text == nativeText(word.address));
+        CHECK(text.get(word.key) == tableSpelling(word));
     }
 }
 

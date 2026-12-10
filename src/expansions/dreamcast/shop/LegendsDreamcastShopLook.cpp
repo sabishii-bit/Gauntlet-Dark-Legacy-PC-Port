@@ -250,10 +250,34 @@ s32 LegendsDreamcastShopLook::windowTop(s32 top, s32 before, s32 cursor, s32 cou
 }
 
 bool LegendsDreamcastShopLook::movedAtOnce(std::span<const ShopItem> items, const ShopLane& lane,
-                                           s32 before, s32 cursor) {
+                                           s32 before, s32 cursor,
+                                           std::span<const ShopEvent> events, bool pointed) {
     const auto count = static_cast<s32>(items.size());
-    if (before < 0 || cursor < 0 || before >= count || cursor >= count) {
+    if (before < 0 || cursor < 0 || before >= count || cursor >= count || lane.scrollJump) {
         return true;
+    }
+    bool stepped = false; // a cue was given for a move
+    bool traded = false;  // after a trade the session backs the cursor up without one
+    for (const ShopEvent& event : events) {
+        if (event.player != lane.member.player) {
+            continue;
+        }
+        if (event.cue == ShopCue::CursorNext || event.cue == ShopCue::CursorPrevious) {
+            stepped = true;
+            // A cue against the way the cursor went is a wrap, the one move the original puts
+            // the window about at once.
+            if ((event.cue == ShopCue::CursorNext) != (cursor > before)) {
+                return true;
+            }
+        } else if (event.cue == ShopCue::Bought || event.cue == ShopCue::Sold) {
+            traded = true;
+        }
+    }
+    if (!stepped && !traded) {
+        return true; // Start's way back to the top gives no cue
+    }
+    if (!pointed) {
+        return false;
     }
     for (s32 row = std::min(before, cursor) + 1; row < std::max(before, cursor); ++row) {
         if (lane.selectable(items[static_cast<usize>(row)])) {
@@ -261,6 +285,23 @@ bool LegendsDreamcastShopLook::movedAtOnce(std::span<const ShopItem> items, cons
         }
     }
     return false;
+}
+
+std::array<s32, 4> LegendsDreamcastShopLook::footFigures(const ShopLane& lane) {
+    const auto before = lane.statsValues(true);
+    const auto after = lane.statsValues(false);
+    const auto reveal = lane.statsRevealTicks();
+    const f64 ticks = lane.phaseSeconds * 60;
+    auto shown = after;
+    for (usize i = 0; i < shown.size(); ++i) {
+        // The rule the promotion page reveals its figures by, so that the two never differ.
+        const bool hidden = lane.phase == ShopPhase::Tally ||
+                            (lane.phase == ShopPhase::BeforeStats && !(ticks > reveal.at(i)));
+        if (hidden) {
+            shown.at(i) = before.at(i);
+        }
+    }
+    return {shown[0], shown[3], shown[1], shown[2]};
 }
 
 bool LegendsDreamcastShopLook::rowTraded(const ShopLane& lane, usize row) {
@@ -709,7 +750,11 @@ void LegendsDreamcastShopLook::drawRows(ShopLookFrame& frame, const ShopLookView
     const auto cursor = static_cast<s32>(lane.cursor);
     if (state.cursor != cursor) {
         const s32 before = state.cursor < 0 ? cursor : state.cursor;
-        const bool atOnce = state.cursor < 0 || movedAtOnce(items, lane, before, cursor);
+        const auto& hovered = view.hovered[*seat];
+        const bool pointed =
+            hovered && hovered->action == ShopPointerAction::Buy && hovered->row == lane.cursor;
+        const bool atOnce =
+            state.cursor < 0 || movedAtOnce(items, lane, before, cursor, view.events, pointed);
         const s32 top = state.cursor < 0 ? std::clamp(cursor - kRowsShown / 2, 0,
                                                       std::max(count - kRowsShown, 0))
                                          : windowTop(state.top, before, cursor, count, atOnce);
@@ -906,8 +951,11 @@ void LegendsDreamcastShopLook::drawFinishedBox(ShopLookFrame& frame, const ShopL
     drawDreamcastBoxCarried(frame.canvas, m_box, *seat, figures);
     drawDreamcastBoxRunes(frame.canvas, m_box, *seat, figures);
     // IN SHOP (8c1256ac) centred, or after a boss's level "Congratulations!" (8c125690) from
-    // the panel's left.
+    // the panel's left; a visit to the inventory alone opens no shop and says neither.
     const TextStyle ink{1.0f, kSeatInk[worn]};
+    if (view.session.visit() == ShopVisit::Inventory) {
+        return;
+    }
     if (view.bossLevel) {
         m_small.text.draw(frame.canvas, kPanelX[*seat], kInShopY,
                           frame.darkLegacy.words("legends.dreamcast.shop.congratulations"), ink);
@@ -942,8 +990,7 @@ void LegendsDreamcastShopLook::drawPanel(ShopLookFrame& frame, const ShopLookVie
     const Color ink = kSeatInk[worn];
     // Strength, speed, armor and magic: the word, shimmering while the cursor is on its row
     // of the shop, and the figure.
-    const auto values = lane.statsValues(false); // strength, armor, magic, speed, health
-    const std::array<s32, 4> figures{values[0], values[3], values[1], values[2]};
+    const auto figures = footFigures(lane);
     const auto& items = view.session.catalog().items();
     const s32 chosen = lane.phase == ShopPhase::Shopping && lane.cursor < items.size()
                            ? items[lane.cursor].type

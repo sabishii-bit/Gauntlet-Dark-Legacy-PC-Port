@@ -168,10 +168,15 @@ public:
      * `count` rows with the window at `top`: a row at a time (8c0d8b2a to 8c0d8bf2), or put
      * about the row at once for a move made `atOnce`. */
     static s32 windowTop(s32 top, s32 before, s32 cursor, s32 count, bool atOnce);
-    /** Whether the cursor's move from `before` to `cursor` among `items` jumped: a wrap, a
-     * Start or a mouse's pick. One press that passed only rows `lane` cannot choose is a step. */
+    /** Whether the cursor's move from `before` to `cursor` among `items` jumped, by the cues
+     * `events` given since the last frame: a wrap (a cue against the move), a Start (a move
+     * without a cue or a trade) or a mouse's pick (`pointed`) past a row `lane` could stop on.
+     * A press glides over whatever rows it passed. */
     static bool movedAtOnce(std::span<const ShopItem> items, const ShopLane& lane, s32 before,
-                            s32 cursor);
+                            s32 cursor, std::span<const ShopEvent> events, bool pointed);
+    /** The figures a seat's shop panel shows, strength, speed, armor and magic: those it came in
+     * with while it tallies, and on the promotion page each as the page reveals it. */
+    static std::array<s32, 4> footFigures(const ShopLane& lane);
     /** Whether row `row` shows the plate it shows as it is bought. */
     static bool rowTraded(const ShopLane& lane, usize row);
     /** The gold pile shown `shown` high, moved toward `target` over `ticks`. */
