@@ -27,8 +27,8 @@ public:
     /** Whether the game of `platform` has a screen to show before the level at `directory`. */
     static bool shownBefore(LegendsPlatform platform, const std::filesystem::path& directory);
 
-    /** Opens the screen shown before the level at `directory`, its sounds on `output`; false
-     * when there is none to show. */
+    /** Opens the screen shown before the level at `directory`, its sounds on `output`, which
+     * must outlive the screen: false when there is none to show. */
     bool open(RenderDevice& device, LegendsPlatform platform,
               const std::filesystem::path& directory, SoundPlayer* output);
     void close() { m_dreamcast.close(); }

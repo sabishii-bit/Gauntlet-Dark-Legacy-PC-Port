@@ -490,6 +490,7 @@ private:
     /** Shows what the destination's own game shows while it loads, if anything; true while
      * that holds the journey. */
     bool updateImportedLoading(Journey& journey, f64 deltaSeconds);
+    bool openImportedLoading(const Journey::ImportedDestination& destination);
     SaveSlots m_saves; ///< where the party in play is kept
     TransitionScreen m_loadingPicture;
     LevelLoadingScreen m_levelLoading;

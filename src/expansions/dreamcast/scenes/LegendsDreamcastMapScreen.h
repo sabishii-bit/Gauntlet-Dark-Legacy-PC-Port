@@ -59,7 +59,8 @@ public:
 
     /** Opens the screen before the level folder `level` of the extraction whose native files
      * are under `nativeRoot`; false, drawing nothing, when that level has no map set. With
-     * an `output` the jingle starts at once and the entry phrase is queued by update. */
+     * an `output`, which must outlive the screen, the jingle starts at once and the entry
+     * phrase is queued by update. */
     bool open(RenderDevice& device, const std::filesystem::path& nativeRoot, std::string_view level,
               SoundPlayer* output = nullptr);
     /** Stops the jingle and the phrase and lets the pictures go. */

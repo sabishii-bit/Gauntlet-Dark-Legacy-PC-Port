@@ -769,8 +769,7 @@ void Gauntlet::finishLegendsTravel() {
         m_loadingPicture.load(renderDevice(), m_options.unpackedDirectory);
         m_loadingPicture.cover();
         // Nothing stands between the level and that screen: it is up on the next frame.
-        journey.presentationStarted =
-            m_legendsLoading.open(renderDevice(), native->platform(), path, m_legendsSounds.get());
+        journey.presentationStarted = openImportedLoading(*journey.importedDestination);
         m_journey = std::move(journey);
         resetPlayInput();
         return;
@@ -809,13 +808,18 @@ bool Gauntlet::saveLegendsCompletion() {
     return true;
 }
 
+bool Gauntlet::openImportedLoading(const Journey::ImportedDestination& destination) {
+    // Its sounds play on the game's own player, which outlives every level and journey. The
+    // Legends music player does not: opening a map replaces it, under the screen.
+    return m_legendsLoading.open(renderDevice(), destination.platform, destination.directory,
+                                 m_sounds.get());
+}
+
 bool Gauntlet::updateImportedLoading(Journey& journey, f64 deltaSeconds) {
     if (!journey.presentationStarted) {
         journey.presentationStarted = true;
-        const auto& destination = *journey.importedDestination;
         // Its first frame is presented before its clock runs.
-        return m_legendsLoading.open(renderDevice(), destination.platform, destination.directory,
-                                     m_legendsSounds.get());
+        return openImportedLoading(*journey.importedDestination);
     }
     return m_legendsLoading.active() &&
            m_legendsLoading.update(static_cast<f32>(deltaSeconds), m_play->world.imported());
@@ -831,8 +835,10 @@ void Gauntlet::finishImportedJourney(Journey journey) {
         opening.party = journey.party;
         opening.completionRecorded = true;
     }
-    // The screen stands, and its jingle plays, until the map has opened under it.
+    // The screen stands, and its jingle plays, until the map has opened under it. Its last
+    // frame may still be drawing when its pictures are let go.
     const bool opened = openLegendsMap(m_console, std::move(opening));
+    renderDevice().waitIdle();
     m_legendsLoading.close();
     if (opened) {
         return;
