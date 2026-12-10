@@ -16,7 +16,7 @@ namespace gdl::game {
 namespace {
 
 constexpr s32 kUnderworldSkorne = 33;
-constexpr std::array<std::string_view, 2> kEndingMovies{"ENDWIN", "GARM"};
+constexpr std::array<std::string_view, 1> kEndingMovies{"ENDWIN"};
 
 } // namespace
 

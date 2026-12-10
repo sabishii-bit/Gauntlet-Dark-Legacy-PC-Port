@@ -23,10 +23,10 @@ bool legendsDreamcastEndsCampaign(s32 bossKind);
 std::optional<MovieSource> legendsDreamcastMovie(const std::filesystem::path& nativeRoot,
                                                  std::string_view name);
 
-/** The movies the campaign ends with, in the order the original plays them between Sumner's
- * last words and the shop, neither ended by a button: the jester's fall (ENDWIN, movie 28 of
- * FUN_8c070d20) and then Garm in the Underworld (GARM, movie 29 of FUN_8c070d80). Those the
- * disc lacks are left out. */
+/** The movies the campaign ends with, played between Sumner's last words and the shop and
+ * not ended by a button: the jester's fall (ENDWIN, movie 28 of FUN_8c070d20). The original
+ * follows it with Garm in the Underworld (GARM, movie 29 of FUN_8c070d80), which the port
+ * leaves out by choice. Empty when the disc lacks the picture. */
 std::vector<MovieSource> legendsDreamcastEndingMovies(const std::filesystem::path& nativeRoot);
 
 } // namespace gdl::game

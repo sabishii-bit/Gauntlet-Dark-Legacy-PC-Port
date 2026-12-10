@@ -1012,10 +1012,10 @@ TEST_CASE("Dreamcast Chimera entrance cannot pre-arm the platform activation dea
     CHECK(woke - engaged >= 121);
 }
 
-TEST_CASE("Only the Underworld's Skorne, once fallen, is followed by the Dreamcast ending's movies",
+TEST_CASE("Only the Underworld's Skorne, once fallen, is followed by the Dreamcast ending's movie",
           "[legends][dreamcast-boss-completion][dreamcast-movies][assets]") {
     const auto [arena, movies] =
-        GENERATE(std::pair{"levelf2", usize{2}}, std::pair{"levele2", usize{0}},
+        GENERATE(std::pair{"levelf2", usize{1}}, std::pair{"levele2", usize{0}},
                  std::pair{"levelb6", usize{0}});
     CAPTURE(arena);
     const BossFixture fixture{arena};
@@ -1028,9 +1028,8 @@ TEST_CASE("Only the Underworld's Skorne, once fallen, is followed by the Dreamca
     fixture.level->bossDefeated(boss->position, players.standing);
     const auto found = fixture.level->victoryMovies();
     REQUIRE(found.size() == movies);
-    if (movies == 2) {
+    if (movies == 1) {
         CHECK(found[0].picture.filename() == "ENDWIN.M1V");
-        CHECK(found[1].picture.filename() == "GARM.M1V");
     }
 }
 

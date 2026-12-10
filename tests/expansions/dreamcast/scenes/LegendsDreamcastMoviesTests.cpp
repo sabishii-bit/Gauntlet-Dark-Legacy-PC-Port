@@ -94,28 +94,30 @@ TEST_CASE("A Dreamcast movie is its picture and the one sample of its sound bank
     CHECK(damaged->sound.samples.empty());
 }
 
-TEST_CASE("The Dreamcast ending is the jester's fall and then Garm, those the disc holds",
+TEST_CASE("The Dreamcast ending is the jester's fall alone, when the disc holds it",
           "[legends][dreamcast-movies]") {
     const Disc disc{"dreamcast-ending"};
     CHECK(legendsDreamcastEndingMovies(disc.native).empty());
 
+    // Garm's movie, which the original plays second, is not part of the port's ending.
     writeFile(disc.pictures / "GARM.M1V", test::mpeg1GreyRamp(1));
+    writeFile(disc.sounds / "GARM.BNK", movieBank(std::vector<u8>{0x7f}));
     writeFile(disc.pictures / "ENDFAIL.M1V", test::mpeg1GreyRamp(1));
-    auto movies = legendsDreamcastEndingMovies(disc.native);
-    REQUIRE(movies.size() == 1);
-    CHECK(movies[0].picture.filename() == "GARM.M1V");
+    CHECK(legendsDreamcastEndingMovies(disc.native).empty());
 
     writeFile(disc.pictures / "ENDWIN.M1V", test::mpeg1GreyRamp(1));
-    writeFile(disc.sounds / "GARM.BNK", movieBank(std::vector<u8>{0x7f}));
-    movies = legendsDreamcastEndingMovies(disc.native);
-    REQUIRE(movies.size() == 2);
+    auto movies = legendsDreamcastEndingMovies(disc.native);
+    REQUIRE(movies.size() == 1);
     CHECK(movies[0].picture.filename() == "ENDWIN.M1V");
     CHECK(movies[0].sound.samples.empty());
-    CHECK(movies[1].picture.filename() == "GARM.M1V");
-    CHECK(movies[1].sound.samples.size() == 1);
+
+    writeFile(disc.sounds / "ENDWIN.BNK", movieBank(std::vector<u8>{0x7f}));
+    movies = legendsDreamcastEndingMovies(disc.native);
+    REQUIRE(movies.size() == 1);
+    CHECK(movies[0].sound.samples.size() == 1);
 }
 
-TEST_CASE("The disc's ending movies open with their pictures and sounds whole",
+TEST_CASE("The disc's ending movie opens with its picture and sound whole",
           "[legends][dreamcast-movies][assets]") {
     const auto native = test::dataDirectory().parent_path() / "assets/dreamcast/extracted/native";
     if (!std::filesystem::is_regular_file(native.parent_path() / "disc/ZMOVIES/ENDWIN.M1V")) {
@@ -126,9 +128,8 @@ TEST_CASE("The disc's ending movies open with their pictures and sounds whole",
         u32 pictures;
         usize soundFrames;
     };
-    // 43.9 s of picture over 40.6 s of sound, then 20.2 s of picture under 25.4 s of sound.
-    constexpr std::array kExpected{Expected{"ENDWIN.M1V", 1317, 447395},
-                                   Expected{"GARM.M1V", 605, 279685}};
+    // 43.9 s of picture over 40.6 s of sound.
+    constexpr std::array kExpected{Expected{"ENDWIN.M1V", 1317, 447395}};
     const auto movies = legendsDreamcastEndingMovies(native);
     REQUIRE(movies.size() == kExpected.size());
     for (usize i = 0; i < movies.size(); ++i) {

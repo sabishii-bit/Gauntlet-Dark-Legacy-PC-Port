@@ -457,7 +457,7 @@ TEST_CASE("the shipped Dreamcast ending scenarios open on the last fight and on 
     CHECK(fight.visit->from.empty());
     CHECK_FALSE(fight.visit->ending);
 
-    // The ending's movies play before the Tower the party comes back to.
+    // The ending's movie plays before the Tower the party comes back to.
     const Scenario ending = Scenario::load(root / "legends-dreamcast-ending.json");
     REQUIRE(ending.visit);
     CHECK(ending.visit->map == "levelt1");
