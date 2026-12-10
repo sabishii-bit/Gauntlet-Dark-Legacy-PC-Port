@@ -37,6 +37,8 @@ struct LegendsOpening {
     /** The stage left was its game's last, just won: the tower plays its ending. Taken from
      * the Legends level left when that level says so itself. */
     bool ending = false;
+    /** The screen shown while the map loaded has spoken its entry phrase already. */
+    bool entrySpoken = false;
 };
 
 /** What a Legends map's opening makes of the visit to the Legends campaigns and of the scene

@@ -17,6 +17,8 @@ public:
     void setEntry(const formats::LegendsDreamcastFixtureScope& scope);
     const std::vector<u32>& entryCue() const { return m_entry; }
     bool enqueue(SoundPlayer& output, std::span<const u32> tokens);
+    /** How long the phrase of `tokens` lasts, its clips end to end; 0 when it cannot be said. */
+    f32 seconds(std::span<const u32> tokens);
     bool playing(const SoundPlayer& output) const;
     void stop(SoundPlayer& output);
     /** Keeps this level's entry cue, adopting only the prior narration owner. */

@@ -196,6 +196,10 @@ public:
     std::optional<u32> exitReminder() const { return m_exitReminder; }
     /** A committed native transition keeps the shared mixer's phrase alive. */
     void continueSpeechFrom(LegendsLevel& previous);
+    /** Whether the announcer is still saying something this level queued. */
+    bool announcerBusy() const;
+    /** The screen shown before this level has spoken its entry phrase: it is not said again. */
+    void entrySpoken() { m_entrySpeechPending = false; }
     const std::filesystem::path& directory() const { return m_directory; }
     LegendsPlatform platform() const { return m_world.adapter()->platform(); }
     const LegendsSceneAdapter& adapter() const { return *m_world.adapter(); }

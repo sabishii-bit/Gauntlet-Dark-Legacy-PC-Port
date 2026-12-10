@@ -453,6 +453,9 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                                                          files.root(), m_options.unpackedDirectory,
                                                          n64 ? m_legendsAdvice : nullptr);
             native->initializeParty(party);
+            if (opening.entrySpoken) {
+                native->entrySpoken();
+            }
             // Within a visit the N64 Tower shows what the party has brought it since its last stay
             // there; a first visit queues nothing, as the native Tower opens straight into play.
             const bool visiting = !m_legendsEntryParty.empty();
@@ -754,6 +757,24 @@ void Gauntlet::finishLegendsTravel() {
     // Resolve beside the currently loaded extraction, never through an unrelated
     // installed copy. openLegendsMap builds the replacement before swapping.
     const std::filesystem::path path = native->directory().parent_path() / *native->destination();
+    if (LegendsLoadingScreen::shownBefore(native->platform(), path)) {
+        // The destination's game shows a screen of its own while it loads: the way there is
+        // a journey, the level left keeping its party and its record until the map opens.
+        Journey journey;
+        journey.importedDestination = Journey::ImportedDestination{native->platform(), path, false};
+        m_play->scene.suspendForImportedLevel(true);
+        if (m_legendsSounds) {
+            m_legendsSounds->setCategoryPaused(SoundCategory::Music, true);
+        }
+        m_loadingPicture.load(renderDevice(), m_options.unpackedDirectory);
+        m_loadingPicture.cover();
+        // Nothing stands between the level and that screen: it is up on the next frame.
+        journey.presentationStarted =
+            m_legendsLoading.open(renderDevice(), native->platform(), path, m_legendsSounds.get());
+        m_journey = std::move(journey);
+        resetPlayInput();
+        return;
+    }
     if (!openLegendsMap(m_console, {.platform = native->platform(),
                                     .directory = path,
                                     .arrival = LegendsArrival::Departure})) {
@@ -778,7 +799,9 @@ void Gauntlet::closeCompletedLegendsJourney() {
 }
 
 bool Gauntlet::saveLegendsCompletion() {
-    if (!m_journey || !m_journey->importedDestination) {
+    // A journey that has recorded nothing leaves its party with the level it left.
+    if (!m_journey || !m_journey->importedDestination ||
+        !m_journey->importedDestination->recorded) {
         return false;
     }
     auto party = legendsCompletionParty(m_journey->party, m_afterLevel, m_select);
@@ -786,13 +809,43 @@ bool Gauntlet::saveLegendsCompletion() {
     return true;
 }
 
+bool Gauntlet::updateImportedLoading(Journey& journey, f64 deltaSeconds) {
+    if (!journey.presentationStarted) {
+        journey.presentationStarted = true;
+        const auto& destination = *journey.importedDestination;
+        // Its first frame is presented before its clock runs.
+        return m_legendsLoading.open(renderDevice(), destination.platform, destination.directory,
+                                     m_legendsSounds.get());
+    }
+    return m_legendsLoading.active() &&
+           m_legendsLoading.update(static_cast<f32>(deltaSeconds), m_play->world.imported());
+}
+
 void Gauntlet::finishImportedJourney(Journey journey) {
     const auto& destination = *journey.importedDestination;
-    if (openLegendsMap(m_console, {.platform = destination.platform,
-                                   .directory = destination.directory,
-                                   .arrival = LegendsArrival::Departure,
-                                   .party = journey.party,
-                                   .completionRecorded = true})) {
+    LegendsOpening opening{.platform = destination.platform,
+                           .directory = destination.directory,
+                           .arrival = LegendsArrival::Departure,
+                           .entrySpoken = m_legendsLoading.spoke()};
+    if (destination.recorded) {
+        opening.party = journey.party;
+        opening.completionRecorded = true;
+    }
+    // The screen stands, and its jingle plays, until the map has opened under it.
+    const bool opened = openLegendsMap(m_console, std::move(opening));
+    m_legendsLoading.close();
+    if (opened) {
+        return;
+    }
+    if (!destination.recorded) {
+        // Nothing was recorded or spent: the party is back in the level it tried to leave.
+        if (m_legendsSounds) {
+            m_legendsSounds->setCategoryPaused(SoundCategory::Music, false);
+        }
+        m_play->scene.recoverImportedDeparture();
+        m_console.print("Native destination unavailable; this level and its rewards were kept. "
+                        "Leave and re-enter the portal to retry, or use Quit Level for its Tower.");
+        resetPlayInput();
         return;
     }
     // Keep the purchased inventory and save-slot choices if loading failed.

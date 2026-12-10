@@ -616,7 +616,11 @@ void Gauntlet::updateSelect(f64 deltaSeconds) {
             if (m_journey->completion) {
                 m_journey->completion->flow.advance();
             }
-            finishJourney();
+            // An imported destination whose game shows a screen of its own while it loads is
+            // opened by the journey's update, once that screen lets it go.
+            if (!m_journey->importedDestination || !updateImportedLoading(*m_journey, 0)) {
+                finishJourney();
+            }
             return;
         }
         if (m_journey->importedDestination) {
@@ -625,6 +629,7 @@ void Gauntlet::updateSelect(f64 deltaSeconds) {
         m_journey.reset();
         m_loadingPicture.release();
         m_levelLoading.close();
+        m_legendsLoading.close();
     }
     if (outcome == SelectOutcome::Done && startTower(party, reentry.value_or(PlayOptions{}))) {
         return;
@@ -1271,9 +1276,12 @@ void Gauntlet::updateJourney(f64 deltaSeconds, const SceneInput& sceneInput) {
         return;
     }
     if (journey.importedDestination) {
-        // The native destination supplies its own entry camera and title.
-        // Never ask the GameCube level catalog to interpret its map identity.
-        finishJourney();
+        // The native destination supplies its own entry camera and title, and its own
+        // screen while it loads where its game has one. Never ask the GameCube level
+        // catalog to interpret its map identity.
+        if (!updateImportedLoading(journey, deltaSeconds)) {
+            finishJourney();
+        }
         return;
     }
     if (!journey.presentationStarted) {
@@ -1510,14 +1518,15 @@ void Gauntlet::renderScene(RenderDevice& device) {
             m_movie.render(device, projection, Rect{0, 0, frameWidth, frameHeight});
             return;
         }
-        const auto width =
-            m_levelLoading.active() ? 512.0f : static_cast<f32>(m_config.display.virtualWidth);
-        const auto height =
-            m_levelLoading.active() ? 384.0f : static_cast<f32>(m_config.display.virtualHeight);
+        const bool ownScreen = m_levelLoading.active() || m_legendsLoading.active();
+        const auto width = ownScreen ? 512.0f : static_cast<f32>(m_config.display.virtualWidth);
+        const auto height = ownScreen ? 384.0f : static_cast<f32>(m_config.display.virtualHeight);
         m_canvas.begin(
             device, makeVirtualScreenTransform(projection, width, height, frameWidth, frameHeight));
         if (m_levelLoading.active()) {
             m_levelLoading.draw(m_canvas, device);
+        } else if (m_legendsLoading.active()) {
+            m_legendsLoading.draw(m_canvas);
         } else {
             m_loadingPicture.draw(m_canvas, width, height, TransitionScreen::Area::FullScreen);
         }
@@ -1628,6 +1637,7 @@ void Gauntlet::onShutdown() {
     m_loadingPicture.release();
     m_exitSpeech.close();
     m_levelLoading.close();
+    m_legendsLoading.close();
     m_journey.reset();
     m_play->world.clear();
     m_smokeTest.shutdown();

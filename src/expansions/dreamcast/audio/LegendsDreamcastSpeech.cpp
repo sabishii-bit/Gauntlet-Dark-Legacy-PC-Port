@@ -57,6 +57,18 @@ bool LegendsDreamcastSpeech::enqueue(SoundPlayer& output, std::span<const u32> t
     return true;
 }
 
+f32 LegendsDreamcastSpeech::seconds(std::span<const u32> tokens) {
+    const auto sequence = m_sounds.phrase(tokens);
+    if (!sequence) {
+        return 0;
+    }
+    f64 seconds = 0;
+    for (const auto& step : sequence->steps) {
+        seconds += step.clip->seconds();
+    }
+    return static_cast<f32>(seconds);
+}
+
 bool LegendsDreamcastSpeech::playing(const SoundPlayer& output) const {
     return std::ranges::any_of(m_handles,
                                [&](SoundHandle handle) { return output.isPlaying(handle); });

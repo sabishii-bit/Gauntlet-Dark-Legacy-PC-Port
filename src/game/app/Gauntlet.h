@@ -22,6 +22,7 @@
 #include "engine/ui/Canvas.h"
 
 #include "expansions/shared/app/LegendsWorldMusic.h"
+#include "expansions/shared/scenes/LegendsLoadingScreen.h"
 #include "expansions/shared/scenes/LegendsMapCatalog.h"
 #include "expansions/shared/scenes/LegendsPreview.h"
 #include "game/app/AttractSequencer.h"
@@ -471,6 +472,9 @@ private:
         struct ImportedDestination {
             LegendsPlatform platform;
             std::filesystem::path directory;
+            /** The journey carries the party and has recorded the map it left, as one with a
+             * tally has; else both are still the left level's, as on a way that has none. */
+            bool recorded = true;
         };
         std::optional<ImportedDestination> importedDestination;
     };
@@ -483,9 +487,13 @@ private:
      * journey is kept, with its purchases and save slots, and the after-level menu opens
      * again for its Done to retry; neither the tally nor the completion runs twice. */
     void finishImportedJourney(Journey journey);
+    /** Shows what the destination's own game shows while it loads, if anything; true while
+     * that holds the journey. */
+    bool updateImportedLoading(Journey& journey, f64 deltaSeconds);
     SaveSlots m_saves; ///< where the party in play is kept
     TransitionScreen m_loadingPicture;
     LevelLoadingScreen m_levelLoading;
+    LegendsLoadingScreen m_legendsLoading; ///< an imported destination's own screen
     Canvas m_canvas;
     SmokeTestScene m_smokeTest;
     bool m_movieActive = false;

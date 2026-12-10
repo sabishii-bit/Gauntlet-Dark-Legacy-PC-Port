@@ -267,6 +267,15 @@ SoundHandle LegendsLevel::playNativeSound(SoundPlayer& output, u32 token, f32 vo
                : m_sounds.play(output, token, volume, loop);
 }
 
+bool LegendsLevel::announcerBusy() const {
+    if (m_soundOutput == nullptr) {
+        return false;
+    }
+    return platform() == LegendsPlatform::Dreamcast
+               ? m_dreamcastSpeech.playing(*m_soundOutput)
+               : m_speech.playing(*m_soundOutput) || m_speech.pendingCount() != 0;
+}
+
 void LegendsLevel::continueSpeechFrom(LegendsLevel& previous) {
     if (!continueDreamcastSpeechFrom(previous)) {
         continueN64SpeechFrom(previous);
