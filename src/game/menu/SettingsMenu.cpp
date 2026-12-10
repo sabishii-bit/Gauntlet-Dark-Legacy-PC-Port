@@ -754,7 +754,9 @@ void SettingsMenu::rebuild(s32 selection) {
         break;
     case Page::ShopLook:
         // The same page as the HUD's, for the screen after a level; the looks share its names.
+        // Its title, the settings' longest, shrinks to stay on the parchment.
         definition.title = text("menu.shopLook");
+        definition.fitWidth = definition.backdropWidth;
         rows.marked(text("hud.style.darkLegacy"), kDarkLegacyHudCode, choice == kDarkLegacyHudCode);
         for (usize i = 0; i < m_shopOffers.size(); ++i) {
             rows.marked(text(m_shopOffers[i].label), hudCodeOf(i), choice == hudCodeOf(i));

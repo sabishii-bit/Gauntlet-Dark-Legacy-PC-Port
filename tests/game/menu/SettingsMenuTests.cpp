@@ -21,6 +21,8 @@
 #include "game/mechanics/MechanicCatalog.h"
 #include "game/menu/SettingsMenu.h"
 #include "game/menu/SettingsRows.h"
+#include "game/widgets/MenuFont.h"
+#include "game/widgets/OptionMenu.h"
 
 namespace {
 using namespace gdl;
@@ -941,8 +943,9 @@ TEST_CASE("choosing a look saves its id and a refused save leaves the setting",
     CHECK(f.settings.writes == 2);
 }
 
-TEST_CASE("Game Options lists the Shop/Results page only while another look of it can be drawn",
-          "[settings][shop-look-settings]") {
+TEST_CASE(
+    "Game Options lists the Shop/Results Interface page only while another look of it can be drawn",
+    "[settings][shop-look-settings]") {
     Fixture f;
     const auto gameCodes = [&] {
         f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {});
@@ -955,7 +958,7 @@ TEST_CASE("Game Options lists the Shop/Results page only while another look of i
     CHECK(gameCodes() == kGameCodes); // hidden, not greyed
     f.settings.shopOffers.push_back({.id = "fake", .label = "shop.style.fake", .usable = true});
     CHECK(gameCodes() == kGameCodesWithShopLook);
-    CHECK(f.menu.menu().definition().items[3].text == "Shop/Results");
+    CHECK(f.menu.menu().definition().items[3].text == "Shop/Results Interface");
     // It stands after the HUD's row when both are listed, and neither hides the other.
     f.settings.hudOffers = {{.id = "fake", .label = "hud.style.darkLegacy", .usable = true}};
     CHECK(gameCodes() == kGameCodesWithBothLooks);
@@ -963,7 +966,8 @@ TEST_CASE("Game Options lists the Shop/Results page only while another look of i
     CHECK(gameCodes() == kGameCodesWithHud);
 }
 
-TEST_CASE("the Shop/Results page lists Dark Legacy's look and each that can be drawn, and saves "
+TEST_CASE("the Shop/Results Interface page lists Dark Legacy's look and each that can be drawn, "
+          "and saves "
           "the one chosen apart from the HUD's",
           "[settings][shop-look-settings]") {
     Fixture f;
@@ -973,7 +977,7 @@ TEST_CASE("the Shop/Results page lists Dark Legacy's look and each that can be d
     REQUIRE(f.menu.page() == SettingsMenu::Page::ShopLook);
     {
         const auto& definition = f.menu.menu().definition();
-        CHECK(definition.title == "Shop/Results");
+        CHECK(definition.title == "Shop/Results Interface");
         REQUIRE(definition.items.size() == 2);
         CHECK(definition.items[0].text == "Dark Legacy");
         CHECK(definition.items[1].text == "Fake Shop");
@@ -995,8 +999,28 @@ TEST_CASE("the Shop/Results page lists Dark Legacy's look and each that can be d
     CHECK(selectedCode(f.menu) == kShopLookCode);
 }
 
-TEST_CASE("a saved Shop/Results look that cannot be drawn stays saved, Dark Legacy's marked",
-          "[settings][shop-look-settings]") {
+TEST_CASE("the Shop/Results Interface title stays on the parchment in the menu's own lettering",
+          "[settings][shop-look-settings][assets]") {
+    const auto root = test::assetOrSkip("SHPDATA/SHOP.WAD").parent_path().parent_path();
+    Fixture f;
+    REQUIRE(loadMenuFont(f.font, root, 16));
+    offerShopLooks(f);
+    const MenuDefinition parchment = MenuDefinition::parchment();
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, parchment);
+    f.choose(kGameOptionsCode);
+    f.choose(kShopLookCode);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::ShopLook);
+    const auto& definition = f.menu.menu().definition();
+    REQUIRE(definition.title == "Shop/Results Interface");
+    const s32 room = parchment.backdropWidth - 2 * OptionMenu::kFitMargin;
+    CHECK(f.painter.measure(definition.title, parchment.titleScale) > room); // it would run off
+    CHECK(f.painter.measure(definition.title, definition.titleScale) <= room);
+    CHECK(definition.items[0].text == "Dark Legacy");
+}
+
+TEST_CASE(
+    "a saved Shop/Results Interface look that cannot be drawn stays saved, Dark Legacy's marked",
+    "[settings][shop-look-settings]") {
     Fixture f;
     f.config.display.shopStyle = "gone";
     offerShopLooks(f);
