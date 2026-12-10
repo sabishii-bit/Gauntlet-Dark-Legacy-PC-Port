@@ -199,6 +199,7 @@ void AfterLevelScene::releaseLook() {
     }
     m_look.reset();
     m_retiredLook.reset();
+    m_lookEvents.clear();
 }
 void AfterLevelScene::close() {
     releaseLook();
@@ -389,6 +390,9 @@ bool AfterLevelScene::update(f64 seconds, const ShopSession::Inputs& inputs,
     }
     for (const auto& event : m_session.takeEvents()) {
         playCue(event);
+        if (m_look != nullptr) {
+            m_lookEvents.push_back(event);
+        }
     }
     // Retain do_shop's final-effect wait, but measure native clip durations in
     // simulation time. A slow, absent or failed output device cannot hold travel.

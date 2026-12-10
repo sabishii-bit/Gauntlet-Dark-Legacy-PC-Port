@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <string>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -173,6 +174,32 @@ TEST_CASE("a chosen look draws the whole screen from the game's own session",
     CHECK(f.styles.record.looksLetGo == 1);
     CHECK(f.styles.record.idleWaitsAtLetGo == waits + 1);
     plain.close();
+}
+
+TEST_CASE("a chosen look is handed the cues given since it last drew, once",
+          "[shop][shop-look][assets]") {
+    Fixture f;
+    f.config.display.shopStyle = "fake";
+    AfterLevelScene scene;
+    REQUIRE(f.open(scene));
+    REQUIRE_FALSE(scene.update(10, {}));
+    ShopSession::Inputs select;
+    select[0].select = true;
+    scene.update(0, select);
+    REQUIRE(scene.session().lanes()[0].phase == ShopPhase::Shopping);
+    f.render(scene);
+    ShopSession::Inputs down;
+    down[0].down = true;
+    scene.update(0, down);
+    scene.update(1.0, {});
+    scene.update(0, down);
+    f.render(scene);
+    f.render(scene);
+    const auto& seen = f.styles.record.eventsSeen;
+    REQUIRE(seen.size() == 3);
+    // Both presses' cues, oldest first, in the frame after them, and in no other.
+    CHECK(seen[1] == std::vector<ShopEvent>{{0, ShopCue::CursorNext}, {0, ShopCue::CursorNext}});
+    CHECK(seen[2].empty());
 }
 
 TEST_CASE("the mouse presses what the chosen look lays out, in the look's own lanes",

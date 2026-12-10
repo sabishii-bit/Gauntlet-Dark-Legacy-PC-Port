@@ -21,6 +21,7 @@ struct FakeShopRecord {
     std::vector<s32> phasesSeen;  ///< the first lane's phase at each frame drawn
     std::vector<f64> secondsSeen; ///< the screen's clock at each frame drawn
     bool borrowed = false;        ///< whether a look found Dark Legacy's art by name
+    std::vector<std::vector<game::ShopEvent>> eventsSeen; ///< the cues handed at each frame
 };
 
 /** A look that fills its marker over the screen, lays out one Continue control per lane, and
@@ -60,6 +61,7 @@ public:
             m_record.phasesSeen.push_back(static_cast<s32>(view.session.lanes()[0].phase));
         }
         m_record.secondsSeen.push_back(view.seconds);
+        m_record.eventsSeen.emplace_back(view.events.begin(), view.events.end());
     }
 
 private:

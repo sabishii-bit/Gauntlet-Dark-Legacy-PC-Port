@@ -148,6 +148,7 @@ private:
     Lender m_lender{*this};
     std::unique_ptr<ShopLook> m_look;        ///< the chosen look, while it draws
     std::unique_ptr<ShopLook> m_retiredLook; ///< one that threw, until it can be freed
+    std::vector<ShopEvent> m_lookEvents;     ///< the cues since the look last drew
     SoundSet m_musicBank;
     SoundSet m_common;
     SoundSet m_narrator;              ///< VOICE1

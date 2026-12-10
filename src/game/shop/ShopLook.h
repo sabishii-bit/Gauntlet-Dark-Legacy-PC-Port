@@ -67,6 +67,9 @@ struct ShopLookView {
     std::span<const std::optional<ShopPointerControl>, 4> hovered;
     f64 seconds = 0; ///< how long the screen has been open, by the time its updates were given
     bool bossLevel = false; ///< the level the results are for was a boss's
+    /** The cues the session gave since the look last drew, oldest first: what was pressed and
+     * traded, for a look that lights its controls by them. */
+    std::span<const ShopEvent> events;
 };
 
 /** A look of the results and shop screen. It takes all its art as it is opened and draws the

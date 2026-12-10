@@ -361,14 +361,16 @@ void AfterLevelScene::drawLane(const ShopLane& lane) {
 bool AfterLevelScene::drawLook(RenderDevice& device) {
     try {
         ShopLookFrame frame{m_canvas, device, m_lender, m_pointerTargets};
-        const ShopLookView view{m_session, m_hoverTargets, m_elapsed, m_bossLevel};
+        const ShopLookView view{m_session, m_hoverTargets, m_elapsed, m_bossLevel, m_lookEvents};
         m_look->draw(frame, view);
+        m_lookEvents.clear();
         return true;
     } catch (const std::exception& error) {
         log::warn("Results and shop look {} is let go, Dark Legacy's draws on: {}", m_look->id(),
                   error.what());
         // What it drew of this frame is covered, and what it laid out for the mouse forgotten.
         m_retiredLook = std::move(m_look);
+        m_lookEvents.clear();
         m_pointerTargets.clear();
         m_canvas.fillScreen(Color::black());
         return false;
