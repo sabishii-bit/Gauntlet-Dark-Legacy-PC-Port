@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 
 #include "engine/core/Types.h"
 
@@ -150,6 +151,17 @@ bool ownsShopItem(const CharacterSave& save, const ShopItem& item) {
     }
     return std::ranges::any_of(inventory.powerups,
                                [&](const auto& slot) { return matches(slot, item); });
+}
+std::optional<PowerupSlot> shopPowerup(const ShopItem& item) {
+    if (!valid(item)) {
+        return std::nullopt;
+    }
+    const auto& effect = kPowerups[static_cast<usize>(item.type)];
+    return effect.held() ? std::optional{effect} : std::nullopt;
+}
+bool sellableShopItem(const ShopItem& item) {
+    return valid(item) &&
+           (item.type == ShopItem::kKey || item.type == ShopItem::kPotion || shopPowerup(item));
 }
 ShopResult sellShopItem(CharacterSave& save, const ShopItem& item) {
     if (!ownsShopItem(save, item)) {

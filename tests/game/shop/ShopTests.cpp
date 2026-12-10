@@ -290,6 +290,27 @@ TEST_CASE("every shop powerup type starts inactive and can be sold", "[shop]") {
         REQUIRE(save.gold == 4975);
     }
 }
+TEST_CASE("a shop row tells the powerup its purchase carries and whether it is ever sold",
+          "[shop]") {
+    for (s32 type = 0; type <= 40; ++type) {
+        CAPTURE(type);
+        const bool carried = !(type <= 1 || type == 3 || type == 17 || (type >= 5 && type <= 8));
+        const auto powerup = shopPowerup(item(type));
+        REQUIRE(powerup.has_value() == carried);
+        CHECK(sellableShopItem(item(type)) == (carried || type == 1 || type == 3));
+        if (!carried) {
+            continue;
+        }
+        // The same kind and flags a purchase puts in the slot.
+        auto save = shopper();
+        REQUIRE(buyShopItem(save, ClassStats{}, item(type), 1) == ShopResult::Bought);
+        const PowerupSlot& slot = save.progress().inventory.powerups[0];
+        CHECK(powerup->kind == slot.kind);
+        CHECK(powerup->flags == slot.flags);
+    }
+    CHECK_FALSE(shopPowerup(item(41)).has_value());
+    CHECK_FALSE(sellableShopItem(item(-1)));
+}
 TEST_CASE("shop durations scale by class and charged items retain uses", "[shop]") {
     auto save = shopper();
     ClassStats stats;
