@@ -21,6 +21,12 @@ namespace gdl::game {
 namespace {
 constexpr u32 kProgramBase = 0xe0000400U;
 constexpr usize kMaximumPending = 32;
+/** FUN_e007c730's rank tables, a row of six words a step, by base class. */
+constexpr u32 kRankTables = 0xe007c86cU;
+constexpr u32 kRankTableBytes = 12;
+constexpr u32 kBaseClasses = 0xe004eefcU;
+/** The levels past which FUN_e007c730 takes each rank table. */
+constexpr std::array<s32, 4> kRankLevels{9, 24, 49, 74};
 
 usize offset(std::span<const u8> program, u32 address, usize size) {
     if (address < kProgramBase || address - kProgramBase > program.size() ||
@@ -57,6 +63,8 @@ bool LegendsSpeech::openN64(const std::filesystem::path& root) {
     m_groups.clear();
     m_colors = {};
     m_classes = {};
+    m_baseClasses = {};
+    m_ranks = {};
     m_levelCues.clear();
     m_obeliskCues = {};
     m_deathAdvice.reset();
@@ -194,6 +202,14 @@ bool LegendsSpeech::openN64(const std::filesystem::path& root) {
         }
         for (usize i = 0; i < m_classes.size(); ++i) {
             m_classes[i] = readU16BE(program, offset(program, 0xe007c858U + u32(i) * 2, 2));
+            m_baseClasses[i] = program[offset(program, kBaseClasses + u32(i), 1)];
+        }
+        for (usize step = 0; step < m_ranks.size(); ++step) {
+            for (usize base = 0; base < m_ranks[step].size(); ++base) {
+                m_ranks[step][base] = readU16BE(
+                    program,
+                    offset(program, kRankTables + u32(step) * kRankTableBytes + u32(base) * 2, 2));
+            }
         }
         m_levelCues = std::move(levelCues);
         m_obeliskCues = obeliskCues;
@@ -205,16 +221,41 @@ bool LegendsSpeech::openN64(const std::filesystem::path& root) {
 }
 
 std::optional<LegendsSpeechCue> LegendsSpeech::resolve(u32 token) const {
-    return resolve(token, nullptr);
+    return resolve(token, nullptr, std::nullopt);
 }
 
 std::optional<LegendsSpeechCue> LegendsSpeech::resolve(u32 token,
                                                        const AnnouncementSubject& subject) const {
-    return resolve(token, &subject);
+    return resolve(token, &subject, std::nullopt);
+}
+
+std::optional<LegendsSpeechCue>
+LegendsSpeech::resolve(u32 token, const AnnouncementSubject& subject, s32 level) const {
+    return resolve(token, &subject, level);
+}
+
+u16 LegendsSpeech::rankClip(s32 nativeClass, s32 level) const {
+    const auto native = static_cast<usize>(nativeClass);
+    const usize base = m_baseClasses[native];
+    for (usize step = kRankLevels.size(); step-- > 0;) {
+        if (level > kRankLevels[step]) {
+            return base < m_ranks[step].size() ? m_ranks[step][base] : u16{0};
+        }
+    }
+    return m_classes[native];
+}
+
+std::shared_ptr<StreamSource> LegendsSpeech::source(const LegendsSpeechCue& cue) const {
+    auto restored = m_bank.createRestored(cue.clips);
+    if (!restored) {
+        return nullptr;
+    }
+    return legends_audio_mix::prepare(std::move(restored), legends_audio_mix::Source::Speech);
 }
 
 std::optional<LegendsSpeechCue> LegendsSpeech::resolve(u32 token,
-                                                       const AnnouncementSubject* subject) const {
+                                                       const AnnouncementSubject* subject,
+                                                       std::optional<s32> level) const {
     s32 nativeClass = -1;
     if (subject) {
         // e004eefc/e004dc64: four originals, then their secret counterparts
@@ -264,11 +305,13 @@ std::optional<LegendsSpeechCue> LegendsSpeech::resolve(u32 token,
         }
         for (u16 clip : m_groups[group]) {
             // Resolve the whole phrase before admission. Never turn an absent
-            // player or unsupported rank into clip1023/1022/1021.
+            // player or a rank without a level into clip1023/1022/1021.
             if (clip == 0xffffU && subject) {
                 clip = m_colors[static_cast<usize>(subject->color)];
             } else if (clip == 0xfffeU && subject) {
                 clip = m_classes[static_cast<usize>(nativeClass)];
+            } else if (clip == 0xfffdU && subject && level) {
+                clip = rankClip(nativeClass, *level);
             }
             if (clip == 0 || clip >= 0xfffdU) {
                 return std::nullopt;

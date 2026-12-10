@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 
@@ -16,6 +18,19 @@ namespace gdl::game {
 namespace {
 using Calibrations = std::unordered_map<u16, legends_audio_mix::Calibration>;
 
+legends_audio_mix::Calibration measured(N64LegendsEffects& bank, u16 id) {
+    auto source = bank.create(id);
+    if (!source) {
+        throw FormatError("cannot prepare native N64 effect calibration");
+    }
+    const auto calibration =
+        legends_audio_mix::calibrate(*source, legends_audio_mix::Source::Effect);
+    if (!calibration) {
+        throw FormatError("cannot measure native N64 effect calibration");
+    }
+    return *calibration;
+}
+
 const Calibrations& nativeCalibrations(N64LegendsEffects& bank) {
     // open() authenticates every native US bank file before this is called.
     // Only immutable measurements are shared, never a synthesizer or cursor.
@@ -26,16 +41,7 @@ const Calibrations& nativeCalibrations(N64LegendsEffects& bank) {
         Calibrations result;
         result.reserve(bank.cueIds().size());
         for (const u16 id : bank.cueIds()) {
-            auto source = bank.create(id);
-            if (!source) {
-                throw FormatError("cannot prepare native N64 effect calibration");
-            }
-            const auto calibration =
-                legends_audio_mix::calibrate(*source, legends_audio_mix::Source::Effect);
-            if (!calibration) {
-                throw FormatError("cannot measure native N64 effect calibration");
-            }
-            result.emplace(id, *calibration);
+            result.emplace(id, measured(bank, id));
         }
         return result;
     }();
@@ -44,6 +50,15 @@ const Calibrations& nativeCalibrations(N64LegendsEffects& bank) {
 } // namespace
 
 bool LegendsSounds::openN64(const std::filesystem::path& root) {
+    return load(root, std::nullopt);
+}
+
+bool LegendsSounds::openN64(const std::filesystem::path& root, std::span<const u32> tokens) {
+    return load(root, std::optional{tokens});
+}
+
+bool LegendsSounds::load(const std::filesystem::path& root,
+                         std::optional<std::span<const u32>> tokens) {
     m_entries.clear();
     m_calibrations.clear();
     try {
@@ -56,11 +71,23 @@ bool LegendsSounds::openN64(const std::filesystem::path& root) {
         if (!m_effects.open(root / "audio")) {
             return false;
         }
-        m_calibrations = nativeCalibrations(m_effects);
         m_entries = std::move(entries);
+        if (!tokens) {
+            m_calibrations = nativeCalibrations(m_effects);
+            return true;
+        }
+        for (const u32 token : *tokens) {
+            if (const auto cue = resolve(token)) {
+                if (!m_calibrations.contains(cue->effect)) {
+                    m_calibrations.emplace(cue->effect, measured(m_effects, cue->effect));
+                }
+            }
+        }
         return true;
     } catch (const std::exception& error) {
         log::warn("Legends sound routing {}: {}", paths::utf8(root), error.what());
+        m_entries.clear();
+        m_calibrations.clear();
         return false;
     }
 }
@@ -110,28 +137,35 @@ std::optional<LegendsSoundCue> LegendsSounds::resolve(u32 token) const {
                            entry.pitch};
 }
 
-SoundHandle LegendsSounds::play(SoundPlayer& output, u32 token, f32 volume, bool loop) {
-    if (!std::isfinite(volume) || volume <= 0) {
-        return kNoSound;
-    }
+std::shared_ptr<StreamSource> LegendsSounds::source(u32 token) {
     const auto cue = resolve(token);
     if (!cue) {
-        return kNoSound;
+        return nullptr;
     }
     const auto calibration = m_calibrations.find(cue->effect);
     if (calibration == m_calibrations.end()) {
-        return kNoSound;
+        return nullptr;
     }
     auto source = m_effects.create(cue->effect, cue->pitch, cue->volume, cue->pan);
     if (!source) {
-        return kNoSound;
+        return nullptr;
     }
     // Bosses, ambient emitters and fixtures share the same PCM calibration.
     // Authored gain/pan/pitch remain in the native macro; distance and the user
     // category slider remain downstream and are never normalized away.
-    source = legends_audio_mix::prepare(std::move(source), legends_audio_mix::Source::Effect,
-                                        calibration->second);
-    return output.playStream(std::move(source), loop, std::min(volume, 1.0f),
+    return legends_audio_mix::prepare(std::move(source), legends_audio_mix::Source::Effect,
+                                      calibration->second);
+}
+
+SoundHandle LegendsSounds::play(SoundPlayer& output, u32 token, f32 volume, bool loop) {
+    if (!std::isfinite(volume) || volume <= 0) {
+        return kNoSound;
+    }
+    auto played = source(token);
+    if (!played) {
+        return kNoSound;
+    }
+    return output.playStream(std::move(played), loop, std::min(volume, 1.0f),
                              SoundCategory::Effects);
 }
 

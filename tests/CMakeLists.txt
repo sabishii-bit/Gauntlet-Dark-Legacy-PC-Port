@@ -1099,6 +1099,7 @@ if(GDL_LEGENDS_AUDIO)
         expansions/n64/audio/N64LegendsEffectsTests.cpp
         expansions/n64/audio/LegendsSoundsTests.cpp
         expansions/n64/audio/LegendsSpeechTests.cpp
+        expansions/n64/shop/LegendsN64ShopSoundsTests.cpp
         expansions/n64/scenes/LegendsMotionSoundsTests.cpp)
     target_link_libraries(tests PRIVATE gdl::legends_audio_native)
     gdl_configure_legends_audio_source(expansions/n64/audio/N64LegendsEffectsTests.cpp)

@@ -3,12 +3,14 @@
 #include <array>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "engine/audio/SoundPlayer.h"
+#include "engine/audio/StreamSource.h"
 
 #include "expansions/n64/audio/MortBank.h"
 #include "game/audio/AnnouncementSubject.h"
@@ -39,6 +41,12 @@ public:
     bool opened() const { return !m_entries.empty() && m_bank.opened(); }
     std::optional<LegendsSpeechCue> resolve(u32 token) const;
     std::optional<LegendsSpeechCue> resolve(u32 token, const AnnouncementSubject& subject) const;
+    /** `token` said of `subject` at level `level`, a phrase's rank (-3) included: FUN_e007c730
+     * names the rank of the subject's base class past levels 9, 24, 49 and 74, else its class. */
+    std::optional<LegendsSpeechCue> resolve(u32 token, const AnnouncementSubject& subject,
+                                            s32 level) const;
+    /** What `cue` says, ready to play; null when it cannot be read. */
+    std::shared_ptr<StreamSource> source(const LegendsSpeechCue& cue) const;
     std::optional<u32> entryCue(std::string_view mapName) const;
     std::optional<u32> obeliskCue(u32 nativeIdentity) const;
     const std::optional<LegendsDeathAdvice>& deathAdvice() const { return m_deathAdvice; }
@@ -51,7 +59,10 @@ public:
     bool playing(const SoundPlayer& output) const { return output.isPlaying(m_handle); }
 
 private:
-    std::optional<LegendsSpeechCue> resolve(u32 token, const AnnouncementSubject* subject) const;
+    std::optional<LegendsSpeechCue> resolve(u32 token, const AnnouncementSubject* subject,
+                                            std::optional<s32> level) const;
+    /** The rank clip of native class `nativeClass` at `level` (FUN_e007c730's -3). */
+    u16 rankClip(s32 nativeClass, s32 level) const;
     struct Entry {
         u16 token = 0xffff;
         u16 replacement = 0xffff;
@@ -69,6 +80,8 @@ private:
     std::vector<std::vector<u16>> m_groups;
     std::array<u16, 4> m_colors{};
     std::array<u16, 10> m_classes{};
+    std::array<u8, 10> m_baseClasses{};          ///< e004eefc: the four originals' order
+    std::array<std::array<u16, 4>, 4> m_ranks{}; ///< e007c86c, e007c878, e007c884, e007c890
     std::map<std::string, u32, std::less<>> m_levelCues;
     std::array<u32, 3> m_obeliskCues{};
     std::optional<LegendsDeathAdvice> m_deathAdvice;

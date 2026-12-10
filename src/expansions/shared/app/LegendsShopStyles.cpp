@@ -16,6 +16,7 @@
 #include "expansions/dreamcast/shop/LegendsDreamcastShopLook.h"
 #include "expansions/dreamcast/shop/LegendsDreamcastShopSounds.h"
 #include "expansions/n64/shop/LegendsN64ShopLook.h"
+#include "expansions/n64/shop/LegendsN64ShopSounds.h"
 #include "expansions/shared/characters/LegendsProgress.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
 #include "expansions/shared/scenes/LegendsFiles.h"
@@ -71,7 +72,8 @@ std::unique_ptr<ShopSounds> openSounds(const std::filesystem::path& root,
 
 constexpr std::array kLooks{
     LegendsShopLook{kLegendsN64HudStyle, kLegendsN64HudLabel, LegendsPlatform::N64,
-                    LegendsN64ShopLook::kRequiredFiles, &openLook<LegendsN64ShopLook>, nullptr},
+                    LegendsN64ShopLook::kRequiredFiles, &openLook<LegendsN64ShopLook>,
+                    &openSounds<LegendsN64ShopSounds>},
     LegendsShopLook{kLegendsDreamcastHudStyle, kLegendsDreamcastHudLabel,
                     LegendsPlatform::Dreamcast, LegendsDreamcastShopLook::kRequiredFiles,
                     &openLook<LegendsDreamcastShopLook>, &openSounds<LegendsDreamcastShopSounds>}};

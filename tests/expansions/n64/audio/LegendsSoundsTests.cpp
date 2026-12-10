@@ -270,6 +270,42 @@ TEST_CASE("Native effect calibration is prewarmed safely for concurrent level lo
                                              << " firstPlaybackSeconds=" << playbackSeconds);
 }
 
+TEST_CASE("Native effects opened for a few tokens measure and play those alone, mixed alike",
+          "[legends][audio][native-mix-cache][assets]") {
+    if constexpr (!GDL_LEGENDS_AUDIO) {
+        SKIP("Native MusyX audio is disabled");
+    }
+    if (!std::filesystem::is_regular_file(nativeRoot() / "_program/game.bin")) {
+        SKIP("Native N64 extraction is not installed");
+    }
+    LegendsSounds few;
+    constexpr std::array<u32, 2> kTokens{116, 6};
+    REQUIRE(few.openN64(nativeRoot(), kTokens));
+    CHECK(few.opened());
+    LegendsSounds all;
+    REQUIRE(all.openN64(nativeRoot()));
+    // The same measure as the whole bank's, so a token sounds the same either way.
+    std::vector<f32> fewPcm;
+    std::vector<f32> allPcm;
+    auto fewSource = few.source(116);
+    auto allSource = all.source(116);
+    REQUIRE(fewSource);
+    REQUIRE(allSource);
+    while (fewSource->read(fewPcm, 4096)) {
+    }
+    while (allSource->read(allPcm, 4096)) {
+    }
+    CHECK(fewPcm == allPcm);
+    // A token it was not opened for has nothing measured to play by.
+    AudioMixer mixer(48000);
+    SoundPlayer output(mixer);
+    CHECK(few.play(output, 6) != kNoSound);
+    CHECK(few.play(output, 7) == kNoSound);
+    CHECK(all.play(output, 7) != kNoSound);
+    CHECK_FALSE(few.openN64(test::scratchDirectory("native-mix-few-missing") / "absent", kTokens));
+    CHECK_FALSE(few.opened());
+}
+
 TEST_CASE("Native music and boss effects expose comparable mix measurements",
           "[legends][audio][native-mix-survey][assets]") {
     const auto root = nativeRoot();
