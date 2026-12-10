@@ -154,6 +154,28 @@ TEST_CASE("a chained sound starts when the one before it ends", "[audio][player]
     REQUIRE(player.playAfter(three, SoundSequence{}) == kNoSound);
 }
 
+TEST_CASE("a chained sound keeps the pan it was given while it waited", "[audio][player]") {
+    AudioMixer mixer(48000);
+    SoundPlayer player(mixer);
+    const SoundClip first = tone(48000, 100, 0.5f);
+    const SoundClip second = tone(48000, 4000, 0.5f);
+    SoundSequence a;
+    a.steps.push_back(SoundSequenceStep{&first, false, false});
+    SoundSequence b;
+    b.steps.push_back(SoundSequenceStep{&second, false, false});
+    const SoundHandle one = player.play(a);
+    const SoundHandle two = player.playAfter(one, b);
+    player.setPan(two, -1.0f);
+    pull(mixer, 100);
+    player.update();
+    pull(mixer, 10);
+    player.update(); // the second starts, already to the left
+    REQUIRE(player.isPlaying(two));
+    const std::vector<f32> out = pull(mixer, 1);
+    CHECK(out[0] == Approx(0.5f * std::numbers::sqrt2_v<f32>).margin(1e-4f));
+    CHECK(out[1] == Approx(0.0f).margin(1e-4f));
+}
+
 TEST_CASE("a held category keeps its voices where they are, silent, and a chained line waits",
           "[audio][player]") {
     AudioMixer mixer(48000);

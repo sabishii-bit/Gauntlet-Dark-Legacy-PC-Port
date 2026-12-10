@@ -78,8 +78,8 @@ public:
     f32 categoryVolume(SoundCategory category) const;
     f32 categoryScale(SoundCategory category) const;
 
-    /** Changes a playing voice's own volume (0..1) or pan (-1..1); unknown handles are
-     * ignored. */
+    /** Changes a voice's own volume (0..1) or pan (-1..1), a chained one's before it starts
+     * too; unknown handles are ignored. */
     void setVolume(SoundHandle handle, f32 volume);
     void setPan(SoundHandle handle, f32 pan);
     /** Holds every voice of a category where it is, still playing but silent, until let
@@ -115,11 +115,12 @@ private:
         SoundHandle after = kNoSound;
         SoundSequence sequence;
         f32 volume = 1.0f;
+        f32 pan = 0;
         SoundCategory category = SoundCategory::Effects;
     };
 
     SoundHandle start(const SoundSequence& sequence, f32 volume, SoundCategory category,
-                      SoundHandle handle);
+                      SoundHandle handle, f32 pan = 0);
 
     void applyVolume(Voice& voice) const;
 

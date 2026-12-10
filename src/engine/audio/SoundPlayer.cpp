@@ -84,7 +84,11 @@ SoundHandle SoundPlayer::playAfter(SoundHandle previous, const SoundSequence& se
     if (!playable(sequence)) {
         return kNoSound;
     }
-    m_pending.push_back(Pending{m_nextHandle, previous, sequence, volume, category});
+    m_pending.push_back(Pending{.handle = m_nextHandle,
+                                .after = previous,
+                                .sequence = sequence,
+                                .volume = volume,
+                                .category = category});
     if (m_observer && !sequence.bank.empty()) {
         m_observer({Event::Kind::Play, m_nextHandle, previous, sequence.bank, sequence.call,
                     std::clamp(volume, 0.0f, 1.0f), category});
@@ -111,7 +115,7 @@ SoundHandle SoundPlayer::playStream(std::shared_ptr<StreamSource> source, bool l
 }
 
 SoundHandle SoundPlayer::start(const SoundSequence& sequence, f32 volume, SoundCategory category,
-                               SoundHandle handle) {
+                               SoundHandle handle, f32 pan) {
     Voice voice;
     voice.handle = handle;
     voice.sequence = sequence;
@@ -120,6 +124,10 @@ SoundHandle SoundPlayer::start(const SoundSequence& sequence, f32 volume, SoundC
     voice.category = category;
     voice.volume = volume;
     applyVolume(voice);
+    if (pan != 0) {
+        voice.pan = pan;
+        voice.stream->setPan(pan);
+    }
     feed(voice);
     m_voices.push_back(std::move(voice));
     return m_voices.back().handle;
@@ -188,15 +196,23 @@ void SoundPlayer::setVolume(SoundHandle handle, f32 volume) {
 }
 
 void SoundPlayer::setPan(SoundHandle handle, f32 pan) {
+    const f32 next = std::clamp(pan, -1.0f, 1.0f);
+    bool changed = false;
     for (Voice& voice : m_voices) {
         if (voice.handle == handle) {
-            const f32 next = std::clamp(pan, -1.0f, 1.0f);
-            if (voice.pan != next && m_observer) {
-                m_observer({Event::Kind::Pan, handle, kNoSound, {}, 0, next});
-            }
+            changed = voice.pan != next;
             voice.pan = next;
             voice.stream->setPan(pan);
         }
+    }
+    for (Pending& pending : m_pending) {
+        if (pending.handle == handle) {
+            changed = pending.pan != next;
+            pending.pan = next;
+        }
+    }
+    if (changed && m_observer) {
+        m_observer({Event::Kind::Pan, handle, kNoSound, {}, 0, next});
     }
 }
 
@@ -263,7 +279,7 @@ void SoundPlayer::update() {
         }
         const Pending pending = std::move(*it);
         it = m_pending.erase(it);
-        start(pending.sequence, pending.volume, pending.category, pending.handle);
+        start(pending.sequence, pending.volume, pending.category, pending.handle, pending.pan);
     }
 }
 
