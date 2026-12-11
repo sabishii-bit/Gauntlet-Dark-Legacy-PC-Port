@@ -66,8 +66,10 @@ public:
     const WorldCamera& camera() const { return m_camera; }
     /** The view's width as an angle, in radians: the record's degrees (e0029164). */
     f32 horizontalFov() const { return m_horizontalFov; }
-    /** The view's height to its width, 3 to 4: e0029164 makes the vertical angle from the
-     * horizontal as a 4:3 picture's. */
+    /** The view's height to its width, 3 to 4. e0029164 makes the vertical angle from the
+     * horizontal with a factor of 0.75 times the view's +0x18 over its width; that +0x18 equals
+     * the width, giving a 4:3 view, is assumed, as the backdrop's even overfill of the frame
+     * supports. */
     static constexpr f32 kAspect = 4.0f / 3.0f;
     /** The movie's world to the clip space of its 4:3 view, -1..1 across and up. */
     Mat4 viewProjection() const;

@@ -35,9 +35,12 @@ struct DreamcastBankSample {
      * A looping 4-bit sound as the AICA repeats it. amSoundFetchSample plays it as PCMS 3, the
      * long ADPCM stream (8c0ffca4..8c0ffcb2), with LSA 0 and LEA its first
      * kDreamcastLongSoundChunk bytes' samples, which PCMS 3 rounds up to a multiple of 4 with the
-     * bank's following bytes (zeros past the file). PCMS 3 keeps the decoder's state across the
+     * bank's following bytes (taken as the file's and zeros past it, which is inferred: what
+     * follows a bank in sound RAM was not traced). PCMS 3 keeps the decoder's state across the
      * wrap, so each pass starts where the last ended: the first from a fresh decoder, the last
-     * one that ends where it began, and which so repeats itself. Empty for anything else.
+     * one that ends where it began, and which so repeats itself. Empty for anything else, an
+     * 8-bit loop included, which repeats whole here: 8c05e580 would cut one at
+     * kDreamcastLongSoundChunk bytes too, but the disc has none.
      */
     std::vector<SoundClip> loopPasses;
     bool loop = false;

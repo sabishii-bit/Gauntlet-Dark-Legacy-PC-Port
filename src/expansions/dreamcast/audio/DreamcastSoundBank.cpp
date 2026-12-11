@@ -18,8 +18,10 @@ void require(bool value) {
 /** The samples PCMS 3 repeats of a looping sound at `offset` of `length` bytes: its first
  * kDreamcastLongSoundChunk bytes, rounded up to a multiple of 4 nibbles as PCMS 3 rounds LEA
  * (MAME aica.cpp, Flycast sgc_if.cpp alignedLEA), with the bank bytes after it, zeros past the
- * file. The bank is in sound RAM whole: amSoundFetchSample's address is the bank's plus the
- * descriptor's offset (8c0ffcce..8c0ffce4). */
+ * file. amSoundFetchSample's address is the bank's plus the descriptor's offset
+ * (8c0ffcce..8c0ffce4), so the bytes after a sound are its bank's own; that they are the file's
+ * and zeros past its end is inferred: bank slots 1..6 load through 8c05de00, which copies the
+ * asset, and what follows a bank in sound RAM was not traced. */
 std::vector<u8> loopRegion(std::span<const u8> bytes, usize offset, usize length) {
     const usize frames = (std::min(length, kDreamcastLongSoundChunk) * 2 + 3) & ~usize{3};
     std::vector<u8> region(frames / 2);
