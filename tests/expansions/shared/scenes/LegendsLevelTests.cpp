@@ -1,16 +1,23 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/assets/SoundSet.h"
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
 #include "engine/io/File.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "expansions/dreamcast/audio/LegendsDreamcastSounds.h"
 #include "expansions/dreamcast/characters/LegendsDreamcastVitality.h"
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "expansions/dreamcast/level/LegendsDreamcastPortals.h"
@@ -22,7 +29,10 @@
 #include "expansions/shared/level/LegendsPortalVisitor.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
+#include "fixtures/NativeSoundBank.h"
+#include "game/audio/LevelSoundscape.h"
 #include "game/characters/CharacterSave.h"
+#include "game/characters/ClassData.h"
 #include "game/characters/Vitality.h"
 #include "game/config/GameConfig.h"
 #include "game/level/ImportedLevel.h"
@@ -98,6 +108,119 @@ TEST_CASE("a Dreamcast level names the Dreamcast HUD look as its own",
     CHECK(imported.hudStyleId() == kLegendsDreamcastHudStyle);
     CHECK(imported.hudStyleId() == legendsHudStyleOf(level.platform()));
     CHECK(imported.hudStyleId() != kDarkLegacyHudStyle);
+}
+
+TEST_CASE("a Dreamcast level's narrator lines are its announcer's, or Dark Legacy's with the name",
+          "[legends][dreamcast][dreamcast-announcements][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/dreamcast/extracted/native";
+    const auto directory = root / "levels/levelb1";
+    const auto english = root.parent_path() / "disc/AUDIO";
+    if (!std::filesystem::is_regular_file(directory / "worlds.rom") ||
+        !std::filesystem::is_regular_file(english / "AUD_DATA.ROM") ||
+        !std::filesystem::is_regular_file(english / "ANNOUNCE.BNK")) {
+        SKIP("Dreamcast extraction is not installed");
+    }
+    test::FakeRenderDevice device;
+    const auto objects = readFile(directory / "objects.rom");
+    auto map = formats::LegendsMap::parseDreamcast(readFile(directory / "worlds.rom"), objects);
+    map.textures =
+        formats::decodeLegendsDreamcastTextures(objects, readFile(directory / "textures.rom"));
+    const auto open = [&](const std::filesystem::path& at) {
+        auto adapter =
+            LegendsSceneAdapter::load(device, LegendsPlatform::Dreamcast, directory, map);
+        return std::make_unique<LegendsLevel>(device, map, std::move(adapter), at,
+                                              test::dataDirectory());
+    };
+    const auto played = open(directory);
+    // Asked as the scene asks any imported level.
+    const ImportedLevel& level = *played;
+    LegendsDreamcastSounds disc;
+    REQUIRE(disc.open(root));
+    const auto discWord = [&](u32 token) {
+        const auto sequence = disc.sequence(token);
+        REQUIRE(sequence);
+        REQUIRE(sequence->steps.size() == 1);
+        return sequence->steps.front().clip->samples;
+    };
+    const AnnouncementSubject red{kWarriorClass, 2};
+    using Lines = std::vector<std::string_view>;
+
+    // Help 17's voice, S_COLLECTGOLD (0x0001005c), from the disc at 224 of 255.
+    const auto gold = level.gameplayAnnouncement(Lines{"S_COLLECTGOLD"}, red);
+    REQUIRE(gold);
+    CHECK(gold->bank == "dreamcast/announce");
+    CHECK(gold->call == 0x5c);
+    CHECK(gold->volume * 255 == Catch::Approx(224));
+    REQUIRE(gold->steps.size() == 1);
+    CHECK(gold->steps.front().clip->samples == discWord(0x1005c));
+    // A power-up taken in a party, named as FUN_8c0ddc40 names it: S_RED2, S_WAR2, S_HAS,
+    // S_XSPEED.
+    const auto speed = level.gameplayAnnouncement(Lines{"S_HAS", "S_XSPEED"}, red);
+    REQUIRE(speed);
+    const std::array<u32, 4> words{0x10010, 0x1001a, 0x10029, 0x1002c};
+    REQUIRE(speed->steps.size() == words.size());
+    for (usize i = 0; i < words.size(); ++i) {
+        CAPTURE(i);
+        CHECK(speed->steps[i].clip->samples == discWord(words[i]));
+    }
+    // An unknown line, one the Dreamcast does not voice and one it says only after a name.
+    for (const std::string_view line : {"S_NOSUCHLINE", "S_TRANSPORTER", "S_NOWIT"}) {
+        CAPTURE(line);
+        CHECK_FALSE(level.gameplayAnnouncement(Lines{line}, red));
+    }
+
+    // Through a soundscape the refused "<name> is now it" is Dark Legacy's, the name first, and
+    // the help line the disc's.
+    const auto voices = test::scratchDirectory("dreamcast-level-announcer-voices");
+    const auto bank = [&](std::string_view folder, std::string_view sound) {
+        const std::array<test::NativeSoundSample, 1> samples{{{8000, std::vector<s16>(800, 4096)}}};
+        test::writeNativeSoundBank(
+            voices / "audio" / folder,
+            std::format(
+                R"({{"sounds":[{{"index":0,"name":"{}","volume":127,"sequence":[{{"sample":0,"loopStart":false,"loopBack":false}}]}}]}})",
+                sound),
+            samples);
+    };
+    bank("VOICE1", "S_NOWIT");
+    bank("CLASS", "NAME");
+    SoundSet character;
+    REQUIRE(character.load(voices / "audio/CLASS"));
+    AudioMixer mixer{48000};
+    SoundPlayer output{mixer};
+    LevelSoundscape sounds;
+    sounds.open(voices, &output, nullptr);
+    sounds.bindAnnouncements(
+        [&](auto lines, auto subject) { return level.gameplayAnnouncement(lines, subject); });
+    std::vector<SoundPlayer::Event> events;
+    const SoundPlayer::Capture observe{&output, [&](const auto& event) {
+                                           if (event.kind == SoundPlayer::Event::Kind::Play) {
+                                               events.push_back(event);
+                                           }
+                                       }};
+    REQUIRE(sounds.announce(character, "NAME", false, Lines{"S_NOWIT"}, 1000, red));
+    REQUIRE(events.size() == 2);
+    CHECK(events[1].after == events[0].handle);
+    CHECK(std::ranges::none_of(
+        events, [](const auto& event) { return event.bank == "dreamcast/announce"; }));
+    events.clear();
+    sounds.queueNarration("S_COLLECTGOLD", LevelSoundscape::Narrator::Either, red);
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].bank == "dreamcast/announce");
+    CHECK(events[0].call == 0x5c);
+    output.stopAll();
+    sounds.close();
+
+    // A stage whose disc has the sound directory but not the ENGLISH bank says nothing of its
+    // own, and Dark Legacy's narrator is heard.
+    const auto bare = test::scratchDirectory("dreamcast-level-without-english");
+    const auto stage = bare / "native/levels/levelb1";
+    std::filesystem::create_directories(stage);
+    std::filesystem::create_directories(bare / "disc/AUDIO");
+    std::filesystem::copy_file(directory / "worlds.rom", stage / "worlds.rom");
+    std::filesystem::copy_file(english / "AUD_DATA.ROM", bare / "disc/AUDIO/AUD_DATA.ROM");
+    const auto without = open(stage);
+    CHECK_FALSE(without->gameplayAnnouncement(Lines{"S_COLLECTGOLD"}, red));
+    CHECK_FALSE(without->gameplayAnnouncement(Lines{"S_HAS", "S_XSPEED"}, red));
 }
 
 TEST_CASE("an N64 level names the N64 HUD look as its own", "[legends][n64][hud-style][assets]") {

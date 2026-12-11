@@ -1,6 +1,7 @@
 #pragma once
 
 #include "expansions/dreamcast/audio/LegendsDreamcastAmbient.h"
+#include "expansions/dreamcast/audio/LegendsDreamcastAnnouncements.h"
 #include "expansions/dreamcast/audio/LegendsDreamcastSounds.h"
 #include "expansions/dreamcast/audio/LegendsDreamcastSpeech.h"
 #include "expansions/dreamcast/bosses/LegendsDreamcastBossAssets.h"
@@ -182,10 +183,14 @@ public:
     bool playDeathCue(const DeathEvent& cue) override;
     bool setDeathContact(bool active) override;
     bool playGeneratorFeedback(const GeneratorEvent& event) override;
+    /** The narrator's lines in the level's own game's voice: the N64's phrases, the Dreamcast's
+     * announcer; none where it has no such line, and Dark Legacy's narrator says it. */
     std::optional<SoundSequence>
     gameplayAnnouncement(std::span<const std::string_view> lines,
                          std::optional<AnnouncementSubject> subject) const override {
-        return m_announcements.resolve(lines, subject);
+        return platform() == LegendsPlatform::Dreamcast
+                   ? m_dreamcastAnnouncements.resolve(lines, subject)
+                   : m_announcements.resolve(lines, subject);
     }
     void playSounds(SoundPlayer& output, const Vec3& listener) override;
     std::optional<MusicDuck> ambientMusicDuck() const override { return m_ambientMusicDuck; }
@@ -283,6 +288,7 @@ private:
     LegendsDreamcastSpeech m_dreamcastSpeech;
     std::vector<u32> m_dreamcastRuneAnnouncements;
     LegendsAnnouncements m_announcements;
+    LegendsDreamcastAnnouncements m_dreamcastAnnouncements;
     std::shared_ptr<LegendsAdviceState> m_advice;
     bool m_deathAdviceSpeechPending = false;
     LegendsAmbient m_ambient;

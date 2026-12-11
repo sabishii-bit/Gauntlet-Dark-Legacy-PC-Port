@@ -50,6 +50,7 @@ LegendsLevel::LegendsLevel(RenderDevice& device, const formats::LegendsMap& map,
         const auto nativeRoot = m_directory.parent_path().parent_path();
         m_dreamcastSounds.open(nativeRoot);
         m_dreamcastSpeech.open(nativeRoot);
+        m_dreamcastAnnouncements.load(nativeRoot);
         m_dreamcastAmbient.reset(
             formats::LegendsDreamcastScene::parse(readFile(m_directory / "worlds.rom")),
             m_world.adapter()->playerCount(),
