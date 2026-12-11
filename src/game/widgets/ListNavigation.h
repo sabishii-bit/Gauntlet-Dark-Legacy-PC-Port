@@ -11,9 +11,9 @@ namespace gdl::game {
 
 /**
  * Moves through a long OptionMenu column drawn without a cursor icon: a held direction repeats
- * on the original's ladder, left and right turn a window of rows, the wheel moves a row a
- * notch, and a selection the bar scrolled out of view comes to the nearest row in view. A
- * column that fits its window is left to the menu.
+ * on the original's ladder, left and right turn a window of rows, the wheel turns the window and
+ * the selection together a row a notch, and a selection the bar scrolled out of view comes to
+ * the nearest row in view. A column that fits its window is left to the menu.
  */
 class ListNavigation {
 public:
@@ -39,7 +39,10 @@ private:
     static void follow(OptionMenu& menu);
     /** One frame of a held direction; whether the selection moved. */
     bool repeat(OptionMenu& menu, const MenuInput& input, s32 ticks);
-    /** Adds the wheel's turn; whether the selection moved. */
+    /** Adds the wheel's turn: each whole notch moves the selection a row that can be chosen,
+     * without wrapping, and the window as far, so the selection keeps its place in it; at the
+     * column's ends only the selection moves. A selection out of view stays and the window turns
+     * a row a notch. Whether the selection moved. */
     bool turnWheel(OptionMenu& menu, f32 scroll);
 
     s32 m_direction = 0; ///< armed by a press, kept while held; 0 idle

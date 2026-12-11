@@ -354,6 +354,98 @@ TEST_CASE("the wheel moves a row a notch without wrapping, and adds up part notc
     }
 }
 
+TEST_CASE("the wheel turns the window with the selection, which keeps its place in it",
+          "[game][menu][list-navigation]") {
+    SECTION("in the column's middle the window turns as far as the selection goes") {
+        Fixture f;
+        f.open();
+        f.menu.focus(20);
+        f.menu.scrollWindow(17);
+        CHECK(f.wheel(-1).action == MenuAction::Moved);
+        CHECK(f.menu.selection() == 21);
+        CHECK(f.menu.scroll() == 18);
+        f.wheel(-3);
+        CHECK(f.menu.selection() == 24);
+        CHECK(f.menu.scroll() == 21);
+        f.wheel(2);
+        CHECK(f.menu.selection() == 22);
+        CHECK(f.menu.scroll() == 19);
+    }
+    SECTION("over greyed rows the window turns as far as the selection skips") {
+        Fixture f;
+        f.open(kRows, kWindow, {0, 10, 50, kLast});
+        f.menu.focus(10);
+        REQUIRE(f.menu.scroll() == 10 - kWindow + 1);
+        f.wheel(-1);
+        CHECK(f.menu.selection() == 50);
+        CHECK(f.menu.scroll() == 50 - kWindow + 1);
+        f.wheel(-1);
+        CHECK(f.menu.selection() == kLast);
+        CHECK(f.menu.scroll() == kRows - kWindow);
+    }
+    SECTION("at the column's ends only the selection moves, on to the first or last row") {
+        Fixture f;
+        f.open();
+        f.menu.focus(kLast - 2);
+        f.menu.scrollWindow(kRows - kWindow);
+        CHECK(f.wheel(-2).action == MenuAction::Moved);
+        CHECK(f.menu.selection() == kLast);
+        CHECK(f.menu.scroll() == kRows - kWindow);
+        f.menu.focus(2);
+        f.menu.scrollWindow(0);
+        CHECK(f.wheel(5).action == MenuAction::Moved);
+        CHECK(f.menu.selection() == 0);
+        CHECK(f.menu.scroll() == 0);
+    }
+    SECTION("a selection the bar left out of view stays while the window turns on to a row") {
+        Fixture f;
+        f.open(kRows, kWindow, {0, 50});
+        f.menu.scrollWindow(20);
+        CHECK(f.wheel(-1).action == MenuAction::None);
+        CHECK(f.menu.scroll() == 21);
+        CHECK(f.menu.selection() == 0);
+        f.wheel(-25);
+        CHECK(f.menu.scroll() == 46);
+        CHECK(f.menu.selection() == 50); // the first row in view that can be chosen
+    }
+}
+
+TEST_CASE("a pointer resting on the list keeps what the wheel chose",
+          "[game][menu][list-navigation]") {
+    Fixture f;
+    f.open();
+    f.menu.focus(20);
+    f.menu.scrollWindow(17);
+    const Rect row = f.menu.itemArea(22);
+    MenuInput pointer;
+    pointer.pointer = Vec2{row.x + row.width / 2, row.y + row.height / 2};
+    f.step(pointer); // appearing over row 22, it chooses it
+    REQUIRE(f.menu.selection() == 22);
+    MenuInput wheel = pointer;
+    wheel.pointerScroll = -1;
+    f.step(wheel);
+    CHECK(f.menu.selection() == 23);
+    f.step(pointer); // at rest
+    CHECK(f.menu.selection() == 23);
+    // Moved a little, the pointer chooses the row under it: the one the wheel brought there.
+    MenuInput nudged = pointer;
+    nudged.pointer->y += OptionMenu::kHoverMotion + 1;
+    f.step(nudged);
+    CHECK(f.menu.selection() == 23);
+    // Where the window cannot turn, the selection leaves the pointed row, and a pointer at rest
+    // leaves it there.
+    f.menu.scrollWindow(kRows - kWindow);
+    const Rect last = f.menu.itemArea(kLast - 1);
+    pointer.pointer = Vec2{last.x + last.width / 2, last.y + last.height / 2};
+    f.step(pointer);
+    REQUIRE(f.menu.selection() == kLast - 1);
+    wheel.pointer = pointer.pointer;
+    f.step(wheel);
+    CHECK(f.menu.selection() == kLast);
+    f.step(pointer);
+    CHECK(f.menu.selection() == kLast);
+}
+
 TEST_CASE("the selection follows the window the bar moves", "[game][menu][list-navigation]") {
     Fixture f;
     f.open(kRows, kWindow, {0, 7, 93, 98});

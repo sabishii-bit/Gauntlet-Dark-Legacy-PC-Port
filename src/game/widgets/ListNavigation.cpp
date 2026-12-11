@@ -32,7 +32,7 @@ MenuEvent ListNavigation::update(OptionMenu& menu, const MenuInput& input, s32 t
         reset();
         return menu.update(input, ticks);
     }
-    // The wheel moves the selection here; the menu's own wheel would move only the window.
+    // The wheel turns the window and the selection here; the menu's own would move only the window.
     MenuInput rest = input;
     rest.pointerScroll = 0;
     const bool chooses = input.select || (menu.definition().startSelects && input.start);
@@ -163,7 +163,25 @@ bool ListNavigation::turnWheel(OptionMenu& menu, f32 scroll) {
     m_wheel += turn;
     const auto notches = static_cast<s32>(m_wheel);
     m_wheel -= static_cast<f32>(notches);
-    return notches != 0 && stepRows(menu, notches > 0 ? 1 : -1, std::abs(notches));
+    if (notches == 0) {
+        return false;
+    }
+    if (!inColumn(menu) || !menu.shown(static_cast<usize>(menu.selection()))) {
+        // The bar left the selection out of view: the wheel turns the window on as the bar does,
+        // and the selection follows into it.
+        menu.scrollWindow(menu.scroll() + notches);
+        return false;
+    }
+    const s32 from = menu.selection();
+    const s32 first = menu.scroll();
+    if (!stepRows(menu, notches > 0 ? 1 : -1, std::abs(notches))) {
+        return false;
+    }
+    // The window turns as far as the selection went, which keeps its place in it: the row under a
+    // pointer resting on the list is still the one chosen, so the pointer's next small move,
+    // which chooses the row under it, cannot undo the turn.
+    menu.scrollWindow(first + menu.selection() - from);
+    return true;
 }
 
 } // namespace gdl::game

@@ -251,6 +251,131 @@ TEST_CASE("a drag on a lane's file bar keeps the pointer past the lane's edge an
     CHECK(scene.lane(2).menu().selection() != otherSelection);
 }
 
+/** This machine's devices as the game's loop gathers them for one tick: each render frame's poll
+ * is added into the update's input, which the tick reads and then clears. */
+struct DevicePolls {
+    Input window; ///< what one render frame's poll saw
+    Input update; ///< what the next tick reads: every poll since the last tick
+    PadSnapshot pad;
+
+    /** One render frame with the pointer at `at`, normalized to the window, and `notches` of
+     * wheel, upward positive. */
+    void poll(Vec2 at, f32 notches = 0) {
+        window.beginPoll();
+        window.setPad(0, pad);
+        window.setPointer({at.x, at.y, true, false});
+        if (notches != 0) {
+            window.scrollPointer(notches);
+            window.latchKey(notches > 0 ? Key::ScrollUp : Key::ScrollDown);
+        }
+        update.accumulate(window);
+    }
+
+    /** One tick of `scene` on what the polls since the last gathered. */
+    void tick(PlayerSelectScene& scene) {
+        scene.step(1, scene.readInputs(update));
+        update.beginPoll();
+    }
+};
+
+TEST_CASE("the wheel turns a lane's long file list a file a notch under the pointer, read from "
+          "the devices",
+          "[game][select][mouse][list-navigation][assets]") {
+    // Player 1 on a pad with the keyboard no one's, as on the machine the report came from, or
+    // on the keyboard; the lane turned is the last of one to four.
+    const bool keyboard = GENERATE(false, true);
+    const bool saveList = GENERATE(true, false);
+    const s32 players = GENERATE(1, 2, 3, 4);
+    const bool overBar = GENERATE(false, true);
+    CAPTURE(keyboard, saveList, players, overBar);
+    constexpr usize kSavedFiles = 40;
+    constexpr usize kOwnFile = 20; ///< the lane's character's, so its lists open mid-column
+    constexpr s32 kNotches = 3;
+    test::FakeRenderDevice device;
+    Fixture f("select-scene-wheel-devices");
+    f.config.save.slots = 99;
+    f.config.controls[0].device = keyboard ? "keyboard" : "test-pad";
+    SaveSlots slots;
+    REQUIRE(slots.open(f.config.saveDirectory(), f.config.save.slots));
+    for (usize slot = 0; slot < kSavedFiles; ++slot) {
+        CharacterSave saved;
+        saved.name = std::format("F{}", slot);
+        REQUIRE(slots.write(slot, saved));
+    }
+    const s32 lane = players - 1;
+    std::vector<PartyMember> party;
+    for (s32 member = 0; member < players; ++member) {
+        CharacterSave playing;
+        playing.name = std::format("P{}", member);
+        const usize own = member == lane ? kOwnFile : kSavedFiles - 1 - static_cast<usize>(member);
+        party.push_back(PartyMember{member, playing, own});
+    }
+    const auto context = f.context(); // Missing retail assets must skip outside REQUIRE.
+    PlayerSelectScene scene;
+    REQUIRE(scene.open(device, context, lane, party, true));
+    REQUIRE(scene.lane(lane).state() == SelectLane::State::SaveMenu);
+    const auto press = [&](bool up, bool down, bool select) {
+        PlayerSelectScene::Inputs inputs{};
+        inputs[static_cast<usize>(lane)].up = up;
+        inputs[static_cast<usize>(lane)].down = down;
+        inputs[static_cast<usize>(lane)].select = select;
+        scene.step(1, inputs);
+    };
+    if (saveList) {
+        press(false, true, false); // Done round to Save
+    } else {
+        press(true, false, false); // Done up to Quit, then Load
+        press(true, false, false);
+    }
+    press(false, false, true);
+    REQUIRE(scene.lane(lane).state() ==
+            (saveList ? SelectLane::State::SavePick : SelectLane::State::LoadPick));
+    const OptionMenu& menu = scene.lane(lane).menu();
+    REQUIRE(menu.scrolls());
+    REQUIRE(menu.selection() == static_cast<s32>(kOwnFile));
+
+    const auto projection = makeLetterboxProjection(640, 448, 1920, 1080);
+    const auto transform = makeVirtualScreenTransform(projection, 512, 384, 640, 448);
+    scene.render(device, projection, 640, 448);
+    const auto normalized = [&](Vec2 at) {
+        const auto clip = transform * Vec4{at.x, at.y, 0.5f, 1};
+        return (Vec2{clip} / clip.w + Vec2{1}) / 2.0f;
+    };
+    DevicePolls devices;
+    devices.pad.connected = true;
+    devices.pad.guid = "test-pad";
+    // The pointer comes to rest over a row below the selection, which it chooses, or on the bar.
+    const s32 pointed = menu.scroll() + menu.windowRows() - 2;
+    const Rect area = overBar ? menu.scrollBarArea() : menu.itemArea(static_cast<usize>(pointed));
+    const Vec2 rest{area.x + area.width / 2, area.y + area.height / 2};
+    devices.poll(normalized(rest));
+    devices.tick(scene);
+    const s32 chosen = overBar ? static_cast<s32>(kOwnFile) : pointed;
+    REQUIRE(menu.selection() == chosen);
+    const s32 first = menu.scroll();
+    // A hand on the mouse moves it a little as the wheel turns: further than the pointer must
+    // move to choose, not off the row it points at.
+    const Vec2 nudged = rest + Vec2{0, OptionMenu::kHoverMotion + 1};
+    for (s32 notch = 1; notch <= kNotches; ++notch) {
+        devices.poll(normalized(rest), -1);
+        devices.tick(scene);
+        CHECK(menu.selection() == chosen + notch);
+        CHECK(menu.scroll() == first + notch);
+        devices.poll(normalized(nudged));
+        devices.tick(scene);
+        devices.poll(normalized(rest));
+        devices.tick(scene);
+        CHECK(menu.selection() == chosen + notch);
+        CHECK(menu.scroll() == first + notch);
+    }
+    // A display faster than the ticks shows frames no tick follows: their notches wait for one.
+    devices.poll(normalized(rest), kNotches);
+    devices.poll(normalized(rest));
+    devices.tick(scene);
+    CHECK(menu.selection() == chosen);
+    CHECK(menu.scroll() == first);
+}
+
 TEST_CASE("the select screen refuses to open without unpacked data", "[game][select]") {
     test::FakeRenderDevice device;
     const Fixture f("select-scene-empty");
