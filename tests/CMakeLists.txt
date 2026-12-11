@@ -427,6 +427,7 @@ add_executable(tests
     expansions/n64/formats/LegendsN64PortalTests.cpp
     expansions/n64/level/LegendsPortalsTests.cpp
     expansions/n64/formats/LegendsN64MorphTests.cpp
+    expansions/n64/formats/LegendsN64MovieTests.cpp
     expansions/n64/level/LegendsTowerMotionTests.cpp
     expansions/n64/level/LegendsTowerCeremonyTests.cpp
     expansions/n64/level/LegendsSumnerTests.cpp

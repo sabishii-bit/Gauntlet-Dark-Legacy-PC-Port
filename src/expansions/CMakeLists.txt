@@ -20,6 +20,8 @@ add_library(expansion_formats STATIC
     n64/formats/LegendsN64Gates.h
     n64/formats/LegendsN64Morph.cpp
     n64/formats/LegendsN64Morph.h
+    n64/formats/LegendsN64Movie.cpp
+    n64/formats/LegendsN64Movie.h
     n64/formats/LegendsN64Portal.cpp
     n64/formats/LegendsN64Portal.h
     n64/formats/LegendsN64Progress.cpp
