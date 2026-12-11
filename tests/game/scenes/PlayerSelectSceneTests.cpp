@@ -64,6 +64,7 @@ struct Fixture {
 constexpr f32 kTone = 0.25f;          ///< how loud the test's soundtracks' music is
 constexpr usize kSettleFrames = 1000; ///< past a stopped voice's fade at 48 kHz
 constexpr usize kListenFrames = 4800; ///< what a test listens to at a time
+constexpr usize kDrainChunks = 60;    ///< three seconds of kListenFrames: past a menu's own sounds
 
 /** The next `frames` `player` mixes on `mixer`. */
 std::vector<f32> mixed(AudioMixer& mixer, SoundPlayer& player, usize frames = kListenFrames) {
@@ -71,6 +72,13 @@ std::vector<f32> mixed(AudioMixer& mixer, SoundPlayer& player, usize frames = kL
     mixer.mix(out);
     player.update();
     return out;
+}
+
+/** Mixes on until the title menu's own sounds have ended, so only music has voices. */
+void drain(AudioMixer& mixer, SoundPlayer& player) {
+    for (usize chunk = 0; chunk < kDrainChunks; ++chunk) {
+        mixed(mixer, player);
+    }
 }
 
 /** The value of every sample in `out`, or -1 where they differ. */
@@ -355,9 +363,11 @@ TEST_CASE("character selection carries on the title's music of another soundtrac
     tracks.titles = {test::FakeSoundtracks::usable("fake")};
     auto context = f.context(unpackedRoot(), &sounds);
     context.soundtracks = &tracks;
+    sounds.setCategoryVolume(SoundCategory::Effects, 0.0f); // the menu's own sounds, unheard
     TitleScene title;
     PlayerSelectScene select;
     REQUIRE(title.open(device, context));
+    title.step(1, MenuInput{.start = true}); // the menu, where that music begins
     REQUIRE(title.soundtrackHeard() == "fake");
     const auto music = title.musicHandle();
     REQUIRE(select.open(device, context, -1, {}, false, music));
@@ -367,7 +377,7 @@ TEST_CASE("character selection carries on the title's music of another soundtrac
     CHECK(tracks.opened == std::vector<std::string>{"fake"});
     CHECK(sounds.isPlaying(music));
     CHECK(select.musicPlaying());
-    mixed(mixer, sounds, kSettleFrames);
+    drain(mixer, sounds);
     CHECK(sounds.voiceCount() == 1);
     CHECK(level(mixed(mixer, sounds)) == kTone);
     CHECK(tracks.counts.at("fake")->rewinds == 0);

@@ -10,6 +10,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/assets/StringTable.h"
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
 #include "engine/audio/StreamSource.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
@@ -396,19 +398,32 @@ TEST_CASE("the player's own Legends extractions give their main menu music",
     if (!n64.installed && !dreamcast.installed) {
         SKIP("No Legends extraction is installed");
     }
+    const auto elapsed = [](std::chrono::steady_clock::time_point began) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+                   std::chrono::steady_clock::now() - began)
+            .count();
+    };
     const auto opens = [&](std::string_view id) {
         const auto began = std::chrono::steady_clock::now();
         const auto track = openLegendsTitleSoundtrack(id, roots);
-        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - began);
-        INFO(std::format("{} main menu music opened in {} ms", id, took.count()));
+        const auto took = elapsed(began);
+        INFO(std::format("{} main menu music opened in {} ms", id, took));
         REQUIRE(track != nullptr);
         CHECK(track->desc().sampleRate > 0);
         CHECK(track->desc().channels > 0);
         std::vector<f32> heard;
         CHECK(track->read(heard, 1024));
         CHECK_FALSE(heard.empty());
-        return took.count();
+        // What the menu's opening pays: the player decodes the track's lookahead as it starts it.
+        track->rewind();
+        AudioMixer mixer(48000);
+        SoundPlayer player(mixer);
+        const auto starting = std::chrono::steady_clock::now();
+        CHECK(player.playStream(track, true, 1.0f, SoundCategory::Music) != kNoSound);
+        const auto started = elapsed(starting);
+        WARN(std::format("{} main menu music: {} ms to start as the menu opens", id, started));
+        player.stopAll();
+        return took;
     };
     if (dreamcast.installed) {
         CHECK(dreamcast.hasTrack);

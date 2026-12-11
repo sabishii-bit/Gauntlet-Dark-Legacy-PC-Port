@@ -37,7 +37,9 @@ enum class TitleOutcome : u8 { Running, TimedOut, StartGame, Netplay, Quit };
 /**
  * The title screen: the backdrop the settings chose (Dark Legacy's logo with its animated glow,
  * unless an expansion offers another), "Press Start", and the Start / Options menus, over the
- * main menu music of the soundtrack chosen for Dark Legacy. Runs on the configured tick clock.
+ * main menu music of the soundtrack chosen for Dark Legacy: Dark Legacy's own from "Press
+ * Start" on, another's from the menu's opening, "Press Start" being silent under it. Runs on
+ * the configured tick clock.
  */
 class TitleScene {
 public:
@@ -77,14 +79,16 @@ public:
     s32 tickRate() const { return m_tickRate; }
     const MenuScreen& screen() const { return m_screen; }
     u8 glowOpacity() const { return m_glowOpacity; }
-    /** Whether the music heard plays. */
+    /** Whether the music heard plays; false while none is, as under "Press Start" while the
+     * music chosen waits for the menu. */
     bool musicPlaying() const;
-    /** The music heard, for the character-select screen to carry on. */
+    /** The music heard, for the character-select screen to carry on; kNoSound while none is. */
     SoundHandle musicHandle() const { return m_music.heardHandle(); }
     /** Gives the music heard up to the character-select screen that adopted it, stopping the
      * rest. */
     void releaseMusic();
-    /** The soundtrack whose main menu music is heard; empty while none is. */
+    /** The soundtrack whose main menu music is heard; empty while none is, as under "Press
+     * Start" while the music chosen waits for the menu. */
     std::string_view soundtrackHeard() const { return m_music.heard(); }
     bool arrowBound() const { return m_arrow.bound(); }
 
@@ -106,7 +110,13 @@ private:
     void openQuitConfirm();
     void openOptionsMenu();
     void closeOptionsMenu();
+    /** Starts Dark Legacy's music and opens every other soundtrack's to wait for the menu. */
     void startMusic();
+    /** Starts the music waiting, as the menu opens from "Press Start". */
+    void joinMenuMusic();
+    /** Stops all but Dark Legacy's music, to wait again from its start, as the menu gives way to
+     * "Press Start". */
+    void partMenuMusic();
     /** Every other usable soundtrack's main menu music, whichever is chosen, so that a choice made
      * in the options is heard from where the music has come to. */
     std::vector<MenuMusic::Track> openSoundtracks();

@@ -832,6 +832,7 @@ TEST_CASE("closing the title waits for the device before a chosen backdrop goes"
 constexpr f32 kTone = 0.25f;          ///< how loud the test's soundtracks' music is
 constexpr usize kSettleFrames = 1000; ///< past a gain ramp, and a stopped voice's fade, at 48 kHz
 constexpr usize kListenFrames = 4800; ///< what a test listens to at a time
+constexpr usize kDrainChunks = 60;    ///< three seconds of kListenFrames: past a menu's own sounds
 
 /** A title with sound whose soundtracks are the test's own, reached as the game reaches its own
  * (MenuSoundtracks): `fake`'s main menu music can be heard, `absent` is not installed and
@@ -851,6 +852,8 @@ struct MusicFixture {
         choose(chosen);
         context = base.context(&player);
         context.soundtracks = &menu;
+        // The menu's own sounds play on, unheard, so that what is heard is the music alone.
+        player.setCategoryVolume(SoundCategory::Effects, 0.0f);
         tracks.tone = kTone;
         tracks.titles = {
             test::FakeSoundtracks::usable("fake"),
@@ -881,6 +884,12 @@ struct MusicFixture {
                    ? out.front()
                    : -1.0f;
     }
+    /** Mixes on until the menu's own sounds have ended, so only music has voices. */
+    void drain() {
+        for (usize chunk = 0; chunk < kDrainChunks; ++chunk) {
+            mixed(kListenFrames);
+        }
+    }
 };
 
 /** The first `frames` of S_SELECTMUS played alone, as the title played it before any other
@@ -898,29 +907,56 @@ std::vector<f32> selectMusicAlone(const std::filesystem::path& root, usize frame
     return out;
 }
 
-TEST_CASE("the title sets every soundtrack's main menu music out beside Dark Legacy's and hears "
-          "the one chosen",
+TEST_CASE("the title sets every soundtrack's main menu music out by the time its menu opens, and "
+          "hears the one chosen",
           "[game][title][title-music][assets]") {
     MusicFixture title;
     TitleScene scene;
     REQUIRE(scene.open(title.device, title.context));
-    // Only music that can be heard is opened, and it plays beside Dark Legacy's, unheard.
+    // Only music that can be heard is opened, as the title opens; Dark Legacy's plays alone.
     CHECK(title.tracks.titleAsks == 1);
     CHECK(title.tracks.opened == std::vector<std::string>{"fake"});
-    CHECK(title.player.voiceCount() == 2);
+    CHECK(title.player.voiceCount() == 1);
     CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
     CHECK(scene.musicPlaying());
     CHECK(title.mixed(kListenFrames) ==
           selectMusicAlone(title.context.unpackedRoot, kListenFrames));
-    scene.close();
+    CHECK(title.tracks.counts.at("fake")->frames == 0);
+    // The menu sets the rest out beside it, unheard, nothing opened again.
+    const SoundHandle own = scene.musicHandle();
+    scene.step(1, MenuInput{.start = true});
+    REQUIRE(scene.menuOpen());
+    CHECK(title.tracks.counts.at("fake")->frames > 0);
+    CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
+    CHECK(scene.musicHandle() == own);
+    CHECK(title.tracks.opened.size() == 1);
+    title.drain();
+    CHECK(title.player.voiceCount() == 2);
+}
 
-    MusicFixture chosen("fake");
-    TitleScene fake;
-    REQUIRE(fake.open(chosen.device, chosen.context));
-    CHECK(chosen.player.voiceCount() == 2);
-    CHECK(fake.soundtrackHeard() == "fake");
-    CHECK(fake.musicPlaying());
-    CHECK(chosen.listen() == kTone);
+TEST_CASE("a soundtrack's main menu music waits silent under Press Start and begins from its "
+          "start as the menu opens",
+          "[game][title][title-music][assets]") {
+    MusicFixture title("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    CHECK(title.tracks.opened == std::vector<std::string>{"fake"});
+    CHECK(scene.soundtrackHeard().empty());
+    CHECK(scene.musicHandle() == kNoSound);
+    CHECK_FALSE(scene.musicPlaying());
+    CHECK(title.listen() == 0.0f);
+    REQUIRE(scene.step(60, MenuInput{}) == TitleOutcome::Running);
+    CHECK_FALSE(scene.musicPlaying());
+    CHECK(title.listen() == 0.0f);
+    CHECK(title.tracks.counts.at("fake")->frames == 0);
+
+    scene.step(1, MenuInput{.start = true});
+    REQUIRE(scene.menuOpen());
+    CHECK(scene.soundtrackHeard() == "fake");
+    CHECK(scene.musicPlaying());
+    CHECK(title.tracks.counts.at("fake")->frames > 0);
+    CHECK(title.tracks.counts.at("fake")->rewinds == 0);
+    CHECK(title.listen() == kTone);
 }
 
 TEST_CASE("a soundtrack chosen in the title's options is heard at its next step, nothing started "
@@ -929,6 +965,7 @@ TEST_CASE("a soundtrack chosen in the title's options is heard at its next step,
     MusicFixture title;
     TitleScene scene;
     REQUIRE(scene.open(title.device, title.context));
+    scene.step(1, MenuInput{.start = true});
     const SoundHandle own = scene.musicHandle();
     title.mixed(kListenFrames);
     title.choose("fake");
@@ -940,13 +977,13 @@ TEST_CASE("a soundtrack chosen in the title's options is heard at its next step,
     title.mixed(kSettleFrames);
     CHECK(title.listen() == kTone);
     // Each goes on from where it had come to: nothing opened, started or rewound.
+    title.drain();
     CHECK(title.player.voiceCount() == 2);
     CHECK(title.player.isPlaying(own));
     CHECK(title.tracks.opened.size() == 1);
     CHECK(title.tracks.counts.at("fake")->rewinds == 0);
 
     // Back to Dark Legacy's while the options are open: the voice it left is heard again.
-    scene.step(1, MenuInput{.start = true});
     scene.step(1, MenuInput{.down = true});
     scene.step(1, MenuInput{.select = true});
     REQUIRE(scene.optionsOpen());
@@ -1006,26 +1043,120 @@ TEST_CASE("music whose opening throws is told of once, leaves Dark Legacy's hear
     CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
 }
 
-TEST_CASE("each opening of the title starts every soundtrack's music again, and closing it stops "
-          "them all",
+TEST_CASE("each opening of the title sets every soundtrack's music out again, and closing it "
+          "stops them all",
           "[game][title][title-music][assets]") {
     MusicFixture title("fake");
     TitleScene scene;
     REQUIRE(scene.open(title.device, title.context));
+    scene.step(1, MenuInput{.start = true});
     const SoundHandle first = scene.musicHandle();
+    REQUIRE(first != kNoSound);
     const auto firstTrack = title.tracks.counts.at("fake");
     scene.close();
     CHECK_FALSE(scene.musicPlaying());
     CHECK_FALSE(title.player.isPlaying(first));
-    title.mixed(kSettleFrames);
+    title.drain();
     CHECK(title.player.voiceCount() == 0);
 
     REQUIRE(scene.open(title.device, title.context));
     CHECK(title.tracks.opened == std::vector<std::string>{"fake", "fake"});
     CHECK(title.tracks.counts.at("fake") != firstTrack);
+    CHECK(scene.musicHandle() == kNoSound);
+    CHECK(title.player.voiceCount() == 1);
+    scene.step(1, MenuInput{.start = true});
     CHECK(scene.musicHandle() != first);
-    CHECK(title.player.voiceCount() == 2);
     CHECK(scene.soundtrackHeard() == "fake");
+    CHECK(title.tracks.counts.at("fake")->rewinds == 0);
+}
+
+TEST_CASE("going back to Press Start stops a soundtrack's main menu music, and the menu starts "
+          "it again from its start",
+          "[game][title][title-music][assets]") {
+    MusicFixture title("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    scene.step(1, MenuInput{.start = true});
+    const SoundHandle first = scene.musicHandle();
+    CHECK(title.listen() == kTone);
+    scene.step(1, MenuInput{.back = true});
+    REQUIRE_FALSE(scene.menuOpen());
+    CHECK(scene.soundtrackHeard().empty());
+    CHECK_FALSE(scene.musicPlaying());
+    CHECK_FALSE(title.player.isPlaying(first));
+    title.mixed(kSettleFrames);
+    CHECK(title.listen() == 0.0f);
+    CHECK(title.tracks.counts.at("fake")->rewinds == 1);
+    // The same music, never opened again, starts over as the menu opens again.
+    scene.step(1, MenuInput{.start = true});
+    CHECK(scene.soundtrackHeard() == "fake");
+    CHECK(scene.musicHandle() != first);
+    CHECK(title.tracks.opened.size() == 1);
+    CHECK(title.tracks.counts.at("fake")->rewinds == 1);
+    CHECK(title.listen() == kTone);
+
+    // Dark Legacy's chosen plays on throughout, the other music joining and parting unheard.
+    MusicFixture own;
+    TitleScene darkLegacy;
+    REQUIRE(darkLegacy.open(own.device, own.context));
+    const SoundHandle heard = darkLegacy.musicHandle();
+    REQUIRE(heard != kNoSound);
+    darkLegacy.step(1, MenuInput{.start = true});
+    CHECK(darkLegacy.musicHandle() == heard);
+    darkLegacy.step(1, MenuInput{.back = true});
+    REQUIRE_FALSE(darkLegacy.menuOpen());
+    CHECK(darkLegacy.musicHandle() == heard);
+    CHECK(darkLegacy.musicPlaying());
+    CHECK(own.tracks.counts.at("fake")->rewinds == 1);
+    darkLegacy.step(1, MenuInput{.start = true});
+    CHECK(darkLegacy.musicHandle() == heard);
+    CHECK(darkLegacy.soundtrackHeard() == kDarkLegacySoundtrack);
+}
+
+TEST_CASE("Local's loading fade keeps the music heard up to character selection",
+          "[game][title][title-music][assets]") {
+    MusicFixture title("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    scene.step(1, MenuInput{.start = true});
+    scene.step(1, MenuInput{.select = true});
+    REQUIRE(scene.startMenuOpen());
+    scene.step(1, MenuInput{.select = true});
+    REQUIRE(scene.loading());
+    REQUIRE_FALSE(scene.menuOpen());
+    REQUIRE(scene.step(TitleScene::kLoadingTicks - 1, MenuInput{}) == TitleOutcome::Running);
+    CHECK(scene.soundtrackHeard() == "fake");
+    CHECK(scene.musicPlaying());
+    CHECK(title.listen() == kTone);
+    CHECK(scene.step(1, MenuInput{}) == TitleOutcome::StartGame);
+    CHECK(scene.musicPlaying());
+}
+
+TEST_CASE("the netplay pages leave the title's music playing",
+          "[game][title][title-music][assets]") {
+    MusicFixture title("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    scene.step(1, MenuInput{.start = true});
+    scene.step(1, MenuInput{.select = true});
+    scene.step(1, MenuInput{.down = true});
+    REQUIRE(scene.step(1, MenuInput{.select = true}) == TitleOutcome::Netplay);
+    CHECK(scene.menuOpen());
+    CHECK(scene.soundtrackHeard() == "fake");
+    CHECK(scene.musicPlaying());
+    CHECK(title.listen() == kTone);
+}
+
+TEST_CASE("a title left idle at Press Start times out having never played the music waiting",
+          "[game][title][title-music][assets]") {
+    MusicFixture title("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    REQUIRE(scene.step(TitleScene::kIdleTicks, MenuInput{}) == TitleOutcome::TimedOut);
+    CHECK(title.tracks.counts.at("fake")->frames == 0);
+    scene.close();
+    title.drain();
+    CHECK(title.player.voiceCount() == 0);
 }
 
 TEST_CASE("the title hands the music heard to character selection and stops the rest",
@@ -1033,13 +1164,15 @@ TEST_CASE("the title hands the music heard to character selection and stops the 
     MusicFixture title("fake");
     TitleScene scene;
     REQUIRE(scene.open(title.device, title.context));
+    scene.step(1, MenuInput{.start = true});
     const SoundHandle heard = scene.musicHandle();
+    REQUIRE(heard != kNoSound);
     scene.releaseMusic();
     CHECK(scene.musicHandle() == kNoSound);
     CHECK_FALSE(scene.musicPlaying());
     scene.close();
     CHECK(title.player.isPlaying(heard));
-    title.mixed(kSettleFrames);
+    title.drain();
     CHECK(title.player.voiceCount() == 1);
     CHECK(title.listen() == kTone);
     title.player.stop(heard);

@@ -250,12 +250,35 @@ void TitleScene::startMusic() {
             }
         }
     }
+    // The others are opened now, so that no press pays for it, and wait for the menu.
     std::vector<MenuMusic::Track> others = openSoundtracks();
     try {
-        m_music.start(*m_services->sounds, own ? &*own : nullptr, std::move(others),
-                      configuredSoundtrack());
+        m_music.prepare(*m_services->sounds, own ? &*own : nullptr, std::move(others),
+                        configuredSoundtrack());
     } catch (const std::exception& e) {
         log::warn("Title screen: cannot play its music: {}", e.what());
+    }
+}
+
+void TitleScene::joinMenuMusic() {
+    if (m_services->sounds == nullptr) {
+        return;
+    }
+    try {
+        m_music.join(*m_services->sounds);
+    } catch (const std::exception& e) {
+        log::warn("Title screen: cannot play its music: {}", e.what());
+    }
+}
+
+void TitleScene::partMenuMusic() {
+    if (m_services->sounds == nullptr) {
+        return;
+    }
+    try {
+        m_music.part(*m_services->sounds);
+    } catch (const std::exception& e) {
+        log::warn("Title screen: cannot stop its music: {}", e.what());
     }
 }
 
@@ -415,7 +438,9 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
             if (m_startMenu) {
                 openTitleMenu();
             } else {
+                // Back to "Press Start", where only Dark Legacy's music is heard.
                 m_titleMenu.close();
+                partMenuMusic();
             }
         } else if (event.action == MenuAction::Moved) {
             playMenuSound(kSoundMove);
@@ -427,6 +452,7 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
     if (input.start || input.select || input.pointerPressed) {
         playMenuSound(kSoundSelect);
         openTitleMenu();
+        joinMenuMusic();
         m_idle = kIdleTicks;
         return TitleOutcome::Running;
     }
