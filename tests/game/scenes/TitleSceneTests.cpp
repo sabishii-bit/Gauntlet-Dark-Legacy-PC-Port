@@ -832,7 +832,10 @@ TEST_CASE("closing the title waits for the device before a chosen backdrop goes"
 constexpr f32 kTone = 0.25f;          ///< how loud the test's soundtracks' music is
 constexpr usize kSettleFrames = 1000; ///< past a gain ramp, and a stopped voice's fade, at 48 kHz
 constexpr usize kListenFrames = 4800; ///< what a test listens to at a time
-constexpr usize kDrainChunks = 60;    ///< three seconds of kListenFrames: past a menu's own sounds
+constexpr usize kDrainChunks = 60;    ///< six seconds of kListenFrames: past a menu's own sounds
+/** What is read of a soundtrack's music while it waits for the menu: the player's lookahead. */
+constexpr auto kAheadFrames =
+    static_cast<usize>(SoundPlayer::kLookaheadSeconds * test::ToneTrack::kRate);
 
 /** A title with sound whose soundtracks are the test's own, reached as the game reaches its own
  * (MenuSoundtracks): `fake`'s main menu music can be heard, `absent` is not installed and
@@ -921,17 +924,20 @@ TEST_CASE("the title sets every soundtrack's main menu music out by the time its
     CHECK(scene.musicPlaying());
     CHECK(title.mixed(kListenFrames) ==
           selectMusicAlone(title.context.unpackedRoot, kListenFrames));
-    CHECK(title.tracks.counts.at("fake")->frames == 0);
-    // The menu sets the rest out beside it, unheard, nothing opened again.
+    // The rest have their openings read as they wait, and no more.
+    CHECK(title.tracks.counts.at("fake")->frames == kAheadFrames);
+    // The menu sets the rest out beside it, unheard, nothing opened again and nothing read at the
+    // press.
     const SoundHandle own = scene.musicHandle();
     scene.step(1, MenuInput{.start = true});
     REQUIRE(scene.menuOpen());
-    CHECK(title.tracks.counts.at("fake")->frames > 0);
+    CHECK(title.tracks.counts.at("fake")->frames == kAheadFrames);
     CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
     CHECK(scene.musicHandle() == own);
     CHECK(title.tracks.opened.size() == 1);
     title.drain();
     CHECK(title.player.voiceCount() == 2);
+    CHECK(title.tracks.counts.at("fake")->frames > kAheadFrames);
 }
 
 TEST_CASE("a soundtrack's main menu music waits silent under Press Start and begins from its "
@@ -948,15 +954,16 @@ TEST_CASE("a soundtrack's main menu music waits silent under Press Start and beg
     REQUIRE(scene.step(60, MenuInput{}) == TitleOutcome::Running);
     CHECK_FALSE(scene.musicPlaying());
     CHECK(title.listen() == 0.0f);
-    CHECK(title.tracks.counts.at("fake")->frames == 0);
+    CHECK(title.tracks.counts.at("fake")->frames == kAheadFrames);
 
     scene.step(1, MenuInput{.start = true});
     REQUIRE(scene.menuOpen());
     CHECK(scene.soundtrackHeard() == "fake");
     CHECK(scene.musicPlaying());
-    CHECK(title.tracks.counts.at("fake")->frames > 0);
+    CHECK(title.tracks.counts.at("fake")->frames == kAheadFrames);
     CHECK(title.tracks.counts.at("fake")->rewinds == 0);
     CHECK(title.listen() == kTone);
+    CHECK(title.tracks.counts.at("fake")->frames > kAheadFrames);
 }
 
 TEST_CASE("a soundtrack chosen in the title's options is heard at its next step, nothing started "
@@ -1087,12 +1094,15 @@ TEST_CASE("going back to Press Start stops a soundtrack's main menu music, and t
     title.mixed(kSettleFrames);
     CHECK(title.listen() == 0.0f);
     CHECK(title.tracks.counts.at("fake")->rewinds == 1);
-    // The same music, never opened again, starts over as the menu opens again.
+    const usize read = title.tracks.counts.at("fake")->frames;
+    // The same music, never opened again, starts over as the menu opens again, its opening read
+    // as it went back to wait.
     scene.step(1, MenuInput{.start = true});
     CHECK(scene.soundtrackHeard() == "fake");
     CHECK(scene.musicHandle() != first);
     CHECK(title.tracks.opened.size() == 1);
     CHECK(title.tracks.counts.at("fake")->rewinds == 1);
+    CHECK(title.tracks.counts.at("fake")->frames == read);
     CHECK(title.listen() == kTone);
 
     // Dark Legacy's chosen plays on throughout, the other music joining and parting unheard.
@@ -1101,7 +1111,9 @@ TEST_CASE("going back to Press Start stops a soundtrack's main menu music, and t
     REQUIRE(darkLegacy.open(own.device, own.context));
     const SoundHandle heard = darkLegacy.musicHandle();
     REQUIRE(heard != kNoSound);
+    // Unheard, the other music costs the press no reading either.
     darkLegacy.step(1, MenuInput{.start = true});
+    CHECK(own.tracks.counts.at("fake")->frames == kAheadFrames);
     CHECK(darkLegacy.musicHandle() == heard);
     darkLegacy.step(1, MenuInput{.back = true});
     REQUIRE_FALSE(darkLegacy.menuOpen());
@@ -1153,7 +1165,7 @@ TEST_CASE("a title left idle at Press Start times out having never played the mu
     TitleScene scene;
     REQUIRE(scene.open(title.device, title.context));
     REQUIRE(scene.step(TitleScene::kIdleTicks, MenuInput{}) == TitleOutcome::TimedOut);
-    CHECK(title.tracks.counts.at("fake")->frames == 0);
+    CHECK(title.tracks.counts.at("fake")->frames == kAheadFrames);
     scene.close();
     title.drain();
     CHECK(title.player.voiceCount() == 0);

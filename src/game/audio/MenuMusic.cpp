@@ -1,6 +1,7 @@
 #include "game/audio/MenuMusic.h"
 
 #include <algorithm>
+#include <exception>
 #include <utility>
 
 #include "game/config/GameConfig.h"
@@ -24,7 +25,9 @@ void MenuMusic::prepare(SoundPlayer& player, const SoundSequence* own, std::vect
     m_asked = heard;
     for (Track& track : others) {
         if (track.stream != nullptr) {
-            m_waiting.push_back(std::move(track));
+            m_waiting.push_back(
+                {.id = std::move(track.id),
+                 .stream = std::make_shared<ReadAheadStream>(std::move(track.stream))});
         }
     }
     if (own != nullptr) {
@@ -35,14 +38,15 @@ void MenuMusic::prepare(SoundPlayer& player, const SoundSequence* own, std::vect
         }
     }
     settle(player);
+    readAhead(player);
 }
 
 void MenuMusic::join(SoundPlayer& player) {
-    std::vector<Track> waiting = std::exchange(m_waiting, {});
+    std::vector<Waiting> waiting = std::exchange(m_waiting, {});
     // All in the one call, so that they begin together at the mixer. Each is kept as it starts,
     // so a throw leaves none both playing and waiting.
     try {
-        for (Track& track : waiting) {
+        for (Waiting& track : waiting) {
             const SoundHandle handle = player.playStream(
                 track.stream, true, volumeOf(track.id, m_asked), SoundCategory::Music);
             if (handle != kNoSound) {
@@ -72,6 +76,7 @@ void MenuMusic::part(SoundPlayer& player) {
     }
     m_voices = std::move(kept);
     settle(player);
+    readAhead(player);
 }
 
 void MenuMusic::start(SoundPlayer& player, const SoundSequence* own, std::vector<Track> others,
@@ -99,7 +104,7 @@ void MenuMusic::settle(SoundPlayer& player) {
     };
     // One asked for that waits is silence until it joins, never Dark Legacy's in its place.
     const bool waits =
-        std::ranges::any_of(m_waiting, [&](const Track& track) { return track.id == m_asked; });
+        std::ranges::any_of(m_waiting, [&](const Waiting& track) { return track.id == m_asked; });
     auto heard = m_voices.end();
     if (!waits) {
         heard = playingAs(m_asked);
@@ -110,6 +115,28 @@ void MenuMusic::settle(SoundPlayer& player) {
     m_heard = heard != m_voices.end() ? static_cast<usize>(heard - m_voices.begin()) : kNone;
     for (usize i = 0; i < m_voices.size(); ++i) {
         player.setVolume(m_voices[i].handle, i == m_heard ? kHeardVolume : kUnheardVolume);
+    }
+}
+
+void MenuMusic::readAhead(SoundPlayer& player) {
+    // Decoded now, so that the press that joins them decodes nothing. One that throws goes, the
+    // rest are still decoded, and the first throw is passed on.
+    std::exception_ptr failure;
+    std::vector<Waiting> kept;
+    for (Waiting& track : m_waiting) {
+        try {
+            track.stream->readAhead(SoundPlayer::kLookaheadSeconds);
+            kept.push_back(std::move(track));
+        } catch (...) {
+            if (failure == nullptr) {
+                failure = std::current_exception();
+            }
+        }
+    }
+    m_waiting = std::move(kept);
+    if (failure != nullptr) {
+        settle(player);
+        std::rethrow_exception(failure);
     }
 }
 

@@ -82,10 +82,11 @@ public:
     /** Whether the music heard plays; false while none is, as under "Press Start" while the
      * music chosen waits for the menu. */
     bool musicPlaying() const;
-    /** The music heard, for the character-select screen to carry on; kNoSound while none is. */
+    /** The music heard, for the character-select screen to carry on, or to stop for music of its
+     * own; kNoSound while none is. */
     SoundHandle musicHandle() const { return m_music.heardHandle(); }
-    /** Gives the music heard up to the character-select screen that adopted it, stopping the
-     * rest. */
+    /** Leaves the music heard to the character-select screen, which carries it on or stops it,
+     * and stops the rest. */
     void releaseMusic();
     /** The soundtrack whose main menu music is heard; empty while none is, as under "Press
      * Start" while the music chosen waits for the menu. */
@@ -110,12 +111,13 @@ private:
     void openQuitConfirm();
     void openOptionsMenu();
     void closeOptionsMenu();
-    /** Starts Dark Legacy's music and opens every other soundtrack's to wait for the menu. */
+    /** Starts Dark Legacy's music and opens every other soundtrack's to wait for the menu, its
+     * opening decoded. */
     void startMusic();
     /** Starts the music waiting, as the menu opens from "Press Start". */
     void joinMenuMusic();
-    /** Stops all but Dark Legacy's music, to wait again from its start, as the menu gives way to
-     * "Press Start". */
+    /** Stops all but Dark Legacy's music, to wait again from its start with its opening decoded
+     * again, as the menu gives way to "Press Start". */
     void partMenuMusic();
     /** Every other usable soundtrack's main menu music, whichever is chosen, so that a choice made
      * in the options is heard from where the music has come to. */

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,9 @@ constexpr f32 kToneLevel = 0.25f;          ///< every other soundtrack's
 constexpr usize kRampFrames = 250;         ///< more than a gain ramp at 48 kHz
 constexpr usize kListenFrames = 1000;      ///< what a test listens to at a time
 constexpr std::string_view kFake = "fake"; ///< a soundtrack of the test's own
+/** What is read of a waiting track: the player's lookahead, its opening. */
+constexpr auto kAheadFrames =
+    static_cast<usize>(SoundPlayer::kLookaheadSeconds * test::ToneTrack::kRate);
 
 /** Dark Legacy's own music as a test plays it: one looping clip of a level tone. */
 struct OwnMusic {
@@ -77,6 +81,18 @@ class Unplayable final : public StreamSource {
 public:
     AudioStreamDesc desc() const override { return {.sampleRate = 0, .channels = 2}; }
     bool read(std::vector<f32>& /*out*/, usize /*frames*/) override { return false; }
+    void rewind() override {}
+};
+
+/** A track whose decoding throws. */
+class Unreadable final : public StreamSource {
+public:
+    AudioStreamDesc desc() const override {
+        return {.sampleRate = test::ToneTrack::kRate, .channels = 2};
+    }
+    bool read(std::vector<f32>& /*out*/, usize /*frames*/) override {
+        throw std::runtime_error("unreadable music");
+    }
     void rewind() override {}
 };
 } // namespace
@@ -226,18 +242,22 @@ TEST_CASE("music kept waiting for the menu is not heard, nor Dark Legacy's in it
     front.music.choose(front.player, kFake);
     CHECK(front.music.heardHandle() == kNoSound);
     CHECK(front.settled() == 0.0f);
-    // A waiting track is not read.
-    CHECK(front.fake->counts->frames == 0);
-    CHECK(front.other->counts->frames == 0);
+    // A waiting track has its opening read, and no more.
+    CHECK(front.fake->counts->frames == kAheadFrames);
+    CHECK(front.other->counts->frames == kAheadFrames);
 
+    // Joining reads nothing: the voices start on the openings read already.
     front.music.join(front.player);
     CHECK(front.player.voiceCount() == 3);
     CHECK(front.music.heard() == kFake);
     CHECK(front.player.isPlaying(front.music.heardHandle()));
-    CHECK(front.fake->counts->frames > 0);
-    CHECK(front.other->counts->frames > 0);
+    CHECK(front.fake->counts->frames == kAheadFrames);
+    CHECK(front.other->counts->frames == kAheadFrames);
     CHECK(front.fake->counts->rewinds == 0);
     CHECK(front.settled() == kToneLevel);
+    // Played, they are read on.
+    CHECK(front.fake->counts->frames > kAheadFrames);
+    CHECK(front.other->counts->frames > kAheadFrames);
 }
 
 TEST_CASE("Dark Legacy's music is heard while the others wait, and they join it unheard",
@@ -248,13 +268,13 @@ TEST_CASE("Dark Legacy's music is heard while the others wait, and they join it 
     CHECK(own != kNoSound);
     CHECK(front.music.heard() == kDarkLegacySoundtrack);
     CHECK(front.listen() == kOwnLevel);
-    CHECK(front.fake->counts->frames == 0);
+    CHECK(front.fake->counts->frames == kAheadFrames);
     front.music.join(front.player);
     CHECK(front.player.voiceCount() == 3);
     CHECK(front.music.heardHandle() == own);
-    CHECK(front.fake->counts->frames > 0);
-    CHECK(front.other->counts->frames > 0);
     CHECK(front.settled() == kOwnLevel);
+    CHECK(front.fake->counts->frames > kAheadFrames);
+    CHECK(front.other->counts->frames > kAheadFrames);
 }
 
 TEST_CASE("parting stops the joined tracks and keeps them waiting from their start, Dark Legacy's "
@@ -265,24 +285,29 @@ TEST_CASE("parting stops the joined tracks and keeps them waiting from their sta
     front.music.join(front.player);
     const SoundHandle first = front.music.heardHandle();
     CHECK(front.settled() == kToneLevel);
+    const usize played = front.fake->counts->frames;
     front.music.part(front.player);
     CHECK(front.music.heardHandle() == kNoSound);
     CHECK_FALSE(front.player.isPlaying(first));
-    CHECK(front.settled() == 0.0f);
-    CHECK(front.player.voiceCount() == 1); // Dark Legacy's, unheard
+    // Rewound, each has its opening read again as it parts, and no more while it waits.
     CHECK(front.fake->counts->rewinds == 1);
     CHECK(front.other->counts->rewinds == 1);
+    CHECK(front.fake->counts->frames == played + kAheadFrames);
     const usize read = front.fake->counts->frames;
+    CHECK(front.settled() == 0.0f);
+    CHECK(front.player.voiceCount() == 1); // Dark Legacy's, unheard
     CHECK(front.settled() == 0.0f);
     CHECK(front.fake->counts->frames == read);
 
-    // Joined again, the same tracks start from where they were rewound to, under new voices.
+    // Joined again, the same tracks start from where they were rewound to, under new voices,
+    // nothing read as they start.
     front.music.join(front.player);
     CHECK(front.music.heard() == kFake);
     CHECK(front.music.heardHandle() != first);
     CHECK(front.fake->counts->rewinds == 1);
-    CHECK(front.fake->counts->frames > read);
+    CHECK(front.fake->counts->frames == read);
     CHECK(front.settled() == kToneLevel);
+    CHECK(front.fake->counts->frames > read);
     CHECK(front.player.voiceCount() == 3);
 
     // With Dark Legacy's heard, parting leaves it as it is.
@@ -340,7 +365,7 @@ TEST_CASE("nothing waits once the menu music is handed over or stopped", "[audio
     CHECK_FALSE(handed.music.playing());
     handed.settled();
     CHECK(handed.player.voiceCount() == 0);
-    CHECK(handed.fake->counts->frames == 0);
+    CHECK(handed.fake->counts->frames == kAheadFrames);
 
     Front stopped;
     stopped.prepare(kFake);
@@ -349,7 +374,25 @@ TEST_CASE("nothing waits once the menu music is handed over or stopped", "[audio
     CHECK_FALSE(stopped.music.playing());
     stopped.settled();
     CHECK(stopped.player.voiceCount() == 0);
-    CHECK(stopped.fake->counts->frames == 0);
+    CHECK(stopped.fake->counts->frames == kAheadFrames);
+}
+
+TEST_CASE("a waiting track whose decoding throws is left out, the rest waiting read and Dark "
+          "Legacy's heard",
+          "[audio][menu-music]") {
+    Front front;
+    CHECK_THROWS(front.music.prepare(front.player, &front.own.sequence,
+                                     {{.id = "broken", .stream = std::make_shared<Unreadable>()},
+                                      {.id = std::string(kFake), .stream = front.fake}},
+                                     "broken"));
+    CHECK(front.fake->counts->frames == kAheadFrames);
+    CHECK(front.music.heard() == kDarkLegacySoundtrack);
+    CHECK(front.settled() == kOwnLevel);
+    front.music.join(front.player);
+    CHECK(front.player.voiceCount() == 2);
+    CHECK(front.music.heard() == kDarkLegacySoundtrack);
+    front.music.choose(front.player, kFake);
+    CHECK(front.settled() == kToneLevel);
 }
 
 TEST_CASE("a choice made while only other soundtracks' music waits is kept for their joining",

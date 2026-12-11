@@ -65,7 +65,7 @@ struct Fixture {
 constexpr f32 kTone = 0.25f;          ///< how loud the test's soundtracks' music is
 constexpr usize kSettleFrames = 1000; ///< past a stopped voice's fade at 48 kHz
 constexpr usize kListenFrames = 4800; ///< what a test listens to at a time
-constexpr usize kDrainChunks = 60;    ///< three seconds of kListenFrames: past a menu's own sounds
+constexpr usize kDrainChunks = 60;    ///< six seconds of kListenFrames: past a menu's own sounds
 
 /** The next `frames` `player` mixes on `mixer`. */
 std::vector<f32> mixed(AudioMixer& mixer, SoundPlayer& player, usize frames = kListenFrames) {

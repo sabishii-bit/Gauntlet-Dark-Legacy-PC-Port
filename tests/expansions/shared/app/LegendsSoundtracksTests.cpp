@@ -2,6 +2,7 @@
 #include <chrono>
 #include <filesystem>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -11,6 +12,7 @@
 
 #include "engine/assets/StringTable.h"
 #include "engine/audio/AudioMixer.h"
+#include "engine/audio/ReadAheadStream.h"
 #include "engine/audio/SoundPlayer.h"
 #include "engine/audio/StreamSource.h"
 #include "engine/core/Types.h"
@@ -469,15 +471,28 @@ TEST_CASE("the player's own Legends extractions give their main menu music",
         std::vector<f32> heard;
         CHECK(track->read(heard, 1024));
         CHECK_FALSE(heard.empty());
-        // What the menu's opening pays: the player decodes the track's lookahead as it starts it.
+        // What the title's opening pays besides: the track's opening, the player's lookahead, is
+        // decoded as it waits (MenuMusic), so that the menu's opening decodes nothing as it
+        // starts it. Going back to "Press Start" rewinds it and decodes that again.
         track->rewind();
+        const auto ahead = std::make_shared<ReadAheadStream>(track);
+        const auto reading = std::chrono::steady_clock::now();
+        ahead->readAhead(SoundPlayer::kLookaheadSeconds);
+        const auto read = elapsed(reading);
+        CHECK(ahead->framesAhead() > 0);
         AudioMixer mixer(48000);
         SoundPlayer player(mixer);
         const auto starting = std::chrono::steady_clock::now();
-        CHECK(player.playStream(track, true, 1.0f, SoundCategory::Music) != kNoSound);
+        CHECK(player.playStream(ahead, true, 1.0f, SoundCategory::Music) != kNoSound);
         const auto started = elapsed(starting);
-        WARN(std::format("{} main menu music: {} ms to start as the menu opens", id, started));
         player.stopAll();
+        const auto parting = std::chrono::steady_clock::now();
+        ahead->rewind();
+        ahead->readAhead(SoundPlayer::kLookaheadSeconds);
+        const auto parted = elapsed(parting);
+        WARN(std::format("{} main menu music: {} ms read ahead as the title opens, {} ms to start "
+                         "as the menu opens, {} ms to wait again as the menu closes",
+                         id, read, started, parted));
         return took;
     };
     if (dreamcast.installed) {

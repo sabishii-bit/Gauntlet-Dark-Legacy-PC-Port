@@ -250,7 +250,8 @@ void TitleScene::startMusic() {
             }
         }
     }
-    // The others are opened now, so that no press pays for it, and wait for the menu.
+    // The others are opened, and their openings decoded, now, so that no press pays for it, and
+    // wait for the menu.
     std::vector<MenuMusic::Track> others = openSoundtracks();
     try {
         m_music.prepare(*m_services->sounds, own ? &*own : nullptr, std::move(others),
@@ -438,7 +439,8 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
             if (m_startMenu) {
                 openTitleMenu();
             } else {
-                // Back to "Press Start", where only Dark Legacy's music is heard.
+                // Back to "Press Start": the other soundtracks' music waits again, from its start,
+                // and only Dark Legacy's plays, heard when it is the one chosen.
                 m_titleMenu.close();
                 partMenuMusic();
             }

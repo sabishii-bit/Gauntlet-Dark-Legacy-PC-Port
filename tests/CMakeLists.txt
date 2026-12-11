@@ -310,6 +310,7 @@ add_executable(tests
     engine/audio/MusicDeclickerTests.cpp
     engine/audio/StreamPlaylistTests.cpp
     engine/audio/ClipStreamTests.cpp
+    engine/audio/ReadAheadStreamTests.cpp
     engine/assets/ModelSetTests.cpp
     engine/assets/AnimationSetTests.cpp
     engine/ui/ModelSpriteTests.cpp
