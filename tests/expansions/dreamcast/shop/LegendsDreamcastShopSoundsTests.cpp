@@ -210,6 +210,39 @@ TEST_CASE("the Dreamcast shop plays its own song, clicks and announcer, and stop
     CHECK_FALSE(output.isPlaying(*line));
 }
 
+TEST_CASE("the Dreamcast shop's song repeats only its first 0x7fc0 bytes, as the disc's voice does",
+          "[legends][dreamcast-shop-look][shop-look-sounds][assets]") {
+    const auto root = nativeRootOrSkip();
+    LegendsDreamcastSounds disc;
+    REQUIRE(disc.open(root));
+    // 8c05e580 gives the song's voice 0x7fc0 bytes, 65408 samples (5.933 s), and its loop never
+    // asks for the rest. PCMS 3 decodes on across the wrap: a first pass from a fresh decoder,
+    // then one that ends where it began and repeats.
+    const auto songToken = disc.namedToken("S_SHOP_B");
+    REQUIRE(songToken);
+    const auto song = disc.sequence(*songToken);
+    REQUIRE(song);
+    CHECK(song->bank == "dreamcast/shop_b");
+    CHECK(song->call == 0);
+    REQUIRE(song->steps.size() == 2);
+    CHECK(song->steps[0].clip->frames() == 65408);
+    CHECK_FALSE(song->steps[0].loopStart);
+    CHECK_FALSE(song->steps[0].loopBack);
+    CHECK(song->steps[1].clip->frames() == 65408);
+    CHECK(song->steps[1].loopStart);
+    CHECK(song->steps[1].loopBack);
+    // The tally's loop, 2326 bytes, repeats whole the same way.
+    const auto tallyToken = disc.namedToken("S_TALLYSFXB");
+    REQUIRE(tallyToken);
+    const auto tally = disc.sequence(*tallyToken);
+    REQUIRE(tally);
+    REQUIRE(tally->steps.size() == 2);
+    CHECK(tally->steps[0].clip->frames() == 4652);
+    CHECK(tally->steps[1].clip->frames() == 4652);
+    CHECK_FALSE(tally->steps[0].loopBack);
+    CHECK(tally->steps[1].loopBack);
+}
+
 TEST_CASE("the Dreamcast shop is silent after a secret stage, its tally loop still heard",
           "[legends][dreamcast-shop-look][shop-look-sounds][assets]") {
     const auto root = nativeRootOrSkip();

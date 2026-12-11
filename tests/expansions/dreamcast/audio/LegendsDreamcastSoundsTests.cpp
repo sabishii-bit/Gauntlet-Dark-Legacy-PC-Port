@@ -1,5 +1,8 @@
 #include <array>
 #include <filesystem>
+#include <initializer_list>
+#include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -7,12 +10,52 @@
 #include "engine/io/ByteReader.h"
 #include "engine/io/File.h"
 
+#include "SyntheticBytes.h"
 #include "TestSupport.h"
 #include "expansions/dreamcast/audio/LegendsDreamcastSounds.h"
 
 namespace {
 using namespace gdl;
 using namespace gdl::game;
+
+/** An extraction's native folder whose disc has one bank, TEST: S_LOOP, a 4-bit loop whose
+ * nibbles (7, 7, 15, 15) end far from a fresh decoder's state, and S_ONCE, its one-shot twin. */
+std::filesystem::path syntheticNativeRoot() {
+    const auto root = test::scratchDirectory("dreamcast-sounds-loop-passes");
+    const auto audio = root / "disc/AUDIO";
+    std::filesystem::create_directories(audio);
+    test::SyntheticBytes directory;
+    const auto name = [&](std::string_view text) {
+        directory.putText(text).putZeros(16 - text.size());
+    };
+    // AUD_DATA.ROM: a header, one 44-byte bank record, then two 28-byte sound records.
+    directory.putU32(0).putU32(1).putU32(2).putU32(0).putU32(24).putU32(24 + 44);
+    name("test");
+    name("TEST");
+    directory.putU32(0).putU16(2).putU16(0).putU32(0);
+    name("S_LOOP");
+    directory.putU32(0).putF32(-1).putU32(0);
+    name("S_ONCE");
+    directory.putU32(1).putF32(0).putU32(0);
+    writeFile(audio / "AUD_DATA.ROM", directory.bytes());
+    // TEST.BNK: two descriptors (kind 1, offset, length, rate, loop, bits, five zero words).
+    test::SyntheticBytes bank;
+    constexpr u32 kData = 4 + 2 * 44;
+    bank.putU32(2);
+    bank.putU32(1).putU32(kData).putU32(2).putU32(11025).putU32(1).putU32(4).putZeros(20);
+    bank.putU32(1).putU32(kData + 2).putU32(2).putU32(11025).putU32(0).putU32(4).putZeros(20);
+    bank.putU8(0x77).putU8(0xff).putU8(0x77).putU8(0xff);
+    writeFile(audio / "TEST.BNK", bank.bytes());
+    return root / "native";
+}
+
+std::vector<f32> pcm(std::initializer_list<s32> values) {
+    std::vector<f32> samples;
+    for (const s32 value : values) {
+        samples.push_back(static_cast<f32>(value) / 32768);
+    }
+    return samples;
+}
 } // namespace
 
 TEST_CASE("Dreamcast native bank routing plays transporter and realm gate effects",
@@ -53,6 +96,63 @@ TEST_CASE("Dreamcast native bank routing plays transporter and realm gate effect
     CHECK_FALSE(sounds.play(player, 0xffffffff));
     player.stop(flame);
     CHECK_FALSE(player.isPlaying(flame));
+    player.stopAll();
+}
+
+TEST_CASE("a Dreamcast loop is played pass by pass, only the last repeating",
+          "[dreamcast-sounds]") {
+    LegendsDreamcastSounds sounds;
+    REQUIRE(sounds.open(syntheticNativeRoot()));
+    const auto loop = sounds.namedToken("S_LOOP");
+    const auto once = sounds.namedToken("S_ONCE");
+    REQUIRE(loop == 0U);
+    REQUIRE(once == 1U);
+    // The bank's loop flag loops it, asked or not: the AICA's passes, each decoded on from the
+    // last's end, the third ending where it began and so the one that repeats.
+    for (const bool asked : {false, true}) {
+        CAPTURE(asked);
+        const auto sequence = sounds.sequence(*loop, asked);
+        REQUIRE(sequence);
+        CHECK(sequence->bank == "dreamcast/test");
+        CHECK(sequence->call == 0);
+        REQUIRE(sequence->steps.size() == 3);
+        CHECK(sequence->steps[0].clip->samples == pcm({238, 808, -558, -3835}));
+        CHECK(sequence->steps[1].clip->samples == pcm({4025, 22876, -22335, -32768}));
+        CHECK(sequence->steps[2].clip->samples == pcm({13312, 32767, -13313, -32768}));
+        for (const usize step : {0U, 1U}) {
+            CHECK_FALSE(sequence->steps[step].loopStart);
+            CHECK_FALSE(sequence->steps[step].loopBack);
+        }
+        CHECK(sequence->steps[2].loopStart);
+        CHECK(sequence->steps[2].loopBack);
+    }
+    // A one-shot is one step, the whole sound, repeating only when asked to.
+    const auto single = sounds.sequence(*once);
+    REQUIRE(single);
+    CHECK(single->call == 1);
+    REQUIRE(single->steps.size() == 1);
+    CHECK(single->steps[0].clip->samples == pcm({238, 808, -558, -3835}));
+    CHECK_FALSE(single->loops());
+    const auto forced = sounds.sequence(*once, true);
+    REQUIRE(forced);
+    REQUIRE(forced->steps.size() == 1);
+    CHECK(forced->steps[0].clip == single->steps[0].clip);
+    CHECK(forced->steps[0].loopStart);
+    CHECK(forced->steps[0].loopBack);
+    CHECK_FALSE(sounds.sequence(0xffffffff));
+
+    // Played, the loop is the same call as before.
+    AudioMixer mixer{48000};
+    SoundPlayer player{mixer};
+    std::vector<SoundPlayer::Event> events;
+    const SoundPlayer::Capture observe{&player,
+                                       [&](const auto& event) { events.push_back(event); }};
+    const SoundHandle handle = sounds.play(player, *loop);
+    REQUIRE(handle != kNoSound);
+    CHECK(player.isPlaying(handle));
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].bank == "dreamcast/test");
+    CHECK(events[0].call == 0);
     player.stopAll();
 }
 

@@ -104,22 +104,36 @@ const DreamcastBankSample* LegendsDreamcastSounds::sample(u32 token) {
     return &found->second[index];
 }
 
+std::optional<SoundSequence> LegendsDreamcastSounds::sequence(u32 token, bool loop) {
+    const auto* decoded = sample(token);
+    if (!decoded) {
+        return {};
+    }
+    SoundSequence result;
+    result.bank = "dreamcast/" + m_directoryTable.banks[token >> 16U].file;
+    result.call = token & 0xffffU;
+    if (decoded->loopPasses.empty()) {
+        result.steps.push_back({&decoded->clip, true, loop || decoded->loop});
+        return result;
+    }
+    // The passes in order, only the last repeating: PCMS 3 carries its decoder across the wrap.
+    for (const SoundClip& pass : decoded->loopPasses) {
+        const bool last = &pass == &decoded->loopPasses.back();
+        result.steps.push_back({&pass, last, last});
+    }
+    return result;
+}
+
 SoundHandle LegendsDreamcastSounds::play(SoundPlayer& output, u32 token, f32 volume, bool loop,
                                          SoundCategory category) {
     if (!std::isfinite(volume) || volume <= 0) {
         return kNoSound;
     }
-    const auto* decoded = sample(token);
-    if (!decoded) {
+    const auto steps = sequence(token, loop);
+    if (!steps) {
         return kNoSound;
     }
-    const u32 bank = token >> 16U;
-    const u32 index = token & 0xffffU;
-    SoundSequence sequence;
-    sequence.bank = "dreamcast/" + m_directoryTable.banks[bank].file;
-    sequence.call = index;
-    sequence.steps.push_back({&decoded->clip, true, loop || decoded->loop});
-    return output.play(sequence, std::min(volume, 1.0f), category);
+    return output.play(*steps, std::min(volume, 1.0f), category);
 }
 
 std::optional<SoundSequence> LegendsDreamcastSounds::phrase(std::span<const u32> tokens) {
