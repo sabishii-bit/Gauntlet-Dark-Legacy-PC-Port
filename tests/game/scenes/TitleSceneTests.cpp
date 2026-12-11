@@ -20,6 +20,7 @@
 #include "DrawStreamDigest.h"
 #include "FakeGameServices.h"
 #include "FakeRenderDevice.h"
+#include "FakeSoundtracks.h"
 #include "FakeTitleBackdrops.h"
 #include "LogCapture.h"
 #include "TestSupport.h"
@@ -825,6 +826,194 @@ TEST_CASE("closing the title waits for the device before a chosen backdrop goes"
     const u32 ownWaits = own.device.idleWaits;
     darkLegacy.close();
     CHECK(own.device.idleWaits == ownWaits);
+}
+
+constexpr f32 kTone = 0.25f;          ///< how loud the test's soundtracks' music is
+constexpr usize kSettleFrames = 1000; ///< past a gain ramp, and a stopped voice's fade, at 48 kHz
+constexpr usize kListenFrames = 4800; ///< what a test listens to at a time
+
+/** A title with sound whose soundtracks are the test's own: `fake`'s main menu music can be
+ * heard, `absent` is not installed and `trackless` has none. Skips without the game data. */
+struct MusicFixture {
+    Fixture base;
+    test::FakeRenderDevice device;
+    AudioMixer mixer{48000};
+    SoundPlayer player{mixer};
+    test::FakeSoundtracks tracks;
+    GameServices context;
+
+    explicit MusicFixture(std::string_view chosen = kDarkLegacySoundtrack) {
+        test::assetOrSkip("audio/SELECT.vbk");
+        test::assetOrSkip("audio/COMMON.vbk");
+        choose(chosen);
+        context = base.context(&player);
+        context.soundtracks = &tracks;
+        tracks.tone = kTone;
+        tracks.titles = {
+            test::FakeSoundtracks::usable("fake"),
+            {.id = "absent", .label = "soundtrack.absent", .installed = false, .hasTrack = true},
+            {.id = "trackless",
+             .label = "soundtrack.trackless",
+             .installed = true,
+             .hasTrack = false}};
+    }
+
+    /** Chooses `soundtrack` for Dark Legacy, as the title's options save it into the game's
+     * settings. */
+    void choose(std::string_view soundtrack) {
+        base.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack),
+                                                       std::string(soundtrack));
+    }
+    /** The next `frames` the title's player mixes. */
+    std::vector<f32> mixed(usize frames) {
+        std::vector<f32> out(frames * 2, 0.0f);
+        mixer.mix(out);
+        player.update();
+        return out;
+    }
+    /** The next `frames` mixed, each sample alike, or -1 where they differ. */
+    f32 listen(usize frames = kListenFrames) {
+        const auto out = mixed(frames);
+        return std::ranges::all_of(out, [&](f32 sample) { return sample == out.front(); })
+                   ? out.front()
+                   : -1.0f;
+    }
+};
+
+/** The first `frames` of S_SELECTMUS played alone, as the title played it before any other
+ * soundtrack's music stood beside it. */
+std::vector<f32> selectMusicAlone(const std::filesystem::path& root, usize frames) {
+    SoundSet bank;
+    REQUIRE(bank.load(root / "audio/SELECT"));
+    const auto cue = bank.find("S_SELECTMUS");
+    REQUIRE(cue.has_value());
+    AudioMixer mixer(48000);
+    SoundPlayer player(mixer);
+    player.play(bank.sequence(*cue), 1, SoundCategory::Music);
+    std::vector<f32> out(frames * 2, 0.0f);
+    mixer.mix(out);
+    return out;
+}
+
+TEST_CASE("the title sets every soundtrack's main menu music out beside Dark Legacy's and hears "
+          "the one chosen",
+          "[game][title][title-music][assets]") {
+    MusicFixture title;
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    // Only music that can be heard is opened, and it plays beside Dark Legacy's, unheard.
+    CHECK(title.tracks.titleAsks == 1);
+    CHECK(title.tracks.opened == std::vector<std::string>{"fake"});
+    CHECK(title.player.voiceCount() == 2);
+    CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
+    CHECK(scene.musicPlaying());
+    CHECK(title.mixed(kListenFrames) ==
+          selectMusicAlone(title.context.unpackedRoot, kListenFrames));
+    scene.close();
+
+    MusicFixture chosen("fake");
+    TitleScene fake;
+    REQUIRE(fake.open(chosen.device, chosen.context));
+    CHECK(chosen.player.voiceCount() == 2);
+    CHECK(fake.soundtrackHeard() == "fake");
+    CHECK(fake.musicPlaying());
+    CHECK(chosen.listen() == kTone);
+}
+
+TEST_CASE("a soundtrack chosen in the title's options is heard at its next step, nothing started "
+          "again",
+          "[game][title][title-music][assets]") {
+    MusicFixture title;
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    const SoundHandle own = scene.musicHandle();
+    title.mixed(kListenFrames);
+    title.choose("fake");
+    CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack); // until the title's next step
+    scene.step(1, MenuInput{});
+    CHECK(scene.soundtrackHeard() == "fake");
+    const SoundHandle fake = scene.musicHandle();
+    CHECK(fake != own);
+    title.mixed(kSettleFrames);
+    CHECK(title.listen() == kTone);
+    // Each goes on from where it had come to: nothing opened, started or rewound.
+    CHECK(title.player.voiceCount() == 2);
+    CHECK(title.player.isPlaying(own));
+    CHECK(title.tracks.opened.size() == 1);
+    CHECK(title.tracks.counts.at("fake")->rewinds == 0);
+
+    // Back to Dark Legacy's while the options are open: the voice it left is heard again.
+    scene.step(1, MenuInput{.start = true});
+    scene.step(1, MenuInput{.down = true});
+    scene.step(1, MenuInput{.select = true});
+    REQUIRE(scene.optionsOpen());
+    title.choose(kDarkLegacySoundtrack);
+    scene.step(1, MenuInput{});
+    CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
+    CHECK(scene.musicHandle() == own);
+    CHECK(title.player.isPlaying(fake));
+    CHECK(title.tracks.opened.size() == 1);
+}
+
+TEST_CASE("music that will not open leaves Dark Legacy's heard and is not asked for again when "
+          "the title reopens",
+          "[game][title][title-music][assets]") {
+    MusicFixture title("fake");
+    title.tracks.refused = "fake";
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    CHECK(title.tracks.opened == std::vector<std::string>{"fake"});
+    CHECK(title.player.voiceCount() == 1);
+    CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
+    CHECK(scene.musicPlaying());
+    CHECK(title.mixed(kListenFrames) ==
+          selectMusicAlone(title.context.unpackedRoot, kListenFrames));
+    scene.close();
+    REQUIRE(scene.open(title.device, title.context));
+    CHECK(title.tracks.titleAsks == 2);
+    CHECK(title.tracks.opened == std::vector<std::string>{"fake"});
+    CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
+    // The choice is kept.
+    CHECK(title.base.config.audio.soundtrackFor(kDarkLegacySoundtrack) == "fake");
+}
+
+TEST_CASE("each opening of the title starts every soundtrack's music again, and closing it stops "
+          "them all",
+          "[game][title][title-music][assets]") {
+    MusicFixture title("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    const SoundHandle first = scene.musicHandle();
+    const auto firstTrack = title.tracks.counts.at("fake");
+    scene.close();
+    CHECK_FALSE(scene.musicPlaying());
+    CHECK_FALSE(title.player.isPlaying(first));
+    title.mixed(kSettleFrames);
+    CHECK(title.player.voiceCount() == 0);
+
+    REQUIRE(scene.open(title.device, title.context));
+    CHECK(title.tracks.opened == std::vector<std::string>{"fake", "fake"});
+    CHECK(title.tracks.counts.at("fake") != firstTrack);
+    CHECK(scene.musicHandle() != first);
+    CHECK(title.player.voiceCount() == 2);
+    CHECK(scene.soundtrackHeard() == "fake");
+}
+
+TEST_CASE("the title hands the music heard to character selection and stops the rest",
+          "[game][title][title-music][assets]") {
+    MusicFixture title("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    const SoundHandle heard = scene.musicHandle();
+    scene.releaseMusic();
+    CHECK(scene.musicHandle() == kNoSound);
+    CHECK_FALSE(scene.musicPlaying());
+    scene.close();
+    CHECK(title.player.isPlaying(heard));
+    title.mixed(kSettleFrames);
+    CHECK(title.player.voiceCount() == 1);
+    CHECK(title.listen() == kTone);
+    title.player.stop(heard);
 }
 
 } // namespace

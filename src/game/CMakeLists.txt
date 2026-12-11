@@ -385,6 +385,7 @@ add_library(game STATIC
     level/LevelMusic.h
     level/LevelMusic.cpp
     audio/LevelSoundscape.cpp
+    audio/MenuMusic.cpp
     audio/VoiceQueue.cpp
     effects/EffectTrees.h
     effects/ThermalTextures.h

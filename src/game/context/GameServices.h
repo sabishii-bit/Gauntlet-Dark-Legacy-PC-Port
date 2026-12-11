@@ -13,6 +13,7 @@
 
 namespace gdl::game {
 
+class LevelSoundtracks;
 class ShopStyles;
 class TitleBackdrops;
 
@@ -32,6 +33,9 @@ struct GameServices {
     ShopStyles* shopStyles = nullptr;
     /** The backgrounds the title may be drawn on besides Dark Legacy's; none without. */
     TitleBackdrops* titleBackdrops = nullptr;
+    /** The soundtracks the title's and character selection's music may come from besides Dark
+     * Legacy's; none without. */
+    LevelSoundtracks* soundtracks = nullptr;
     std::filesystem::path unpackedRoot;
 
     /** The view a screen reads before it is first opened: nothing set. */

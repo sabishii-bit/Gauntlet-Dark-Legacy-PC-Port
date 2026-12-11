@@ -3,11 +3,17 @@
 #include <algorithm>
 #include <exception>
 #include <format>
+#include <memory>
+#include <optional>
+#include <utility>
 
+#include "engine/audio/SoundClip.h"
+#include "engine/audio/StreamSource.h"
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 #include "engine/platform/Paths.h"
 
+#include "game/audio/LevelSoundtracks.h"
 #include "game/config/GameConfig.h"
 #include "game/menu/MainMenuFactory.h"
 #include "game/widgets/TextHighlight.h"
@@ -108,10 +114,7 @@ void TitleScene::close() {
         m_device->waitIdle();
     }
     m_backdrop.close();
-    if (m_services->sounds != nullptr && m_music != kNoSound) {
-        m_services->sounds->stop(m_music);
-    }
-    m_music = kNoSound;
+    m_music.stop(m_services->sounds);
     m_titleMenu.close();
     m_startMenu = false;
     m_quitConfirm = false;
@@ -234,19 +237,57 @@ const Texture* TitleScene::staticTexture(std::string_view name, u32 frame) {
 }
 
 void TitleScene::startMusic() {
-    if (m_services->sounds == nullptr || !m_selectSounds.loaded()) {
+    if (m_services->sounds == nullptr) {
         return;
     }
-    const auto index = m_selectSounds.find(kSoundMusic);
-    if (!index.has_value()) {
-        return;
+    std::optional<SoundSequence> own;
+    if (m_selectSounds.loaded()) {
+        if (const auto index = m_selectSounds.find(kSoundMusic)) {
+            try {
+                own = m_selectSounds.sequence(*index);
+            } catch (const std::exception& e) {
+                log::warn("Title screen: cannot play {}: {}", kSoundMusic, e.what());
+            }
+        }
+    }
+    std::vector<MenuMusic::Track> others = openSoundtracks();
+    try {
+        m_music.start(*m_services->sounds, own ? &*own : nullptr, std::move(others),
+                      configuredSoundtrack());
+    } catch (const std::exception& e) {
+        log::warn("Title screen: cannot play its music: {}", e.what());
+    }
+}
+
+std::vector<MenuMusic::Track> TitleScene::openSoundtracks() {
+    std::vector<MenuMusic::Track> tracks;
+    LevelSoundtracks* soundtracks = m_services->soundtracks;
+    if (soundtracks == nullptr) {
+        return tracks;
     }
     try {
-        m_music =
-            m_services->sounds->play(m_selectSounds.sequence(*index), 1.0f, SoundCategory::Music);
+        for (SoundtrackOffer& offer : soundtracks->titleOffers()) {
+            if (!offer.usable() || m_refusedTracks.contains(offer.id)) {
+                continue;
+            }
+            std::shared_ptr<StreamSource> stream;
+            try {
+                stream = soundtracks->openTitle(offer.id);
+            } catch (const std::exception& e) {
+                log::warn("Title screen: the {} main menu music: {}", offer.id, e.what());
+            }
+            if (stream == nullptr) {
+                // Its opener has said why; an attract loop left running asks it no more.
+                m_refusedTracks.insert(offer.id);
+                continue;
+            }
+            tracks.push_back({.id = std::move(offer.id), .stream = std::move(stream)});
+        }
     } catch (const std::exception& e) {
-        log::warn("Title screen: cannot play {}: {}", kSoundMusic, e.what());
+        log::warn("Title screen: the soundtracks' main menu music could not be looked for: {}",
+                  e.what());
     }
+    return tracks;
 }
 
 void TitleScene::playMenuSound(std::string_view name) {
@@ -265,8 +306,17 @@ void TitleScene::playMenuSound(std::string_view name) {
 }
 
 bool TitleScene::musicPlaying() const {
-    return m_services->sounds != nullptr && m_music != kNoSound &&
-           m_services->sounds->isPlaying(m_music);
+    const SoundHandle heard = m_music.heardHandle();
+    return m_services->sounds != nullptr && heard != kNoSound &&
+           m_services->sounds->isPlaying(heard);
+}
+
+void TitleScene::releaseMusic() {
+    if (m_services->sounds != nullptr) {
+        m_music.handOver(*m_services->sounds);
+    } else {
+        m_music.stop(nullptr);
+    }
 }
 
 TitleOutcome TitleScene::update(f64 deltaSeconds, const MenuInput& input) {
@@ -283,6 +333,10 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
     if (m_backdrop.unsettled(backdrop)) {
         m_device->waitIdle();
         m_backdrop.settle(backdrop, *m_device);
+    }
+    // So is the soundtrack heard, which changes nothing but the voices' volumes.
+    if (m_services->sounds != nullptr) {
+        m_music.choose(*m_services->sounds, configuredSoundtrack());
     }
     m_time += ticks;
     m_glowOpacity = static_cast<u8>(std::min(kFullAlpha, m_time * kFullAlpha / kGlowFadeInTicks));
@@ -458,6 +512,12 @@ std::string_view TitleScene::configuredBackdrop() const {
     return m_services->config != nullptr
                ? std::string_view{m_services->config->display.titleBackdrop}
                : kDarkLegacyTitleBackdrop;
+}
+
+std::string_view TitleScene::configuredSoundtrack() const {
+    return m_services->config != nullptr
+               ? m_services->config->audio.soundtrackFor(kDarkLegacySoundtrack)
+               : kDarkLegacySoundtrack;
 }
 
 TitleBackdropView TitleScene::backdropView() const {

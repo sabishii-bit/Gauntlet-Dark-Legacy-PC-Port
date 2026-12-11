@@ -1,6 +1,9 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
+#include <set>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -18,6 +21,7 @@
 #include "engine/ui/ModelSprite.h"
 #include "engine/ui/TextPainter.h"
 
+#include "game/audio/MenuMusic.h"
 #include "game/context/GameServices.h"
 #include "game/menu/DarkLegacyTitleBackdrop.h"
 #include "game/menu/LiveSettings.h"
@@ -34,8 +38,8 @@ enum class TitleOutcome : u8 { Running, TimedOut, StartGame, Netplay, Quit };
 
 /**
  * The title screen: the backdrop the settings chose (Dark Legacy's logo with its animated glow,
- * unless an expansion offers another), "Press Start", and the Start / Options menus. Runs on the
- * configured tick clock.
+ * unless an expansion offers another), "Press Start", and the Start / Options menus, over the
+ * main menu music of the soundtrack chosen for Dark Legacy. Runs on the configured tick clock.
  */
 class TitleScene {
 public:
@@ -75,10 +79,15 @@ public:
     s32 tickRate() const { return m_tickRate; }
     const MenuScreen& screen() const { return m_screen; }
     u8 glowOpacity() const { return m_glowOpacity; }
+    /** Whether the music heard plays. */
     bool musicPlaying() const;
-    SoundHandle musicHandle() const { return m_music; }
-    /** Relinquish a track successfully adopted by the character-select screen. */
-    void releaseMusic() { m_music = kNoSound; }
+    /** The music heard, for the character-select screen to carry on. */
+    SoundHandle musicHandle() const { return m_music.heardHandle(); }
+    /** Gives the music heard up to the character-select screen that adopted it, stopping the
+     * rest. */
+    void releaseMusic();
+    /** The soundtrack whose main menu music is heard; empty while none is. */
+    std::string_view soundtrackHeard() const { return m_music.heard(); }
     bool arrowBound() const { return m_arrow.bound(); }
 
 private:
@@ -92,11 +101,17 @@ private:
     TitleBackdropView backdropView() const;
     /** The backdrop the settings name; Dark Legacy's without them. */
     std::string_view configuredBackdrop() const;
+    /** The soundtrack the settings chose for Dark Legacy, whose main menu music the title plays;
+     * Dark Legacy's without them. */
+    std::string_view configuredSoundtrack() const;
     void openTitleMenu(bool startMenu = false);
     void openQuitConfirm();
     void openOptionsMenu();
     void closeOptionsMenu();
     void startMusic();
+    /** Every other usable soundtrack's main menu music, whichever is chosen, so that a choice made
+     * in the options is heard from where the music has come to. */
+    std::vector<MenuMusic::Track> openSoundtracks();
     void playMenuSound(std::string_view name);
     std::string_view text(std::string_view id) const;
 
@@ -118,7 +133,10 @@ private:
     ModelSprite m_arrow;
     SoundSet m_commonSounds;
     SoundSet m_selectSounds;
-    SoundHandle m_music = kNoSound;
+    MenuMusic m_music; ///< Dark Legacy's music beside every other soundtrack's main menu music
+    /** The soundtracks whose main menu music would not open: not asked again while the game
+     * runs. */
+    std::set<std::string, std::less<>> m_refusedTracks;
     BitmapFont m_font32;
     TextPainter m_text;
     Canvas m_canvas;

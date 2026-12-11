@@ -371,6 +371,7 @@ add_executable(tests
     game/party/PojoVoiceTests.cpp
     game/level/LevelMusicTests.cpp
     game/audio/LevelSoundscapeTests.cpp
+    game/audio/MenuMusicTests.cpp
     game/audio/VoiceQueueTests.cpp
     game/tower/HintMenuTests.cpp
     game/level/CodePlacedSpecialsTests.cpp
