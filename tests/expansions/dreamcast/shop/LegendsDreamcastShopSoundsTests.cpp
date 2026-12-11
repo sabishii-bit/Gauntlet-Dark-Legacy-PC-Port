@@ -114,8 +114,8 @@ TEST_CASE("every sound the Dreamcast shop says is on the disc, in its own bank",
         CHECK(disc.namedToken(std::format("S_SHOP_{}", realm)).has_value());
         CHECK(disc.namedToken(std::format("S_TALLYSFX{}", realm)).has_value());
     }
-    for (const ShopCue cue :
-         {ShopCue::CursorNext, ShopCue::CursorPrevious, ShopCue::Bought, ShopCue::Refused}) {
+    for (const ShopCue cue : {ShopCue::CursorNext, ShopCue::CursorPrevious, ShopCue::Bought,
+                              ShopCue::Sold, ShopCue::Refused}) {
         const auto token = disc.namedToken(*Sounds::cueSound(cue));
         REQUIRE(token);
         CHECK((*token >> 16U) == 0); // COMMON

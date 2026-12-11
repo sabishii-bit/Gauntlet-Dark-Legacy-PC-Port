@@ -12,6 +12,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/assets/BitmapFont.h"
 #include "engine/assets/StringTable.h"
@@ -19,6 +20,7 @@
 #include "engine/io/File.h"
 
 #include "FakeRenderDevice.h"
+#include "MenuPresses.h"
 #include "RecordedQuads.h"
 #include "TestSupport.h"
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
@@ -1109,6 +1111,82 @@ TEST_CASE("the row under a Dreamcast cursor tells what it sells for, and the mou
     f.scene.update(0, press);
     CHECK(lane.member.save.progress().inventory.keys == keys - 1);
     CHECK(lane.member.save.gold == gold + items[2].price * 3 / 4);
+}
+
+TEST_CASE("a Dreamcast seat sells on every input at once, never waiting on a list it does not see",
+          "[legends][dreamcast-shop-look][input][mouse][assets]") {
+    // Right and left steer the Dreamcast's list, as Dark Legacy's do.
+    CHECK_FALSE(Look{}.tradesSideways());
+    enum class Sale : u8 { Key, Pad, RightClick, Figure };
+    const Sale sale = GENERATE(Sale::Key, Sale::Pad, Sale::RightClick, Sale::Figure);
+    CAPTURE(static_cast<s32>(sale));
+    Fixture f;
+    CharacterSave seller;
+    seller.name = "LOOKS";
+    seller.progress().inventory.addKeys(2);
+    seller.progress().inventory.addPotions(1, 1);
+    const std::array<PartyMember, 1> members{{{0, seller}}};
+    const std::array<LevelResults, 1> gains{{{0, {0, 0, 0}}}};
+    REQUIRE(f.scene.open(f.device, f.context, members, gains, {1000, 100, 1000}, "G1",
+                         ShopVisit::Shop));
+    REQUIRE(f.scene.lookId() == kLegendsDreamcastHudStyle);
+    using Way = test::MenuPresses::Way;
+    test::MenuPresses hands{sale == Sale::Pad ? test::MenuPresses::Device::Dpad
+                                              : test::MenuPresses::Device::Keyboard};
+    const auto press = [&](std::initializer_list<Way> ways) {
+        ShopSession::Inputs inputs{};
+        inputs[0] = hands.press(f.config, ways);
+        f.scene.update(1.0 / 60, inputs);
+    };
+    const ShopLane& lane = f.scene.session().lanes()[0];
+    const auto& items = f.scene.session().catalog().items();
+    // With no gold only what is held can be chosen: right reaches the keys, down the potion.
+    press({Way::Right});
+    REQUIRE(items[lane.cursor].type == ShopItem::kKey);
+    const usize key = lane.cursor;
+    press({Way::Down});
+    REQUIRE(items[lane.cursor].type == ShopItem::kPotion);
+    f.scene.update(2, {});
+    // Back up to the keys: the Dreamcast's own rows settle within half a second, while Dark
+    // Legacy's list, which this look does not show, scrolls on for longer.
+    press({Way::Up});
+    REQUIRE(lane.cursor == key);
+    f.scene.update(0.5, {});
+    const auto quads = f.frame();
+    // A sale nobody pressed on this screen still waits for that list, as Dark Legacy's own do.
+    ShopSession::Inputs waiting{};
+    waiting[0].back = true;
+    f.scene.update(0, waiting);
+    REQUIRE(lane.member.save.progress().inventory.keys == 2);
+    // This seat's own press sells at once, however it is made.
+    MenuInput own =
+        hands.press(f.config, {},
+                    sale == Sale::Key || sale == Sale::Pad ? test::MenuPresses::Button::Sell
+                                                           : test::MenuPresses::Button::None);
+    if (sale == Sale::RightClick) {
+        // Anywhere on the row's plate.
+        own.pointer = Vec2{static_cast<f32>(Look::kColumnX[0] + 60),
+                           static_cast<f32>(Look::kFirstRowY + (2 * Look::kRowPitch) + 10)};
+        own.pointerBack = true;
+    } else if (sale == Sale::Figure) {
+        // What the key sells for, at the plate's right under its price.
+        std::vector<const test::Quad*> plates;
+        for (const test::Quad& quad : quads) {
+            if (showsPlate(quad) && quad.area.x == 0) {
+                plates.push_back(&quad);
+            }
+        }
+        REQUIRE(plates.size() > 3);
+        const f32 rowY = plates[0]->area.y + static_cast<f32>(2 * Look::kRowPitch);
+        own.pointer = Vec2{static_cast<f32>(Look::kColumnX[0]) + Look::kRowRight - 3,
+                           rowY + Look::kSaleTop + 5};
+        own.pointerPressed = true;
+    }
+    ShopSession::Inputs inputs{};
+    inputs[0] = own;
+    f.scene.update(0, inputs);
+    CHECK(lane.member.save.progress().inventory.keys == 1);
+    CHECK(lane.member.save.gold == items[key].price * 3 / 4);
 }
 
 TEST_CASE("the Dreamcast tally's and banner's letters are white, as opaque as they cover",
