@@ -11,6 +11,7 @@
 
 #include "engine/assets/StringTable.h"
 #include "engine/audio/StreamSource.h"
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
 
 #include "LogCapture.h"
@@ -47,6 +48,35 @@ void n64MapAt(const std::filesystem::path& install) {
 void dreamcastMapAt(const std::filesystem::path& install) {
     fixture(install / "dreamcast/extracted/native/levels/levelt1/worlds.rom");
     fixture(install / "dreamcast/extracted/native/levels/levelt1/objects.rom");
+}
+
+/** A Dreamcast extraction's world data naming the stream `tower` for its Tower, LEVL t1's AUDS 0,
+ * as dreamcastLegendsMusic reads it, and a file of that stream's name that is no stream. */
+void dreamcastTowerStreamAt(const std::filesystem::path& install) {
+    constexpr usize kDirectory = 212; // two sections: AUDS at 8, LEVL at 68
+    std::vector<u8> bytes(kDirectory + 24);
+    const auto put = [&](usize at, u32 value) {
+        for (usize i = 0; i < 4; ++i) {
+            bytes.at(at + i) = static_cast<u8>(value >> (i * 8));
+        }
+    };
+    put(0, kDirectory);
+    put(4, 2);
+    put(kDirectory, 0x41554453U); // AUDS
+    put(kDirectory + 4, 8);
+    put(kDirectory + 8, 1);
+    put(kDirectory + 12, 0x4c45564cU); // LEVL
+    put(kDirectory + 16, 68);
+    put(kDirectory + 20, 1);
+    const std::string_view stream = "tower";
+    std::ranges::copy(stream, bytes.begin() + 8 + 24); // the sound's stream name
+    put(8 + 40, 1);                                    // one music area
+    bytes[68 + 8] = 't';                               // the level's code; its slot, +74, is 0
+    bytes[68 + 9] = '1';
+    const auto extracted = install / "dreamcast/extracted";
+    std::filesystem::create_directories(extracted / "native/worlddata");
+    writeFile(extracted / "native/worlddata/tower.wad", bytes);
+    fixture(extracted / "disc/AUDIO/STREAMS/TOWER.STR");
 }
 
 const SoundtrackOffer& offerOf(const std::vector<SoundtrackOffer>& offers, std::string_view id) {
@@ -256,6 +286,120 @@ TEST_CASE("a track that was never expected opens as nothing without a word, and 
     // The stream says what it found wrong, and the soundtrack what is heard in its place.
     REQUIRE_FALSE(said.warnings.empty());
     CHECK(said.warnings.back().contains("playing the level's own"));
+}
+
+TEST_CASE("the main menu's Legends soundtracks are offered, installed or not, the Dreamcast's "
+          "where its Tower's stream is found",
+          "[legends][legends-soundtracks]") {
+    const auto install = test::scratchDirectory("legends-soundtracks-title");
+    const LegendsSoundtrackRoots roots = rootsOf(install);
+    const auto title = [&](std::string_view id) {
+        return offerOf(legendsTitleSoundtracks(roots), id);
+    };
+    const auto offers = legendsTitleSoundtracks(roots);
+    REQUIRE(offers.size() == 2);
+    CHECK(offers[0].id == kLegendsN64Soundtrack);
+    CHECK(offers[0].label == kLegendsN64SoundtrackLabel);
+    CHECK(offers[1].id == kLegendsDreamcastSoundtrack);
+    CHECK(offers[1].label == kLegendsDreamcastSoundtrackLabel);
+    for (const SoundtrackOffer& offer : offers) {
+        CAPTURE(offer.id);
+        CHECK_FALSE(offer.installed);
+        CHECK_FALSE(offer.hasTrack);
+    }
+    // The N64's menu song is one of its bank's: there wherever its music is, in a build that
+    // sequences it.
+    n64MapAt(install);
+    CHECK_FALSE(title(kLegendsN64Soundtrack).installed);
+    for (const std::string_view file :
+         {"gauntlet.proj", "gauntlet.pool", "gauntlet.sdir", "gauntlet.samp"}) {
+        fixture(install / "n64/extracted/audio" / file);
+    }
+    const bool sequenced = GDL_LEGENDS_AUDIO != 0;
+    CHECK(title(kLegendsN64Soundtrack).installed == sequenced);
+    CHECK(title(kLegendsN64Soundtrack).hasTrack == sequenced);
+    // The Dreamcast's is installed with its maps, and its menu music is its Tower's stream: none
+    // here yet, where no level in particular would count it as having one.
+    dreamcastMapAt(install);
+    CHECK(title(kLegendsDreamcastSoundtrack).installed);
+    CHECK_FALSE(title(kLegendsDreamcastSoundtrack).hasTrack);
+    CHECK(offerOf(legendsSoundtracks({}, roots), kLegendsDreamcastSoundtrack).hasTrack);
+    dreamcastTowerStreamAt(install);
+    CHECK(title(kLegendsDreamcastSoundtrack).hasTrack);
+    CHECK(title(kLegendsN64Soundtrack).hasTrack == sequenced);
+}
+
+TEST_CASE("a main menu track never expected opens as nothing without a word, and one that should "
+          "says why it does not",
+          "[legends][legends-soundtracks]") {
+    const auto install = test::scratchDirectory("legends-soundtracks-title-open");
+    const LegendsSoundtrackRoots roots = rootsOf(install);
+    n64MapAt(install);
+    dreamcastMapAt(install);
+    const auto quiet = test::logWhile([&] {
+        CHECK(openLegendsTitleSoundtrack("future", roots) == nullptr); // no such soundtrack
+        CHECK(openLegendsTitleSoundtrack(kDarkLegacySoundtrack, roots) == nullptr);
+        // The Dreamcast's records name no Tower stream here.
+        CHECK(openLegendsTitleSoundtrack(kLegendsDreamcastSoundtrack, roots) == nullptr);
+    });
+    CHECK(quiet.failure == nullptr);
+    CHECK(quiet.warnings.empty());
+    // The N64's menu song is its bank's, and the bank is not here to play it.
+    const auto said = test::logWhile(
+        [&] { CHECK(openLegendsTitleSoundtrack(kLegendsN64Soundtrack, roots) == nullptr); });
+    CHECK(said.failure == nullptr);
+    REQUIRE_FALSE(said.warnings.empty());
+    CHECK(said.warnings.back().contains("n64 main menu music"));
+    CHECK(said.warnings.back().contains("playing Dark Legacy's"));
+    // The Dreamcast's Tower stream is named and found, and is no stream.
+    dreamcastTowerStreamAt(install);
+    const auto unread = test::logWhile(
+        [&] { CHECK(openLegendsTitleSoundtrack(kLegendsDreamcastSoundtrack, roots) == nullptr); });
+    CHECK(unread.failure == nullptr);
+    // The stream says what it found wrong, and the soundtrack what is heard in its place.
+    REQUIRE_FALSE(unread.warnings.empty());
+    CHECK(unread.warnings.back().contains("dreamcast main menu music"));
+    CHECK(unread.warnings.back().contains("playing Dark Legacy's"));
+}
+
+TEST_CASE("the player's own Legends extractions give their main menu music",
+          "[legends][legends-soundtracks][assets]") {
+    const auto assets = test::dataDirectory().parent_path() / "assets";
+    const LegendsSoundtrackRoots roots{.assetRoot = assets / "GUNE5D/Gauntlet",
+                                       .executableDirectory = assets,
+                                       .workingDirectory = assets};
+    const auto offers = legendsTitleSoundtracks(roots);
+    const SoundtrackOffer& n64 = offerOf(offers, kLegendsN64Soundtrack);
+    const SoundtrackOffer& dreamcast = offerOf(offers, kLegendsDreamcastSoundtrack);
+    if (!n64.installed && !dreamcast.installed) {
+        SKIP("No Legends extraction is installed");
+    }
+    const auto opens = [&](std::string_view id) {
+        const auto began = std::chrono::steady_clock::now();
+        const auto track = openLegendsTitleSoundtrack(id, roots);
+        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - began);
+        INFO(std::format("{} main menu music opened in {} ms", id, took.count()));
+        REQUIRE(track != nullptr);
+        CHECK(track->desc().sampleRate > 0);
+        CHECK(track->desc().channels > 0);
+        std::vector<f32> heard;
+        CHECK(track->read(heard, 1024));
+        CHECK_FALSE(heard.empty());
+        return took.count();
+    };
+    if (dreamcast.installed) {
+        CHECK(dreamcast.hasTrack);
+        opens(kLegendsDreamcastSoundtrack);
+    }
+    if (n64.installed) {
+        CHECK(n64.hasTrack);
+        // Its loudness is measured at the first open alone; every title opening after pays the
+        // open.
+        const auto first = opens(kLegendsN64Soundtrack);
+        const auto again = opens(kLegendsN64Soundtrack);
+        WARN(std::format("N64 main menu song: {} ms measured, {} ms after", first, again));
+    }
 }
 
 TEST_CASE("the player's own Legends extractions give their stages' tracks to Dark Legacy's levels",

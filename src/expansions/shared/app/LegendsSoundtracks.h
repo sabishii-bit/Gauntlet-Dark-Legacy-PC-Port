@@ -68,6 +68,19 @@ std::vector<SoundtrackOffer> legendsStageSoundtracks(LegendsPlatform platform,
                                                      std::string_view stage,
                                                      const LegendsSoundtrackRoots& roots);
 
+/** Both Legends soundtracks, N64 then Dreamcast, as they stand for Dark Legacy's main menu:
+ * each installed as for the levels; the N64's has its main menu song wherever its music is
+ * installed, the Dreamcast's where the stream of its Tower, which its main menu plays, is
+ * found. Looked for afresh at each ask; one soundtrack's fault hides no other. */
+std::vector<SoundtrackOffer> legendsTitleSoundtracks(const LegendsSoundtrackRoots& roots);
+
+/** Legends soundtrack `id`'s main menu music, ready to loop at the loudness Legends music is
+ * given in its own levels: the N64's main menu song (kLegendsN64MenuSong), the Dreamcast's
+ * Tower stream. Null when it has none, and, with one warning saying why, when music that should
+ * open does not: Dark Legacy's is heard then. */
+std::shared_ptr<StreamSource> openLegendsTitleSoundtrack(std::string_view id,
+                                                         const LegendsSoundtrackRoots& roots);
+
 /** Legends soundtrack `id`'s track for Dark Legacy's `level`, ready to loop at the loudness
  * Legends music is given in its own levels; null when it has none, and, with one warning
  * saying why, when a track that should open does not: the level's own music is heard then. */

@@ -38,8 +38,8 @@ struct SoundtrackChoices {
     std::vector<SoundtrackOffer> offers;
 };
 
-/** The soundtracks the optional expansions offer for Dark Legacy's levels, and their tracks.
- * Nothing is looked for until asked. */
+/** The soundtracks the optional expansions offer for Dark Legacy's levels and its main menu,
+ * and their tracks. Nothing is looked for until asked. */
 class LevelSoundtracks {
 public:
     virtual ~LevelSoundtracks() = default;
@@ -51,6 +51,14 @@ public:
      * null, with one log line from the opener when a track that should open does not, when it
      * has none. */
     virtual std::shared_ptr<StreamSource> open(std::string_view id, std::string_view level) = 0;
+    /** The soundtracks besides Dark Legacy's own offered for the main menu, installed or not,
+     * in the order the menu lists them; each has a track where its main menu music is found.
+     * Each ask looks on disk afresh. */
+    virtual std::vector<SoundtrackOffer> titleOffers() = 0;
+    /** Soundtrack `id`'s main menu music, ready to loop from its start at its own loudness;
+     * null when it has none, with one log line from the opener when one that should open does
+     * not. */
+    virtual std::shared_ptr<StreamSource> openTitle(std::string_view id) = 0;
 };
 
 } // namespace gdl::game

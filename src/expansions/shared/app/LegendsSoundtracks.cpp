@@ -4,6 +4,7 @@
 #include <array>
 #include <cctype>
 #include <exception>
+#include <format>
 #include <map>
 #include <system_error>
 #include <utility>
@@ -40,6 +41,9 @@ constexpr std::array<N64Stage, 34> kN64Stages{{
 /** Dark Legacy's tower, and the Dreamcast's by its own code. */
 constexpr std::string_view kTowerLevel = "L1";
 constexpr std::string_view kDreamcastTower = "levelt1";
+/** The Dreamcast stage whose stream its main menu plays: 1ST_READ.BIN's main menu (FUN_8c09c960,
+ * 8c09c9b0) starts the stream "tower" by name, the one tower.wad's LEVL t1 names in AUDS 0. */
+constexpr std::string_view kDreamcastMenuStage = kDreamcastTower;
 constexpr std::string_view kDreamcastLevelPrefix = "level";
 /** The Dreamcast levels whose codes are Dark Legacy's but whose stages are not. */
 constexpr std::array<std::string_view, 1> kDreamcastOthers{"H4"};
@@ -158,6 +162,57 @@ std::shared_ptr<StreamSource> n64Track(const std::filesystem::path& levels, u16 
                                       known->second);
 }
 
+/** The soundtrack's main menu music as it stands: the N64's is a song of its bank, there
+ * wherever its music is; the Dreamcast's is its menu stage's stream. */
+SoundtrackOffer titleOfferOf(const Soundtrack& soundtrack, const LegendsSoundtrackRoots& roots) {
+    if (soundtrack.platform == LegendsPlatform::N64) {
+        return offerOf(soundtrack, std::nullopt, true, roots);
+    }
+    return offerOf(soundtrack, std::string(kDreamcastMenuStage), false, roots);
+}
+
+/** The soundtrack's track in its installed campaign: the N64's `song`, or the Dreamcast
+ * `stage`'s stream. Null without a word where its platform has none to expect; null with one
+ * warning, naming `what` was opened and what is heard `instead`, when one that should open
+ * does not. */
+std::shared_ptr<StreamSource> openInstalled(const Soundtrack& soundtrack, std::optional<u16> song,
+                                            std::string_view stage,
+                                            const LegendsSoundtrackRoots& roots,
+                                            std::string_view what, std::string_view instead) {
+    std::string cause = "its music is not installed";
+    try {
+        const auto maps = mapsOf(soundtrack.platform, roots);
+        if (!maps.empty()) {
+            const std::filesystem::path levels = levelsFolder(maps);
+            if (soundtrack.platform == LegendsPlatform::N64) {
+                if (!song) {
+                    return nullptr;
+                }
+                if (auto track = n64Track(levels, *song)) {
+                    return track;
+                }
+                cause = "its song needs the complete, unchanged US audio bank and a build that "
+                        "plays it";
+            } else {
+                const auto file = dreamcastTrack(levels, stage);
+                if (!file) {
+                    return nullptr;
+                }
+                auto stream = std::make_shared<DreamcastStream>();
+                if (stream->open(*file)) {
+                    return stream;
+                }
+                cause = "its stream could not be read";
+            }
+        }
+    } catch (const std::exception& error) {
+        cause = error.what();
+    }
+    log::warn("Soundtrack: the {} {} could not be opened ({}); playing {}", soundtrack.id, what,
+              cause, instead);
+    return nullptr;
+}
+
 } // namespace
 
 std::optional<std::string> legendsStageOf(LegendsPlatform platform, std::string_view level) {
@@ -243,6 +298,25 @@ std::vector<SoundtrackOffer> legendsStageSoundtracks(LegendsPlatform platform,
     return offers;
 }
 
+std::vector<SoundtrackOffer> legendsTitleSoundtracks(const LegendsSoundtrackRoots& roots) {
+    std::vector<SoundtrackOffer> offers;
+    offers.reserve(kSoundtracks.size());
+    for (const Soundtrack& soundtrack : kSoundtracks) {
+        offers.push_back(titleOfferOf(soundtrack, roots));
+    }
+    return offers;
+}
+
+std::shared_ptr<StreamSource> openLegendsTitleSoundtrack(std::string_view id,
+                                                         const LegendsSoundtrackRoots& roots) {
+    const Soundtrack* soundtrack = soundtrackOf(id);
+    if (soundtrack == nullptr) {
+        return nullptr; // no such soundtrack: nothing was expected
+    }
+    return openInstalled(*soundtrack, kLegendsN64MenuSong, kDreamcastMenuStage, roots,
+                         "main menu music", "Dark Legacy's");
+}
+
 std::shared_ptr<StreamSource> openLegendsSoundtrack(std::string_view id, std::string_view level,
                                                     const LegendsSoundtrackRoots& roots) {
     const Soundtrack* soundtrack = soundtrackOf(id);
@@ -251,39 +325,10 @@ std::shared_ptr<StreamSource> openLegendsSoundtrack(std::string_view id, std::st
     if (!stage) {
         return nullptr; // no such soundtrack, or no such stage in it: nothing was expected
     }
-    std::string cause = "its music is not installed";
-    try {
-        const auto maps = mapsOf(soundtrack->platform, roots);
-        if (!maps.empty()) {
-            const std::filesystem::path levels = levelsFolder(maps);
-            if (soundtrack->platform == LegendsPlatform::N64) {
-                const auto song = legendsN64SongForLevel(*stage);
-                if (!song) {
-                    return nullptr;
-                }
-                if (auto track = n64Track(levels, *song)) {
-                    return track;
-                }
-                cause = "its song needs the complete, unchanged US audio bank and a build that "
-                        "plays it";
-            } else {
-                const auto file = dreamcastTrack(levels, *stage);
-                if (!file) {
-                    return nullptr;
-                }
-                auto stream = std::make_shared<DreamcastStream>();
-                if (stream->open(*file)) {
-                    return stream;
-                }
-                cause = "its stream could not be read";
-            }
-        }
-    } catch (const std::exception& error) {
-        cause = error.what();
-    }
-    log::warn("Soundtrack: the {} track for {} could not be opened ({}); playing the level's own",
-              id, level, cause);
-    return nullptr;
+    const auto song = soundtrack->platform == LegendsPlatform::N64 ? legendsN64SongForLevel(*stage)
+                                                                   : std::optional<u16>{};
+    return openInstalled(*soundtrack, song, *stage, roots, std::format("track for {}", level),
+                         "the level's own");
 }
 
 } // namespace gdl::game

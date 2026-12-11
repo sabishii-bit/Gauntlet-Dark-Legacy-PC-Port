@@ -61,6 +61,8 @@ public:
         }
         return std::make_shared<ToneTrack>();
     }
+    std::vector<SoundtrackOffer> titleOffers() override { return {}; }
+    std::shared_ptr<StreamSource> openTitle(std::string_view /*id*/) override { return nullptr; }
 
     std::vector<std::pair<std::string, std::string>> asked;
     std::string without; ///< the level `fake` has no track for

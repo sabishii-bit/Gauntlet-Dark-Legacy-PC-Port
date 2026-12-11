@@ -12,6 +12,11 @@ namespace gdl {
  * 10), and PlaySong (e000cf28) keeps the token's low ten bits. */
 inline constexpr u16 kLegendsN64EndingSong = 0x201c & 0x3ff;
 
+/** The main menu's song, LOOPING_TITS: game.bin e0043970, the game-main state machine's
+ * (FUN_e0042614) main menu state 8, sub-state 1, plays token 0x2010, and PlaySong keeps its
+ * low ten bits. */
+inline constexpr u16 kLegendsN64MenuSong = 0x2010 & 0x3ff;
+
 /** Native US Legends level-table routing; null means no authored soundtrack. */
 std::optional<u16> legendsN64SongForLevel(std::string_view directoryName);
 

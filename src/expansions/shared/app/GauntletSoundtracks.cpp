@@ -88,6 +88,14 @@ std::shared_ptr<StreamSource> Gauntlet::SoundtrackRouting::open(std::string_view
     return openLegendsSoundtrack(id, level, soundtrackRoots(m_game.m_options.unpackedDirectory));
 }
 
+std::vector<SoundtrackOffer> Gauntlet::SoundtrackRouting::titleOffers() {
+    return legendsTitleSoundtracks(soundtrackRoots(m_game.m_options.unpackedDirectory));
+}
+
+std::shared_ptr<StreamSource> Gauntlet::SoundtrackRouting::openTitle(std::string_view id) {
+    return openLegendsTitleSoundtrack(id, soundtrackRoots(m_game.m_options.unpackedDirectory));
+}
+
 SoundtrackChoices Gauntlet::SettingsRouting::soundtracks() {
     const std::filesystem::path& assetRoot = m_game.m_options.unpackedDirectory;
     const LegendsSoundtrackRoots roots = soundtrackRoots(assetRoot);
@@ -114,10 +122,11 @@ SoundtrackChoices Gauntlet::SettingsRouting::soundtracks() {
         for (SoundtrackOffer& offer : others) {
             offer.hasTrack = false;
         }
+    } else if (playing) {
+        others = legendsSoundtracks(m_game.m_play->world.ref().name, roots);
     } else {
-        others = legendsSoundtracks(playing ? std::string_view{m_game.m_play->world.ref().name}
-                                            : std::string_view{},
-                                    roots);
+        // The title's options: a soundtrack is heard there where its main menu music is found.
+        others = legendsTitleSoundtracks(roots);
     }
     choices.offers.reserve(others.size() + 1);
     choices.offers.push_back(std::move(darkLegacy));

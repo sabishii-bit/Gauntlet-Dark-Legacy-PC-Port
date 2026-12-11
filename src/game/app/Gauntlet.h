@@ -172,14 +172,16 @@ private:
         Gauntlet& m_game;
         std::vector<TitleBackdropOffer> m_offers; ///< what the last ask found
     };
-    /** The soundtracks the expansions built into the game offer for Dark Legacy's levels, looked
-     * for afresh at each ask where the game's own data is found, and their tracks
-     * (GauntletSoundtracks.cpp). */
+    /** The soundtracks the expansions built into the game offer for Dark Legacy's levels and its
+     * main menu, looked for afresh at each ask where the game's own data is found, and their
+     * tracks (GauntletSoundtracks.cpp). */
     class SoundtrackRouting final : public LevelSoundtracks {
     public:
         explicit SoundtrackRouting(Gauntlet& game) : m_game(game) {}
         std::vector<SoundtrackOffer> offers(std::string_view level) override;
         std::shared_ptr<StreamSource> open(std::string_view id, std::string_view level) override;
+        std::vector<SoundtrackOffer> titleOffers() override;
+        std::shared_ptr<StreamSource> openTitle(std::string_view id) override;
 
     private:
         Gauntlet& m_game;
