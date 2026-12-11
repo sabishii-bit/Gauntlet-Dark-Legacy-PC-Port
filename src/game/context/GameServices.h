@@ -14,6 +14,7 @@
 namespace gdl::game {
 
 class ShopStyles;
+class TitleBackdrops;
 
 /** What every screen reads from the running game: settings, text, the controls' labels, sound,
  * the game's own files and the unpacked data. The game owns one view, and a screen keeps it
@@ -29,6 +30,8 @@ struct GameServices {
     const MechanicCatalog* mechanics = nullptr; ///< what the build lays over play; none without
     /** The looks the results and shop may be drawn in besides Dark Legacy's; none without. */
     ShopStyles* shopStyles = nullptr;
+    /** The backgrounds the title may be drawn on besides Dark Legacy's; none without. */
+    TitleBackdrops* titleBackdrops = nullptr;
     std::filesystem::path unpackedRoot;
 
     /** The view a screen reads before it is first opened: nothing set. */

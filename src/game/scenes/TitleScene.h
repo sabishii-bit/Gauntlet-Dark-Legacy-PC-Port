@@ -23,6 +23,7 @@
 #include "game/menu/LiveSettings.h"
 #include "game/menu/SettingsMenu.h"
 #include "game/menu/TitleBackdrop.h"
+#include "game/menu/TitleBackdropSlot.h"
 #include "game/widgets/BurnDialogueScroll.h"
 #include "game/widgets/MenuInput.h"
 #include "game/widgets/OptionMenu.h"
@@ -32,8 +33,9 @@ namespace gdl::game {
 enum class TitleOutcome : u8 { Running, TimedOut, StartGame, Netplay, Quit };
 
 /**
- * The title screen: its backdrop (Dark Legacy's logo with its animated glow), "Press Start", and
- * the Start / Options menus. Runs on the configured tick clock.
+ * The title screen: the backdrop the settings chose (Dark Legacy's logo with its animated glow,
+ * unless an expansion offers another), "Press Start", and the Start / Options menus. Runs on the
+ * configured tick clock.
  */
 class TitleScene {
 public:
@@ -88,6 +90,8 @@ private:
     void drawGlowText(s32 x, s32 y, std::string_view label);
     /** What the backdrop reads of the title this frame. */
     TitleBackdropView backdropView() const;
+    /** The backdrop the settings name; Dark Legacy's without them. */
+    std::string_view configuredBackdrop() const;
     void openTitleMenu(bool startMenu = false);
     void openQuitConfirm();
     void openOptionsMenu();
@@ -105,7 +109,8 @@ private:
     LiveSettings* m_liveSettings = nullptr;
     MenuScreen m_screen;
     s32 m_tickRate = 60;
-    DarkLegacyTitleBackdrop m_darkLegacy; ///< Dark Legacy's own backdrop
+    DarkLegacyTitleBackdrop m_darkLegacy; ///< Dark Legacy's own backdrop, held whatever is chosen
+    TitleBackdropSlot m_backdrop; ///< the backdrop drawn: the one chosen, else Dark Legacy's
     TextureSet m_staticTextures;
     TextureSet m_powerupTextures;
     ModelSet m_powerupModels;

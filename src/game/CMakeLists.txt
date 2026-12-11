@@ -75,6 +75,7 @@ add_library(game STATIC
     menu/MainMenuFactory.cpp
     menu/TitleBackdrop.h
     menu/DarkLegacyTitleBackdrop.cpp
+    menu/TitleBackdropSlot.cpp
     menu/SettingsRows.cpp
     widgets/TextHighlight.cpp
     menu/ControlSettings.cpp

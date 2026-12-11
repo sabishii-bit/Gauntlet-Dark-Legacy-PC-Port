@@ -100,6 +100,7 @@ TEST_CASE("a screen not yet opened reads a view with nothing in it",
     CHECK(none.assets == nullptr);
     CHECK(none.levels == nullptr);
     CHECK(none.mechanics == nullptr);
+    CHECK(none.titleBackdrops == nullptr); // the title draws Dark Legacy's backdrop alone
     CHECK(none.unpackedRoot.empty());
 }
 

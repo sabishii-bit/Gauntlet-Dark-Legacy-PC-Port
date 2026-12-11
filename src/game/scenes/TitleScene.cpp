@@ -8,6 +8,7 @@
 #include "engine/core/Types.h"
 #include "engine/platform/Paths.h"
 
+#include "game/config/GameConfig.h"
 #include "game/menu/MainMenuFactory.h"
 #include "game/widgets/TextHighlight.h"
 
@@ -83,6 +84,9 @@ bool TitleScene::open(RenderDevice& device, const GameServices& services, LiveSe
         return false;
     }
     m_device = &device;
+    // With Dark Legacy's chosen nothing is looked for, so the base game never waits on an
+    // expansion's files.
+    m_backdrop.open(m_services->titleBackdrops, configuredBackdrop(), device);
     m_open = true;
     m_ticks.reset();
     m_time = 0;
@@ -98,6 +102,11 @@ bool TitleScene::open(RenderDevice& device, const GameServices& services, LiveSe
 }
 
 void TitleScene::close() {
+    if (m_backdrop.holding() && m_device != nullptr) {
+        // Its last frame may still be drawing: direct backends keep no lease on its pictures.
+        m_device->waitIdle();
+    }
+    m_backdrop.close();
     if (m_services->sounds != nullptr && m_music != kNoSound) {
         m_services->sounds->stop(m_music);
     }
@@ -266,6 +275,13 @@ TitleOutcome TitleScene::update(f64 deltaSeconds, const MenuInput& input) {
 TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
     if (!m_open) {
         return TitleOutcome::Running;
+    }
+    // The backdrop changes only here, between ticks, once the device has finished the frames
+    // that may still draw the one let go: a choice made in the options shows at the next step.
+    const std::string_view backdrop = configuredBackdrop();
+    if (m_backdrop.unsettled(backdrop)) {
+        m_device->waitIdle();
+        m_backdrop.settle(backdrop, *m_device);
     }
     m_time += ticks;
     m_glowOpacity = static_cast<u8>(std::min(kFullAlpha, m_time * kFullAlpha / kGlowFadeInTicks));
@@ -436,6 +452,12 @@ void TitleScene::drawGlowText(s32 x, s32 y, std::string_view label) {
                         OptionMenu::kGlowExpand);
 }
 
+std::string_view TitleScene::configuredBackdrop() const {
+    return m_services->config != nullptr
+               ? std::string_view{m_services->config->display.titleBackdrop}
+               : kDarkLegacyTitleBackdrop;
+}
+
 TitleBackdropView TitleScene::backdropView() const {
     return {.time = m_time,
             .tickRate = m_tickRate,
@@ -449,13 +471,32 @@ void TitleScene::render(RenderDevice& device, const Mat4& frameProjection, f32 f
         return;
     }
     m_fire.prepare(device);
+    m_backdrop.run(m_darkLegacy, [&](TitleBackdrop& backdrop) { backdrop.prepare(device); });
     m_pointerTransform =
         makeVirtualScreenTransform(frameProjection, static_cast<f32>(m_screen.width),
                                    static_cast<f32>(m_screen.height), frameWidth, frameHeight);
+    const TitleBackdropView view = backdropView();
+    // What stands in depth comes before the canvas, whose 2D layers stand in front of it. A
+    // backdrop that throws is retired before it says it covered the frame.
+    const TitleBackdropScene scene{.device = device,
+                                   .frameProjection = frameProjection,
+                                   .frameWidth = frameWidth,
+                                   .frameHeight = frameHeight,
+                                   .screen = m_pointerTransform};
+    bool covered = false;
+    m_backdrop.run(m_darkLegacy,
+                   [&](TitleBackdrop& backdrop) { covered = backdrop.drawScene(scene, view); });
     m_canvas.begin(device, m_pointerTransform);
-    m_canvas.fillScreen(Color::black());
+    if (!covered) {
+        m_canvas.fillScreen(Color::black());
+    }
     TitleBackdropFrame frame{.canvas = m_canvas, .device = device};
-    m_darkLegacy.draw(frame, backdropView());
+    if (!m_backdrop.run(m_darkLegacy,
+                        [&](TitleBackdrop& backdrop) { backdrop.draw(frame, view); })) {
+        // Retired as it drew: black over whatever it left, then Dark Legacy's, in this frame.
+        m_canvas.fillScreen(Color::black());
+        m_darkLegacy.draw(frame, view);
+    }
     if (m_loadingTimer > 0) {
         drawGlowText(kTextCenterX, kTextY, text("title.loading"));
     } else if (!m_titleMenu.isOpen() && !m_optionsMenu.isOpen() && !m_fire.active()) {

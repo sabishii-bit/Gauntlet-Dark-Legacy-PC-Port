@@ -1,7 +1,12 @@
+#include <algorithm>
 #include <filesystem>
+#include <span>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/assets/SoundSet.h"
 #include "engine/assets/StringTable.h"
@@ -9,14 +14,20 @@
 #include "engine/audio/SoundPlayer.h"
 #include "engine/core/Types.h"
 #include "engine/math/Math.h"
+#include "engine/render/RenderTypes.h"
+#include "engine/ui/Canvas.h"
 
+#include "DrawStreamDigest.h"
 #include "FakeGameServices.h"
 #include "FakeRenderDevice.h"
+#include "FakeTitleBackdrops.h"
+#include "LogCapture.h"
 #include "TestSupport.h"
 #include "game/config/GameConfig.h"
 #include "game/context/GameServices.h"
 #include "game/hud/ScriptedControlLabels.h"
 #include "game/menu/MainMenuFactory.h"
+#include "game/menu/TitleBackdrop.h"
 #include "game/scenes/TitleScene.h"
 #include "game/widgets/MenuInput.h"
 
@@ -478,4 +489,241 @@ TEST_CASE("mouse follows Start to Local or Netplay and back preserves title navi
     scene.step(1, back);
     CHECK_FALSE(scene.menuOpen());
 }
+
+/** A title opened on a catalog offering the backdrop `fake`, `chosen` in its settings; the
+ * device's idle waits are noted by each backdrop as it goes. */
+struct BackdropFixture {
+    test::FakeRenderDevice device;
+    Fixture base;
+    test::FakeTitleBackdrops backdrops;
+    GameServices context;
+
+    explicit BackdropFixture(std::string_view chosen) {
+        base.config.display.titleBackdrop = chosen;
+        context = base.context(nullptr); // Resolve SKIP before entering an assertion.
+        context.titleBackdrops = &backdrops;
+        backdrops.offered = {{.id = "fake", .label = "hud.style.fake", .usable = true}};
+        backdrops.idleWaits = &device.idleWaits;
+    }
+};
+
+/** One frame of `scene`: each draw the device was given. */
+std::vector<test::RecordedDraw> frameOf(TitleScene& scene, test::FakeRenderDevice& device) {
+    device.draws.clear();
+    scene.render(device, makeScreenProjection(640.0f, 448.0f), 640.0f, 448.0f);
+    return device.draws;
+}
+
+/** Whether every vertex of `draw` has the colour `color`. */
+bool coloured(const test::RecordedDraw& draw, Color color) {
+    return !draw.vertices.empty() &&
+           std::ranges::all_of(
+               draw.vertices, [&](const ImmediateVertex& vertex) { return vertex.color == color; });
+}
+
+/** Whether `draw` is the black the title lays over the whole frame. */
+bool blackFill(const test::RecordedDraw& draw) {
+    return draw.transform == Mat4{1} && coloured(draw, Color::black()) &&
+           test::minCorner(draw) == Vec2{-1, -1} && test::maxCorner(draw) == Vec2{1, 1};
+}
+
+std::string digestOf(std::span<const test::RecordedDraw> draws) {
+    return test::hexBytes(test::drawStreamDigest(draws));
+}
+
+TEST_CASE("a chosen title backdrop is drawn in place of Dark Legacy's, under the prompt and menus",
+          "[game][title][title-backdrop][assets]") {
+    BackdropFixture chosen("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(chosen.device, chosen.context));
+    REQUIRE(chosen.backdrops.opened == std::vector<std::string>{"fake"});
+    BackdropFixture own(kDarkLegacyTitleBackdrop);
+    TitleScene darkLegacy;
+    REQUIRE(darkLegacy.open(own.device, own.context));
+    CHECK(own.backdrops.asks == 0); // Dark Legacy's own asks the catalog nothing
+
+    for (const MenuInput& input : {MenuInput{}, MenuInput{.start = true}}) {
+        scene.step(30, input);
+        darkLegacy.step(30, input);
+        const auto drawn = frameOf(scene, chosen.device);
+        const auto expected = frameOf(darkLegacy, own.device);
+        // Dark Legacy's frame: the black, the four tiles and the glow, then the rest.
+        REQUIRE(expected.size() > 6);
+        REQUIRE(blackFill(expected.front()));
+        // The backdrop's scene comes before the canvas; standing nothing in depth that covers
+        // the frame, it leaves the title's black first on the canvas, and then draws on it.
+        REQUIRE(drawn.size() > 3);
+        CHECK(coloured(drawn[0], test::FakeTitleBackdrop::kSceneColor));
+        CHECK(blackFill(drawn[1]));
+        CHECK(coloured(drawn[2], test::FakeTitleBackdrop::kCanvasColor));
+        CHECK(digestOf(std::span(drawn).subspan(3)) == digestOf(std::span(expected).subspan(6)));
+    }
+    // It reads the title's clock and its glow's fade.
+    const test::FakeBackdropCall& last = chosen.backdrops.record.calls.back();
+    CHECK(last.part == test::FakeBackdropPart::Draw);
+    CHECK(last.view.time == 60);
+    CHECK(last.view.tickRate == 60);
+    CHECK(last.view.logoOpacity == 255);
+    CHECK_FALSE(last.view.logoHidden);
+    CHECK(chosen.backdrops.record.count("fake", test::FakeBackdropPart::Prepare) == 2);
+    CHECK(chosen.backdrops.record.count("fake", test::FakeBackdropPart::Scene) == 2);
+}
+
+TEST_CASE("a title backdrop reads the title's own tick rate",
+          "[game][title][title-backdrop][assets]") {
+    BackdropFixture chosen("fake");
+    chosen.base.config.timing.tickRate = 120;
+    TitleScene scene;
+    REQUIRE(scene.open(chosen.device, chosen.context));
+    scene.step(7, MenuInput{});
+    frameOf(scene, chosen.device);
+    const test::FakeBackdropCall& last = chosen.backdrops.record.calls.back();
+    CHECK(last.view.time == 7);
+    CHECK(last.view.tickRate == 120);
+}
+
+TEST_CASE("the title follows a backdrop chosen in its options at its next step, once the device "
+          "has idled",
+          "[game][title][title-backdrop][assets]") {
+    BackdropFixture title(kDarkLegacyTitleBackdrop);
+    TitleScene scene;
+    REQUIRE(scene.open(title.device, title.context));
+    scene.step(1, MenuInput{.start = true});
+    scene.step(1, MenuInput{.down = true});
+    scene.step(1, MenuInput{.select = true});
+    REQUIRE(scene.optionsOpen());
+    CHECK(title.backdrops.opened.empty());
+    const u32 waits = title.device.idleWaits;
+
+    // The options save the choice into the game's settings, which the title reads.
+    title.base.config.display.titleBackdrop = "fake";
+    scene.step(1, MenuInput{});
+    CHECK(title.device.idleWaits == waits + 1);
+    CHECK(title.backdrops.opened == std::vector<std::string>{"fake"});
+    // It shows at once round the options' parchment, its logo hidden as Dark Legacy's glow is.
+    const auto drawn = frameOf(scene, title.device);
+    CHECK(std::ranges::any_of(drawn, [](const test::RecordedDraw& draw) {
+        return coloured(draw, test::FakeTitleBackdrop::kCanvasColor);
+    }));
+    CHECK(title.backdrops.record.calls.back().view.logoHidden);
+    REQUIRE(scene.optionsOpen());
+    // A step with the choice standing waits for nothing.
+    scene.step(1, MenuInput{});
+    CHECK(title.device.idleWaits == waits + 1);
+
+    // Back to Dark Legacy's: the backdrop goes once the device has idled.
+    title.base.config.display.titleBackdrop = kDarkLegacyTitleBackdrop;
+    scene.step(1, MenuInput{});
+    CHECK(title.device.idleWaits == waits + 2);
+    CHECK(title.backdrops.record.destroyed() == std::vector<std::string>{"fake"});
+    CHECK(title.backdrops.record.idleWaitsAtLetGo == std::vector<u32>{waits + 2});
+    CHECK(std::ranges::none_of(frameOf(scene, title.device), [](const test::RecordedDraw& draw) {
+        return coloured(draw, test::FakeTitleBackdrop::kCanvasColor);
+    }));
+}
+
+TEST_CASE("without a catalog the title draws a chosen backdrop as Dark Legacy's",
+          "[game][title][title-backdrop][assets]") {
+    BackdropFixture chosen("fake");
+    chosen.context.titleBackdrops = nullptr;
+    TitleScene scene;
+    REQUIRE(scene.open(chosen.device, chosen.context));
+    BackdropFixture own(kDarkLegacyTitleBackdrop);
+    TitleScene darkLegacy;
+    REQUIRE(darkLegacy.open(own.device, own.context));
+    scene.step(30, MenuInput{});
+    darkLegacy.step(30, MenuInput{});
+    CHECK(digestOf(frameOf(scene, chosen.device)) == digestOf(frameOf(darkLegacy, own.device)));
+    CHECK(chosen.backdrops.asks == 0);
+}
+
+TEST_CASE("a title backdrop that throws leaves its frame to Dark Legacy's, and every frame after",
+          "[game][title][title-backdrop][assets]") {
+    const test::FakeBackdropPart part =
+        GENERATE(test::FakeBackdropPart::Prepare, test::FakeBackdropPart::Scene,
+                 test::FakeBackdropPart::Draw);
+    CAPTURE(static_cast<s32>(part));
+    BackdropFixture chosen("fake");
+    chosen.backdrops.throwsIn = part;
+    TitleScene scene;
+    REQUIRE(scene.open(chosen.device, chosen.context));
+    BackdropFixture own(kDarkLegacyTitleBackdrop);
+    TitleScene darkLegacy;
+    REQUIRE(darkLegacy.open(own.device, own.context));
+    scene.step(30, MenuInput{});
+    darkLegacy.step(30, MenuInput{});
+
+    std::vector<test::RecordedDraw> drawn;
+    const std::vector<std::string> warnings =
+        test::warningsWhile([&] { drawn = frameOf(scene, chosen.device); });
+    CHECK(warnings.size() == 1);
+    const auto expected = frameOf(darkLegacy, own.device);
+    if (part == test::FakeBackdropPart::Draw) {
+        // Its scene stood before the canvas; the black covers what it drew, and Dark Legacy's
+        // whole frame follows.
+        REQUIRE(drawn.size() >= expected.size());
+        CHECK(coloured(drawn.front(), test::FakeTitleBackdrop::kSceneColor));
+        const usize tail = expected.size() - 1;
+        CHECK(blackFill(drawn[drawn.size() - tail - 1]));
+        CHECK(digestOf(std::span(drawn).last(tail)) == digestOf(std::span(expected).subspan(1)));
+    } else {
+        // It drew nothing: the frame is Dark Legacy's.
+        CHECK(digestOf(drawn) == digestOf(expected));
+    }
+
+    // The next step lets it go once the device has idled, and opens it no more.
+    const u32 waits = chosen.device.idleWaits;
+    scene.step(1, MenuInput{});
+    darkLegacy.step(1, MenuInput{});
+    CHECK(chosen.device.idleWaits == waits + 1);
+    CHECK(chosen.backdrops.record.destroyed() == std::vector<std::string>{"fake"});
+    CHECK(chosen.backdrops.record.idleWaitsAtLetGo == std::vector<u32>{waits + 1});
+    CHECK(chosen.backdrops.opened == std::vector<std::string>{"fake"});
+    CHECK(digestOf(frameOf(scene, chosen.device)) == digestOf(frameOf(darkLegacy, own.device)));
+    scene.step(1, MenuInput{});
+    CHECK(chosen.device.idleWaits == waits + 1);
+}
+
+TEST_CASE("a title backdrop whose scene covers the frame stands before the canvas with no black "
+          "under it",
+          "[game][title][title-backdrop][assets]") {
+    BackdropFixture chosen("fake");
+    chosen.backdrops.covers = true;
+    TitleScene scene;
+    REQUIRE(scene.open(chosen.device, chosen.context));
+    scene.step(30, MenuInput{});
+    const auto drawn = frameOf(scene, chosen.device);
+    REQUIRE(drawn.size() > 2);
+    // Its scene is drawn through the canvas's own transform onto the frame, before the canvas.
+    CHECK(coloured(drawn[0], test::FakeTitleBackdrop::kSceneColor));
+    CHECK(drawn[0].transform == makeVirtualScreenTransform(makeScreenProjection(640.0f, 448.0f),
+                                                           512.0f, 384.0f, 640.0f, 448.0f));
+    CHECK(coloured(drawn[1], test::FakeTitleBackdrop::kCanvasColor));
+    CHECK(std::ranges::none_of(drawn, blackFill));
+    std::vector<test::FakeBackdropPart> parts;
+    for (const test::FakeBackdropCall& call : chosen.backdrops.record.calls) {
+        parts.push_back(call.part);
+    }
+    CHECK(parts == std::vector{test::FakeBackdropPart::Prepare, test::FakeBackdropPart::Scene,
+                               test::FakeBackdropPart::Draw});
+}
+
+TEST_CASE("closing the title waits for the device before a chosen backdrop goes",
+          "[game][title][title-backdrop][assets]") {
+    BackdropFixture chosen("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(chosen.device, chosen.context));
+    const u32 waits = chosen.device.idleWaits;
+    scene.close();
+    CHECK(chosen.backdrops.record.destroyed() == std::vector<std::string>{"fake"});
+    CHECK(chosen.backdrops.record.idleWaitsAtLetGo == std::vector<u32>{waits + 1});
+    // Dark Legacy's own backdrop holds nothing an expansion lent: its title closes as it did.
+    BackdropFixture own(kDarkLegacyTitleBackdrop);
+    TitleScene darkLegacy;
+    REQUIRE(darkLegacy.open(own.device, own.context));
+    const u32 ownWaits = own.device.idleWaits;
+    darkLegacy.close();
+    CHECK(own.device.idleWaits == ownWaits);
+}
+
 } // namespace

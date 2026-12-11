@@ -237,6 +237,7 @@ add_executable(tests
     DrawStreamDigest.h
     DrawStreamDigestTests.cpp
     FakeHudStyles.h
+    FakeTitleBackdrops.h
     FakeDarkLegacyArt.h
     HudLookScene.h
     engine/core/TypesTests.cpp
@@ -552,6 +553,7 @@ add_executable(tests
     game/widgets/MenuInputTests.cpp
     game/menu/MainMenuFactoryTests.cpp
     game/menu/DarkLegacyTitleBackdropTests.cpp
+    game/menu/TitleBackdropSlotTests.cpp
     game/widgets/OptionMenuTests.cpp
     game/widgets/PointerTargetsTests.cpp
     game/widgets/SceneInputTests.cpp

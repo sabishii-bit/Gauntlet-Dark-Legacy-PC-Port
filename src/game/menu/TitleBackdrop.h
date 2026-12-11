@@ -1,5 +1,8 @@
 #pragma once
 
+#include <memory>
+#include <span>
+#include <string>
 #include <string_view>
 
 #include "engine/core/Types.h"
@@ -53,6 +56,28 @@ public:
     }
     /** Draws the backdrop on the canvas, under the title's prompt, menus and scroll. */
     virtual void draw(TitleBackdropFrame& frame, const TitleBackdropView& view) = 0;
+};
+
+/** A main menu background an optional expansion offers. */
+struct TitleBackdropOffer {
+    std::string id;      ///< as the settings name it; never kDarkLegacyTitleBackdrop
+    std::string label;   ///< the text id of its name
+    bool usable = false; ///< whether this installation holds every file the backdrop needs
+
+    bool operator==(const TitleBackdropOffer&) const = default;
+};
+
+/** The backdrops besides Dark Legacy's that the optional expansions offer the title. Nothing is
+ * looked for until asked. */
+class TitleBackdrops {
+public:
+    virtual ~TitleBackdrops() = default;
+    /** The backdrops offered, usable on this installation or not, in the order the settings
+     * list them; each ask looks on disk afresh. */
+    virtual std::span<const TitleBackdropOffer> offers() = 0;
+    /** Opens backdrop `id`, taking its art now; null, with one log line from the opener, when it
+     * cannot. */
+    virtual std::unique_ptr<TitleBackdrop> open(std::string_view id, RenderDevice& device) = 0;
 };
 
 } // namespace gdl::game
