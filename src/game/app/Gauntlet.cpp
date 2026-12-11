@@ -147,6 +147,7 @@ void Gauntlet::onInit() {
     m_assets = std::make_unique<AssetLocator>(assetDirectory());
     m_services.sounds = m_sounds.get();
     m_services.shopStyles = &m_shopStyles;
+    m_services.titleBackdrops = &m_titleBackdrops;
     m_services.movieMixer = &m_audio->mixer();
     m_services.assets = m_assets.get();
     m_smokeTest.init(renderDevice());

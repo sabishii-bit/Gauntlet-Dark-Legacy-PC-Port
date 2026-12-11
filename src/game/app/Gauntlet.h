@@ -53,6 +53,7 @@
 #include "game/mechanics/MechanicCatalog.h"
 #include "game/menu/LiveSettings.h"
 #include "game/menu/PauseMenu.h"
+#include "game/menu/TitleBackdrop.h"
 #include "game/online/PartyStore.h"
 #include "game/party/PlayInputReader.h"
 #include "game/rollback/SessionInputs.h"
@@ -159,6 +160,18 @@ private:
         Gauntlet& m_game;
         std::vector<ShopStyleOffer> m_offers; ///< what the last ask found
     };
+    /** The main menu backgrounds the expansions built into the game offer, looked for afresh at
+     * each ask where the game's own data is found (GauntletTitle.cpp). */
+    class TitleBackdropRouting final : public TitleBackdrops {
+    public:
+        explicit TitleBackdropRouting(Gauntlet& game) : m_game(game) {}
+        std::span<const TitleBackdropOffer> offers() override;
+        std::unique_ptr<TitleBackdrop> open(std::string_view id, RenderDevice& device) override;
+
+    private:
+        Gauntlet& m_game;
+        std::vector<TitleBackdropOffer> m_offers; ///< what the last ask found
+    };
     /** The soundtracks the expansions built into the game offer for Dark Legacy's levels, looked
      * for afresh at each ask where the game's own data is found, and their tracks
      * (GauntletSoundtracks.cpp). */
@@ -207,6 +220,8 @@ private:
         std::vector<HudStyleOffer> hudStyles() override;
         /** The results and shop looks, as m_shopStyles finds them (GauntletShop.cpp). */
         std::vector<ShopStyleOffer> shopStyles() override;
+        /** The main menu backgrounds, as m_titleBackdrops finds them (GauntletTitle.cpp). */
+        std::vector<TitleBackdropOffer> titleBackdrops() override;
         /** The soundtracks to choose among for the level in play and the game the choice is
          * for: Dark Legacy's own and those m_soundtracks finds, as each stands for the level,
          * or for the stage of a Legends world walked (GauntletSoundtracks.cpp). */
@@ -384,10 +399,11 @@ private:
     std::string m_version;
     RumbleRouting m_rumble{*this}; ///< outlives every scene and online game that rumbles
     UnlockRouting m_unlocks{*this};
-    GatewayRouting m_gateways{*this};       ///< outlives every offline scene that asks it
-    HudRouting m_hudStyles{*this};          ///< outlives every menu and scene that asks it
-    ShopRouting m_shopStyles{*this};        ///< outlives every menu and shop that asks it
-    SoundtrackRouting m_soundtracks{*this}; ///< outlives every menu and scene that asks it
+    GatewayRouting m_gateways{*this};             ///< outlives every offline scene that asks it
+    HudRouting m_hudStyles{*this};                ///< outlives every menu and scene that asks it
+    ShopRouting m_shopStyles{*this};              ///< outlives every menu and shop that asks it
+    TitleBackdropRouting m_titleBackdrops{*this}; ///< outlives every title and menu that asks it
+    SoundtrackRouting m_soundtracks{*this};       ///< outlives every menu and scene that asks it
     PartyRouting m_partyStore{*this};
     SettingsRouting m_liveSettings{*this}; ///< outlives the title and pause menus that edit it
     LabelRouting m_controlLabels{*this};   ///< outlives every screen that shows a prompt

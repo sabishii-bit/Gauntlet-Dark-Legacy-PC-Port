@@ -1092,6 +1092,7 @@ target_sources(tests PRIVATE
     expansions/shared/app/LegendsGatewaysTests.cpp
     expansions/shared/app/LegendsHudStylesTests.cpp
     expansions/shared/app/LegendsSoundtracksTests.cpp
+    expansions/shared/app/LegendsTitleBackdropsTests.cpp
     expansions/shared/app/LegendsWorldMusicTests.cpp
     expansions/shared/app/LegendsTravelTests.cpp
     expansions/shared/audio/RestoredSpeechTests.cpp
