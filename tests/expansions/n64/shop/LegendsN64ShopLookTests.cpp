@@ -873,11 +873,12 @@ TEST_CASE("on Dark Legacy's way out the N64 shop offers its Save and Return, not
 TEST_CASE("the N64 shop buys with right and sells with left, lighting the plate pressed",
           "[legends][n64-shop-look][input][assets]") {
     // Right buys one and left sells one of the item shown, a press at a time (action e0806e44,
-    // FUN_e0812d2c), from the keyboard's arrows, the D-pad or the stick.
+    // FUN_e0812d2c), from the keyboard's arrows, its D and A (the menus' own right and left by
+    // default), the D-pad or the stick.
     CHECK(Look{}.tradesSideways());
     using Device = test::MenuPresses::Device;
     using Way = test::MenuPresses::Way;
-    const Device device = GENERATE(Device::Keyboard, Device::Dpad, Device::Stick);
+    const Device device = GENERATE(Device::Keyboard, Device::Letters, Device::Dpad, Device::Stick);
     CAPTURE(static_cast<s32>(device));
     Fixture f;
     f.shopping();

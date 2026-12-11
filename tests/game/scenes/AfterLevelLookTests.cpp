@@ -536,7 +536,8 @@ usize rowOfType(const AfterLevelScene& scene, s32 type) {
 TEST_CASE("a look whose game trades sideways buys and sells one of the row shown, a press at a "
           "time",
           "[shop][shop-look][input][assets]") {
-    const Device device = GENERATE(Device::Keyboard, Device::Dpad, Device::Stick);
+    // The arrows, W, A, S and D (the menus' directions by default), the D-pad or the stick.
+    const Device device = GENERATE(Device::Keyboard, Device::Letters, Device::Dpad, Device::Stick);
     CAPTURE(static_cast<s32>(device));
     Fixture f;
     f.config.display.shopStyle = "fake";

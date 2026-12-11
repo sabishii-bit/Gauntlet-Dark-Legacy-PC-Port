@@ -11,11 +11,12 @@
 namespace gdl::test {
 
 /** Input slot 0's own devices, pressed as its player presses them, a poll at a time: the
- * keyboard's arrows, the first pad's D-pad, or that pad's left stick pushed all the way. Keys
- * and buttons besides the directions are the keyboard's on the keyboard and the pad's else. */
+ * keyboard's arrows, its W, A, S and D, the first pad's D-pad, or that pad's left stick pushed
+ * all the way. Keys and buttons besides the directions are the keyboard's on the keyboard and
+ * the pad's else; the pad is plugged in only for the D-pad and the stick. */
 class MenuPresses {
 public:
-    enum class Device : u8 { Keyboard, Dpad, Stick };
+    enum class Device : u8 { Keyboard, Letters, Dpad, Stick };
     enum class Way : u8 { Up, Down, Left, Right };
     /** What else is held with the directions: none, the menus' select, or the shop's sell. */
     enum class Button : u8 { None, Select, Sell };
@@ -27,16 +28,17 @@ public:
     game::MenuInput poll(const game::GameConfig& config, std::initializer_list<Way> ways = {},
                          Button button = Button::None) {
         m_devices.beginPoll();
-        for (const Key key :
-             {Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter, Key::Backspace}) {
+        for (const Key key : {Key::Up, Key::Down, Key::Left, Key::Right, Key::W, Key::A, Key::S,
+                              Key::D, Key::Enter, Key::Backspace}) {
             m_devices.setKey(key, false);
         }
         PadSnapshot pad;
-        pad.connected = m_device != Device::Keyboard;
+        pad.connected = !onKeyboard();
         pad.guid = "menu-presses";
         for (const Way way : ways) {
             switch (m_device) {
-            case Device::Keyboard: m_devices.setKey(keyOf(way), true); break;
+            case Device::Keyboard:
+            case Device::Letters: m_devices.setKey(keyOf(way), true); break;
             case Device::Dpad: pad.buttons[static_cast<usize>(dpadOf(way))] = true; break;
             case Device::Stick: {
                 const bool across = way == Way::Left || way == Way::Right;
@@ -47,7 +49,7 @@ public:
             }
         }
         if (button != Button::None) {
-            if (m_device == Device::Keyboard) {
+            if (onKeyboard()) {
                 m_devices.setKey(button == Button::Select ? Key::Enter : Key::Backspace, true);
             } else {
                 pad.buttons[static_cast<usize>(button == Button::Select ? PadButton::A
@@ -65,14 +67,16 @@ public:
     }
 
 private:
-    static Key keyOf(Way way) {
+    bool onKeyboard() const { return m_device == Device::Keyboard || m_device == Device::Letters; }
+    Key keyOf(Way way) const {
+        const bool letters = m_device == Device::Letters;
         switch (way) {
-        case Way::Up: return Key::Up;
-        case Way::Down: return Key::Down;
-        case Way::Left: return Key::Left;
+        case Way::Up: return letters ? Key::W : Key::Up;
+        case Way::Down: return letters ? Key::S : Key::Down;
+        case Way::Left: return letters ? Key::A : Key::Left;
         case Way::Right: break;
         }
-        return Key::Right;
+        return letters ? Key::D : Key::Right;
     }
     static PadButton dpadOf(Way way) {
         switch (way) {
