@@ -448,8 +448,8 @@ MenuEvent OptionMenu::update(const MenuInput& input, s32 ticks, std::optional<us
         focus(*itemChoice);
         return {MenuAction::Choice, m_definition.items[*itemChoice].code};
     }
-    // The bar at the column's right hand: pressed on its marks it steps a row, pressed on
-    // its track the thumb follows the pointer for as long as it is held.
+    // The bar: pressed on its marks it steps a row, pressed on its track the thumb follows
+    // the pointer for as long as it is held.
     if (!input.pointerNormalized && input.pointer && windowRows() < columnCount()) {
         if (input.pointerPressed && scrollBarArea().contains(*input.pointer)) {
             const ScrollBar bar = scrollBar();
@@ -558,7 +558,9 @@ bool OptionMenu::scrollWindow(s32 first) {
 
 OptionMenu::ScrollBar OptionMenu::scrollBar() const {
     ScrollBar bar;
-    bar.x = static_cast<f32>(m_columnRight) + kScrollMarkGap + kScrollMarkSize;
+    bar.x = m_definition.scrollBarX > 0
+                ? static_cast<f32>(m_definition.scrollBarX)
+                : static_cast<f32>(m_columnRight) + kScrollMarkGap + kScrollMarkSize;
     bar.top = static_cast<f32>(m_columnY);
     bar.bottom = static_cast<f32>(m_columnY + m_columnHeight);
     bar.trackTop = bar.top + kScrollMarkSize + kScrollMarkGap;
@@ -855,8 +857,9 @@ void OptionMenu::draw(Canvas& canvas, const TextPainter& painter,
         }
     }
 
-    // At the column's right hand a bar shows how much of it the window holds and where,
-    // with arrows above and below it marking the rows waiting there.
+    // At the column's right hand, or where it is told to stand, a bar shows how much of the
+    // column the window holds and where, with arrows above and below it marking the rows
+    // waiting there.
     if (windowRows() < columnCount()) {
         const Color ink = m_definition.colors.off.withAlpha(fade);
         const ScrollBar bar = scrollBar();

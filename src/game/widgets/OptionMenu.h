@@ -70,7 +70,7 @@ struct MenuColors {
 struct MenuDefinition {
     template <class Visitor>
     friend void visitNativeState(Visitor& digest, const MenuDefinition& value) {
-        digest.template fields<39>(value);
+        digest.template fields<40>(value);
     }
     /** Shared parchment menu: red ink, purple selection glow, no instruction footer. */
     static MenuDefinition parchment();
@@ -90,6 +90,9 @@ struct MenuDefinition {
      * behind the window as the selection moves, by the wheel too, with arrows marking what
      * lies above and below. */
     s32 visibleRows = 0;
+    /** Where the bar stands, for a column whose right hand is no place for it; 0 beside the
+     * column. */
+    s32 scrollBarX = 0;
     /** Explicit places for the last items, an action row standing outside the column and
      * its window; as many of them as the column has none of. */
     std::vector<Vec2> tailPositions;
@@ -246,6 +249,15 @@ public:
     s32 scroll() const { return m_scroll; }
     /** How many column rows the window shows. */
     s32 windowRows() const;
+    /** How many items the column holds: all but the tail. */
+    s32 columnCount() const;
+    /** Whether the menu is open on a column longer than its window. */
+    bool scrolls() const { return m_open && windowRows() < columnCount(); }
+    /** Whether the bar's thumb is following a held pointer. */
+    bool dragging() const { return m_dragging; }
+    /** The next enabled column item from `from` in direction `step` without wrapping, or
+     * `from` when there is none that way. */
+    s32 nextEnabledWithin(s32 from, s32 step) const;
     /** Whether an item is in view: in the window, or placed outside the column. */
     bool shown(usize item) const;
     /** Moves the selection to `item` and brings the window to it. */
@@ -255,7 +267,8 @@ public:
     s32 finishTimer() const { return m_finishTimer; }
     s32 columnX() const { return m_columnX; }
     s32 columnWidth() const { return m_columnWidth; }
-    /** The column's right edge, its value column and arrows included: the bar stands past it. */
+    /** The column's right edge, its value column and arrows included: the bar stands past it
+     * unless the definition places it. */
     s32 columnRight() const { return m_columnRight; }
     /** Where the bar and its marks stand, to be clicked and dragged; empty without a window. */
     Rect scrollBarArea() const;
@@ -282,11 +295,6 @@ public:
 private:
     void glideIcon(s32 ticks);
     s32 nextEnabled(s32 from, s32 step) const;
-    /** The next enabled column item from `from` in direction `step` without wrapping, or
-     * `from` when there is none that way. */
-    s32 nextEnabledWithin(s32 from, s32 step) const;
-    /** How many items the column holds: all but the tail. */
-    s32 columnCount() const;
     /** Scrolls the window so the selection is in it. */
     void ensureVisible();
     /** Measures the column at the definition's scale and puts it, the backdrop and the

@@ -1204,6 +1204,127 @@ TEST_CASE("the bar at the column's right hand is clicked and dragged through the
     CHECK(f.menu.selection() == 5);
 }
 
+TEST_CASE("a bar told where to stand is drawn, pressed and dragged there",
+          "[game][menu][scroll-menu][mouse]") {
+    constexpr s32 kBarX = 100;
+    Fixture f;
+    MenuDefinition definition;
+    for (s32 i = 0; i < 8; ++i) {
+        definition.items.push_back({std::string(1, static_cast<char>('A' + i)), i});
+    }
+    definition.items.push_back({"AVERYLONGLABELINDEED", 8}); // far past where the bar is told
+    definition.visibleRows = 3;
+    definition.x = 10;
+    definition.y = 20;
+    definition.scrollBarX = kBarX;
+    f.menu.open(definition, f.painter, MenuScreen{}, 4, 3); // rows wait above and below
+    REQUIRE(f.menu.columnRight() > kBarX);
+    const Rect bar = f.menu.scrollBarArea();
+    REQUIRE(bar.width > 0);
+    CHECK(bar.x + bar.width / 2 == static_cast<f32>(kBarX));
+    // The marks, the track and the thumb are all drawn inside the area that takes the presses.
+    test::FakeRenderDevice device;
+    MenuTextures textures;
+    textures.font = &f.sheet;
+    Canvas canvas;
+    canvas.begin(device, Mat4{1});
+    f.menu.draw(canvas, f.painter, textures);
+    canvas.end();
+    s32 marks = 0;
+    s32 corners = 0;
+    for (const auto& draw : device.draws) {
+        if (draw.texture != &device.whiteTexture()) {
+            continue;
+        }
+        for (const auto& vertex : draw.vertices) {
+            CHECK(bar.contains(Vec2{vertex.position}));
+        }
+        marks += draw.vertices.size() == 3 ? 1 : 0;
+        corners += draw.vertices.size() > 3 ? static_cast<s32>(draw.vertices.size()) : 0;
+    }
+    CHECK(marks == 2);
+    CHECK(corners >= 8);
+    // Pressed on its track the thumb follows the held pointer, and lets go with it.
+    MenuInput press;
+    press.pointer = Vec2{bar.x + bar.width / 2, bar.y + bar.height / 2};
+    press.pointerPressed = true;
+    press.pointerHeld = true;
+    CHECK_FALSE(f.menu.dragging());
+    f.menu.update(press, 1);
+    CHECK(f.menu.dragging());
+    MenuInput drag;
+    drag.pointer = Vec2{bar.x + bar.width / 2, bar.y + bar.height};
+    drag.pointerHeld = true;
+    f.menu.update(drag, 1);
+    CHECK(f.menu.scroll() == f.menu.columnCount() - f.menu.windowRows());
+    CHECK(f.menu.dragging());
+    MenuInput release;
+    release.pointer = drag.pointer;
+    f.menu.update(release, 1);
+    CHECK_FALSE(f.menu.dragging());
+    // Its marks step the window, where the column's right hand has no bar.
+    MenuInput mark;
+    mark.pointer = Vec2{bar.x + bar.width / 2, bar.y + 1};
+    mark.pointerPressed = true;
+    f.menu.update(mark, 1);
+    CHECK(f.menu.scroll() == f.menu.columnCount() - f.menu.windowRows() - 1);
+    mark.pointer = Vec2{static_cast<f32>(f.menu.columnRight()) + 7, bar.y + 1};
+    f.menu.update(mark, 1);
+    CHECK(f.menu.scroll() == f.menu.columnCount() - f.menu.windowRows() - 1);
+}
+
+TEST_CASE("only an open column longer than its window scrolls", "[game][menu][scroll-menu]") {
+    Fixture f;
+    MenuDefinition definition;
+    for (s32 i = 0; i < 4; ++i) {
+        definition.items.push_back({std::string(1, static_cast<char>('A' + i)), i});
+    }
+    definition.x = 10;
+    definition.y = 20;
+    CHECK_FALSE(f.menu.scrolls()); // never opened
+    f.menu.open(definition, f.painter, MenuScreen{});
+    CHECK_FALSE(f.menu.scrolls()); // no window
+    CHECK(f.menu.columnCount() == 4);
+    definition.visibleRows = 4;
+    f.menu.open(definition, f.painter, MenuScreen{});
+    CHECK_FALSE(f.menu.scrolls()); // a window as long as the column
+    definition.visibleRows = 3;
+    f.menu.open(definition, f.painter, MenuScreen{});
+    CHECK(f.menu.scrolls());
+    CHECK(f.menu.scrollBarArea().width > 0);
+    // A tail of action rows stands outside the column and its window.
+    definition.items.push_back({"APPLY", 100});
+    definition.tailPositions = {Vec2{100, 300}};
+    definition.visibleRows = 4;
+    f.menu.open(definition, f.painter, MenuScreen{});
+    CHECK(f.menu.columnCount() == 4);
+    CHECK_FALSE(f.menu.scrolls());
+    CHECK(f.menu.scrollBarArea().width == 0);
+    definition.visibleRows = 3;
+    f.menu.open(definition, f.painter, MenuScreen{});
+    CHECK(f.menu.scrolls());
+    f.menu.close();
+    CHECK_FALSE(f.menu.scrolls());
+}
+
+TEST_CASE("a step without wrapping skips greyed rows and stops at the column's ends",
+          "[game][menu][scroll-menu]") {
+    Fixture f;
+    MenuDefinition definition;
+    for (s32 i = 0; i < 6; ++i) {
+        definition.items.push_back({std::string(1, static_cast<char>('A' + i)), i});
+    }
+    definition.items[2].enabled = false;
+    definition.items[5].enabled = false;
+    definition.items.push_back({"APPLY", 100});
+    definition.tailPositions = {Vec2{100, 300}};
+    f.menu.open(definition, f.painter, MenuScreen{});
+    CHECK(f.menu.nextEnabledWithin(1, 1) == 3);
+    CHECK(f.menu.nextEnabledWithin(3, -1) == 1);
+    CHECK(f.menu.nextEnabledWithin(4, 1) == 4); // only a greyed row and the tail lie below
+    CHECK(f.menu.nextEnabledWithin(0, -1) == 0);
+}
+
 TEST_CASE("a dialog's rows stand evenly on its parchment, under its title, with a gap between",
           "[game][menu][fit]") {
     Fixture f;

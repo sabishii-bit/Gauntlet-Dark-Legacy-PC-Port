@@ -479,12 +479,12 @@ TEST_CASE("Sumner visit digest bytes stay pinned after the visit script and what
     // child that moved it.
     test::checkPinnedDigests("SumnerVisit", test::liveDigest(visit),
                              test::savedDigest(visit, saved),
-                             "31ab05dd1593d8b7bb6b2f611a0fa852cfa62427f1c681f7d8aaca4b46b23f29",
-                             "a036cecaa2cd8c3fdcc3ea164a84f054707c05cb260232a86076848eb785a4dd");
+                             "6dbaf7db8e84e16f817afd4f66a982bcc90ba150c6eed76ec90b76e77fa6eafb",
+                             "2ec5a424a9a844eaa843f827188c34f5df5f3d07bcfd60d2339d85f0f3b11b3f");
     test::checkPinnedDigests("HintMenu", test::liveDigest(visit.menu()),
                              test::savedDigest(visit.menu(), menu),
-                             "c00be20a510a194cdd8fd71809759d38dbdc550e695954f901e5362d3981a70d",
-                             "3e89519fa45bd4ad431e4c2c90b94103c9f972bf59682e03ae12d082e5eac2e8");
+                             "ff090a3122f80cdb0f306c095c3187e0be2b0cf91847377561d86807a840f844",
+                             "a43ed19d8a8b952d2c2d8f11b69144ada4ab10728dca4acd08433ec30a4a6655");
     test::checkPinnedDigests("SumnerHints", test::liveDigest(visit.texts()),
                              test::savedDigest(visit.texts(), hints),
                              "0a81e5c2f49176de4f2c642c1046a36515c28129264a05c685630b8973263170",
