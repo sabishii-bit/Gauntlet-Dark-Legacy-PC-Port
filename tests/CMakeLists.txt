@@ -309,6 +309,7 @@ add_executable(tests
     expansions/n64/audio/LegendsOpponentSoundsTests.cpp
     engine/audio/MusicDeclickerTests.cpp
     engine/audio/StreamPlaylistTests.cpp
+    engine/audio/ClipStreamTests.cpp
     engine/assets/ModelSetTests.cpp
     engine/assets/AnimationSetTests.cpp
     engine/ui/ModelSpriteTests.cpp

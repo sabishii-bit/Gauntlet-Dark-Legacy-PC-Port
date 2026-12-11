@@ -125,6 +125,8 @@ add_library(engine STATIC
     audio/MusicDeclicker.h
     audio/StreamPlaylist.cpp
     audio/StreamPlaylist.h
+    audio/ClipStream.cpp
+    audio/ClipStream.h
     assets/PngImage.h
     assets/PngImage.cpp
     assets/StbImageImplementation.cpp

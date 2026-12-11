@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "engine/audio/ClipStream.h"
 #include "engine/core/Error.h"
 #include "engine/core/Log.h"
 #include "engine/io/File.h"
@@ -70,25 +71,6 @@ struct Key {
     s32 character = -1;
     s32 color = -1;
     auto operator<=>(const Key&) const = default;
-};
-
-class PcmSource final : public StreamSource {
-public:
-    explicit PcmSource(SoundClip clip) : m_clip(std::move(clip)) {}
-    AudioStreamDesc desc() const override { return {m_clip.sampleRate, m_clip.channels}; }
-    bool read(std::vector<f32>& out, usize frames) override {
-        const usize count = std::min(frames, m_clip.frames() - m_cursor);
-        const auto samples =
-            std::span{m_clip.samples}.subspan(m_cursor * m_clip.channels, count * m_clip.channels);
-        out.insert(out.end(), samples.begin(), samples.end());
-        m_cursor += count;
-        return count != 0;
-    }
-    void rewind() override { m_cursor = 0; }
-
-private:
-    SoundClip m_clip;
-    usize m_cursor = 0;
 };
 
 SoundClip decode(StreamSource& source) {
@@ -183,7 +165,7 @@ bool LegendsAnnouncements::load(const std::filesystem::path& root, const Legends
                 }
                 // Calibrate the complete sentence, but retain each restored
                 // word only once. This work occurs at asset load, never in ticks.
-                PcmSource source(std::move(phrase));
+                ClipStream source(std::move(phrase));
                 const auto calibration =
                     legends_audio_mix::calibrate(source, legends_audio_mix::Source::Speech);
                 if (!calibration || !calibration->complete) {
