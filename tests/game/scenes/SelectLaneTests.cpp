@@ -844,6 +844,40 @@ TEST_CASE("the file lists space their rows as the original does", "[game][select
     }
 }
 
+TEST_CASE("a character in play opens its file lists on its own slot", "[game][select]") {
+    // PlayerLoadSaveFile and PlayerWriteSaveFile keep the file in sel_file_cursor, where
+    // setup_sel_menu opens the Load and Save lists.
+    Fixture f("select-own-slot");
+    REQUIRE(f.slots.open(f.slots.directory(), 8));
+    saveFile(f.slots, 0, "FIRST");
+    saveFile(f.slots, 5, "OWN");
+    f.openSaveList(5);
+    CHECK(f.lane.menu().selection() == 5);
+    f.step(MenuInput{.back = true});
+    REQUIRE(f.lane.state() == SelectLane::State::SaveMenu);
+    f.step(MenuInput{.up = true}); // Done -> Quit
+    f.step(MenuInput{.up = true}); // Load
+    f.step(MenuInput{.select = true});
+    REQUIRE(f.lane.state() == SelectLane::State::LoadPick);
+    CHECK(f.lane.menu().selection() == 5);
+}
+
+TEST_CASE("a player who quits forgets the file cursor", "[game][select]") {
+    // clear_player sets sel_file_cursor back to none; the next player starts at the top.
+    Fixture f("select-forget-slot");
+    saveFile(f.slots, 0, "FIRST");
+    saveFile(f.slots, 2, "OWN");
+    f.openSaveList(2);
+    REQUIRE(f.lane.menu().selection() == 2);
+    f.step(MenuInput{.back = true});
+    REQUIRE(f.lane.state() == SelectLane::State::SaveMenu);
+    f.step(MenuInput{.up = true}); // Done -> Quit: a saved character leaves at once
+    REQUIRE(f.step(MenuInput{.select = true}) == SelectLane::Result::Leave);
+    REQUIRE_FALSE(f.lane.active());
+    f.openLoadList();
+    CHECK(f.lane.menu().selection() == 0);
+}
+
 TEST_CASE("a save refused at execution keeps the character and its previous slot intact",
           "[game][select][post-shop]") {
     Fixture f("select-save-refused");
@@ -858,6 +892,9 @@ TEST_CASE("a save refused at execution keeps the character and its previous slot
     }
     f.step(MenuInput{.select = true});
     REQUIRE(f.lane.state() == SelectLane::State::SavePick);
+    REQUIRE(f.lane.menu().selection() == 2); // the character's own file
+    f.step(MenuInput{.up = true});
+    f.step(MenuInput{.up = true});
     f.step(MenuInput{.select = true});
     REQUIRE(f.lane.reservedSlot() == 0);
     SelectLane::Frame conflict;

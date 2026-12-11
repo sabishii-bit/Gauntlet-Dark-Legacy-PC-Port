@@ -130,6 +130,7 @@ void SelectLane::resume(const CharacterSave& save, std::optional<usize> slot) {
     m_hasCharacter = true;
     m_retainsEntryCharacter = true;
     m_slotInUse = slot;
+    m_slotTarget = slot; // its file lists open on its own file
     m_pickClass = save.character;
     m_pickColor = save.color;
     m_blits = {};
@@ -374,6 +375,7 @@ void SelectLane::clearPlayer() {
     m_menu.close();
     m_blits = {};
     m_slotInUse.reset();
+    m_slotTarget.reset();
     m_hasCharacter = false;
 }
 

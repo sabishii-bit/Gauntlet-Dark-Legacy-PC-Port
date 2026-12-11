@@ -206,7 +206,7 @@ private:
     s32 m_pickClass = 0;
     s32 m_pickColor = 0;
     std::optional<usize> m_slotInUse;
-    std::optional<usize> m_slotTarget;
+    std::optional<usize> m_slotTarget; ///< the file cursor: where the file lists open
     OptionMenu m_menu;
     NameEntry m_nameEntry;
     std::optional<Vec2> m_pointer;
