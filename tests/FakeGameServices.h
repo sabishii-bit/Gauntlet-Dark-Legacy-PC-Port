@@ -13,6 +13,7 @@
 #include "game/config/GameConfig.h"
 #include "game/hud/HudStyles.h"
 #include "game/menu/LiveSettings.h"
+#include "game/menu/TitleBackdrop.h"
 #include "game/online/PartyStore.h"
 #include "game/scenes/ClassUnlocks.h"
 #include "game/scenes/Haptics.h"
@@ -118,6 +119,7 @@ public:
     GraphicsApi renderer() const override { return drawingApi; }
     std::vector<game::HudStyleOffer> hudStyles() override { return hudOffers; }
     std::vector<game::ShopStyleOffer> shopStyles() override { return shopOffers; }
+    std::vector<game::TitleBackdropOffer> titleBackdrops() override { return titleBackdropOffers; }
     game::SoundtrackChoices soundtracks() override { return soundtrackChoices; }
 
     game::GameConfig* target = nullptr; ///< where a save is written back; nowhere without one
@@ -128,6 +130,7 @@ public:
     GraphicsApi drawingApi = GraphicsApi::Vulkan;
     std::vector<game::HudStyleOffer> hudOffers;   ///< usable or not, in the order offered
     std::vector<game::ShopStyleOffer> shopOffers; ///< the same for the results and shop
+    std::vector<game::TitleBackdropOffer> titleBackdropOffers; ///< and for the main menu
     /** Installed and with a track or not, in the order offered. */
     game::SoundtrackChoices soundtrackChoices;
     s32 writes = 0;

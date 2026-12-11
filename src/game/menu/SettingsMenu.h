@@ -13,6 +13,7 @@
 #include "game/mechanics/MechanicCatalog.h"
 #include "game/menu/ControlSettings.h"
 #include "game/menu/LiveSettings.h"
+#include "game/menu/TitleBackdrop.h"
 #include "game/menu/VideoSettings.h"
 #include "game/widgets/OptionMenu.h"
 
@@ -33,6 +34,7 @@ public:
         Combat,
         Hud,
         ShopLook,
+        TitleBackdrop,
         Soundtrack,
         Volume
     };
@@ -91,6 +93,8 @@ private:
     void refreshHudStyles();
     /** Takes the results and shop looks the running game offers now that can be drawn. */
     void refreshShopStyles();
+    /** Takes the main menu backgrounds the running game offers now that can be drawn. */
+    void refreshTitleBackdrops();
     /** Takes the soundtracks the running game offers now for the level in play, when there is
      * one. */
     void refreshSoundtracks();
@@ -117,6 +121,8 @@ private:
     std::vector<HudStyleOffer> m_hudOffers;
     /** The same for the results and shop's page. */
     std::vector<ShopStyleOffer> m_shopOffers;
+    /** The same for the main menu background's page. */
+    std::vector<TitleBackdropOffer> m_backdropOffers;
     /** The soundtracks the Soundtrack page lists and the game the choice is for, as they stood
      * when last asked: every one offered, the unusable greyed. */
     SoundtrackChoices m_soundtracks;

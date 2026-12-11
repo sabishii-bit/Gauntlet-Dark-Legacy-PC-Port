@@ -2719,3 +2719,178 @@ TEST_CASE("a keyboard player's control scheme stands under its device, is turned
     const auto& padItems = f.menu.menu().definition().items;
     CHECK(std::ranges::find(padItems, 106, &MenuItem::code) == padItems.end());
 }
+
+namespace {
+
+constexpr s32 kTitleBackdropCode = 8; ///< the code of the Game Options row for the background
+/** Game Options' codes with that row alone, and with the HUD's and the results and shop's
+ * before it. */
+const std::vector<s32> kGameCodesWithBackdrop{0, 1, 2, kTitleBackdropCode, 3, 4, 5};
+const std::vector<s32> kGameCodesWithAllLooks{0, 1, 2, kHudCode, kShopLookCode, kTitleBackdropCode,
+                                              3, 4, 5};
+
+/** Offers the fixture's settings three main menu backgrounds, the first of which this
+ * installation cannot draw, each named by text of its own, and opens the settings over them in
+ * `scope`. */
+void offerBackdrops(Fixture& f, SettingsMenu::Scope scope = SettingsMenu::Scope::Title) {
+    const auto texts = test::scratchDirectory("settings-title-backdrops");
+    writeTextFile(texts / "en.json", R"({"title.style.gone": "Gone Stone",
+                                         "title.style.fake": "Fake Stone",
+                                         "title.style.other": "Other Stone"})");
+    REQUIRE(f.strings.layer(texts));
+    f.settings.titleBackdropOffers = {
+        {.id = "gone", .label = "title.style.gone", .usable = false},
+        {.id = "fake", .label = "title.style.fake", .usable = true},
+        {.id = "other", .label = "title.style.other", .usable = true}};
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {}, scope);
+}
+
+/** Opens the Main Menu Background page as a player does from the root. */
+void enterBackdropPage(Fixture& f) {
+    f.choose(kGameOptionsCode);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Game);
+    f.choose(kTitleBackdropCode);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::TitleBackdrop);
+}
+
+TEST_CASE("Game Options lists Main Menu Background in every scope, after the HUD and "
+          "Shop/Results Interface, only while another background can be drawn",
+          "[settings][title-backdrop-settings]") {
+    Fixture f;
+    const auto gameCodes = [&](SettingsMenu::Scope scope) {
+        f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {}, scope);
+        f.choose(kGameOptionsCode);
+        REQUIRE(f.menu.page() == SettingsMenu::Page::Game);
+        return rowCodes(f.menu);
+    };
+    for (const auto scope : kScopes) {
+        CAPTURE(static_cast<s32>(scope));
+        f.settings.hudOffers.clear();
+        f.settings.shopOffers.clear();
+        f.settings.titleBackdropOffers.clear();
+        CHECK(gameCodes(scope) == kGameCodes);
+        // One this installation cannot draw is hidden, not greyed, and with it the row.
+        f.settings.titleBackdropOffers = {{.id = "gone", .label = "title.gone", .usable = false}};
+        CHECK(gameCodes(scope) == kGameCodes);
+        f.settings.titleBackdropOffers.push_back(
+            {.id = "fake", .label = "hud.style.darkLegacy", .usable = true});
+        CHECK(gameCodes(scope) == kGameCodesWithBackdrop);
+        const MenuItem& row = f.menu.menu().definition().items[3];
+        // The user's own wording, 2026-12-10.
+        CHECK(row.text == "Main Menu Background");
+        CHECK(row.enabled);
+        // It stands after the HUD's row and the results and shop's, and none hides another.
+        f.settings.hudOffers = {{.id = "fake", .label = "hud.style.darkLegacy", .usable = true}};
+        f.settings.shopOffers = {{.id = "fake", .label = "hud.style.darkLegacy", .usable = true}};
+        CHECK(gameCodes(scope) == kGameCodesWithAllLooks);
+        f.settings.titleBackdropOffers.clear();
+        CHECK(gameCodes(scope) == kGameCodesWithBothLooks);
+    }
+    CHECK(f.strings.get("menu.titleBackdrop") == "Main Menu Background");
+}
+
+TEST_CASE("the Main Menu Background page lists Dark Legacy's and each background that can be "
+          "drawn, and saves the one chosen apart from the looks",
+          "[settings][title-backdrop-settings]") {
+    for (const auto scope : kScopes) {
+        CAPTURE(static_cast<s32>(scope));
+        Fixture f;
+        offerBackdrops(f, scope);
+        enterBackdropPage(f);
+        {
+            const auto& definition = f.menu.menu().definition();
+            CHECK(definition.title == "Main Menu Background");
+            // Each by the text its offer names, in the order offered; the one this installation
+            // cannot draw is left out, not greyed.
+            REQUIRE(definition.items.size() == 3);
+            CHECK(definition.items[0].text == "Dark Legacy");
+            CHECK(definition.items[1].text == "Fake Stone");
+            CHECK(definition.items[2].text == "Other Stone");
+            CHECK(std::ranges::all_of(definition.items, &MenuItem::enabled));
+        }
+        CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 2});
+        CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0});
+        CHECK(f.menu.menu().selection() == 0);
+        CHECK(f.settings.writes == 0); // listing them saves nothing
+        // The background's own id, not its row's place: the one listed past the one left out.
+        f.choose(2);
+        CHECK(f.config.display.titleBackdrop == "other");
+        CHECK(f.config.display.hudStyle == kDarkLegacyHudStyle);
+        CHECK(f.config.display.shopStyle == kDarkLegacyShopStyle);
+        CHECK(f.settings.writes == 1);
+        CHECK(rowMarks(f.menu) == std::vector<s32>{0, 0, 1});
+        f.release();
+        f.choose(0);
+        CHECK(f.config.display.titleBackdrop == kDarkLegacyTitleBackdrop);
+        CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0});
+        // A saved background is marked, and the page opens on it.
+        f.config.display.titleBackdrop = "fake";
+        f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {}, scope);
+        enterBackdropPage(f);
+        CHECK(rowMarks(f.menu) == std::vector<s32>{0, 1, 0});
+        CHECK(f.menu.menu().selection() == 1);
+        // Back lands on its row in Game Options.
+        f.back();
+        REQUIRE(f.menu.page() == SettingsMenu::Page::Game);
+        CHECK(selectedCode(f.menu) == kTitleBackdropCode);
+    }
+}
+
+TEST_CASE("a saved main menu background that cannot be drawn stays saved while Dark Legacy's is "
+          "marked",
+          "[settings][title-backdrop-settings]") {
+    for (const char* saved : {"gone", "future"}) { // offered but not drawable, or not offered
+        CAPTURE(saved);
+        Fixture f;
+        f.config.display.titleBackdrop = saved;
+        offerBackdrops(f);
+        enterBackdropPage(f);
+        CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0});
+        CHECK(f.menu.menu().selection() == 0);
+        f.back();
+        f.back();
+        REQUIRE(f.menu.page() == SettingsMenu::Page::Root);
+        CHECK(f.config.display.titleBackdrop == saved);
+        CHECK(f.menu.config().display.titleBackdrop == saved);
+        CHECK(f.settings.writes == 0);
+    }
+}
+
+TEST_CASE("a refused save leaves the main menu background as it was",
+          "[settings][title-backdrop-settings]") {
+    Fixture f;
+    // The capitals are enough to draw the notice, the only text below the page's rows.
+    writeOnly(f, "ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+    offerBackdrops(f);
+    enterBackdropPage(f);
+    CHECK_FALSE(noticeShown(f));
+    f.settings.fail = true;
+    f.choose(1);
+    CHECK(noticeShown(f)); // the settings could not be saved
+    CHECK(f.config.display.titleBackdrop == kDarkLegacyTitleBackdrop);
+    CHECK(f.menu.config().display.titleBackdrop == kDarkLegacyTitleBackdrop);
+    CHECK(rowMarks(f.menu) == std::vector<s32>{1, 0, 0});
+    f.settings.fail = false;
+    f.choose(1);
+    CHECK(f.config.display.titleBackdrop == "fake");
+    CHECK_FALSE(noticeShown(f));
+}
+
+TEST_CASE("the Main Menu Background page's title stays on the parchment in the menu's own "
+          "lettering",
+          "[settings][title-backdrop-settings][assets]") {
+    const auto root = test::assetOrSkip("SHPDATA/SHOP.WAD").parent_path().parent_path();
+    Fixture f;
+    REQUIRE(loadMenuFont(f.font, root, 16));
+    offerBackdrops(f);
+    const MenuDefinition parchment = MenuDefinition::parchment();
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, parchment);
+    enterBackdropPage(f);
+    const auto& definition = f.menu.menu().definition();
+    REQUIRE(definition.title == "Main Menu Background");
+    const s32 room = parchment.backdropWidth - 2 * OptionMenu::kFitMargin;
+    CHECK(f.painter.measure(definition.title, definition.titleScale) <= room);
+    CHECK(definition.items[0].text == "Dark Legacy");
+}
+
+} // namespace
