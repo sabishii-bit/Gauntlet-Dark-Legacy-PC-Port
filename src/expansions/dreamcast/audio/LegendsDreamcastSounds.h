@@ -54,7 +54,8 @@ private:
 inline constexpr u32 kDreamcastSelectionMusic = 0x000d0000U;
 inline constexpr f32 kDreamcastSelectionVolume = 100.0f / 255.0f; ///< FUN_8c0dbec0(id, 100, 1)
 /** That music from the extraction under `nativeRoot`, looping as the AICA repeats it, at the
- * volume the Dreamcast plays it; none where its disc audio is not found or will not decode. */
+ * volume its call passes (100 of 255, read as the shop's songs are); none where its disc audio is
+ * not found or will not decode. */
 std::shared_ptr<StreamSource> openDreamcastSelectionMusic(const std::filesystem::path& nativeRoot);
 
 /** AudioGate 8c0e0c40 selects realm/subtype from 8c127bcc. */

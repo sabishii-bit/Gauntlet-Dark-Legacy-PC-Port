@@ -243,7 +243,7 @@ TEST_CASE("a Dreamcast sound copied into a stream plays as its sequence queues i
 }
 
 TEST_CASE("the Dreamcast's character selection music is its SELECT bank's first sound at the "
-          "volume the Dreamcast plays it",
+          "volume its call passes",
           "[dreamcast-sounds]") {
     const auto root = syntheticNativeRoot("dreamcast-selection-music", 13, "select",
                                           {{.name = "S_SELECTMUS", .loop = true}});
