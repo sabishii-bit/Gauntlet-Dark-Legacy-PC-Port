@@ -521,6 +521,7 @@ add_executable(tests
     expansions/dreamcast/menu/LegendsDreamcastDialogueTests.cpp
     expansions/dreamcast/menu/LegendsDreamcastEntranceTests.cpp
     expansions/dreamcast/menu/LegendsDreamcastPauseTests.cpp
+    expansions/dreamcast/menu/LegendsDreamcastTitleBackdropTests.cpp
     expansions/dreamcast/hud/LegendsDreamcastHudAssetsTests.cpp
     expansions/dreamcast/hud/LegendsDreamcastHudLayoutTests.cpp
     expansions/dreamcast/hud/LegendsDreamcastHudPainterTests.cpp

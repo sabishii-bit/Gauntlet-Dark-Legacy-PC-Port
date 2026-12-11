@@ -126,6 +126,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/level/LegendsTowerCeremony.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/menu/LegendsDreamcastDialogue.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/menu/LegendsDreamcastEntrance.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/menu/LegendsDreamcastTitleBackdrop.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/menu/LegendsDreamcastTitleBackdrop.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/hud/LegendsDreamcastHudLayout.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/hud/LegendsDreamcastHudLayout.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/hud/LegendsDreamcastHudPainter.cpp"
