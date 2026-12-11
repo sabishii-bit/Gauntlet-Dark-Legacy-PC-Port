@@ -1,4 +1,5 @@
 #include <array>
+#include <span>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -164,6 +165,53 @@ TEST_CASE("shop packets keep their byte layout", "[netplay][online-shop]") {
     CHECK(test::hexBytes(doneBytes) == kDone);
     CHECK(host.receive(2, doneBytes) == Admission::Accepted);
 }
+TEST_CASE("how a trade is made crosses the shop wire with the trade alone",
+          "[netplay][online-shop][shop-look]") {
+    Shops shops;
+    MenuInput sale;
+    sale.back = true;
+    sale.tradeInPlace = true;
+    sale.rowShown = true;
+    REQUIRE(shops.guest.sample(1, sale, -1, 2, 7));
+    auto command = shops.guest.outgoing().front().bytes;
+    // Back, made in place, on the row shown: bits 5, 11 and 12 of the action word.
+    CHECK(test::hexBytes(std::span{command}.subspan(32, 4)) == "20180000");
+    REQUIRE(shops.host.receive(2, command) == Admission::Accepted);
+    shops.guest.sent();
+    auto step = shops.host.advance();
+    REQUIRE(step);
+    CHECK(step->inputs[1].back);
+    CHECK(step->inputs[1].tradeInPlace);
+    CHECK(step->inputs[1].rowShown);
+    REQUIRE(shops.host.publish(*step));
+    Shops::relay(shops.host, shops.guest, 1);
+    const auto shown = shops.guest.take();
+    REQUIRE(shown);
+    CHECK(shown->inputs[1].back);
+    CHECK(shown->inputs[1].tradeInPlace);
+    CHECK(shown->inputs[1].rowShown);
+
+    // Without a trade they are nothing: a seat at rest stays at rest, and folds as one does.
+    MenuInput rest;
+    rest.tradeInPlace = true;
+    rest.rowShown = true;
+    REQUIRE(shops.guest.sample(1, rest)); // the sale's release
+    REQUIRE(shops.guest.outgoing().size() == 1);
+    command = shops.guest.outgoing().front().bytes;
+    CHECK(test::hexBytes(std::span{command}.subspan(32, 4)) == "00000000");
+    REQUIRE(shops.guest.sample(1, rest));
+    CHECK(shops.guest.outgoing().size() == 1);
+    // A word that qualifies no trade is refused, from a guest or from the host.
+    command[33] = 0x18;
+    CHECK(shops.host.receive(2, command) == Admission::Invalid);
+    step = shops.host.advance();
+    REQUIRE(step);
+    REQUIRE(shops.host.publish(*step));
+    auto published = shops.host.outgoing().front().bytes;
+    published[37] = 0x18; // seat 1's action word
+    CHECK(shops.guest.receive(1, published) == Admission::Invalid);
+}
+
 TEST_CASE("shop wire rejects malformed packets and bounds congestion", "[netplay][online-shop]") {
     Shops shops;
     MenuInput buy;

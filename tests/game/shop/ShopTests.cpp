@@ -685,6 +685,55 @@ TEST_CASE("shop navigation skips unbuyable rows but retains owned items for resa
     REQUIRE(session.lanes()[0].cursor == 0);
 }
 
+TEST_CASE("a trade in place keeps its row where an ordinary one backs up, and never leaves",
+          "[shop][input]") {
+    ShopSession session;
+    auto save = shopper();
+    save.gold = 0;
+    save.progress().inventory.addPotions(1, 1);
+    const std::array<PartyMember, 1> party{{{0, save}}};
+    session.start(party, {}, {}, classes(), catalog(), ShopVisit::Shop);
+    const ShopLane& lane = session.lanes()[0];
+    const auto& gold = session.lanes()[0].member.save.gold;
+    const auto trade = [&](bool buy, bool down = false, bool up = false) {
+        ShopSession::Inputs input{};
+        input[0].select = buy;
+        input[0].back = !buy;
+        input[0].down = down;
+        input[0].up = up;
+        input[0].tradeInPlace = true;
+        session.update(0, input);
+        return session.takeEvents();
+    };
+    using Events = std::vector<ShopEvent>;
+    // On the way out a buy in place is refused as a sale there is, and the lane shops on.
+    CHECK(trade(true) == Events{{0, ShopCue::Refused}});
+    CHECK(lane.phase == ShopPhase::Shopping);
+    CHECK(lane.feedback == ShopResult::Exit);
+    CHECK(trade(false) == Events{{0, ShopCue::Refused}});
+    CHECK(lane.cursor == 0);
+    // The lane moves first and trades the row it reaches: the potion, sold. Neither bought back
+    // nor sold again now, the row keeps the cursor, which an ordinary sale backs up from.
+    CHECK(trade(false, true) == Events{{0, ShopCue::CursorNext}, {0, ShopCue::Sold}});
+    CHECK(gold == 187);
+    CHECK(lane.cursor == 2);
+    CHECK(lane.flashRow == 2);
+    CHECK_FALSE(lane.selectable(session.catalog().items()[2]));
+    CHECK(trade(true) == Events{{0, ShopCue::Refused}});
+    CHECK(lane.feedback == ShopResult::InsufficientGold);
+    CHECK(lane.cursor == 2);
+    // Up to the key: bought once, and the purse left short of another keeps the cursor there.
+    CHECK(trade(true, false, true) == Events{{0, ShopCue::CursorPrevious}, {0, ShopCue::Bought}});
+    CHECK(gold == 87);
+    CHECK(lane.cursor == 1);
+    CHECK(trade(true) == Events{{0, ShopCue::Refused}});
+    CHECK(lane.cursor == 1);
+    CHECK(trade(false) == Events{{0, ShopCue::Sold}});
+    CHECK(gold == 162);
+    CHECK(lane.cursor == 1);
+    CHECK(lane.phase == ShopPhase::Shopping);
+}
+
 TEST_CASE("shop navigation at a stat cap or empty wallet always has a reachable exit",
           "[shop][input]") {
     auto save = shopper();

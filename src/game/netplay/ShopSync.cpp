@@ -30,7 +30,13 @@ constexpr u32 kMagic = fourcc("GDSH");
 constexpr u8 kVersion = 2;
 enum class Kind : u8 { Setup, Input, Step, Done };
 constexpr u16 kHeld = 0x780;
-constexpr u16 kActions = 0x7ff;
+constexpr u16 kTrades = 0x30;       ///< select and back
+constexpr u16 kQualifiers = 0x1800; ///< how a trade is made: in place, on the row shown
+constexpr u16 kActions = 0x1fff;
+/** Whether an action word names only actions, and qualifies only a trade. */
+bool admissible(u32 bits) {
+    return (bits & ~u32{kActions}) == 0 && ((bits & kQualifiers) == 0 || (bits & kTrades) != 0);
+}
 /** The header every shop packet opens with: magic, version, kind, two zero bytes and epoch. */
 std::vector<u8> packet(u64 epoch, Kind kind) {
     std::vector<u8> bytes;
@@ -43,9 +49,21 @@ std::vector<u8> packet(u64 epoch, Kind kind) {
     return bytes;
 }
 u16 actions(const MenuInput& input) {
-    const std::array values{input.up,       input.down,     input.left,     input.right,
-                            input.select,   input.back,     input.start,    input.upHeld,
-                            input.downHeld, input.leftHeld, input.rightHeld};
+    // A trade's qualifiers travel with it alone, so that a seat at rest stays press-free.
+    const bool trade = input.select || input.back;
+    const std::array values{input.up,
+                            input.down,
+                            input.left,
+                            input.right,
+                            input.select,
+                            input.back,
+                            input.start,
+                            input.upHeld,
+                            input.downHeld,
+                            input.leftHeld,
+                            input.rightHeld,
+                            trade && input.tradeInPlace,
+                            trade && input.rowShown};
     u16 bits = 0;
     for (usize i = 0; i < values.size(); ++i) {
         bits |= static_cast<u16>(static_cast<u16>(values[i]) << i);
@@ -54,9 +72,10 @@ u16 actions(const MenuInput& input) {
 }
 MenuInput menu(u16 bits) {
     MenuInput input;
-    const std::array fields{&input.up,       &input.down,     &input.left,     &input.right,
-                            &input.select,   &input.back,     &input.start,    &input.upHeld,
-                            &input.downHeld, &input.leftHeld, &input.rightHeld};
+    const std::array fields{&input.up,       &input.down,     &input.left,      &input.right,
+                            &input.select,   &input.back,     &input.start,     &input.upHeld,
+                            &input.downHeld, &input.leftHeld, &input.rightHeld, &input.tradeInPlace,
+                            &input.rowShown};
     for (usize i = 0; i < fields.size(); ++i) {
         *fields[i] = (bits & (1U << i)) != 0;
     }
@@ -192,7 +211,7 @@ ShopSync::Admission ShopSync::receive(u8 peer, std::span<const u8> bytes) {
         const auto phase = reader.readU32();
         const auto cursor = reader.readU32();
         if (focus < -1 || focus > 255 || phase > 6 || cursor > 255 || seat >= 4 ||
-            (bits & ~kActions) != 0) {
+            !admissible(bits)) {
             return Admission::Invalid;
         }
         if (m_owners[seat] != peer || m_grants[seat] != grant) {
@@ -225,7 +244,7 @@ ShopSync::Admission ShopSync::receive(u8 peer, std::span<const u8> bytes) {
             const auto bits = reader.readU32();
             const auto potion = reader.readU32();
             const auto focus = reader.readS32();
-            if ((bits & ~kActions) != 0 || potion < 1 || potion > 4 || focus < -1 || focus > 255 ||
+            if (!admissible(bits) || potion < 1 || potion > 4 || focus < -1 || focus > 255 ||
                 (m_owners[seat] == 0 && (bits != 0 || focus != -1))) {
                 return Admission::Invalid;
             }

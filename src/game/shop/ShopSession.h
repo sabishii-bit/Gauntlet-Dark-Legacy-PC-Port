@@ -82,6 +82,9 @@ public:
     void start(std::span<const PartyMember> party, std::span<const LevelResults> results,
                const std::array<s32, 3>& maxima, const ClassDataSet& classes, ShopCatalog catalog,
                ShopVisit visit = ShopVisit::Level, std::optional<u32> potionSeed = std::nullopt);
+    /** A shopping lane moves first, then trades the row it is on: select buys, or leaves by the
+     * way out, back sells, and the cursor backs up from a row the purse can no longer reach. A
+     * trade in place (MenuInput::tradeInPlace) stays on its row, and refuses the way out. */
     void update(f64 seconds, const Inputs& inputs, const std::array<s32, 4>* potions = nullptr);
     /** Focus a visible mouse-picked row; transactions still use update's ordinary rules. */
     bool focus(s32 player, usize row);

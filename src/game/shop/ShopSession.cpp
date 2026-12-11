@@ -273,7 +273,7 @@ void ShopSession::update(f64 seconds, const Inputs& inputs, const std::array<s32
                 }
                 lane.feedback = buyShopItem(lane.member.save, lane.stats, item, potion);
                 lane.transacted = true;
-                if (lane.feedback == ShopResult::Exit) {
+                if (lane.feedback == ShopResult::Exit && !input.tradeInPlace) {
                     lane.phase = ShopPhase::AfterStats;
                 } else if (lane.feedback == ShopResult::Bought) {
                     cue(lane, ShopCue::Bought);
@@ -296,10 +296,11 @@ void ShopSession::update(f64 seconds, const Inputs& inputs, const std::array<s32
                 lane.cursor = 0;
                 lane.scrollJump = true;
             }
-            if (lane.transacted &&
+            if (lane.transacted && !input.tradeInPlace &&
                 (lane.feedback == ShopResult::Bought || lane.feedback == ShopResult::Sold)) {
                 // do_shopping backs up after a trade if the selected price is now
-                // unaffordable, even if that row still owns an item for resale.
+                // unaffordable, even if that row still owns an item for resale. A trade in
+                // place keeps the row it was made on, unselectable or not.
                 while (lane.cursor > 0 &&
                        (lane.member.save.gold < m_catalog.items()[lane.cursor].price ||
                         !lane.selectable(m_catalog.items()[lane.cursor]))) {
