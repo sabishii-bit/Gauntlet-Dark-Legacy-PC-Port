@@ -655,14 +655,18 @@ void LegendsN64ShopLook::drawShop(ShopLookFrame& frame, const ShopLookView& view
         control(frame, lane, Rect{left + 45, 32, 15, 10}, ShopPointerAction::Previous);
         control(frame, lane, Rect{left + 45, 118, 15, 10}, ShopPointerAction::Next);
         const bool traded = lit(state.tradedAt, view.seconds);
+        // A lit plate is a picture of its own, never dimmed: FUN_e081299c sets the transparency
+        // of the unlit pictures alone, so the trade that left nothing more to trade still shows.
         if (wayOut) {
             // Nothing to trade on the way out: both plates dimmed, as the N64 shows an item
             // neither bought nor sold (FUN_e08128d8). A trade the cursor backed up here from
             // still lights its plate: FUN_e0812d2c lights it whatever is selected after.
             const bool sold = traded && state.traded == ShopResult::Sold;
             const bool bought = traded && state.traded == ShopResult::Bought;
-            picture(frame, sold ? "shop:SELL_ON" : "shop:SELL_OFF", left + 3, 63, kDimmed);
-            picture(frame, bought ? "shop:BUY_ON" : "shop:BUY_OFF", left + 63, 63, kDimmed);
+            picture(frame, sold ? "shop:SELL_ON" : "shop:SELL_OFF", left + 3, 63,
+                    sold ? u8{0} : kDimmed);
+            picture(frame, bought ? "shop:BUY_ON" : "shop:BUY_OFF", left + 63, 63,
+                    bought ? u8{0} : kDimmed);
             return;
         }
         const bool bought = (traded && state.traded == ShopResult::Bought) ||
@@ -670,9 +674,9 @@ void LegendsN64ShopLook::drawShop(ShopLookFrame& frame, const ShopLookView& view
         const bool sold = (traded && state.traded == ShopResult::Sold) ||
                           (owned && hovered(ShopPointerAction::Sell));
         picture(frame, sold ? "shop:SELL_ON" : "shop:SELL_OFF", left + 3, 63,
-                owned ? u8{0} : kDimmed);
+                sold || owned ? u8{0} : kDimmed);
         picture(frame, bought ? "shop:BUY_ON" : "shop:BUY_OFF", left + 63, 63,
-                canBuy ? u8{0} : kDimmed);
+                bought || canBuy ? u8{0} : kDimmed);
         if (owned) {
             control(frame, lane, Rect{left + 3, 63, 37, 44}, ShopPointerAction::Sell, lane.cursor);
         }

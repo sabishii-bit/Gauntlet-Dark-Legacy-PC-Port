@@ -33,11 +33,11 @@ namespace gdl::game {
  * Under the panels game.bin's HUD strip shows each seat's empty panel throughout, and a seat
  * done waits on its class portrait.
  *
- * What is tallied, sold and pressed stays Dark Legacy's. The N64 reaches its shop from
- * Sumner and buys with right and sells with left: here its parchment shows the row Dark
- * Legacy's cursor is on, and on Dark Legacy's way out the N64's "Save and Return" prompt; the
- * prompts for the N64's other controls are left off. It has no stats or inventory page: Dark
- * Legacy's are lettered on the parchment and the panel.
+ * What is tallied, bought and sold stays Dark Legacy's. The N64 reaches its shop from Sumner;
+ * here its parchment shows the row Dark Legacy's cursor is on, and on Dark Legacy's way out the
+ * N64's "Save and Return" prompt. Right buys and left sells one of the item shown, a press at a
+ * time, as the N64's arrows do; the prompts for its other controls are left off. It has no stats
+ * or inventory page: Dark Legacy's are lettered on the parchment and the panel.
  */
 class LegendsN64ShopLook final : public ShopLook {
 public:
@@ -94,6 +94,9 @@ public:
     std::string_view id() const override;
     Rect laneArea(s32 seat) const override;
     void draw(ShopLookFrame& frame, const ShopLookView& view) override;
+    /** The N64's shop buys one with right and sells one with left, a press at a time, keeping
+     * the item shown (action e0806e44, FUN_e0812d2c). */
+    bool tradesSideways() const noexcept override { return true; }
 
     /** A border piece's transparency at pulse step `step`: `seat`'s, in column 0 (left) or 1,
      * row 0 (top), 1 (edge) or 2 (bottom). It rests at 0x80 and flashes to clear of it. */

@@ -94,6 +94,34 @@ TEST_CASE("the N64 shop's presses are its panels' own effects",
     CHECK(Sounds::cueEffect(ShopCue::LevelGained) == std::nullopt);
 }
 
+TEST_CASE("right and left in the N64 shop are heard as its own trades, and as its refusal",
+          "[legends][n64-shop-look][shop-look-sounds]") {
+    // Trades in place, as the look's right and left make them: a buy 0x7b, a sale 0x7a, and
+    // 299 for one that cannot be made (FUN_e0812d2c), the way out's included.
+    const std::array<PartyMember, 1> party{{{0, saveOf(kWarriorClass, 0)}}};
+    ShopSession session;
+    session.start(party, {}, {100, 10, 100}, classes(), catalog(), ShopVisit::Shop);
+    const auto heard = [&](bool buy, bool down) {
+        ShopSession::Inputs inputs{};
+        inputs[0].select = buy;
+        inputs[0].back = !buy;
+        inputs[0].down = down;
+        inputs[0].tradeInPlace = true;
+        session.update(0, inputs);
+        std::vector<std::optional<u16>> effects;
+        for (const ShopEvent& event : session.takeEvents()) {
+            effects.push_back(Sounds::cueEffect(event.cue));
+        }
+        return effects;
+    };
+    using Effects = std::vector<std::optional<u16>>;
+    CHECK(heard(true, false) == Effects{299});
+    CHECK(session.lanes()[0].phase == ShopPhase::Shopping);
+    CHECK(heard(true, true) == Effects{0x125, 0x7b});
+    CHECK(heard(false, false) == Effects{0x7a});
+    CHECK(heard(false, false) == Effects{299});
+}
+
 TEST_CASE("the N64 says a rank for the level it was reached at, else its plain phrase",
           "[legends][n64-shop-look][shop-look-sounds]") {
     // FUN_e004d2b0: 0x4002 at 10, 0x4003 at 25, 0x4004 at 50, 0x4000 at 75, else 0x4001.

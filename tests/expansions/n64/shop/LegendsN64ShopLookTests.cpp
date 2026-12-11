@@ -2,12 +2,14 @@
 #include <array>
 #include <filesystem>
 #include <format>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/assets/BitmapFont.h"
 #include "engine/assets/ShopCatalog.h"
@@ -16,6 +18,7 @@
 #include "engine/ui/TextPainter.h"
 
 #include "FakeRenderDevice.h"
+#include "MenuPresses.h"
 #include "RecordedQuads.h"
 #include "TestSupport.h"
 #include "expansions/n64/formats/LegendsN64Font.h"
@@ -830,10 +833,11 @@ TEST_CASE("the N64 shop lights a trade's plate when the cursor backs up to the w
     const auto plate = [&](std::string_view name) {
         return Fixture::drawn(f.frame(), Fixture::picture(f.shop, name));
     };
-    // BUY_ON for seven thirtieths, dimmed as the way out's plates are (FUN_e0812d2c).
+    // BUY_ON for seven thirtieths (FUN_e0812d2c), whole over the way out's dimmed plates: the
+    // lit picture is its own, which FUN_e081299c never dims.
     const auto lit = plate("BUY_ON");
     REQUIRE(lit.size() == 1);
-    CHECK(lit[0].color.a < 255);
+    CHECK(lit[0].color.a == 255);
     CHECK(plate("BUY_OFF").empty());
     f.scene.update(0.2, {});
     CHECK(plate("BUY_ON").size() == 1);
@@ -864,6 +868,92 @@ TEST_CASE("on Dark Legacy's way out the N64 shop offers its Save and Return, not
     f.scene.update(0, Fixture::pressAt(0, {40, 190}));
     CHECK(f.phase(0) == ShopPhase::AfterStats);
     CHECK(f.phase(2) == ShopPhase::Shopping);
+}
+
+TEST_CASE("the N64 shop buys with right and sells with left, lighting the plate pressed",
+          "[legends][n64-shop-look][input][assets]") {
+    // Right buys one and left sells one of the item shown, a press at a time (action e0806e44,
+    // FUN_e0812d2c), from the keyboard's arrows, the D-pad or the stick.
+    CHECK(Look{}.tradesSideways());
+    using Device = test::MenuPresses::Device;
+    using Way = test::MenuPresses::Way;
+    const Device device = GENERATE(Device::Keyboard, Device::Dpad, Device::Stick);
+    CAPTURE(static_cast<s32>(device));
+    Fixture f;
+    f.shopping();
+    test::MenuPresses hands{device};
+    const auto press = [&](std::initializer_list<Way> ways,
+                           test::MenuPresses::Button button = test::MenuPresses::Button::None) {
+        ShopSession::Inputs inputs{};
+        inputs[0] = hands.press(f.config, ways, button);
+        f.scene.update(1.0 / 60, inputs);
+        return f.scene.lastSounds();
+    };
+    const auto lit = [&](std::string_view name) {
+        const auto found = Fixture::drawn(f.frame(), Fixture::picture(f.shop, name));
+        return std::ranges::count_if(
+            found, [](const test::Quad& quad) { return quad.area.x < 104 && quad.color.a == 255; });
+    };
+    const ShopLane& lane = f.scene.session().lanes()[0];
+    const auto& inventory = lane.member.save.progress().inventory;
+    // On the way out right is refused (299), lights nothing and stays in the shop.
+    CHECK(press({Way::Right}) == std::vector<std::string>{"S_NO"});
+    CHECK(f.phase(0) == ShopPhase::Shopping);
+    CHECK(lit("BUY_ON") == 0);
+    // The key: right buys it and lights BUY, left sells it and lights SELL, whole though the
+    // last key is gone; the key stays shown.
+    press({Way::Down});
+    const usize key = lane.cursor;
+    REQUIRE(f.scene.session().catalog().items()[key].type == ShopItem::kKey);
+    press({Way::Right});
+    CHECK(inventory.keys == 1);
+    CHECK(lit("BUY_ON") == 1);
+    f.scene.update(0.3, {});
+    press({Way::Left});
+    CHECK(inventory.keys == 0);
+    CHECK(lit("SELL_ON") == 1);
+    CHECK(lane.cursor == key);
+    // A, the N64's "Save and Return", still leaves from the way out.
+    press({Way::Up});
+    REQUIRE(lane.cursor == 0);
+    press({}, test::MenuPresses::Button::Select);
+    CHECK(f.phase(0) == ShopPhase::AfterStats);
+}
+
+TEST_CASE("a click on an N64 shop arrow trades as its key does, keeping the item shown",
+          "[legends][n64-shop-look][mouse][assets]") {
+    Fixture f;
+    f.shopping();
+    const auto& items = f.scene.session().catalog().items();
+    const auto key = std::ranges::find(items, ShopItem::kKey, &ShopItem::type);
+    REQUIRE(key != items.end());
+    const auto keyRow = static_cast<usize>(key - items.begin());
+    // Gold for one key alone.
+    CharacterSave exact;
+    exact.name = "LOOKE";
+    exact.gold = key->price;
+    const std::array<PartyMember, 1> members{{{0, exact}}};
+    const std::array<LevelResults, 1> gains{{{0, {0, 0, 0}}}};
+    f.reopen(members, gains, ShopVisit::Shop);
+    f.press(0, [](MenuInput& input) { input.down = true; });
+    REQUIRE(f.scene.session().lanes()[0].cursor == keyRow);
+    f.scene.update(1.0, {});
+    f.frame();
+    // Buy: the purse is spent and the key stays shown, where Dark Legacy's would back up to
+    // the way out; a second press is refused there, and Sell sells it back.
+    f.scene.update(0, Fixture::pressAt(0, {80, 85}));
+    const ShopLane& lane = f.scene.session().lanes()[0];
+    CHECK(lane.member.save.progress().inventory.keys == 1);
+    CHECK(lane.member.save.gold == 0);
+    CHECK(lane.cursor == keyRow);
+    f.frame();
+    f.scene.update(0, Fixture::pressAt(0, {80, 85}));
+    CHECK(f.scene.lastSounds() == std::vector<std::string>{"S_NO"});
+    CHECK(lane.cursor == keyRow);
+    f.frame();
+    f.scene.update(0, Fixture::pressAt(0, {20, 85}));
+    CHECK(lane.member.save.progress().inventory.keys == 0);
+    CHECK(lane.cursor == keyRow);
 }
 
 TEST_CASE("the N64 shop shows a powerup by the HUD's icon at its own size, and a sale's 0",
