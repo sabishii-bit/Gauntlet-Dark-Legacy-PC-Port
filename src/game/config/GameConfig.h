@@ -139,8 +139,13 @@ struct GameOptionsConfig {
 /** Where characters are saved: a `saves` folder beside the game when the directory is
  * empty, the directory itself when it is absolute, else that directory beside the game. */
 struct SaveConfig {
+    /** The most save slots there can be. */
+    static constexpr u32 kMostSlots = 99;
+    /** The former default, which no menu could set; a file's count of it reads as kMostSlots. */
+    static constexpr u32 kFormerDefaultSlots = 8;
+
     std::string directory;
-    u32 slots = 8;
+    u32 slots = kMostSlots;
 };
 
 /** Keys and pad buttons that drive the menus. */

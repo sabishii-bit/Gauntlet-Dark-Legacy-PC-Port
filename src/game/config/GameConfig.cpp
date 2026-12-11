@@ -259,6 +259,9 @@ public:
      * value is not a boolean. */
     bool says(const char* name) const { return m_object.value(name, false); }
 
+    /** Whether the section names `name` at all. */
+    bool has(const char* name) const { return m_object.contains(name); }
+
 private:
     const Json& m_object;
 };
@@ -414,6 +417,12 @@ template <class Io, class Config> void visitSettings(Io& io, Config& config) {
     io.section("save", [&](Io& save) {
         save.value("directory", config.save.directory);
         save.value("slots", config.save.slots);
+        // No menu ever set the count, so a file's 8 is the former default; it reads as the new.
+        if constexpr (Io::kReads) {
+            if (save.has("slots") && config.save.slots == SaveConfig::kFormerDefaultSlots) {
+                config.save.slots = SaveConfig::kMostSlots;
+            }
+        }
     });
     io.section("game", [&](Io& game) {
         game.value("expandedShop", config.game.expandedShop);
@@ -499,6 +508,12 @@ void GameConfig::mergeJson(std::string_view json) {
         play.magicHoldSeconds > 2.0f || !std::isfinite(play.magicDoubleTapSeconds) ||
         play.magicDoubleTapSeconds <= 0.0f || play.magicDoubleTapSeconds > 2.0f) {
         throw FormatError("magic gesture windows must be in (0, 2] seconds");
+    }
+    // Held, not refused: a refusal would drop the player's whole settings file.
+    if (save.slots > SaveConfig::kMostSlots) {
+        log::warn("Config: save.slots {} is above {}; using {}", save.slots, SaveConfig::kMostSlots,
+                  SaveConfig::kMostSlots);
+        save.slots = SaveConfig::kMostSlots;
     }
     if (save.slots == 0 || timing.tickRate == 0 || display.virtualWidth == 0 ||
         display.virtualHeight == 0 || display.frameWidth == 0 || display.frameHeight == 0 ||

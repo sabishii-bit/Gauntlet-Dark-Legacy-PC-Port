@@ -409,6 +409,9 @@ TEST_CASE("the shipped defaults file matches the built-in defaults", "[game][con
     GameConfig loaded;
     REQUIRE(loaded.loadFile(file));
     REQUIRE(loaded.toJson() == GameConfig{}.toJson());
+    // The load reads a former 8 as the most there can be, so the file's own count is read raw.
+    const auto shipped = nlohmann::json::parse(readTextFile(file));
+    REQUIRE(shipped.at("save").at("slots") == SaveConfig::kMostSlots);
 }
 
 TEST_CASE("characters are saved beside the game unless the settings say where", "[game][config]") {
@@ -835,7 +838,7 @@ constexpr std::string_view kDefaultSettingsFile = R"json({
   },
   "save": {
     "directory": "",
-    "slots": 8
+    "slots": 99
   },
   "text": {
     "language": "en"
@@ -1844,13 +1847,26 @@ TEST_CASE("a binding of one name reads as a list of it, and a null one as an emp
     CHECK(number.menu.back.empty());
 }
 
-TEST_CASE("the slot count is read unsigned: minus one wraps round and nought is refused",
+TEST_CASE("the slot count is read unsigned and held to 99: minus one and 150 read 99 with a "
+          "warning, a fraction truncates, nought is refused",
           "[game][config][settings-file]") {
+    REQUIRE(GameConfig{}.save.slots == SaveConfig::kMostSlots);
     GameConfig config;
     auto merged = mergeLogged(config, R"({"save":{"slots":-1}})");
-    CHECK(merged.warnings.empty());
+    CHECK(merged.warnings ==
+          std::vector<std::string>{"Config: save.slots " +
+                                   std::to_string(std::numeric_limits<u32>::max()) +
+                                   " is above 99; using 99"});
     CHECK(merged.failure == nullptr);
-    CHECK(config.save.slots == std::numeric_limits<u32>::max());
+    CHECK(config.save.slots == SaveConfig::kMostSlots);
+    merged = mergeLogged(config, R"({"save":{"slots":150}})");
+    CHECK(merged.warnings ==
+          std::vector<std::string>{"Config: save.slots 150 is above 99; using 99"});
+    CHECK(merged.failure == nullptr);
+    CHECK(config.save.slots == SaveConfig::kMostSlots);
+    merged = mergeLogged(config, R"({"save":{"slots":99}})");
+    CHECK(merged.warnings.empty());
+    CHECK(config.save.slots == 99);
     merged = mergeLogged(config, R"({"save":{"slots":2.9}})");
     CHECK(merged.warnings.empty());
     CHECK(merged.failure == nullptr);
@@ -1859,6 +1875,45 @@ TEST_CASE("the slot count is read unsigned: minus one wraps round and nought is 
     CHECK(merged.warnings.empty());
     CHECK(failureOf<FormatError>(merged) == "config sizes and the tick rate must be positive");
     CHECK(config.save.slots == 0);
+}
+
+TEST_CASE("a settings file keeping the former 8 save slots reads 99, and writes 99 back",
+          "[game][config][settings-file]") {
+    // A settings file's save section as every earlier build wrote it.
+    GameConfig former;
+    auto merged = mergeLogged(former, R"({"save":{"directory":"","slots":8}})");
+    CHECK(merged.warnings.empty());
+    CHECK(merged.failure == nullptr);
+    CHECK(former.save.slots == SaveConfig::kMostSlots);
+    const auto saved = nlohmann::json::parse(former.toJson());
+    CHECK(saved.at("save").at("slots") == 99);
+    for (const u32 kept : {1U, 3U, 7U, 9U, 98U}) {
+        CAPTURE(kept);
+        GameConfig chosen;
+        merged = mergeLogged(chosen, R"({"save":{"slots":)" + std::to_string(kept) + "}}");
+        CHECK(merged.warnings.empty());
+        CHECK(merged.failure == nullptr);
+        CHECK(chosen.save.slots == kept);
+    }
+    GameConfig unsaid;
+    merged = mergeLogged(unsaid, R"({"save":{"directory":"x"}})");
+    CHECK(merged.failure == nullptr);
+    CHECK(unsaid.save.slots == SaveConfig::kMostSlots);
+}
+
+TEST_CASE("only a file that names the slot count has its former 8 read as 99",
+          "[game][config][settings-file]") {
+    GameConfig config;
+    config.save.slots = SaveConfig::kFormerDefaultSlots;
+    auto merged = mergeLogged(config, R"({"save":{"directory":"x"}})");
+    CHECK(merged.failure == nullptr);
+    CHECK(config.save.slots == 8);
+    merged = mergeLogged(config, R"({"text":{"language":"en"}})");
+    CHECK(merged.failure == nullptr);
+    CHECK(config.save.slots == 8);
+    merged = mergeLogged(config, R"({"save":{"slots":8}})");
+    CHECK(merged.failure == nullptr);
+    CHECK(config.save.slots == 99);
 }
 
 TEST_CASE("a merge that fails part way keeps everything it read before the failure",

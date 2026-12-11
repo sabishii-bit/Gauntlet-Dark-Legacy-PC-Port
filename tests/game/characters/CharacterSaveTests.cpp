@@ -12,6 +12,7 @@
 #include "game/characters/CharacterSave.h"
 #include "game/characters/Progression.h"
 #include "game/characters/Vitality.h"
+#include "game/config/GameConfig.h"
 
 namespace {
 
@@ -361,6 +362,48 @@ TEST_CASE("save slots list, write and read the directory", "[game][players][save
     again.refresh();
     REQUIRE_FALSE(again.slot(2).exists);
     REQUIRE(again.slot(1).exists);
+}
+
+TEST_CASE("ninety-nine slots keep the eight files saved before", "[game][players][save]") {
+    const auto dir = test::scratchDirectory("save-slots-ninety-nine");
+    SaveSlots former;
+    REQUIRE(former.open(dir, SaveConfig::kFormerDefaultSlots));
+    std::array<std::string, SaveConfig::kFormerDefaultSlots> written;
+    for (usize i = 0; i < written.size(); ++i) {
+        CharacterSave save = sampleSave();
+        save.name = "SAVE" + std::to_string(i + 1);
+        REQUIRE(former.write(i, save));
+        written[i] = readTextFile(former.path(i));
+    }
+
+    SaveSlots slots;
+    REQUIRE(slots.open(dir, SaveConfig::kMostSlots));
+    REQUIRE(slots.count() == 99);
+    for (usize i = 0; i < written.size(); ++i) {
+        CAPTURE(i);
+        CHECK(slots.slot(i).exists);
+        CHECK(slots.slot(i).name == "SAVE" + std::to_string(i + 1));
+        CHECK(slots.path(i).filename() == "slot" + std::to_string(i + 1) + ".json");
+        CHECK(readTextFile(slots.path(i)) == written[i]);
+    }
+    for (usize i = written.size(); i < slots.count(); ++i) {
+        CAPTURE(i);
+        CHECK_FALSE(slots.slot(i).occupied);
+    }
+    CHECK(slots.path(8).filename() == "slot9.json");
+    CHECK(slots.path(98).filename() == "slot99.json");
+
+    CharacterSave last = sampleSave();
+    last.name = "LAST";
+    REQUIRE(slots.write(98, last));
+    REQUIRE_FALSE(slots.write(99, last));
+    SaveSlots again;
+    REQUIRE(again.open(dir, SaveConfig::kMostSlots));
+    CHECK(again.slot(98).exists);
+    CHECK(again.slot(98).name == "LAST");
+    CHECK(again.load(98).has_value());
+    CHECK(again.slot(7).name == "SAVE8");
+    CHECK_FALSE(again.slot(8).occupied);
 }
 
 TEST_CASE("a character keeps the help it has been shown, in order", "[game][players][save]") {

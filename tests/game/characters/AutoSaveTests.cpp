@@ -1,12 +1,15 @@
 #include <array>
 #include <filesystem>
+#include <string>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
 
 #include "TestSupport.h"
 #include "game/characters/AutoSave.h"
+#include "game/config/GameConfig.h"
 
 namespace {
 using namespace gdl;
@@ -55,6 +58,32 @@ TEST_CASE("autosave leaves occupied and corrupt slots alone when the card is ful
     CHECK_FALSE(party[0].slot);
     CHECK(readTextFile(slots.path(0)) == other.toJson());
     CHECK(readTextFile(slots.path(1)) == "unreadable character data");
+}
+
+TEST_CASE("a new character takes the ninth slot once eight are full", "[save][autosave]") {
+    SaveSlots slots;
+    REQUIRE(slots.open(test::scratchDirectory("autosave-ninth"), SaveConfig::kMostSlots));
+    std::array<std::string, SaveConfig::kFormerDefaultSlots> kept;
+    for (usize i = 0; i < kept.size(); ++i) {
+        CharacterSave save;
+        save.name = "KEPT" + std::to_string(i + 1);
+        REQUIRE(slots.write(i, save));
+        kept[i] = readTextFile(slots.path(i));
+    }
+    std::array<PartyMember, 1> party{};
+    party[0].save.name = "NEW";
+    const auto result = autoSaveParty(slots, party);
+    CHECK(result.written == 1);
+    CHECK(result.unavailable == 0);
+    CHECK(party[0].slot == 8);
+    CHECK(slots.path(8).filename() == "slot9.json");
+    const auto loaded = slots.load(8);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->name == "NEW");
+    for (usize i = 0; i < kept.size(); ++i) {
+        CAPTURE(i);
+        CHECK(readTextFile(slots.path(i)) == kept[i]);
+    }
 }
 
 TEST_CASE("autosave refuses invalid or multiply owned slots without reallocating them",
