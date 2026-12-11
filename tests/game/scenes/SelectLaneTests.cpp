@@ -2,6 +2,8 @@
 #include <array>
 #include <filesystem>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -96,7 +98,32 @@ struct Fixture {
         step(MenuInput{}, NameEntry::kFlashTicks + 1);
         REQUIRE(lane.state() == SelectLane::State::ClassPick);
     }
+
+    /** Joins the lane and opens its Load list, Load preselected once a file is saved. */
+    void openLoadList() {
+        lane.activate();
+        step(MenuInput{.select = true});
+        REQUIRE(lane.state() == SelectLane::State::LoadPick);
+    }
+
+    /** Opens the Save list of a character in play from its save menu, Done to Save. */
+    void openSaveList(std::optional<usize> slot = std::nullopt) {
+        CharacterSave playing;
+        playing.name = "PLAYER";
+        lane.resume(playing, slot);
+        lane.manage();
+        step(MenuInput{.down = true}); // Done wraps round to Save
+        step(MenuInput{.select = true});
+        REQUIRE(lane.state() == SelectLane::State::SavePick);
+    }
 };
+
+/** A file named `name` in `slot`. */
+void saveFile(SaveSlots& slots, usize slot, std::string_view name) {
+    CharacterSave save;
+    save.name = std::string(name);
+    REQUIRE(slots.write(slot, save));
+}
 
 TEST_CASE("mouse menus and a typed name create and save a character without click through",
           "[select][mouse]") {
@@ -798,6 +825,23 @@ TEST_CASE("the status box follows the lane's state", "[game][select]") {
     REQUIRE(f.lane.save().health() == kStartingHealth);
     f.step(MenuInput{.start = true});
     REQUIRE(f.lane.boxMode() == SelectLane::BoxMode::Status);
+}
+
+TEST_CASE("the file lists space their rows as the original does", "[game][select]") {
+    // setup_file_entries gives every file entry a dy of 4, which show_optmenu adds under it.
+    for (const bool saving : {false, true}) {
+        Fixture f("select-list-spacing");
+        saveFile(f.slots, 0, "SAVED");
+        if (saving) {
+            f.openSaveList();
+        } else {
+            f.openLoadList();
+        }
+        const OptionMenu& menu = f.lane.menu();
+        CHECK(menu.itemY(0) == 70);
+        CHECK(menu.itemY(1) - menu.itemY(0) == menu.lineHeight() + 4);
+        CHECK(menu.itemY(2) - menu.itemY(1) == menu.lineHeight() + 4);
+    }
 }
 
 TEST_CASE("a save refused at execution keeps the character and its previous slot intact",

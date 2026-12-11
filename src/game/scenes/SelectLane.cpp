@@ -18,6 +18,8 @@ constexpr s32 kFullOpacity = 255;
 constexpr s32 kMenuCenterY = 128;
 constexpr s32 kListMenuY = 70;
 constexpr s32 kListMenuX = 8;
+/** Pixels below each file row: the dy the original gives every file entry. */
+constexpr s32 kListRowSpacing = 4;
 constexpr s32 kConfirmMenuY = 164;
 constexpr f32 kMenuScale = 0.667f;
 constexpr f32 kListScale = 0.6f;
@@ -278,6 +280,7 @@ void SelectLane::openListMenu(State state) {
                     ? info.name
                     : std::string(text(info.occupied ? "files.unreadable" : "select.empty"));
             item.code = kMenuSlotBase + static_cast<s32>(i);
+            item.extraSpacing = kListRowSpacing;
             item.enabled = state == State::SavePick || info.exists;
             definition.items.push_back(item);
             if (m_slotTarget.has_value() && *m_slotTarget == i) {
