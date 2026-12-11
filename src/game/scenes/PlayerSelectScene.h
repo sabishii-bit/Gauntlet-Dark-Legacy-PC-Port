@@ -114,7 +114,13 @@ private:
     const Texture* staticTexture(std::string_view name);
     void playSound(SelectSound sound, const SelectLane& lane);
     void greetCharacter(SoundHandle greeting, const CharacterSave& save);
+    /** The music of an opening that carries none on: the chosen soundtrack's main menu music, as
+     * the title plays it, else Dark Legacy's S_SELECTMUS. */
     void startMusic();
+    /** The main menu music of the soundtrack chosen for Dark Legacy when it is another's; false,
+     * leaving Dark Legacy's to play, when it is Dark Legacy's own, cannot be heard here or will
+     * not play. */
+    bool startChosenMusic();
     void stopSounds();
 
     bool m_open = false;

@@ -1,8 +1,10 @@
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
 #include <format>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -19,6 +21,7 @@
 #include "engine/platform/Input.h"
 
 #include "FakeRenderDevice.h"
+#include "FakeSoundtracks.h"
 #include "TestSupport.h"
 #include "game/characters/Party.h"
 #include "game/config/GameConfig.h"
@@ -56,6 +59,38 @@ struct Fixture {
         return out;
     }
 };
+
+constexpr f32 kTone = 0.25f;          ///< how loud the test's soundtracks' music is
+constexpr usize kSettleFrames = 1000; ///< past a stopped voice's fade at 48 kHz
+constexpr usize kListenFrames = 4800; ///< what a test listens to at a time
+
+/** The next `frames` `player` mixes on `mixer`. */
+std::vector<f32> mixed(AudioMixer& mixer, SoundPlayer& player, usize frames = kListenFrames) {
+    std::vector<f32> out(frames * 2, 0.0f);
+    mixer.mix(out);
+    player.update();
+    return out;
+}
+
+/** The value of every sample in `out`, or -1 where they differ. */
+f32 level(const std::vector<f32>& out) {
+    return std::ranges::all_of(out, [&](f32 sample) { return sample == out.front(); }) ? out.front()
+                                                                                       : -1.0f;
+}
+
+/** The first `frames` of S_SELECTMUS played alone. */
+std::vector<f32> selectMusicAlone(const std::filesystem::path& root, usize frames = kListenFrames) {
+    SoundSet bank;
+    REQUIRE(bank.load(root / "audio/SELECT"));
+    const auto cue = bank.find("S_SELECTMUS");
+    REQUIRE(cue.has_value());
+    AudioMixer mixer(48000);
+    SoundPlayer player(mixer);
+    player.play(bank.sequence(*cue), 1, SoundCategory::Music);
+    std::vector<f32> out(frames * 2, 0.0f);
+    mixer.mix(out);
+    return out;
+}
 
 PlayerSelectScene::Inputs nobody() {
     return {};
@@ -302,6 +337,93 @@ TEST_CASE("character selection continues the title music at its existing playbac
     CHECK(actual == expected);
     select.close();
     CHECK_FALSE(sounds.isPlaying(music));
+}
+
+TEST_CASE("character selection carries on the title's music of another soundtrack, and stops it "
+          "as it closes",
+          "[select][title][music-handoff][assets]") {
+    test::assetOrSkip("audio/SELECT.vbk");
+    test::assetOrSkip("TITLE/textures.ngc");
+    test::FakeRenderDevice device;
+    AudioMixer mixer(48000);
+    SoundPlayer sounds(mixer);
+    Fixture f("select-title-soundtrack");
+    f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "fake");
+    test::FakeSoundtracks tracks;
+    tracks.tone = kTone;
+    tracks.titles = {test::FakeSoundtracks::usable("fake")};
+    auto context = f.context(unpackedRoot(), &sounds);
+    context.soundtracks = &tracks;
+    TitleScene title;
+    PlayerSelectScene select;
+    REQUIRE(title.open(device, context));
+    REQUIRE(title.soundtrackHeard() == "fake");
+    const auto music = title.musicHandle();
+    REQUIRE(select.open(device, context, -1, {}, false, music));
+    title.releaseMusic();
+    title.close();
+    // It opened nothing of its own: the title's music heard is its music, the rest stopped.
+    CHECK(tracks.opened == std::vector<std::string>{"fake"});
+    CHECK(sounds.isPlaying(music));
+    CHECK(select.musicPlaying());
+    mixed(mixer, sounds, kSettleFrames);
+    CHECK(sounds.voiceCount() == 1);
+    CHECK(level(mixed(mixer, sounds)) == kTone);
+    CHECK(tracks.counts.at("fake")->rewinds == 0);
+    select.close();
+    CHECK_FALSE(sounds.isPlaying(music));
+}
+
+TEST_CASE("character selection opened on its own plays the chosen soundtrack's main menu music",
+          "[select][select-music][assets]") {
+    test::assetOrSkip("audio/SELECT.vbk");
+    test::FakeRenderDevice device;
+    AudioMixer mixer(48000);
+    SoundPlayer sounds(mixer);
+    Fixture f("select-own-music");
+    test::FakeSoundtracks tracks;
+    tracks.tone = kTone;
+    tracks.titles = {
+        test::FakeSoundtracks::usable("fake"),
+        {.id = "absent", .label = "soundtrack.absent", .installed = false, .hasTrack = true}};
+    auto context = f.context(unpackedRoot(), &sounds);
+    context.soundtracks = &tracks;
+    PlayerSelectScene select;
+    const auto opens = [&] {
+        REQUIRE(select.open(device, context, -1));
+        CHECK(select.musicPlaying());
+        CHECK(sounds.voiceCount() == 1);
+        return mixed(mixer, sounds);
+    };
+    SECTION("its own is Dark Legacy's, asking nothing") {
+        CHECK(opens() == selectMusicAlone(context.unpackedRoot));
+        CHECK(tracks.titleAsks == 0);
+        CHECK(tracks.opened.empty());
+    }
+    SECTION("another's, opened alone") {
+        f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "fake");
+        CHECK(level(opens()) == kTone);
+        CHECK(tracks.opened == std::vector<std::string>{"fake"});
+    }
+    SECTION("one that will not open leaves Dark Legacy's") {
+        f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "fake");
+        tracks.refused = "fake";
+        CHECK(opens() == selectMusicAlone(context.unpackedRoot));
+        CHECK(tracks.opened == std::vector<std::string>{"fake"});
+    }
+    SECTION("one not installed is not asked for") {
+        f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "absent");
+        CHECK(opens() == selectMusicAlone(context.unpackedRoot));
+        CHECK(tracks.opened.empty());
+    }
+    SECTION("without the soundtracks, Dark Legacy's") {
+        f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "fake");
+        context.soundtracks = nullptr;
+        CHECK(opens() == selectMusicAlone(context.unpackedRoot));
+        CHECK(tracks.opened.empty());
+    }
+    select.close();
+    CHECK_FALSE(select.musicPlaying());
 }
 
 TEST_CASE("the starting player joins and others join on Start", "[game][select][assets]") {

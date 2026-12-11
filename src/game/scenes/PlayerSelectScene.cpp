@@ -3,13 +3,17 @@
 #include <algorithm>
 #include <exception>
 #include <format>
+#include <utility>
 
+#include "engine/audio/StreamSource.h"
 #include "engine/core/Assert.h"
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 #include "engine/platform/Paths.h"
 
+#include "game/audio/LevelSoundtracks.h"
 #include "game/characters/Progression.h"
+#include "game/config/GameConfig.h"
 #include "game/players/PickupVoices.h"
 #include "game/widgets/MenuFont.h"
 #include "game/widgets/SceneInput.h"
@@ -385,7 +389,7 @@ bool PlayerSelectScene::speaking() const {
 }
 
 void PlayerSelectScene::startMusic() {
-    if (m_gameServices->sounds == nullptr || !m_selectSounds.loaded()) {
+    if (m_gameServices->sounds == nullptr || startChosenMusic() || !m_selectSounds.loaded()) {
         return;
     }
     const auto index = m_selectSounds.find(kSoundMusic);
@@ -398,6 +402,34 @@ void PlayerSelectScene::startMusic() {
     } catch (const std::exception& e) {
         log::warn("Player select: cannot play {}: {}", kSoundMusic, e.what());
     }
+}
+
+bool PlayerSelectScene::startChosenMusic() {
+    LevelSoundtracks* soundtracks = m_gameServices->soundtracks;
+    if (soundtracks == nullptr || m_gameServices->config == nullptr) {
+        return false;
+    }
+    const std::string_view chosen =
+        m_gameServices->config->audio.soundtrackFor(kDarkLegacySoundtrack);
+    if (chosen == kDarkLegacySoundtrack) {
+        return false;
+    }
+    // No settings open here, so nothing can switch: the chosen music alone is played.
+    try {
+        const auto offers = soundtracks->titleOffers();
+        if (std::ranges::none_of(offers, [&](const SoundtrackOffer& offer) {
+                return offer.id == chosen && offer.usable();
+            })) {
+            return false;
+        }
+        if (auto track = soundtracks->openTitle(chosen)) {
+            m_music = m_gameServices->sounds->playStream(std::move(track), true, 1.0f,
+                                                         SoundCategory::Music);
+        }
+    } catch (const std::exception& e) {
+        log::warn("Player select: the {} main menu music: {}", chosen, e.what());
+    }
+    return m_music != kNoSound;
 }
 
 bool PlayerSelectScene::musicPlaying() const {
