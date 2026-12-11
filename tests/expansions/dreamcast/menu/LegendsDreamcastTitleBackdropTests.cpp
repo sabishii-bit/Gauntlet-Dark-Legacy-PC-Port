@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -61,8 +62,8 @@ constexpr test::DreamcastPicture kWatermark{
  * for any named in `without`. */
 std::vector<test::DreamcastPicture> staticPictures(std::string_view without = {}) {
     std::vector<test::DreamcastPicture> pictures{kWatermark, kRightLogo};
-    for (auto tile = kTiles.rbegin(); tile != kTiles.rend(); ++tile) {
-        pictures.push_back(tile->picture);
+    for (const Tile& tile : std::views::reverse(kTiles)) {
+        pictures.push_back(tile.picture);
     }
     pictures.push_back(kLeftLogo);
     std::erase_if(pictures,
