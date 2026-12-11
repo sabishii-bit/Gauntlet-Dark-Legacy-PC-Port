@@ -1,6 +1,9 @@
 #pragma once
 
 #include <initializer_list>
+#include <span>
+#include <string_view>
+#include <vector>
 
 #include "engine/core/Types.h"
 #include "engine/platform/Input.h"
@@ -20,6 +23,8 @@ public:
     enum class Way : u8 { Up, Down, Left, Right };
     /** What else is held with the directions: none, the menus' select, or the shop's sell. */
     enum class Button : u8 { None, Select, Sell };
+    /** The first pad's GUID, for a profile that names it as its device. */
+    static constexpr std::string_view kPadGuid = "menu-presses";
 
     explicit MenuPresses(Device device) : m_device(device) {}
 
@@ -27,18 +32,12 @@ public:
      * what was down the poll before is held, not pressed. */
     game::MenuInput poll(const game::GameConfig& config, std::initializer_list<Way> ways = {},
                          Button button = Button::None) {
-        m_devices.beginPoll();
-        for (const Key key : {Key::Up, Key::Down, Key::Left, Key::Right, Key::W, Key::A, Key::S,
-                              Key::D, Key::Enter, Key::Backspace}) {
-            m_devices.setKey(key, false);
-        }
-        PadSnapshot pad;
-        pad.connected = !onKeyboard();
-        pad.guid = "menu-presses";
+        std::vector<Key> keys;
+        PadSnapshot pad = plugged();
         for (const Way way : ways) {
             switch (m_device) {
             case Device::Keyboard:
-            case Device::Letters: m_devices.setKey(keyOf(way), true); break;
+            case Device::Letters: keys.push_back(keyOf(way)); break;
             case Device::Dpad: pad.buttons[static_cast<usize>(dpadOf(way))] = true; break;
             case Device::Stick: {
                 const bool across = way == Way::Left || way == Way::Right;
@@ -50,14 +49,13 @@ public:
         }
         if (button != Button::None) {
             if (onKeyboard()) {
-                m_devices.setKey(button == Button::Select ? Key::Enter : Key::Backspace, true);
+                keys.push_back(button == Button::Select ? Key::Enter : Key::Backspace);
             } else {
                 pad.buttons[static_cast<usize>(button == Button::Select ? PadButton::A
                                                                         : PadButton::X)] = true;
             }
         }
-        m_devices.setPad(0, pad);
-        return game::readPlayerMenuInput(m_devices, config, 0);
+        return read(config, keys, pad);
     }
     /** A press of `ways`, with a poll of nothing before it so that it is fresh. */
     game::MenuInput press(const game::GameConfig& config, std::initializer_list<Way> ways,
@@ -65,9 +63,44 @@ public:
         poll(config);
         return poll(config, ways, button);
     }
+    /** Slot 0's menu reading for a poll in which the keyboard's `keys` and the first pad's
+     * `buttons` are down and nothing else, whatever the bindings make of them. */
+    game::MenuInput pollBound(const game::GameConfig& config, std::initializer_list<Key> keys,
+                              std::initializer_list<PadButton> buttons = {}) {
+        PadSnapshot pad = plugged();
+        for (const PadButton button : buttons) {
+            pad.buttons[static_cast<usize>(button)] = true;
+        }
+        return read(config, keys, pad);
+    }
+    /** A press of `keys` and `buttons`, with a poll of nothing before it so that it is fresh. */
+    game::MenuInput pressBound(const game::GameConfig& config, std::initializer_list<Key> keys,
+                               std::initializer_list<PadButton> buttons = {}) {
+        poll(config);
+        return pollBound(config, keys, buttons);
+    }
 
 private:
     bool onKeyboard() const { return m_device == Device::Keyboard || m_device == Device::Letters; }
+    PadSnapshot plugged() const {
+        PadSnapshot pad;
+        pad.connected = !onKeyboard();
+        pad.guid = kPadGuid;
+        return pad;
+    }
+    game::MenuInput read(const game::GameConfig& config, std::span<const Key> keys,
+                         const PadSnapshot& pad) {
+        m_devices.beginPoll();
+        for (const Key key : m_down) {
+            m_devices.setKey(key, false);
+        }
+        m_down.assign(keys.begin(), keys.end());
+        for (const Key key : keys) {
+            m_devices.setKey(key, true);
+        }
+        m_devices.setPad(0, pad);
+        return game::readPlayerMenuInput(m_devices, config, 0);
+    }
     Key keyOf(Way way) const {
         const bool letters = m_device == Device::Letters;
         switch (way) {
@@ -90,6 +123,7 @@ private:
 
     Device m_device;
     Input m_devices;
+    std::vector<Key> m_down; ///< the keys the last poll put down
 };
 
 } // namespace gdl::test

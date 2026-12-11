@@ -84,8 +84,9 @@ public:
     virtual Rect laneArea(s32 seat) const = 0;
     virtual void draw(ShopLookFrame& frame, const ShopLookView& view) = 0;
     /** Whether, as in this look's own game, right buys one of the row shown and left sells one,
-     * a press at a time and the row kept, where Dark Legacy's left and right move the cursor.
-     * Read for this peer's own presses alone: what reaches the others is the trade. */
+     * a press at a time and the row kept, where Dark Legacy's left and right move the cursor:
+     * the menus' right and left and the player's own walking right and left. Read for this
+     * peer's own presses alone: what reaches the others is the trade. */
     virtual bool tradesSideways() const noexcept { return false; }
     /** Whether seat `seat`'s rows are still moving to their places, as this look last drew
      * them: a trade this peer presses for the seat meanwhile is dropped, as the look's own game

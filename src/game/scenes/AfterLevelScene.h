@@ -53,8 +53,10 @@ public:
     /** Seat `seat`'s own presses, read from input slot `inputSlot`'s devices, as its shop takes
      * them while it shops: the sell and exit buttons; in another look than Dark Legacy's, trades
      * on the row that look shows at rest, dropped while its rows move, and in one that trades
-     * sideways right and left as a buy and a sale in place. Only this peer's own reading is
-     * taken so: an online step was its peer's. */
+     * sideways right and left as a buy and a sale in place: the menus' right and left and the
+     * player's own walking right and left, but for a key or button its menus or shop give
+     * another meaning. Only this peer's own reading is taken so: an online step was its
+     * peer's. */
     MenuInput captureLocalInput(s32 seat, MenuInput input, s32 inputSlot) const;
     /** Translate this peer's mouse into an authenticated row request, without buying locally. */
     std::optional<usize> captureOnlinePointer(s32 seat, MenuInput& input);

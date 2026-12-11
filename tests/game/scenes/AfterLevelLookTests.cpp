@@ -600,6 +600,172 @@ TEST_CASE("a look whose game trades sideways buys and sells one of the row shown
     CHECK(lane.phase == ShopPhase::AfterStats);
 }
 
+TEST_CASE("a look that trades sideways also trades on the player's own walking right and left, "
+          "but for a key or button its menus give another meaning",
+          "[shop][shop-look][input][assets]") {
+    Fixture f;
+    f.config.display.shopStyle = "fake";
+    f.styles.sideways = true;
+    // Slot 0's own profile, its menus on the shipped bindings: Left and A are its menu left.
+    PlayerControlConfig& player = f.config.controls[0];
+    player.customized = true;
+    REQUIRE(player.menu.left == std::vector<Key>{Key::Left, Key::A});
+    REQUIRE(player.menu.padLeft ==
+            std::vector<PadButton>{PadButton::DpadLeft, PadButton::LeftStickLeft});
+    CharacterSave buyer;
+    buyer.name = "LOOKW";
+    buyer.gold = 5000;
+    buyer.progress().inventory.addKeys(3);
+    const std::array<PartyMember, 1> members{{{0, buyer}}};
+    AfterLevelScene scene;
+    test::MenuPresses hands{Device::Dpad}; // the keyboard and the first pad are both slot 0's
+    // Puts the cursor on `row`, its sound heard.
+    const auto focus = [&](usize row) {
+        REQUIRE(scene.focusOnline(0, row));
+        scene.update(1.0 / 60, {});
+    };
+    const auto open = [&] {
+        REQUIRE(
+            scene.open(f.device, f.context, members, {}, {1000, 100, 1000}, "G1", ShopVisit::Shop));
+        focus(rowOfType(scene, ShopItem::kKey));
+        return scene.session().lanes()[0].cursor;
+    };
+    const auto press = [&](std::initializer_list<Key> keys,
+                           std::initializer_list<PadButton> buttons = {}) {
+        ShopSession::Inputs inputs{};
+        inputs[0] = hands.pressBound(f.config, keys, buttons);
+        scene.update(1.0 / 60, inputs);
+        return scene.lastSounds();
+    };
+    const auto lane = [&]() -> const ShopLane& { return scene.session().lanes()[0]; };
+    const auto keys = [&] { return lane().member.save.progress().inventory.keys; };
+    const Sounds traded{"S_PICKUPMAGIC"};
+
+    SECTION("a walking right and left of the player's own keys") {
+        player.play.left = {Key::J};
+        player.play.right = {Key::L};
+        const usize key = open();
+        CHECK(press({Key::L}) == traded);
+        CHECK(keys() == 4);
+        CHECK(lane().member.save.gold == 4900);
+        CHECK(press({Key::J}) == traded);
+        CHECK(keys() == 3);
+        CHECK(lane().member.save.gold == 4975);
+        CHECK(lane().cursor == key);
+        // Held, it trades no more; the menus' own right still buys.
+        press({Key::L});
+        CHECK(keys() == 4);
+        ShopSession::Inputs held{};
+        held[0] = hands.pollBound(f.config, {Key::L});
+        scene.update(1.0 / 60, held);
+        CHECK(scene.lastSounds().empty());
+        CHECK(keys() == 4);
+        CHECK(press({Key::Right}) == traded);
+        CHECK(keys() == 5);
+        CHECK(lane().cursor == key);
+    }
+    SECTION("a walking right and left of the player's own buttons") {
+        player.play.padLeft = {PadButton::LeftBumper};
+        player.play.padRight = {PadButton::RightBumper};
+        const usize key = open();
+        CHECK(press({}, {PadButton::RightBumper}) == traded);
+        CHECK(keys() == 4);
+        CHECK(press({}, {PadButton::LeftBumper}) == traded);
+        CHECK(keys() == 3);
+        CHECK(lane().cursor == key);
+    }
+    SECTION("walking keys and buttons the menus give another meaning keep that meaning") {
+        player.play.left = {Key::S};                           // the menus' down
+        player.play.right = {Key::A, Key::Escape, Key::Enter}; // left, the way out, select
+        player.play.padRight = {PadButton::DpadLeft, PadButton::B};
+        const usize key = open();
+        // S moves down and sells nothing on the row it reaches.
+        CHECK(press({Key::S}) == Sounds{"S_SECRETCLOCK2"});
+        CHECK(lane().cursor != key);
+        CHECK(keys() == 3);
+        CHECK(lane().member.save.gold == 5000);
+        press({Key::Up});
+        REQUIRE(lane().cursor == key);
+        // A and the D-pad's left are the menus' left: each sells, and neither buys though
+        // walking right is bound to it.
+        CHECK(press({Key::A}) == traded);
+        CHECK(keys() == 2);
+        CHECK(press({}, {PadButton::DpadLeft}) == traded);
+        CHECK(keys() == 1);
+        CHECK(lane().cursor == key);
+        // Escape and B jump to the way out, buying nothing.
+        CHECK(press({Key::Escape}).empty());
+        CHECK(lane().cursor == 0);
+        focus(key);
+        CHECK(press({}, {PadButton::B}).empty());
+        CHECK(lane().cursor == 0);
+        CHECK(keys() == 1);
+        CHECK(lane().member.save.gold == 5150);
+        // Enter is select: on the way out it leaves, not refused as a buy there is.
+        press({Key::Enter});
+        CHECK(lane().phase == ShopPhase::AfterStats);
+    }
+    SECTION("the keyboard's walking keys are not those of a slot the keyboard is not given to") {
+        player.device = test::MenuPresses::kPadGuid;
+        player.play.right = {Key::L};
+        player.play.padRight = {PadButton::RightBumper};
+        const usize key = open();
+        CHECK(press({Key::L}).empty());
+        CHECK(keys() == 3);
+        CHECK(press({}, {PadButton::RightBumper}) == traded);
+        CHECK(keys() == 4);
+        CHECK(lane().cursor == key);
+    }
+}
+
+TEST_CASE("walking right and left neither steer nor trade in a look that does not trade sideways",
+          "[shop][shop-look][input][assets]") {
+    const bool ownLook = GENERATE(false, true);
+    CAPTURE(ownLook);
+    Fixture f;
+    if (ownLook) {
+        f.config.display.shopStyle = "fake"; // a look of its own that does not trade sideways
+    }
+    PlayerControlConfig& player = f.config.controls[0];
+    player.customized = true;
+    player.play.left = {Key::J};
+    player.play.right = {Key::L};
+    player.play.padLeft = {PadButton::LeftBumper};
+    player.play.padRight = {PadButton::RightBumper};
+    CharacterSave buyer;
+    buyer.name = "LOOKV";
+    buyer.gold = 5000;
+    buyer.progress().inventory.addKeys(1);
+    const std::array<PartyMember, 1> members{{{0, buyer}}};
+    AfterLevelScene scene;
+    REQUIRE(scene.open(f.device, f.context, members, {}, {1000, 100, 1000}, "G1", ShopVisit::Shop));
+    REQUIRE(scene.lookId() == (ownLook ? "fake" : ""));
+    const ShopLane& lane = scene.session().lanes()[0];
+    const usize key = rowOfType(scene, ShopItem::kKey);
+    REQUIRE(scene.focusOnline(0, key));
+    scene.update(2, {}); // Dark Legacy's list has stopped scrolling
+    test::MenuPresses hands{Device::Dpad};
+    const auto press = [&](std::initializer_list<Key> keys,
+                           std::initializer_list<PadButton> buttons = {}) {
+        ShopSession::Inputs inputs{};
+        inputs[0] = hands.pressBound(f.config, keys, buttons);
+        scene.update(1.0 / 60, inputs);
+        return scene.lastSounds();
+    };
+    const auto untouched = [&] {
+        return lane.cursor == key && lane.member.save.gold == 5000 &&
+               lane.member.save.progress().inventory.keys == 1;
+    };
+    CHECK(press({Key::L}).empty());
+    CHECK(untouched());
+    CHECK(press({Key::J}).empty());
+    CHECK(untouched());
+    CHECK(press({}, {PadButton::RightBumper}).empty());
+    CHECK(untouched());
+    CHECK(press({}, {PadButton::LeftBumper}).empty());
+    CHECK(untouched());
+}
+
 TEST_CASE("right and left steer every other look, and Dark Legacy's hidden list holds only its "
           "own look's presses",
           "[shop][shop-look][input][assets]") {
@@ -799,14 +965,26 @@ TEST_CASE("a step from the room is never read again through this peer's look",
 
 TEST_CASE("peers whose looks differ stay in step while one of them trades sideways",
           "[shop][shop-look][online-shop][input][assets]") {
+    // The guest trades with the menus' right and left, or with its player's own walking right
+    // and left, which only the guest's settings bind.
+    const bool walking = GENERATE(false, true);
+    CAPTURE(walking);
     Fixture f;
     f.party[1].save.gold = 150; // seat 2: a key, and too little for another
     // The host, seat 0's peer, draws Dark Legacy's look; the guest, seat 2's, one that trades
     // with right and left.
     GameServices hostServices = f.context;
     hostServices.shopStyles = nullptr;
+    GameConfig hostConfig = f.config;
+    hostServices.config = &hostConfig;
     f.config.display.shopStyle = "fake";
     f.styles.sideways = true;
+    if (walking) {
+        PlayerControlConfig& player = f.config.controls[0];
+        player.customized = true;
+        player.play.left = {Key::J};
+        player.play.right = {Key::L};
+    }
     AfterLevelScene host;
     AfterLevelScene guest;
     REQUIRE(
@@ -849,10 +1027,19 @@ TEST_CASE("peers whose looks differ stay in step while one of them trades sidewa
     };
     test::MenuPresses hostHands{Device::Keyboard};
     test::MenuPresses guestHands{Device::Keyboard};
+    const auto guestPress = [&](std::initializer_list<Way> ways) {
+        const bool sideways =
+            ways.size() == 1 && (*ways.begin() == Way::Left || *ways.begin() == Way::Right);
+        if (walking && sideways) {
+            return guestHands.pressBound(f.config, {*ways.begin() == Way::Right ? Key::L : Key::J});
+        }
+        return guestHands.press(f.config, ways);
+    };
+    ShopSession::Inputs agreed{}; // the host's step, as it admitted it
     const auto tick = [&](std::initializer_list<Way> hostWays,
                           std::initializer_list<Way> guestWays) {
-        capture(host, hostSync, 0, hostHands.press(f.config, hostWays));
-        capture(guest, guestSync, 2, guestHands.press(f.config, guestWays));
+        capture(host, hostSync, 0, hostHands.press(hostConfig, hostWays));
+        capture(guest, guestSync, 2, guestPress(guestWays));
         relay(guestSync, hostSync, 2);
         auto step = hostSync.advance();
         REQUIRE(step);
@@ -868,6 +1055,7 @@ TEST_CASE("peers whose looks differ stay in step while one of them trades sidewa
                 step->inputs[seat].select = step->inputs[seat].back = false;
             }
         }
+        agreed = step->inputs;
         host.update(1.0 / 60, step->inputs, &step->potions, &step->inputs, false);
         REQUIRE(hostSync.publish(*step));
         relay(hostSync, guestSync, 1);
@@ -888,14 +1076,20 @@ TEST_CASE("peers whose looks differ stay in step while one of them trades sidewa
     tick({Way::Right}, {Way::Down});
     CHECK(laneOf(host, 0).cursor == key);
     CHECK(laneOf(host, 2).cursor == key);
-    // The guest's right buys a key where its cursor is, on both peers, and stays there.
+    // The guest's right buys a key where its cursor is, on both peers, and stays there: the
+    // host is sent a buy in place, whichever right it was and whatever the host's settings.
     tick({}, {Way::Right});
+    CHECK(agreed[2].select);
+    CHECK(agreed[2].tradeInPlace);
+    CHECK_FALSE(agreed[2].right);
     CHECK(laneOf(guest, 2).member.save.progress().inventory.keys == 1);
     CHECK(laneOf(guest, 2).member.save.gold == 50);
     tick({}, {Way::Right}); // short of another: refused, the key kept
     CHECK(laneOf(guest, 2).cursor == key);
     CHECK(laneOf(guest, 2).member.save.gold == 50);
     tick({}, {Way::Left});
+    CHECK(agreed[2].back);
+    CHECK(agreed[2].tradeInPlace);
     CHECK(laneOf(host, 2).member.save.progress().inventory.keys == 0);
     CHECK(laneOf(host, 2).member.save.gold == 125);
     CHECK(laneOf(host, 2).cursor == key);

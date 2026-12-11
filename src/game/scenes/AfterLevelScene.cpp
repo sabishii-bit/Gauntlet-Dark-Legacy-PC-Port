@@ -7,6 +7,7 @@
 #include <format>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "engine/core/Error.h"
 #include "engine/core/Log.h"
@@ -64,6 +65,30 @@ MenuInput shopInput(MenuInput input, const GameConfig& config, s32 player) {
     input.start = start || devices.pressed(player, bindings.shopExit, bindings.padShopExit);
     return input;
 }
+
+/** Whether input slot `slot` pressed its own walking right (`right`) or left this poll, leaving
+ * out every key and button its menus or shop give another meaning, the menus' opposite way
+ * among them: such a press keeps that meaning alone. */
+bool walkedSideways(const SceneInput& devices, s32 slot, const MenuBindings& menu, bool right,
+                    const PlayBindings& walk) {
+    const std::vector<Key>& opposite = right ? menu.left : menu.right;
+    const std::vector<PadButton>& padOpposite = right ? menu.padLeft : menu.padRight;
+    const std::array keyMeanings{&menu.up,       &menu.down,   &opposite,    &menu.select,
+                                 &menu.back,     &menu.start,  &menu.escape, &menu.shopSell,
+                                 &menu.shopExit, &menu.console};
+    const std::array buttonMeanings{&menu.padUp,       &menu.padDown,    &padOpposite,
+                                    &menu.padSelect,   &menu.padBack,    &menu.padStart,
+                                    &menu.padShopSell, &menu.padShopExit};
+    const auto own = [](auto bound, const auto& meanings) {
+        std::erase_if(bound, [&](const auto value) {
+            return std::ranges::any_of(
+                meanings, [&](const auto* list) { return std::ranges::contains(*list, value); });
+        });
+        return bound;
+    };
+    return devices.pressed(slot, own(right ? walk.right : walk.left, keyMeanings),
+                           own(right ? walk.padRight : walk.padLeft, buttonMeanings));
+}
 } // namespace
 template <class Ask> std::optional<SoundHandle> AfterLevelScene::askLookSounds(Ask ask) {
     if (m_lookSounds == nullptr || m_services->sounds == nullptr) {
@@ -93,9 +118,18 @@ MenuInput AfterLevelScene::captureLocalInput(s32 seat, MenuInput input, s32 inpu
     input.rowShown = true;
     if (m_look->tradesSideways()) {
         // Right buys and left sells one of the row shown, once a press, right before left
-        // where both are pressed. Neither moves the cursor, held or not.
-        const bool buy = input.right;
-        const bool sell = input.left;
+        // where both are pressed: the menus' right and left and the player's own walking
+        // right and left. Neither moves the cursor, held or not.
+        bool buy = input.right;
+        bool sell = input.left;
+        if (m_services->config != nullptr && input.devices != nullptr) {
+            const GameConfig& config = *m_services->config;
+            const SceneInput devices{*input.devices, config};
+            const MenuBindings& menu = menuBindings(config, inputSlot);
+            const PlayBindings& walk = playBindings(config, inputSlot);
+            buy = buy || walkedSideways(devices, inputSlot, menu, true, walk);
+            sell = sell || walkedSideways(devices, inputSlot, menu, false, walk);
+        }
         input.left = input.right = input.leftHeld = input.rightHeld = false;
         if ((buy || sell) && !input.select && !input.back) {
             input.select = buy;
