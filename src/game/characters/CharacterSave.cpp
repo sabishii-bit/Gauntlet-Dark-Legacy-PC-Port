@@ -446,6 +446,7 @@ void SaveSlots::refresh() {
         }
         read = ReadFile{};
         info.occupied = true;
+        bool kept = !unstamped; // what was read stands until the file's time or size changes
         try {
             const CharacterSave save = CharacterSave::fromJson(readTextFile(file));
             info.exists = true;
@@ -454,10 +455,15 @@ void SaveSlots::refresh() {
             info.color = save.color;
             read.classUnlock = save.classUnlock;
             imported |= save.classUnlock;
+        } catch (const FileError& e) {
+            // Not opened or not read through, as when another program holds the file: the next
+            // refresh tries again.
+            log::warn("Saves: {}: {}", paths::utf8(file), e.what());
+            kept = false;
         } catch (const std::exception& e) {
             log::warn("Saves: {}: {}", paths::utf8(file), e.what());
         }
-        if (!unstamped) {
+        if (kept) {
             read.written = written;
             read.size = size;
             read.info = info;

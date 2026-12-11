@@ -220,6 +220,7 @@ add_executable(tests
     TestSupportTests.cpp
     LogCapture.h
     LogCaptureTests.cpp
+    ReadDenied.h
     HeadlessDebugReportsTests.cpp
     SyntheticBytes.h
     SyntheticBytesTests.cpp

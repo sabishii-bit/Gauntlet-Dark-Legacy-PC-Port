@@ -1,6 +1,7 @@
 #include <array>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
@@ -10,6 +11,7 @@
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 
+#include "ReadDenied.h"
 #include "TestSupport.h"
 #include "game/characters/CharacterSave.h"
 #include "game/characters/Progression.h"
@@ -467,6 +469,34 @@ TEST_CASE("a refresh reads again only the save files that changed", "[game][play
     slots.refresh();
     CHECK_FALSE(slots.slot(0).occupied);
     CHECK(slots.slot(0).name.empty());
+}
+
+TEST_CASE("a save that could not be opened is read again though its time and size stand",
+          "[game][players][save]") {
+    const auto dir = test::scratchDirectory("save-slots-held-open");
+    SaveSlots slots;
+    REQUIRE(slots.open(dir, 1));
+    REQUIRE(slots.write(0, sampleSave())); // read again on the next refresh
+    const auto file = slots.path(0);
+    const auto written = std::filesystem::last_write_time(file);
+    const auto size = std::filesystem::file_size(file);
+    {
+        // Another program holds the file as the listing is read.
+        const test::ReadDenied denied(file);
+        if (std::ifstream(file, std::ios::binary).is_open()) {
+            SKIP("this system lets the test read the file anyway, as it lets an administrator");
+        }
+        slots.refresh();
+        CHECK(slots.slot(0).occupied);
+        CHECK_FALSE(slots.slot(0).exists);
+        CHECK_FALSE(slots.load(0).has_value());
+    }
+    REQUIRE(std::filesystem::last_write_time(file) == written);
+    REQUIRE(std::filesystem::file_size(file) == size);
+    slots.refresh();
+    CHECK(slots.slot(0).exists);
+    CHECK(slots.slot(0).name == "PELE");
+    CHECK(slots.load(0).has_value());
 }
 
 TEST_CASE("reopening a save folder keeps what it read but reads the unlocks again",

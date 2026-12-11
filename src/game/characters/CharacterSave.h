@@ -75,7 +75,7 @@ public:
     bool open(const std::filesystem::path& directory, usize count);
 
     /** Re-reads the slot listing from disk: the files whose time or size changed since they
-     * were last read, and those written here since. */
+     * were last read, those that could not be opened then, and those written here since. */
     void refresh();
 
     bool opened() const { return !m_directory.empty(); }
@@ -106,7 +106,7 @@ private:
     struct ReadFile {
         std::filesystem::file_time_type written;
         std::uintmax_t size = 0;
-        SaveSlotInfo info; ///< occupied: read, even if it was unreadable; else nothing kept
+        SaveSlotInfo info; ///< occupied: read through, even if it did not parse; else nothing kept
         u16 classUnlock = 0;
     };
 

@@ -6,24 +6,16 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <utility>
-
-#ifdef _WIN32
-#include <cstdio>
-#include <memory>
-
-#include <share.h>
-#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
-#include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/io/IniFile.h"
 #include "engine/platform/Paths.h"
 
+#include "ReadDenied.h"
 #include "TestSupport.h"
 
 namespace {
@@ -70,35 +62,6 @@ std::map<std::string, std::string> keysOf(const IniFile& file) {
     }
     return keys;
 }
-
-/** Keeps this process from reading the file at a path while it lives: on Windows by holding it
- * open with no sharing, elsewhere by taking every permission from it. The owner's permissions
- * are given back as it goes. */
-class ReadDenied {
-public:
-    explicit ReadDenied(std::filesystem::path path) : m_path(std::move(path)) {
-#ifdef _WIN32
-        m_holder.reset(_wfsopen(m_path.c_str(), L"rb", _SH_DENYRW));
-#else
-        std::filesystem::permissions(m_path, std::filesystem::perms::none);
-#endif
-    }
-    ~ReadDenied() {
-        std::error_code ignored; // the scratch folder goes at exit either way
-        std::filesystem::permissions(m_path, std::filesystem::perms::owner_all, ignored);
-    }
-    GDL_NON_COPYABLE_NON_MOVABLE(ReadDenied);
-
-private:
-    std::filesystem::path m_path;
-#ifdef _WIN32
-    struct FileCloser {
-        void operator()(std::FILE* file) const { std::fclose(file); }
-    };
-
-    std::unique_ptr<std::FILE, FileCloser> m_holder;
-#endif
-};
 
 TEST_CASE("the shared launch settings read as the launcher reads them", "[io][ini]") {
     const Json vectors = sharedVectors();
@@ -201,7 +164,7 @@ TEST_CASE("a settings file this process may not read is no settings", "[io][ini]
     const auto path = dir / "launch.ini";
     writeTextFile(path, "[updates]\nautomatic = true\n");
     REQUIRE(IniFile::read(path).has_value());
-    const ReadDenied denied(path);
+    const test::ReadDenied denied(path);
     if (std::ifstream(path, std::ios::binary).is_open()) {
         SKIP("this system lets the test read the file anyway, as it lets an administrator");
     }
