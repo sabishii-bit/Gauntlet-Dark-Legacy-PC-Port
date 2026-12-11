@@ -37,4 +37,21 @@ std::shared_ptr<StreamSource> MenuSoundtracks::openTitle(std::string_view id) {
     return track;
 }
 
+SelectionMusic MenuSoundtracks::openSelection(std::string_view id) {
+    if (m_refusedSelection.contains(id)) {
+        return {.own = true}; // its opener said why the first time
+    }
+    SelectionMusic music;
+    try {
+        music = m_soundtracks.openSelection(id);
+    } catch (...) {
+        m_refusedSelection.emplace(id);
+        throw;
+    }
+    if (music.own && music.track == nullptr) {
+        m_refusedSelection.emplace(id);
+    }
+    return music;
+}
+
 } // namespace gdl::game

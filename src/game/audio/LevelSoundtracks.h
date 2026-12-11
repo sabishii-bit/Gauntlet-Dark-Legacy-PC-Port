@@ -38,8 +38,17 @@ struct SoundtrackChoices {
     std::vector<SoundtrackOffer> offers;
 };
 
-/** The soundtracks the optional expansions offer for Dark Legacy's levels and its main menu,
- * and their tracks. Nothing is looked for until asked. */
+/** What character selection plays for a soundtrack. */
+struct SelectionMusic {
+    /** Whether it has music of its own there, installed, in place of its main menu music. */
+    bool own = false;
+    /** That music, ready to loop from its start at its own loudness; null, with one log line
+     * from the opener, when it would not open. */
+    std::shared_ptr<StreamSource> track;
+};
+
+/** The soundtracks the optional expansions offer for Dark Legacy's levels, its main menu and its
+ * character selection, and their tracks. Nothing is looked for until asked. */
 class LevelSoundtracks {
 public:
     virtual ~LevelSoundtracks() = default;
@@ -59,6 +68,9 @@ public:
      * null when it has none, with one log line from the opener when one that should open does
      * not. */
     virtual std::shared_ptr<StreamSource> openTitle(std::string_view id) = 0;
+    /** What character selection plays for soundtrack `id`: not `own` where its main menu music
+     * plays on there, or where nothing of its own is installed. */
+    virtual SelectionMusic openSelection(std::string_view id) = 0;
 };
 
 } // namespace gdl::game

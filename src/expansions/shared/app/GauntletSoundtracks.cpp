@@ -96,6 +96,10 @@ std::shared_ptr<StreamSource> Gauntlet::SoundtrackRouting::openTitle(std::string
     return openLegendsTitleSoundtrack(id, soundtrackRoots(m_game.m_options.unpackedDirectory));
 }
 
+SelectionMusic Gauntlet::SoundtrackRouting::openSelection(std::string_view id) {
+    return openLegendsSelectionMusic(id, soundtrackRoots(m_game.m_options.unpackedDirectory));
+}
+
 SoundtrackChoices Gauntlet::SettingsRouting::soundtracks() {
     const std::filesystem::path& assetRoot = m_game.m_options.unpackedDirectory;
     const LegendsSoundtrackRoots roots = soundtrackRoots(assetRoot);

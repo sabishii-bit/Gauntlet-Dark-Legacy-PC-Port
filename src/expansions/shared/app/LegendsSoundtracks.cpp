@@ -13,6 +13,7 @@
 #include "engine/core/Types.h"
 
 #include "expansions/dreamcast/audio/DreamcastStream.h"
+#include "expansions/dreamcast/audio/LegendsDreamcastSounds.h"
 #include "expansions/dreamcast/scenes/LegendsMusic.h"
 #include "expansions/n64/audio/LegendsAudioMix.h"
 #include "expansions/n64/audio/N64LegendsStream.h"
@@ -320,6 +321,30 @@ std::shared_ptr<StreamSource> openLegendsTitleSoundtrack(std::string_view id,
     }
     return openInstalled(*soundtrack, kLegendsN64MenuSong, kDreamcastMenuStage, roots,
                          "main menu music", "Dark Legacy's");
+}
+
+SelectionMusic openLegendsSelectionMusic(std::string_view id, const LegendsSoundtrackRoots& roots) {
+    const Soundtrack* soundtrack = soundtrackOf(id);
+    if (soundtrack == nullptr || soundtrack->platform != LegendsPlatform::Dreamcast) {
+        return {}; // its main menu music plays on, or nothing of its own was expected
+    }
+    std::string cause = "its sound bank could not be read";
+    try {
+        const auto maps = mapsOf(soundtrack->platform, roots);
+        if (maps.empty()) {
+            return {};
+        }
+        // The select setup plays its bank's loop (FUN_8c0d1840 -> FUN_8c0dcd20(1)).
+        if (auto track = openDreamcastSelectionMusic(levelsFolder(maps).parent_path())) {
+            return {.own = true, .track = std::move(track)};
+        }
+    } catch (const std::exception& error) {
+        cause = error.what();
+    }
+    log::warn("Soundtrack: the {} character selection music could not be opened ({}); playing "
+              "Dark Legacy's",
+              soundtrack->id, cause);
+    return {.own = true};
 }
 
 std::shared_ptr<StreamSource> openLegendsSoundtrack(std::string_view id, std::string_view level,

@@ -87,6 +87,13 @@ std::vector<SoundtrackOffer> legendsSettingsSoundtracks(std::optional<std::strin
 std::shared_ptr<StreamSource> openLegendsTitleSoundtrack(std::string_view id,
                                                          const LegendsSoundtrackRoots& roots);
 
+/** What character selection plays for Legends soundtrack `id`: the Dreamcast's own selection
+ * loop where its campaign is installed (openDreamcastSelectionMusic, under its maps' native
+ * root), with one warning saying why, and that Dark Legacy's plays, when it will not open. The
+ * N64's main menu song plays on there, as the N64 keeps song 16 through its select (state 10
+ * starts and stops no song), so it has none of its own; nor has any other id. */
+SelectionMusic openLegendsSelectionMusic(std::string_view id, const LegendsSoundtrackRoots& roots);
+
 /** Legends soundtrack `id`'s track for Dark Legacy's `level`, ready to loop at the loudness
  * Legends music is given in its own levels; null when it has none, and, with one warning
  * saying why, when a track that should open does not: the level's own music is heard then. */

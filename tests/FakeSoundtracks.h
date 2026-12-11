@@ -3,6 +3,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -47,7 +48,9 @@ private:
 
 /** Soundtracks of a test's own for the main menu: `titles` as offered, each opened as a tone
  * but `refused`, which opens as nothing, and `throwing`, whose opening throws; every id opened is
- * kept, and each tone's counts by its id. They offer nothing for a level. */
+ * kept, and each tone's counts by its id. Those in `ownSelection` have character selection music
+ * of their own, a tone `selectionTone` loud but for `refusedSelection` and `throwingSelection`;
+ * every id asked about is kept apart. They offer nothing for a level. */
 class FakeSoundtracks final : public game::LevelSoundtracks {
 public:
     /** An installed soundtrack `id` whose main menu music is found. */
@@ -77,6 +80,21 @@ public:
         counts.insert_or_assign(std::string(id), track->counts);
         return track;
     }
+    game::SelectionMusic openSelection(std::string_view id) override {
+        selectionsOpened.emplace_back(id);
+        if (!ownSelection.contains(id)) {
+            return {};
+        }
+        if (id == refusedSelection) {
+            return {.own = true};
+        }
+        if (id == throwingSelection) {
+            throw std::runtime_error("unreadable selection music");
+        }
+        auto track = std::make_shared<ToneTrack>(selectionTone);
+        selectionCounts.insert_or_assign(std::string(id), track->counts);
+        return {.own = true, .track = std::move(track)};
+    }
 
     std::vector<game::SoundtrackOffer> titles;
     std::string refused;  ///< the id whose music will not open
@@ -85,6 +103,12 @@ public:
     std::vector<std::string> opened;
     std::map<std::string, std::shared_ptr<ToneTrack::Counts>, std::less<>> counts; ///< the last
     u32 titleAsks = 0;
+    std::set<std::string, std::less<>> ownSelection; ///< those with selection music of their own
+    std::string refusedSelection;                    ///< the id whose selection music will not open
+    std::string throwingSelection; ///< the id whose selection music throws as it opens
+    f32 selectionTone = 0.125f;    ///< how loud each selection tone is
+    std::vector<std::string> selectionsOpened;
+    std::map<std::string, std::shared_ptr<ToneTrack::Counts>, std::less<>> selectionCounts;
 };
 
 } // namespace gdl::test

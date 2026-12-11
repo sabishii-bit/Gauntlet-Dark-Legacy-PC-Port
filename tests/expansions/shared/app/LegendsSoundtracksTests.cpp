@@ -386,6 +386,61 @@ TEST_CASE("a main menu track never expected opens as nothing without a word, and
     CHECK(unread.warnings.back().contains("playing Dark Legacy's"));
 }
 
+TEST_CASE("only the Dreamcast soundtrack has character selection music of its own, once it is "
+          "installed, and says why it will not open",
+          "[legends][legends-soundtracks]") {
+    const auto install = test::scratchDirectory("legends-soundtracks-selection");
+    const LegendsSoundtrackRoots roots = rootsOf(install);
+    const auto quiet = test::logWhile([&] {
+        // Neither campaign is installed, and no other soundtrack has any.
+        for (const std::string_view id : {kLegendsN64Soundtrack, kLegendsDreamcastSoundtrack,
+                                          std::string_view{"future"}, kDarkLegacySoundtrack}) {
+            CAPTURE(id);
+            const SelectionMusic music = openLegendsSelectionMusic(id, roots);
+            CHECK_FALSE(music.own);
+            CHECK(music.track == nullptr);
+        }
+        // The N64's main menu song plays on through its selection, installed or not.
+        n64MapAt(install);
+        CHECK_FALSE(openLegendsSelectionMusic(kLegendsN64Soundtrack, roots).own);
+    });
+    CHECK(quiet.failure == nullptr);
+    CHECK(quiet.warnings.empty());
+    // The Dreamcast's campaign is installed and its disc's audio is not here.
+    dreamcastMapAt(install);
+    SelectionMusic dreamcast;
+    const auto said = test::logWhile(
+        [&] { dreamcast = openLegendsSelectionMusic(kLegendsDreamcastSoundtrack, roots); });
+    CHECK(said.failure == nullptr);
+    CHECK(dreamcast.own);
+    CHECK(dreamcast.track == nullptr);
+    REQUIRE(said.warnings.size() == 1);
+    CHECK(said.warnings.back().contains("dreamcast character selection music"));
+    CHECK(said.warnings.back().contains("playing Dark Legacy's"));
+}
+
+TEST_CASE("the player's own Dreamcast extraction gives its character selection music",
+          "[legends][legends-soundtracks][assets]") {
+    const auto assets = test::dataDirectory().parent_path() / "assets";
+    const LegendsSoundtrackRoots roots{.assetRoot = assets / "GUNE5D/Gauntlet",
+                                       .executableDirectory = assets,
+                                       .workingDirectory = assets};
+    if (!offerOf(legendsTitleSoundtracks(roots), kLegendsDreamcastSoundtrack).installed) {
+        SKIP("The Dreamcast extraction is not installed");
+    }
+    const auto began = std::chrono::steady_clock::now();
+    const SelectionMusic music = openLegendsSelectionMusic(kLegendsDreamcastSoundtrack, roots);
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - began);
+    WARN(std::format("dreamcast character selection music opened in {} ms", took.count()));
+    CHECK(music.own);
+    REQUIRE(music.track != nullptr);
+    std::vector<f32> heard;
+    CHECK(music.track->read(heard, 1024));
+    CHECK(heard.size() == 1024);
+    CHECK_FALSE(openLegendsSelectionMusic(kLegendsN64Soundtrack, roots).own);
+}
+
 TEST_CASE("the player's own Legends extractions give their main menu music",
           "[legends][legends-soundtracks][assets]") {
     const auto assets = test::dataDirectory().parent_path() / "assets";
