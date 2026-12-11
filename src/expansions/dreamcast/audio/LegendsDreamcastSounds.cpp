@@ -4,7 +4,11 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <utility>
+#include <vector>
 
+#include "engine/audio/ClipStream.h"
+#include "engine/audio/StreamPlaylist.h"
 #include "engine/core/Error.h"
 #include "engine/core/Log.h"
 #include "engine/io/AssetLocator.h"
@@ -136,6 +140,33 @@ SoundHandle LegendsDreamcastSounds::play(SoundPlayer& output, u32 token, f32 vol
     return output.play(*steps, std::min(volume, 1.0f), category);
 }
 
+std::shared_ptr<StreamSource> LegendsDreamcastSounds::stream(u32 token, f32 volume) {
+    if (!std::isfinite(volume) || volume <= 0) {
+        return nullptr;
+    }
+    const auto steps = sequence(token);
+    if (!steps) {
+        return nullptr;
+    }
+    const f32 scale = std::min(volume, 1.0f);
+    const auto copied = [&](const SoundClip& clip) {
+        SoundClip copy = clip;
+        for (f32& sample : copy.samples) {
+            sample *= scale;
+        }
+        return std::make_unique<ClipStream>(std::move(copy));
+    };
+    if (!steps->loops()) {
+        return copied(*steps->steps.front().clip);
+    }
+    // The router's loops repeat their last step alone: its passes, or a whole sound.
+    std::vector<std::unique_ptr<StreamSource>> parts;
+    for (const SoundSequenceStep& step : steps->steps) {
+        parts.push_back(copied(*step.clip));
+    }
+    return std::make_shared<StreamPlaylist>(std::move(parts));
+}
+
 std::optional<SoundSequence> LegendsDreamcastSounds::phrase(std::span<const u32> tokens) {
     if (tokens.empty() || tokens.size() > 16) {
         return {};
@@ -151,6 +182,15 @@ std::optional<SoundSequence> LegendsDreamcastSounds::phrase(std::span<const u32>
     sequence.bank = "dreamcast/" + m_directoryTable.banks[tokens.front() >> 16U].file;
     sequence.call = tokens.front() & 0xffffU;
     return sequence;
+}
+
+std::shared_ptr<StreamSource> openDreamcastSelectionMusic(const std::filesystem::path& nativeRoot) {
+    // A router of its own: the stream owns its samples, so the bank is let go at once.
+    LegendsDreamcastSounds sounds;
+    if (!sounds.open(nativeRoot)) {
+        return nullptr;
+    }
+    return sounds.stream(kDreamcastSelectionMusic, kDreamcastSelectionVolume);
 }
 
 u32 dreamcastContainerSound(s32 realm, s32 subtype) {

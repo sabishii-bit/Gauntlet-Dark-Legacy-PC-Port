@@ -3,11 +3,13 @@
 #include <array>
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string_view>
 
 #include "engine/audio/SoundPlayer.h"
+#include "engine/audio/StreamSource.h"
 
 #include "expansions/dreamcast/audio/DreamcastSoundBank.h"
 #include "formats/AudioRom.h"
@@ -31,6 +33,10 @@ public:
     std::optional<SoundSequence> sequence(u32 token, bool loop = false);
     SoundHandle play(SoundPlayer& output, u32 token, f32 volume = 1, bool loop = false,
                      SoundCategory category = SoundCategory::Effects);
+    /** What `sequence` queues for `token`, its samples copied at `volume` into a stream of its
+     * own that outlives this router: a looping sound's passes in order, the last repeating;
+     * anything else whole, once. None for a sound it cannot find or a volume not above nought. */
+    std::shared_ptr<StreamSource> stream(u32 token, f32 volume);
     /** Finite non-spatial narration. The returned sequence borrows this router's
      * decoded samples, so its owner must outlive every playing/queued handle. */
     std::optional<SoundSequence> phrase(std::span<const u32> tokens);
@@ -41,6 +47,15 @@ private:
     formats::AudioRom m_directoryTable;
     std::map<u32, std::vector<DreamcastBankSample>> m_banks;
 };
+
+/** The Dreamcast's character selection music: SELECT.BNK's S_SELECTMUS, which the select setup
+ * plays as it opens (FUN_8c0d1840 -> FUN_8c0dcd20(1) -> FUN_8c0dbec0(0x000d0000, 100, 1) at
+ * 8c0dcd6c..8c0dcd74). */
+inline constexpr u32 kDreamcastSelectionMusic = 0x000d0000U;
+inline constexpr f32 kDreamcastSelectionVolume = 100.0f / 255.0f; ///< FUN_8c0dbec0(id, 100, 1)
+/** That music from the extraction under `nativeRoot`, looping as the AICA repeats it, at the
+ * volume the Dreamcast plays it; none where its disc audio is not found or will not decode. */
+std::shared_ptr<StreamSource> openDreamcastSelectionMusic(const std::filesystem::path& nativeRoot);
 
 /** AudioGate 8c0e0c40 selects realm/subtype from 8c127bcc. */
 u32 dreamcastGateSound(s32 realm, s32 subtype);

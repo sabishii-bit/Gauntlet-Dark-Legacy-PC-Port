@@ -321,6 +321,37 @@ TEST_CASE("the Dreamcast shop's song and tally loop repeat from the carried deco
     CHECK(lastDifference(tally.loopPasses[0], tally.loopPasses[1]) == 133);
 }
 
+TEST_CASE("the Dreamcast's character selection loop repeats from the carried decoder",
+          "[dreamcast-sounds][assets]") {
+    const auto path =
+        test::dataDirectory().parent_path() / "assets/dreamcast/extracted/disc/AUDIO/SELECT.BNK";
+    if (!std::filesystem::is_regular_file(path)) {
+        SKIP("Dreamcast extraction is not installed");
+    }
+    const auto decoded = decodeDreamcastSoundBank(readFile(path));
+    REQUIRE_FALSE(decoded.empty());
+    // S_SELECTMUS, 16133 bytes (2.927 s at 11025 Hz), repeats whole: its 32266 samples rounded up
+    // to 32268 with the next sound's first byte. The first pass ends away from a fresh decoder's
+    // state, so the second starts at 576 where the first gave 47, and differs from it over its
+    // first 1726 samples (0.157 s); the second repeats itself.
+    const auto& music = decoded[0];
+    CHECK(music.loop);
+    CHECK(music.clip.frames() == 32266);
+    REQUIRE(music.loopPasses.size() == 2);
+    CHECK(music.loopPasses[0].frames() == 32268);
+    CHECK(music.loopPasses[1].frames() == 32268);
+    CHECK(head(music.loopPasses[0], 32266) == music.clip.samples);
+    CHECK(music.loopPasses[0].samples[0] == 47.0f / 32768);
+    CHECK(music.loopPasses[1].samples[0] == 576.0f / 32768);
+    usize last = 0;
+    for (usize i = 0; i < music.loopPasses[0].samples.size(); ++i) {
+        if (music.loopPasses[0].samples[i] != music.loopPasses[1].samples[i]) {
+            last = i + 1;
+        }
+    }
+    CHECK(last == 1726);
+}
+
 TEST_CASE("Dreamcast AICA decoding matches independent FFmpeg PCM references",
           "[dreamcast-sounds][assets]") {
     const auto directory =
