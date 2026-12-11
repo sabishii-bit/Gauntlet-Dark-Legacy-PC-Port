@@ -11,9 +11,10 @@ namespace gdl::game {
 
 /**
  * Moves through a long OptionMenu column drawn without a cursor icon: a held direction repeats
- * on the original's ladder, left and right turn a window of rows, the wheel turns the window and
- * the selection together a row a notch, and a selection the bar scrolled out of view comes to
- * the nearest row in view. A column that fits its window is left to the menu.
+ * on the original's ladder, left and right turn a window of rows, the wheel moves the selection
+ * a row that can be chosen a notch and turns the window as far as it can, and a selection the
+ * bar scrolled out of view comes to the nearest row in view. A column that fits its window is
+ * left to the menu.
  */
 class ListNavigation {
 public:

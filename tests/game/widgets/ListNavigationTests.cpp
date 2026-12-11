@@ -433,7 +433,7 @@ TEST_CASE("a pointer resting on the list keeps what the wheel chose",
     f.step(nudged);
     CHECK(f.menu.selection() == 23);
     // Where the window cannot turn, the selection leaves the pointed row, and a pointer at rest
-    // leaves it there.
+    // leaves it there; moved a little, the pointer chooses the row under it again, as anywhere.
     f.menu.scrollWindow(kRows - kWindow);
     const Rect last = f.menu.itemArea(kLast - 1);
     pointer.pointer = Vec2{last.x + last.width / 2, last.y + last.height / 2};
@@ -442,8 +442,13 @@ TEST_CASE("a pointer resting on the list keeps what the wheel chose",
     wheel.pointer = pointer.pointer;
     f.step(wheel);
     CHECK(f.menu.selection() == kLast);
+    CHECK(f.menu.scroll() == kRows - kWindow);
     f.step(pointer);
     CHECK(f.menu.selection() == kLast);
+    nudged.pointer = pointer.pointer;
+    nudged.pointer->y += OptionMenu::kHoverMotion + 1;
+    CHECK(f.step(nudged).action == MenuAction::Moved);
+    CHECK(f.menu.selection() == kLast - 1);
 }
 
 TEST_CASE("the selection follows the window the bar moves", "[game][menu][list-navigation]") {
