@@ -17,6 +17,7 @@
 #include "engine/platform/Paths.h"
 
 #include "expansions/dreamcast/menu/LegendsDreamcastTitleBackdrop.h"
+#include "expansions/n64/menu/LegendsN64TitleBackdrop.h"
 #include "expansions/shared/characters/LegendsProgress.h"
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
 #include "expansions/shared/scenes/LegendsFiles.h"
@@ -50,9 +51,13 @@ std::unique_ptr<TitleBackdrop> openBackdrop(RenderDevice& device,
     return backdrop;
 }
 
-constexpr std::array kBackdrops{LegendsBackdrop{
-    kLegendsDreamcastHudStyle, kLegendsDreamcastHudLabel, LegendsPlatform::Dreamcast,
-    LegendsDreamcastTitleBackdrop::kRequiredFiles, &openBackdrop<LegendsDreamcastTitleBackdrop>}};
+constexpr std::array kBackdrops{
+    LegendsBackdrop{kLegendsN64HudStyle, kLegendsN64HudLabel, LegendsPlatform::N64,
+                    LegendsN64TitleBackdrop::kRequiredFiles,
+                    &openBackdrop<LegendsN64TitleBackdrop>},
+    LegendsBackdrop{kLegendsDreamcastHudStyle, kLegendsDreamcastHudLabel,
+                    LegendsPlatform::Dreamcast, LegendsDreamcastTitleBackdrop::kRequiredFiles,
+                    &openBackdrop<LegendsDreamcastTitleBackdrop>}};
 
 const LegendsBackdrop* backdropOf(std::string_view id) {
     // MSVC's checked array iterator is not a pointer; keep the portable iterator type.
