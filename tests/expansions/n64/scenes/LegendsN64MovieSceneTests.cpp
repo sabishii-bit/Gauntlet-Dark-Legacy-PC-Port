@@ -100,6 +100,7 @@ Box boxOf(const test::FakeRenderDevice& device, const LegendsN64MovieScene& scen
 /** The 59 strips of the floor's picture, GAUNTN64_BK*0..58. */
 std::vector<std::string> floorStrips() {
     std::vector<std::string> names;
+    names.reserve(59);
     for (s32 strip = 0; strip < 59; ++strip) {
         names.push_back(std::format("GAUNTN64_BK*{}", strip));
     }
@@ -228,7 +229,7 @@ TEST_CASE("the N64 title movie stands where the N64 draws it on its frame",
     CHECK(gauntlet.max.y == Approx(133.1f).margin(2.0f));
 
     // The floor's plane overfills the whole frame.
-    std::vector<std::string> strips = floorStrips();
+    const std::vector<std::string> strips = floorStrips();
     Box floor;
     for (const std::string& strip : strips) {
         const Box part = boxOf(device, title.scene, {strip});

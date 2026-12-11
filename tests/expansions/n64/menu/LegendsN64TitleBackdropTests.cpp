@@ -39,9 +39,8 @@ bool titleInstalled() {
 }
 
 /** The title's virtual screen drawn onto a 512x384 frame, as TitleScene::render passes it. */
-const Mat4& screen() {
-    static const Mat4 transform = makeScreenProjection(512.0f, 384.0f);
-    return transform;
+Mat4 screen() {
+    return makeScreenProjection(512.0f, 384.0f);
 }
 
 void drawSceneAt(LegendsN64TitleBackdrop& backdrop, test::FakeRenderDevice& device, s32 time,
