@@ -954,6 +954,19 @@ TEST_CASE("a click on an N64 shop arrow trades as its key does, keeping the item
     f.scene.update(0, Fixture::pressAt(0, {20, 85}));
     CHECK(lane.member.save.progress().inventory.keys == 0);
     CHECK(lane.cursor == keyRow);
+    // The key can now be neither bought nor sold, and stays shown with both arrows dimmed: a
+    // click on either is refused as right and left are.
+    REQUIRE_FALSE(lane.selectable(f.scene.session().catalog().items()[keyRow]));
+    const s32 gold = lane.member.save.gold;
+    for (const Vec2 arrow : {Vec2{20, 85}, Vec2{80, 85}}) {
+        CAPTURE(arrow.x);
+        f.frame();
+        f.scene.update(0, Fixture::pressAt(0, arrow));
+        CHECK(f.scene.lastSounds() == std::vector<std::string>{"S_NO"});
+        CHECK(lane.cursor == keyRow);
+        CHECK(lane.member.save.gold == gold);
+        CHECK(f.phase(0) == ShopPhase::Shopping);
+    }
 }
 
 TEST_CASE("the N64 shop shows a powerup by the HUD's icon at its own size, and a sale's 0",

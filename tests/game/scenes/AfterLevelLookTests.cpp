@@ -714,6 +714,63 @@ TEST_CASE("a look's own list holds this peer's trades while its rows move, by ke
     CHECK(lane.member.save.gold == 5000 - (2 * (price - (price * 3 / 4))));
 }
 
+TEST_CASE("a click on the cursor's row trades it where the mouse could not move the cursor, "
+          "refused as a key's press is",
+          "[shop][shop-look][mouse][online-shop][assets]") {
+    Fixture f;
+    f.config.display.shopStyle = "fake";
+    f.styles.sideways = true;
+    CharacterSave buyer;
+    buyer.name = "LOOKR";
+    buyer.gold = 100; // a key's price, below
+    const std::array<PartyMember, 1> members{{{0, buyer}}};
+    AfterLevelScene scene;
+    REQUIRE(scene.open(f.device, f.context, members, {}, {1000, 100, 1000}, "G1", ShopVisit::Shop));
+    const ShopLane& lane = scene.session().lanes()[0];
+    const usize key = rowOfType(scene, ShopItem::kKey);
+    const ShopItem& item = scene.session().catalog().items()[key];
+    REQUIRE(item.price == buyer.gold);
+    test::MenuPresses hands{Device::Keyboard};
+    const auto press = [&](std::initializer_list<Way> ways) {
+        ShopSession::Inputs inputs{};
+        inputs[0] = hands.press(f.config, ways);
+        scene.update(1.0 / 60, inputs);
+    };
+    // The key bought and sold back in place: the purse is short of another and none is held,
+    // so the cursor could not be moved to it, yet there it stays.
+    press({Way::Down});
+    REQUIRE(lane.cursor == key);
+    press({Way::Right});
+    press({Way::Left});
+    REQUIRE(lane.member.save.progress().inventory.keys == 0);
+    REQUIRE(lane.cursor == key);
+    REQUIRE_FALSE(lane.selectable(item));
+    const s32 gold = lane.member.save.gold;
+    f.render(scene); // the look lays out its Buy and Sell on the key's row
+    for (const Rect control : {test::FakeShopLook::kBuy, test::FakeShopLook::kSell}) {
+        CAPTURE(control.x);
+        const auto click = [&] {
+            MenuInput input = hands.press(f.config, {});
+            input.pointer = Vec2{control.x + 5, control.y + 5};
+            input.pointerPressed = true;
+            return input;
+        };
+        // Here a click on either is refused, as right and left are.
+        ShopSession::Inputs inputs{};
+        inputs[0] = click();
+        scene.update(0, inputs);
+        CHECK(scene.lastSounds() == Sounds{"S_NO"});
+        CHECK(lane.cursor == key);
+        CHECK(lane.member.save.gold == gold);
+        // Online it goes to the room as a trade in place on no row, under the cursor seen.
+        MenuInput sent = scene.captureLocalInput(0, click(), 0);
+        CHECK_FALSE(scene.captureOnlinePointer(0, sent).has_value());
+        CHECK(sent.select == (control == test::FakeShopLook::kBuy));
+        CHECK(sent.back == (control == test::FakeShopLook::kSell));
+        CHECK(sent.tradeInPlace);
+    }
+}
+
 TEST_CASE("a step from the room is never read again through this peer's look",
           "[shop][shop-look][online-shop][input][assets]") {
     const bool committed = GENERATE(false, true);

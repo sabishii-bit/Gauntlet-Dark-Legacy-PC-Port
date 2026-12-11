@@ -677,12 +677,10 @@ void LegendsN64ShopLook::drawShop(ShopLookFrame& frame, const ShopLookView& view
                 sold || owned ? u8{0} : kDimmed);
         picture(frame, bought ? "shop:BUY_ON" : "shop:BUY_OFF", left + 63, 63,
                 bought || canBuy ? u8{0} : kDimmed);
-        if (owned) {
-            control(frame, lane, Rect{left + 3, 63, 37, 44}, ShopPointerAction::Sell, lane.cursor);
-        }
-        if (lane.selectable(item)) {
-            control(frame, lane, Rect{left + 63, 63, 37, 44}, ShopPointerAction::Buy, lane.cursor);
-        }
+        // Both arrows answer the mouse on every item, dimmed or not, as right and left answer
+        // the keys: a trade that cannot be made is refused with the N64's sound.
+        control(frame, lane, Rect{left + 3, 63, 37, 44}, ShopPointerAction::Sell, lane.cursor);
+        control(frame, lane, Rect{left + 63, 63, 37, 44}, ShopPointerAction::Buy, lane.cursor);
         // The shop set's own picture of the thing, else the HUD's icon of the powerup, each at
         // its own size (FUN_e081be38); else Dark Legacy's, fitted to the 28 square.
         const Color dim = faded(Color::white(), canBuy || owned ? u8{0} : kDimmed);

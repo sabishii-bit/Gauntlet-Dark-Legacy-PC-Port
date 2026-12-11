@@ -621,6 +621,12 @@ void AfterLevelScene::pointerInput(ShopSession::Inputs& inputs, const std::array
             } else {
                 focused = m_session.focus(lane.member.player, hit.row);
             }
+            // The cursor's own row is pressed where it stands, though the mouse could not move
+            // the cursor to it (a trade in place can leave it on a row it can neither buy nor
+            // sell): the session refuses what cannot be traded, as it does a key's press. Online
+            // it goes without a row, under the cursor its presser saw.
+            focused = focused || (lane.phase == ShopPhase::Shopping && hit.row == lane.cursor &&
+                                  hit.row < catalog.size());
             if (focused && !waiting[player]) {
                 input.back =
                     (rightClick || (input.pointerPressed && hit.action == PointerAction::Sell));
