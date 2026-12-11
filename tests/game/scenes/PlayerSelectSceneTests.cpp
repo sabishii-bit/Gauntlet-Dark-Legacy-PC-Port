@@ -22,6 +22,7 @@
 
 #include "FakeRenderDevice.h"
 #include "FakeSoundtracks.h"
+#include "LogCapture.h"
 #include "TestSupport.h"
 #include "game/audio/MenuSoundtracks.h"
 #include "game/characters/Party.h"
@@ -410,6 +411,7 @@ TEST_CASE("character selection opened on its own plays the chosen soundtrack's m
         CHECK(opens() == selectMusicAlone(context.unpackedRoot));
         CHECK(tracks.titleAsks == 0);
         CHECK(tracks.opened.empty());
+        CHECK(tracks.selectionsOpened.empty());
     }
     SECTION("another's, opened alone") {
         f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "fake");
@@ -435,6 +437,148 @@ TEST_CASE("character selection opened on its own plays the chosen soundtrack's m
     }
     select.close();
     CHECK_FALSE(select.musicPlaying());
+}
+
+TEST_CASE("character selection stops the title's music for a soundtrack's own selection music "
+          "and plays that from its start",
+          "[select][title][music-handoff][assets]") {
+    test::assetOrSkip("audio/SELECT.vbk");
+    test::assetOrSkip("TITLE/textures.ngc");
+    test::FakeRenderDevice device;
+    AudioMixer mixer(48000);
+    SoundPlayer sounds(mixer);
+    Fixture f("select-own-selection-music");
+    f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "fake");
+    test::FakeSoundtracks tracks;
+    tracks.tone = kTone;
+    tracks.titles = {test::FakeSoundtracks::usable("fake")};
+    tracks.ownSelection = {"fake"};
+    MenuSoundtracks menu(tracks); // as the game gives both screens its soundtracks
+    auto context = f.context(unpackedRoot(), &sounds);
+    context.soundtracks = &menu;
+    sounds.setCategoryVolume(SoundCategory::Effects, 0.0f); // the menu's own sounds, unheard
+    TitleScene title;
+    PlayerSelectScene select;
+    REQUIRE(title.open(device, context));
+    title.step(1, MenuInput{.start = true});
+    REQUIRE(title.soundtrackHeard() == "fake");
+    const auto music = title.musicHandle();
+    REQUIRE(select.open(device, context, -1, {}, false, music));
+    title.releaseMusic();
+    title.close();
+    CHECK_FALSE(sounds.isPlaying(music));
+    CHECK(select.musicPlaying());
+    CHECK(tracks.opened == std::vector<std::string>{"fake"});
+    CHECK(tracks.selectionsOpened == std::vector<std::string>{"fake"});
+    CHECK(tracks.selectionCounts.at("fake")->rewinds == 0);
+    drain(mixer, sounds);
+    CHECK(sounds.voiceCount() == 1);
+    CHECK(level(mixed(mixer, sounds)) == tracks.selectionTone);
+    select.close();
+    CHECK_FALSE(select.musicPlaying());
+}
+
+TEST_CASE("selection music of a soundtrack's own that will not open gives way to Dark Legacy's "
+          "from its start, the title's music stopped",
+          "[select][music-handoff][assets]") {
+    test::assetOrSkip("audio/SELECT.vbk");
+    test::assetOrSkip("TITLE/textures.ngc");
+    test::FakeRenderDevice device;
+    AudioMixer mixer(48000);
+    SoundPlayer sounds(mixer);
+    Fixture f("select-refused-selection-music");
+    f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "fake");
+    test::FakeSoundtracks tracks;
+    tracks.tone = kTone;
+    tracks.titles = {test::FakeSoundtracks::usable("fake")};
+    tracks.ownSelection = {"fake"};
+    tracks.refusedSelection = "fake";
+    auto context = f.context(unpackedRoot(), &sounds);
+    context.soundtracks = &tracks;
+    sounds.setCategoryVolume(SoundCategory::Effects, 0.0f); // the menu's own sounds, unheard
+    TitleScene title;
+    PlayerSelectScene select;
+    REQUIRE(title.open(device, context));
+    title.step(1, MenuInput{.start = true});
+    const auto music = title.musicHandle();
+    REQUIRE(select.open(device, context, -1, {}, false, music));
+    // S_SELECTMUS from its start, beside a player that started it at the same moment.
+    SoundSet bank;
+    REQUIRE(bank.load(context.unpackedRoot / "audio/SELECT"));
+    const auto cue = bank.find("S_SELECTMUS");
+    REQUIRE(cue);
+    AudioMixer expectedMixer(48000);
+    SoundPlayer expectedPlayer(expectedMixer);
+    expectedPlayer.play(bank.sequence(*cue), 1, SoundCategory::Music);
+    title.releaseMusic();
+    title.close();
+    CHECK_FALSE(sounds.isPlaying(music));
+    CHECK(select.musicPlaying());
+    // Once the title's music has faded out, only Dark Legacy's is heard.
+    mixed(mixer, sounds, kSettleFrames);
+    mixed(expectedMixer, expectedPlayer, kSettleFrames);
+    CHECK(mixed(mixer, sounds) == mixed(expectedMixer, expectedPlayer));
+    select.close();
+    CHECK_FALSE(select.musicPlaying());
+}
+
+TEST_CASE("character selection opened on its own plays a soundtrack's own selection music where "
+          "it has some",
+          "[select][select-music][assets]") {
+    test::assetOrSkip("audio/SELECT.vbk");
+    test::FakeRenderDevice device;
+    AudioMixer mixer(48000);
+    SoundPlayer sounds(mixer);
+    Fixture f("select-own-selection-alone");
+    f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "fake");
+    test::FakeSoundtracks tracks;
+    tracks.tone = kTone;
+    tracks.titles = {test::FakeSoundtracks::usable("fake")};
+    tracks.ownSelection = {"fake"};
+    MenuSoundtracks menu(tracks);
+    auto context = f.context(unpackedRoot(), &sounds);
+    context.soundtracks = &menu;
+    PlayerSelectScene select;
+    const auto opens = [&] {
+        REQUIRE(select.open(device, context, -1));
+        CHECK(select.musicPlaying());
+        CHECK(sounds.voiceCount() == 1);
+        const auto out = mixed(mixer, sounds);
+        select.close();
+        mixed(mixer, sounds, kSettleFrames);
+        return out;
+    };
+    SECTION("its own, in place of its main menu music") {
+        CHECK(level(opens()) == tracks.selectionTone);
+        CHECK(tracks.selectionsOpened == std::vector<std::string>{"fake"});
+        CHECK(tracks.opened.empty());
+    }
+    SECTION("its own that will not open, asked for once, leaves Dark Legacy's") {
+        tracks.refusedSelection = "fake";
+        CHECK(opens() == selectMusicAlone(context.unpackedRoot));
+        CHECK(opens() == selectMusicAlone(context.unpackedRoot));
+        CHECK(tracks.selectionsOpened == std::vector<std::string>{"fake"});
+        CHECK(tracks.opened.empty());
+    }
+    SECTION("its own that throws is told of once, and leaves Dark Legacy's") {
+        tracks.throwingSelection = "fake";
+        std::vector<f32> first;
+        const auto said = test::logWhile([&] { first = opens(); });
+        CHECK(said.failure == nullptr);
+        CHECK(std::ranges::count_if(said.warnings, [](const std::string& warning) {
+                  return warning.contains("fake character selection music");
+              }) == 1);
+        CHECK(first == selectMusicAlone(context.unpackedRoot));
+        const auto again = test::logWhile([&] { first = opens(); });
+        CHECK(again.warnings.empty());
+        CHECK(first == selectMusicAlone(context.unpackedRoot));
+    }
+    SECTION("none of its own: its main menu music") {
+        tracks.ownSelection.clear();
+        CHECK(level(opens()) == kTone);
+        CHECK(tracks.selectionsOpened == std::vector<std::string>{"fake"});
+        CHECK(tracks.opened == std::vector<std::string>{"fake"});
+    }
 }
 
 TEST_CASE("main menu music the title found would not open is not asked for again by character "

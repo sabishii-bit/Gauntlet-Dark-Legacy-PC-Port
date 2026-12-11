@@ -37,6 +37,25 @@ constexpr s32 kPanelTopHeight = 256;
 constexpr s32 kPanelBottomHeight = 64;
 constexpr Color kBackdrop = Color::rgba(8, 6, 12);
 
+/** The character selection music of the soundtrack chosen for Dark Legacy when it is another's
+ * that has music of its own there; not `own` otherwise. One whose opening throws is told of and
+ * taken as music of its own that would not open. */
+SelectionMusic ownSelectionMusic(const GameServices& services) {
+    if (services.soundtracks == nullptr || services.config == nullptr) {
+        return {};
+    }
+    const std::string_view chosen = services.config->audio.soundtrackFor(kDarkLegacySoundtrack);
+    if (chosen == kDarkLegacySoundtrack) {
+        return {};
+    }
+    try {
+        return services.soundtracks->openSelection(chosen);
+    } catch (const std::exception& e) {
+        log::warn("Player select: the {} character selection music: {}", chosen, e.what());
+        return {.own = true};
+    }
+}
+
 std::string_view soundName(SelectSound sound) {
     switch (sound) {
     case SelectSound::Select: return "S_OPTMENUSEL";
@@ -145,11 +164,7 @@ bool PlayerSelectScene::open(RenderDevice& device, const GameServices& services,
             m_lanes[static_cast<usize>(startingPlayer)].manage();
         }
     }
-    if (m_gameServices->sounds != nullptr && m_gameServices->sounds->isPlaying(continuingMusic)) {
-        m_music = continuingMusic;
-    } else {
-        startMusic();
-    }
+    startMusic(continuingMusic);
     return true;
 }
 
@@ -388,8 +403,32 @@ bool PlayerSelectScene::speaking() const {
     return m_gameServices->sounds != nullptr && m_gameServices->sounds->isPlaying(m_greeting);
 }
 
-void PlayerSelectScene::startMusic() {
-    if (m_gameServices->sounds == nullptr || startChosenMusic() || !m_selectSounds.loaded()) {
+void PlayerSelectScene::startMusic(SoundHandle continuing) {
+    SoundPlayer* sounds = m_gameServices->sounds;
+    if (sounds == nullptr) {
+        return;
+    }
+    if (SelectionMusic own = ownSelectionMusic(*m_gameServices); own.own) {
+        sounds->stop(continuing);
+        if (own.track != nullptr) {
+            m_music = sounds->playStream(std::move(own.track), true, 1.0f, SoundCategory::Music);
+        }
+        if (m_music == kNoSound) {
+            playDarkLegacyMusic();
+        }
+        return;
+    }
+    if (sounds->isPlaying(continuing)) {
+        m_music = continuing;
+        return;
+    }
+    if (!startChosenMusic()) {
+        playDarkLegacyMusic();
+    }
+}
+
+void PlayerSelectScene::playDarkLegacyMusic() {
+    if (!m_selectSounds.loaded()) {
         return;
     }
     const auto index = m_selectSounds.find(kSoundMusic);

@@ -55,6 +55,8 @@ public:
      * of `party` (a game in progress) stand locked in their lanes. False when absent. The
      * lanes stand in `tower`, loaded as the tower when it holds another ordinary level.
      * Imported worlds remain untouched and use the same neutral backdrop as a null tower.
+     * `continuingMusic` is the title's music heard, which the screen takes over: carried on, or
+     * stopped for the chosen soundtrack's own character selection music.
      * The screen keeps reading `services`, which must outlive it. */
     bool open(RenderDevice& device, const GameServices& services, s32 startingPlayer,
               std::span<const PartyMember> party = {}, bool manage = false,
@@ -114,9 +116,14 @@ private:
     const Texture* staticTexture(std::string_view name);
     void playSound(SelectSound sound, const SelectLane& lane);
     void greetCharacter(SoundHandle greeting, const CharacterSave& save);
-    /** The music of an opening that carries none on: the chosen soundtrack's main menu music, as
-     * the title plays it, else Dark Legacy's S_SELECTMUS. */
-    void startMusic();
+    /** The music of this opening: the chosen soundtrack's own character selection music where it
+     * has some, taking over from `continuing`, the title's music, which it stops, or Dark
+     * Legacy's S_SELECTMUS from its start when that will not play; else `continuing` carried on
+     * while it plays; else the chosen soundtrack's main menu music, as the title plays it; else
+     * Dark Legacy's S_SELECTMUS. */
+    void startMusic(SoundHandle continuing);
+    /** Dark Legacy's S_SELECTMUS from its start. */
+    void playDarkLegacyMusic();
     /** The main menu music of the soundtrack chosen for Dark Legacy when it is another's; false,
      * leaving Dark Legacy's to play, when it is Dark Legacy's own, cannot be heard here or will
      * not play. */
