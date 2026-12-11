@@ -307,6 +307,11 @@ std::vector<SoundtrackOffer> legendsTitleSoundtracks(const LegendsSoundtrackRoot
     return offers;
 }
 
+std::vector<SoundtrackOffer> legendsSettingsSoundtracks(std::optional<std::string_view> level,
+                                                        const LegendsSoundtrackRoots& roots) {
+    return level ? legendsSoundtracks(*level, roots) : legendsTitleSoundtracks(roots);
+}
+
 std::shared_ptr<StreamSource> openLegendsTitleSoundtrack(std::string_view id,
                                                          const LegendsSoundtrackRoots& roots) {
     const Soundtrack* soundtrack = soundtrackOf(id);

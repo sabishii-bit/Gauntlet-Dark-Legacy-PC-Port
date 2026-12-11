@@ -122,11 +122,13 @@ SoundtrackChoices Gauntlet::SettingsRouting::soundtracks() {
         for (SoundtrackOffer& offer : others) {
             offer.hasTrack = false;
         }
-    } else if (playing) {
-        others = legendsSoundtracks(m_game.m_play->world.ref().name, roots);
     } else {
-        // The title's options: a soundtrack is heard there where its main menu music is found.
-        others = legendsTitleSoundtracks(roots);
+        // Dark Legacy's level in play, or none in the title's options, where a soundtrack is
+        // heard where its main menu music is found.
+        others = legendsSettingsSoundtracks(
+            playing ? std::optional<std::string_view>{m_game.m_play->world.ref().name}
+                    : std::nullopt,
+            roots);
     }
     choices.offers.reserve(others.size() + 1);
     choices.offers.push_back(std::move(darkLegacy));

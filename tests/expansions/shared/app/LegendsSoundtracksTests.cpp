@@ -1,8 +1,8 @@
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <filesystem>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -327,6 +327,28 @@ TEST_CASE("the main menu's Legends soundtracks are offered, installed or not, th
     dreamcastTowerStreamAt(install);
     CHECK(title(kLegendsDreamcastSoundtrack).hasTrack);
     CHECK(title(kLegendsN64Soundtrack).hasTrack == sequenced);
+}
+
+TEST_CASE("the Soundtrack page offers Dark Legacy's level in play its tracks, and the title's "
+          "options the main menu music",
+          "[legends][legends-soundtracks]") {
+    const auto install = test::scratchDirectory("legends-soundtracks-settings");
+    const LegendsSoundtrackRoots roots = rootsOf(install);
+    dreamcastMapAt(install);
+    const auto dreamcast = [&](std::optional<std::string_view> level) {
+        return offerOf(legendsSettingsSoundtracks(level, roots), kLegendsDreamcastSoundtrack);
+    };
+    // Without its Tower's stream the Dreamcast's main menu music is not heard in the title's
+    // options, where no level in particular would count its soundtrack as having a track.
+    CHECK(dreamcast(std::nullopt).installed);
+    CHECK_FALSE(dreamcast(std::nullopt).hasTrack);
+    CHECK(dreamcast("").hasTrack);
+    CHECK_FALSE(dreamcast("B1").hasTrack);
+    dreamcastTowerStreamAt(install);
+    CHECK(dreamcast(std::nullopt).hasTrack);
+    CHECK_FALSE(dreamcast("B1").hasTrack); // that stage's records name no stream
+    CHECK(legendsSettingsSoundtracks(std::nullopt, roots) == legendsTitleSoundtracks(roots));
+    CHECK(legendsSettingsSoundtracks("B1", roots) == legendsSoundtracks("B1", roots));
 }
 
 TEST_CASE("a main menu track never expected opens as nothing without a word, and one that should "

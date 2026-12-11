@@ -74,6 +74,12 @@ std::vector<SoundtrackOffer> legendsStageSoundtracks(LegendsPlatform platform,
  * found. Looked for afresh at each ask; one soundtrack's fault hides no other. */
 std::vector<SoundtrackOffer> legendsTitleSoundtracks(const LegendsSoundtrackRoots& roots);
 
+/** Both Legends soundtracks as Dark Legacy's Soundtrack page offers them: for `level`, the Dark
+ * Legacy level in play, as legendsSoundtracks has them; with none, in the title's options, for
+ * the main menu, as legendsTitleSoundtracks has them. */
+std::vector<SoundtrackOffer> legendsSettingsSoundtracks(std::optional<std::string_view> level,
+                                                        const LegendsSoundtrackRoots& roots);
+
 /** Legends soundtrack `id`'s main menu music, ready to loop at the loudness Legends music is
  * given in its own levels: the N64's main menu song (kLegendsN64MenuSong), the Dreamcast's
  * Tower stream. Null when it has none, and, with one warning saying why, when music that should
