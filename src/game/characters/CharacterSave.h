@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -69,10 +70,12 @@ struct SaveSlotInfo {
 class SaveSlots {
 public:
     /** Points at `directory` (created when missing) and lists its slots; false when it
-     * cannot be created. */
+     * cannot be created. What was read from the same directory before is kept for the next
+     * listing; the unlock profile is read again. */
     bool open(const std::filesystem::path& directory, usize count);
 
-    /** Re-reads the slot listing from disk. */
+    /** Re-reads the slot listing from disk: the files whose time or size changed since they
+     * were last read, and those written here since. */
     void refresh();
 
     bool opened() const { return !m_directory.empty(); }
@@ -99,8 +102,17 @@ public:
     bool lockClasses(u16 mask);
 
 private:
+    /** A slot's file as it was when last read, and what it held. */
+    struct ReadFile {
+        std::filesystem::file_time_type written{};
+        std::uintmax_t size = 0;
+        SaveSlotInfo info; ///< occupied: read, even if it was unreadable; else nothing kept
+        u16 classUnlock = 0;
+    };
+
     std::filesystem::path m_directory;
     std::vector<SaveSlotInfo> m_slots;
+    std::vector<ReadFile> m_read; ///< beside m_slots; never digested
     u16 m_classUnlocks = 0;
 };
 

@@ -1,8 +1,10 @@
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <string>
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include "engine/core/Error.h"
 #include "engine/core/Types.h"
@@ -404,6 +406,126 @@ TEST_CASE("ninety-nine slots keep the eight files saved before", "[game][players
     CHECK(again.load(98).has_value());
     CHECK(again.slot(7).name == "SAVE8");
     CHECK_FALSE(again.slot(8).occupied);
+}
+
+TEST_CASE("a refresh reads again only the save files that changed", "[game][players][save]") {
+    const auto dir = test::scratchDirectory("save-slots-read-again");
+    SaveSlots slots;
+    REQUIRE(slots.open(dir, 3));
+    CharacterSave first = sampleSave();
+    first.name = "ABCD";
+    REQUIRE(slots.write(0, first));
+    slots.refresh();
+    REQUIRE(slots.slot(0).name == "ABCD");
+
+    // A file of the same time and size is taken as read: another name written so is not seen.
+    const auto file = slots.path(0);
+    const auto written = std::filesystem::last_write_time(file);
+    CharacterSave same = first;
+    same.name = "WXYZ";
+    REQUIRE(same.toJson().size() == first.toJson().size());
+    writeTextFile(file, same.toJson());
+    std::filesystem::last_write_time(file, written);
+    slots.refresh();
+    CHECK(slots.slot(0).name == "ABCD");
+    std::filesystem::last_write_time(file, written + std::chrono::seconds(2));
+    slots.refresh();
+    CHECK(slots.slot(0).name == "WXYZ");
+
+    // A save written here is read again, even where the file system's time stands still.
+    CharacterSave mine = first;
+    mine.name = "MINE";
+    const auto before = std::filesystem::last_write_time(file);
+    REQUIRE(slots.write(0, mine));
+    std::filesystem::last_write_time(file, before);
+    slots.refresh();
+    CHECK(slots.slot(0).name == "MINE");
+
+    // Another instance's save of another name and size.
+    SaveSlots other;
+    REQUIRE(other.open(dir, 3));
+    CharacterSave longer = first;
+    longer.name = "LONGER";
+    longer.character = 5;
+    REQUIRE(other.write(0, longer));
+    slots.refresh();
+    CHECK(slots.slot(0).name == "LONGER");
+    CHECK(slots.slot(0).character == 5);
+
+    // An unreadable file, then the same slot mended.
+    writeTextFile(slots.path(1), "garbage");
+    slots.refresh();
+    CHECK(slots.slot(1).occupied);
+    CHECK_FALSE(slots.slot(1).exists);
+    REQUIRE(other.write(1, first));
+    slots.refresh();
+    CHECK(slots.slot(1).exists);
+    CHECK(slots.slot(1).name == "ABCD");
+
+    // A file taken away empties its slot.
+    std::filesystem::remove(file);
+    slots.refresh();
+    CHECK_FALSE(slots.slot(0).occupied);
+    CHECK(slots.slot(0).name.empty());
+}
+
+TEST_CASE("reopening a save folder keeps what it read but reads the unlocks again",
+          "[save][global-unlocks]") {
+    const auto dir = test::scratchDirectory("save-slots-reopen");
+    SaveSlots slots;
+    REQUIRE(slots.open(dir, 2));
+    CharacterSave kept;
+    kept.name = "AAAA";
+    kept.classUnlock = 0x4;
+    REQUIRE(slots.write(0, kept));
+    REQUIRE(slots.open(dir, 2));
+    REQUIRE(slots.classUnlocks() == 0x4);
+
+    SaveSlots other;
+    REQUIRE(other.open(dir, 2));
+    REQUIRE(other.unlockClasses(0x8));
+    REQUIRE(slots.open(dir, 2));
+    CHECK(slots.classUnlocks() == 0xC);
+
+    // A character read before still brings its rewards to a profile that has gone.
+    std::filesystem::remove(dir / "unlocks.json");
+    REQUIRE(slots.open(dir, 2));
+    CHECK(slots.classUnlocks() == 0x4);
+    CHECK(nlohmann::json::parse(readTextFile(dir / "unlocks.json")).at("classUnlock") == 0x4);
+    CHECK(slots.slot(0).name == "AAAA");
+
+    // Another folder's file of the same time and size is read, not taken from the first.
+    const auto elsewhere = test::scratchDirectory("save-slots-reopen-elsewhere");
+    CharacterSave another = kept;
+    another.name = "BBBB";
+    writeTextFile(elsewhere / "slot1.json", another.toJson());
+    REQUIRE(std::filesystem::file_size(elsewhere / "slot1.json") ==
+            std::filesystem::file_size(slots.path(0)));
+    std::filesystem::last_write_time(elsewhere / "slot1.json",
+                                     std::filesystem::last_write_time(slots.path(0)));
+    REQUIRE(slots.open(elsewhere, 2));
+    CHECK(slots.slot(0).name == "BBBB");
+}
+
+TEST_CASE("a save the class lock rewrites is read again, even with its old time put back",
+          "[save][global-unlocks]") {
+    const auto dir = test::scratchDirectory("save-slots-lock-read-again");
+    SaveSlots slots;
+    REQUIRE(slots.open(dir, 1));
+    CharacterSave save;
+    save.name = "LOCK";
+    save.classUnlock = 0x18;
+    REQUIRE(slots.write(0, save));
+    slots.refresh();
+    const auto file = slots.path(0);
+    const auto before = std::filesystem::last_write_time(file);
+    const auto size = std::filesystem::file_size(file);
+    REQUIRE(slots.lockClasses(0x8));
+    REQUIRE(std::filesystem::file_size(file) == size); // 24 and 16: only the time could tell
+    std::filesystem::last_write_time(file, before);
+    slots.refresh();
+    CHECK(slots.classUnlocks() == 0x10);
+    CHECK(CharacterSave::fromJson(readTextFile(file)).classUnlock == 0x10);
 }
 
 TEST_CASE("a character keeps the help it has been shown, in order", "[game][players][save]") {

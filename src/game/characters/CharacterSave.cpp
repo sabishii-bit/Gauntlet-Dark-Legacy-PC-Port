@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <exception>
 #include <format>
 #include <optional>
@@ -365,7 +366,11 @@ bool SaveSlots::open(const std::filesystem::path& directory, usize count) {
         log::warn("Saves: cannot create {}: {}", paths::utf8(directory), error.message());
         m_directory.clear();
         m_slots.clear();
+        m_read.clear();
         return false;
+    }
+    if (directory != m_directory) {
+        m_read.clear();
     }
     // What is unlocked is read again from the directory: a reward or a lock written by
     // another instance (the game's, the select screen's) is seen on the next open.
@@ -392,6 +397,7 @@ bool SaveSlots::lockClasses(u16 mask) {
             if ((save.classUnlock & mask) != 0) {
                 save.classUnlock &= static_cast<u16>(~mask);
                 replaceTextFile(file, save.toJson());
+                m_read[i] = ReadFile{};
             }
         } catch (const std::exception& e) {
             log::warn("Saves: {}: {}", paths::utf8(file), e.what());
@@ -414,15 +420,31 @@ std::filesystem::path SaveSlots::path(usize index) const {
 
 void SaveSlots::refresh() {
     u16 imported = 0;
+    m_read.resize(m_slots.size());
     for (usize i = 0; i < m_slots.size(); ++i) {
         SaveSlotInfo& info = m_slots[i];
+        ReadFile& read = m_read[i];
         info = SaveSlotInfo{};
         const std::filesystem::path file = path(i);
         std::error_code error;
         const bool exists = std::filesystem::exists(file, error);
         if (!exists && !error) {
+            read = ReadFile{};
             continue;
         }
+        // Taken before the file is read, so a change made while it is read is seen next time.
+        std::error_code unstamped;
+        const auto written = std::filesystem::last_write_time(file, unstamped);
+        std::uintmax_t size = 0;
+        if (!unstamped) {
+            size = std::filesystem::file_size(file, unstamped);
+        }
+        if (!unstamped && read.info.occupied && read.written == written && read.size == size) {
+            info = read.info;
+            imported |= read.classUnlock;
+            continue;
+        }
+        read = ReadFile{};
         info.occupied = true;
         try {
             const CharacterSave save = CharacterSave::fromJson(readTextFile(file));
@@ -430,9 +452,15 @@ void SaveSlots::refresh() {
             info.name = save.name;
             info.character = save.character;
             info.color = save.color;
+            read.classUnlock = save.classUnlock;
             imported |= save.classUnlock;
         } catch (const std::exception& e) {
             log::warn("Saves: {}: {}", paths::utf8(file), e.what());
+        }
+        if (!unstamped) {
+            read.written = written;
+            read.size = size;
+            read.info = info;
         }
     }
     unlockClasses(imported);
@@ -504,6 +532,7 @@ bool SaveSlots::write(usize index, const CharacterSave& save) {
     info.name = save.name;
     info.character = save.character;
     info.color = save.color;
+    m_read[index] = ReadFile{}; // read again on the next refresh
     unlockClasses(save.classUnlock);
     return true;
 }
