@@ -582,6 +582,30 @@ TEST_CASE("a title backdrop reads the title's own tick rate",
     CHECK(last.view.tickRate == 120);
 }
 
+TEST_CASE("a title backdrop's logo stays through the loading fade, only the glow fading out",
+          "[game][title][title-backdrop][assets]") {
+    BackdropFixture chosen("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(chosen.device, chosen.context));
+    scene.step(60, MenuInput{});
+    scene.step(1, MenuInput{.start = true});
+    scene.step(1, MenuInput{.select = true});
+    REQUIRE(scene.step(1, MenuInput{.select = true}) == TitleOutcome::Running);
+    REQUIRE(scene.loading());
+    // Each tick of "Loading..." up to the last before the game starts: the glow fades with the
+    // timer and is gone under 8, but the logo is set aside only for the options and their burn.
+    for (s32 left = TitleScene::kLoadingTicks - 1; left > 0; --left) {
+        CAPTURE(left);
+        REQUIRE(scene.step(1, MenuInput{}) == TitleOutcome::Running);
+        frameOf(scene, chosen.device);
+        const test::FakeBackdropCall& last = chosen.backdrops.record.calls.back();
+        REQUIRE(last.part == test::FakeBackdropPart::Draw);
+        CHECK_FALSE(last.view.logoHidden);
+        CHECK(last.view.logoOpacity == (left * 2 < 8 ? 0 : left * 2));
+    }
+    CHECK(scene.step(1, MenuInput{}) == TitleOutcome::StartGame);
+}
+
 TEST_CASE("the title follows a backdrop chosen in its options at its next step, once the device "
           "has idled",
           "[game][title][title-backdrop][assets]") {

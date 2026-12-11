@@ -136,7 +136,8 @@ private:
     s32 m_idle = kIdleTicks;
     s32 m_loadingTimer = 0;
     u8 m_glowOpacity = 0;
-    bool m_glowHidden = false;
+    bool m_glowFaded = false;    ///< the loading fade has taken the glow too far down to draw
+    bool m_logoSetAside = false; ///< the options are open or their scroll burns away
 };
 
 } // namespace gdl::game

@@ -93,7 +93,8 @@ bool TitleScene::open(RenderDevice& device, const GameServices& services, LiveSe
     m_idle = kIdleTicks;
     m_loadingTimer = 0;
     m_glowOpacity = 0;
-    m_glowHidden = false;
+    m_glowFaded = false;
+    m_logoSetAside = false;
     loadSounds(m_services->unpackedRoot);
     loadArrow(device, m_services->unpackedRoot);
     loadFireFrames(device);
@@ -285,7 +286,8 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
     }
     m_time += ticks;
     m_glowOpacity = static_cast<u8>(std::min(kFullAlpha, m_time * kFullAlpha / kGlowFadeInTicks));
-    m_glowHidden = false;
+    m_glowFaded = false;
+    m_logoSetAside = false;
 
     // While the scroll burns the original blanks the controls, so nothing reacts to input.
     const bool burning = m_fire.active();
@@ -295,7 +297,7 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
     if (m_loadingTimer > 0) {
         m_loadingTimer = std::max(0, m_loadingTimer - ticks);
         m_glowOpacity = static_cast<u8>(std::min(kFullAlpha, m_loadingTimer * kLoadingFadeSlope));
-        m_glowHidden = m_glowOpacity < kGlowHideThreshold;
+        m_glowFaded = m_glowOpacity < kGlowHideThreshold;
         return m_loadingTimer == 0 ? TitleOutcome::StartGame : TitleOutcome::Running;
     }
 
@@ -311,12 +313,12 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
         } else if (event.action == MenuAction::Moved) {
             playMenuSound(kSoundMove);
         }
-        m_glowHidden = true;
+        m_logoSetAside = true;
         m_idle = kIdleTicks;
         return TitleOutcome::Running;
     }
     if (m_fire.active()) {
-        m_glowHidden = true;
+        m_logoSetAside = true;
         m_idle = kIdleTicks;
         return TitleOutcome::Running;
     }
@@ -461,8 +463,8 @@ std::string_view TitleScene::configuredBackdrop() const {
 TitleBackdropView TitleScene::backdropView() const {
     return {.time = m_time,
             .tickRate = m_tickRate,
-            .logoOpacity = m_glowOpacity,
-            .logoHidden = m_glowHidden};
+            .logoOpacity = m_glowFaded ? u8{0} : m_glowOpacity,
+            .logoHidden = m_logoSetAside};
 }
 
 void TitleScene::render(RenderDevice& device, const Mat4& frameProjection, f32 frameWidth,

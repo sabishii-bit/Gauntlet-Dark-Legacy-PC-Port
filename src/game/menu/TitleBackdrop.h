@@ -33,10 +33,12 @@ struct TitleBackdropFrame {
 
 /** What a backdrop reads of the title each frame. */
 struct TitleBackdropView {
-    s32 time = 0;            ///< the title's ticks since it opened
-    s32 tickRate = 60;       ///< those ticks a second, as the settings' timing gives them
-    u8 logoOpacity = 0;      ///< the logo glow's fade: in as the title opens, out idle or loading
-    bool logoHidden = false; ///< the options are open or their scroll burns away
+    s32 time = 0;      ///< the title's ticks since it opened
+    s32 tickRate = 60; ///< those ticks a second, as the settings' timing gives them
+    /** The logo glow's fade: in as the title opens, out idle or loading, and nought once loading
+     * has faded it too far to draw. */
+    u8 logoOpacity = 0;
+    bool logoHidden = false; ///< the options are open or their scroll burns away, and only then
 };
 
 /** What the title screen and its menus are drawn on. It draws from the view alone and keeps no
