@@ -530,6 +530,10 @@ SelectOutcome PlayerSelectScene::step(s32 ticks, const Inputs& inputs) {
     }
     join(inputs);
 
+    // A lane whose file bar is being dragged keeps the pointer past its edge until it lets go;
+    // meanwhile the other lanes see none, so it chooses none of their rows.
+    const auto dragged = std::ranges::find_if(m_lanes, &SelectLane::draggingList);
+    const s32 dragging = dragged == m_lanes.end() ? -1 : dragged->index();
     bool leave = false;
     for (s32 i = 0; i < kLaneCount; ++i) {
         SelectLane::Frame frame;
@@ -556,8 +560,10 @@ SelectOutcome PlayerSelectScene::step(s32 ticks, const Inputs& inputs) {
         const auto laneArea =
             Rect{static_cast<f32>(lane.x()), 0, static_cast<f32>(SelectLane::kWidth),
                  static_cast<f32>(m_screen.height)};
-        const auto input =
-            mapMenuPointer(inputs[static_cast<usize>(i)], m_pointerTransform, laneArea);
+        const MenuInput& own = inputs[static_cast<usize>(i)];
+        const auto input = dragging == i ? mapMenuPointer(own, m_pointerTransform)
+                                         : mapMenuPointer(own, m_pointerTransform,
+                                                          dragging < 0 ? laneArea : Rect{});
         const bool wasTyping = lane.typing();
         const SelectLane::Result result = lane.update(fallen ? MenuInput{} : input, ticks, frame);
         if (lane.typing() && (!wasTyping || input.pointerPressed)) {

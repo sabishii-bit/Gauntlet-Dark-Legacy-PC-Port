@@ -31,6 +31,7 @@
 #include "game/scenes/PlayerSelectScene.h"
 #include "game/scenes/TitleScene.h"
 #include "game/widgets/MenuInput.h"
+#include "game/widgets/OptionMenu.h"
 
 namespace {
 
@@ -191,6 +192,63 @@ TEST_CASE("letterboxed mouse loads a character and creates another in only its h
     CHECK(scene.lane(0).slotInUse() == 0);
     pointerAt({-40, 90, 20, 20}, false, true);
     CHECK(scene.lane(0).state() == SelectLane::State::ClassPick);
+}
+
+TEST_CASE("a drag on a lane's file bar keeps the pointer past the lane's edge and scrolls only "
+          "that lane",
+          "[game][select][mouse][assets]") {
+    test::FakeRenderDevice device;
+    Fixture f("select-scene-file-bar");
+    f.config.save.slots = 99;
+    SaveSlots slots;
+    REQUIRE(slots.open(f.config.saveDirectory(), f.config.save.slots));
+    CharacterSave saved;
+    saved.name = "SAVED";
+    REQUIRE(slots.write(0, saved));
+    const auto context = f.context(); // Missing retail assets must skip outside REQUIRE.
+    PlayerSelectScene scene;
+    REQUIRE(scene.open(device, context, 1));
+    scene.step(1, player(2, false, false, true));
+    REQUIRE(scene.lane(2).state() == SelectLane::State::TopMenu);
+    scene.step(1, player(1, true)); // Load, preselected once a file is saved
+    REQUIRE(scene.lane(1).state() == SelectLane::State::LoadPick);
+    REQUIRE(scene.lane(1).menu().scrolls());
+    const auto projection = makeLetterboxProjection(640, 448, 1920, 1080);
+    const auto transform = makeVirtualScreenTransform(projection, 512, 384, 640, 448);
+    scene.render(device, projection, 640, 448);
+    const auto pointerAt = [&](Vec2 at, bool press, bool held) {
+        const auto clip = transform * Vec4{at.x, at.y, 0.5f, 1};
+        MenuInput input;
+        input.pointer = (Vec2{clip} + Vec2{1}) / 2.0f;
+        input.pointerNormalized = true;
+        input.pointerPressed = press;
+        input.pointerHeld = held;
+        PlayerSelectScene::Inputs inputs;
+        inputs.fill(input); // every device read carries the same physical pointer
+        scene.step(1, inputs);
+    };
+    const Rect bar = scene.lane(1).menu().scrollBarArea();
+    REQUIRE(bar.x + bar.width <= static_cast<f32>(scene.lane(2).x()));
+    const s32 otherSelection = scene.lane(2).menu().selection();
+    const Rect otherRow = scene.lane(2).menu().itemArea(otherSelection == 0 ? 1 : 0);
+    pointerAt({bar.x + bar.width / 2, bar.y + bar.height / 2}, true, true);
+    REQUIRE(scene.lane(1).menu().dragging());
+    // Held over the next lane's other row, the pointer still drags the bar.
+    const Vec2 over{otherRow.x + otherRow.width / 2, otherRow.y + otherRow.height / 2};
+    pointerAt(over, false, true);
+    CHECK(scene.lane(1).menu().dragging());
+    CHECK(scene.lane(1).menu().scroll() > 0);
+    CHECK(scene.lane(2).menu().selection() == otherSelection);
+    pointerAt({over.x, bar.y + bar.height}, false, true);
+    CHECK(scene.lane(1).menu().scroll() ==
+          scene.lane(1).menu().columnCount() - scene.lane(1).menu().windowRows());
+    pointerAt(over, false, true);
+    CHECK(scene.lane(2).menu().selection() == otherSelection);
+    // Let go, the pointer belongs to the lane it is over again.
+    pointerAt(over, false, false);
+    CHECK_FALSE(scene.lane(1).menu().dragging());
+    pointerAt({over.x + OptionMenu::kHoverMotion + 1, over.y}, false, false);
+    CHECK(scene.lane(2).menu().selection() != otherSelection);
 }
 
 TEST_CASE("the select screen refuses to open without unpacked data", "[game][select]") {
