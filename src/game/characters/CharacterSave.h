@@ -104,7 +104,7 @@ public:
 private:
     /** A slot's file as it was when last read, and what it held. */
     struct ReadFile {
-        std::filesystem::file_time_type written{};
+        std::filesystem::file_time_type written;
         std::uintmax_t size = 0;
         SaveSlotInfo info; ///< occupied: read, even if it was unreadable; else nothing kept
         u16 classUnlock = 0;
