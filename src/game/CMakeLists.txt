@@ -413,6 +413,8 @@ add_library(game STATIC
     widgets/ScrollBox.cpp
     widgets/MenuInput.h
     widgets/MenuInput.cpp
+    widgets/ListNavigation.h
+    widgets/ListNavigation.cpp
     widgets/OptionMenu.h
     widgets/OptionMenu.cpp
     widgets/PointerTargets.h

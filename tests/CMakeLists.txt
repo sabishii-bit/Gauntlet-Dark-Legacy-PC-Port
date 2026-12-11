@@ -559,6 +559,7 @@ add_executable(tests
     game/audio/MusicDuckTests.cpp
     game/scenes/MovieSceneTests.cpp
     game/widgets/MenuInputTests.cpp
+    game/widgets/ListNavigationTests.cpp
     game/menu/MainMenuFactoryTests.cpp
     game/menu/DarkLegacyTitleBackdropTests.cpp
     game/menu/TitleBackdropSlotTests.cpp

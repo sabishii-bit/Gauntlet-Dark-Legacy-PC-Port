@@ -10,11 +10,12 @@
 #include "engine/math/RandomDistribution.h"
 
 #include "game/characters/Vitality.h"
+#include "game/widgets/ListNavigation.h"
 namespace gdl::game {
 namespace {
 constexpr f64 kTickRate = 60.0;
 constexpr f64 kLongestUpdate = 60.0;
-constexpr std::array<s32, 13> kRepeatTicks{30, 20, 10, 6, 3, 3, 3, 3, 2, 2, 2, 2, 1};
+constexpr const auto& kRepeatTicks = ListNavigation::kRepeatLadder;
 /** The whole 60 Hz ticks in `seconds`, the rest kept for the next update. */
 s32 takeTicks(f64& remainder, f64 seconds) {
     remainder += std::min(seconds, kLongestUpdate) * kTickRate;

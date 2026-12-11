@@ -1,12 +1,12 @@
 #pragma once
 
-#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
 
 #include "engine/core/Types.h"
 
+#include "game/widgets/ListNavigation.h"
 #include "game/widgets/MenuInput.h"
 
 namespace gdl::game {
@@ -25,7 +25,7 @@ public:
     static constexpr s32 kFlashPeriod = 16;
 
     /** Ticks between letter changes while a direction stays held: the original's ladder. */
-    static constexpr std::array<s32, 13> kRepeatLadder{30, 20, 10, 6, 3, 3, 3, 3, 2, 2, 2, 2, 1};
+    static constexpr const auto& kRepeatLadder = ListNavigation::kRepeatLadder;
 
     enum class Event : u8 { None, LetterChanged, LetterAdded, LetterRemoved, Accepted };
 
