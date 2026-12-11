@@ -52,7 +52,7 @@ std::filesystem::path syntheticNativeRoot(std::string_view scratch, u32 bank, st
     constexpr u32 kBankRecord = 44;
     directory.putU32(0).putU32(bank + 1).putU32(count).putU32(0).putU32(kHeader).putU32(
         kHeader + (bank + 1) * kBankRecord);
-    directory.putZeros(bank * kBankRecord);
+    directory.putZeros(static_cast<usize>(bank) * kBankRecord);
     name(file);
     name(upper);
     directory.putU32(0).putU16(static_cast<u16>(count)).putU16(0).putU32(0);
