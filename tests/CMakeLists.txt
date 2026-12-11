@@ -555,6 +555,7 @@ add_executable(tests
     game/widgets/PointerTargetsTests.cpp
     game/widgets/SceneInputTests.cpp
     game/scenes/TitleSceneTests.cpp
+    game/scenes/TitleDrawPinTests.cpp
     game/scenes/IdleScreenTests.cpp
     game/scenes/AttractSceneTests.cpp
     game/config/GameConfigTests.cpp
