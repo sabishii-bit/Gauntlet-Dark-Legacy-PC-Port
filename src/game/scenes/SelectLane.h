@@ -17,6 +17,7 @@
 #include "game/characters/ClassData.h"
 #include "game/hud/ControlPrompts.h"
 #include "game/menu/NameEntry.h"
+#include "game/widgets/ListNavigation.h"
 #include "game/widgets/MenuInput.h"
 #include "game/widgets/OptionMenu.h"
 
@@ -66,6 +67,10 @@ public:
     static constexpr s32 kPanelHeight = 320;
     static constexpr s32 kNoticeTicks = 120;
     static constexpr s32 kOperationStepTicks = 8;
+    /** Files the Load and Save lists show at once: the eight a memory card's directory holds. */
+    static constexpr s32 kListRows = 8;
+    /** Where in the lane the lists' bar stands: inside its pointer region, clear of the vine. */
+    static constexpr s32 kListBarX = 117;
 
     enum class State : u8 {
         Inactive,
@@ -145,6 +150,8 @@ public:
     std::optional<usize> slotInUse() const { return m_slotInUse; }
     const NameEntry& nameEntry() const { return m_nameEntry; }
     const OptionMenu& menu() const { return m_menu; }
+    /** Whether a file list's bar is being dragged: the pointer stays with this lane. */
+    bool draggingList() const;
     std::vector<PointerTarget> pointerTargets() const;
     BoxMode boxMode() const;
 
@@ -167,7 +174,9 @@ private:
     void enter(State state);
     void returnBack();
     void openMenu(State state);
-    void openListMenu(State state);
+    /** Opens the Load or Save list on the file cursor, or with the window it had when
+     * `keepWindow`. */
+    void openListMenu(State state, bool keepWindow);
     void openConfirm();
     void lockIn(bool fromLoad);
     void clearPlayer();
@@ -208,6 +217,8 @@ private:
     std::optional<usize> m_slotInUse;
     std::optional<usize> m_slotTarget; ///< the file cursor: where the file lists open
     OptionMenu m_menu;
+    ListNavigation m_listNavigation;
+    s32 m_listScroll = 0; ///< the file list's window when a file was last chosen
     NameEntry m_nameEntry;
     std::optional<Vec2> m_pointer;
     std::optional<Rect> m_hoverArea;

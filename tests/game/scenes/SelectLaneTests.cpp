@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -25,6 +26,7 @@
 #include "game/hud/ScriptedControlLabels.h"
 #include "game/players/PowerupEffects.h"
 #include "game/scenes/SelectLane.h"
+#include "game/widgets/ListNavigation.h"
 #include "game/widgets/MenuInput.h"
 
 namespace {
@@ -32,14 +34,18 @@ namespace {
 using namespace gdl;
 using namespace gdl::game;
 
-/** Every printable ASCII glyph is 8 pixels wide on a 10 pixel line. */
-BitmapFont fullFont() {
+/** Every printable ASCII glyph is 8 pixels wide on a line `height` pixels tall. */
+BitmapFont fullFont(s32 height = 10) {
     std::vector<BitmapGlyph> glyphs;
     for (s32 c = '!'; c <= '~'; ++c) {
         glyphs.push_back({c, 8, 0, 0});
     }
-    return BitmapFont::fromGlyphs(10, 4, std::move(glyphs));
+    return BitmapFont::fromGlyphs(height, 4, std::move(glyphs));
 }
+
+constexpr usize kMostSlots = 99;
+/** A name whose row runs past the lane at the lists' scale. */
+constexpr std::string_view kLongName = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMN";
 
 struct Fixture {
     BitmapFont font = fullFont();
@@ -123,6 +129,18 @@ void saveFile(SaveSlots& slots, usize slot, std::string_view name) {
     CharacterSave save;
     save.name = std::string(name);
     REQUIRE(slots.write(slot, save));
+}
+
+/** A wheel turned `notches` (upward positive) with the pointer in the lane, off the rows. */
+MenuInput wheelIn(const SelectLane& lane, f32 notches) {
+    MenuInput input;
+    input.pointer = Vec2{static_cast<f32>(lane.x()) + 100, 300};
+    input.pointerScroll = notches;
+    return input;
+}
+
+bool selectionShown(const SelectLane& lane) {
+    return lane.menu().shown(static_cast<usize>(lane.menu().selection()));
 }
 
 TEST_CASE("mouse menus and a typed name create and save a character without click through",
@@ -876,6 +894,233 @@ TEST_CASE("a player who quits forgets the file cursor", "[game][select]") {
     REQUIRE_FALSE(f.lane.active());
     f.openLoadList();
     CHECK(f.lane.menu().selection() == 0);
+}
+
+TEST_CASE("ninety-nine files show eight at a time, with the bar inside every lane",
+          "[game][select][scroll-menu]") {
+    for (s32 index = 0; index < 4; ++index) {
+        for (const bool saving : {false, true}) {
+            Fixture f("select-list-window");
+            REQUIRE(f.slots.open(f.slots.directory(), kMostSlots));
+            saveFile(f.slots, 0, kLongName);
+            f.lane.reset(index, &f.services);
+            if (saving) {
+                f.openSaveList();
+            } else {
+                f.openLoadList();
+            }
+            const OptionMenu& menu = f.lane.menu();
+            CHECK(menu.windowRows() == SelectLane::kListRows);
+            CHECK(menu.itemY(0) == 70);
+            CHECK(menu.columnHeight() == SelectLane::kListRows * (menu.lineHeight() + 4));
+            // The long name's row runs past the lane: beside it the bar would too.
+            REQUIRE(menu.columnRight() > f.lane.x() + SelectLane::kWidth);
+            // The vine border covers the lane's last four pixels.
+            const auto left = static_cast<f32>(f.lane.x());
+            const f32 vine = left + SelectLane::kWidth - 4;
+            const Rect bar = menu.scrollBarArea();
+            REQUIRE(bar.width > 0);
+            CHECK(bar.x >= left);
+            CHECK(bar.x + bar.width <= vine);
+            test::FakeRenderDevice device;
+            Canvas canvas;
+            canvas.begin(device, Mat4{1});
+            f.lane.drawText(canvas, 0);
+            canvas.end();
+            usize drawn = 0;
+            for (const auto& draw : device.draws) {
+                if (draw.texture != &device.whiteTexture()) {
+                    continue;
+                }
+                for (const auto& vertex : draw.vertices) {
+                    CHECK(vertex.position.x >= left);
+                    CHECK(vertex.position.x < vine);
+                    ++drawn;
+                }
+            }
+            CHECK(drawn > 0);
+        }
+    }
+}
+
+TEST_CASE("with the game's 32-pixel font the file window stands between the captions and the "
+          "name plate",
+          "[game][select][scroll-menu]") {
+    Fixture f("select-list-font32");
+    f.font = fullFont(32);
+    REQUIRE(f.slots.open(f.slots.directory(), kMostSlots));
+    f.openSaveList();
+    const OptionMenu& menu = f.lane.menu();
+    CHECK(menu.lineHeight() == 19); // FONT32 at 0.6
+    CHECK(menu.itemY(0) == 70);
+    CHECK(menu.itemY(0) + menu.columnHeight() == 254);
+    const Rect bar = menu.scrollBarArea();
+    CHECK(bar.y >= 63);              // under the Save caption's last line, which ends at 62
+    CHECK(bar.y + bar.height < 272); // over the name plate
+}
+
+TEST_CASE("a long file list keeps its cursor in view and moves by holds, pages and the wheel",
+          "[game][select][list-navigation]") {
+    Fixture f("select-list-navigate");
+    REQUIRE(f.slots.open(f.slots.directory(), kMostSlots));
+    f.openSaveList();
+    REQUIRE(f.lane.menu().selection() == 0);
+    f.sounds.clear();
+    SECTION("stepping past the window's last row scrolls it") {
+        for (s32 i = 0; i < SelectLane::kListRows; ++i) {
+            f.step(MenuInput{.down = true});
+        }
+        CHECK(f.lane.menu().selection() == SelectLane::kListRows);
+        CHECK(selectionShown(f.lane));
+        CHECK(f.lane.menu().scroll() == 1);
+    }
+    SECTION("a held direction sounds once an update that moves and stops at the last file") {
+        f.step(MenuInput{.down = true, .downHeld = true});
+        usize moves = 1;
+        for (s32 update = 0; update < 200; ++update) {
+            const s32 before = f.lane.menu().selection();
+            f.step(MenuInput{.downHeld = true}, 6); // the select screen's most ticks an update
+            moves += f.lane.menu().selection() != before ? 1 : 0;
+            CHECK(selectionShown(f.lane));
+        }
+        CHECK(f.lane.menu().selection() == static_cast<s32>(kMostSlots) - 1);
+        CHECK(moves < 50); // many updates moved several files
+        CHECK(f.sounds.size() == moves);
+        CHECK(std::ranges::all_of(
+            f.sounds, [](SelectSound sound) { return sound == SelectSound::CursorVertical; }));
+    }
+    SECTION("left and right turn eight files") {
+        f.step(MenuInput{.right = true});
+        CHECK(f.lane.menu().selection() == SelectLane::kListRows);
+        CHECK(selectionShown(f.lane));
+        f.step(MenuInput{.left = true});
+        CHECK(f.lane.menu().selection() == 0);
+        CHECK(f.sounds == std::vector{SelectSound::CursorVertical, SelectSound::CursorVertical});
+    }
+    SECTION("the wheel moves a file a notch, and not round the list's ends") {
+        f.step(wheelIn(f.lane, -3));
+        CHECK(f.lane.menu().selection() == 3);
+        f.step(wheelIn(f.lane, 5));
+        CHECK(f.lane.menu().selection() == 0);
+        f.step(wheelIn(f.lane, 1));
+        CHECK(f.lane.menu().selection() == 0);
+        CHECK(f.sounds.size() == 2);
+    }
+}
+
+TEST_CASE("the wheel steps a file list that fits a row at a time, round its ends",
+          "[game][select][list-navigation]") {
+    Fixture f("select-list-short-wheel");
+    f.openSaveList();
+    REQUIRE_FALSE(f.lane.menu().scrolls());
+    f.step(wheelIn(f.lane, -3));
+    CHECK(f.lane.menu().selection() == 1);
+    f.step(wheelIn(f.lane, 1));
+    f.step(wheelIn(f.lane, 1));
+    CHECK(f.lane.menu().selection() == 2);
+}
+
+TEST_CASE("declining to overwrite comes back to the file list as it was", "[game][select]") {
+    Fixture f("select-list-overwrite");
+    REQUIRE(f.slots.open(f.slots.directory(), kMostSlots));
+    saveFile(f.slots, 40, "OLD");
+    f.openSaveList();
+    for (s32 i = 0; i < 5; ++i) {
+        f.step(MenuInput{.right = true});
+    }
+    REQUIRE(f.lane.menu().selection() == 40);
+    const s32 scroll = f.lane.menu().scroll();
+    REQUIRE(scroll != 40 - (SelectLane::kListRows - 1) / 2); // where a fresh list would stand
+    f.step(MenuInput{.select = true});
+    REQUIRE(f.lane.state() == SelectLane::State::OverwriteConfirm);
+    f.step(MenuInput{.select = true}); // No
+    REQUIRE(f.lane.state() == SelectLane::State::SavePick);
+    CHECK(f.lane.menu().selection() == 40);
+    CHECK(f.lane.menu().scroll() == scroll);
+}
+
+TEST_CASE("a character's own file opens in the middle of its list's window", "[game][select]") {
+    for (const auto& [slot, scroll] : std::array<std::pair<usize, s32>, 3>{
+             {{50, 50 - (SelectLane::kListRows - 1) / 2},
+              {1, 0},
+              {kMostSlots - 1, static_cast<s32>(kMostSlots) - SelectLane::kListRows}}}) {
+        Fixture f("select-list-own-window");
+        REQUIRE(f.slots.open(f.slots.directory(), kMostSlots));
+        saveFile(f.slots, slot, "OWN");
+        f.openSaveList(slot);
+        CHECK(f.lane.menu().selection() == static_cast<s32>(slot));
+        CHECK(f.lane.menu().scroll() == scroll);
+        f.step(MenuInput{.back = true});
+        f.step(MenuInput{.up = true}); // Done -> Quit
+        f.step(MenuInput{.up = true}); // Load
+        f.step(MenuInput{.select = true});
+        REQUIRE(f.lane.state() == SelectLane::State::LoadPick);
+        CHECK(f.lane.menu().selection() == static_cast<s32>(slot));
+        CHECK(f.lane.menu().scroll() == scroll);
+    }
+}
+
+TEST_CASE("another lane saving leaves this lane's file window where it stands", "[game][select]") {
+    Fixture f("select-list-other-lane");
+    REQUIRE(f.slots.open(f.slots.directory(), kMostSlots));
+    f.openSaveList();
+    for (s32 i = 0; i < 5; ++i) {
+        f.step(MenuInput{.right = true});
+    }
+    const s32 selection = f.lane.menu().selection();
+    const s32 scroll = f.lane.menu().scroll();
+    SelectLane other;
+    other.reset(2, &f.services);
+    CharacterSave playing;
+    playing.name = "OTHER";
+    other.resume(playing, std::nullopt);
+    other.manage();
+    other.update(MenuInput{.down = true}, 1, {});
+    other.update(MenuInput{.select = true}, 1, {});
+    REQUIRE(other.state() == SelectLane::State::SavePick);
+    other.update(MenuInput{.select = true}, 1, {});
+    REQUIRE(other.state() == SelectLane::State::Saving);
+    other.update({}, SelectLane::kOperationStepTicks * 3, {});
+    REQUIRE(other.slotInUse() == 0U);
+    SelectLane::Frame frame;
+    frame.slotsInUse = {0};
+    for (s32 i = 0; i < 10; ++i) {
+        f.step({}, 1, frame);
+    }
+    CHECK(f.lane.menu().selection() == selection);
+    CHECK(f.lane.menu().scroll() == scroll);
+}
+
+TEST_CASE("a Load list of mostly empty files passes over them on every kind of step",
+          "[game][select][list-navigation]") {
+    Fixture f("select-list-sparse-load");
+    REQUIRE(f.slots.open(f.slots.directory(), kMostSlots));
+    for (const usize slot : {0U, 10U, 50U, 98U}) {
+        saveFile(f.slots, slot, "SAVED");
+    }
+    f.openLoadList();
+    REQUIRE(f.lane.menu().selection() == 0);
+    f.step(MenuInput{.down = true}); // a press
+    CHECK(f.lane.menu().selection() == 10);
+    f.step(MenuInput{.right = true}); // a page: on from row 18 to the next file
+    CHECK(f.lane.menu().selection() == 50);
+    f.step(wheelIn(f.lane, -1)); // the wheel
+    CHECK(f.lane.menu().selection() == 98);
+    f.step(wheelIn(f.lane, 1));
+    CHECK(f.lane.menu().selection() == 50);
+    f.step(MenuInput{.left = true}); // back from row 42 to the file before
+    CHECK(f.lane.menu().selection() == 10);
+    f.step(MenuInput{.up = true, .upHeld = true});
+    CHECK(f.lane.menu().selection() == 0);
+    f.step(MenuInput{.down = true, .downHeld = true}); // a hold
+    CHECK(f.lane.menu().selection() == 10);
+    f.step(MenuInput{.downHeld = true}, ListNavigation::kRepeatLadder[0]);
+    CHECK(f.lane.menu().selection() == 50);
+    f.step(MenuInput{.downHeld = true}, ListNavigation::kRepeatLadder[1]);
+    CHECK(f.lane.menu().selection() == 98);
+    f.step(MenuInput{.downHeld = true}, 6);
+    CHECK(f.lane.menu().selection() == 98);
+    CHECK(selectionShown(f.lane));
 }
 
 TEST_CASE("a save refused at execution keeps the character and its previous slot intact",

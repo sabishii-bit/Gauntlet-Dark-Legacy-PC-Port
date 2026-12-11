@@ -102,6 +102,8 @@ void SelectLane::reset(s32 index, LaneServices* services) {
     m_pickColor = 0;
     m_slotInUse.reset();
     m_slotTarget.reset();
+    m_listScroll = 0;
+    m_listNavigation.reset();
     m_pointer.reset();
     m_hoverArea.reset();
     m_pointerMode = false;
@@ -201,6 +203,7 @@ s32 SelectLane::pickLevel() const {
 }
 
 void SelectLane::enter(State state) {
+    const State previous = m_state;
     m_state = state;
     m_step = 0;
     m_timer = 0;
@@ -212,7 +215,7 @@ void SelectLane::enter(State state) {
     case State::LoadConfirm:
     case State::OverwriteConfirm: openConfirm(); break;
     case State::LoadPick:
-    case State::SavePick: openListMenu(state); break;
+    case State::SavePick: openListMenu(state, previous == State::OverwriteConfirm); break;
     case State::NameEntry: m_nameEntry.begin(m_save.name); break;
     case State::ClassPick: showClassPick(); break;
     case State::LockedIn: m_returnState = State::SaveMenu; break;
@@ -265,11 +268,13 @@ void SelectLane::openConfirm() {
     }
 }
 
-void SelectLane::openListMenu(State state) {
+void SelectLane::openListMenu(State state, bool keepWindow) {
     MenuDefinition definition;
     definition.x = x() + kListMenuX;
     definition.y = kListMenuY;
     definition.scale = kListScale;
+    definition.visibleRows = kListRows;
+    definition.scrollBarX = x() + kListBarX;
     s32 selection = 0;
     if (m_services != nullptr && m_services->slots != nullptr) {
         const SaveSlots& slots = *m_services->slots;
@@ -289,9 +294,17 @@ void SelectLane::openListMenu(State state) {
             }
         }
     }
+    m_listNavigation.reset();
+    // A list opens with its file cursor about the middle of the window; back from a declined
+    // overwrite it keeps the window it had.
+    const s32 scroll = keepWindow ? m_listScroll : std::max(0, selection - (kListRows - 1) / 2);
     if (m_services != nullptr && m_services->menuPainter != nullptr) {
-        m_menu.open(definition, *m_services->menuPainter, m_services->screen, selection);
+        m_menu.open(definition, *m_services->menuPainter, m_services->screen, selection, scroll);
     }
+}
+
+bool SelectLane::draggingList() const {
+    return (m_state == State::LoadPick || m_state == State::SavePick) && m_menu.dragging();
 }
 
 void SelectLane::showClassPick() {
@@ -389,7 +402,12 @@ SelectLane::Result SelectLane::update(const MenuInput& rawInput, s32 ticks, cons
         }
         return Result::None;
     }
-    const MenuEvent event = m_menu.isOpen() ? m_menu.update(input, ticks) : MenuEvent{};
+    MenuEvent event;
+    if (m_menu.isOpen()) {
+        event = m_state == State::LoadPick || m_state == State::SavePick
+                    ? m_listNavigation.update(m_menu, input, ticks)
+                    : m_menu.update(input, ticks);
+    }
     switch (m_state) {
     case State::TopMenu:
         if (event.action == MenuAction::Back) {
@@ -549,6 +567,7 @@ SelectLane::Result SelectLane::update(const MenuInput& rawInput, s32 ticks, cons
             }
             play(SelectSound::Select);
             m_slotTarget = slot;
+            m_listScroll = m_menu.scroll();
             m_operationFailed = false;
             if (m_state == State::LoadPick) {
                 enter(State::Loading);
@@ -811,7 +830,9 @@ MenuInput SelectLane::pointerInput(const MenuInput& rawInput) {
             break;
         }
     }
-    if ((m_state == State::ClassPick || m_state == State::LoadPick || m_state == State::SavePick) &&
+    // A file list longer than its window takes the wheel itself, a row a notch without wrapping.
+    const bool fileList = m_state == State::LoadPick || m_state == State::SavePick;
+    if ((m_state == State::ClassPick || (fileList && !m_menu.scrolls())) &&
         input.pointerScroll != 0 && !input.up && !input.down && !input.left && !input.right) {
         // The scene confines the pointer to this player's column. Use the same vertical
         // action as the configured keyboard/pad binding, without fighting a simultaneous key.
