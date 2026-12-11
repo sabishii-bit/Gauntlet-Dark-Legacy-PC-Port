@@ -402,6 +402,7 @@ add_executable(tests
     expansions/shared/scenes/LegendsTowerReturnTests.cpp
     expansions/shared/scenes/LegendsFixtureSelectionTests.cpp
     expansions/n64/scenes/LegendsSceneTrapsTests.cpp
+    expansions/n64/scenes/LegendsN64MovieSceneTests.cpp
     expansions/n64/scenes/LegendsLevelEffectsTests.cpp
     expansions/dreamcast/scenes/LegendsInitialPoseTests.cpp
     game/level/ItemFigureTextureLendersTests.cpp

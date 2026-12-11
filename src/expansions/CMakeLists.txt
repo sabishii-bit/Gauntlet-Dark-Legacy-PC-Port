@@ -237,6 +237,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsSumnerText.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsN64Music.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsN64Music.h"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsN64MovieScene.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsN64MovieScene.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsSceneArena.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsSceneBoss.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsSceneContainers.cpp"
