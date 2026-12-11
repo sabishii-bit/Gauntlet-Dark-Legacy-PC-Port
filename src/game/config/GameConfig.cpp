@@ -152,6 +152,20 @@ public:
         }
     }
 
+    /** Reads a count as value does, except that a number past either end of u32 reads as the
+     * most it holds instead of wrapping, so the merge's limit holds it. */
+    void count(const char* name, u32& field) const {
+        if (!m_object.contains(name)) {
+            return;
+        }
+        const auto& given = m_object.at(name);
+        if (given.is_number() && (given < 0 || given > std::numeric_limits<u32>::max())) {
+            field = std::numeric_limits<u32>::max();
+            return;
+        }
+        field = given.get<u32>();
+    }
+
     /** Reads a whole number of frames a second, warning of anything else and keeping `rate`. */
     void frameRate(const char* name, u32& rate) const {
         if (!m_object.contains(name)) {
@@ -280,6 +294,8 @@ public:
     }
 
     template <class T> void value(const char* name, const T& field) { m_object[name] = field; }
+
+    void count(const char* name, u32 field) { m_object[name] = field; }
 
     void frameRate(const char* name, u32 rate) { m_object[name] = rate; }
 
@@ -416,7 +432,7 @@ template <class Io, class Config> void visitSettings(Io& io, Config& config) {
     io.section("text", [&](Io& text) { text.value("language", config.text.language); });
     io.section("save", [&](Io& save) {
         save.value("directory", config.save.directory);
-        save.value("slots", config.save.slots);
+        save.count("slots", config.save.slots);
         // No menu ever set the count, so a file's 8 is the former default; it reads as the new.
         if constexpr (Io::kReads) {
             if (save.has("slots") && config.save.slots == SaveConfig::kFormerDefaultSlots) {

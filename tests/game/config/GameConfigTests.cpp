@@ -1847,7 +1847,7 @@ TEST_CASE("a binding of one name reads as a list of it, and a null one as an emp
     CHECK(number.menu.back.empty());
 }
 
-TEST_CASE("the slot count is read unsigned and held to 99: minus one and 150 read 99 with a "
+TEST_CASE("the slot count is held to 99: minus one, 150 and numbers past 32 bits read 99 with a "
           "warning, a fraction truncates, nought is refused",
           "[game][config][settings-file]") {
     REQUIRE(GameConfig{}.save.slots == SaveConfig::kMostSlots);
@@ -1875,6 +1875,18 @@ TEST_CASE("the slot count is read unsigned and held to 99: minus one and 150 rea
     CHECK(merged.warnings.empty());
     CHECK(failureOf<FormatError>(merged) == "config sizes and the tick rate must be positive");
     CHECK(config.save.slots == 0);
+    // Past what an unsigned read holds, either way, the count is not wrapped to nought.
+    for (const std::string_view beyond : {"4294967296", "-4294967296", "1e20"}) {
+        CAPTURE(beyond);
+        GameConfig far;
+        merged = mergeLogged(far, std::string(R"({"save":{"slots":)") + std::string(beyond) + "}}");
+        CHECK(merged.warnings ==
+              std::vector<std::string>{"Config: save.slots " +
+                                       std::to_string(std::numeric_limits<u32>::max()) +
+                                       " is above 99; using 99"});
+        CHECK(merged.failure == nullptr);
+        CHECK(far.save.slots == SaveConfig::kMostSlots);
+    }
 }
 
 TEST_CASE("a settings file keeping the former 8 save slots reads 99, and writes 99 back",
