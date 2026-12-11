@@ -388,6 +388,7 @@ template <class Io, class Config> void visitSettings(Io& io, Config& config) {
         display.value("authoredSilhouettes", config.display.authoredSilhouettes);
         display.value("hudStyle", config.display.hudStyle);
         display.value("shopStyle", config.display.shopStyle);
+        display.value("titleBackdrop", config.display.titleBackdrop);
         display.offered("textureFiltering", config.display.textureFiltering, kTextureFilterings);
         display.offered("sampleCount", config.display.sampleCount, kSampleCounts);
         display.frameRate("maxFrameRate", config.display.maxFrameRate);

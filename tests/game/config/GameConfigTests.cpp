@@ -811,6 +811,7 @@ constexpr std::string_view kDefaultSettingsFile = R"json({
     "shopStyle": "darkLegacy",
     "smoothSprites": false,
     "textureFiltering": 8,
+    "titleBackdrop": "darkLegacy",
     "virtualHeight": 384,
     "virtualWidth": 512,
     "vsync": true,
@@ -1287,6 +1288,7 @@ constexpr std::string_view kChangedSettingsFile = R"json({
     "shopStyle": "other",
     "smoothSprites": true,
     "textureFiltering": 16,
+    "titleBackdrop": "stone",
     "virtualHeight": 480,
     "virtualWidth": 640,
     "vsync": false,
@@ -1348,6 +1350,7 @@ GameConfig awayFromDefaults() {
     display.authoredSilhouettes = false;
     display.hudStyle = "fake";
     display.shopStyle = "other";
+    display.titleBackdrop = "stone";
     display.sampleCount = 4;
     display.textureFiltering = 16;
     display.maxFrameRate = 0;
@@ -1682,6 +1685,37 @@ TEST_CASE("the results and shop look defaults to Dark Legacy's, and an unknown o
     const auto merged = mergeLogged(number, R"({"display":{"shopStyle":5}})");
     CHECK(threwTypeError(merged, "302"));
     CHECK(number.display.shopStyle == kDarkLegacyShopStyle);
+}
+
+TEST_CASE("the main menu background defaults to Dark Legacy's, and an unknown one is kept",
+          "[game][config][settings-file]") {
+    CHECK(GameConfig{}.display.titleBackdrop == kDarkLegacyTitleBackdrop);
+    GameConfig shipped;
+    REQUIRE(shipped.loadFile(test::dataDirectory() / "config.json"));
+    CHECK(shipped.display.titleBackdrop == kDarkLegacyTitleBackdrop);
+    // An id is kept as the file spells it, whether or not a background answers to it.
+    for (const auto* id : {"future", "DarkLegacy"}) {
+        CAPTURE(id);
+        GameConfig config;
+        const auto merged =
+            mergeLogged(config, R"({"display":{"titleBackdrop":")" + std::string(id) + R"("}})");
+        CHECK(merged.warnings.empty());
+        CHECK(merged.failure == nullptr);
+        CHECK(config.display.titleBackdrop == id);
+        // The HUD's look and the results and shop's are their own.
+        CHECK(config.display.hudStyle == kDarkLegacyHudStyle);
+        CHECK(config.display.shopStyle == kDarkLegacyShopStyle);
+        const auto saved = nlohmann::json::parse(config.toJson());
+        CHECK(saved.at("display").at("titleBackdrop").get<std::string>() == id);
+        GameConfig restored;
+        restored.mergeJson(config.toJson());
+        CHECK(restored.display.titleBackdrop == id);
+    }
+    // One that is not a string refuses the file, as every typed setting does.
+    GameConfig number;
+    const auto merged = mergeLogged(number, R"({"display":{"titleBackdrop":5}})");
+    CHECK(threwTypeError(merged, "302"));
+    CHECK(number.display.titleBackdrop == kDarkLegacyTitleBackdrop);
 }
 
 TEST_CASE("each game's worlds play their own soundtrack until another is chosen for them",

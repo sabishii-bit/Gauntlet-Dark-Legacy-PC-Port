@@ -50,6 +50,9 @@ struct DisplayConfig {
     /** The look of the results and shop after a level, by id, kept and drawn as Dark Legacy's
      * like hudStyle when no installed expansion offers it. */
     std::string shopStyle{kDarkLegacyShopStyle};
+    /** What the title screen and its menus are drawn on, by id, kept and drawn as Dark Legacy's
+     * when no installed expansion offers it. */
+    std::string titleBackdrop{kDarkLegacyTitleBackdrop};
     u32 sampleCount = 1;      ///< MSAA samples: 1 (off), 2 or 4; limited by the graphics device
     u32 textureFiltering = 8; ///< off (0), trilinear (1), or 2/4/8/16x anisotropic
     u32 maxFrameRate = 30;    ///< menu presentation cap; 0 follows the monitor, even without V-Sync

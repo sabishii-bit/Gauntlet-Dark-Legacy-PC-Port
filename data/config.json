@@ -17,7 +17,8 @@
     "sampleCount": 1,
     "textureFiltering": 8,
     "hudStyle": "darkLegacy",
-    "shopStyle": "darkLegacy"
+    "shopStyle": "darkLegacy",
+    "titleBackdrop": "darkLegacy"
   },
   "timing": {
     "tickRate": 60,
