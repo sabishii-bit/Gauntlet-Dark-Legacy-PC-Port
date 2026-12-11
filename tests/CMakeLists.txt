@@ -303,6 +303,7 @@ add_executable(tests
     expansions/dreamcast/audio/LegendsDreamcastSoundsTests.cpp
     expansions/dreamcast/audio/LegendsDreamcastSpeechTests.cpp
     expansions/dreamcast/audio/LegendsDreamcastAmbientTests.cpp
+    expansions/dreamcast/audio/LegendsDreamcastAnnouncementsTests.cpp
     expansions/dreamcast/enemies/LegendsDreamcastEnemiesTests.cpp
     expansions/n64/audio/LegendsOpponentSoundsTests.cpp
     engine/audio/MusicDeclickerTests.cpp

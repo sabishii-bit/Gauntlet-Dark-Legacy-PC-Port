@@ -105,6 +105,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastFalling.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastFalling.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/audio/LegendsDreamcastAmbient.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/audio/LegendsDreamcastAnnouncements.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/audio/LegendsDreamcastAnnouncements.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastGates.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastItems.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastPortals.cpp"

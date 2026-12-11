@@ -4,9 +4,8 @@
 #include <format>
 #include <vector>
 
-#include "expansions/dreamcast/hud/LegendsDreamcastHudLayout.h"
+#include "expansions/dreamcast/audio/LegendsDreamcastAnnouncements.h"
 #include "game/audio/ShopMusic.h"
-#include "game/characters/ClassData.h"
 #include "game/players/PickupVoices.h"
 
 namespace gdl::game {
@@ -19,7 +18,6 @@ constexpr char kSecretWorld = 'S';
 constexpr char kTowerWorld = 'T';
 constexpr std::string_view kHasSound = "S_HAS";
 constexpr std::string_view kGainedLevelSound = "S_GAINEDLEVEL";
-constexpr std::string_view kPojoSound = "S_POJO2";
 
 } // namespace
 
@@ -64,19 +62,12 @@ f32 LegendsDreamcastShopSounds::seatPan(s32 seat) {
 
 std::optional<std::vector<std::string>>
 LegendsDreamcastShopSounds::levelPhrase(const CharacterSave& save) {
-    std::vector<std::string> names;
-    if (PickupVoices::carriesPojo(save)) {
-        names.emplace_back(kPojoSound); // FUN_8c0dda60 names Pojo alone, without a colour
-    } else {
-        const auto code = dreamcastClassCode(save.character);
-        if (!code || save.color < 0 || save.color >= kColorCount) {
-            return std::nullopt;
-        }
-        names.push_back(std::format("S_{}2", colorCode(save.color)));
-        names.push_back(std::format("S_{}2", *code));
+    auto names = dreamcastSpeakerNames(save.character, save.color, PickupVoices::carriesPojo(save));
+    if (!names) {
+        return std::nullopt;
     }
-    names.emplace_back(kHasSound);
-    names.emplace_back(kGainedLevelSound);
+    names->emplace_back(kHasSound);
+    names->emplace_back(kGainedLevelSound);
     return names;
 }
 
