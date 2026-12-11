@@ -464,7 +464,8 @@ TitleBackdropView TitleScene::backdropView() const {
     return {.time = m_time,
             .tickRate = m_tickRate,
             .logoOpacity = m_glowFaded ? u8{0} : m_glowOpacity,
-            .logoHidden = m_logoSetAside};
+            .logoHidden = m_logoSetAside,
+            .optionsOpen = m_optionsMenu.isOpen() && !m_optionsMenu.menu().closing()};
 }
 
 void TitleScene::render(RenderDevice& device, const Mat4& frameProjection, f32 frameWidth,

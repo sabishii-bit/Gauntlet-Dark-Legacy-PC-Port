@@ -20,8 +20,9 @@ namespace gdl::game {
  * The Dreamcast game's main menu background (state 0x800b, built by FUN_8c09c960): the static
  * set's eight OPTION_BACK tiles, carved stone filling the 512x384 screen, and in front of them the
  * Gauntlet Legends logo, GAUNTLET_LOGO_00 and _01 squeezed to 205 by 51 each (FUN_8c09c860).
- * Nothing in it moves or fades. The logo goes while the options are open or their scroll burns,
- * as FUN_8c09c900 deletes it, and only it, when Options is chosen.
+ * Nothing in it moves or fades. The logo goes while the options page is open, as FUN_8c09c900
+ * deletes it, and only it, when Options is chosen; it is back under the options scroll as that
+ * burns away, since the menu screen the burn uncovers has it.
  */
 class LegendsDreamcastTitleBackdrop final : public TitleBackdrop {
 public:

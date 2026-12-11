@@ -565,6 +565,7 @@ TEST_CASE("a chosen title backdrop is drawn in place of Dark Legacy's, under the
     CHECK(last.view.tickRate == 60);
     CHECK(last.view.logoOpacity == 255);
     CHECK_FALSE(last.view.logoHidden);
+    CHECK_FALSE(last.view.optionsOpen);
     CHECK(chosen.backdrops.record.count("fake", test::FakeBackdropPart::Prepare) == 2);
     CHECK(chosen.backdrops.record.count("fake", test::FakeBackdropPart::Scene) == 2);
 }
@@ -601,9 +602,83 @@ TEST_CASE("a title backdrop's logo stays through the loading fade, only the glow
         const test::FakeBackdropCall& last = chosen.backdrops.record.calls.back();
         REQUIRE(last.part == test::FakeBackdropPart::Draw);
         CHECK_FALSE(last.view.logoHidden);
+        CHECK_FALSE(last.view.optionsOpen);
         CHECK(last.view.logoOpacity == (left * 2 < 8 ? 0 : left * 2));
     }
     CHECK(scene.step(1, MenuInput{}) == TitleOutcome::StartGame);
+}
+
+TEST_CASE("a title backdrop is told the options page is open until its scroll starts to burn, and "
+          "Dark Legacy's glow set aside through the burn",
+          "[game][title][title-backdrop][assets]") {
+    BackdropFixture chosen("fake");
+    TitleScene scene;
+    REQUIRE(scene.open(chosen.device, chosen.context));
+    // The view the backdrop draws the frame after a step of `ticks` with `input` from.
+    const auto viewAfter = [&](s32 ticks, const MenuInput& input) {
+        scene.step(ticks, input);
+        frameOf(scene, chosen.device);
+        const test::FakeBackdropCall& last = chosen.backdrops.record.calls.back();
+        REQUIRE(last.part == test::FakeBackdropPart::Draw);
+        return last.view;
+    };
+    // Opening, the glow fading in, and the title menu: nothing is set aside.
+    for (s32 tick = 1; tick < TitleScene::kGlowFadeInTicks; ++tick) {
+        CAPTURE(tick);
+        const TitleBackdropView view = viewAfter(1, MenuInput{});
+        CHECK(view.logoOpacity < 255);
+        CHECK_FALSE(view.logoHidden);
+        CHECK_FALSE(view.optionsOpen);
+    }
+    for (const MenuInput& input : {MenuInput{.start = true}, MenuInput{.down = true}}) {
+        const TitleBackdropView view = viewAfter(1, input);
+        REQUIRE(scene.menuOpen());
+        CHECK_FALSE(view.logoHidden);
+        CHECK_FALSE(view.optionsOpen);
+    }
+
+    // The page is open from the frame Options is chosen, and through its fade-in both are aside.
+    CHECK(viewAfter(1, MenuInput{.select = true}).optionsOpen);
+    REQUIRE(scene.optionsOpen());
+    for (s32 tick = 0; tick < OptionMenu::kFadeTicks; ++tick) {
+        CAPTURE(tick);
+        const TitleBackdropView view = viewAfter(1, MenuInput{});
+        CHECK(view.logoHidden);
+        CHECK(view.optionsOpen);
+    }
+
+    // Backing out burns the scroll: its text still fades, but the page is going, so only the glow
+    // stays aside, until the burn ends.
+    const TitleBackdropView backedOut = viewAfter(1, MenuInput{.back = true});
+    REQUIRE(scene.burning());
+    REQUIRE(scene.optionsOpen());
+    CHECK(backedOut.logoHidden);
+    CHECK_FALSE(backedOut.optionsOpen);
+    const s32 burnTicks = BurnDialogueScroll::kFrameCount * BurnDialogueScroll::kTicksPerFrame;
+    s32 burnt = 0;
+    for (; scene.burning() && burnt <= burnTicks; ++burnt) {
+        CAPTURE(burnt);
+        const TitleBackdropView view = viewAfter(1, MenuInput{});
+        CHECK(view.logoHidden == scene.burning());
+        CHECK_FALSE(view.optionsOpen);
+    }
+    REQUIRE_FALSE(scene.burning());
+    CHECK(burnt > OptionMenu::kFadeTicks); // the burn outlasted the text's fade
+
+    // The menu again, then Start, Local and the loading fade: nothing is set aside.
+    REQUIRE(scene.menuOpen());
+    for (const MenuInput& input : {MenuInput{.back = true}, MenuInput{.start = true},
+                                   MenuInput{.select = true}, MenuInput{.select = true}}) {
+        const TitleBackdropView view = viewAfter(1, input);
+        CHECK_FALSE(view.logoHidden);
+        CHECK_FALSE(view.optionsOpen);
+    }
+    REQUIRE(scene.loading());
+    while (scene.loading()) {
+        const TitleBackdropView view = viewAfter(1, MenuInput{});
+        CHECK_FALSE(view.logoHidden);
+        CHECK_FALSE(view.optionsOpen);
+    }
 }
 
 TEST_CASE("the title follows a backdrop chosen in its options at its next step, once the device "
@@ -630,6 +705,7 @@ TEST_CASE("the title follows a backdrop chosen in its options at its next step, 
         return coloured(draw, test::FakeTitleBackdrop::kCanvasColor);
     }));
     CHECK(title.backdrops.record.calls.back().view.logoHidden);
+    CHECK(title.backdrops.record.calls.back().view.optionsOpen);
     REQUIRE(scene.optionsOpen());
     // A step with the choice standing waits for nothing.
     scene.step(1, MenuInput{});

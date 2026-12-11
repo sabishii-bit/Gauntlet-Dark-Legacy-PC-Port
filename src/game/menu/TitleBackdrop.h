@@ -38,7 +38,12 @@ struct TitleBackdropView {
     /** The logo glow's fade: in as the title opens, out idle or loading, and nought once loading
      * has faded it too far to draw. */
     u8 logoOpacity = 0;
-    bool logoHidden = false; ///< the options are open or their scroll burns away, and only then
+    /** The options are open or their scroll burns away, and only then: Dark Legacy's glow is set
+     * aside for both (attract.c 295-300). */
+    bool logoHidden = false;
+    /** The options page is open and not on its way out: false from the moment its scroll starts
+     * to burn away, uncovering the menu it was opened over. */
+    bool optionsOpen = false;
 };
 
 /** What the title screen and its menus are drawn on. It draws from the view alone and keeps no

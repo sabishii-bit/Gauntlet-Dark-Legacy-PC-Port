@@ -223,13 +223,39 @@ TEST_CASE("the Dreamcast main menu background lays its picture and the logo wher
         CHECK(later[index].texture == shown[index].texture);
         CHECK(later[index].vertices == shown[index].vertices);
     }
+}
 
-    // The options open or their scroll burning: the stone alone (FUN_8c09c900).
-    const std::vector<test::RecordedDraw> hidden =
+TEST_CASE("the Dreamcast main menu background sets its logo aside while the options page is open, "
+          "not while the page's scroll burns away",
+          "[legends][dreamcast-title-backdrop]") {
+    const auto root = nativeWith("dreamcast-title-backdrop-options", staticPictures());
+    test::FakeRenderDevice device;
+    Backdrop backdrop;
+    REQUIRE(backdrop.load(device, root));
+    const std::vector<test::RecordedDraw> shown =
+        drawn(backdrop, device, {.time = 30, .logoOpacity = 255});
+    REQUIRE(shown.size() == 3);
+
+    // The scroll burning away: Dark Legacy's glow is set aside, but the menu the burn uncovers has
+    // the logo, so it is drawn whole as on the menu.
+    const std::vector<test::RecordedDraw> burning =
         drawn(backdrop, device, {.time = 30, .logoOpacity = 255, .logoHidden = true});
-    REQUIRE(hidden.size() == 1);
-    CHECK(hidden[0].texture == shown[0].texture);
-    CHECK(test::maxCorner(hidden[0]) == Vec2{512, 384});
+    REQUIRE(burning.size() == shown.size());
+    for (usize index = 0; index < shown.size(); ++index) {
+        CHECK(burning[index].texture == shown[index].texture);
+        CHECK(burning[index].vertices == shown[index].vertices);
+    }
+
+    // The options page open: the stone alone (FUN_8c09c900), whatever the glow's flag says.
+    for (const bool glowAside : {true, false}) {
+        CAPTURE(glowAside);
+        const std::vector<test::RecordedDraw> hidden =
+            drawn(backdrop, device,
+                  {.time = 30, .logoOpacity = 255, .logoHidden = glowAside, .optionsOpen = true});
+        REQUIRE(hidden.size() == 1);
+        CHECK(hidden[0].texture == shown[0].texture);
+        CHECK(hidden[0].vertices == shown[0].vertices);
+    }
 }
 
 TEST_CASE("a Dreamcast static set without one of the main menu's pictures opens no background",

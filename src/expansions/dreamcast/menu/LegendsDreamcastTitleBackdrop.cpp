@@ -127,7 +127,7 @@ void LegendsDreamcastTitleBackdrop::draw(TitleBackdropFrame& frame, const TitleB
         return;
     }
     frame.canvas.draw(*m_picture, kScreen);
-    if (view.logoHidden) {
+    if (view.optionsOpen) {
         return;
     }
     for (usize half = 0; half < m_logo.size(); ++half) {

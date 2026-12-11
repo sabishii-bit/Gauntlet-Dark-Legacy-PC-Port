@@ -44,15 +44,18 @@ Mat4 screen() {
 }
 
 void drawSceneAt(LegendsN64TitleBackdrop& backdrop, test::FakeRenderDevice& device, s32 time,
-                 s32 tickRate, bool logoHidden = false) {
+                 s32 tickRate, bool logoHidden = false, bool optionsOpen = false) {
     const Mat4 projection = screen();
     const TitleBackdropScene scene{.device = device,
                                    .frameProjection = projection,
                                    .frameWidth = 512.0f,
                                    .frameHeight = 384.0f,
                                    .screen = projection};
-    CHECK(backdrop.drawScene(
-        scene, {.time = time, .tickRate = tickRate, .logoOpacity = 255, .logoHidden = logoHidden}));
+    CHECK(backdrop.drawScene(scene, {.time = time,
+                                     .tickRate = tickRate,
+                                     .logoOpacity = 255,
+                                     .logoHidden = logoHidden,
+                                     .optionsOpen = optionsOpen}));
 }
 
 /** Where a recorded vertex lands on the canvas. */
@@ -241,9 +244,10 @@ TEST_CASE("the player's N64 main menu background keeps the N64's 30 frames a sec
     test::FakeRenderDevice device;
     LegendsN64TitleBackdrop backdrop;
     REQUIRE(backdrop.load(device, n64Root()));
-    const auto digestAt = [&](s32 time, s32 tickRate, bool logoHidden = false) {
+    const auto digestAt = [&](s32 time, s32 tickRate, bool logoHidden = false,
+                              bool optionsOpen = false) {
         device.draws.clear();
-        drawSceneAt(backdrop, device, time, tickRate, logoHidden);
+        drawSceneAt(backdrop, device, time, tickRate, logoHidden, optionsOpen);
         return test::drawStreamDigest(device.draws);
     };
     for (s32 tick = 0; tick < 64; tick += 3) {
@@ -253,4 +257,5 @@ TEST_CASE("the player's N64 main menu background keeps the N64's 30 frames a sec
     CHECK(digestAt(0, 60) == digestAt(60, 60));
     CHECK(digestAt(0, 60) != digestAt(2, 60));
     CHECK(digestAt(10, 60, true) == digestAt(10, 60, false));
+    CHECK(digestAt(10, 60, true, true) == digestAt(10, 60, false));
 }
