@@ -11,35 +11,77 @@ namespace {
 /** The volume of the voice heard: each track is at its own loudness already. */
 constexpr f32 kHeardVolume = 1.0f;
 constexpr f32 kUnheardVolume = 0.0f;
+
+/** The volume soundtrack `id` starts at while `asked` is the one asked to be heard. */
+f32 volumeOf(std::string_view id, std::string_view asked) {
+    return id == asked ? kHeardVolume : kUnheardVolume;
+}
 } // namespace
 
-void MenuMusic::start(SoundPlayer& player, const SoundSequence* own, std::vector<Track> others,
-                      std::string_view heard) {
+void MenuMusic::prepare(SoundPlayer& player, const SoundSequence* own, std::vector<Track> others,
+                        std::string_view heard) {
     stop(&player);
     m_asked = heard;
-    const auto volumeOf = [&](std::string_view id) {
-        return id == heard ? kHeardVolume : kUnheardVolume;
-    };
-    // All in the one call, so that they begin together at the mixer.
-    if (own != nullptr) {
-        const SoundHandle handle =
-            player.play(*own, volumeOf(kDarkLegacySoundtrack), SoundCategory::Music);
-        if (handle != kNoSound) {
-            m_voices.push_back({.id = std::string(kDarkLegacySoundtrack), .handle = handle});
+    for (Track& track : others) {
+        if (track.stream != nullptr) {
+            m_waiting.push_back(std::move(track));
         }
     }
-    for (Track& track : others) {
-        const SoundHandle handle = player.playStream(std::move(track.stream), true,
-                                                     volumeOf(track.id), SoundCategory::Music);
+    if (own != nullptr) {
+        const SoundHandle handle =
+            player.play(*own, volumeOf(kDarkLegacySoundtrack, m_asked), SoundCategory::Music);
         if (handle != kNoSound) {
-            m_voices.push_back({.id = std::move(track.id), .handle = handle});
+            m_voices.push_back({.id = std::string(kDarkLegacySoundtrack), .handle = handle});
         }
     }
     settle(player);
 }
 
+void MenuMusic::join(SoundPlayer& player) {
+    std::vector<Track> waiting = std::exchange(m_waiting, {});
+    // All in the one call, so that they begin together at the mixer. Each is kept as it starts,
+    // so a throw leaves none both playing and waiting.
+    try {
+        for (Track& track : waiting) {
+            const SoundHandle handle = player.playStream(
+                track.stream, true, volumeOf(track.id, m_asked), SoundCategory::Music);
+            if (handle != kNoSound) {
+                m_voices.push_back({.id = std::move(track.id),
+                                    .handle = handle,
+                                    .stream = std::move(track.stream)});
+            }
+        }
+    } catch (...) {
+        settle(player);
+        throw;
+    }
+    settle(player);
+}
+
+void MenuMusic::part(SoundPlayer& player) {
+    std::vector<Voice> kept;
+    for (Voice& voice : m_voices) {
+        if (voice.stream == nullptr) {
+            kept.push_back(std::move(voice));
+            continue;
+        }
+        // A stopped voice is never read again, so its stream can start over at once.
+        player.stop(voice.handle);
+        voice.stream->rewind();
+        m_waiting.push_back({.id = std::move(voice.id), .stream = std::move(voice.stream)});
+    }
+    m_voices = std::move(kept);
+    settle(player);
+}
+
+void MenuMusic::start(SoundPlayer& player, const SoundSequence* own, std::vector<Track> others,
+                      std::string_view heard) {
+    prepare(player, own, std::move(others), heard);
+    join(player);
+}
+
 void MenuMusic::choose(SoundPlayer& player, std::string_view id) {
-    if (m_voices.empty()) {
+    if (m_voices.empty() && m_waiting.empty()) {
         return;
     }
     if (id == m_asked && (m_heard == kNone || player.isPlaying(m_voices[m_heard].handle))) {
@@ -55,9 +97,15 @@ void MenuMusic::settle(SoundPlayer& player) {
             return voice.id == id && player.isPlaying(voice.handle);
         });
     };
-    auto heard = playingAs(m_asked);
-    if (heard == m_voices.end()) {
-        heard = playingAs(kDarkLegacySoundtrack);
+    // One asked for that waits is silence until it joins, never Dark Legacy's in its place.
+    const bool waits =
+        std::ranges::any_of(m_waiting, [&](const Track& track) { return track.id == m_asked; });
+    auto heard = m_voices.end();
+    if (!waits) {
+        heard = playingAs(m_asked);
+        if (heard == m_voices.end()) {
+            heard = playingAs(kDarkLegacySoundtrack);
+        }
     }
     m_heard = heard != m_voices.end() ? static_cast<usize>(heard - m_voices.begin()) : kNone;
     for (usize i = 0; i < m_voices.size(); ++i) {
@@ -95,6 +143,7 @@ void MenuMusic::stop(SoundPlayer* player) {
 
 void MenuMusic::forget() {
     m_voices.clear();
+    m_waiting.clear();
     m_heard = kNone;
     m_asked.clear();
 }

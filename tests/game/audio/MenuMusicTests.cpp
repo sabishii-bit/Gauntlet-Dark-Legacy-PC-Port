@@ -1,13 +1,16 @@
 #include <algorithm>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/audio/AudioMixer.h"
+#include "engine/audio/AudioStream.h"
 #include "engine/audio/SoundClip.h"
 #include "engine/audio/SoundPlayer.h"
+#include "engine/audio/StreamSource.h"
 #include "engine/core/Types.h"
 
 #include "FakeSoundtracks.h"
@@ -46,10 +49,11 @@ struct Front {
     std::shared_ptr<test::ToneTrack> other = std::make_shared<test::ToneTrack>(kToneLevel);
     MenuMusic music;
 
-    void start(std::string_view heard) {
-        music.start(player, &own.sequence,
-                    {{.id = std::string(kFake), .stream = fake}, {.id = "other", .stream = other}},
-                    heard);
+    void start(std::string_view heard) { music.start(player, &own.sequence, tracks(), heard); }
+    /** Starts Dark Legacy's music alone, `fake`'s and `other`'s waiting to join it. */
+    void prepare(std::string_view heard) { music.prepare(player, &own.sequence, tracks(), heard); }
+    std::vector<MenuMusic::Track> tracks() const {
+        return {{.id = std::string(kFake), .stream = fake}, {.id = "other", .stream = other}};
     }
 
     /** The next `frames` mixed, each sample alike, or -1 where they differ. */
@@ -66,6 +70,14 @@ struct Front {
         listen(kRampFrames);
         return listen();
     }
+};
+
+/** A track that will not play: its stream has no rate. */
+class Unplayable final : public StreamSource {
+public:
+    AudioStreamDesc desc() const override { return {.sampleRate = 0, .channels = 2}; }
+    bool read(std::vector<f32>& /*out*/, usize /*frames*/) override { return false; }
+    void rewind() override {}
 };
 } // namespace
 
@@ -196,6 +208,157 @@ TEST_CASE("menu music with nothing to choose among does nothing", "[audio][menu-
     CHECK(front.music.heard().empty());
     CHECK(front.listen() == 0.0f);
     front.music.choose(front.player, kFake);
+    CHECK(front.music.heard() == kFake);
+    CHECK(front.settled() == kToneLevel);
+}
+
+TEST_CASE("music kept waiting for the menu is not heard, nor Dark Legacy's in its place, until it "
+          "joins",
+          "[audio][menu-music]") {
+    Front front;
+    front.prepare(kFake);
+    CHECK(front.player.voiceCount() == 1);
+    CHECK(front.music.playing());
+    CHECK(front.music.heard().empty());
+    CHECK(front.music.heardHandle() == kNoSound);
+    CHECK(front.settled() == 0.0f);
+    // Asked the same again while it waits, it stays silent.
+    front.music.choose(front.player, kFake);
+    CHECK(front.music.heardHandle() == kNoSound);
+    CHECK(front.settled() == 0.0f);
+    // A waiting track is not read.
+    CHECK(front.fake->counts->frames == 0);
+    CHECK(front.other->counts->frames == 0);
+
+    front.music.join(front.player);
+    CHECK(front.player.voiceCount() == 3);
+    CHECK(front.music.heard() == kFake);
+    CHECK(front.player.isPlaying(front.music.heardHandle()));
+    CHECK(front.fake->counts->frames > 0);
+    CHECK(front.other->counts->frames > 0);
+    CHECK(front.fake->counts->rewinds == 0);
+    CHECK(front.settled() == kToneLevel);
+}
+
+TEST_CASE("Dark Legacy's music is heard while the others wait, and they join it unheard",
+          "[audio][menu-music]") {
+    Front front;
+    front.prepare(kDarkLegacySoundtrack);
+    const SoundHandle own = front.music.heardHandle();
+    CHECK(own != kNoSound);
+    CHECK(front.music.heard() == kDarkLegacySoundtrack);
+    CHECK(front.listen() == kOwnLevel);
+    CHECK(front.fake->counts->frames == 0);
+    front.music.join(front.player);
+    CHECK(front.player.voiceCount() == 3);
+    CHECK(front.music.heardHandle() == own);
+    CHECK(front.fake->counts->frames > 0);
+    CHECK(front.other->counts->frames > 0);
+    CHECK(front.settled() == kOwnLevel);
+}
+
+TEST_CASE("parting stops the joined tracks and keeps them waiting from their start, Dark Legacy's "
+          "playing on",
+          "[audio][menu-music]") {
+    Front front;
+    front.prepare(kFake);
+    front.music.join(front.player);
+    const SoundHandle first = front.music.heardHandle();
+    CHECK(front.settled() == kToneLevel);
+    front.music.part(front.player);
+    CHECK(front.music.heardHandle() == kNoSound);
+    CHECK_FALSE(front.player.isPlaying(first));
+    CHECK(front.settled() == 0.0f);
+    CHECK(front.player.voiceCount() == 1); // Dark Legacy's, unheard
+    CHECK(front.fake->counts->rewinds == 1);
+    CHECK(front.other->counts->rewinds == 1);
+    const usize read = front.fake->counts->frames;
+    CHECK(front.settled() == 0.0f);
+    CHECK(front.fake->counts->frames == read);
+
+    // Joined again, the same tracks start from where they were rewound to, under new voices.
+    front.music.join(front.player);
+    CHECK(front.music.heard() == kFake);
+    CHECK(front.music.heardHandle() != first);
+    CHECK(front.fake->counts->rewinds == 1);
+    CHECK(front.fake->counts->frames > read);
+    CHECK(front.settled() == kToneLevel);
+    CHECK(front.player.voiceCount() == 3);
+
+    // With Dark Legacy's heard, parting leaves it as it is.
+    Front own;
+    own.prepare(kDarkLegacySoundtrack);
+    own.music.join(own.player);
+    const SoundHandle heard = own.music.heardHandle();
+    own.music.part(own.player);
+    CHECK(own.music.heardHandle() == heard);
+    CHECK(own.player.isPlaying(heard));
+    CHECK(own.settled() == kOwnLevel);
+    CHECK(own.player.voiceCount() == 1);
+    CHECK(own.fake->counts->rewinds == 1);
+}
+
+TEST_CASE("a choice made while the others wait is silence for one of them and Dark Legacy's for "
+          "its own",
+          "[audio][menu-music]") {
+    Front front;
+    front.prepare(kDarkLegacySoundtrack);
+    const SoundHandle own = front.music.heardHandle();
+    front.music.choose(front.player, kFake);
+    CHECK(front.music.heardHandle() == kNoSound);
+    CHECK(front.settled() == 0.0f);
+    front.music.choose(front.player, kDarkLegacySoundtrack);
+    CHECK(front.music.heardHandle() == own);
+    CHECK(front.settled() == kOwnLevel);
+    front.music.choose(front.player, kFake);
+    front.music.join(front.player);
+    CHECK(front.music.heard() == kFake);
+    CHECK(front.settled() == kToneLevel);
+    front.music.choose(front.player, kDarkLegacySoundtrack);
+    CHECK(front.music.heardHandle() == own);
+}
+
+TEST_CASE("a waiting track that will not play leaves Dark Legacy's heard as the others join",
+          "[audio][menu-music]") {
+    Front front;
+    front.music.prepare(front.player, &front.own.sequence,
+                        {{.id = std::string(kFake), .stream = front.fake},
+                         {.id = "broken", .stream = std::make_shared<Unplayable>()}},
+                        "broken");
+    CHECK(front.music.heardHandle() == kNoSound);
+    front.music.join(front.player);
+    CHECK(front.music.heard() == kDarkLegacySoundtrack);
+    CHECK(front.player.voiceCount() == 2);
+    CHECK(front.settled() == kOwnLevel);
+}
+
+TEST_CASE("nothing waits once the menu music is handed over or stopped", "[audio][menu-music]") {
+    Front handed;
+    handed.prepare(kFake);
+    CHECK(handed.music.handOver(handed.player) == kNoSound);
+    handed.music.join(handed.player);
+    CHECK_FALSE(handed.music.playing());
+    handed.settled();
+    CHECK(handed.player.voiceCount() == 0);
+    CHECK(handed.fake->counts->frames == 0);
+
+    Front stopped;
+    stopped.prepare(kFake);
+    stopped.music.stop(&stopped.player);
+    stopped.music.join(stopped.player);
+    CHECK_FALSE(stopped.music.playing());
+    stopped.settled();
+    CHECK(stopped.player.voiceCount() == 0);
+    CHECK(stopped.fake->counts->frames == 0);
+}
+
+TEST_CASE("a choice made while only other soundtracks' music waits is kept for their joining",
+          "[audio][menu-music]") {
+    Front front;
+    front.music.prepare(front.player, nullptr, front.tracks(), kDarkLegacySoundtrack);
+    CHECK_FALSE(front.music.playing());
+    front.music.choose(front.player, kFake);
+    front.music.join(front.player);
     CHECK(front.music.heard() == kFake);
     CHECK(front.settled() == kToneLevel);
 }
