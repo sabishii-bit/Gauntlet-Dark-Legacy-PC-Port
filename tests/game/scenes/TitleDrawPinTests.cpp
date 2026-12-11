@@ -41,8 +41,8 @@ MenuInput pressed(Press press) {
 /** One step of a walk through the title: ticks pass with a press; `again` draws the frame once
  * more without a step, as the title is drawn frozen under the netplay menus. */
 struct Step {
-    s32 ticks;
-    Press press;
+    s32 ticks = 0;
+    Press press = Press::None;
     bool again = false;
 };
 

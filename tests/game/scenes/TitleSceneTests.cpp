@@ -701,6 +701,7 @@ TEST_CASE("a title backdrop whose scene covers the frame stands before the canva
     CHECK(coloured(drawn[1], test::FakeTitleBackdrop::kCanvasColor));
     CHECK(std::ranges::none_of(drawn, blackFill));
     std::vector<test::FakeBackdropPart> parts;
+    parts.reserve(chosen.backdrops.record.calls.size());
     for (const test::FakeBackdropCall& call : chosen.backdrops.record.calls) {
         parts.push_back(call.part);
     }
