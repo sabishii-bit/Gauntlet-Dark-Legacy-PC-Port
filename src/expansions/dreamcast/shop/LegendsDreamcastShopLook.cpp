@@ -687,6 +687,15 @@ Rect LegendsDreamcastShopLook::laneArea(s32 seat) const {
             static_cast<f32>(kStripY)};
 }
 
+bool LegendsDreamcastShopLook::rowsMoving(s32 seat) const noexcept {
+    if (seat < 0 || seat >= static_cast<s32>(m_lanes.size())) {
+        return false;
+    }
+    // A list not shown since its seat came to the shop has nothing moving.
+    const Lane& state = m_lanes[static_cast<usize>(seat)];
+    return state.cursor >= 0 && state.scroll != 0;
+}
+
 void LegendsDreamcastShopLook::picture(ShopLookFrame& frame, std::string_view name, s32 x, s32 y,
                                        s32 width, s32 height, Color color) const {
     if (const Texture* const pixels = art(name)) {

@@ -227,6 +227,9 @@ public:
     std::string_view id() const override;
     Rect laneArea(s32 seat) const override;
     void draw(ShopLookFrame& frame, const ShopLookView& view) override;
+    /** Whether seat `seat`'s rows still glide to where its window puts them: the original
+     * ignores a seat's presses while they do (FUN_8c0d7fc0, 8c1724bc[seat]). */
+    bool rowsMoving(s32 seat) const noexcept override;
 
     static Foot footOf(const ShopLane& lane);
     /** How far tally pile `pile` (gold, kills, experience) has risen with `counted` of it

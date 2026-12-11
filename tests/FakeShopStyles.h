@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <span>
@@ -28,14 +29,19 @@ struct FakeShopRecord {
     std::vector<f64> secondsSeen; ///< the screen's clock at each frame drawn
     bool borrowed = false;        ///< whether a look found Dark Legacy's art by name
     std::vector<std::vector<game::ShopEvent>> eventsSeen; ///< the cues handed at each frame
+    std::array<bool, 4> moving{}; ///< the seats whose rows the looks say still move
 };
 
-/** A look that fills its marker over the screen, lays out one Continue control per lane, throws
- * on the frame told to, and trades sideways when told to. */
+/** A look that fills its marker over the screen, lays out one Continue control per lane and,
+ * while a lane shops, a Buy and a Sell control on its cursor's row whatever that row holds,
+ * throws on the frame told to, trades sideways when told to, and says the rows of the seats its
+ * record names still move. */
 class FakeShopLook final : public game::ShopLook {
 public:
     static constexpr Color kMarker = Color::rgba(12, 200, 34, 255);
     static constexpr Rect kContinue{4, 4, 40, 10};
+    static constexpr Rect kBuy{4, 20, 40, 10};   ///< in a shopping lane's area
+    static constexpr Rect kSell{50, 20, 40, 10}; ///< in a shopping lane's area
 
     FakeShopLook(std::string id, FakeShopRecord& record, const u32& idleWaits, s32 throwsOnDraw,
                  bool sideways = false)
@@ -60,6 +66,16 @@ public:
             frame.controls.add(
                 Rect{area.x + kContinue.x, kContinue.y, kContinue.width, kContinue.height},
                 {lane.member.player, lane.phase, game::ShopPointerAction::Continue, 0}, area);
+            if (lane.phase == game::ShopPhase::Shopping) {
+                frame.controls.add(
+                    Rect{area.x + kBuy.x, kBuy.y, kBuy.width, kBuy.height},
+                    {lane.member.player, lane.phase, game::ShopPointerAction::Buy, lane.cursor},
+                    area);
+                frame.controls.add(
+                    Rect{area.x + kSell.x, kSell.y, kSell.width, kSell.height},
+                    {lane.member.player, lane.phase, game::ShopPointerAction::Sell, lane.cursor},
+                    area);
+            }
         }
         if (++m_record.draws == m_throwsOnDraw) {
             throw std::runtime_error("the fake look throws");
@@ -71,6 +87,10 @@ public:
         m_record.eventsSeen.emplace_back(view.events.begin(), view.events.end());
     }
     bool tradesSideways() const noexcept override { return m_sideways; }
+    bool rowsMoving(s32 seat) const noexcept override {
+        return seat >= 0 && seat < static_cast<s32>(m_record.moving.size()) &&
+               m_record.moving[static_cast<usize>(seat)];
+    }
 
 private:
     std::string m_id;

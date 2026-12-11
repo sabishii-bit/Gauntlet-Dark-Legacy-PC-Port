@@ -88,20 +88,23 @@ MenuInput AfterLevelScene::captureLocalInput(s32 seat, MenuInput input, s32 inpu
     if (m_look == nullptr) {
         return input; // Dark Legacy's list is seen scrolling: its trades wait for it
     }
-    // Another look shows the cursor's row as it moves there, not Dark Legacy's list.
+    // Another look shows a list of its own, not Dark Legacy's: a trade waits for that list
+    // alone, dropped while its rows still move and taken at once on the row it shows at rest.
     input.rowShown = true;
-    if (!m_look->tradesSideways()) {
-        return input;
+    if (m_look->tradesSideways()) {
+        // Right buys and left sells one of the row shown, once a press, right before left
+        // where both are pressed. Neither moves the cursor, held or not.
+        const bool buy = input.right;
+        const bool sell = input.left;
+        input.left = input.right = input.leftHeld = input.rightHeld = false;
+        if ((buy || sell) && !input.select && !input.back) {
+            input.select = buy;
+            input.back = !buy;
+            input.tradeInPlace = true;
+        }
     }
-    // Right buys and left sells one of the row shown, once a press, right before left where
-    // both are pressed. Neither moves the cursor, held or not.
-    const bool buy = input.right;
-    const bool sell = input.left;
-    input.left = input.right = input.leftHeld = input.rightHeld = false;
-    if ((buy || sell) && !input.select && !input.back) {
-        input.select = buy;
-        input.back = !buy;
-        input.tradeInPlace = true;
+    if (m_look->rowsMoving(seat)) {
+        input.select = input.back = input.tradeInPlace = false;
     }
     return input;
 }
@@ -450,12 +453,15 @@ bool AfterLevelScene::update(f64 seconds, const ShopSession::Inputs& inputs,
         const auto player = static_cast<usize>(lane.member.player);
         // Only what this peer's devices read is taken as its own: a step from the room was
         // taken by the peer that pressed it, through that peer's look.
-        if (!committed && heard[player].devices != nullptr) {
+        const bool own = !committed && heard[player].devices != nullptr;
+        if (own) {
             heard[player] =
                 captureLocalInput(lane.member.player, std::move(heard[player]), lane.member.player);
         }
         wasScrolling[player] = listScrolling(lane);
-        waiting[player] = wasScrolling[player] && !heard[player].rowShown;
+        // A press of this peer's waits for the list it shows; one from the room for Dark
+        // Legacy's, unless the look it was pressed under showed the row.
+        waiting[player] = own ? tradeWaits(lane) : wasScrolling[player] && !heard[player].rowShown;
         // do_shopping reads buy/sell edges only when the prior scroll speed is zero.
         // Discard the edge rather than queueing a transaction for a different row.
         if (!committed && lane.phase == ShopPhase::Shopping && waiting[player]) {
@@ -516,8 +522,7 @@ std::optional<usize> AfterLevelScene::captureOnlinePointer(s32 seat, MenuInput& 
     }
     std::array<bool, 4> waiting{};
     for (const auto& lane : m_session.lanes()) {
-        waiting[static_cast<usize>(lane.member.player)] =
-            listScrolling(lane) && (lane.member.player != seat || !input.rowShown);
+        waiting[static_cast<usize>(lane.member.player)] = tradeWaits(lane);
     }
     ShopSession::Inputs inputs{};
     inputs[static_cast<usize>(seat)] = input;
@@ -542,6 +547,9 @@ bool AfterLevelScene::focusOnline(s32 seat, usize row) {
 bool AfterLevelScene::listScrolling(const ShopLane& lane) const {
     const auto layout = ShopLayout::make(m_session.catalog().items(), lane.cursor, m_font.height());
     return m_scroll[static_cast<usize>(lane.member.player)] != layout.target;
+}
+bool AfterLevelScene::tradeWaits(const ShopLane& lane) const {
+    return m_look != nullptr ? m_look->rowsMoving(lane.member.player) : listScrolling(lane);
 }
 Rect AfterLevelScene::laneArea(const ShopLane& lane) const {
     if (m_look != nullptr) {

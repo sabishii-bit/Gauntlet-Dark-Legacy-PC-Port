@@ -640,6 +640,80 @@ TEST_CASE("right and left steer every other look, and Dark Legacy's hidden list 
     CHECK(lane.member.save.gold == (ownLook ? 5000 - (2 * price) : 5000 - price));
 }
 
+TEST_CASE("a look's own list holds this peer's trades while its rows move, by key and by mouse",
+          "[shop][shop-look][input][mouse][online-shop][assets]") {
+    Fixture f;
+    f.config.display.shopStyle = "fake";
+    CharacterSave buyer;
+    buyer.name = "LOOKM";
+    buyer.gold = 5000;
+    buyer.progress().inventory.addKeys(1);
+    const std::array<PartyMember, 1> members{{{0, buyer}}};
+    AfterLevelScene scene;
+    REQUIRE(scene.open(f.device, f.context, members, {}, {1000, 100, 1000}, "G1", ShopVisit::Shop));
+    REQUIRE(scene.lookId() == "fake");
+    const ShopLane& lane = scene.session().lanes()[0];
+    const usize key = rowOfType(scene, ShopItem::kKey);
+    REQUIRE(scene.focusOnline(0, key));
+    scene.update(2, {}); // Dark Legacy's list, which this look does not show, has stopped
+    f.render(scene);     // the look lays out its Buy and Sell on the key's row
+    test::MenuPresses hands{Device::Keyboard};
+    enum class Trade : u8 { Enter, Backspace, ClickBuy, ClickSell };
+    const auto pressed = [&](Trade trade) {
+        using Button = test::MenuPresses::Button;
+        MenuInput input = hands.press(f.config, {},
+                                      trade == Trade::Enter       ? Button::Select
+                                      : trade == Trade::Backspace ? Button::Sell
+                                                                  : Button::None);
+        if (trade == Trade::ClickBuy || trade == Trade::ClickSell) {
+            const Rect control =
+                trade == Trade::ClickBuy ? test::FakeShopLook::kBuy : test::FakeShopLook::kSell;
+            input.pointer = Vec2{control.x + 5, control.y + 5};
+            input.pointerPressed = true;
+        }
+        return input;
+    };
+    const auto traded = [&](Trade trade) {
+        const s32 gold = lane.member.save.gold;
+        ShopSession::Inputs inputs{};
+        inputs[0] = pressed(trade);
+        scene.update(0, inputs);
+        return lane.member.save.gold != gold;
+    };
+    const auto sent = [&](Trade trade) {
+        MenuInput input = scene.captureLocalInput(0, pressed(trade), 0);
+        const auto focus = scene.captureOnlinePointer(0, input);
+        // A click finds the key's row either way.
+        CHECK(focus.value_or(key) == key);
+        return input;
+    };
+    constexpr std::array kTrades{Trade::Enter, Trade::Backspace, Trade::ClickBuy, Trade::ClickSell};
+    // While the look's rows move, every trade this peer presses is let go, here and for the room.
+    f.styles.record.moving[0] = true;
+    for (const Trade trade : kTrades) {
+        CAPTURE(static_cast<s32>(trade));
+        CHECK_FALSE(traded(trade));
+        const MenuInput input = sent(trade);
+        CHECK_FALSE(input.select);
+        CHECK_FALSE(input.back);
+    }
+    CHECK(lane.cursor == key);
+    CHECK(lane.member.save.progress().inventory.keys == 1);
+    // At rest each is made at once, and goes to the room as a trade on the row shown.
+    f.styles.record.moving[0] = false;
+    for (const Trade trade : kTrades) {
+        CAPTURE(static_cast<s32>(trade));
+        const MenuInput input = sent(trade);
+        CHECK(input.select != input.back);
+        CHECK(input.rowShown);
+        CHECK(traded(trade));
+    }
+    // Two keys bought and two sold back.
+    const s32 price = scene.session().catalog().items()[key].price;
+    CHECK(lane.member.save.progress().inventory.keys == 1);
+    CHECK(lane.member.save.gold == 5000 - (2 * (price - (price * 3 / 4))));
+}
+
 TEST_CASE("a step from the room is never read again through this peer's look",
           "[shop][shop-look][online-shop][input][assets]") {
     const bool committed = GENERATE(false, true);

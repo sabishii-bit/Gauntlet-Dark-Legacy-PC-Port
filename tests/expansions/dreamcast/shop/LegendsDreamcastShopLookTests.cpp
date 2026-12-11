@@ -1113,7 +1113,8 @@ TEST_CASE("the row under a Dreamcast cursor tells what it sells for, and the mou
     CHECK(lane.member.save.gold == gold + items[2].price * 3 / 4);
 }
 
-TEST_CASE("a Dreamcast seat sells on every input at once, never waiting on a list it does not see",
+TEST_CASE("a Dreamcast seat sells on every input once its own rows rest, never waiting on a list "
+          "it does not see",
           "[legends][dreamcast-shop-look][input][mouse][assets]") {
     // Right and left steer the Dreamcast's list, as Dark Legacy's do.
     CHECK_FALSE(Look{}.tradesSideways());
@@ -1147,43 +1148,67 @@ TEST_CASE("a Dreamcast seat sells on every input at once, never waiting on a lis
     press({Way::Down});
     REQUIRE(items[lane.cursor].type == ShopItem::kPotion);
     f.scene.update(2, {});
-    // Back up to the keys: the Dreamcast's own rows settle within half a second, while Dark
-    // Legacy's list, which this look does not show, scrolls on for longer.
+    f.frame(); // the Dreamcast's rows stand about the potion
+    // This seat's own sale of the key, its plate's top at `plateY`, however it is made.
+    const auto own = [&](f32 plateY) {
+        MenuInput input =
+            hands.press(f.config, {},
+                        sale == Sale::Key || sale == Sale::Pad ? test::MenuPresses::Button::Sell
+                                                               : test::MenuPresses::Button::None);
+        if (sale == Sale::RightClick) {
+            // Anywhere on the row's plate.
+            input.pointer = Vec2{static_cast<f32>(Look::kColumnX[0] + 60), plateY + 10};
+            input.pointerBack = true;
+        } else if (sale == Sale::Figure) {
+            // What the key sells for, at the plate's right under its price.
+            input.pointer = Vec2{static_cast<f32>(Look::kColumnX[0]) + Look::kRowRight - 3,
+                                 plateY + Look::kSaleTop + 5};
+            input.pointerPressed = true;
+        }
+        return input;
+    };
+    const auto columnPlates = [](const std::vector<test::Quad>& quads) {
+        std::vector<f32> tops;
+        for (const test::Quad& quad : quads) {
+            if (showsPlate(quad) && quad.area.x == 0) {
+                tops.push_back(quad.area.y);
+            }
+        }
+        return tops;
+    };
+    // Back up to the keys: the window moves two rows, and a tick later the rows still glide,
+    // the key's two rows' pitch short of where it will rest.
     press({Way::Up});
     REQUIRE(lane.cursor == key);
+    const f32 resting = static_cast<f32>(Look::kFirstRowY + (2 * Look::kRowPitch));
+    const f32 gliding = resting - static_cast<f32>(2 * Look::kRowPitch) + Look::kScrollPerTick;
+    const auto glide = columnPlates(f.frame());
+    CHECK(std::ranges::any_of(glide, [&](f32 top) { return std::abs(top - gliding) <= 1; }));
+    // Meanwhile its presses are let go, as the original ignores a seat's while its rows move
+    // (FUN_8c0d7fc0, 8c1724bc), and the room is sent no sale, though the mouse finds the key.
+    ShopSession::Inputs inputs{};
+    inputs[0] = own(gliding);
+    f.scene.update(0, inputs);
+    CHECK(lane.member.save.progress().inventory.keys == 2);
+    MenuInput sent = f.scene.captureLocalInput(0, own(gliding), 0);
+    const auto focus = f.scene.captureOnlinePointer(0, sent);
+    CHECK_FALSE(sent.back);
+    if (sale == Sale::RightClick || sale == Sale::Figure) {
+        CHECK(focus == key);
+    }
+    // They rest within half a second, while Dark Legacy's list, which this look does not show,
+    // scrolls on for longer.
     f.scene.update(0.5, {});
-    const auto quads = f.frame();
+    const auto rest = columnPlates(f.frame());
+    REQUIRE(rest.size() > 3);
+    REQUIRE(rest[2] == resting);
     // A sale nobody pressed on this screen still waits for that list, as Dark Legacy's own do.
     ShopSession::Inputs waiting{};
     waiting[0].back = true;
     f.scene.update(0, waiting);
     REQUIRE(lane.member.save.progress().inventory.keys == 2);
-    // This seat's own press sells at once, however it is made.
-    MenuInput own =
-        hands.press(f.config, {},
-                    sale == Sale::Key || sale == Sale::Pad ? test::MenuPresses::Button::Sell
-                                                           : test::MenuPresses::Button::None);
-    if (sale == Sale::RightClick) {
-        // Anywhere on the row's plate.
-        own.pointer = Vec2{static_cast<f32>(Look::kColumnX[0] + 60),
-                           static_cast<f32>(Look::kFirstRowY + (2 * Look::kRowPitch) + 10)};
-        own.pointerBack = true;
-    } else if (sale == Sale::Figure) {
-        // What the key sells for, at the plate's right under its price.
-        std::vector<const test::Quad*> plates;
-        for (const test::Quad& quad : quads) {
-            if (showsPlate(quad) && quad.area.x == 0) {
-                plates.push_back(&quad);
-            }
-        }
-        REQUIRE(plates.size() > 3);
-        const f32 rowY = plates[0]->area.y + static_cast<f32>(2 * Look::kRowPitch);
-        own.pointer = Vec2{static_cast<f32>(Look::kColumnX[0]) + Look::kRowRight - 3,
-                           rowY + Look::kSaleTop + 5};
-        own.pointerPressed = true;
-    }
-    ShopSession::Inputs inputs{};
-    inputs[0] = own;
+    // This seat's own press sells at once, on the row the Dreamcast shows.
+    inputs[0] = own(resting);
     f.scene.update(0, inputs);
     CHECK(lane.member.save.progress().inventory.keys == 1);
     CHECK(lane.member.save.gold == items[key].price * 3 / 4);

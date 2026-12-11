@@ -62,7 +62,7 @@ struct ShopLookFrame {
 
 /** What a look reads of the screen each frame. The session is the game's own: a look changes
  * how the results and the shop are seen, never what is tallied, bought or sold. Of this peer's
- * own presses it says only what ShopLook::tradesSideways says. */
+ * own presses it says only what ShopLook::tradesSideways and ShopLook::rowsMoving say. */
 struct ShopLookView {
     const ShopSession& session;
     /** What each seat's pointer rests on, if anything. */
@@ -87,6 +87,10 @@ public:
      * a press at a time and the row kept, where Dark Legacy's left and right move the cursor.
      * Read for this peer's own presses alone: what reaches the others is the trade. */
     virtual bool tradesSideways() const noexcept { return false; }
+    /** Whether seat `seat`'s rows are still moving to their places, as this look last drew
+     * them: a trade this peer presses for the seat meanwhile is dropped, as the look's own game
+     * ignores a seat's presses while its list moves. */
+    virtual bool rowsMoving(s32 /*seat*/) const noexcept { return false; }
 };
 
 /** The looks besides Dark Legacy's that the optional expansions offer for the results and

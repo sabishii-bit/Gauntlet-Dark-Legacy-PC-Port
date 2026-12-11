@@ -38,8 +38,9 @@ struct MenuInput {
      * it, a buy never taking the way out: a press of a look whose own game trades a piece at a
      * time. */
     bool tradeInPlace = false;
-    /** The presser's screen showed the row it pressed: its `select` and `back` do not wait for
-     * Dark Legacy's own shop list to stop scrolling, which that screen did not show. */
+    /** The presser's screen showed the row it pressed at rest, in a list of that screen's own:
+     * its `select` and `back` do not wait for Dark Legacy's shop list to stop scrolling, which
+     * that screen did not show. */
     bool rowShown = false;
     // Defaulted, as `pointer` is, so that a designated initializer naming only the
     // presses it sets raises no -Wmissing-field-initializers.
