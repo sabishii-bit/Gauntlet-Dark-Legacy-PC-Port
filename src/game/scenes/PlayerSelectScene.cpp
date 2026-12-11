@@ -532,8 +532,13 @@ SelectOutcome PlayerSelectScene::step(s32 ticks, const Inputs& inputs) {
 
     // A lane whose file bar is being dragged keeps the pointer past its edge until it lets go;
     // meanwhile the other lanes see none, so it chooses none of their rows.
-    const auto dragged = std::ranges::find_if(m_lanes, &SelectLane::draggingList);
-    const s32 dragging = dragged == m_lanes.end() ? -1 : dragged->index();
+    s32 dragging = -1;
+    for (const SelectLane& lane : m_lanes) {
+        if (lane.draggingList()) {
+            dragging = lane.index();
+            break;
+        }
+    }
     bool leave = false;
     for (s32 i = 0; i < kLaneCount; ++i) {
         SelectLane::Frame frame;
