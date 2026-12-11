@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <exception>
 #include <format>
-#include <utility>
 
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
@@ -16,7 +15,6 @@ namespace gdl::game {
 
 namespace {
 
-constexpr std::string_view kTitleDirectory = "TITLE";
 constexpr std::string_view kStaticDirectory = "STATIC";
 constexpr std::string_view kPowerupDirectory = "POWERUPS";
 constexpr std::string_view kArrowTree = "ICON_ARROW";
@@ -32,8 +30,6 @@ constexpr std::string_view kFireMaskTexture = "GREENCIRCTRANSM";
 constexpr std::string_view kScrollTexture = "SCROLL_A";
 constexpr s32 kTextY = 320;
 constexpr s32 kTextCenterX = -256;
-constexpr s32 kGlowX = 192;
-constexpr s32 kGlowSize = 128;
 constexpr s32 kGlowTextRadius = 40;
 constexpr s32 kGlowTextHold = 5;
 constexpr s32 kFullAlpha = 255;
@@ -48,9 +44,6 @@ constexpr s32 kConfirmYes = 1;
 constexpr usize kQuitRow = 2; ///< where Quit to Desktop stands in the title menu
 constexpr Rect kOptionsBurnArea{290.0f, 142.0f, 224.0f, 172.0f};
 constexpr Color kGlowColor = Color::rgba(130, 0, 234);
-
-constexpr std::array<std::pair<s32, s32>, 4> kBackdropPositions{
-    {{0, 0}, {256, 0}, {0, 256}, {256, 256}}};
 
 /** Fills the first "{}" in a text-table entry, e.g. "Player {}" with the player number. */
 std::string fillPlaceholder(std::string_view pattern, s32 value) {
@@ -85,7 +78,7 @@ bool TitleScene::open(RenderDevice& device, const GameServices& services, LiveSe
         }
     } catch (const std::exception& e) {
         log::warn("Title screen: {}", e.what());
-        m_titleTextures.releaseTextures();
+        m_darkLegacy.release();
         m_staticTextures.releaseTextures();
         return false;
     }
@@ -118,7 +111,7 @@ void TitleScene::close() {
     m_fireMasks.clear();
     m_fireRing.clear();
     m_scrollImage = nullptr;
-    m_titleTextures.releaseTextures();
+    m_darkLegacy.release();
     m_staticTextures.releaseTextures();
     m_powerupTextures.releaseTextures();
     m_arrow = ModelSprite{};
@@ -129,32 +122,18 @@ void TitleScene::close() {
 }
 
 bool TitleScene::loadResources(RenderDevice& device, const std::filesystem::path& unpackedRoot) {
-    if (!m_titleTextures.load(unpackedRoot / kTitleDirectory) ||
-        !m_staticTextures.load(unpackedRoot / kStaticDirectory)) {
+    // Dark Legacy's backdrop is loaded whatever the settings chose, so that another one that
+    // cannot be drawn falls back to it at once.
+    if (!m_darkLegacy.load(device, unpackedRoot)) {
+        return false;
+    }
+    if (!m_staticTextures.load(unpackedRoot / kStaticDirectory)) {
         log::warn("Title screen: unpacked textures not found under {} (run gdlunpack)",
                   paths::utf8(unpackedRoot));
         return false;
     }
     if (!m_font32.load(unpackedRoot / kFontFile, kFont32SpaceWidth)) {
         return false;
-    }
-    for (usize i = 0; i < m_backdrops.size(); ++i) {
-        const auto index = m_titleTextures.find(std::format("TITLE{:02}", i));
-        if (!index.has_value()) {
-            log::warn("Title screen: texture TITLE{:02} is missing", i);
-            return false;
-        }
-        m_backdrops[i] = *index;
-        m_titleTextures.texture(device, *index);
-    }
-    const auto glow = m_titleTextures.find("GLOWCROP_");
-    if (!glow.has_value() || *glow + kGlowFrames > m_titleTextures.size()) {
-        log::warn("Title screen: glow animation is missing");
-        return false;
-    }
-    m_glowBase = *glow;
-    for (s32 frame = 0; frame < kGlowFrames; ++frame) {
-        m_titleTextures.texture(device, m_glowBase + static_cast<u32>(frame));
     }
 
     m_device = &device;
@@ -457,6 +436,13 @@ void TitleScene::drawGlowText(s32 x, s32 y, std::string_view label) {
                         OptionMenu::kGlowExpand);
 }
 
+TitleBackdropView TitleScene::backdropView() const {
+    return {.time = m_time,
+            .tickRate = m_tickRate,
+            .logoOpacity = m_glowOpacity,
+            .logoHidden = m_glowHidden};
+}
+
 void TitleScene::render(RenderDevice& device, const Mat4& frameProjection, f32 frameWidth,
                         f32 frameHeight) {
     if (!m_open) {
@@ -468,20 +454,8 @@ void TitleScene::render(RenderDevice& device, const Mat4& frameProjection, f32 f
                                    static_cast<f32>(m_screen.height), frameWidth, frameHeight);
     m_canvas.begin(device, m_pointerTransform);
     m_canvas.fillScreen(Color::black());
-    for (usize i = 0; i < m_backdrops.size(); ++i) {
-        const TextureSetEntry& entry = m_titleTextures.entry(m_backdrops[i]);
-        const Rect area{static_cast<f32>(kBackdropPositions[i].first),
-                        static_cast<f32>(kBackdropPositions[i].second),
-                        static_cast<f32>(entry.width), static_cast<f32>(entry.height)};
-        m_canvas.draw(m_titleTextures.texture(device, m_backdrops[i]), area);
-    }
-    if (!m_glowHidden && m_glowOpacity > 0) {
-        const auto frame = static_cast<u32>((m_time >> 2) % kGlowFrames);
-        m_canvas.draw(m_titleTextures.texture(device, m_glowBase + frame),
-                      Rect{static_cast<f32>(kGlowX), 0.0f, static_cast<f32>(kGlowSize),
-                           static_cast<f32>(kGlowSize)},
-                      Color::white().withAlpha(m_glowOpacity));
-    }
+    TitleBackdropFrame frame{.canvas = m_canvas, .device = device};
+    m_darkLegacy.draw(frame, backdropView());
     if (m_loadingTimer > 0) {
         drawGlowText(kTextCenterX, kTextY, text("title.loading"));
     } else if (!m_titleMenu.isOpen() && !m_optionsMenu.isOpen() && !m_fire.active()) {

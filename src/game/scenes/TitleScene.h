@@ -1,6 +1,5 @@
 #pragma once
 
-#include <array>
 #include <filesystem>
 #include <string_view>
 #include <vector>
@@ -20,8 +19,10 @@
 #include "engine/ui/TextPainter.h"
 
 #include "game/context/GameServices.h"
+#include "game/menu/DarkLegacyTitleBackdrop.h"
 #include "game/menu/LiveSettings.h"
 #include "game/menu/SettingsMenu.h"
+#include "game/menu/TitleBackdrop.h"
 #include "game/widgets/BurnDialogueScroll.h"
 #include "game/widgets/MenuInput.h"
 #include "game/widgets/OptionMenu.h"
@@ -31,8 +32,8 @@ namespace gdl::game {
 enum class TitleOutcome : u8 { Running, TimedOut, StartGame, Netplay, Quit };
 
 /**
- * The title screen: the logo backdrop with its animated glow, "Press Start", and the Start /
- * Options menus. Runs on the configured tick clock.
+ * The title screen: its backdrop (Dark Legacy's logo with its animated glow), "Press Start", and
+ * the Start / Options menus. Runs on the configured tick clock.
  */
 class TitleScene {
 public:
@@ -40,7 +41,6 @@ public:
     static constexpr s32 kGlowFadeInTicks = 60;
     static constexpr s32 kIdleFadeTicks = 30;
     static constexpr s32 kLoadingTicks = 30;
-    static constexpr s32 kGlowFrames = 10;
     static constexpr s32 kFont32SpaceWidth = 16;
 
     /** Loads the unpacked title and shared assets; false (with a warning) when absent.
@@ -86,6 +86,8 @@ private:
     void loadFireFrames(RenderDevice& device);
     const Texture* staticTexture(std::string_view name, u32 frame = 0);
     void drawGlowText(s32 x, s32 y, std::string_view label);
+    /** What the backdrop reads of the title this frame. */
+    TitleBackdropView backdropView() const;
     void openTitleMenu(bool startMenu = false);
     void openQuitConfirm();
     void openOptionsMenu();
@@ -103,7 +105,7 @@ private:
     LiveSettings* m_liveSettings = nullptr;
     MenuScreen m_screen;
     s32 m_tickRate = 60;
-    TextureSet m_titleTextures;
+    DarkLegacyTitleBackdrop m_darkLegacy; ///< Dark Legacy's own backdrop
     TextureSet m_staticTextures;
     TextureSet m_powerupTextures;
     ModelSet m_powerupModels;
@@ -123,8 +125,6 @@ private:
     std::vector<const Image*> m_fireMasks;
     std::vector<const Texture*> m_fireRing;
     const Image* m_scrollImage = nullptr;
-    std::array<u32, 4> m_backdrops{};
-    u32 m_glowBase = 0;
     static constexpr TickAccumulator::Limits kTicks{.mostTicks = 6}; ///< an update runs six at most
     TickAccumulator m_ticks{kTicks};
     s32 m_time = 0;

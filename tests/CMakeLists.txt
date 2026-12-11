@@ -551,6 +551,7 @@ add_executable(tests
     game/scenes/MovieSceneTests.cpp
     game/widgets/MenuInputTests.cpp
     game/menu/MainMenuFactoryTests.cpp
+    game/menu/DarkLegacyTitleBackdropTests.cpp
     game/widgets/OptionMenuTests.cpp
     game/widgets/PointerTargetsTests.cpp
     game/widgets/SceneInputTests.cpp

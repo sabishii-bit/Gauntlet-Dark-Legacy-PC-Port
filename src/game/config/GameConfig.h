@@ -21,6 +21,8 @@ namespace gdl::game {
 inline constexpr std::string_view kDarkLegacyHudStyle = "darkLegacy";
 /** The id of the results and shop screen's own look; the expansions name their own looks'. */
 inline constexpr std::string_view kDarkLegacyShopStyle = "darkLegacy";
+/** The id of the title screen's own backdrop; the expansions name their own backdrops' ids. */
+inline constexpr std::string_view kDarkLegacyTitleBackdrop = "darkLegacy";
 
 struct DisplayConfig {
     /** The graphics API the game draws with, from its next start: Vulkan, or OpenGL for a
