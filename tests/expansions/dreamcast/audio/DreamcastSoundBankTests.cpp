@@ -257,7 +257,7 @@ TEST_CASE("every native Dreamcast loop repeats as the AICA repeats it",
             for (usize b = 0; b < region.size() && offset + b < bytes.size(); ++b) {
                 region[b] = bytes[offset + b];
             }
-            REQUIRE(sound.loopPasses.size() >= 1);
+            REQUIRE_FALSE(sound.loopPasses.empty());
             CHECK(sound.loopPasses.size() <= 3);
             DreamcastAdpcmState start;
             for (usize pass = 0; pass < sound.loopPasses.size(); ++pass) {
