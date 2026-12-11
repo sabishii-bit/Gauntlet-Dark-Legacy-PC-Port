@@ -933,8 +933,8 @@ struct NativeOnlinePlay::Data {
                     if (!localDevice) {
                         return fail(Failure::Input);
                     }
-                    input =
-                        AfterLevelScene::captureShopInput(input, *services.config, *localDevice);
+                    input = shop.captureLocalInput(static_cast<s32>(seat), std::move(input),
+                                                   *localDevice);
                 }
                 const auto focus = shop.captureOnlinePointer(static_cast<s32>(seat), input);
                 if (!sync.sample(seat, input, focus ? static_cast<s32>(*focus) : -1,

@@ -1,0 +1,91 @@
+#pragma once
+
+#include <initializer_list>
+
+#include "engine/core/Types.h"
+#include "engine/platform/Input.h"
+
+#include "game/config/GameConfig.h"
+#include "game/widgets/MenuInput.h"
+
+namespace gdl::test {
+
+/** Input slot 0's own devices, pressed as its player presses them, a poll at a time: the
+ * keyboard's arrows, the first pad's D-pad, or that pad's left stick pushed all the way. Keys
+ * and buttons besides the directions are the keyboard's on the keyboard and the pad's else. */
+class MenuPresses {
+public:
+    enum class Device : u8 { Keyboard, Dpad, Stick };
+    enum class Way : u8 { Up, Down, Left, Right };
+    /** What else is held with the directions: none, the menus' select, or the shop's sell. */
+    enum class Button : u8 { None, Select, Sell };
+
+    explicit MenuPresses(Device device) : m_device(device) {}
+
+    /** Slot 0's menu reading for a poll in which `ways` and `button` are down and nothing else:
+     * what was down the poll before is held, not pressed. */
+    game::MenuInput poll(const game::GameConfig& config, std::initializer_list<Way> ways = {},
+                         Button button = Button::None) {
+        m_devices.beginPoll();
+        for (const Key key :
+             {Key::Up, Key::Down, Key::Left, Key::Right, Key::Enter, Key::Backspace}) {
+            m_devices.setKey(key, false);
+        }
+        PadSnapshot pad;
+        pad.connected = m_device != Device::Keyboard;
+        pad.guid = "menu-presses";
+        for (const Way way : ways) {
+            switch (m_device) {
+            case Device::Keyboard: m_devices.setKey(keyOf(way), true); break;
+            case Device::Dpad: pad.buttons[static_cast<usize>(dpadOf(way))] = true; break;
+            case Device::Stick: {
+                const bool across = way == Way::Left || way == Way::Right;
+                const f32 push = way == Way::Up || way == Way::Left ? -1.0f : 1.0f;
+                pad.axes[static_cast<usize>(across ? PadAxis::LeftX : PadAxis::LeftY)] = push;
+                break;
+            }
+            }
+        }
+        if (button != Button::None) {
+            if (m_device == Device::Keyboard) {
+                m_devices.setKey(button == Button::Select ? Key::Enter : Key::Backspace, true);
+            } else {
+                pad.buttons[static_cast<usize>(button == Button::Select ? PadButton::A
+                                                                        : PadButton::X)] = true;
+            }
+        }
+        m_devices.setPad(0, pad);
+        return game::readPlayerMenuInput(m_devices, config, 0);
+    }
+    /** A press of `ways`, with a poll of nothing before it so that it is fresh. */
+    game::MenuInput press(const game::GameConfig& config, std::initializer_list<Way> ways,
+                          Button button = Button::None) {
+        poll(config);
+        return poll(config, ways, button);
+    }
+
+private:
+    static Key keyOf(Way way) {
+        switch (way) {
+        case Way::Up: return Key::Up;
+        case Way::Down: return Key::Down;
+        case Way::Left: return Key::Left;
+        case Way::Right: break;
+        }
+        return Key::Right;
+    }
+    static PadButton dpadOf(Way way) {
+        switch (way) {
+        case Way::Up: return PadButton::DpadUp;
+        case Way::Down: return PadButton::DpadDown;
+        case Way::Left: return PadButton::DpadLeft;
+        case Way::Right: break;
+        }
+        return PadButton::DpadRight;
+    }
+
+    Device m_device;
+    Input m_devices;
+};
+
+} // namespace gdl::test

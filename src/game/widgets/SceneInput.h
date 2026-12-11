@@ -17,7 +17,7 @@ namespace gdl::game {
  * slot through its own devices and bindings, the shared reading for screens no player owns.
  * Borrows the devices and settings for one update and reads them when asked, so a settings
  * change made during the update is seen. Online screens that read the agreed room settings
- * pass them explicitly (AfterLevelScene::captureShopInput). */
+ * pass them explicitly (AfterLevelScene::captureLocalInput). */
 class SceneInput {
 public:
     /** Leaves a pause menu or the netplay overlay, whatever the bindings say. */

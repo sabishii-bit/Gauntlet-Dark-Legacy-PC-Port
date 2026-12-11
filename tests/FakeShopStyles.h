@@ -30,16 +30,17 @@ struct FakeShopRecord {
     std::vector<std::vector<game::ShopEvent>> eventsSeen; ///< the cues handed at each frame
 };
 
-/** A look that fills its marker over the screen, lays out one Continue control per lane, and
- * throws on the frame told to. */
+/** A look that fills its marker over the screen, lays out one Continue control per lane, throws
+ * on the frame told to, and trades sideways when told to. */
 class FakeShopLook final : public game::ShopLook {
 public:
     static constexpr Color kMarker = Color::rgba(12, 200, 34, 255);
     static constexpr Rect kContinue{4, 4, 40, 10};
 
-    FakeShopLook(std::string id, FakeShopRecord& record, const u32& idleWaits, s32 throwsOnDraw)
+    FakeShopLook(std::string id, FakeShopRecord& record, const u32& idleWaits, s32 throwsOnDraw,
+                 bool sideways = false)
         : m_id(std::move(id)), m_record(record), m_idleWaits(idleWaits),
-          m_throwsOnDraw(throwsOnDraw) {}
+          m_throwsOnDraw(throwsOnDraw), m_sideways(sideways) {}
     ~FakeShopLook() override {
         ++m_record.looksLetGo;
         m_record.idleWaitsAtLetGo = m_idleWaits;
@@ -69,12 +70,14 @@ public:
         m_record.secondsSeen.push_back(view.seconds);
         m_record.eventsSeen.emplace_back(view.events.begin(), view.events.end());
     }
+    bool tradesSideways() const noexcept override { return m_sideways; }
 
 private:
     std::string m_id;
     FakeShopRecord& m_record;
     const u32& m_idleWaits;
     s32 m_throwsOnDraw;
+    bool m_sideways;
 };
 
 /** How a fake look's game answers one kind of sound: Dark Legacy's, silence, or its own. */
@@ -216,7 +219,8 @@ public:
         if (failing) {
             return nullptr;
         }
-        return std::make_unique<FakeShopLook>(std::string(id), record, m_idleWaits, throwsOnDraw);
+        return std::make_unique<FakeShopLook>(std::string(id), record, m_idleWaits, throwsOnDraw,
+                                              sideways);
     }
     std::unique_ptr<game::ShopSounds> openSounds(std::string_view /*id*/,
                                                  const game::ShopSoundsSetup& setup) override {
@@ -233,7 +237,8 @@ public:
     FakeShopRecord record;
     usize partySize = 0;
     s32 asks = 0;
-    s32 throwsOnDraw = 0; ///< the frame a look opened from now throws on; 0 for never
+    s32 throwsOnDraw = 0;  ///< the frame a look opened from now throws on; 0 for never
+    bool sideways = false; ///< whether a look opened from now trades with right and left
     bool failing = false;
     bool withSounds = false; ///< whether a look opened has sounds of its own game
     FakeShopSounds::Answers answers;

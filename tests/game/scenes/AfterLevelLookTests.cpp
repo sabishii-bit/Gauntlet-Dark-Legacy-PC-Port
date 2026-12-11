@@ -1,9 +1,12 @@
 #include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/assets/StringTable.h"
 #include "engine/assets/TextureSet.h"
@@ -13,8 +16,10 @@
 
 #include "FakeRenderDevice.h"
 #include "FakeShopStyles.h"
+#include "MenuPresses.h"
 #include "TestSupport.h"
 #include "game/characters/Progression.h"
+#include "game/netplay/ShopSync.h"
 #include "game/scenes/AfterLevelScene.h"
 #include "game/widgets/MenuInput.h"
 
@@ -514,6 +519,258 @@ TEST_CASE("a look that throws is let go, and its game's music plays on to the sc
     scene.close();
     CHECK_FALSE(output.isPlaying(music));
     CHECK(f.styles.sounds.freed == 1);
+}
+
+using Device = test::MenuPresses::Device;
+using Way = test::MenuPresses::Way;
+using Sounds = std::vector<std::string>;
+
+/** The row of the catalog's first item of `type`. */
+usize rowOfType(const AfterLevelScene& scene, s32 type) {
+    const auto& items = scene.session().catalog().items();
+    const auto found = std::ranges::find(items, type, &ShopItem::type);
+    REQUIRE(found != items.end());
+    return static_cast<usize>(found - items.begin());
+}
+
+TEST_CASE("a look whose game trades sideways buys and sells one of the row shown, a press at a "
+          "time",
+          "[shop][shop-look][input][assets]") {
+    const Device device = GENERATE(Device::Keyboard, Device::Dpad, Device::Stick);
+    CAPTURE(static_cast<s32>(device));
+    Fixture f;
+    f.config.display.shopStyle = "fake";
+    f.styles.sideways = true;
+    CharacterSave buyer;
+    buyer.name = "LOOKS";
+    buyer.gold = 150; // a key, and too little for another
+    const std::array<PartyMember, 1> members{{{0, buyer}}};
+    AfterLevelScene scene;
+    REQUIRE(scene.open(f.device, f.context, members, {}, {1000, 100, 1000}, "G1", ShopVisit::Shop));
+    REQUIRE(scene.lookId() == "fake");
+    const ShopLane& lane = scene.session().lanes()[0];
+    const CharacterSave& save = lane.member.save;
+    test::MenuPresses hands{device};
+    const auto heard = [&](const MenuInput& input) {
+        ShopSession::Inputs inputs{};
+        inputs[0] = input;
+        scene.update(1.0 / 60, inputs);
+        return scene.lastSounds();
+    };
+    const auto press = [&](std::initializer_list<Way> ways) {
+        return heard(hands.press(f.config, ways));
+    };
+    const Sounds refused{"S_NO"};
+    const Sounds traded{"S_PICKUPMAGIC"};
+    // The way out sells nothing and buys nothing: right is refused there and never leaves.
+    CHECK(press({Way::Right}) == refused);
+    CHECK(press({Way::Left}) == refused);
+    CHECK(lane.phase == ShopPhase::Shopping);
+    CHECK(lane.cursor == 0);
+    CHECK(save.gold == 150);
+    // Down moves to the key, as Dark Legacy's does; right buys one at once, there it stays.
+    CHECK(press({Way::Down}) == Sounds{"S_SECRETCLOCK2"});
+    const usize key = rowOfType(scene, ShopItem::kKey);
+    REQUIRE(lane.cursor == key);
+    CHECK(press({Way::Right}) == traded);
+    CHECK(save.progress().inventory.keys == 1);
+    CHECK(save.gold == 50);
+    CHECK(lane.cursor == key);
+    // Held, it buys no more; pressed again, the purse is short and the key stays shown.
+    CHECK(heard(hands.poll(f.config, {Way::Right})).empty());
+    CHECK(press({Way::Right}) == refused);
+    CHECK(lane.cursor == key);
+    // Left sells one, and with nothing left to sell is refused.
+    CHECK(press({Way::Left}) == traded);
+    CHECK(save.progress().inventory.keys == 0);
+    CHECK(save.gold == 125);
+    CHECK(press({Way::Left}) == refused);
+    CHECK(lane.cursor == key);
+    // Up moves back. Down and right together move first and buy the row reached.
+    CHECK(press({Way::Up}) == Sounds{"S_SECRETCLOCK1"});
+    CHECK(lane.cursor == 0);
+    CHECK(press({Way::Down, Way::Right}) == Sounds{"S_SECRETCLOCK2", "S_PICKUPMAGIC"});
+    CHECK(lane.cursor == key);
+    CHECK(save.progress().inventory.keys == 1);
+    // The select button keeps its own meaning: on the way out it leaves.
+    press({Way::Up});
+    REQUIRE(lane.cursor == 0);
+    heard(hands.press(f.config, {}, test::MenuPresses::Button::Select));
+    CHECK(lane.phase == ShopPhase::AfterStats);
+}
+
+TEST_CASE("right and left steer every other look, and Dark Legacy's hidden list holds only its "
+          "own look's presses",
+          "[shop][shop-look][input][assets]") {
+    const bool ownLook = GENERATE(false, true);
+    CAPTURE(ownLook);
+    Fixture f;
+    if (ownLook) {
+        f.config.display.shopStyle = "fake"; // a look of its own that does not trade sideways
+    }
+    CharacterSave buyer;
+    buyer.name = "LOOKT";
+    buyer.gold = 5000;
+    const std::array<PartyMember, 1> members{{{0, buyer}}};
+    AfterLevelScene scene;
+    REQUIRE(scene.open(f.device, f.context, members, {}, {1000, 100, 1000}, "G1", ShopVisit::Shop));
+    REQUIRE(scene.lookId() == (ownLook ? "fake" : ""));
+    const ShopLane& lane = scene.session().lanes()[0];
+    test::MenuPresses hands{Device::Keyboard};
+    const auto press = [&](std::initializer_list<Way> ways, test::MenuPresses::Button button) {
+        ShopSession::Inputs inputs{};
+        inputs[0] = hands.press(f.config, ways, button);
+        scene.update(1.0 / 60, inputs);
+    };
+    const usize key = rowOfType(scene, ShopItem::kKey);
+    press({Way::Right}, test::MenuPresses::Button::None);
+    CHECK(lane.cursor == key);
+    press({Way::Left}, test::MenuPresses::Button::None);
+    CHECK(lane.cursor == 0);
+    CHECK(lane.member.save.gold == 5000);
+    // A row half way down the list: Dark Legacy's list scrolls there for a while.
+    const usize potion = rowOfType(scene, ShopItem::kPotion);
+    REQUIRE(scene.focusOnline(0, potion));
+    press({}, test::MenuPresses::Button::Select);
+    const s32 price = scene.session().catalog().items()[potion].price;
+    // Seen scrolling, it holds the purchase; a look that shows the row takes it at once.
+    CHECK(lane.member.save.gold == (ownLook ? 5000 - price : 5000));
+    scene.update(2, {});
+    press({}, test::MenuPresses::Button::Select);
+    CHECK(lane.member.save.gold == (ownLook ? 5000 - (2 * price) : 5000 - price));
+}
+
+TEST_CASE("a step from the room is never read again through this peer's look",
+          "[shop][shop-look][online-shop][input][assets]") {
+    const bool committed = GENERATE(false, true);
+    CAPTURE(committed);
+    Fixture f;
+    f.config.display.shopStyle = "fake";
+    f.styles.sideways = true;
+    CharacterSave buyer;
+    buyer.name = "LOOKU";
+    buyer.gold = 5000;
+    const std::array<PartyMember, 1> members{{{0, buyer}}};
+    AfterLevelScene scene;
+    REQUIRE(scene.open(f.device, f.context, members, {}, {1000, 100, 1000}, "G1", ShopVisit::Shop));
+    // A right the room agreed on, read by a peer whose look steers with it: no devices of
+    // this peer's are in it, so it steers here too.
+    ShopSession::Inputs step{};
+    step[0].right = true;
+    ShopSession::Inputs accepted{};
+    scene.update(1.0 / 60, step, nullptr, &accepted, committed);
+    CHECK(scene.session().lanes()[0].cursor == rowOfType(scene, ShopItem::kKey));
+    CHECK(scene.session().lanes()[0].member.save.gold == 5000);
+    CHECK(accepted[0].right);
+    CHECK_FALSE(accepted[0].select);
+}
+
+TEST_CASE("peers whose looks differ stay in step while one of them trades sideways",
+          "[shop][shop-look][online-shop][input][assets]") {
+    Fixture f;
+    f.party[1].save.gold = 150; // seat 2: a key, and too little for another
+    // The host, seat 0's peer, draws Dark Legacy's look; the guest, seat 2's, one that trades
+    // with right and left.
+    GameServices hostServices = f.context;
+    hostServices.shopStyles = nullptr;
+    f.config.display.shopStyle = "fake";
+    f.styles.sideways = true;
+    AfterLevelScene host;
+    AfterLevelScene guest;
+    REQUIRE(
+        host.open(f.device, hostServices, f.party, {}, {1000, 100, 1000}, "G1", ShopVisit::Shop));
+    REQUIRE(guest.open(f.device, f.context, f.party, {}, {1000, 100, 1000}, "G1", ShopVisit::Shop));
+    REQUIRE(host.lookId().empty());
+    REQUIRE(guest.lookId() == "fake");
+    const auto relay = [](ShopSync& from, ShopSync& to, u8 peer) {
+        while (!from.outgoing().empty()) {
+            REQUIRE(to.receive(peer, from.outgoing().front().bytes) ==
+                    ShopSync::Admission::Accepted);
+            from.sent();
+        }
+    };
+    const ShopSetup setup{1, 2, false, {}, {1000, 100, 1000}, {}};
+    const std::array<u8, 4> owners{1, 0, 2, 0};
+    const std::array<u32, 4> grants{11, 0, 22, 0};
+    ShopSync hostSync;
+    ShopSync guestSync;
+    hostSync.begin(5, 1, owners, grants, &setup);
+    guestSync.begin(5, 2, owners, grants);
+    relay(hostSync, guestSync, 1);
+    const auto laneOf = [](const AfterLevelScene& scene, s32 seat) -> const ShopLane& {
+        const auto& lanes = scene.session().lanes();
+        const auto found =
+            std::ranges::find(lanes, seat, [](const ShopLane& lane) { return lane.member.player; });
+        REQUIRE(found != lanes.end());
+        return *found;
+    };
+    // Each peer reads its own seat through its own look, its first input slot standing for
+    // the seat, and samples it for the host, as NativeOnlinePlay::updateShop does.
+    const auto capture = [&](AfterLevelScene& scene, ShopSync& sync, u8 seat, MenuInput input) {
+        const ShopLane& lane = laneOf(scene, seat);
+        if (lane.phase == ShopPhase::Shopping) {
+            input = scene.captureLocalInput(seat, std::move(input), 0);
+        }
+        const auto focus = scene.captureOnlinePointer(seat, input);
+        REQUIRE(sync.sample(seat, input, focus ? static_cast<s32>(*focus) : -1,
+                            static_cast<u8>(lane.phase), lane.cursor));
+    };
+    test::MenuPresses hostHands{Device::Keyboard};
+    test::MenuPresses guestHands{Device::Keyboard};
+    const auto tick = [&](std::initializer_list<Way> hostWays,
+                          std::initializer_list<Way> guestWays) {
+        capture(host, hostSync, 0, hostHands.press(f.config, hostWays));
+        capture(guest, guestSync, 2, guestHands.press(f.config, guestWays));
+        relay(guestSync, hostSync, 2);
+        auto step = hostSync.advance();
+        REQUIRE(step);
+        // The host's admission: a command for a phase or a row its lane has left trades nothing.
+        for (usize seat = 0; seat < step->inputs.size(); ++seat) {
+            if (step->observedPhase[seat] == 255) {
+                continue;
+            }
+            const ShopLane& lane = laneOf(host, static_cast<s32>(seat));
+            if (step->observedPhase[seat] != static_cast<u8>(lane.phase)) {
+                step->inputs[seat] = {};
+            } else if (step->focus[seat] == -1 && step->observedCursor[seat] != lane.cursor) {
+                step->inputs[seat].select = step->inputs[seat].back = false;
+            }
+        }
+        host.update(1.0 / 60, step->inputs, &step->potions, &step->inputs, false);
+        REQUIRE(hostSync.publish(*step));
+        relay(hostSync, guestSync, 1);
+        while (const auto shown = guestSync.take()) {
+            guest.update(1.0 / 60, shown->inputs, &shown->potions, nullptr, true);
+        }
+        for (const s32 seat : {0, 2}) {
+            CAPTURE(seat);
+            const ShopLane& seen = laneOf(host, seat);
+            const ShopLane& kept = laneOf(guest, seat);
+            CHECK(seen.phase == kept.phase);
+            CHECK(seen.cursor == kept.cursor);
+            CHECK(seen.member.save.toJson() == kept.member.save.toJson());
+        }
+    };
+    const usize key = rowOfType(host, ShopItem::kKey);
+    // Right steers the host's seat as Dark Legacy's does; the guest's seat moves to the key.
+    tick({Way::Right}, {Way::Down});
+    CHECK(laneOf(host, 0).cursor == key);
+    CHECK(laneOf(host, 2).cursor == key);
+    // The guest's right buys a key where its cursor is, on both peers, and stays there.
+    tick({}, {Way::Right});
+    CHECK(laneOf(guest, 2).member.save.progress().inventory.keys == 1);
+    CHECK(laneOf(guest, 2).member.save.gold == 50);
+    tick({}, {Way::Right}); // short of another: refused, the key kept
+    CHECK(laneOf(guest, 2).cursor == key);
+    CHECK(laneOf(guest, 2).member.save.gold == 50);
+    tick({}, {Way::Left});
+    CHECK(laneOf(host, 2).member.save.progress().inventory.keys == 0);
+    CHECK(laneOf(host, 2).member.save.gold == 125);
+    CHECK(laneOf(host, 2).cursor == key);
+    // The host's own right still steers its seat on, buying nothing.
+    tick({Way::Right}, {});
+    CHECK(laneOf(guest, 0).cursor > key);
+    CHECK(laneOf(guest, 0).member.save.gold == 5000);
 }
 
 } // namespace

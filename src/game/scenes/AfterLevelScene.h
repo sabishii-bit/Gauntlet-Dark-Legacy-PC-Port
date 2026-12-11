@@ -50,7 +50,11 @@ public:
     bool update(f64 seconds, const ShopSession::Inputs& inputs,
                 const std::array<s32, 4>* potions = nullptr,
                 ShopSession::Inputs* accepted = nullptr, bool committed = false);
-    static MenuInput captureShopInput(MenuInput input, const GameConfig& config, s32 player);
+    /** Seat `seat`'s own presses, read from input slot `inputSlot`'s devices, as its shop takes
+     * them while it shops: the sell and exit buttons; in another look than Dark Legacy's, presses
+     * for the row that look shows, and in one that trades sideways right and left as a buy and a
+     * sale in place. Only this peer's own reading is taken so: an online step was its peer's. */
+    MenuInput captureLocalInput(s32 seat, MenuInput input, s32 inputSlot) const;
     /** Translate this peer's mouse into an authenticated row request, without buying locally. */
     std::optional<usize> captureOnlinePointer(s32 seat, MenuInput& input);
     bool focusOnline(s32 seat, usize row);
@@ -105,7 +109,11 @@ private:
     bool drawLook(RenderDevice& device);
     /** Frees a look let go, once the device has drawn its last frame. */
     void releaseLook();
-    void pointerInput(ShopSession::Inputs& inputs, const std::array<bool, 4>& scrolling,
+    /** Whether Dark Legacy's list of `lane` is still scrolling to its cursor: a trade pressed on
+     * a screen that shows that list waits for it to stop (do_shopping). */
+    bool listScrolling(const ShopLane& lane) const;
+    /** `waiting`: per seat, whether a trade the mouse asks for waits for the list. */
+    void pointerInput(ShopSession::Inputs& inputs, const std::array<bool, 4>& waiting,
                       std::array<s32, 4>* focus = nullptr, s32 onlyPlayer = -1);
     bool pointerHovered(const ShopLane& lane, PointerAction action, usize row = 0) const;
     void drawContinue(const ShopLane& lane, s32 y);

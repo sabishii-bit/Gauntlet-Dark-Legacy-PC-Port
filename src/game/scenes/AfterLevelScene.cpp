@@ -76,8 +76,34 @@ template <class Ask> std::optional<SoundHandle> AfterLevelScene::askLookSounds(A
         return std::nullopt;
     }
 }
-MenuInput AfterLevelScene::captureShopInput(MenuInput input, const GameConfig& config, s32 player) {
-    return shopInput(std::move(input), config, player);
+MenuInput AfterLevelScene::captureLocalInput(s32 seat, MenuInput input, s32 inputSlot) const {
+    const auto lane = std::ranges::find(m_session.lanes(), seat,
+                                        [](const ShopLane& value) { return value.member.player; });
+    if (!m_open || lane == m_session.lanes().end() || lane->phase != ShopPhase::Shopping) {
+        return input;
+    }
+    if (m_services->config != nullptr) {
+        input = shopInput(std::move(input), *m_services->config, inputSlot);
+    }
+    if (m_look == nullptr) {
+        return input; // Dark Legacy's list is seen scrolling: its trades wait for it
+    }
+    // Another look shows the cursor's row as it moves there, not Dark Legacy's list.
+    input.rowShown = true;
+    if (!m_look->tradesSideways()) {
+        return input;
+    }
+    // Right buys and left sells one of the row shown, once a press, right before left where
+    // both are pressed. Neither moves the cursor, held or not.
+    const bool buy = input.right;
+    const bool sell = input.left;
+    input.left = input.right = input.leftHeld = input.rightHeld = false;
+    if ((buy || sell) && !input.select && !input.back) {
+        input.select = buy;
+        input.back = !buy;
+        input.tradeInPlace = true;
+    }
+    return input;
 }
 bool AfterLevelScene::open(RenderDevice& device, const GameServices& services,
                            std::span<const PartyMember> party,
@@ -418,24 +444,27 @@ bool AfterLevelScene::update(f64 seconds, const ShopSession::Inputs& inputs,
     m_time = std::fmod(m_time + seconds, 85.0 / 60.0);
     m_frameTime = std::fmod(m_frameTime + seconds, 2.5);
     std::array<bool, 4> wasScrolling{};
+    std::array<bool, 4> waiting{};
     auto heard = inputs;
     for (const auto& lane : m_session.lanes()) {
         const auto player = static_cast<usize>(lane.member.player);
-        if (!committed && lane.phase == ShopPhase::Shopping && m_services->config != nullptr) {
-            heard[player] = shopInput(heard[player], *m_services->config, lane.member.player);
+        // Only what this peer's devices read is taken as its own: a step from the room was
+        // taken by the peer that pressed it, through that peer's look.
+        if (!committed && heard[player].devices != nullptr) {
+            heard[player] =
+                captureLocalInput(lane.member.player, std::move(heard[player]), lane.member.player);
         }
-        const auto layout =
-            ShopLayout::make(m_session.catalog().items(), lane.cursor, m_font.height());
-        wasScrolling[player] = m_scroll[player] != layout.target;
+        wasScrolling[player] = listScrolling(lane);
+        waiting[player] = wasScrolling[player] && !heard[player].rowShown;
         // do_shopping reads buy/sell edges only when the prior scroll speed is zero.
         // Discard the edge rather than queueing a transaction for a different row.
-        if (!committed && lane.phase == ShopPhase::Shopping && wasScrolling[player]) {
+        if (!committed && lane.phase == ShopPhase::Shopping && waiting[player]) {
             heard[player].select = false;
             heard[player].back = false;
         }
     }
     if (!committed) {
-        pointerInput(heard, wasScrolling);
+        pointerInput(heard, waiting);
     }
     if (accepted != nullptr) {
         *accepted = heard;
@@ -485,17 +514,15 @@ std::optional<usize> AfterLevelScene::captureOnlinePointer(s32 seat, MenuInput& 
     if (!m_open || seat < 0 || seat >= 4) {
         return std::nullopt;
     }
-    std::array<bool, 4> scrolling{};
+    std::array<bool, 4> waiting{};
     for (const auto& lane : m_session.lanes()) {
-        const auto player = static_cast<usize>(lane.member.player);
-        const auto layout =
-            ShopLayout::make(m_session.catalog().items(), lane.cursor, m_font.height());
-        scrolling[player] = m_scroll[player] != layout.target;
+        waiting[static_cast<usize>(lane.member.player)] =
+            listScrolling(lane) && (lane.member.player != seat || !input.rowShown);
     }
     ShopSession::Inputs inputs{};
     inputs[static_cast<usize>(seat)] = input;
     std::array<s32, 4> focus{-1, -1, -1, -1};
-    pointerInput(inputs, scrolling, &focus, seat);
+    pointerInput(inputs, waiting, &focus, seat);
     input = std::move(inputs[static_cast<usize>(seat)]);
     const auto row = focus[static_cast<usize>(seat)];
     return row < 0 ? std::nullopt : std::optional{static_cast<usize>(row)};
@@ -512,6 +539,10 @@ bool AfterLevelScene::focusOnline(s32 seat, usize row) {
     return m_open && m_session.focus(seat, row);
 }
 
+bool AfterLevelScene::listScrolling(const ShopLane& lane) const {
+    const auto layout = ShopLayout::make(m_session.catalog().items(), lane.cursor, m_font.height());
+    return m_scroll[static_cast<usize>(lane.member.player)] != layout.target;
+}
 Rect AfterLevelScene::laneArea(const ShopLane& lane) const {
     if (m_look != nullptr) {
         return m_look->laneArea(lane.member.player);
@@ -519,9 +550,8 @@ Rect AfterLevelScene::laneArea(const ShopLane& lane) const {
     return {static_cast<f32>(lane.member.player * StatusBoxPainter::kWidth), 0,
             StatusBoxPainter::kWidth, StatusBoxPainter::kY};
 }
-void AfterLevelScene::pointerInput(ShopSession::Inputs& inputs,
-                                   const std::array<bool, 4>& scrolling, std::array<s32, 4>* focus,
-                                   s32 onlyPlayer) {
+void AfterLevelScene::pointerInput(ShopSession::Inputs& inputs, const std::array<bool, 4>& waiting,
+                                   std::array<s32, 4>* focus, s32 onlyPlayer) {
     for (const auto& lane : m_session.lanes()) {
         if (onlyPlayer >= 0 && lane.member.player != onlyPlayer) {
             continue;
@@ -583,10 +613,15 @@ void AfterLevelScene::pointerInput(ShopSession::Inputs& inputs,
             } else {
                 focused = m_session.focus(lane.member.player, hit.row);
             }
-            if (focused && !scrolling[player]) {
+            if (focused && !waiting[player]) {
                 input.back =
                     (rightClick || (input.pointerPressed && hit.action == PointerAction::Sell));
                 input.select = input.pointerPressed && !input.back;
+                // A look that trades sideways draws its right and left: a press on either trades
+                // as they do. Its way out still leaves.
+                input.tradeInPlace = (input.select || input.back) && m_look != nullptr &&
+                                     m_look->tradesSideways() &&
+                                     catalog[hit.row].type != ShopItem::kExit;
             }
             break;
         }
