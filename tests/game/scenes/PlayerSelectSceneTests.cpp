@@ -23,6 +23,7 @@
 #include "FakeRenderDevice.h"
 #include "FakeSoundtracks.h"
 #include "TestSupport.h"
+#include "game/audio/MenuSoundtracks.h"
 #include "game/characters/Party.h"
 #include "game/config/GameConfig.h"
 #include "game/context/GameServices.h"
@@ -424,6 +425,42 @@ TEST_CASE("character selection opened on its own plays the chosen soundtrack's m
     }
     select.close();
     CHECK_FALSE(select.musicPlaying());
+}
+
+TEST_CASE("main menu music the title found would not open is not asked for again by character "
+          "selection",
+          "[select][select-music][assets]") {
+    test::assetOrSkip("audio/SELECT.vbk");
+    test::assetOrSkip("TITLE/textures.ngc");
+    test::FakeRenderDevice device;
+    AudioMixer mixer(48000);
+    SoundPlayer sounds(mixer);
+    Fixture f("select-refused-music");
+    f.config.audio.soundtracks.insert_or_assign(std::string(kDarkLegacySoundtrack), "fake");
+    test::FakeSoundtracks tracks;
+    tracks.titles = {test::FakeSoundtracks::usable("fake")};
+    tracks.refused = "fake";
+    MenuSoundtracks menu(tracks); // as the game gives both screens its soundtracks
+    auto context = f.context(unpackedRoot(), &sounds);
+    context.soundtracks = &menu;
+    TitleScene title;
+    REQUIRE(title.open(device, context));
+    CHECK(title.soundtrackHeard() == kDarkLegacySoundtrack);
+    title.close();
+    mixed(mixer, sounds, kSettleFrames);
+    REQUIRE(sounds.voiceCount() == 0);
+    // Each opening on its own, as from the tower, plays Dark Legacy's without asking again.
+    PlayerSelectScene select;
+    for (s32 opening = 0; opening < 2; ++opening) {
+        CAPTURE(opening);
+        REQUIRE(select.open(device, context, -1));
+        CHECK(select.musicPlaying());
+        CHECK(sounds.voiceCount() == 1);
+        CHECK(mixed(mixer, sounds) == selectMusicAlone(context.unpackedRoot));
+        select.close();
+        mixed(mixer, sounds, kSettleFrames);
+    }
+    CHECK(tracks.opened == std::vector<std::string>{"fake"});
 }
 
 TEST_CASE("the starting player joins and others join on Start", "[game][select][assets]") {

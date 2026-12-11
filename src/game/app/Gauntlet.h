@@ -33,6 +33,7 @@
 #include "game/app/LevelDebugOverlay.h"
 #include "game/app/OnlineRun.h"
 #include "game/audio/LevelSoundtracks.h"
+#include "game/audio/MenuSoundtracks.h"
 #include "game/audio/MusicDuck.h"
 #include "game/camera/FreeCamera.h"
 #include "game/characters/CharacterSave.h"
@@ -406,6 +407,9 @@ private:
     ShopRouting m_shopStyles{*this};              ///< outlives every menu and shop that asks it
     TitleBackdropRouting m_titleBackdrops{*this}; ///< outlives every title and menu that asks it
     SoundtrackRouting m_soundtracks{*this};       ///< outlives every menu and scene that asks it
+    /** m_soundtracks as the title and character selection ask them: main menu music that would
+     * not open is asked for by neither again while the game runs. */
+    MenuSoundtracks m_menuSoundtracks{m_soundtracks};
     PartyRouting m_partyStore{*this};
     SettingsRouting m_liveSettings{*this}; ///< outlives the title and pause menus that edit it
     LabelRouting m_controlLabels{*this};   ///< outlives every screen that shows a prompt

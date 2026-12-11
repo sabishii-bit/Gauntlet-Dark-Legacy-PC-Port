@@ -1,8 +1,6 @@
 #pragma once
 
 #include <filesystem>
-#include <functional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -134,9 +132,6 @@ private:
     SoundSet m_commonSounds;
     SoundSet m_selectSounds;
     MenuMusic m_music; ///< Dark Legacy's music beside every other soundtrack's main menu music
-    /** The soundtracks whose main menu music would not open: not asked again while the game
-     * runs. */
-    std::set<std::string, std::less<>> m_refusedTracks;
     BitmapFont m_font32;
     TextPainter m_text;
     Canvas m_canvas;

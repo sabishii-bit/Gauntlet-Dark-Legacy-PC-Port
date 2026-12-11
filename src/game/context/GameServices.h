@@ -34,7 +34,8 @@ struct GameServices {
     /** The backgrounds the title may be drawn on besides Dark Legacy's; none without. */
     TitleBackdrops* titleBackdrops = nullptr;
     /** The soundtracks the title's and character selection's music may come from besides Dark
-     * Legacy's; none without. */
+     * Legacy's, the game's remembering for both what would not open (MenuSoundtracks); none
+     * without. */
     LevelSoundtracks* soundtracks = nullptr;
     std::filesystem::path unpackedRoot;
 

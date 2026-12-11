@@ -24,6 +24,7 @@
 #include "FakeTitleBackdrops.h"
 #include "LogCapture.h"
 #include "TestSupport.h"
+#include "game/audio/MenuSoundtracks.h"
 #include "game/config/GameConfig.h"
 #include "game/context/GameServices.h"
 #include "game/hud/ScriptedControlLabels.h"
@@ -832,14 +833,16 @@ constexpr f32 kTone = 0.25f;          ///< how loud the test's soundtracks' musi
 constexpr usize kSettleFrames = 1000; ///< past a gain ramp, and a stopped voice's fade, at 48 kHz
 constexpr usize kListenFrames = 4800; ///< what a test listens to at a time
 
-/** A title with sound whose soundtracks are the test's own: `fake`'s main menu music can be
- * heard, `absent` is not installed and `trackless` has none. Skips without the game data. */
+/** A title with sound whose soundtracks are the test's own, reached as the game reaches its own
+ * (MenuSoundtracks): `fake`'s main menu music can be heard, `absent` is not installed and
+ * `trackless` has none. Skips without the game data. */
 struct MusicFixture {
     Fixture base;
     test::FakeRenderDevice device;
     AudioMixer mixer{48000};
     SoundPlayer player{mixer};
     test::FakeSoundtracks tracks;
+    MenuSoundtracks menu{tracks};
     GameServices context;
 
     explicit MusicFixture(std::string_view chosen = kDarkLegacySoundtrack) {
@@ -847,7 +850,7 @@ struct MusicFixture {
         test::assetOrSkip("audio/COMMON.vbk");
         choose(chosen);
         context = base.context(&player);
-        context.soundtracks = &tracks;
+        context.soundtracks = &menu;
         tracks.tone = kTone;
         tracks.titles = {
             test::FakeSoundtracks::usable("fake"),
@@ -975,6 +978,32 @@ TEST_CASE("music that will not open leaves Dark Legacy's heard and is not asked 
     CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
     // The choice is kept.
     CHECK(title.base.config.audio.soundtrackFor(kDarkLegacySoundtrack) == "fake");
+}
+
+TEST_CASE("music whose opening throws is told of once, leaves Dark Legacy's heard and is not asked "
+          "for again when the title reopens",
+          "[game][title][title-music][assets]") {
+    MusicFixture title("fake");
+    title.tracks.throwing = "fake";
+    TitleScene scene;
+    bool opened = false;
+    const auto first = test::logWhile([&] { opened = scene.open(title.device, title.context); });
+    REQUIRE(opened);
+    CHECK(first.failure == nullptr);
+    CHECK(std::ranges::count_if(first.warnings, [](const std::string& warning) {
+              return warning.contains("fake main menu music");
+          }) == 1);
+    CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
+    CHECK(title.player.voiceCount() == 1);
+    scene.close();
+    const auto again = test::logWhile([&] { opened = scene.open(title.device, title.context); });
+    REQUIRE(opened);
+    CHECK(again.failure == nullptr);
+    CHECK(std::ranges::none_of(again.warnings, [](const std::string& warning) {
+        return warning.contains("fake main menu music");
+    }));
+    CHECK(title.tracks.opened == std::vector<std::string>{"fake"});
+    CHECK(scene.soundtrackHeard() == kDarkLegacySoundtrack);
 }
 
 TEST_CASE("each opening of the title starts every soundtrack's music again, and closing it stops "

@@ -372,6 +372,7 @@ add_executable(tests
     game/level/LevelMusicTests.cpp
     game/audio/LevelSoundscapeTests.cpp
     game/audio/MenuMusicTests.cpp
+    game/audio/MenuSoundtracksTests.cpp
     game/audio/VoiceQueueTests.cpp
     game/tower/HintMenuTests.cpp
     game/level/CodePlacedSpecialsTests.cpp

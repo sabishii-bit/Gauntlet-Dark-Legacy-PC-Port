@@ -267,7 +267,9 @@ std::vector<MenuMusic::Track> TitleScene::openSoundtracks() {
     }
     try {
         for (SoundtrackOffer& offer : soundtracks->titleOffers()) {
-            if (!offer.usable() || m_refusedTracks.contains(offer.id)) {
+            // Music that would not open is offered without its track from then on
+            // (MenuSoundtracks), so an attract loop left running asks for it no more.
+            if (!offer.usable()) {
                 continue;
             }
             std::shared_ptr<StreamSource> stream;
@@ -276,12 +278,9 @@ std::vector<MenuMusic::Track> TitleScene::openSoundtracks() {
             } catch (const std::exception& e) {
                 log::warn("Title screen: the {} main menu music: {}", offer.id, e.what());
             }
-            if (stream == nullptr) {
-                // Its opener has said why; an attract loop left running asks it no more.
-                m_refusedTracks.insert(offer.id);
-                continue;
+            if (stream != nullptr) {
+                tracks.push_back({.id = std::move(offer.id), .stream = std::move(stream)});
             }
-            tracks.push_back({.id = std::move(offer.id), .stream = std::move(stream)});
         }
     } catch (const std::exception& e) {
         log::warn("Title screen: the soundtracks' main menu music could not be looked for: {}",
