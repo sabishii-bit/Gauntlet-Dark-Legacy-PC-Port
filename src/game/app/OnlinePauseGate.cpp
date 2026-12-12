@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <limits>
 
+#include "game/menu/PauseMenu.h"
+
 namespace gdl::game {
 
 std::optional<OnlinePauseGate::Opening> OnlinePauseGate::open(std::span<const Slot> slots,
@@ -60,6 +62,12 @@ OnlinePauseGate::Closing OnlinePauseGate::closing(bool playing, s32 hintOwner, u
         return Closing::Burns;
     }
     return Closing::Stays;
+}
+
+PauseOutcome OnlinePauseGate::leaveOnEnd(PauseOutcome leaving) {
+    return leaving == PauseOutcome::Title || leaving == PauseOutcome::Desktop
+               ? leaving
+               : PauseOutcome::Running;
 }
 
 } // namespace gdl::game

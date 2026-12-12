@@ -6,6 +6,7 @@
 #include "engine/core/Types.h"
 
 namespace gdl::game {
+enum class PauseOutcome : u8;
 
 /** Who this machine's online menu opens for and when it must close. The game goes on under it
  * for everyone, this machine's other players included: only the player who opened it stops. */
@@ -40,6 +41,10 @@ public:
      * they are handed back) must close: at once when the game is no longer `playing`, by
      * burning away when one of those seats has come to work Sumner's scroll. */
     static Closing closing(bool playing, s32 hintOwner, u32 heldSeats);
+    /** The way out a menu closed by the game's end still takes: the main menu or the desktop
+     * its player chose (`leaving`, as it burns away), since the end only cuts the burn short;
+     * Running for any other close. */
+    static PauseOutcome leaveOnEnd(PauseOutcome leaving);
 };
 
 } // namespace gdl::game

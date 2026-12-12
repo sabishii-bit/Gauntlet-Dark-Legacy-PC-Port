@@ -109,22 +109,27 @@ bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) 
             heldSeats |= 1U << *seat;
         }
     }
+    auto outcome = PauseOutcome::Running;
     switch (OnlinePauseGate::closing(m_online->playing(), m_online->hintScrollSeat(), heldSeats)) {
     case OnlinePauseGate::Closing::Now:
+        // A way out chosen as the scroll burns is still taken; the end only cuts the burn short.
+        outcome = OnlinePauseGate::leaveOnEnd(m_pause.leaving());
         releaseOnlineMenu();
         m_pause.close();
-        return false;
+        break;
     case OnlinePauseGate::Closing::Burns: m_pause.resume(); break;
     case OnlinePauseGate::Closing::Stays: break;
     }
-    m_pause.setSaveAvailable(m_online->hasCompletedProgress());
-    m_pause.followLevel(m_online->consoleWorld());
-    const auto outcome =
-        m_pause.update(deltaSeconds, sceneInput.onlinePause(ui.scrollOwner, ui.scrollPoints));
-    // The controls come back as the scroll starts burning away, not 42 ticks later; the
-    // game keeps them still until every button on them is up.
-    if (m_pause.leaving() == PauseOutcome::Resume) {
-        releaseOnlineMenu();
+    if (m_pause.isOpen()) {
+        m_pause.setSaveAvailable(m_online->hasCompletedProgress());
+        m_pause.followLevel(m_online->consoleWorld());
+        outcome =
+            m_pause.update(deltaSeconds, sceneInput.onlinePause(ui.scrollOwner, ui.scrollPoints));
+        // The controls come back as the scroll starts burning away, not 42 ticks later; the
+        // game keeps them still until every button on them is up.
+        if (m_pause.leaving() == PauseOutcome::Resume) {
+            releaseOnlineMenu();
+        }
     }
     switch (outcome) {
     case PauseOutcome::SaveProgress:

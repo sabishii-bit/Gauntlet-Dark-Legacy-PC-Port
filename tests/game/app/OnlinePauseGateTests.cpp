@@ -6,11 +6,13 @@
 #include "engine/core/Types.h"
 
 #include "game/app/OnlinePauseGate.h"
+#include "game/menu/PauseMenu.h"
 
 namespace {
 
 using namespace gdl;
 using gdl::game::OnlinePauseGate;
+using gdl::game::PauseOutcome;
 using Slot = OnlinePauseGate::Slot;
 using Opening = OnlinePauseGate::Opening;
 using Closing = OnlinePauseGate::Closing;
@@ -85,6 +87,18 @@ TEST_CASE("an online menu closes at once when the game ends, and burns away for 
     // Another seat, played on, works it; or the controls are already handed back.
     CHECK(OnlinePauseGate::closing(true, 3, 0b10) == Closing::Stays);
     CHECK(OnlinePauseGate::closing(true, 1, 0) == Closing::Stays);
+}
+
+TEST_CASE("a way out chosen on the online menu is still taken when the game ends under its burn",
+          "[netplay][online-pause]") {
+    // The host leaving or the game finishing while the scroll burns for the main menu or the
+    // desktop closes it at once; the player still goes where they chose.
+    CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::Title) == PauseOutcome::Title);
+    CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::Desktop) == PauseOutcome::Desktop);
+    // A resume, or nothing chosen, leaves for nowhere: the game's own end page shows.
+    CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::Resume) == PauseOutcome::Running);
+    CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::Running) == PauseOutcome::Running);
+    CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::SaveProgress) == PauseOutcome::Running);
 }
 
 } // namespace
