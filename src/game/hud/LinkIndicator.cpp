@@ -40,17 +40,18 @@ u32 LinkIndicator::lit(LinkQuality quality) {
     return 0;
 }
 
-Vec2 LinkIndicator::size() {
-    return {kBars * kBarWidth + (kBars - 1) * kBarGap, kShortestBar + (kBars - 1) * kBarStep};
+Vec2 LinkIndicator::size(f32 scale) {
+    return Vec2{kBars * kBarWidth + (kBars - 1) * kBarGap, kShortestBar + (kBars - 1) * kBarStep} *
+           scale;
 }
 
-void LinkIndicator::draw(Canvas& canvas, const Vec2& origin, LinkQuality quality) {
-    const f32 bottom = origin.y + size().y;
+void LinkIndicator::draw(Canvas& canvas, const Vec2& origin, LinkQuality quality, f32 scale) {
+    const f32 bottom = origin.y + size(scale).y;
     const u32 lit = LinkIndicator::lit(quality);
     for (u32 bar = 0; bar < kBars; ++bar) {
-        const f32 height = kShortestBar + static_cast<f32>(bar) * kBarStep;
-        canvas.fill({origin.x + static_cast<f32>(bar) * (kBarWidth + kBarGap), bottom - height,
-                     kBarWidth, height},
+        const f32 height = (kShortestBar + static_cast<f32>(bar) * kBarStep) * scale;
+        canvas.fill({origin.x + static_cast<f32>(bar) * (kBarWidth + kBarGap) * scale,
+                     bottom - height, kBarWidth * scale, height},
                     bar < lit ? color(quality) : unlit());
     }
 }

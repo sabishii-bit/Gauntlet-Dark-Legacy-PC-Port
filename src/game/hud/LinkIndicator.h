@@ -26,9 +26,10 @@ public:
     static Color unlit();
     /** How many bars a quality lights, from the shortest up. */
     static u32 lit(LinkQuality quality);
-    /** The mark's size on screen. */
-    static Vec2 size();
-    /** Draws the mark with its top-left corner at `origin`; the bars stand on its bottom. */
-    static void draw(Canvas& canvas, const Vec2& origin, LinkQuality quality);
+    /** The mark's size on screen, drawn `scale` times its natural size. */
+    static Vec2 size(f32 scale = 1);
+    /** Draws the mark `scale` times its natural size with its top-left corner at `origin`;
+     * the bars stand on its bottom. */
+    static void draw(Canvas& canvas, const Vec2& origin, LinkQuality quality, f32 scale = 1);
 };
 } // namespace gdl::game
