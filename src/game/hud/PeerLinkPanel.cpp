@@ -21,23 +21,23 @@ f32 PeerLinkPanel::windowWidth(Extent2D extent) {
                : kWindowRows * static_cast<f32>(extent.width) / static_cast<f32>(extent.height);
 }
 
-f32 PeerLinkPanel::boxWidth(std::span<const Measure> rows) {
+f32 PeerLinkPanel::boxWidth(std::span<const Measure> rows, f32 figureRoom) {
     const f32 mark = LinkIndicator::size(kMarkScale).x;
     f32 inner = 0;
     for (const auto& row : rows) {
-        inner = std::max({inner, row.name, mark + kMarkGap + row.figure});
+        inner = std::max({inner, row.name, mark + kMarkGap + std::max(row.figure, figureRoom)});
     }
     return inner + 2 * kPadding;
 }
 
 std::vector<PeerLinkPanel::Box> PeerLinkPanel::layout(std::span<const Measure> rows,
-                                                      Extent2D extent) {
+                                                      Extent2D extent, f32 figureRoom) {
     std::vector<Box> boxes;
     const f32 width = windowWidth(extent);
     if (rows.empty() || width <= 0) {
         return boxes;
     }
-    const f32 boxWidth = PeerLinkPanel::boxWidth(rows);
+    const f32 boxWidth = PeerLinkPanel::boxWidth(rows, figureRoom);
     const f32 left = width - kMargin - boxWidth;
     const Vec2 mark = LinkIndicator::size(kMarkScale);
     for (usize index = 0; index < rows.size(); ++index) {
@@ -71,15 +71,33 @@ void PeerLinkPanel::rasterize(RenderDevice& device, Text& text, std::string line
     }
 }
 
+f32 PeerLinkPanel::drawnWidth(u32 width, u32 height) {
+    return height == 0 ? 0 : kLineHeight * static_cast<f32>(width) / static_cast<f32>(height);
+}
+
 f32 PeerLinkPanel::widthOf(const Text& text) {
-    if (text.texture == nullptr || text.texture->height() == 0) {
-        return 0;
+    return text.texture == nullptr ? 0 : drawnWidth(text.texture->width(), text.texture->height());
+}
+
+f32 PeerLinkPanel::widestFigure() {
+    // The system fonts' digits are all one width, so the slowest figure is the widest of its
+    // length.
+    f32 widest = 0;
+    for (const s32 pingMs : {kWidestPingMs, -1}) {
+        try {
+            const auto image = rasterizeSystemText(figure(pingMs), kTextPixels);
+            widest = std::max(widest, drawnWidth(image.width, image.height));
+        } catch (const std::exception& error) {
+            log::warn("Connection box text: {}", error.what());
+        }
     }
-    return kLineHeight * static_cast<f32>(text.texture->width()) /
-           static_cast<f32>(text.texture->height());
+    return widest;
 }
 
 void PeerLinkPanel::update(RenderDevice& device, std::span<const Row> rows) {
+    if (!m_figureRoom && !rows.empty()) {
+        m_figureRoom = widestFigure();
+    }
     m_rows.assign(rows.begin(), rows.end());
     m_names.resize(rows.size());
     m_figures.resize(rows.size());
@@ -105,11 +123,11 @@ std::vector<PeerLinkPanel::Measure> PeerLinkPanel::measures() const {
 }
 
 f32 PeerLinkPanel::inset() const {
-    return m_rows.empty() ? 0 : kMargin + boxWidth(measures());
+    return m_rows.empty() ? 0 : kMargin + boxWidth(measures(), figureRoom());
 }
 
 void PeerLinkPanel::render(RenderDevice& device, Extent2D extent) const {
-    const auto boxes = layout(measures(), extent);
+    const auto boxes = layout(measures(), extent, figureRoom());
     if (boxes.empty()) {
         return;
     }

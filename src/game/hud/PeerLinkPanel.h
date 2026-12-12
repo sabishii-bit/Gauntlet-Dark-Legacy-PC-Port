@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -53,6 +54,9 @@ public:
     static constexpr f32 kMarkGap = 2; ///< between the mark and the figure
     static constexpr u32 kTextPixels = 28;
     static constexpr Color kBackdrop = Color::rgba(0, 0, 0, 160);
+    /** The slowest round trip whose figure the boxes keep room for, so that they stand still
+     * as figures change; a link of a second or more widens them. */
+    static constexpr s32 kWidestPingMs = 999;
 
     PeerLinkPanel() = default;
     ~PeerLinkPanel() = default;
@@ -62,14 +66,18 @@ public:
     static std::string figure(s32 pingMs);
     /** The window space's width for `extent`; 0 for an empty extent. */
     static f32 windowWidth(Extent2D extent);
-    /** One box per measured row, top to bottom, all as wide as the widest needs, against the
-     * right edge of a window of `extent`. */
-    static std::vector<Box> layout(std::span<const Measure> rows, Extent2D extent);
+    /** One box per measured row, top to bottom, all as wide as the widest needs, a figure as
+     * wide as `figureRoom` at the least, against the right edge of a window of `extent`. */
+    static std::vector<Box> layout(std::span<const Measure> rows, Extent2D extent,
+                                   f32 figureRoom = 0);
 
     /** Keeps `rows` for drawing, rasterizing only the names and figures that changed. */
     void update(RenderDevice& device, std::span<const Row> rows);
     void clear();
     const std::vector<Row>& rows() const { return m_rows; }
+    /** How wide the widest figure a box keeps room for is drawn, `kWidestPingMs`'s or the
+     * unknown one's, in window units; measured with the first rows, 0 before. */
+    f32 figureRoom() const { return m_figureRoom.value_or(0); }
     /** How far the stack reaches in from the window's right edge, its margin included, in
      * window units; 0 while there is nothing to draw. */
     f32 inset() const;
@@ -81,13 +89,19 @@ private:
         std::unique_ptr<Texture> texture;
     };
     static void rasterize(RenderDevice& device, Text& text, std::string line);
+    /** How wide a line rasterized `width` by `height` pixels is drawn, in window units. */
+    static f32 drawnWidth(u32 width, u32 height);
     static f32 widthOf(const Text& text);
-    /** Every box's width: the widest row's name, or mark and figure, and the padding. */
-    static f32 boxWidth(std::span<const Measure> rows);
+    /** The widest of the figures a box keeps room for, as drawn; 0 without a system font. */
+    static f32 widestFigure();
+    /** Every box's width: the widest row's name, or mark and figure (as wide as `figureRoom`
+     * at the least), and the padding. */
+    static f32 boxWidth(std::span<const Measure> rows, f32 figureRoom);
     std::vector<Measure> measures() const;
 
     std::vector<Row> m_rows;
     std::vector<Text> m_names;
     std::vector<Text> m_figures;
+    std::optional<f32> m_figureRoom; ///< measured once, with the first rows
 };
 } // namespace gdl::game

@@ -165,3 +165,46 @@ TEST_CASE("a connection box names its player in their colour over the mark and t
     panel.render(device, {1920, 1080});
     CHECK(device.draws.empty());
 }
+
+TEST_CASE("connection boxes keep their width as the figures change", "[hud][peer-links]") {
+    // A box keeps room for the widest figure; each figure is drawn at its own width in it.
+    constexpr f32 kRoom = 40;
+    const f32 mark = LinkIndicator::size(PeerLinkPanel::kMarkScale).x;
+    const auto boxes = PeerLinkPanel::layout(kMeasures, {1920, 1080}, kRoom);
+    REQUIRE(boxes.size() == kMeasures.size());
+    for (usize index = 0; index < boxes.size(); ++index) {
+        CAPTURE(index);
+        CHECK(boxes[index].area.width ==
+              Approx(mark + PeerLinkPanel::kMarkGap + kRoom + 2 * PeerLinkPanel::kPadding));
+        CHECK(boxes[index].figure.width == kMeasures[index].figure);
+    }
+    // A name wider than that still widens them.
+    const std::array wide{Measure{90, 10}};
+    CHECK(PeerLinkPanel::layout(wide, {1920, 1080}, kRoom).front().area.width ==
+          Approx(90 + 2 * PeerLinkPanel::kPadding));
+
+    // On screen, with a short name, so that the figure decides the width: a ping crossing
+    // 100 ms, going unknown, or any figure up to the slowest kept room for moves nothing.
+    test::FakeRenderDevice device;
+    PeerLinkPanel panel;
+    CHECK(panel.figureRoom() == 0);
+    const auto insetAt = [&](s32 pingMs) {
+        const std::array rows{Row{"AL", kRed, pingMs}};
+        panel.update(device, rows);
+        return panel.inset();
+    };
+    const f32 inset = insetAt(24);
+    REQUIRE(panel.figureRoom() > 0);
+    const f32 right = PeerLinkPanel::windowWidth({1920, 1080}) - PeerLinkPanel::kMargin;
+    for (const s32 pingMs : {7, 99, 100, 168, 236, 480, 888, PeerLinkPanel::kWidestPingMs, -1}) {
+        CAPTURE(pingMs);
+        CHECK(insetAt(pingMs) == inset);
+        device.draws.clear();
+        panel.render(device, {1920, 1080});
+        REQUIRE_FALSE(device.draws.empty());
+        for (const auto& draw : device.draws) {
+            CHECK(test::minCorner(draw).x >= right + PeerLinkPanel::kMargin - inset - 0.001f);
+            CHECK(test::maxCorner(draw).x <= right + 0.001f);
+        }
+    }
+}
