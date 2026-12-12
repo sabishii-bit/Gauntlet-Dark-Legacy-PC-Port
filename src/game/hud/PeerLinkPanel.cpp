@@ -52,6 +52,16 @@ std::vector<PeerLinkPanel::Box> PeerLinkPanel::layout(std::span<const Measure> r
     return boxes;
 }
 
+bool PeerLinkPanel::shows(f32 inset, Extent2D extent, Vec2 picture, bool scrollOver) {
+    if (!scrollOver || inset <= 0 || extent.isZero() || picture.x <= 0 || picture.y <= 0) {
+        return true;
+    }
+    const auto height = static_cast<f32>(extent.height);
+    const Letterbox fit = fitFrame(picture.x, picture.y, static_cast<f32>(extent.width), height);
+    const f32 pictureRight = (fit.offsetX + picture.x * fit.scale) * kWindowRows / height;
+    return windowWidth(extent) - inset >= pictureRight;
+}
+
 void PeerLinkPanel::rasterize(RenderDevice& device, Text& text, std::string line) {
     if (text.line == line && (text.texture != nullptr || line.empty())) {
         return;

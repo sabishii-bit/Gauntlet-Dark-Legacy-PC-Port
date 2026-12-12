@@ -208,3 +208,37 @@ TEST_CASE("connection boxes keep their width as the figures change", "[hud][peer
         }
     }
 }
+
+TEST_CASE("connection boxes give way to a scroll over the picture where no margin holds them",
+          "[hud][peer-links]") {
+    const Vec2 picture{640, 448};
+    constexpr f32 kInset = 40; // about the stack of a box with a three-figure ping
+    const std::array windows{Extent2D{1280, 896}, Extent2D{1024, 768}, Extent2D{1920, 1200},
+                             Extent2D{1920, 1080}, Extent2D{2560, 1080}};
+    // With nothing over the picture they stand at the right edge of every window.
+    for (const Extent2D extent : windows) {
+        CAPTURE(extent.width, extent.height);
+        CHECK(PeerLinkPanel::shows(kInset, extent, picture, false));
+    }
+    // Under a scroll the default window, 4:3 and 16:10 have no margin wide enough; the
+    // wide windows keep them beside the picture.
+    CHECK_FALSE(PeerLinkPanel::shows(kInset, {1280, 896}, picture, true));
+    CHECK_FALSE(PeerLinkPanel::shows(kInset, {1024, 768}, picture, true));
+    CHECK_FALSE(PeerLinkPanel::shows(kInset, {1920, 1200}, picture, true));
+    CHECK(PeerLinkPanel::shows(kInset, {1920, 1080}, picture, true));
+    CHECK(PeerLinkPanel::shows(kInset, {2560, 1080}, picture, true));
+    // It is the stack's width against the margin: 16:10 leaves about 33 units.
+    CHECK(PeerLinkPanel::shows(30, {1920, 1200}, picture, true));
+    CHECK_FALSE(PeerLinkPanel::shows(36, {1920, 1200}, picture, true));
+
+    // A real stack fits beside the picture on a 16:9 window and covers it on the default one.
+    test::FakeRenderDevice device;
+    PeerLinkPanel panel;
+    const std::array rows{Row{"WILLOW", kRed, 24}, Row{"MERLIN", kBlue, 95},
+                          Row{"ROBIN", kRed, 168}};
+    panel.update(device, rows);
+    REQUIRE(panel.inset() > PeerLinkPanel::kMargin);
+    CHECK(PeerLinkPanel::shows(panel.inset(), {1920, 1080}, picture, true));
+    CHECK_FALSE(PeerLinkPanel::shows(panel.inset(), {1280, 896}, picture, true));
+    CHECK(PeerLinkPanel::shows(panel.inset(), {1280, 896}, picture, false));
+}

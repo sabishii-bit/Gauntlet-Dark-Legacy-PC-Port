@@ -27,6 +27,7 @@
 #include "game/characters/AutoSave.h"
 #include "game/config/ControlProfiles.h"
 #include "game/enemies/Enemies.h"
+#include "game/hud/PeerLinkPanel.h"
 #include "game/party/PlayInputReader.h"
 #include "game/rollback/ConsoleAction.h"
 #include "game/scenes/ConsoleTravel.h"
@@ -1453,11 +1454,18 @@ void Gauntlet::onRender(RenderDevice& device) {
         m_levelDebug.render(device, device.framebufferExtent(), levelDebugLines());
     }
     // The other players' connection boxes stand against the window's right edge, and the rune
-    // steps left of them.
+    // steps left of them. A scroll open over the picture, the menu's or Sumner's, keeps them
+    // only where the margin beside the picture holds them.
     f32 linksInset = 0;
     if (m_online && m_online->playing() && !m_hudHidden) {
-        m_online->renderLinks(device, device.framebufferExtent());
-        linksInset = m_online->linksInset();
+        const auto extent = device.framebufferExtent();
+        const Vec2 picture{static_cast<f32>(m_config.display.frameWidth),
+                           static_cast<f32>(m_config.display.frameHeight)};
+        const bool scrollOver = m_pause.isOpen() || m_online->hintScrollSeat() >= 0;
+        if (PeerLinkPanel::shows(m_online->linksInset(), extent, picture, scrollOver)) {
+            m_online->renderLinks(device, extent);
+            linksInset = m_online->linksInset();
+        }
     }
     if (!m_hudHidden) {
         m_autoSaveIcon.render(device, device.framebufferExtent(), linksInset);

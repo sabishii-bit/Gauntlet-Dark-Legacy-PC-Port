@@ -70,6 +70,11 @@ public:
      * wide as `figureRoom` at the least, against the right edge of a window of `extent`. */
     static std::vector<Box> layout(std::span<const Measure> rows, Extent2D extent,
                                    f32 figureRoom = 0);
+    /** Whether a stack reaching `inset` in from the right edge of a window of `extent` is
+     * drawn: always while nothing covers the picture, a frame `picture` units big letterboxed
+     * into the window; while a scroll lies open over the picture, only where the margin beside
+     * it holds the stack, so that the boxes never cover the scroll. */
+    static bool shows(f32 inset, Extent2D extent, Vec2 picture, bool scrollOver);
 
     /** Keeps `rows` for drawing, rasterizing only the names and figures that changed. */
     void update(RenderDevice& device, std::span<const Row> rows);
