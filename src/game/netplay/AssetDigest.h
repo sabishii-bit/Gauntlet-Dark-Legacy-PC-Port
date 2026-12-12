@@ -3,8 +3,14 @@
 #include <filesystem>
 #include <stop_token>
 #include <string>
+#include <string_view>
 
 namespace gdl::game {
+/** The framing tag that opens the digest's hash. */
+constexpr std::string_view kNativeTreeFormat = "gdl-native-tree-v1";
+/** The framing tag that opens the stamps' hash. */
+constexpr std::string_view kNativeStampsFormat = "gdl-native-stamps-v1";
+
 /** Canonical native-tree digest shared with the development harness. Throws on ambiguity,
  * links, mutation or cancellation. Run on a worker, never on the frame thread. */
 std::string assetDigest(const std::filesystem::path& root, const std::stop_token& stop = {});

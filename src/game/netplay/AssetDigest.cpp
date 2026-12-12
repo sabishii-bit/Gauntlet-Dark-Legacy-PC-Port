@@ -26,8 +26,6 @@
 
 namespace gdl::game {
 namespace {
-constexpr std::string_view kTreeTag = "gdl-native-tree-v1";
-constexpr std::string_view kStampsTag = "gdl-native-stamps-v1";
 constexpr usize kReadChunk = usize{1024} * 1024;
 void number(Sha256& hash, u64 value, usize width) {
     std::array<u8, 8> bytes{};
@@ -120,9 +118,9 @@ void addStamp(Sha256& stamps, std::string_view name, const FileStamp& file) {
 HashedNativeTree nativeTreeDigest(const std::filesystem::path& root, const std::stop_token& stop) {
     const auto files = nativeTreeFiles(root, stop);
     Sha256 digest;
-    tag(digest, kTreeTag);
+    tag(digest, kNativeTreeFormat);
     Sha256 stamps;
-    tag(stamps, kStampsTag);
+    tag(stamps, kNativeStampsFormat);
     std::vector<u8> buffer(kReadChunk);
     for (const auto& [name, path] : files) {
         check(stop);
@@ -153,7 +151,7 @@ std::string assetDigest(const std::filesystem::path& root, const std::stop_token
 std::string assetStamps(const std::filesystem::path& root, const std::stop_token& stop) {
     const auto files = nativeTreeFiles(root, stop);
     Sha256 stamps;
-    tag(stamps, kStampsTag);
+    tag(stamps, kNativeStampsFormat);
     for (const auto& [name, path] : files) {
         check(stop);
         addStamp(stamps, name, stamp(path));

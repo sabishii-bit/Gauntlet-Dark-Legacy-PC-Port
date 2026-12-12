@@ -809,7 +809,8 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeCampaignTransportTests.cpp)
     # Fast, asset-free native adapter and room checks, separate from GPU fixtures.
     add_executable(netplaytests engine/net/SessionTransportTests.cpp
-        engine/io/Sha256Tests.cpp game/netplay/AssetDigestTests.cpp game/online/NetplayMenuTests.cpp
+        engine/io/Sha256Tests.cpp game/netplay/AssetDigestTests.cpp
+        game/netplay/NativeTreeCheckTests.cpp game/online/NetplayMenuTests.cpp
         game/netplay/HostedRoomTests.cpp game/netplay/OnlineSessionTests.cpp
         game/app/CommandLineTests.cpp)
     target_link_libraries(netplaytests PRIVATE gdl::game gdl::engine_net Catch2::Catch2WithMain)
@@ -1074,6 +1075,7 @@ if(GDL_ENABLE_NETPLAY)
     set_target_properties(simulationtests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
 endif()
 target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestTests.cpp
+    game/netplay/NativeTreeCheckTests.cpp
     game/scenes/PlaySceneLocalRewindTests.cpp
     game/scenes/PlaySceneConsoleTests.cpp
     game/scenes/ConsoleStageTests.cpp

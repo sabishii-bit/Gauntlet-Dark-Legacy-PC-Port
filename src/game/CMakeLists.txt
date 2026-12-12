@@ -15,6 +15,7 @@
 # attract flow). A module includes only those below it; app owns the input boundary.
 add_library(game STATIC
     netplay/AssetDigest.cpp
+    netplay/NativeTreeCheck.cpp
     online/NetplayMenu.cpp
     netplay/HostedRoom.cpp
     rollback/InputCommand.cpp
