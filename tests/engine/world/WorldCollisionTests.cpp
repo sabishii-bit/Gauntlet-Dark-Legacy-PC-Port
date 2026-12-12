@@ -1,7 +1,10 @@
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <filesystem>
+#include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -15,6 +18,7 @@
 #include "engine/world/WorldCollision.h"
 
 #include "TestSupport.h"
+#include "formats/WorldFile.h"
 
 namespace {
 
@@ -998,6 +1002,120 @@ TEST_CASE("collision files load their world-space triangles, skipping decoration
     REQUIRE_FALSE(collision.load(dir, layout));
     REQUIRE_FALSE(collision.loaded());
     REQUIRE_FALSE(collision.load(test::scratchDirectory("world-collision-none"), layout));
+}
+
+TEST_CASE("a level's body fences hold bodies back and let weapons through unless floor-flagged",
+          "[world][collision][body-fence]") {
+    const auto dir = test::scratchDirectory("world-collision-fences");
+    writeTextFile(dir / "world.json", R"({
+  "objects": [
+    {"name": "FENCE", "position": [0, 0, 0], "flags": 258, "next": 1},
+    {"name": "FLOORFENCE", "position": [0, 0, 0], "flags": 262, "next": -1}
+  ],
+  "locators": []
+})");
+    // A 0x102 fence along x = 5 facing -x, and a 0x106 one along x = -5 facing +x.
+    writeTextFile(dir / "collision.json", R"({
+  "objects": [
+    {"object": 0, "normals": [-1, 0, 0, -1, 0, 0],
+     "vertices": [5, 0, -10, 5, 3, -10, 5, 3, 10, 5, 0, -10, 5, 3, 10, 5, 0, 10]},
+    {"object": 1, "normals": [1, 0, 0, 1, 0, 0],
+     "vertices": [-5, 0, -10, -5, 3, 10, -5, 3, -10, -5, 0, -10, -5, 0, 10, -5, 3, 10]}
+  ]
+})");
+    WorldLayout layout;
+    REQUIRE(layout.load(dir));
+    WorldCollision collision;
+    REQUIRE(collision.load(dir, layout));
+    const auto pushed = [&](const Vec3& at, u32 mask) {
+        return collision.resolveWalls(at, 0.5f, 0.2f, 2.8f, nullptr, std::nullopt,
+                                      WorldCollision::WallPush::All, mask) != at;
+    };
+    const Vec3 fence{4.8f, 0, 1};
+    const Vec3 floorFence{-4.8f, 0, 1};
+    CHECK(pushed(fence, WorldCollision::kWallQueryFlags));
+    CHECK_FALSE(pushed(fence, WorldCollision::kMissileQueryFlags));
+    CHECK(pushed(floorFence, WorldCollision::kWallQueryFlags));
+    CHECK(pushed(floorFence, WorldCollision::kMissileQueryFlags));
+}
+
+TEST_CASE("Dark Legacy's body fences stop weapons only where floor-flagged, from the level's start",
+          "[world][collision][assets][body-fence]") {
+    struct Fence {
+        std::string_view level;
+        usize object;
+        std::string_view name;
+        u32 authored;
+        bool weaponsPass;
+    };
+    // From a sweep of every level: fences flagged 0x102 (0x8102 on the tower's battlements,
+    // 0x1003102 on Spire's drawn trap panels) that shots stopped on until the level start
+    // opened them; pure 0x100 fences shots already passed (Mountain Cavern's lava ledge);
+    // and Tree's lookout rail, 0x1003106, still a barrier for weapons through its 0x4.
+    constexpr std::array kFences{
+        Fence{"LEVELS/LEVELJ4/WORLDS.PS2", 693, "J4#19", 0x102, true},
+        Fence{"LEVELS/LEVELJ4/WORLDS.PS2", 694, "J4FENCE_PART2", 0x100, true},
+        Fence{"LEVELS/LEVELA4/WORLDS.PS2", 1129, "A4#08", 0x102, true},
+        Fence{"LEVELS/LEVELC2/WORLDS.PS2", 1224, "C2#74", 0x102, true},
+        Fence{"LEVELS/LEVELD4/WORLDS.PS2", 1449, "D4#152", 0x102, true},
+        Fence{"LEVELS/LEVELG5/WORLDS.PS2", 425, "G5#7", 0x102, true},
+        Fence{"LEVELS/LEVELH3/WORLDS.PS2", 2620, "H3#77", 0x102, true},
+        Fence{"LEVELS/LEVELI4/WORLDS.PS2", 2800, "I4#173", 0x102, true},
+        Fence{"LEVELS/LEVELK2/WORLDS.PS2", 372, "K2FENCE_PART1", 0x1003102, true},
+        Fence{"LEVELS/LEVELL1/WORLDS.PS2", 3361, "L1#130", 0x8102, true},
+        Fence{"LEVELS/LEVELB5/WORLDS.PS2", 292, "B5FENCE#0", 0x100, true},
+        Fence{"LEVELS/LEVELD3/WORLDS.PS2", 959, "D3FENCE_LOOKOUT", 0x1003106, false},
+    };
+    std::vector<std::filesystem::path> files;
+    files.reserve(kFences.size());
+    for (const Fence& fence : kFences) {
+        files.push_back(test::assetOrSkip(fence.level));
+    }
+    for (usize f = 0; f < kFences.size(); ++f) {
+        const Fence& fence = kFences[f];
+        CAPTURE(fence.level, fence.name);
+        const auto dir = files[f].parent_path();
+        WorldLayout layout;
+        REQUIRE(layout.load(dir));
+        WorldCollision collision;
+        REQUIRE(collision.load(dir, layout));
+        const auto world = formats::WorldFile::parse(readFile(files[f]));
+        REQUIRE(fence.object < layout.objects().size());
+        const auto& object = layout.objects()[fence.object];
+        const auto& record = world.objects[fence.object];
+        CHECK(object.name == fence.name);
+        CHECK(record.flags == fence.authored);
+        CHECK(object.flags == (fence.authored & ~WorldObject::kFenceOpenings));
+        // No object of the level keeps a query bit the level start takes from fences.
+        CHECK(std::ranges::none_of(layout.objects(), [](const WorldObject& any) {
+            return (any.flags & WorldObject::kBodyFence) != 0 &&
+                   (any.flags & WorldObject::kFenceOpenings) != 0;
+        }));
+        // Just in front of one of its walls, the bodies' query meets it; a weapon's only when
+        // it is floor-flagged. Spire's animated panels stand back to back with a sibling, which
+        // must not push the probe off them first.
+        const auto first = static_cast<usize>(record.collisionTriangleIndex);
+        const auto count = static_cast<usize>(record.collisionTriangleCount);
+        REQUIRE(first + count <= world.collision.size());
+        const auto faces = std::span{world.collision}.subspan(first, count);
+        const auto wall = std::ranges::find_if(faces, [](const auto& face) {
+            return std::abs(face.normal.y) < WorldCollision::kFloorNormalY;
+        });
+        REQUIRE(wall != faces.end());
+        const Vec3 middle = (wall->vertices[0] + wall->vertices[1] + wall->vertices[2]) / 3.0f;
+        const Vec2 out = glm::normalize(Vec2{wall->normal.x, wall->normal.z});
+        const Vec3 probe = middle + 0.25f * Vec3{out.x, 0, out.y};
+        const auto meets = [&](u32 mask) {
+            std::vector<WallContact> contacts;
+            collision.resolveWalls(probe, 0.5f, probe.y - 0.1f, probe.y + 0.1f, &contacts,
+                                   std::nullopt, WorldCollision::WallPush::StaticOnly, mask);
+            return std::ranges::any_of(contacts, [&](const WallContact& contact) {
+                return contact.object == static_cast<s32>(fence.object);
+            });
+        };
+        CHECK(meets(WorldCollision::kWallQueryFlags));
+        CHECK(meets(WorldCollision::kMissileQueryFlags) != fence.weaponsPass);
+    }
 }
 
 TEST_CASE("floor contact margins stay bounded and do not change projectile or liquid probes",

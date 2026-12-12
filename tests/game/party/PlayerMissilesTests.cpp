@@ -7,6 +7,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/world/WorldCollision.h"
@@ -1201,6 +1202,41 @@ TEST_CASE("a strong throw's weapon flies twice the size", "[game][world][missile
     REQUIRE(missiles.launch(launch));
     REQUIRE(glm::length(Vec3{PlayerMissiles::transformOf(missiles.missile(1))[0]}) ==
             Catch::Approx(1.0f));
+}
+
+TEST_CASE(
+    "a shot from across the gap crosses Maze of Illusion's invisible ring fence to the archer",
+    "[game][world][missiles][assets][body-fence]") {
+    const auto dir = test::assetOrSkip("LEVELS/LEVELJ4/WORLDS.PS2").parent_path();
+    WorldLayout layout;
+    REQUIRE(layout.load(dir));
+    WorldCollision collision;
+    REQUIRE(collision.load(dir, layout));
+    // Item 34, the one-player archer on the south walk of the ring of low walls capped by object
+    // 114 (J4#09), stands 3.5 units inside the invisible fence on them (object 693, J4#19).
+    REQUIRE(layout.objects().at(693).name == "J4#19");
+    REQUIRE(layout.objects().at(114).name == "J4#09");
+    const ItemInstance& archer = layout.itemInstances().at(34);
+    const auto stand = collision.floorAt(archer.position, 2.0f, 6.0f);
+    REQUIRE(stand);
+    const std::array targets{
+        MissileTarget{6, Vec3{archer.position.x, stand->y, archer.position.z}, 2.0f, 6.0f}};
+    // Thrown at it from the floor across the gap south of the ring.
+    const Vec3 across{archer.position.x, archer.position.y, -52.0f};
+    const auto floor = collision.floorAt(across, 2.0f, 6.0f);
+    REQUIRE(floor);
+    MissileLaunch shot = axeFrom(Vec3{across.x, floor->y + 3.0f, across.z});
+    shot.reach = 30.0f;
+    PlayerMissiles missiles;
+    REQUIRE(missiles.launch(shot));
+    std::vector<MissileImpact> impacts;
+    for (s32 i = 0; i < 120 && impacts.empty(); ++i) {
+        missiles.update(kStep, &collision, targets);
+        impacts = missiles.takeImpacts();
+    }
+    REQUIRE(impacts.size() == 1);
+    CHECK(impacts[0].target == 6);
+    CHECK(impacts[0].worldObject == -1);
 }
 
 } // namespace

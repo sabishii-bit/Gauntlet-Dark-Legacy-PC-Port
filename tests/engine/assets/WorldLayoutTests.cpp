@@ -1,3 +1,4 @@
+#include <array>
 #include <filesystem>
 
 #include <catch2/catch_test_macros.hpp>
@@ -171,6 +172,35 @@ TEST_CASE("a missing or malformed layout fails to load", "[assets][world]") {
     writeTextFile(dir / "world.json", R"({"objects": [{"name": 3}]})");
     REQUIRE_FALSE(layout.load(dir));
     REQUIRE(layout.objects().empty());
+}
+
+TEST_CASE("a level opens its body fences to weapons as it starts", "[assets][world][body-fence]") {
+    // CreateWorldNode clears 0x3A from every object carrying 0x100 and leaves the rest alone.
+    STATIC_REQUIRE(WorldObject::levelStartFlags(0x102) == WorldObject::kBodyFence);
+    STATIC_REQUIRE(WorldObject::levelStartFlags(0x13A) == WorldObject::kBodyFence);
+    STATIC_REQUIRE(WorldObject::levelStartFlags(0x23E) == 0x23E);
+    const auto dir = test::scratchDirectory("world-layout-fences");
+    writeTextFile(dir / "world.json", R"({
+  "objects": [
+    {"name": "FENCE", "position": [0, 0, 0], "flags": 258, "next": 1},
+    {"name": "FLOORFENCE", "position": [0, 0, 0], "flags": 262, "next": 2},
+    {"name": "BATTLEMENT", "position": [0, 0, 0], "flags": 33026, "next": 3},
+    {"name": "PANEL", "position": [0, 0, 0], "flags": 16789762, "next": 4},
+    {"name": "ALLQUERIES", "position": [0, 0, 0], "flags": 314, "next": 5},
+    {"name": "PURE", "position": [0, 0, 0], "flags": 256, "next": 6},
+    {"name": "WALL", "position": [0, 0, 0], "flags": 2, "next": 7},
+    {"name": "BARRIER", "position": [0, 0, 0], "flags": 574, "next": -1}
+  ],
+  "locators": []
+})");
+    WorldLayout layout;
+    REQUIRE(layout.load(dir));
+    const std::array<u32, 8> expected{0x100, 0x104, 0x8100, 0x1003100, 0x100, 0x100, 0x2, 0x23E};
+    REQUIRE(layout.objects().size() == expected.size());
+    for (usize i = 0; i < expected.size(); ++i) {
+        CAPTURE(layout.objects()[i].name);
+        CHECK(layout.objects()[i].flags == expected[i]);
+    }
 }
 
 TEST_CASE("the native tower layout places its objects and cameras", "[assets][world]") {

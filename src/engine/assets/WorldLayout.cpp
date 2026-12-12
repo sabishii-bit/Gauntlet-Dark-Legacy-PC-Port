@@ -201,7 +201,7 @@ bool WorldLayout::load(const std::filesystem::path& directory) {
             WorldObject object;
             object.name = entry.at("name").get<std::string>();
             object.position = readVec3(entry.at("position"));
-            object.flags = entry.value("flags", 0U);
+            object.flags = WorldObject::levelStartFlags(entry.value("flags", 0U));
             object.objectFlags = entry.value("objectFlags", 0U);
             object.noCollision = entry.value("noCollision", false);
             object.next = entry.value("next", -1);

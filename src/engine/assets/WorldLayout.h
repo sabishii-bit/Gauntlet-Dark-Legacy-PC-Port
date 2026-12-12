@@ -51,7 +51,10 @@ struct WorldObject {
     /** Set on most level objects; the original's draw never reads it. A mesh's own colour
      * stream decides its shading (WorldScene::shadeOf). */
     static constexpr u32 kPrelit = 0x2;
-    static constexpr u32 kFloor = 0x4;        ///< floor surface with projectile impact clearance
+    static constexpr u32 kFloor = 0x4;       ///< floor surface with projectile impact clearance
+    static constexpr u32 kBodyFence = 0x100; ///< met by the players' and creatures' walls only
+    /** The query bits a body fence gives up when its level starts. */
+    static constexpr u32 kFenceOpenings = 0x3A;
     static constexpr u32 kParticles = 0x800;  ///< a particle system's marker, never drawn
     static constexpr u32 kAnimated = 0x1000;  ///< keyframed, or under something keyframed
     static constexpr u32 kReverse = 0x100000; ///< its animation plays backwards, once
@@ -68,6 +71,14 @@ struct WorldObject {
     bool particles() const { return (flags & kParticles) != 0; }
     bool sorted() const { return (objectFlags & kSorted) != 0; }
     bool additive() const { return (objectFlags & kAdditive) != 0; }
+
+    /** A level object's flags from the level's start on. CreateWorldNode (0x800AB4A0) clears
+     * kFenceOpenings from every object carrying kBodyFence (0x800AB540-0x800AB554), so a weapon's
+     * query (WeaponWallCollide's 0x23E) passes such a fence unless it is also floor-flagged,
+     * while the bodies' wall queries (0x13A) still meet it. */
+    static constexpr u32 levelStartFlags(u32 authored) {
+        return (authored & kBodyFence) != 0 ? authored & ~kFenceOpenings : authored;
+    }
 };
 
 /** One placed object's keyframes: its frame count and the channels it moves. */
@@ -158,7 +169,8 @@ struct WorldLocator {
 /** One level's layout: where its objects stand and its marker points. */
 class WorldLayout {
 public:
-    /** Reads WORLDS.PS2, or a legacy world.json if no native file exists. */
+    /** Reads WORLDS.PS2, or a legacy world.json if no native file exists. Objects keep the
+     * flags the level starts with (WorldObject::levelStartFlags). */
     bool load(const std::filesystem::path& directory);
 
     /** Builds validated common metadata from a native adapter, without an intermediate

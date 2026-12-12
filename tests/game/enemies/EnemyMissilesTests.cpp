@@ -3,12 +3,14 @@
 #include <cmath>
 #include <filesystem>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/world/WorldCamera.h"
@@ -19,6 +21,7 @@
 #include "fixtures/NativeModelFixture.h"
 #include "game/combat/EffectFade.h"
 #include "game/enemies/Enemies.h"
+#include "game/enemies/EnemyKinds.h"
 #include "game/enemies/EnemyMind.h"
 #include "game/enemies/EnemyMissiles.h"
 #include "game/level/MissileStop.h"
@@ -1628,6 +1631,60 @@ TEST_CASE("every kind and slot keeps its missile and launch point from the origi
             CHECK(point.shift == (own != kLaunches.end() ? own->shift : plain->shift));
         }
     }
+}
+
+/** Maze of Illusion's world, with the one-player archer on the south walk of its ring of low walls
+ * (item 34, 3.5 units inside the invisible fence J4#19 that stands on them) and a character on the
+ * floor across the gap south of the ring. */
+struct MazeRing {
+    WorldLayout layout;
+    WorldCollision collision;
+    Vec3 archer{0.0f}; ///< its middle
+    EnemyView player;
+};
+
+MazeRing mazeRing(const std::filesystem::path& dir) {
+    MazeRing maze;
+    REQUIRE(maze.layout.load(dir));
+    REQUIRE(maze.collision.load(dir, maze.layout));
+    REQUIRE(maze.layout.objects().at(693).name == "J4#19");
+    REQUIRE(maze.layout.objects().at(114).name == "J4#09");
+    const ItemInstance& archer = maze.layout.itemInstances().at(34);
+    REQUIRE(maze.layout.itemInfos().at(static_cast<usize>(archer.info)).name == "GRU");
+    const auto stand = maze.collision.floorAt(archer.position, 2.0f, 6.0f);
+    REQUIRE(stand);
+    maze.archer = Vec3{archer.position.x, stand->y + 3.0f, archer.position.z};
+    const Vec3 across{archer.position.x, archer.position.y, -52.0f};
+    const auto floor = maze.collision.floorAt(across, 2.0f, 6.0f);
+    REQUIRE(floor);
+    maze.player = characterAt(Vec3{across.x, floor->y, across.z});
+    return maze;
+}
+
+TEST_CASE("Maze of Illusion's archer shoots over the invisible fence on the ring of low walls",
+          "[game][enemies][assets][body-fence]") {
+    const auto dir = test::assetOrSkip("LEVELS/LEVELJ4/WORLDS.PS2").parent_path();
+    const MazeRing maze = mazeRing(dir);
+    const auto arrow = enemyMissileOf(enemy_type::kImp, EnemyMissileKind::kArrow);
+    REQUIRE(arrow);
+    const std::array party{maze.player};
+    // Thrown as the archer throws it: from its middle at the character's, facing south.
+    EnemyMissileLaunch launch;
+    launch.body = maze.archer;
+    launch.target = party[0].position + Vec3{0.0f, 0.5f * party[0].height, 0.0f};
+    launch.facing = std::numbers::pi_v<f32>;
+    launch.point = enemyLaunchPointOf(enemy_type::kImp, EnemyMissileKind::kArrow);
+    launch.shooter = 6;
+    EnemyMissiles missiles;
+    REQUIRE(missiles.launch(*arrow, launch, &maze.collision));
+    std::vector<EnemyMissileHit> hits;
+    for (s32 frame = 0; frame < 120 && hits.empty(); ++frame) {
+        missiles.update(kStep, &maze.collision, party);
+        hits = missiles.takeHits();
+    }
+    REQUIRE(hits.size() == 1);
+    CHECK_FALSE(hits[0].worldContact);
+    CHECK(hits[0].player == 0);
 }
 
 } // namespace

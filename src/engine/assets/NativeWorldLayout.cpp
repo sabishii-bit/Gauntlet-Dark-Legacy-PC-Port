@@ -23,7 +23,7 @@ bool WorldLayout::loadNative(const std::filesystem::path& file) {
             WorldObject object;
             object.name = std::move(entry.name);
             object.position = entry.position;
-            object.flags = entry.flags;
+            object.flags = WorldObject::levelStartFlags(entry.flags);
             object.objectFlags = entry.objectFlags;
             object.noCollision = entry.noCollision;
             object.next = entry.nextIndex;
