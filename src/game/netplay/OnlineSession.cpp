@@ -527,6 +527,32 @@ std::optional<PacketTransport::Statistics> OnlineSession::linkStatistics() const
     }
     return worst;
 }
+std::vector<OnlineSession::MemberLink> OnlineSession::memberLinks() const {
+    std::vector<MemberLink> result;
+    if (m_match.phase() == MatchSession::Phase::Offline) {
+        return result;
+    }
+    const auto& owners = m_match.context().owners;
+    for (u8 peer = 1; peer <= 4; ++peer) {
+        if (peer == m_match.localPeer()) {
+            continue;
+        }
+        MemberLink member{peer, {}, std::nullopt};
+        for (usize seat = 0; seat < owners.size(); ++seat) {
+            if (owners[seat] == peer) {
+                member.seats.push_back(static_cast<u8>(seat));
+            }
+        }
+        if (member.seats.empty()) {
+            continue;
+        }
+        if (const auto carrier = m_match.directCarrier(peer)) {
+            member.link = m_transport.statistics(*carrier);
+        }
+        result.push_back(std::move(member));
+    }
+    return result;
+}
 
 bool OnlineSession::connected() const {
     if (!m_room) {

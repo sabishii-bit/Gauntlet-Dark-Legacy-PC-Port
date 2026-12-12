@@ -813,6 +813,49 @@ TEST_CASE("a started guest's lost link drops it and the host session carries on"
     CHECK(pair.hostSession.phase() == Phase::Active);
 }
 
+TEST_CASE("each machine lists the others by player number with the link their inputs come on",
+          "[netplay][online-session][peer-links]") {
+    test::OnlinePair pair({}, true, 2, 1);
+    CHECK(pair.hostSession.memberLinks().empty()); // no stage agreed yet
+    CHECK(pair.guestSession.memberLinks().empty());
+    pair.prepare();
+    pair.ready();
+    PacketTransport::Statistics hostLink;
+    hostLink.pingMs = 40;
+    PacketTransport::Statistics guestLink;
+    guestLink.pingMs = 42;
+    guestLink.relayed = true;
+    pair.hostWire.figures = hostLink;
+    pair.guestWire.figures = guestLink;
+    // The host's two players are one machine, listed once with both its seats.
+    const auto atHost = pair.hostSession.memberLinks();
+    REQUIRE(atHost.size() == 1);
+    CHECK(atHost[0].peer == 2);
+    CHECK(atHost[0].seats == std::vector<u8>{2});
+    REQUIRE(atHost[0].link);
+    CHECK(atHost[0].link->pingMs == 40);
+    const auto atGuest = pair.guestSession.memberLinks();
+    REQUIRE(atGuest.size() == 1);
+    CHECK(atGuest[0].peer == 1);
+    CHECK(atGuest[0].seats == std::vector<u8>{0, 1});
+    REQUIRE(atGuest[0].link);
+    CHECK(atGuest[0].link->pingMs == 42);
+    CHECK(atGuest[0].link->relayed);
+    // A link that reports nothing leaves its machine listed without figures.
+    pair.hostWire.figures.reset();
+    REQUIRE(pair.hostSession.memberLinks().size() == 1);
+    CHECK_FALSE(pair.hostSession.memberLinks()[0].link);
+    pair.hostWire.figures = hostLink;
+    // A dropped guest keeps its places but has no link any more.
+    pair.hostWire.events.push_back({EventType::Disconnected, 1, {}, {}});
+    pair.hostSession.update(0);
+    REQUIRE(pair.host.dropped(2));
+    const auto dropped = pair.hostSession.memberLinks();
+    REQUIRE(dropped.size() == 1);
+    CHECK(dropped[0].peer == 2);
+    CHECK_FALSE(dropped[0].link);
+}
+
 TEST_CASE("a started member's departure reported by the room drops it as its lost link would",
           "[netplay][online-session][drop]") {
     test::OnlinePair pair;

@@ -81,8 +81,7 @@ public:
     /** An optional closed-link result lets the owning session drop a guest before
      * marking the exchange failed. Handle it only after flush returns: dropping a
      * peer can retire this exchange while completing a stage transition. */
-    bool flush(PacketTransport& transport,
-               PacketTransport::Connection* closedConnection = nullptr);
+    bool flush(PacketTransport& transport, PacketTransport::Connection* closedConnection = nullptr);
     void disconnected(PacketTransport::Connection connection);
     /** Forgets a direct link that closed without failing the stream: the host's relay
      * still carries that peer's inputs. */
@@ -98,6 +97,11 @@ public:
      * direct link to, by the host's own acknowledgements, even once that link is gone.
      * Nothing for an origin heard only through the host, which holds all it relays. */
     std::optional<u64> hostReceipt(u8 origin) const;
+    /** How old `origin`'s latest fresh progress was when it reached this machine, in
+     * microseconds: its residence at each machine and half the round trip of each link it
+     * crossed, the relay's included, capped at kMaxProgressAgeUs. Nothing for this machine's
+     * own, or before any has come. */
+    std::optional<u32> originAge(u8 origin) const;
 
 private:
     using Frame = std::vector<InputCommand>;

@@ -109,6 +109,18 @@ public:
     /** The slowest live link's transport figures: the highest ping, whether any link
      * is relayed, and all pending bytes; nothing before a link exists. */
     std::optional<PacketTransport::Statistics> linkStatistics() const;
+    /** Another machine in the match: its player number, its seats lowest first, and the
+     * figures of the connection its inputs reach this machine on, none when they come through
+     * the host (MatchSession::directCarrier). */
+    struct MemberLink {
+        u8 peer = 0;
+        std::vector<u8> seats;
+        std::optional<PacketTransport::Statistics> link;
+    };
+    /** Every other machine of the open match by player number, from the agreed owners;
+     * empty before its first stage is prepared. A link up but unused by the match, such as
+     * a direct link that came after the start, never counts. */
+    std::vector<MemberLink> memberLinks() const;
     const RoomSnapshot* room() const { return m_room ? &*m_room : nullptr; }
     std::span<const u8> seats() const { return m_seats; }
     const PartyBootstrap::Party* party() const {

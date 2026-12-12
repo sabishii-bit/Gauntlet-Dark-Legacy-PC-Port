@@ -1400,6 +1400,63 @@ TEST_CASE("a guest's direct links feed the input exchange and nothing else",
     CHECK(guest.phase() == MatchSession::Phase::Lobby);
 }
 
+TEST_CASE("a peer's inputs are carried on the link the match opened with, or come relayed",
+          "[netplay][match-session][peer-links]") {
+    const MatchOwners owners{1, 2, 3, 0};
+    MatchSession offline;
+    for (u8 peer = 0; peer <= 5; ++peer) {
+        CHECK_FALSE(offline.directCarrier(peer));
+    }
+    MatchSession host;
+    REQUIRE(host.open(1, owners, std::array{MatchLink{2, 1}, MatchLink{3, 2}}, 1));
+    CHECK_FALSE(host.directCarrier(1)); // itself
+    CHECK(host.directCarrier(2) == 1);
+    CHECK(host.directCarrier(3) == 2);
+    CHECK_FALSE(host.directCarrier(4)); // nobody plays there
+    CHECK_FALSE(host.directCarrier(0));
+    CHECK_FALSE(host.directCarrier(5));
+    MatchSession linked;
+    REQUIRE(linked.open(2, owners, std::array{MatchLink{1, 99}}, 1, std::array{MatchLink{3, 5}}));
+    CHECK(linked.directCarrier(1) == 99);
+    CHECK_FALSE(linked.directCarrier(2));
+    CHECK(linked.directCarrier(3) == 5);
+    linked.directLost(5);
+    CHECK_FALSE(linked.directCarrier(3)); // the host relays that guest from here
+    CHECK(linked.directCarrier(1) == 99);
+    MatchSession relayed;
+    REQUIRE(relayed.open(3, owners, std::array{MatchLink{1, 99}}, 1));
+    CHECK(relayed.directCarrier(1) == 99);
+    CHECK_FALSE(relayed.directCarrier(2));
+    for (u8 peer = 1; peer <= 4; ++peer) {
+        CHECK_FALSE(host.originAge(peer)); // no stage's inputs flow yet
+        CHECK_FALSE(linked.originAge(peer));
+    }
+}
+
+TEST_CASE("a dropped guest's inputs reach nobody and its arrival age stays measured for the rest",
+          "[netplay][match-session][peer-links][drop]") {
+    Room room;
+    room.ready();
+    for (u8 peer = 1; peer <= 4; ++peer) {
+        REQUIRE(room.sample(peer));
+    }
+    room.pump();
+    auto& host = room.sessions[1];
+    for (u8 peer = 2; peer <= 4; ++peer) {
+        CHECK(host.directCarrier(peer) == kStar.guest(peer));
+        CHECK(host.originAge(peer));
+        CHECK(room.sessions[peer].directCarrier(1) == kStar.host);
+        CHECK(room.sessions[peer].originAge(1));
+    }
+    CHECK_FALSE(host.originAge(1)); // its own
+    REQUIRE(host.disconnected(kStar.guest(2)));
+    room.pump();
+    CHECK_FALSE(host.directCarrier(2));
+    CHECK(host.directCarrier(3) == kStar.guest(3));
+    CHECK_FALSE(room.sessions[3].directCarrier(2));
+    CHECK(room.sessions[3].directCarrier(1) == kStar.host);
+}
+
 TEST_CASE("a drop made once the host prepares reaches a guest still finishing the stage",
           "[netplay][match-session][online-shop][drop]") {
     Room room({1, 2, 3, 0});

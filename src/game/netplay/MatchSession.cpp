@@ -400,6 +400,14 @@ u8 MatchSession::directPeerOf(PacketTransport::Connection connection) const {
 usize MatchSession::directLinks() const {
     return static_cast<usize>(std::ranges::count_if(m_direct, [](auto link) { return link != 0; }));
 }
+std::optional<PacketTransport::Connection> MatchSession::directCarrier(u8 peer) const {
+    if (peer == 0 || peer > 4 || peer == m_local || m_dropped[peer].peer != 0) {
+        return std::nullopt;
+    }
+    // The same choice the input stream makes for each epoch it opens.
+    const auto connection = m_links[peer] != 0 ? m_links[peer] : m_direct[peer];
+    return connection != 0 ? std::optional{connection} : std::nullopt;
+}
 void MatchSession::directLost(PacketTransport::Connection connection) {
     for (u8 peer = 2; peer <= 4; ++peer) {
         if (connection != 0 && m_direct[peer] == connection) {

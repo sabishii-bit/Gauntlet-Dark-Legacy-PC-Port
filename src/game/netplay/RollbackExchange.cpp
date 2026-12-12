@@ -513,6 +513,12 @@ u64 RollbackExchange::acknowledgedThrough(u8 receiver, u8 origin) const {
 usize RollbackExchange::retainedFrames(u8 origin) const {
     return occupied(origin) ? m_history[origin].size() : 0;
 }
+std::optional<u32> RollbackExchange::originAge(u8 origin) const {
+    if (!m_open || origin == m_local || !occupied(origin) || m_progress[origin].serial == 0) {
+        return std::nullopt;
+    }
+    return m_progress[origin].ageUs;
+}
 std::optional<u64> RollbackExchange::hostReceipt(u8 origin) const {
     return occupied(origin) && m_direct[origin] ? std::optional{m_received[1][origin]}
                                                 : std::nullopt;

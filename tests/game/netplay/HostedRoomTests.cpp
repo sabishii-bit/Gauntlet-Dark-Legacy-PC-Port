@@ -325,23 +325,43 @@ struct MeshWire final : PacketTransport {
     std::map<Connection, Peer> links;
     std::map<Connection, usize> sentOn;
     Connection next = 1;
+    /** Round trips reported for each connection, by the name of the wire at its other end.
+     * None by default: a measured round trip paces the inputs, which the other cases do not
+     * expect. */
+    std::map<std::string, s32> pings;
+    /** While set, a link this wire dials comes up only at release(), as a slow path would. */
+    bool holdDials = false;
+    std::vector<std::pair<MeshWire*, Event>> held;
     std::string address() const override { return "card:" + name; }
     std::optional<Connection> dial(const std::string& card) override {
         for (auto* wire : *mesh) {
             if (wire != this && wire->address() == card) {
-                return connect(*wire);
+                return connect(*wire, holdDials);
             }
         }
         return std::nullopt;
     }
-    Connection connect(MeshWire& other) {
+    Connection connect(MeshWire& other, bool hold = false) {
         const auto mine = next++;
         const auto theirs = other.next++;
         links[mine] = {&other, theirs};
         other.links[theirs] = {this, mine};
-        incoming.push_back({EventType::Connected, mine, {}, {}});
-        other.incoming.push_back({EventType::Connected, theirs, {}, {}});
+        Event here{EventType::Connected, mine, {}, {}};
+        Event there{EventType::Connected, theirs, {}, {}};
+        if (hold) {
+            held.emplace_back(this, std::move(here));
+            held.emplace_back(&other, std::move(there));
+        } else {
+            incoming.push_back(std::move(here));
+            other.incoming.push_back(std::move(there));
+        }
         return mine;
+    }
+    /** Both ends hear of every held link. */
+    void release() {
+        for (auto& [wire, event] : std::exchange(held, {})) {
+            wire->incoming.push_back(std::move(event));
+        }
     }
     SendResult send(Connection id, std::span<const u8> bytes, Delivery /*delivery*/) override {
         const auto found = links.find(id);
@@ -354,7 +374,19 @@ struct MeshWire final : PacketTransport {
         return SendResult::Sent;
     }
     std::vector<Event> poll() override { return std::exchange(incoming, {}); }
-    std::optional<Statistics> statistics(Connection /*connection*/) const override { return {}; }
+    std::optional<Statistics> statistics(Connection connection) const override {
+        const auto link = links.find(connection);
+        if (link == links.end()) {
+            return std::nullopt;
+        }
+        const auto ping = pings.find(link->second.wire->name);
+        if (ping == pings.end()) {
+            return std::nullopt;
+        }
+        Statistics figures;
+        figures.pingMs = ping->second;
+        return figures;
+    }
     void close(Connection id) override {
         const auto found = links.find(id);
         if (found == links.end()) {
@@ -442,6 +474,44 @@ struct Trio {
             command.grant = context.grants[seat];
             command.seat = static_cast<u8>(seat);
             result.push_back(command);
+        }
+        return result;
+    }
+    /** Everyone readies, the host starts, and the first stage loads and runs. */
+    void startStage() {
+        for (auto* session : {&host, &first, &second}) {
+            REQUIRE(session->ready());
+        }
+        pump();
+        REQUIRE(host.start());
+        pump();
+        REQUIRE(host.match().prepare(1));
+        pump();
+        REQUIRE(hostInputs.bind(host.match()));
+        REQUIRE(firstInputs.bind(first.match()));
+        REQUIRE(secondInputs.bind(second.match()));
+        for (auto* session : {&host, &first, &second}) {
+            REQUIRE(session->match().loaded());
+        }
+        pump();
+        for (auto* session : {&host, &first, &second}) {
+            REQUIRE(session->match().phase() == MatchSession::Phase::Running);
+        }
+    }
+    /** Measured round trips: the host's links 30 ms to the first guest and 50 ms to the
+     * second, and 10 ms between the guests. */
+    void measure() {
+        a.pings = {{"first", 30}, {"second", 50}};
+        b.pings = {{"host", 30}, {"second", 10}};
+        c.pings = {{"host", 50}, {"first", 10}};
+    }
+    /** Each other machine's player number and the round trip of the link its inputs come
+     * on, none where they come through the host. */
+    static std::map<u8, std::optional<s32>> figures(const OnlineSession& session) {
+        std::map<u8, std::optional<s32>> result;
+        for (const auto& member : session.memberLinks()) {
+            result[member.peer] =
+                member.link ? std::optional{member.link->pingMs} : std::optional<s32>{};
         }
         return result;
     }
@@ -536,6 +606,86 @@ TEST_CASE("three hosted peers link the guests directly and the match uses the li
         CHECK(session->match().phase() == MatchSession::Phase::Running);
         CHECK(session->match().nativeConfirmed() >= 2);
     }
+}
+
+TEST_CASE("each machine measures every other player on the link the match carries their inputs on",
+          "[netplay][hosted-room][direct-link][peer-links]") {
+    using Figures = std::map<u8, std::optional<s32>>;
+    Trio trio;
+    trio.measure();
+    trio.pump();
+    REQUIRE(trio.first.directLinks() == 1);
+    for (auto* session : {&trio.host, &trio.first, &trio.second}) {
+        CHECK(session->memberLinks().empty()); // nothing before the match
+    }
+    trio.startStage();
+    for (s32 step = 0; step < 4; ++step) {
+        trio.step();
+    }
+    // The host hears each guest on that guest's own link; a guest hears the host on its link
+    // and the other guest on their direct link.
+    CHECK(Trio::figures(trio.host) == Figures{{2, 30}, {3, 50}});
+    CHECK(Trio::figures(trio.first) == Figures{{1, 30}, {3, 10}});
+    CHECK(Trio::figures(trio.second) == Figures{{1, 50}, {2, 10}});
+    const auto seats = trio.first.memberLinks();
+    REQUIRE(seats.size() == 2);
+    CHECK(seats[0].seats == std::vector<u8>{0});
+    CHECK(seats[1].seats == std::vector<u8>{2});
+    SECTION("the direct link closes") {
+        trio.b.close(*trio.b.linkTo(trio.c));
+        trio.pump();
+        for (s32 step = 0; step < 4; ++step) {
+            trio.step();
+        }
+        CHECK(Trio::figures(trio.first) == Figures{{1, 30}, {3, std::nullopt}});
+        CHECK(Trio::figures(trio.second) == Figures{{1, 50}, {2, std::nullopt}});
+        // The other guest's inputs now come through the host: half of each hop's round trip,
+        // 50 then 30 ms, and a moment at each machine.
+        const auto age = trio.first.match().originAge(3);
+        REQUIRE(age);
+        CHECK(*age >= 40'000);
+        CHECK(*age < 60'000);
+    }
+    SECTION("the host drops the other guest") {
+        REQUIRE(trio.host.match().drop(3));
+        // The first guest hears of the drop before the dropped one can close their link.
+        trio.host.update(0);
+        trio.first.update(0);
+        REQUIRE(trio.first.match().dropped(3));
+        CHECK(trio.first.match().directLinks() == 1); // still up, but its inputs no longer count
+        CHECK_FALSE(trio.first.match().directCarrier(3));
+        CHECK(Trio::figures(trio.first) == Figures{{1, 30}, {3, std::nullopt}});
+        CHECK(Trio::figures(trio.host) == Figures{{2, 30}, {3, std::nullopt}});
+    }
+}
+
+TEST_CASE("a direct link that comes up after the match opened never stands for the relay",
+          "[netplay][hosted-room][direct-link][peer-links]") {
+    using Figures = std::map<u8, std::optional<s32>>;
+    Trio trio;
+    trio.measure();
+    trio.b.holdDials = true;
+    trio.c.holdDials = true;
+    trio.pump();
+    CHECK(trio.first.directLinks() == 0);
+    trio.startStage();
+    CHECK(trio.first.match().directLinks() == 0);
+    trio.b.release();
+    trio.c.release();
+    trio.pump();
+    REQUIRE(trio.first.directLinks() == 1);
+    REQUIRE(trio.second.directLinks() == 1);
+    for (s32 step = 0; step < 4; ++step) {
+        trio.step();
+    }
+    // The match never took the late link: the other guest's inputs still come through the host.
+    CHECK(trio.first.match().directLinks() == 0);
+    CHECK(Trio::figures(trio.first) == Figures{{1, 30}, {3, std::nullopt}});
+    CHECK(Trio::figures(trio.second) == Figures{{1, 50}, {2, std::nullopt}});
+    const auto age = trio.second.match().originAge(2);
+    REQUIRE(age);
+    CHECK(*age >= 40'000);
+    CHECK(*age < 60'000);
 }
 
 namespace {

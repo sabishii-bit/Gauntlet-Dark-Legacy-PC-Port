@@ -57,6 +57,9 @@ struct OnlinePair {
         u64 polls = 0;
         u64 latency = 0;     ///< receiver polls; zero preserves the immediate harness
         bool silent = false; ///< sends succeed but reach nobody: a peer gone quiet
+        /** What the link reports of itself; nothing by default, since a measured round trip
+         * paces the inputs. */
+        std::optional<Statistics> figures;
         std::function<SendResult(std::span<const u8>, Delivery)> beforeSend;
         bool configurePeer(std::string peer, bool isHost) override {
             identity = std::move(peer);
@@ -110,8 +113,8 @@ struct OnlinePair {
             std::erase_if(delayed, [this](const auto& delivery) { return delivery.due <= polls; });
             return std::exchange(events, {});
         }
-        std::optional<Statistics> statistics(Connection /*connection*/) const override {
-            return {};
+        std::optional<Statistics> statistics(Connection connection) const override {
+            return connection == (host ? 1U : 99U) ? figures : std::nullopt;
         }
         void close(Connection /*connection*/) override {}
     };

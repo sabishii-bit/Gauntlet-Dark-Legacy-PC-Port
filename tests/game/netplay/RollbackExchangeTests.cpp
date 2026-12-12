@@ -534,6 +534,74 @@ TEST_CASE("relayed progress carries upstream age and residence without refreshin
     CHECK(age == 1); // peer one has no upstream hop
 }
 
+TEST_CASE("an origin's arrival age is its waits and half of each hop's round trip",
+          "[rollback-exchange][peer-links]") {
+    Room room({1, 2, 3, 0});
+    for (u8 peer = 1; peer <= 3; ++peer) {
+        for (u8 origin = 0; origin <= 5; ++origin) {
+            CHECK_FALSE(room.peers[peer].originAge(origin)); // nothing has come yet
+        }
+    }
+    const auto accept = [](const auto&, std::optional<u8>) { return true; };
+    // 20 ms waiting at its source, then a link with an 80 ms round trip.
+    Exchange::Message source{kEpoch, 2, 10, {}, {}, 7, 20'000};
+    REQUIRE(room.peers[1].receive(102, encode(source), 80, accept) ==
+            Exchange::Admission::Accepted);
+    CHECK(room.peers[1].originAge(2) == 60'000);
+    CHECK_FALSE(room.peers[1].originAge(1)); // its own
+    // The host relays it 10 ms later over a link with a 20 ms round trip.
+    room.nowUs = 10'000;
+    REQUIRE(room.peers[1].flush(room.wires[1]));
+    std::vector<u8> relayed;
+    for (const auto& packet : room.wires[1].sent) {
+        const auto message = Exchange::decode(packet.bytes);
+        REQUIRE(message);
+        if (packet.connection == 103 && message->origin == 2) {
+            relayed = packet.bytes;
+        }
+    }
+    room.wires[1].sent.clear();
+    REQUIRE_FALSE(relayed.empty());
+    REQUIRE(room.peers[3].receive(kHost, relayed, 20, accept) == Exchange::Admission::Accepted);
+    CHECK(room.peers[3].originAge(2) == 80'000);
+    // The same report again, however late, is no new measure.
+    REQUIRE(room.peers[3].receive(kHost, relayed, 200, accept) == Exchange::Admission::Accepted);
+    CHECK(room.peers[3].originAge(2) == 80'000);
+    // An unknown round trip counts as the longest age there is.
+    ++source.progressSerial;
+    REQUIRE(room.peers[1].receive(102, encode(source), -1, accept) ==
+            Exchange::Admission::Accepted);
+    CHECK(room.peers[1].originAge(2) == Exchange::kMaxProgressAgeUs);
+
+    // On a direct link the age is that link's half round trip alone.
+    const Exchange::Owners owners{1, 2, 3, 0};
+    Exchange::Grants grants{};
+    for (usize seat = 0; seat < owners.size(); ++seat) {
+        grants[seat] = owners[seat] != 0 ? static_cast<u32>(20 + seat) : 0;
+    }
+    const auto clock = [] { return u64{1'000'000}; };
+    Exchange second;
+    Exchange third;
+    REQUIRE(second.open(2, kEpoch, owners, grants, 0,
+                        std::array{Exchange::Link{1, kHost}, Exchange::Link{3, 203}}, clock));
+    REQUIRE(third.open(3, kEpoch, owners, grants, 0,
+                       std::array{Exchange::Link{1, kHost}, Exchange::Link{2, 302}}, clock));
+    InputCommand command;
+    command.epoch = kEpoch;
+    command.tick = 1;
+    command.seat = 1;
+    command.grant = grants[1];
+    REQUIRE(second.publish(std::span{&command, 1}, 2));
+    Wire wire;
+    REQUIRE(second.flush(wire));
+    const auto direct = std::ranges::find(wire.sent, 203, &Wire::Packet::connection);
+    REQUIRE(direct != wire.sent.end());
+    CHECK(third.receive(302, direct->bytes, 24, accept) == Exchange::Admission::Accepted);
+    CHECK(third.originAge(2) == 12'000);
+    CHECK_FALSE(third.originAge(1));
+    CHECK_FALSE(third.originAge(3));
+}
+
 TEST_CASE("progress admission is transactional and older reports still recover actual inputs",
           "[rollback-exchange][rollback-pacing]") {
     Room room({1, 2, 3, 0});

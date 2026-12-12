@@ -249,6 +249,16 @@ public:
     /** A direct link closed; the host's relay carries that peer from here. */
     void directLost(PacketTransport::Connection connection);
     usize directLinks() const;
+    /** The connection `peer`'s inputs reach this machine on straight from it: the host's link
+     * to each guest, a guest's to the host, and a guest's direct link to another guest when
+     * the match opened with one. Nothing for this machine, a dropped peer, or a guest whose
+     * inputs come through the host. */
+    std::optional<PacketTransport::Connection> directCarrier(u8 peer) const;
+    /** How old `peer`'s inputs are when they reach this machine, relay included
+     * (RollbackExchange::originAge); nothing while no stage's inputs flow. */
+    std::optional<u32> originAge(u8 peer) const {
+        return m_exchange ? m_exchange->originAge(peer) : std::nullopt;
+    }
     usize queuedControls() const { return m_controls.size(); }
 
 private:
