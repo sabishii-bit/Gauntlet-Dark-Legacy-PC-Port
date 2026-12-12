@@ -5,7 +5,6 @@
 #include "engine/core/Types.h"
 #include "engine/platform/Input.h"
 
-#include "game/config/ControlProfiles.h"
 #include "game/config/GameConfig.h"
 #include "game/config/MultiplayerMode.h"
 #include "game/online/LivePresentation.h"
