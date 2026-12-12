@@ -7,12 +7,14 @@
 
 #include "game/app/OnlinePauseGate.h"
 #include "game/menu/PauseMenu.h"
+#include "game/party/PlayInput.h"
 
 namespace {
 
 using namespace gdl;
 using gdl::game::OnlinePauseGate;
 using gdl::game::PauseOutcome;
+using gdl::game::PlayInput;
 using Slot = OnlinePauseGate::Slot;
 using Opening = OnlinePauseGate::Opening;
 using Closing = OnlinePauseGate::Closing;
@@ -99,6 +101,38 @@ TEST_CASE("a way out chosen on the online menu is still taken when the game ends
     CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::Resume) == PauseOutcome::Running);
     CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::Running) == PauseOutcome::Running);
     CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::SaveProgress) == PauseOutcome::Running);
+}
+
+TEST_CASE("the online menu's clicks are its own, not the game's of the players playing on",
+          "[netplay][online-pause]") {
+    // Every slot's reading sees the one mouse; a click on the scroll would also back out of
+    // Sumner's list or choose a hint for a controller player working it behind the menu.
+    std::array<PlayInput, 4> frame{};
+    for (PlayInput& input : frame) {
+        input.attack = true;
+        input.menu.back = true;
+        input.menu.pointer = gdl::Vec2{0.5f, 0.5f};
+        input.menu.pointerNormalized = true;
+        input.menu.pointerPressed = true;
+        input.menu.pointerHeld = true;
+        input.menu.pointerBack = true;
+        input.menu.pointerScroll = 1;
+    }
+    const auto points = [](const PlayInput& input) {
+        return input.menu.pointer || input.menu.pointerNormalized || input.menu.pointerPressed ||
+               input.menu.pointerHeld || input.menu.pointerBack || input.menu.pointerScroll != 0;
+    };
+    OnlinePauseGate::keepPointer(frame, 1);
+    for (usize slot = 0; slot < frame.size(); ++slot) {
+        CAPTURE(slot);
+        CHECK(points(frame[slot]) == (slot == 1));
+        // Their own controls stay theirs.
+        CHECK(frame[slot].attack);
+        CHECK(frame[slot].menu.back);
+    }
+    // A menu holding every local slot keeps the mouse for itself alone.
+    OnlinePauseGate::keepPointer(frame, -1);
+    CHECK_FALSE(points(frame[1]));
 }
 
 } // namespace

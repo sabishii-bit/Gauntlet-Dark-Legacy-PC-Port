@@ -4,6 +4,7 @@
 #include <limits>
 
 #include "game/menu/PauseMenu.h"
+#include "game/party/PlayInput.h"
 
 namespace gdl::game {
 
@@ -68,6 +69,14 @@ PauseOutcome OnlinePauseGate::leaveOnEnd(PauseOutcome leaving) {
     return leaving == PauseOutcome::Title || leaving == PauseOutcome::Desktop
                ? leaving
                : PauseOutcome::Running;
+}
+
+void OnlinePauseGate::keepPointer(std::span<PlayInput> frame, s32 owner) {
+    for (usize slot = 0; slot < frame.size(); ++slot) {
+        if (static_cast<s32>(slot) != owner) {
+            dropPointer(frame[slot].menu);
+        }
+    }
 }
 
 } // namespace gdl::game

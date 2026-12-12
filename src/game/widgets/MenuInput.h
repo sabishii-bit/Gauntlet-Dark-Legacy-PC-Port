@@ -101,6 +101,8 @@ MenuInput readPauseMenuInput(const Input& input, const GameConfig& config, s32 o
  * keyboard and mouse, or nobody local does). */
 MenuInput readOnlinePauseInput(const Input& input, const GameConfig& config, s32 owner,
                                bool ownerMayPoint);
+/** Takes the mouse out of a reading: where it points, its clicks, its drag and its wheel. */
+void dropPointer(MenuInput& input);
 
 /** Maps a window-normalized cursor through the same virtual transform used for drawing. */
 MenuInput mapMenuPointer(MenuInput input, const Mat4& canvasTransform);

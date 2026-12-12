@@ -203,15 +203,19 @@ MenuInput readOnlinePauseInput(const Input& input, const GameConfig& config, s32
                                bool ownerMayPoint) {
     auto result = readPauseMenuInput(input, config, owner);
     if (!ownerMayPoint) {
-        result.pointer.reset();
-        result.pointerNormalized = false;
-        result.pointerPressed = false;
-        result.pointerHeld = false;
-        result.pointerBack = false;
-        result.pointerScroll = 0;
+        dropPointer(result);
         result.escape = false;
     }
     return result;
+}
+
+void dropPointer(MenuInput& input) {
+    input.pointer.reset();
+    input.pointerNormalized = false;
+    input.pointerPressed = false;
+    input.pointerHeld = false;
+    input.pointerBack = false;
+    input.pointerScroll = 0;
 }
 
 MenuInput mapMenuPointer(MenuInput input, const Mat4& canvasTransform) {

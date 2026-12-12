@@ -7,6 +7,7 @@
 
 namespace gdl::game {
 enum class PauseOutcome : u8;
+struct PlayInput;
 
 /** Who this machine's online menu opens for and when it must close. The game goes on under it
  * for everyone, this machine's other players included: only the player who opened it stops. */
@@ -45,6 +46,10 @@ public:
      * its player chose (`leaving`, as it burns away), since the end only cuts the burn short;
      * Running for any other close. */
     static PauseOutcome leaveOnEnd(PauseOutcome leaving);
+    /** While a menu the mouse works takes input, its clicks are its own: every local slot's
+     * reading but its `owner`'s (-1 for one that holds them all) loses the mouse, so that a
+     * click on the menu neither works Sumner's scroll nor the shop for a player playing on. */
+    static void keepPointer(std::span<PlayInput> frame, s32 owner);
 };
 
 } // namespace gdl::game
