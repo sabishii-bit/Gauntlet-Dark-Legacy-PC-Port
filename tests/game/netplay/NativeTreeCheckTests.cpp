@@ -221,6 +221,48 @@ TEST_CASE("forgetting the native tree's digest reads every file again",
     CHECK(std::filesystem::exists(record));
 }
 
+TEST_CASE("a forgotten native asset record that could not be removed is not trusted again",
+          "[netplay][native-tree-check]") {
+    // A record another process holds open, or another user's that this one may read but not
+    // remove, outlives forget() with stamps that still match.
+    const auto root = nativeTree("native-tree-check-undeleted");
+    const auto record =
+        test::scratchDirectory("native-tree-check-undeleted-config") / "record.json";
+    std::atomic<s32> hashes{0};
+    std::atomic<bool> refuse{false};
+    NativeTreeCheck check([&](const std::filesystem::path& tree, const std::stop_token& stop) {
+        ++hashes;
+        if (refuse) {
+            throw std::runtime_error("refused");
+        }
+        return nativeTreeDigest(tree, stop);
+    });
+    check.start(root, record);
+    REQUIRE(settled(check) == State::Ready);
+    const auto digest = check.digest();
+    const auto kept = readTextFile(record);
+    check.forget();
+    writeTextFile(record, kept);
+    // A check that fails meanwhile proves nothing: the next one hashes again too.
+    refuse = true;
+    check.start(root, record);
+    REQUIRE(settled(check) == State::Failed);
+    CHECK(hashes == 2);
+    refuse = false;
+    check.start(root, record);
+    REQUIRE(settled(check) == State::Ready);
+    CHECK(hashes == 3);
+    CHECK(check.digest() == digest);
+    // Hashed again, the record is trusted as before.
+    check.start(root, record);
+    REQUIRE(settled(check) == State::Ready);
+    CHECK(hashes == 3);
+    NativeTreeCheck next(counted(hashes));
+    next.start(root, record);
+    REQUIRE(settled(next) == State::Ready);
+    CHECK(hashes == 3);
+}
+
 TEST_CASE("a native asset record that cannot be saved is kept for the run",
           "[netplay][native-tree-check]") {
     const auto root = nativeTree("native-tree-check-unsaved");

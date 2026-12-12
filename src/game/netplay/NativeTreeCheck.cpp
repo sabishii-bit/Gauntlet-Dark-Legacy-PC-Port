@@ -50,14 +50,15 @@ void NativeTreeCheck::start(const std::filesystem::path& root,
     m_error.clear();
     std::promise<Record> promise;
     m_result = promise.get_future();
-    m_worker = std::jthread([root, record, held = m_held, hashing = m_hashing,
-                             result = std::move(promise)](const std::stop_token& stop) mutable {
-        try {
-            result.set_value(check(root, record, held, hashing, stop));
-        } catch (...) {
-            result.set_exception(std::current_exception());
-        }
-    });
+    m_worker =
+        std::jthread([root, record, held = m_held, distrust = m_distrust, hashing = m_hashing,
+                      result = std::move(promise)](const std::stop_token& stop) mutable {
+            try {
+                result.set_value(check(root, record, held, distrust, hashing, stop));
+            } catch (...) {
+                result.set_exception(std::current_exception());
+            }
+        });
 }
 void NativeTreeCheck::stop() {
     if (m_state != State::Pending) {
@@ -75,6 +76,8 @@ NativeTreeCheck::State NativeTreeCheck::poll() {
 }
 void NativeTreeCheck::forget() {
     stop();
+    // A record that cannot be removed would still vouch for the same stamps.
+    m_distrust = true;
     m_held.reset();
     m_digest.clear();
     m_error.clear();
@@ -93,6 +96,7 @@ void NativeTreeCheck::settle(State failed) {
         m_digest = record.digest;
         m_held = std::move(record);
         m_state = State::Ready;
+        m_distrust = false;
     } catch (const std::exception& error) {
         m_state = failed;
         if (failed == State::Failed) {
@@ -102,12 +106,15 @@ void NativeTreeCheck::settle(State failed) {
 }
 NativeTreeCheck::Record NativeTreeCheck::check(const std::filesystem::path& root,
                                                const std::filesystem::path& record,
-                                               const std::optional<Record>& held,
+                                               const std::optional<Record>& held, bool distrust,
                                                const Hashing& hashing,
                                                const std::stop_token& stop) {
     const auto began = std::chrono::steady_clock::now();
     const std::string folder = canonicalRoot(root);
-    const auto known = held && held->root == folder ? held : read(record, folder);
+    std::optional<Record> known;
+    if (!distrust) {
+        known = held && held->root == folder ? held : read(record, folder);
+    }
     if (known && known->fingerprint == assetStamps(root, stop)) {
         log::info("Native assets unchanged since their last check ({:.2f} s)", secondsSince(began));
         return *known;

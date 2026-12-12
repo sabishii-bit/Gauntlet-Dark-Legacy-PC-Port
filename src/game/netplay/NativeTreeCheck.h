@@ -48,7 +48,8 @@ public:
     /** What refused the tree while Failed. */
     const std::string& error() const { return m_error; }
     /** Drops the record and the digest held, as when another machine found the trees to
-     * differ: the next check reads every file again. */
+     * differ: the next check reads every file again, and trusts no record, one that could not
+     * be removed included, until that check has succeeded. */
     void forget();
 
 private:
@@ -58,8 +59,10 @@ private:
         std::string fingerprint;
         std::string digest;
     };
+    /** The tree's record, from `held` or the record file when one matches the tree's stamps,
+     * unless `distrust`, and otherwise from hashing it. */
     static Record check(const std::filesystem::path& root, const std::filesystem::path& record,
-                        const std::optional<Record>& held, const Hashing& hashing,
+                        const std::optional<Record>& held, bool distrust, const Hashing& hashing,
                         const std::stop_token& stop);
     /** The record at `file` if it is this build's for the tree at `root`. */
     static std::optional<Record> read(const std::filesystem::path& file, const std::string& root);
@@ -70,6 +73,7 @@ private:
     Hashing m_hashing;
     std::filesystem::path m_record;
     std::optional<Record> m_held; ///< the last record this run proved, kept if it cannot be saved
+    bool m_distrust = false;      ///< forgotten: no record is trusted until a hash succeeds
     State m_state = State::Idle;
     std::string m_digest;
     std::string m_error;
