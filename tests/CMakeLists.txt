@@ -262,6 +262,7 @@ add_executable(tests
     engine/platform/GlfwWindowTests.cpp
     engine/platform/DisplayTimingTests.cpp
     engine/platform/PathsTests.cpp
+    engine/platform/FileIdentityTests.cpp
     engine/platform/ProcessTests.cpp
     engine/render/RenderTypesTests.cpp
     engine/render/VulkanTextureTests.cpp

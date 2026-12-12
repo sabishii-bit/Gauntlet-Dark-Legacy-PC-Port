@@ -2,11 +2,16 @@
 
 #include <array>
 #include <map>
+#include <optional>
+#include <span>
 #include <stdexcept>
+#include <string_view>
+#include <vector>
 
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/io/Sha256.h"
+#include "engine/platform/FileIdentity.h"
 #include "engine/platform/Paths.h"
 
 #ifdef _WIN32
@@ -21,6 +26,9 @@
 
 namespace gdl::game {
 namespace {
+constexpr std::string_view kTreeTag = "gdl-native-tree-v1";
+constexpr std::string_view kStampsTag = "gdl-native-stamps-v1";
+constexpr usize kReadChunk = usize{1024} * 1024;
 void number(Sha256& hash, u64 value, usize width) {
     std::array<u8, 8> bytes{};
     for (usize i = 0; i < width; ++i) {
@@ -28,13 +36,23 @@ void number(Sha256& hash, u64 value, usize width) {
     }
     hash.update(std::span(bytes).first(width));
 }
+void text(Sha256& hash, std::string_view value) {
+    hash.update(std::vector<u8>(value.begin(), value.end()));
+}
+/** Opens a hash with its framing tag and a terminating zero. */
+void tag(Sha256& hash, std::string_view value) {
+    text(hash, value);
+    hash.update(std::array<u8, 1>{0});
+}
 void check(const std::stop_token& stop) {
     if (stop.stop_requested()) {
         throw std::runtime_error("Asset check cancelled");
     }
 }
-} // namespace
-std::string assetDigest(const std::filesystem::path& root, const std::stop_token& stop) {
+/** The tree's files by case-folded relative name. Refuses links, files that are neither
+ * regular files nor folders, non-ASCII names and names differing only in case. */
+std::map<std::string, std::filesystem::path> nativeTreeFiles(const std::filesystem::path& root,
+                                                             const std::stop_token& stop) {
     std::map<std::string, std::filesystem::path> files;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
         check(stop);
@@ -74,30 +92,72 @@ std::string assetDigest(const std::filesystem::path& root, const std::stop_token
     if (files.empty()) {
         throw std::runtime_error("No native assets found");
     }
+    return files;
+}
+/** What a file looks like from outside: enough to see that it changed without reading it. */
+struct FileStamp {
+    u64 size = 0;
+    std::filesystem::file_time_type time;
+    std::optional<FileIdentity> identity;
+};
+FileStamp stamp(const std::filesystem::path& path) {
+    return {std::filesystem::file_size(path), std::filesystem::last_write_time(path),
+            fileIdentity(path)};
+}
+void addStamp(Sha256& stamps, std::string_view name, const FileStamp& file) {
+    number(stamps, name.size(), 4);
+    text(stamps, name);
+    number(stamps, file.size, 8);
+    number(stamps, static_cast<u64>(file.time.time_since_epoch().count()), 8);
+    number(stamps, file.identity ? 1 : 0, 1);
+    if (file.identity) {
+        number(stamps, file.identity->changed, 8);
+        number(stamps, file.identity->volume, 8);
+        stamps.update(file.identity->file);
+    }
+}
+} // namespace
+HashedNativeTree nativeTreeDigest(const std::filesystem::path& root, const std::stop_token& stop) {
+    const auto files = nativeTreeFiles(root, stop);
     Sha256 digest;
-    constexpr std::string_view kPrefix = "gdl-native-tree-v1";
-    digest.update(std::vector<u8>(kPrefix.begin(), kPrefix.end()));
-    digest.update(std::array<u8, 1>{0});
-    std::vector<u8> buffer(usize{1024} * 1024);
+    tag(digest, kTreeTag);
+    Sha256 stamps;
+    tag(stamps, kStampsTag);
+    std::vector<u8> buffer(kReadChunk);
     for (const auto& [name, path] : files) {
         check(stop);
-        const auto size = std::filesystem::file_size(path);
-        const auto time = std::filesystem::last_write_time(path);
+        // Taken before the read, so a file replaced while it is read can only leave stamps
+        // that will not match again, never stamps that vouch for bytes not hashed.
+        const FileStamp before = stamp(path);
         FileStream file(path);
         Sha256 content;
         while (const auto count = file.read(buffer)) {
             check(stop);
             content.update(std::span(buffer).first(count));
         }
-        if (size != std::filesystem::file_size(path) ||
-            time != std::filesystem::last_write_time(path)) {
+        if (before.size != std::filesystem::file_size(path) ||
+            before.time != std::filesystem::last_write_time(path)) {
             throw std::runtime_error("Native assets changed during verification");
         }
         number(digest, name.size(), 4);
-        digest.update(std::vector<u8>(name.begin(), name.end()));
-        number(digest, size, 8);
+        text(digest, name);
+        number(digest, before.size, 8);
         digest.update(content.finish());
+        addStamp(stamps, name, before);
     }
-    return digest.hex();
+    return {digest.hex(), stamps.hex()};
+}
+std::string assetDigest(const std::filesystem::path& root, const std::stop_token& stop) {
+    return nativeTreeDigest(root, stop).digest;
+}
+std::string assetStamps(const std::filesystem::path& root, const std::stop_token& stop) {
+    const auto files = nativeTreeFiles(root, stop);
+    Sha256 stamps;
+    tag(stamps, kStampsTag);
+    for (const auto& [name, path] : files) {
+        check(stop);
+        addStamp(stamps, name, stamp(path));
+    }
+    return stamps.hex();
 }
 } // namespace gdl::game

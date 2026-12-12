@@ -14,8 +14,8 @@ find_package(nlohmann_json CONFIG REQUIRED)
 # beside it, where the other system calls are: the game starts the launcher before it loads.
 add_library(engine_base STATIC
     core/Log.cpp core/Assert.cpp core/Clock.cpp core/Strings.cpp platform/Paths.cpp
-    platform/Process.cpp io/File.cpp io/IniFile.cpp io/AssetLocator.cpp io/Sha256.cpp
-    render/Image.cpp codec/DspAdpcm.cpp math/PortableMath.cpp math/ApproximateLength.cpp)
+    platform/Process.cpp platform/FileIdentity.cpp io/File.cpp io/IniFile.cpp io/AssetLocator.cpp
+    io/Sha256.cpp render/Image.cpp codec/DspAdpcm.cpp math/PortableMath.cpp math/ApproximateLength.cpp)
 add_library(gdl::engine_base ALIAS engine_base)
 target_include_directories(engine_base PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(engine_base PUBLIC glm::glm)
@@ -54,6 +54,7 @@ add_library(engine STATIC
     platform/Gamepads.h
     platform/Gamepads.cpp
     platform/Paths.h
+    platform/FileIdentity.h
     platform/Process.h
     platform/GlfwWindow.h
     platform/GlfwWindow.cpp
