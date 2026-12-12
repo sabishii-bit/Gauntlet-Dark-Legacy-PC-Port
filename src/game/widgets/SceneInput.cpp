@@ -56,6 +56,10 @@ MenuInput SceneInput::pause(s32 owner) const {
     return readPauseMenuInput(m_devices, m_config, owner);
 }
 
+MenuInput SceneInput::onlinePause(s32 owner, bool mayPoint) const {
+    return readOnlinePauseInput(m_devices, m_config, owner, mayPoint);
+}
+
 MenuInput SceneInput::movie(std::optional<s32> inputSlot) const {
     return readMovieMenuInput(m_devices, m_config, inputSlot);
 }

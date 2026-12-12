@@ -57,6 +57,7 @@ add_library(game STATIC
     scenes/PlaySceneSimulation.cpp
     party/PlayerNativeState.cpp
     party/PlayInput.h
+    party/PlayInput.cpp
     party/PlayInputReader.h
     party/PlayInputReader.cpp
     rollback/SessionInputs.cpp

@@ -36,4 +36,8 @@ struct PlayInput {
     u8 hintRevision = 0;             ///< menu revision observed when the row was clicked
 };
 
+/** Whether every button `input` reads is up: nothing held, pressed or asked of a menu. Movement,
+ * aim and the keyboard's walking scheme are not buttons. */
+bool buttonsUp(const PlayInput& input);
+
 } // namespace gdl::game

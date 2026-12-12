@@ -96,6 +96,11 @@ MenuInput readMovieMenuInput(const Input& input, const GameConfig& config,
 bool readOnlineMovieSkipInput(const Input& input, const GameConfig& config, s32 player);
 /** Keep a paused menu recoverable when its owner disables or disconnects their device. */
 MenuInput readPauseMenuInput(const Input& input, const GameConfig& config, s32 owner);
+/** An online game's menu, which a machine's other players play on behind: the pause reading of
+ * `owner`'s devices, its mouse and Escape too only when `ownerMayPoint` (the owner plays on the
+ * keyboard and mouse, or nobody local does). */
+MenuInput readOnlinePauseInput(const Input& input, const GameConfig& config, s32 owner,
+                               bool ownerMayPoint);
 
 /** Maps a window-normalized cursor through the same virtual transform used for drawing. */
 MenuInput mapMenuPointer(MenuInput input, const Mat4& canvasTransform);

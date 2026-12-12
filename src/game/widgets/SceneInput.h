@@ -39,6 +39,9 @@ public:
     MenuInputs joining(const std::array<bool, kInputSlots>& admitted) const;
     MenuInput shared() const;
     MenuInput pause(s32 owner) const;
+    /** An online game's menu: `owner`'s pause reading, with the mouse and Escape only when
+     * `mayPoint`. */
+    MenuInput onlinePause(s32 owner, bool mayPoint) const;
     MenuInput movie(std::optional<s32> inputSlot = std::nullopt) const;
     bool movieVote(s32 inputSlot) const;
     bool recoveryPressed() const;

@@ -141,6 +141,64 @@ TEST_CASE("online movie mouse votes belong only to the keyboard player",
     CHECK_FALSE(gdl::game::readOnlineMovieSkipInput(input, config, 3));
 }
 
+TEST_CASE("an online menu a controller player opened leaves the mouse and Escape to the keyboard",
+          "[game][menu][online-pause]") {
+    const gdl::game::GameConfig config;
+    Input input;
+    input.setPointer({0.5f, 0.5f, true, true});
+    input.latchPointer();
+    input.latchPointerBack();
+    input.scrollPointer(1);
+    input.setKey(Key::Escape, true);
+    PadSnapshot pad;
+    pad.connected = true;
+    pad.buttons[static_cast<usize>(PadButton::Y)] = true;
+    input.setPad(1, pad);
+    // The pause reading gives the mouse and Escape to whoever's menu it is.
+    const auto offline = gdl::game::readPauseMenuInput(input, config, 1);
+    CHECK(offline.pointer);
+    CHECK(offline.pointerBack);
+    CHECK(offline.escape);
+    // Online the keyboard player plays on behind it: the controller player keeps their own Back.
+    const auto controller = gdl::game::readOnlinePauseInput(input, config, 1, false);
+    CHECK(controller.back);
+    CHECK_FALSE(controller.pointer);
+    CHECK_FALSE(controller.pointerNormalized);
+    CHECK_FALSE(controller.pointerPressed);
+    CHECK_FALSE(controller.pointerHeld);
+    CHECK_FALSE(controller.pointerBack);
+    CHECK(controller.pointerScroll == 0);
+    CHECK_FALSE(controller.escape);
+    // The keyboard player's own menu, or a controller player's with nobody on the keyboard,
+    // keeps both.
+    const auto keyboard = gdl::game::readOnlinePauseInput(input, config, 0, true);
+    CHECK(keyboard.pointer);
+    CHECK(keyboard.pointerPressed);
+    CHECK(keyboard.pointerHeld);
+    CHECK(keyboard.pointerBack);
+    CHECK(keyboard.pointerScroll == 1);
+    CHECK(keyboard.escape);
+    CHECK_FALSE(keyboard.back); // the controller's Y is not the keyboard player's
+    CHECK(gdl::game::readOnlinePauseInput(input, config, 1, true).escape);
+}
+
+TEST_CASE("the online recovery menu reads every local player, the mouse and Escape",
+          "[game][menu][online-pause]") {
+    const gdl::game::GameConfig config;
+    Input input;
+    input.setPointer({0.5f, 0.5f, true, true});
+    input.setKey(Key::Escape, true);
+    PadSnapshot pad;
+    pad.connected = true;
+    pad.buttons[static_cast<usize>(PadButton::Start)] = true;
+    input.setPad(2, pad);
+    const auto recovery = gdl::game::readOnlinePauseInput(input, config, -1, true);
+    CHECK(recovery.start);
+    CHECK(recovery.escape);
+    CHECK(recovery.pointer);
+    CHECK(recovery.pointerHeld);
+}
+
 TEST_CASE("online movie votes follow a reassigned keyboard and remapped action",
           "[game][menu][movie-skip][input]") {
     gdl::game::GameConfig config;
@@ -486,6 +544,5 @@ TEST_CASE("a text field takes the typing keys away from the menu", "[game][menu]
     menu = readMenuInput(input, MenuBindings{}, MenuInputSource::forPlayer(1).typing());
     REQUIRE(menu.typed.empty());
 }
-
 
 } // namespace

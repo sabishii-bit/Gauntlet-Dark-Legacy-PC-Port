@@ -227,6 +227,10 @@ TEST_CASE("scene input reads what the menu readers read from the same devices",
     for (s32 owner = -1; owner <= static_cast<s32>(kInputSlots); ++owner) {
         CAPTURE(owner);
         CHECK(sameReading(scene.pause(owner), gdl::game::readPauseMenuInput(input, config, owner)));
+        for (const bool mayPoint : {false, true}) {
+            CHECK(sameReading(scene.onlinePause(owner, mayPoint),
+                              gdl::game::readOnlinePauseInput(input, config, owner, mayPoint)));
+        }
     }
 }
 

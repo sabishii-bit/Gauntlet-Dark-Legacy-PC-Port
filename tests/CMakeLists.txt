@@ -609,6 +609,7 @@ add_executable(tests
     game/critters/CombatantProjectilesLocalRewindTests.cpp
     game/players/PlayerControlsTests.cpp
     game/party/PlayInputReaderTests.cpp
+    game/party/PlayInputTests.cpp
     game/players/PlayerActorTests.cpp
     game/players/PlayerCaptureTests.cpp
     game/players/ComboMoveTests.cpp

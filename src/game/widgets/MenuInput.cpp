@@ -199,6 +199,21 @@ MenuInput readPauseMenuInput(const Input& input, const GameConfig& config, s32 o
     return result;
 }
 
+MenuInput readOnlinePauseInput(const Input& input, const GameConfig& config, s32 owner,
+                               bool ownerMayPoint) {
+    auto result = readPauseMenuInput(input, config, owner);
+    if (!ownerMayPoint) {
+        result.pointer.reset();
+        result.pointerNormalized = false;
+        result.pointerPressed = false;
+        result.pointerHeld = false;
+        result.pointerBack = false;
+        result.pointerScroll = 0;
+        result.escape = false;
+    }
+    return result;
+}
+
 MenuInput mapMenuPointer(MenuInput input, const Mat4& canvasTransform) {
     if (input.pointer && input.pointerNormalized) {
         const auto clip = Vec4{input.pointer->x * 2 - 1, input.pointer->y * 2 - 1, 0.5f, 1};
