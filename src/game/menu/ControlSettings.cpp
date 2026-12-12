@@ -47,9 +47,10 @@ std::string titleCase(std::string words) {
     return words;
 }
 } // namespace
-void ControlSettings::begin(const GameConfig& config) {
+void ControlSettings::begin(const GameConfig& config, std::optional<s32> only) {
     m_draft = config;
     m_navigation = config;
+    m_only = only;
     m_player = -1;
     m_capture = -1;
     m_failed = false;
@@ -103,7 +104,8 @@ void ControlSettings::define(MenuDefinition& definition, const TextPainter& pain
         definition.x = -(kCanvasWidth / 2);
         definition.y = -1;
         for (s32 player = 0; player < 4; ++player) {
-            rows.choice(text("controls.player") + " " + std::to_string(player + 1), player);
+            rows.choice(text("controls.player") + " " + std::to_string(player + 1), player)
+                .enabled = !m_only || *m_only == player;
         }
         rows.fit(1.0f, kCanvasWidth);
         return;
@@ -382,6 +384,9 @@ ControlSettings::update(const MenuInput& input, s32 ticks, OptionMenu& menu, Gam
         return {event};
     }
     if (m_player < 0) {
+        if (m_only && event.code != *m_only) {
+            return {}; // another player's controls, which this menu does not offer
+        }
         m_player = event.code;
         m_draft = config;
         m_failed = false;

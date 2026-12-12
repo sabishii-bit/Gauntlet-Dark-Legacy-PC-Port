@@ -1,5 +1,6 @@
 #pragma once
 #include <functional>
+#include <optional>
 
 #include "game/widgets/OptionMenu.h"
 
@@ -17,7 +18,8 @@ public:
         MenuEvent event;
         bool closed = false;
     };
-    void begin(const GameConfig& config);
+    /** Opens the list of players, every one of them, or `only` alone with the others greyed. */
+    void begin(const GameConfig& config, std::optional<s32> only = std::nullopt);
     void define(MenuDefinition& definition, const TextPainter& painter,
                 const std::function<std::string(std::string_view)>& text) const;
     /** Edits are committed transactionally. */
@@ -34,6 +36,7 @@ private:
     Input m_devices;
     GameConfig m_draft;
     GameConfig m_navigation;
+    std::optional<s32> m_only; ///< the one player whose controls open, when not every one
     s32 m_player = -1;
     s32 m_capture = -1;
     s32 m_timeout = 0;

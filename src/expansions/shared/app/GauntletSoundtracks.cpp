@@ -22,9 +22,11 @@
 #include "expansions/shared/app/LegendsWorldMusic.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "game/app/Gauntlet.h"
+#include "game/app/OnlineRun.h"
 #include "game/audio/LevelSoundtracks.h"
 #include "game/console/DevConsole.h"
 #include "game/level/LevelMusic.h"
+#include "game/level/LevelWorld.h"
 
 namespace gdl::game {
 namespace {
@@ -127,12 +129,17 @@ SoundtrackChoices Gauntlet::SettingsRouting::soundtracks() {
             offer.hasTrack = false;
         }
     } else {
-        // Dark Legacy's level in play, or none in the title's options, where a soundtrack is
-        // heard where its main menu music is found.
-        others = legendsSettingsSoundtracks(
-            playing ? std::optional<std::string_view>{m_game.m_play->world.ref().name}
-                    : std::nullopt,
-            roots);
+        // Dark Legacy's level in play, offline or online (an online game's stages are all Dark
+        // Legacy's own), or none in the title's options or between online stages, where a
+        // soundtrack is heard where its main menu music is found.
+        std::optional<std::string_view> level;
+        if (playing) {
+            level = m_game.m_play->world.ref().name;
+        } else if (const LevelWorld* online =
+                       m_game.m_online ? m_game.m_online->consoleWorld() : nullptr) {
+            level = online->ref().name;
+        }
+        others = legendsSettingsSoundtracks(level, roots);
     }
     choices.offers.reserve(others.size() + 1);
     choices.offers.push_back(std::move(darkLegacy));

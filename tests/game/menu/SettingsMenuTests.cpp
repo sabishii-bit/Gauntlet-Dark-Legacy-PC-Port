@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -2891,6 +2893,119 @@ TEST_CASE("the Main Menu Background page's title stays on the parchment in the m
     const s32 room = parchment.backdropWidth - 2 * OptionMenu::kFitMargin;
     CHECK(f.painter.measure(definition.title, definition.titleScale) <= room);
     CHECK(definition.items[0].text == "Dark Legacy");
+}
+
+/** Opens the fixture's settings as an online game's menu does, in `scope`, offering
+ * `controlsPlayer`'s controls, every player's for -1. */
+void openOnline(Fixture& f, SettingsMenu::Scope scope, s32 controlsPlayer = -1) {
+    f.menu.setRoom(SettingsMenu::Room{controlsPlayer});
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {}, scope);
+}
+
+/** Each row's text on the page shown. */
+std::vector<std::string> rowTexts(const SettingsMenu& menu) {
+    std::vector<std::string> texts;
+    for (const MenuItem& row : menu.menu().definition().items) {
+        texts.push_back(row.text);
+    }
+    return texts;
+}
+
+TEST_CASE("an online game's settings list the same root as the pause's, the compass in the "
+          "tower alone",
+          "[settings][online-settings]") {
+    Fixture f;
+    openOnline(f, SettingsMenu::Scope::Tower);
+    CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 2, 4, 3});
+    openOnline(f, SettingsMenu::Scope::Level);
+    CHECK(rowCodes(f.menu) == std::vector<s32>{0, 1, 4, 3});
+}
+
+TEST_CASE("an online game's Game Options list only what each player may change for themselves",
+          "[settings][online-settings]") {
+    MechanicCatalog mechanics;
+    REQUIRE(mechanics.add(test::FakeMechanic::descriptor("rage")));
+    Fixture f(&mechanics);
+    for (const auto scope : {SettingsMenu::Scope::Tower, SettingsMenu::Scope::Level}) {
+        CAPTURE(static_cast<s32>(scope));
+        // Combat and Auto Save; no Difficulty, Multiplayer, Expanded Shop, mechanic or Language.
+        openOnline(f, scope);
+        f.choose(kGameOptionsCode);
+        REQUIRE(f.menu.page() == SettingsMenu::Page::Game);
+        CHECK(rowCodes(f.menu) == std::vector<s32>{2, 4});
+        CHECK(rowTexts(f.menu) == std::vector<std::string>{"Combat", "Auto-Save"});
+    }
+    // With looks to offer, their pages are each player's too.
+    f.settings.hudOffers = {{.id = "fake", .label = "hud.style.fake", .usable = true}};
+    f.settings.shopOffers = {{.id = "fake", .label = "shop.style.fake", .usable = true}};
+    f.settings.titleBackdropOffers = {{.id = "fake", .label = "hud.style.fake", .usable = true}};
+    openOnline(f, SettingsMenu::Scope::Level);
+    f.choose(kGameOptionsCode);
+    CHECK(rowCodes(f.menu) == std::vector<s32>{2, kHudCode, kShopLookCode, kTitleBackdropCode, 4});
+    // Auto Save switches and saves as it does offline.
+    f.focus(4);
+    f.right();
+    CHECK(f.config.game.autoSave);
+    CHECK(f.settings.writes == 1);
+    CHECK(rowCodes(f.menu) == std::vector<s32>{2, kHudCode, kShopLookCode, kTitleBackdropCode, 4});
+    // Without the room the same menu lists every row again.
+    f.menu.setRoom(std::nullopt);
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {}, SettingsMenu::Scope::Level);
+    f.choose(kGameOptionsCode);
+    CHECK(rowCodes(f.menu) ==
+          std::vector<s32>{0, 1, 2, kHudCode, kShopLookCode, kTitleBackdropCode, 3, 4, 16, 5});
+}
+
+TEST_CASE("an online game's Combat page lists Enemy Health Bars alone",
+          "[settings][online-settings]") {
+    Fixture f;
+    openOnline(f, SettingsMenu::Scope::Tower);
+    f.choose(kGameOptionsCode);
+    f.choose(2);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Combat);
+    CHECK(rowTexts(f.menu) == std::vector<std::string>{"Enemy Healthbars"});
+    CHECK(rowCodes(f.menu) == std::vector<s32>{1});
+    f.right();
+    CHECK_FALSE(f.config.combat.enemyHealthBars);
+    CHECK(f.settings.writes == 1);
+    // The host's contract is not this player's to change, and stays as it was.
+    CHECK_FALSE(f.config.combat.autoMelee);
+    CHECK(f.config.combat.autoActivateItems);
+    CHECK(f.config.combat.autoAim);
+    f.back();
+    CHECK(f.menu.page() == SettingsMenu::Page::Game);
+    CHECK(selectedCode(f.menu) == 2);
+}
+
+TEST_CASE("an online game's Controls open only the controls of the player who opened the menu",
+          "[settings][online-settings][controls]") {
+    Fixture f;
+    // The third player's menu: the other players are greyed and its own row takes the cursor.
+    openOnline(f, SettingsMenu::Scope::Level, 2);
+    f.choose(3);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Controls);
+    const auto enabledRows = [&] {
+        std::vector<bool> enabled;
+        for (const MenuItem& row : f.menu.menu().definition().items) {
+            enabled.push_back(row.enabled);
+        }
+        return enabled;
+    };
+    CHECK(enabledRows() == std::vector<bool>{false, false, true, false});
+    CHECK(selectedCode(f.menu) == 2);
+    f.down(); // nowhere else to go
+    CHECK(selectedCode(f.menu) == 2);
+    f.select();
+    CHECK(f.menu.depth() == 2);
+    CHECK(f.menu.menu().definition().title == "Controls - Player 3");
+    f.back();
+    CHECK(f.menu.depth() == 1);
+    CHECK(selectedCode(f.menu) == 2);
+    // A menu that holds every player on the machine offers each one's.
+    openOnline(f, SettingsMenu::Scope::Level);
+    f.choose(3);
+    CHECK(enabledRows() == std::vector<bool>{true, true, true, true});
+    CHECK(f.settings.writes == 0);
 }
 
 } // namespace

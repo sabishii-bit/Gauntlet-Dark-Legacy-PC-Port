@@ -122,6 +122,13 @@ constexpr std::array<PageLink, 6> kGameLinks{
      {kShopLookCode, "menu.shopLook", Page::ShopLook},
      {kTitleBackdropCode, "menu.titleBackdrop", Page::TitleBackdrop}}};
 
+/** Whether one of Game Options' own pages is each player's to change in an online game; the
+ * others hold the room's rules. */
+constexpr bool ownOnline(Page page) {
+    return page == Page::Combat || page == Page::Hud || page == Page::ShopLook ||
+           page == Page::TitleBackdrop;
+}
+
 const PageLink* linkOf(std::span<const PageLink> links, s32 code) {
     for (const PageLink& link : links) {
         if (link.code == code) {
@@ -161,6 +168,15 @@ constexpr std::array<Switch<CombatConfig>, 4> kCombatSwitches{
      {1, "settings.enemyHealthBars", &CombatConfig::enemyHealthBars},
      {2, "settings.autoActivateItems", &CombatConfig::autoActivateItems},
      {3, "settings.autoAim", &CombatConfig::autoAim}}};
+
+/** Whether a switch is each player's to change in an online game; the others are the room's
+ * rules or the host's contract. */
+constexpr bool ownOnline(bool GameOptionsConfig::*field) {
+    return field == &GameOptionsConfig::autoSave;
+}
+constexpr bool ownOnline(bool CombatConfig::*field) {
+    return field == &CombatConfig::enemyHealthBars;
+}
 
 /** Flips the switch with `code`; false when there is none. */
 template <class Config, usize N>
@@ -706,28 +722,36 @@ void SettingsMenu::rebuild(s32 selection) {
                                 : link.page == Page::ShopLook      ? !m_shopOffers.empty()
                                 : link.page == Page::TitleBackdrop ? !m_backdropOffers.empty()
                                                                    : true;
-            if (listed) {
+            // An online game keeps its room's rules: their rows are not listed.
+            if (listed && (!m_room || ownOnline(link.page))) {
                 add(text(link.label), link.code);
             }
         }
         for (const auto& entry : kGameSwitches) {
-            rows.toggle(text(entry.label), entry.code, m_config.game.*entry.field);
+            if (!m_room || ownOnline(entry.field)) {
+                rows.toggle(text(entry.label), entry.code, m_config.game.*entry.field);
+            }
         }
-        if (m_mechanics != nullptr) {
+        if (m_mechanics != nullptr && !m_room) {
             s32 code = kFirstMechanicCode;
             for (const MechanicDescriptor& mechanic : m_mechanics->all()) {
                 rows.toggle(text(mechanic.label), code++,
                             MechanicCatalog::enabled(m_config.game, mechanic.id));
             }
         }
-        rows.value(text("settings.language"), kLanguageCode, languageName());
+        // The room agreed the game's text in its language.
+        if (!m_room) {
+            rows.value(text("settings.language"), kLanguageCode, languageName());
+        }
         break;
     case Page::Combat:
         definition.title = text("settings.combat");
         rows.column(SettingsRows::kColumnX, 160);
         rows.switches();
         for (const auto& entry : kCombatSwitches) {
-            rows.toggle(text(entry.label), entry.code, m_config.combat.*entry.field);
+            if (!m_room || ownOnline(entry.field)) {
+                rows.toggle(text(entry.label), entry.code, m_config.combat.*entry.field);
+            }
         }
         break;
     case Page::Difficulty:
@@ -1100,7 +1124,10 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             }
             if (link->page == Page::Controls) {
                 m_page = Page::Controls;
-                m_controls.begin(m_config);
+                // In an online game a menu opened by one player offers that player's alone.
+                m_controls.begin(m_config, m_room && m_room->controlsPlayer >= 0
+                                               ? std::optional<s32>{m_room->controlsPlayer}
+                                               : std::nullopt);
                 rebuild();
                 return event;
             }
