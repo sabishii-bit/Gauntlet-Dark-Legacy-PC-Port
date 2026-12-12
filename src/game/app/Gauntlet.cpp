@@ -959,6 +959,11 @@ bool Gauntlet::applySettings(const GameConfig& config, bool persist) {
         config.display.windowHeight != m_config.display.windowHeight ||
         (!persist &&
          !config.display.matchesWindow(window().windowMode(), window().displayOptions().window));
+    if (m_online && config.text.language != m_config.text.language) {
+        // The room agreed the game's text as it started, and the online game reads this table.
+        log::warn("The language cannot change during an online game");
+        return false;
+    }
     try {
         // Another language's tables take the place of the current ones, which every screen
         // reads through the same table; menus write their text again as they come back,
@@ -1022,11 +1027,25 @@ bool Gauntlet::applySettings(const GameConfig& config, bool persist) {
         renderDevice().setSmoothSprites(config.display.smoothSprites);
         renderDevice().setAuthoredSilhouettes(config.display.authoredSilhouettes);
         if (rateChanged) {
-            setMaxFrameRate(m_play->scene.isOpen() || m_demo.isOpen()
-                                ? config.timing.gameplayFrameRate
-                                : config.display.maxFrameRate);
+            const bool playing =
+                m_play->scene.isOpen() || m_demo.isOpen() || (m_online && m_online->playing());
+            setMaxFrameRate(playing ? config.timing.gameplayFrameRate
+                                    : config.display.maxFrameRate);
         }
-        resetPlayInput();
+        if (m_online) {
+            // An online game takes only what is each player's own; the room's rules stay.
+            m_online->followSettings(config);
+            // Only the players a menu holds can have changed their controls: the others'
+            // gestures under way go on.
+            const u32 held = m_online->pausedDevices();
+            for (s32 slot = 0; slot < static_cast<s32>(kInputSlots); ++slot) {
+                if ((held >> static_cast<u32>(slot) & 1U) != 0) {
+                    m_playInput.reset(slot);
+                }
+            }
+        } else {
+            resetPlayInput();
+        }
         // The level paused under the menu takes a newly chosen soundtrack while it stands still.
         if (m_play->scene.isOpen()) {
             m_play->scene.followSoundtrackSetting();

@@ -13,6 +13,7 @@
 #include "game/config/ControlProfiles.h"
 #include "game/level/BossKinds.h"
 #include "game/netplay/OnlineParty.h"
+#include "game/online/LivePresentation.h"
 #include "game/online/PartyStore.h"
 #include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/ClassUnlocks.h"
@@ -251,6 +252,9 @@ struct NativeOnlinePlay::Data {
     OnlineSession* session = nullptr;
     OnlineParty* selection = nullptr;
     std::unique_ptr<NativePlaySetup> setup;
+    /** What the scenes read as the configuration: the setup's, but for what each player may
+     * change for themselves, which follows this machine's settings. Outlives the scenes. */
+    GameConfig shown;
     GameServices services;
     Haptics* appHaptics = nullptr; ///< this machine's controllers, by local device
     ClassUnlocks* unlocks = nullptr;
@@ -315,6 +319,7 @@ struct NativeOnlinePlay::Data {
         shopSetup.reset();
         services = {};
         setup.reset();
+        shown = {};
         device = nullptr;
         session = nullptr;
         selection = nullptr;
@@ -1266,7 +1271,9 @@ bool NativeOnlinePlay::open(RenderDevice& device, const GameServices& services,
     data.options = setup->options();
     data.setup = std::move(setup);
     data.services = services;
-    data.services.config = &data.setup->config();
+    // The setup stays as the room agreed it; the scenes read a copy whose presentation follows.
+    data.shown = data.setup->config();
+    data.services.config = &data.shown;
     data.appHaptics = links.haptics;
     data.unlocks = links.unlocks;
     data.store = links.store;
@@ -1328,6 +1335,18 @@ bool NativeOnlinePlay::resume(s32 device) {
     const bool captured = (m_data->pausedDevices & mask) != 0;
     m_data->pausedDevices &= ~mask;
     return captured;
+}
+u32 NativeOnlinePlay::pausedDevices() const {
+    return m_data->pausedDevices;
+}
+void NativeOnlinePlay::followSettings(const GameConfig& local) {
+    followLivePresentation(m_data->shown, local);
+}
+const GameConfig& NativeOnlinePlay::presentedConfig() const {
+    return m_data->shown;
+}
+const NativePlaySetup* NativeOnlinePlay::setup() const {
+    return m_data->setup.get();
 }
 bool NativeOnlinePlay::hasCompletedProgress() const {
     return m_data->completedProgress && m_data->selection != nullptr && m_data->store != nullptr;

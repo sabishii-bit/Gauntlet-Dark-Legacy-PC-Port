@@ -221,6 +221,32 @@ TEST_CASE("reset drops a tap but keeps cursor ownership", "[game][party][control
     }
 }
 
+TEST_CASE("one slot's reset forgets only that slot's tap", "[game][party][controls]") {
+    GameConfig config;
+    config.play.magicDoubleTapSeconds = 0.25f;
+    Input input;
+    const SceneInput scene{input, config};
+    PlayInputReader reader;
+    const RecordingAim aim{Vec3{0.0f, 0.0f, 1.0f}};
+    // Slots 1 and 2 hold their potion buttons on their own pads, or let go, for `seconds`.
+    const auto step = [&](bool magic, f64 seconds) {
+        input.beginPoll();
+        input.setPad(1, magic ? padHolding({PadButton::X}) : padHolding({}));
+        input.setPad(2, magic ? padHolding({PadButton::X}) : padHolding({}));
+        return reader.read(scene, seconds, aim);
+    };
+
+    // Each taps and waits out the double-tap window before it casts.
+    REQUIRE_FALSE(step(true, kUpdate)[1].usePotion);
+    REQUIRE_FALSE(step(false, kUpdate)[2].usePotion);
+    reader.reset(1);
+    reader.reset(-1); // no slot: nothing to forget
+    reader.reset(static_cast<s32>(kInputSlots));
+    const auto frame = step(false, 0.5);
+    CHECK_FALSE(frame[1].usePotion);
+    CHECK(frame[2].usePotion);
+}
+
 TEST_CASE("a frame that is not read does not advance a hold", "[game][party][controls]") {
     GameConfig config;
     config.play.magicHoldSeconds = 0.25f;

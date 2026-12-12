@@ -44,6 +44,7 @@ add_library(game STATIC
     netplay/PartyBootstrap.cpp
     online/NativeRollbackDriver.cpp
     online/NativePlaySetup.cpp
+    online/LivePresentation.cpp
     online/NativeOnlinePlay.cpp
     online/PartyStore.h
     online/OnlineLinks.h

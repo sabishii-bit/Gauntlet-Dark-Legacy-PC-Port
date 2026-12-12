@@ -18,6 +18,7 @@
 #include "game/scenes/SceneSelection.h"
 
 namespace gdl::game {
+struct GameConfig;
 struct GameServices;
 struct LevelRef;
 struct PlayOptions;
@@ -62,6 +63,11 @@ public:
      * guest from this host's room. */
     bool assetsRefused() const;
     void resume();
+    /** The local devices whose controls a menu holds, a bit each. */
+    u32 pausedDevices() const;
+    /** Takes from `local`, this machine's settings as just saved, what each player may change
+     * for themselves during the game; the room's rules and the language stay as agreed. */
+    void followSettings(const GameConfig& local);
     bool hasCompletedProgress() const;
     bool saveCompletedProgress();
     std::optional<Vec3> cursorAim(s32 device, Vec2 cursor) const;

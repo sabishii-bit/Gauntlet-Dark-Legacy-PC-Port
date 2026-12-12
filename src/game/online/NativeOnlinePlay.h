@@ -61,6 +61,17 @@ public:
      * shared scene or its clocks. -1 captures/releases all local devices. */
     bool pause(s32 device = -1);
     bool resume(s32 device = -1);
+    /** The local devices whose controls are captured, a bit each. */
+    u32 pausedDevices() const;
+    /** Takes from `local`, this machine's settings as saved, what each player may change for
+     * themselves during the game (followLivePresentation): the scenes read them from the next
+     * frame, the soundtrack and HUD look between ticks. The agreed setup is never touched. */
+    void followSettings(const GameConfig& local);
+    /** The configuration the scenes read: the setup's, with this machine's own presentation
+     * and controls as last followed. */
+    const GameConfig& presentedConfig() const;
+    /** The setup the game opened with and the room agreed; none while closed. */
+    const NativePlaySetup* setup() const;
     /** Only completed shop/secret checkpoints, never the current live scene. */
     bool hasCompletedProgress() const;
     bool saveCompletedProgress();

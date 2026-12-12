@@ -54,4 +54,10 @@ void PlayInputReader::reset() {
     }
 }
 
+void PlayInputReader::reset(s32 slot) {
+    if (slot >= 0 && slot < static_cast<s32>(kInputSlots)) {
+        m_buttons[static_cast<usize>(slot)].reset();
+    }
+}
+
 } // namespace gdl::game

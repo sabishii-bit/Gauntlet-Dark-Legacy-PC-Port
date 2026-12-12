@@ -35,6 +35,8 @@ public:
     Frame read(const SceneInput& input, f64 seconds, const Aim& aim);
     /** Forgets the gestures under way; the cursor keeps whose it is. */
     void reset();
+    /** The same for input slot `slot` alone; the other slots' gestures go on. */
+    void reset(s32 slot);
 
 private:
     std::array<PlayerControlReader, kInputSlots> m_buttons;

@@ -22,6 +22,7 @@
 #include "game/app/NativeOnlineIdentity.h"
 #include "game/netplay/HostedRoom.h"
 #include "game/netplay/OnlineParty.h"
+#include "game/online/LivePresentation.h"
 #include "game/online/NativeOnlinePlay.h"
 #include "game/rollback/RollbackInputs.h"
 #endif
@@ -415,6 +416,24 @@ void OnlineRun::resume() {
     }
 #endif
 }
+u32 OnlineRun::pausedDevices() const {
+#if GDL_ENABLE_NETPLAY
+    return m_impl ? m_impl->nativePlay.pausedDevices() : 0;
+#else
+    return 0;
+#endif
+}
+void OnlineRun::followSettings(const GameConfig& local) {
+#if GDL_ENABLE_NETPLAY
+    if (m_impl) {
+        // The copy the setup is made from, then the game's own.
+        followLivePresentation(m_impl->config, local);
+        m_impl->nativePlay.followSettings(local);
+    }
+#else
+    (void)local;
+#endif
+}
 bool OnlineRun::hasCompletedProgress() const {
 #if GDL_ENABLE_NETPLAY
     return m_impl && m_impl->nativePlay.hasCompletedProgress();
@@ -574,6 +593,8 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
                 session.leave();
                 run.finished = true;
             } else {
+                // Settings saved since the setup was made reach the game as it opens.
+                run.nativePlay.followSettings(run.config);
                 status(*run.device, "Loading the shared stage...");
             }
         }

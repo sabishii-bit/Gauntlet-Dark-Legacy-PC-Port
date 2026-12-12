@@ -134,6 +134,7 @@ add_executable(tests
     game/online/OnlineLevelEntryTests.cpp
     game/online/PartyStoreTests.cpp
     game/online/OnlineLinksTests.cpp
+    game/online/LivePresentationTests.cpp
     game/netplay/OnlineSessionTests.cpp
     game/characters/CharacterProfileTests.cpp
     game/characters/PartyCheckpointTests.cpp

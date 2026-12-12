@@ -512,6 +512,55 @@ TEST_CASE("peers drawing different HUD looks agree on every digest",
     CHECK(pair->guestLooks.opened.size() == 1);
 }
 
+TEST_CASE("an online game's scenes read a copy of the agreed setup that follows this machine's "
+          "own settings alone",
+          "[native-online-play][live-settings][assets]") {
+    auto pair = std::make_unique<NativePair>(immediateTower());
+    const auto opensAsAgreed = [](const NativeOnlinePlay& play, const OnlineSession& session) {
+        REQUIRE(play.setup());
+        CHECK(play.setup()->digest() == session.confirmedNativeSetup());
+        // As the game opens the copy is the setup's own.
+        CHECK(play.presentedConfig().toJson() == play.setup()->config().toJson());
+    };
+    opensAsAgreed(pair->host, pair->hostSession);
+    opensAsAgreed(pair->guest, pair->guestSession);
+    const std::string agreed = pair->host.setup()->config().toJson();
+    const std::string digest = pair->host.setup()->digest();
+    const std::string guestShown = pair->guest.presentedConfig().toJson();
+    constexpr auto kHostSlot = static_cast<usize>(kHostDevice);
+
+    // The host's settings as saved: its own choices, and rules and a language of its own that
+    // the room did not agree.
+    GameConfig saved = pair->hostConfig;
+    saved.display.hudStyle = "fake";
+    saved.camera.compass = true;
+    saved.combat.enemyHealthBars = false;
+    saved.audio.soundtracks[std::string{kDarkLegacySoundtrack}] = "fake";
+    saved.controls[kHostSlot].customized = true;
+    saved.controls[kHostSlot].menu.padShopSell = {PadButton::LeftBumper};
+    saved.difficulty.level = "hard";
+    saved.multiplayer.soloCamera = true;
+    saved.combat.autoMelee = true;
+    saved.text.language = "de";
+    pair->host.followSettings(saved);
+    const GameConfig& shown = pair->host.presentedConfig();
+    CHECK(shown.display.hudStyle == "fake");
+    CHECK(shown.camera.compass);
+    CHECK_FALSE(shown.combat.enemyHealthBars);
+    CHECK(shown.audio.soundtrackFor(kDarkLegacySoundtrack) == "fake");
+    CHECK(shown.controls[kHostSlot].menu.padShopSell == std::vector{PadButton::LeftBumper});
+    const GameConfig& setup = pair->host.setup()->config();
+    CHECK(shown.difficulty.level == setup.difficulty.level);
+    CHECK(shown.multiplayer.soloCamera == setup.multiplayer.soloCamera);
+    CHECK(shown.combat.autoMelee == setup.combat.autoMelee);
+    CHECK(shown.text.language == setup.text.language);
+    CHECK(shown.timing.tickRate == setup.timing.tickRate);
+    // The setup, its digest and the other machine are as they were.
+    CHECK(pair->host.setup()->config().toJson() == agreed);
+    CHECK(pair->host.setup()->digest() == digest);
+    CHECK(pair->guest.presentedConfig().toJson() == guestShown);
+}
+
 TEST_CASE("a guest catching up the shop hears only its newest steps' menu cues",
           "[native-online-play][native-shop]") {
     CHECK(NativeOnlinePlay::shopCuesHeard(true, 1000)); // the host steps the shop itself
@@ -837,8 +886,11 @@ TEST_CASE("native online local pause fences only the owned device while agreed t
     auto pair = std::make_unique<NativePair>(immediateTower());
     pair->settle();
     REQUIRE_FALSE(pair->host.pause(kGuestDevice));
+    CHECK(pair->host.pausedDevices() == 0);
     REQUIRE(pair->host.pause(kHostDevice));
     CHECK(pair->host.phase() == NativeOnlinePlay::Phase::Paused);
+    CHECK(pair->host.pausedDevices() == 1U << static_cast<u32>(kHostDevice));
+    CHECK(pair->guest.pausedDevices() == 0);
     const auto before = pair->host.simulatedTick();
     u32 checked = 0;
     for (u32 frame = 0; frame < 50; ++frame) {
@@ -864,6 +916,7 @@ TEST_CASE("native online local pause fences only the owned device while agreed t
     CHECK(pair->host.simulatedTick() >= before + 40);
     REQUIRE(pair->host.resume(kHostDevice));
     CHECK(pair->host.phase() == NativeOnlinePlay::Phase::Playing);
+    CHECK(pair->host.pausedDevices() == 0);
     CHECK_FALSE(pair->host.resume(kHostDevice));
 }
 
