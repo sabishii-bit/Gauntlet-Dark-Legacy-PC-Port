@@ -71,14 +71,16 @@ bool EnemyMissiles::restoreLocal(const LocalSnapshot& saved) {
 }
 
 bool EnemyMissiles::walled(const WorldCollision& collision, const Vec3& from, const Vec3& to,
-                           f32 radius) {
+                           f32 radius, u32 mask) {
     const f32 length = glm::distance(from, to);
     const f32 stride = std::max(radius * 0.5f, kLeastSpatialStep);
     const auto steps = std::max(1, static_cast<s32>(std::ceil(length / stride)));
     for (s32 i = 1; i <= steps; ++i) {
         const Vec3 at = glm::mix(from, to, static_cast<f32>(i) / static_cast<f32>(steps));
-        if (glm::distance(collision.resolveWalls(at, radius, at.y - radius, at.y + radius), at) >
-            kFlatEnough) {
+        const Vec3 pushed =
+            collision.resolveWalls(at, radius, at.y - radius, at.y + radius, nullptr, std::nullopt,
+                                   WorldCollision::WallPush::All, mask);
+        if (glm::distance(pushed, at) > kFlatEnough) {
             return true;
         }
     }
@@ -383,7 +385,10 @@ bool EnemyMissiles::launch(const EnemyMissileKind& kind, const EnemyMissileLaunc
     start += Vec3{way.x, 0.0f, way.z} * launch.point.shift;
     const Vec3 from = start + way * kLead;
     const f32 radius = std::max(kind.radius, 0.01f);
-    if (collision != nullptr && walled(*collision, start, from, radius)) {
+    // EnemyStartMissile clears the way with WeaponWallCollide (0x8002FFE0), the query the
+    // missile flies by, so a fence only bodies meet keeps nothing in hand.
+    if (collision != nullptr &&
+        walled(*collision, start, from, radius, WorldCollision::kMissileQueryFlags)) {
         return false;
     }
     if (std::ranges::any_of(items, [&](const Obstacle& item) {

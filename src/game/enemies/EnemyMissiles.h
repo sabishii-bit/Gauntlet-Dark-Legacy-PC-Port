@@ -243,8 +243,8 @@ public:
     f32 shrink() const { return m_sim.shrink; }
 
     /** Sends one off as `launch` throws it; false when its thrower faces too far off, or a
-     * wall or one of the `items` stands between it and the point it leaves from (and nothing
-     * goes). */
+     * wall a missile meets or one of the `items` stands between it and the point it leaves
+     * from (and nothing goes). */
     bool launch(const EnemyMissileKind& kind, const EnemyMissileLaunch& launch,
                 const WorldCollision* collision = nullptr, std::span<const Obstacle> items = {});
     /** Sends one from `from` at `aim` (a body's middle) with no error, `speedScale` the
@@ -285,9 +285,10 @@ public:
     usize count() const { return m_sim.missiles.size(); }
     usize burstCount() const { return m_sim.bursts.size(); }
     const EnemyMissile& missile(usize index) const { return m_sim.missiles[index]; }
-    /** Whether the world stands between `from` and `to` for a body of `radius`. */
+    /** Whether the world stands between `from` and `to` for a body of `radius`, by the walls
+     * `mask` queries. */
     static bool walled(const WorldCollision& collision, const Vec3& from, const Vec3& to,
-                       f32 radius);
+                       f32 radius, u32 mask = WorldCollision::kWallQueryFlags);
     /** The velocity a lob leaves with to land `to` from `from` at `speed` along the ground. */
     static Vec3 lobVelocity(const Vec3& from, const Vec3& to, f32 speed);
 

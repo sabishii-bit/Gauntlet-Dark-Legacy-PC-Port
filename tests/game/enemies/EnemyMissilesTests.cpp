@@ -1125,6 +1125,36 @@ TEST_CASE("the level's items stop the swarm's missiles, and one in the way keeps
     CHECK(missiles.launch(EnemyMissileKind::arrow(), launch, nullptr, {}));
 }
 
+TEST_CASE("a throw leaves past a fence only bodies meet, and the walls a missile meets keep it "
+          "in hand",
+          "[game][enemies][enemy-launch-walls]") {
+    // EnemyStartMissile clears the way to where the missile starts with WeaponWallCollide, the
+    // query it flies by: a body fence one unit ahead lets it go, and it flies on to the player;
+    // a wall, or a steep face flagged as floor alone, keeps it in hand.
+    const std::array party{playerAt({0, 0, 20})};
+    EnemyMissileLaunch launch;
+    launch.body = Vec3{0, 3, 0};
+    launch.target = Vec3{0, 3, 20};
+    for (const u32 flags : {WorldObject::kBodyFence, WorldObject::kPrelit, WorldObject::kFloor}) {
+        CAPTURE(flags);
+        auto fence = triangle({-20, -10, 1}, {20, -10, 1}, {0, 40, 1}, {0, 0, -1});
+        fence.objectFlags = flags;
+        WorldCollision collision;
+        collision.build({fence});
+        EnemyMissiles missiles;
+        const bool thrown = missiles.launch(EnemyMissileKind::arrow(), launch, &collision);
+        CHECK(thrown == (flags == WorldObject::kBodyFence));
+        std::vector<EnemyMissileHit> hits;
+        for (s32 frame = 0; frame < 60 && thrown && hits.empty(); ++frame) {
+            missiles.update(kStep, &collision, party);
+            hits = missiles.takeHits();
+        }
+        CHECK(hits.size() == (thrown ? 1U : 0U));
+        CHECK(
+            std::ranges::all_of(hits, [](const EnemyMissileHit& hit) { return hit.player == 0; }));
+    }
+}
+
 TEST_CASE("reflecting armour sends a missile back, harmless to its wearer, onto the swarm",
           "[game][enemies][enemy-reflect]") {
     EnemyMissiles missiles;
