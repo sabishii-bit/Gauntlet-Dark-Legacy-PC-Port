@@ -381,6 +381,11 @@ public:
      * music has come: the pause menu changes it while the scene stands still. Nothing the game
      * counts changes. */
     void followSoundtrackSetting() { settleSoundtrack(false); }
+    /** Takes the soundtrack and HUD look the settings now name, between ticks: a look changes
+     * once the device has finished the frames that may still draw the one let go, which also
+     * frees a look retired in play. A step does this first; online play, which never steps,
+     * calls it before each frame's ticks. Nothing the game counts changes. */
+    void settlePresentation();
     /** The pause menu holds the level's sounds and speech where they are, and lets them go. */
     void holdSounds() { m_audio.holdSounds(); }
     void releaseSounds() { m_audio.releaseSounds(); }

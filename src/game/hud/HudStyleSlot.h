@@ -19,9 +19,10 @@ namespace gdl::game {
 
 /**
  * The look a scene draws its HUD in: the one the settings chose, else Dark Legacy's. A look
- * opens with the scene and changes only when a step settles the slot, after the device has
- * idled, since the frames still in flight may draw with the look let go; one that throws in
- * play is retired for the rest of the scene. Presentation only: never rewound or digested.
+ * opens with the scene and changes only when the scene settles the slot between ticks, after
+ * the device has idled, since the frames still in flight may draw with the look let go; one
+ * that throws in play is retired for the rest of the scene. Presentation only: never rewound
+ * or digested.
  */
 class HudStyleSlot {
 public:
@@ -30,7 +31,7 @@ public:
      * The device must hold nothing of the looks let go, as at a scene's opening. */
     void open(HudStyles* styles, std::string_view id, RenderDevice& device,
               DarkLegacyHudArt& darkLegacy, std::span<const HudMember> party);
-    /** Whether a step must settle the slot: `id` is not the one last asked for, or a look
+    /** Whether the slot must be settled: `id` is not the one last asked for, or a look
      * retired in play waits to be let go. */
     bool unsettled(std::string_view id) const;
     /** Lets a retired look go and follows a changed id as open() does. The caller has waited
@@ -68,7 +69,7 @@ private:
     HudStyles* m_styles = nullptr;
     std::string m_id;                      ///< the id last asked for, opened or not
     std::unique_ptr<HudPainter> m_painter; ///< none: Dark Legacy's
-    std::unique_ptr<HudPainter> m_retired; ///< a look that threw, kept until a step lets it go
+    std::unique_ptr<HudPainter> m_retired; ///< a look that threw, kept until the slot settles
 };
 
 } // namespace gdl::game

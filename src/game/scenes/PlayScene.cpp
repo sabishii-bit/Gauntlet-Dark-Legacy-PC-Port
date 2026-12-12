@@ -1035,21 +1035,29 @@ PlayOutcome PlayScene::update(f64 deltaSeconds, const Inputs& inputs) {
     return step(deltaSeconds, inputs, {}).outcome;
 }
 
+void PlayScene::settlePresentation() {
+    if (!m_open) {
+        return;
+    }
+    settleSoundtrack(false);
+    // The HUD's look changes only between ticks, once the device has finished the frames that
+    // may still draw the look let go.
+    const std::string_view look = configuredHudStyle();
+    if (m_hudStyle.unsettled(look)) {
+        m_device->waitIdle();
+        m_hudStyle.settle(look, *m_device, m_darkLegacyHud, hudMembers());
+    }
+}
+
 PlayScene::LocalStep PlayScene::step(f64 deltaSeconds, const Inputs& inputs,
                                      std::span<const ConsoleAction> actions) {
     if (m_audio.recordingSounds()) {
         throw std::logic_error("Recorded scene audio requires explicit tick and output ownership");
     }
     if (m_open) {
-        // The HUD's look changes only here, between ticks, once the device has finished the
-        // frames that may still draw the look let go. Online play never comes here: its look
-        // is fixed for the room, and its presses are browsed as they are sampled.
-        settleSoundtrack(false);
-        const std::string_view look = configuredHudStyle();
-        if (m_hudStyle.unsettled(look)) {
-            m_device->waitIdle();
-            m_hudStyle.settle(look, *m_device, m_darkLegacyHud, hudMembers());
-        }
+        // Online play never comes here: it settles its look before its ticks, and its presses
+        // are browsed as they are sampled.
+        settlePresentation();
         for (s32 seat = 0; seat < kPlayerCount; ++seat) {
             browseHud(seat, inputs[static_cast<usize>(seat)].selector);
         }

@@ -1027,6 +1027,11 @@ struct NativeOnlinePlay::Data {
         if (session == nullptr || phase == Phase::Failed) {
             return phase;
         }
+        if (level) {
+            // Before any tick or replay: this machine's soundtrack and HUD look follow its
+            // settings, which no peer sees.
+            level->scene.settlePresentation();
+        }
         advanced = false;
         auto localDevices = devices;
         for (usize index = 0; index < localDevices.size(); ++index) {

@@ -15,11 +15,16 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "engine/audio/AudioMixer.h"
+#include "engine/audio/StreamSource.h"
+#include "engine/io/AssetLocator.h"
+#include "engine/platform/Input.h"
 
 #include "FakeGameServices.h"
 #include "FakeHudStyles.h"
 #include "FakeRenderDevice.h"
+#include "FakeSoundtracks.h"
 #include "TestSupport.h"
+#include "game/audio/LevelSoundtracks.h"
 #include "game/config/ControlProfiles.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/TowerAccess.h"
@@ -44,6 +49,7 @@ constexpr s32 kSecondHostDevice = 3;
 constexpr u8 kSecondHostSeat = 2;
 constexpr s32 kRumbleFrames = 10;               ///< how long each presented damage rumble lasts
 constexpr std::string_view kGuestLook = "fake"; ///< the HUD look a guest may draw in, its own
+constexpr std::string_view kFakeSoundtrack = "fake"; ///< a soundtrack of the test's own
 
 /** A controller's rumble as a machine was asked for it. */
 std::string rumble(s32 device, s32 frames, ControlFeedback cue) {
@@ -77,8 +83,27 @@ PlayScene::OutputLedger::Action presented(u8 seat) {
                   .loop = std::nullopt}};
 }
 
+/** A soundtrack of the test's own, `fake`, with a track for every level: one endless tone. */
+class LevelTracks final : public LevelSoundtracks {
+public:
+    std::vector<SoundtrackOffer> offers(std::string_view /*level*/) override {
+        return {{.id = std::string{kFakeSoundtrack},
+                 .label = "soundtrack.fake",
+                 .installed = true,
+                 .hasTrack = true}};
+    }
+    std::shared_ptr<StreamSource> open(std::string_view id, std::string_view /*level*/) override {
+        return id == kFakeSoundtrack ? std::make_shared<test::ToneTrack>() : nullptr;
+    }
+    std::vector<SoundtrackOffer> titleOffers() override { return {}; }
+    std::shared_ptr<StreamSource> openTitle(std::string_view /*id*/) override { return nullptr; }
+    SelectionMusic openSelection(std::string_view /*id*/) override { return {}; }
+};
+
 struct NativePair {
     std::filesystem::path root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
+    AssetLocator assets{root}; ///< where the levels' music is found, for a pair that hears it
+    LevelTracks tracks;        ///< the soundtrack beside it; outlives the scenes that play it
     RoomSnapshot room{"ABCDEFGH",
                       std::string(32, 'a'),
                       1,
@@ -108,11 +133,12 @@ struct NativePair {
     std::unique_ptr<NativePlaySetup> hostSetup, guestSetup;
 
     /** With `guestLook`, the guest draws its HUD in a look of its own catalog, the host in Dark
-     * Legacy's. */
+     * Legacy's. With `music`, both hear their level's music, and the soundtrack `fake` beside
+     * it; it wants `withAudio`. */
     explicit NativePair(const PlayOptions& options = {}, std::string_view beatenLevel = {},
                         std::optional<bool> autoSave = {}, std::string_view initialLevel = "L1",
                         bool withAudio = false, u8 inputDelay = 1, bool secondHostPlayer = false,
-                        bool guestLook = false)
+                        bool guestLook = false, bool music = false)
         : hostSession(hostService, hostWire, true, static_cast<u8>(secondHostPlayer ? 2 : 1)) {
         if (secondHostPlayer) {
             room.members[0].seats.push_back(kSecondHostSeat);
@@ -144,6 +170,7 @@ struct NativePair {
             context->strings = &strings;
             context->levels = &catalog;
             context->unpackedRoot = root;
+            context->assets = music ? &assets : nullptr;
         }
         hostStore.hook = [](std::span<PartyMember> members) {
             REQUIRE(members.size() == 1);
@@ -230,11 +257,12 @@ struct NativePair {
         REQUIRE(guestSession.phase() == OnlineSession::Phase::Active);
         REQUIRE(hostSession.match().nativeInputs());
         REQUIRE(guestSession.match().nativeInputs());
+        LevelTracks* heard = music ? &tracks : nullptr;
         REQUIRE(guest.open(
             guestDevice, guestContext, guestSession, guestParty, std::move(guestSetup),
-            {&guestHaptics, &guestUnlocks, &guestStore, guestLook ? &guestLooks : nullptr}));
+            {&guestHaptics, &guestUnlocks, &guestStore, guestLook ? &guestLooks : nullptr, heard}));
         REQUIRE(host.open(hostDevice, hostContext, hostSession, hostParty, std::move(hostSetup),
-                          {&hostHaptics, &hostUnlocks, &hostStore}));
+                          {&hostHaptics, &hostUnlocks, &hostStore, nullptr, heard}));
         for (u32 frame = 0; frame < 3600 && (host.phase() != NativeOnlinePlay::Phase::Playing ||
                                              guest.phase() != NativeOnlinePlay::Phase::Playing);
              ++frame) {
@@ -559,6 +587,164 @@ TEST_CASE("an online game's scenes read a copy of the agreed setup that follows 
     CHECK(pair->host.setup()->config().toJson() == agreed);
     CHECK(pair->host.setup()->digest() == digest);
     CHECK(pair->guest.presentedConfig().toJson() == guestShown);
+}
+
+TEST_CASE("a player's soundtrack and HUD look reach their own machine's scene before its next "
+          "ticks while the machines go on agreeing",
+          "[native-online-play][live-settings][assets]") {
+    (void)test::assetOrSkip("STREAMS/TOWN1.ads");
+    PlayOptions options;
+    options.welcome = false;
+    auto pair = std::make_unique<NativePair>(options, "", false, "G1", true, 1, false, true, true);
+    pair->settle();
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
+    auto* host = const_cast<PlayScene*>(pair->host.scene());
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
+    auto* guest = const_cast<PlayScene*>(pair->guest.scene());
+    // Both hear the level's own music; the guest draws its HUD in a look of its own.
+    REQUIRE(pair->hostSounds.isPlaying(host->music()));
+    REQUIRE(pair->guestSounds.isPlaying(guest->music()));
+    REQUIRE(host->soundscape().soundtrackHeard().empty());
+    REQUIRE(guest->soundscape().soundtrackHeard().empty());
+    REQUIRE(pair->guestLooks.opened == std::vector{std::string{kGuestLook}});
+    const std::string hostShown = pair->host.presentedConfig().toJson();
+    const u32 hostWaits = pair->hostDevice.idleWaits;
+
+    // Mid-level the guest saves another soundtrack, Dark Legacy's HUD look, the compass and no
+    // enemy health bars. Nothing changes until its next frame.
+    GameConfig saved = pair->guestConfig;
+    saved.audio.soundtracks[std::string{kDarkLegacySoundtrack}] = std::string{kFakeSoundtrack};
+    saved.display.hudStyle = std::string{kDarkLegacyHudStyle};
+    saved.camera.compass = true;
+    saved.combat.enemyHealthBars = false;
+    pair->guest.followSettings(saved);
+    CHECK(guest->soundscape().soundtrackHeard().empty());
+    CHECK(pair->guestLooks.record.departures == 0);
+    const u32 waits = pair->guestDevice.idleWaits;
+    REQUIRE(pair->guest.update({}) != NativeOnlinePlay::Phase::Failed);
+    // That frame heard the soundtrack and let the look go once the device had idled.
+    CHECK(guest->soundscape().soundtrackHeard() == kFakeSoundtrack);
+    CHECK(pair->guestDevice.idleWaits == waits + 1);
+    CHECK(pair->guestLooks.record.departures == 1);
+    CHECK(pair->guest.presentedConfig().camera.compass);
+    CHECK_FALSE(pair->guest.presentedConfig().combat.enemyHealthBars);
+    // The setup keeps what the room agreed.
+    CHECK(pair->guest.setup()->config().display.hudStyle == kGuestLook);
+    CHECK(pair->guest.setup()->digest() == pair->guestSession.confirmedNativeSetup());
+    // The host hears and draws as it did.
+    REQUIRE(pair->host.update({}) != NativeOnlinePlay::Phase::Failed);
+    CHECK(host->soundscape().soundtrackHeard().empty());
+    CHECK(pair->hostDevice.idleWaits == hostWaits);
+    CHECK(pair->host.presentedConfig().toJson() == hostShown);
+
+    std::map<u64, PlayScene::NativeDigestProfile> first;
+    std::map<u64, PlayScene::NativeDigestProfile> second;
+    const auto observe = [&](NativeOnlinePlay& play, PlayScene& scene,
+                             std::map<u64, PlayScene::NativeDigestProfile>& samples) {
+        REQUIRE(play.phase() == NativeOnlinePlay::Phase::Playing); // never a resync
+        if (play.simulatedTick() > 0 && play.simulatedTick() % 30 == 0 &&
+            !samples.contains(play.simulatedTick())) {
+            PlayScene::NativeDigestProfile state;
+            REQUIRE(scene.nativeAgreementDigest(&state));
+            samples.emplace(play.simulatedTick(), std::move(state));
+        }
+    };
+    for (u32 frame = 0; frame < 240; ++frame) {
+        if (frame == 120) {
+            // The guest takes its own look back: it opens again at the next frame.
+            saved.display.hudStyle = std::string{kGuestLook};
+            pair->guest.followSettings(saved);
+        }
+        REQUIRE(pair->host.update({}) != NativeOnlinePlay::Phase::Failed);
+        pair->draw(pair->host, pair->hostDevice);
+        observe(pair->host, *host, first);
+        REQUIRE(pair->guest.update({}) != NativeOnlinePlay::Phase::Failed);
+        pair->draw(pair->guest, pair->guestDevice, 0.5f);
+        observe(pair->guest, *guest, second);
+    }
+    REQUIRE(pair->host.scene() == host);
+    REQUIRE(pair->guest.scene() == guest);
+    u32 compared = 0;
+    for (const auto& [tick, state] : first) {
+        if (const auto found = second.find(tick); found != second.end()) {
+            CAPTURE(tick);
+            CHECK(test::firstDivergence(state, found->second).empty());
+            ++compared;
+        }
+    }
+    CHECK(compared >= 6);
+    CHECK(pair->guestLooks.opened == std::vector{std::string{kGuestLook}, std::string{kGuestLook}});
+    CHECK(pair->guestLooks.record.count(kGuestLook, test::FakeHudPart::Status) > 0);
+    CHECK(pair->guestDevice.idleWaits == waits + 2);
+    CHECK(pair->hostDevice.idleWaits == hostWaits);
+    CHECK(guest->soundscape().soundtrackHeard() == kFakeSoundtrack);
+    CHECK(host->soundscape().soundtrackHeard().empty());
+}
+
+TEST_CASE("controls a player changes during an online game are the ones the online shop reads",
+          "[native-online-play][online-shop][live-settings][assets]") {
+    PlayOptions options;
+    options.welcome = false;
+    auto pair = std::make_unique<NativePair>(options, "", false, "G1");
+    pair->settle();
+    pair->synchronize();
+    // Before the shop opens the host's player chooses to sell with the left bumper.
+    GameConfig saved = pair->hostConfig;
+    PlayerControlConfig& own = saved.controls[static_cast<usize>(kHostDevice)];
+    own.customized = true;
+    own.menu.padShopSell = {PadButton::LeftBumper};
+    pair->host.followSettings(saved);
+    for (u32 frame = 0; frame < 1800 && (pair->host.phase() != NativeOnlinePlay::Phase::Shopping ||
+                                         pair->guest.phase() != NativeOnlinePlay::Phase::Shopping);
+         ++frame) {
+        for (NativeOnlinePlay* play : {&pair->host, &pair->guest}) {
+            if (play->scene() && play->scene()->world()->ref().name == "G1") {
+                pair->placeOnPortal(*play);
+            }
+        }
+        pair->step();
+    }
+    REQUIRE(pair->host.phase() == NativeOnlinePlay::Phase::Shopping);
+    REQUIRE(pair->guest.phase() == NativeOnlinePlay::Phase::Shopping);
+    // Each player passes the tally to the shop's rows on its own machine.
+    const auto phaseOf = [](const NativeOnlinePlay& play, s32 seat) {
+        const auto& lanes = play.shopScene()->session().lanes();
+        const auto found =
+            std::ranges::find(lanes, seat, [](const ShopLane& lane) { return lane.member.player; });
+        REQUIRE(found != lanes.end());
+        return found->phase;
+    };
+    const s32 hostSeat = kSeats[0];
+    const s32 guestSeat = kSeats[1];
+    for (u32 frame = 0; frame < 3600 && (phaseOf(pair->host, hostSeat) != ShopPhase::Shopping ||
+                                         phaseOf(pair->guest, guestSeat) != ShopPhase::Shopping);
+         ++frame) {
+        SessionInputs::Frame first;
+        SessionInputs::Frame second;
+        first[kHostDevice].menu.select =
+            frame % 10 == 0 && phaseOf(pair->host, hostSeat) != ShopPhase::Shopping;
+        second[kGuestDevice].menu.select =
+            frame % 10 == 0 && phaseOf(pair->guest, guestSeat) != ShopPhase::Shopping;
+        pair->step(first, second);
+    }
+    REQUIRE(phaseOf(pair->host, hostSeat) == ShopPhase::Shopping);
+    REQUIRE(phaseOf(pair->guest, guestSeat) == ShopPhase::Shopping);
+    // Whether a press of `button` on `device`'s pad sells, as the shop reads that seat's input.
+    const auto sells = [](const NativeOnlinePlay& play, s32 seat, s32 device, PadButton button) {
+        Input pads;
+        PadSnapshot pad;
+        pad.connected = true;
+        pad.buttons[static_cast<usize>(button)] = true;
+        pads.setPad(device, pad);
+        MenuInput press;
+        press.devices = &pads;
+        return play.shopScene()->captureLocalInput(seat, press, device).back;
+    };
+    CHECK(sells(pair->host, hostSeat, kHostDevice, PadButton::LeftBumper));
+    CHECK_FALSE(sells(pair->host, hostSeat, kHostDevice, PadButton::X));
+    // The guest's player sells as its own settings say: X, as shipped.
+    CHECK(sells(pair->guest, guestSeat, kGuestDevice, PadButton::X));
+    CHECK_FALSE(sells(pair->guest, guestSeat, kGuestDevice, PadButton::LeftBumper));
 }
 
 TEST_CASE("a guest catching up the shop hears only its newest steps' menu cues",
