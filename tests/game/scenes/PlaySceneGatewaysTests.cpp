@@ -293,6 +293,23 @@ TEST_CASE("past Garm, Dark Legacy's Sumner lists where his gateways lead, greyin
     CHECK_FALSE(scene.gatewayRequest());
 }
 
+TEST_CASE("the seat working Sumner's scroll is known while it holds play",
+          "[game][screens][gateways][play-scene][online-pause][assets]") {
+    GatewayTower tower;
+    PlayScene& scene = tower.scene;
+    CharacterSave unbeaten;
+    unbeaten.name = "CD";
+    unbeaten.progress().experience = levelExperience(40);
+    visitSumner(tower, std::vector{PartyMember{0, unbeaten}}, 1.0 / 60.0);
+    CHECK(scene.hintScrollOwner() == 0);
+    for (s32 i = 0; i < 300 && scene.hints().active(); ++i) {
+        scene.update(1.0 / 60.0, kBack);
+    }
+    REQUIRE_FALSE(scene.hints().active());
+    CHECK(scene.hintScrollOwner() == -1);
+    scene.close();
+}
+
 TEST_CASE("Dark Legacy's Sumner offers no gateways before Garm falls, or online",
           "[game][screens][gateways][assets]") {
     const f64 step = GENERATE(1.0 / 30.0, 1.0 / 60.0);

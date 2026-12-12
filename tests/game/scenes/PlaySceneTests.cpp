@@ -392,6 +392,33 @@ TEST_CASE("the native compass follows its preference and is hidden behind option
             }
         }
     }
+
+    // A menu over a game that goes on hides the compass as the pause does, while the frames
+    // still blend between the simulation's ticks.
+    config.camera.compass = true;
+    const auto shown = drawCount(false);
+    REQUIRE(shown > disabled);
+    scene.setMenuOver(true);
+    CHECK(scene.menuOver());
+    CHECK(drawCount(false) < shown);
+    const auto blended = [&](f32 alpha) {
+        device.draws.clear();
+        scene.render(device, projection, 640, 448, false, alpha);
+        return device.draws;
+    };
+    const auto early = blended(0.0f);
+    const auto late = blended(1.0f);
+    bool moved = early.size() != late.size();
+    for (usize draw = 0; !moved && draw < early.size(); ++draw) {
+        moved = early[draw].transform != late[draw].transform ||
+                early[draw].vertices.size() != late[draw].vertices.size();
+        for (usize vertex = 0; !moved && vertex < early[draw].vertices.size(); ++vertex) {
+            moved = early[draw].vertices[vertex].position != late[draw].vertices[vertex].position;
+        }
+    }
+    CHECK(moved);
+    scene.setMenuOver(false);
+    CHECK(drawCount(false) == shown);
 }
 
 TEST_CASE("Stop Time draws the native hourglass and retains its total across scene reopenings",

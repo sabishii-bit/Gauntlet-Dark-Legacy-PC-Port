@@ -2198,7 +2198,8 @@ void PlayScene::render(RenderDevice& device, const Mat4& frameProjection, f32 fr
         blur.transition = std::max(20.0f, blur.focusEnd);
         device.applyDepthOfField(blur);
     }
-    if (config.camera.compass && !optionsOpen && !m_sim.gameOver.active() && !m_hudHidden) {
+    if (config.camera.compass && !optionsOpen && !m_menuOver && !m_sim.gameOver.active() &&
+        !m_hudHidden) {
         m_compass.draw(device, clip, camera, horizontalFov, frameWidth / frameHeight,
                        m_world->lighting());
     }
@@ -2251,7 +2252,7 @@ void PlayScene::render(RenderDevice& device, const Mat4& frameProjection, f32 fr
     if (!spawning() && (cut || !hudOff)) {
         m_names.draw(m_canvas, m_players, clip, canvasProjection, frameBlend);
     }
-    if (!hudOff && !optionsOpen && !m_viewOverride) {
+    if (!hudOff && !optionsOpen && !m_menuOver && !m_viewOverride) {
         // The way to each companion off this view, over the world and under the boxes.
         m_arrows.draw(m_canvas, m_players, arrowOwnSeats(), camera, clip, canvasProjection, width,
                       height, m_hudStyle.painter(m_darkLegacyHud).statusTop(), frameBlend);

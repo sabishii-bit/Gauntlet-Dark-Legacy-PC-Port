@@ -461,6 +461,8 @@ public:
     const ScrollBox& scroll() const { return m_messages.scroll(); }
     std::optional<LevelMessages::Look> scrollLook() const { return m_messages.look(); }
     const HintMenu& hints() const { return m_sumnerVisit.menu(); }
+    /** The seat whose input works Sumner's scroll of hints while it holds play, else -1. */
+    s32 hintScrollOwner() const { return m_sumnerVisit.active() ? m_sumnerVisit.owner() : -1; }
     /** Where the party last asked Sumner's gateways to take it, until the scene closes or the
      * journey is called off. */
     const std::optional<GatewayDestination>& gatewayRequest() const {
@@ -564,6 +566,11 @@ public:
     /** Draws no HUD: no names, status boxes, compass, messages or captions. */
     void setHudHidden(bool hidden) { m_hudHidden = hidden; }
     bool hudHidden() const { return m_hudHidden; }
+    /** A menu covers the view while the game goes on under it: the compass and the companion
+     * arrows hide as under the pause, while the frames still blend and the mechanics' shows
+     * play on. Presentation only. */
+    void setMenuOver(bool over) { m_menuOver = over; }
+    bool menuOver() const { return m_menuOver; }
     /** The seats this machine plays, a bit each: the companion arrows and the mechanics' HUD
      * show only theirs. Presentation only; every seat until told otherwise. */
     void setLocalSeats(u8 mask) { m_localSeats = mask; }
@@ -1015,6 +1022,7 @@ private:
     MechanicsFacade m_mechanics; ///< this level's instance of every mechanic the build carries
     bool m_previousBossCamera = false;
     bool m_hudHidden = false;
+    bool m_menuOver = false;
     u8 m_localSeats = 0xF;
     bool m_open = false;
     const Texture* m_glowSheet = nullptr; ///< FONT32's glow, borrowed from the static set
