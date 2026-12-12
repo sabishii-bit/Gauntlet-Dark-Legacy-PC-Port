@@ -60,7 +60,7 @@ bool PauseMenu::begin(RenderDevice& device, const GameServices& services, s32 pl
     m_liveSettings = settings;
     m_device = &device;
     m_player = player;
-    m_inTower = level == nullptr || level->isTower();
+    m_inTower = inTower(level);
     m_inImportedTower = level != nullptr && level->isImportedTower();
     m_inSecretWorld = level != nullptr && level->ref().isSecret();
     const auto config = services.config != nullptr ? *services.config : GameConfig{};
@@ -415,7 +415,7 @@ void PauseMenu::setSaveAvailable(bool available) {
     }
 }
 void PauseMenu::followLevel(const LevelWorld* level) {
-    const bool tower = level == nullptr || level->isTower();
+    const bool tower = inTower(level);
     const bool importedTower = level != nullptr && level->isImportedTower();
     const bool secret = level != nullptr && level->ref().isSecret();
     if (tower == m_inTower && importedTower == m_inImportedTower && secret == m_inSecretWorld) {
@@ -427,6 +427,11 @@ void PauseMenu::followLevel(const LevelWorld* level) {
     if (showsMain()) {
         showMain(m_menu.selection());
     }
+}
+bool PauseMenu::inTower(const LevelWorld* level) const {
+    // Offline the menu without a level is the tower's. An online game is without one only
+    // between its stages, in the shop or while the next loads, which are no tower.
+    return level != nullptr ? level->isTower() : !m_room;
 }
 bool PauseMenu::askingToLeave() const {
     return m_room && m_open && m_page == Page::QuitGame &&

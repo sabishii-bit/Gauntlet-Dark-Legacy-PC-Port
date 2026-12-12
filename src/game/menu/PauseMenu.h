@@ -87,7 +87,8 @@ public:
     /** An online game's: whether completed progress waits to be saved, its row chosen. */
     void setSaveAvailable(bool available);
     /** Follows the level the game has moved on to: the main page's title, and the settings'
-     * from their next opening. */
+     * from their next opening. An online game's menu without one (the shop, a stage loading)
+     * is titled Game Menu. */
     void followLevel(const LevelWorld* level);
     /** Whether an online game's menu asks whether to leave. */
     bool askingToLeave() const;
@@ -114,6 +115,8 @@ private:
     void dropArt();
     /** Whether the main page shows and takes input, its scroll not burning. */
     bool showsMain() const;
+    /** Whether the menu is the tower's: titled Tower Menu, its settings in the Tower scope. */
+    bool inTower(const LevelWorld* level) const;
     void showMain(s32 selection = 0);
     void showQuitLevel();
     void showQuitGame();

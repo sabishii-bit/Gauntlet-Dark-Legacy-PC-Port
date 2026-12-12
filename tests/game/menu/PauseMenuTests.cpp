@@ -959,12 +959,21 @@ LevelRef castleLevel() {
     level.directory = "LEVELS/LEVELG1-absent";
     return level;
 }
+
+/** The tower, not unpacked either. */
+LevelRef absentTower() {
+    LevelRef tower = LevelRef::tower();
+    tower.directory = "LEVELS/LEVELL1-absent";
+    return tower;
+}
 } // namespace
 
 TEST_CASE("an online game's scroll offers its settings, a save once there is one and a way out",
           "[pause][online-pause][assets]") {
     OnlineScroll f;
-    REQUIRE(f.menu.openOnline(f.device, f.context, {.seat = 2, .canSave = false}));
+    LevelWorld tower;
+    REQUIRE_FALSE(tower.load(f.device, f.context.unpackedRoot, absentTower()));
+    REQUIRE(f.menu.openOnline(f.device, f.context, {.seat = 2, .canSave = false}, nullptr, &tower));
     const auto& definition = f.menu.menu().definition();
     CHECK(definition.title == "Tower Menu");
     CHECK(definition.playerLabel == "PLAYER: 3");
@@ -986,7 +995,10 @@ TEST_CASE("an online game's scroll offers its settings, a save once there is one
     CHECK(f.rows() ==
           std::vector<std::string>{"Settings", "Save Completed Progress", "Leave Game"});
     CHECK(f.menu.menu().selection() == 2);
+    // Between stages, in the shop or while the next loads, there is no tower either.
     f.menu.followLevel(nullptr);
+    CHECK(f.menu.menu().definition().title == "Game Menu");
+    f.menu.followLevel(&tower);
     CHECK(f.menu.menu().definition().title == "Tower Menu");
     // Saving keeps the scroll up, unburnt; the game says how it went.
     f.press(true, false);
@@ -1087,7 +1099,7 @@ TEST_CASE("a preloaded scroll opens and closes without reading its art again",
         CAPTURE(opening);
         REQUIRE(f.menu.openOnline(f.device, f.context, {}));
         CHECK(f.menu.arrowBound());
-        CHECK(f.menu.menu().definition().title == "Tower Menu");
+        CHECK(f.menu.menu().definition().title == "Game Menu"); // opened in the shop
         f.menu.close();
     }
     CHECK(f.menu.artLoads() == 1);
