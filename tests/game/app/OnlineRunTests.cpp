@@ -26,6 +26,7 @@
 #include "game/characters/ClassData.h"
 #include "game/characters/Party.h"
 #include "game/context/GameServices.h"
+#include "game/rollback/RollbackInputs.h"
 #include "game/scenes/PlayScene.h"
 
 namespace {
@@ -489,6 +490,68 @@ TEST_CASE("a guest turned away for different game assets is known as such on bot
     pump([&] { return guest.assetsRefused() && host.assetsRefused(); });
     CHECK(guest.lobby().page == NetplayMenu::Page::Finished);
     CHECK(host.lobby().page == NetplayMenu::Page::Host);
+}
+
+TEST_CASE("a menu room starts at the input delay its host's measured link calls for",
+          "[netplay][online-run][assets][serial]") {
+    REQUIRE(NativeOnlineIdentity::prepareProcessNumeric());
+    const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
+    const GameConfig config;
+    StringTable strings;
+    LevelCatalog levels;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    REQUIRE(levels.load(root));
+    GameServices context;
+    context.config = &config;
+    context.strings = &strings;
+    context.levels = &levels;
+    context.unpackedRoot = root;
+    test::FakeRenderDevice hostDevice;
+    test::FakeRenderDevice guestDevice;
+    hostDevice.recordDraws = guestDevice.recordDraws = false;
+    OnlineRun host;
+    OnlineRun guest;
+    REQUIRE(host.openLobby(hostDevice, context, OnlineRun::Links{}, {}, "test",
+                           std::string(64, 'a'), 1, true));
+    const auto pump = [&](const auto& finished) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!finished() && std::chrono::steady_clock::now() < deadline) {
+            host.update({}, {});
+            guest.update({}, {});
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        REQUIRE(finished());
+    };
+    pump([&] { return !host.lobby().invitation.empty(); });
+    REQUIRE(guest.openLobby(guestDevice, context, OnlineRun::Links{}, host.lobby().invitation,
+                            "test", std::string(64, 'a'), 1, true));
+    pump([&] { return guest.lobby().connected && host.lobby().players == 2; });
+    PartyMember first;
+    first.player = 0;
+    first.save.name = "HOST";
+    first.save.progress().health = 1000;
+    auto second = first;
+    second.player = 2;
+    second.save.name = "GUEST";
+    second.save.color = 1;
+    REQUIRE(host.select(std::array{first}));
+    REQUIRE(guest.select(std::array{second}));
+    REQUIRE(host.ready(true));
+    REQUIRE(guest.ready(true));
+    pump([&] { return host.lobby().canStart; });
+    CHECK_FALSE(host.startupDelay());
+    REQUIRE(host.start());
+    pump([&] { return host.playing() && guest.playing(); });
+    // The menu's Start takes the delay from the lobby's round trip, as the development launcher's
+    // does; every peer's match runs at it.
+    const auto chosen = host.startupDelay();
+    REQUIRE(chosen);
+    CHECK(chosen->ticks == RollbackInputs::leadForPing(chosen->pingMs));
+    CHECK(host.inputLead() == chosen->ticks);
+    CHECK(guest.inputLead() == chosen->ticks);
+    CHECK_FALSE(guest.startupDelay());
+    host.close();
+    guest.close();
 }
 
 TEST_CASE("development iroh launcher retains explicit native setup and automatic start",

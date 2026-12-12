@@ -66,7 +66,23 @@ struct OnlineRun::Impl {
     std::string notice;
     std::optional<std::chrono::steady_clock::time_point> noticeUntil;
     std::string menuLine; ///< what a menu over the game says in the bottom bar
-    std::optional<u8> chosenLead;
+    std::optional<StartupDelay> chosenDelay;
+
+    /** The host's startup input delay, from its slowest lobby link as the match starts: every
+     * peer buffers its own inputs by it, and prediction covers what is left. */
+    void chooseStartupDelay() {
+        const auto link = session->linkStatistics();
+        const StartupDelay delay{RollbackInputs::leadForPing(link ? link->pingMs : -1),
+                                 link ? link->pingMs : -1};
+        if (!session->adoptStartupDelay(delay.ticks)) {
+            return;
+        }
+        if (!chosenDelay || chosenDelay->ticks != delay.ticks) {
+            log::info("Online input delay {} tick(s) for a {} ms round trip", delay.ticks,
+                      delay.pingMs);
+        }
+        chosenDelay = delay;
+    }
 #endif
 };
 OnlineRun::OnlineRun() = default;
@@ -295,10 +311,30 @@ bool OnlineRun::ready(bool value) {
 }
 bool OnlineRun::start() {
 #if GDL_ENABLE_NETPLAY
-    return m_impl && m_impl->session->start();
+    if (!m_impl) {
+        return false;
+    }
+    m_impl->chooseStartupDelay(); // a guest's start, and so its choice, is refused
+    return m_impl->session->start();
 #else
     return false;
 #endif
+}
+std::optional<OnlineRun::StartupDelay> OnlineRun::startupDelay() const {
+#if GDL_ENABLE_NETPLAY
+    return m_impl ? m_impl->chosenDelay : std::nullopt;
+#else
+    return std::nullopt;
+#endif
+}
+std::optional<u8> OnlineRun::inputLead() const {
+#if GDL_ENABLE_NETPLAY
+    if (m_impl && m_impl->session &&
+        m_impl->session->match().phase() != MatchSession::Phase::Offline) {
+        return m_impl->session->match().inputLead();
+    }
+#endif
+    return std::nullopt;
 }
 bool OnlineRun::settings(const RoomSettings& value) {
 #if GDL_ENABLE_NETPLAY
@@ -598,15 +634,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
                 }
                 if (!run.interactive && session.host() && room->members.size() > 1 &&
                     (run.autoStart || menu.start || menu.select)) {
-                    // The delay every peer will buffer its own inputs by comes from the
-                    // slowest lobby link; prediction covers what is left.
-                    const auto link = session.linkStatistics();
-                    const u8 lead = RollbackInputs::leadForPing(link ? link->pingMs : -1);
-                    if (session.adoptStartupDelay(lead) && run.chosenLead != lead) {
-                        run.chosenLead = lead;
-                        log::info("Online input delay {} tick(s) for a {} ms round trip", lead,
-                                  link ? link->pingMs : -1);
-                    }
+                    run.chooseStartupDelay();
                     session.start();
                 }
             }

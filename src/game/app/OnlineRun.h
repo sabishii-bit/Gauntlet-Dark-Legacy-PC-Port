@@ -50,6 +50,16 @@ public:
     bool select(std::span<const PartyMember> local);
     bool ready(bool value);
     bool start();
+    /** The startup input delay the host took for its match from the round trip of its slowest
+     * lobby link as it started, and that round trip (-1 unmeasured). */
+    struct StartupDelay {
+        u8 ticks = 1;
+        s32 pingMs = -1;
+    };
+    /** The host's chosen delay; none before the host starts, and on a guest. */
+    std::optional<StartupDelay> startupDelay() const;
+    /** The input delay the match runs at, as the room agreed it; none outside a match. */
+    std::optional<u8> inputLead() const;
     /** The host's: sets the room's rules; false for a mechanic this build does not offer. */
     bool settings(const RoomSettings& value);
     NetplayMenu::View lobby() const;
