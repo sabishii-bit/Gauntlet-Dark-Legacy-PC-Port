@@ -516,7 +516,7 @@ bool OnlineRun::saveCompletedProgress() {
     return false;
 #endif
 }
-void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& menu) {
+void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& menu, bool read) {
     if (!m_impl) {
         return;
     }
@@ -669,7 +669,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
         // Silence is judged as of the frame's start: while a frame loads or rebuilds, this
         // machine hears nobody, and that is not the others' silence.
         const auto now = std::chrono::steady_clock::now();
-        const auto phase = run.nativePlay.update(devices);
+        const auto phase = run.nativePlay.update(devices, read);
         const auto completed = run.nativePlay.simulatedTick();
         const auto epoch = session.match().context().epoch;
         if ((phase == NativeOnlinePlay::Phase::Playing ||
@@ -818,6 +818,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
 #else
     (void)devices;
     (void)menu;
+    (void)read;
 #endif
 }
 std::optional<Vec3> OnlineRun::cursorAim(s32 device, Vec2 cursor) const {

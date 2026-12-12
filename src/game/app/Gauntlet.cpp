@@ -396,8 +396,9 @@ void Gauntlet::onUpdate(f64 deltaSeconds) {
         if (consoleOpen) {
             resetConsoleFlights(); // a frame that reads no controls flies nobody
         }
-        m_online->update(
-            consoleOpen ? SessionInputs::Frame{} : readPlayInputs(deltaSeconds, sceneInput), menu);
+        m_online->update(consoleOpen ? SessionInputs::Frame{}
+                                     : readPlayInputs(deltaSeconds, sceneInput),
+                         menu, !consoleOpen);
         if (!m_online->consoleAllowed()) {
             consoleSelect(std::nullopt);
             m_console.close();

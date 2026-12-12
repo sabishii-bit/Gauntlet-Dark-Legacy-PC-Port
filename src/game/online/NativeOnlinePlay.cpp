@@ -1028,7 +1028,7 @@ struct NativeOnlinePlay::Data {
         return phase;
     }
 
-    Phase updateFrame(const SessionInputs::Frame& devices) {
+    Phase updateFrame(const SessionInputs::Frame& devices, bool read) {
         if (session == nullptr || phase == Phase::Failed) {
             return phase;
         }
@@ -1041,7 +1041,7 @@ struct NativeOnlinePlay::Data {
         auto localDevices = devices;
         for (usize index = 0; index < localDevices.size(); ++index) {
             const u32 bit = 1U << index;
-            if ((releasingDevices & bit) != 0 && buttonsUp(devices[index])) {
+            if (read && (releasingDevices & bit) != 0 && buttonsUp(devices[index])) {
                 releasingDevices &= ~bit;
             }
             if (consoleCaptured || ((pausedDevices | releasingDevices) & bit) != 0) {
@@ -1299,10 +1299,10 @@ bool NativeOnlinePlay::open(RenderDevice& device, const GameServices& services,
 void NativeOnlinePlay::close() {
     m_data->close();
 }
-NativeOnlinePlay::Phase NativeOnlinePlay::update(const SessionInputs::Frame& devices) {
+NativeOnlinePlay::Phase NativeOnlinePlay::update(const SessionInputs::Frame& devices, bool read) {
     auto& data = *m_data;
     try {
-        const auto result = data.updateFrame(devices);
+        const auto result = data.updateFrame(devices, read);
         if (data.session != nullptr && result != Phase::Failed && !data.session->flush()) {
             return data.fail(Failure::Session);
         }

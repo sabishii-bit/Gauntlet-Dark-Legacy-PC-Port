@@ -291,7 +291,10 @@ struct NativePair {
         play.render(device, Mat4{1}, 1280, 720, 1.0 / 60, blend);
         REQUIRE(play.phase() != NativeOnlinePlay::Phase::Failed);
     }
-    void step(const SessionInputs::Frame& first = {}, const SessionInputs::Frame& second = {}) {
+    /** One application frame on each peer; `hostRead` false gives the host a frame that read
+     * no controls, as while its console is open. */
+    void step(const SessionInputs::Frame& first = {}, const SessionInputs::Frame& second = {},
+              bool hostRead = true) {
         INFO("host failure=" << static_cast<u32>(host.failure())
                              << " guest failure=" << static_cast<u32>(guest.failure()));
         auto hostInput = first;
@@ -302,7 +305,7 @@ struct NativePair {
             host.entryPhase() == OnlineLevelEntry::Phase::Movie;
         guestInput[kGuestDevice].movieSkipPressed =
             guest.entryPhase() == OnlineLevelEntry::Phase::Movie;
-        REQUIRE(host.update(hostInput) != NativeOnlinePlay::Phase::Failed);
+        REQUIRE(host.update(hostInput, hostRead) != NativeOnlinePlay::Phase::Failed);
         REQUIRE(guest.update(guestInput) != NativeOnlinePlay::Phase::Failed);
         if (host.entryVisible()) {
             draw(host, hostDevice);
@@ -1735,6 +1738,51 @@ TEST_CASE("controls handed back play nothing until the button that closed the me
         attacked = attacked || (tick > released && command.held(CommandHeld::StrongAttack));
     }
     CHECK(attacked);
+    pair->hostWire.beforeSend = {};
+}
+
+TEST_CASE("a frame that read no controls hands none back",
+          "[native-online-play][native-pause][online-pause][assets]") {
+    // The console blanks the frames the game is given. Nothing in them shows the button that
+    // closed the menu let go, so the controls stay held until a reading does.
+    NativeCommandTrace published;
+    auto pair = std::make_unique<NativePair>(immediateTower());
+    pair->settle();
+    pair->synchronize();
+    pair->hostWire.beforeSend = [&](std::span<const u8> bytes, auto) {
+        published.observe(bytes, pair->hostSession.match().localPeer());
+        return PeerTransport::SendResult::Sent;
+    };
+    REQUIRE(pair->host.pause(kHostDevice));
+    for (u32 frame = 0; frame < 5; ++frame) {
+        pair->step();
+    }
+    const u64 handedBack = published.latest(kSeats[0]);
+    REQUIRE(handedBack > 0);
+    REQUIRE(pair->host.resume(kHostDevice));
+    SessionInputs::Frame held;
+    held[kHostDevice].strongAttack = true;
+    pair->step(held);
+    const u32 latched = 1U << static_cast<u32>(kHostDevice);
+    REQUIRE(pair->host.releasingDevices() == latched);
+    for (u32 frame = 0; frame < 10; ++frame) {
+        pair->step({}, {}, false);
+    }
+    CHECK(pair->host.releasingDevices() == latched);
+    // The console closes with the button still down: it does not strike.
+    for (u32 frame = 0; frame < 10; ++frame) {
+        pair->step(held);
+    }
+    CHECK(pair->host.releasingDevices() == latched);
+    REQUIRE(published.latest(kSeats[0]) > handedBack);
+    for (const auto& [tick, command] : published.seats[kSeats[0]]) {
+        if (tick > handedBack) {
+            CAPTURE(tick);
+            CHECK_FALSE(command.held(CommandHeld::StrongAttack));
+        }
+    }
+    pair->step();
+    CHECK(pair->host.releasingDevices() == 0);
     pair->hostWire.beforeSend = {};
 }
 

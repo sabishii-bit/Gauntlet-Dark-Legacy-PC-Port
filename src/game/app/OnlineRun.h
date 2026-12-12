@@ -43,7 +43,8 @@ public:
               const std::string& content, std::span<const PartyMember> local,
               const LevelRef& initial, const PlayOptions& options, bool autoStart = false,
               const std::filesystem::path& invitationOutput = {});
-    void update(const SessionInputs::Frame& devices, const MenuInput& menu);
+    /** `read` is false for a frame that read no controls (NativeOnlinePlay::update). */
+    void update(const SessionInputs::Frame& devices, const MenuInput& menu, bool read = true);
     bool openLobby(RenderDevice& device, const GameServices& services, const Links& links,
                    const std::string& invitation, const std::string& build,
                    const std::string& content, u8 localPlayers, bool localOnly = false);

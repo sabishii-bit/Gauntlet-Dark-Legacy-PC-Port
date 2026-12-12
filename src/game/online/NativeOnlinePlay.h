@@ -56,7 +56,10 @@ public:
     bool open(RenderDevice& device, const GameServices& services, OnlineSession& session,
               OnlineParty& selection, std::unique_ptr<NativePlaySetup> setup, const Links& links);
     void close();
-    Phase update(const SessionInputs::Frame& devices);
+    /** `read` is false for a frame that read no controls (the console or a menu had them):
+     * it plays nothing, and a device handed back stays held, since nothing showed its
+     * buttons up. */
+    Phase update(const SessionInputs::Frame& devices, bool read = true);
     /** Captures only the specified local device's controls; never pauses the
      * shared scene or its clocks. -1 captures/releases all local devices. */
     bool pause(s32 device = -1);

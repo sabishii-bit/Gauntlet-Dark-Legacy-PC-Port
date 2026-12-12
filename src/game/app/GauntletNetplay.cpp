@@ -178,8 +178,9 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         if (blanked) {
             resetConsoleFlights(); // a frame that reads no controls flies nobody
         }
-        m_online->update(
-            blanked ? SessionInputs::Frame{} : readPlayInputs(deltaSeconds, sceneInput), {});
+        m_online->update(blanked ? SessionInputs::Frame{}
+                                 : readPlayInputs(deltaSeconds, sceneInput),
+                         {}, !blanked);
         if (!ui.assetsForgotten && m_online->assetsRefused()) {
             // The recorded digest may vouch for files changed in place: the next room reads
             // every file again, while this one keeps the digest it opened with.
