@@ -47,10 +47,11 @@ std::string titleCase(std::string words) {
     return words;
 }
 } // namespace
-void ControlSettings::begin(const GameConfig& config, std::optional<s32> only) {
+void ControlSettings::begin(const GameConfig& config, std::optional<s32> only, bool keyboard) {
     m_draft = config;
     m_navigation = config;
     m_only = only;
+    m_keyboard = keyboard;
     m_player = -1;
     m_capture = -1;
     m_failed = false;
@@ -278,7 +279,7 @@ ControlSettings::update(const MenuInput& input, s32 ticks, OptionMenu& menu, Gam
     if (m_capture >= 0) {
         m_timeout -= std::max(0, ticks);
         const auto device = controlDevices(m_draft, m_devices)[static_cast<usize>(m_player)];
-        if (m_timeout <= 0 || m_devices.wasKeyPressed(Key::Escape)) {
+        if (m_timeout <= 0 || (m_keyboard && m_devices.wasKeyPressed(Key::Escape))) {
             m_capture = -1;
             rebuild(menu.selection());
             return {};
@@ -303,7 +304,7 @@ ControlSettings::update(const MenuInput& input, s32 ticks, OptionMenu& menu, Gam
                 }
             }
         }
-        held |= m_devices.pointer().down || m_devices.isKeyDown(Key::Enter);
+        held |= m_keyboard && (m_devices.pointer().down || m_devices.isKeyDown(Key::Enter));
         if (!m_released) {
             m_released = !held;
             return {};
@@ -330,9 +331,11 @@ ControlSettings::update(const MenuInput& input, s32 ticks, OptionMenu& menu, Gam
         return {};
     }
     auto mapped = input;
-    // Keep the session's original controls alive even after Apply changes its owner.
+    // Keep the session's original controls alive even after Apply changes its owner; with one
+    // player's alone, only that player's, as the pause reads them.
     if (input.devices != nullptr) {
-        const auto recovery = readSharedMenuInput(m_devices, m_navigation);
+        const auto recovery = m_only ? readPauseMenuInput(m_devices, m_navigation, *m_only)
+                                     : readSharedMenuInput(m_devices, m_navigation);
         mapped.up |= recovery.up;
         mapped.down |= recovery.down;
         mapped.left |= recovery.left;
@@ -341,12 +344,14 @@ ControlSettings::update(const MenuInput& input, s32 ticks, OptionMenu& menu, Gam
         mapped.back |= recovery.back;
     }
     // A fixed keyboard escape route survives changing the device/menu bindings in this editor.
-    mapped.back |= m_devices.wasKeyPressed(Key::Escape);
-    mapped.up |= m_devices.wasKeyPressed(Key::Up);
-    mapped.down |= m_devices.wasKeyPressed(Key::Down);
-    mapped.left |= m_devices.wasKeyPressed(Key::Left);
-    mapped.right |= m_devices.wasKeyPressed(Key::Right);
-    mapped.select |= m_devices.wasKeyPressed(Key::Enter);
+    if (m_keyboard) {
+        mapped.back |= m_devices.wasKeyPressed(Key::Escape);
+        mapped.up |= m_devices.wasKeyPressed(Key::Up);
+        mapped.down |= m_devices.wasKeyPressed(Key::Down);
+        mapped.left |= m_devices.wasKeyPressed(Key::Left);
+        mapped.right |= m_devices.wasKeyPressed(Key::Right);
+        mapped.select |= m_devices.wasKeyPressed(Key::Enter);
+    }
     const auto firstAction = static_cast<s32>(menu.definition().items.size()) - kActionCount;
     if (m_player >= 0 && menu.selection() >= firstAction && !mapped.back && !mapped.select) {
         if (mapped.left || mapped.right) {

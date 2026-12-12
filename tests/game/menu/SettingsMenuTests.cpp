@@ -3024,4 +3024,100 @@ TEST_CASE("an online game's Controls open only the controls of the player who op
     CHECK(f.settings.writes == 0);
 }
 
+/** Each row's value on the page shown. */
+std::vector<std::string> rowValues(const SettingsMenu& menu) {
+    std::vector<std::string> values;
+    for (const MenuItem& row : menu.menu().definition().items) {
+        values.push_back(row.value);
+    }
+    return values;
+}
+
+TEST_CASE("an online game's Controls page answers only the player who opened the menu",
+          "[settings][online-settings][controls]") {
+    // Three players on one machine: the first and third on controllers, the second on the
+    // keyboard and mouse. The other two play on behind the menu, and their ordinary presses
+    // (movement, attack, a pad's Y) are also menu bindings.
+    const bool keyboardOwner = GENERATE(false, true);
+    CAPTURE(keyboardOwner);
+    Fixture f;
+    PadSnapshot first;
+    first.connected = true;
+    first.name = "First Pad";
+    first.guid = "first-guid";
+    PadSnapshot third = first;
+    third.name = "Third Pad";
+    third.guid = "third-guid";
+    f.config.controls[0].device = first.guid;
+    f.config.controls[1].device = "keyboard";
+    f.config.controls[2].device = third.guid;
+    Input physical;
+    physical.setPad(0, first);
+    physical.setPad(1, third);
+    const s32 owner = keyboardOwner ? 1 : 0;
+    // The keyboard's own keys are the owner's only when the owner plays on it.
+    f.menu.setRoom(SettingsMenu::Room{.controlsPlayer = owner, .keyboard = keyboardOwner});
+    f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {}, SettingsMenu::Scope::Level);
+    const auto step = [&] {
+        f.menu.update(readOnlinePauseInput(physical, f.config, owner, keyboardOwner), 1);
+    };
+    const auto tap = [&](Key key) {
+        physical.beginPoll();
+        physical.setKey(key, true);
+        step();
+        physical.beginPoll();
+        physical.setKey(key, false);
+        step();
+    };
+    const auto push = [&](s32 pad, PadButton button) {
+        auto snapshot = pad == 0 ? first : third;
+        physical.beginPoll();
+        snapshot.buttons[static_cast<usize>(button)] = true;
+        physical.setPad(pad, snapshot);
+        step();
+        physical.beginPoll();
+        physical.setPad(pad, pad == 0 ? first : third);
+        step();
+    };
+    f.choose(3);
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Controls);
+    f.select();
+    REQUIRE(f.menu.depth() == 2);
+    const std::string title = "Controls - Player " + std::to_string(owner + 1);
+    REQUIRE(f.menu.menu().definition().title == title);
+    step(); // the page learns the controllers plugged in
+    const auto values = rowValues(f.menu);
+    const auto selected = f.menu.menu().selection();
+    // The Device row has the cursor: a turn or a choice there would change the owner's draft.
+    const std::vector<Key> keys{Key::D,    Key::Right, Key::A,     Key::Left,  Key::S,
+                                Key::Down, Key::Space, Key::Enter, Key::Escape};
+    const std::vector<PadButton> buttons{PadButton::LeftStickRight, PadButton::DpadRight,
+                                         PadButton::LeftStickDown, PadButton::A, PadButton::Y};
+    if (!keyboardOwner) {
+        for (const Key key : keys) {
+            CAPTURE(keyName(key));
+            tap(key);
+            REQUIRE(f.menu.depth() == 2);
+        }
+    }
+    for (const s32 pad : keyboardOwner ? std::vector<s32>{0, 1} : std::vector<s32>{1}) {
+        for (const PadButton button : buttons) {
+            CAPTURE(pad, padButtonName(button));
+            push(pad, button);
+            REQUIRE(f.menu.depth() == 2);
+        }
+    }
+    CHECK(f.menu.menu().definition().title == title);
+    CHECK(f.menu.menu().selection() == selected);
+    CHECK(rowValues(f.menu) == values);
+    CHECK(f.settings.writes == 0);
+    // The owner's own back control still leaves the page: Escape on the keyboard, Y on a pad.
+    if (keyboardOwner) {
+        tap(Key::Escape);
+    } else {
+        push(0, PadButton::Y);
+    }
+    CHECK(f.menu.depth() == 1);
+}
+
 } // namespace

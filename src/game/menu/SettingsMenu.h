@@ -57,6 +57,7 @@ public:
      * Expanded Shop, the mechanics or Language, and Combat keeps Enemy Health Bars alone. */
     struct Room {
         s32 controlsPlayer = -1; ///< the one player whose controls Controls opens; -1 every one
+        bool keyboard = true;    ///< the keyboard's own keys work that player's Controls
     };
     /** Lists an online game's settings in `room`, or every setting without one, until told
      * otherwise: the pause sets it before each opening, as it does the mechanics. */

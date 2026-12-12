@@ -49,7 +49,8 @@ bool PauseMenu::openOnline(RenderDevice& device, const GameServices& services,
                            const OnlineOpen& online, LiveSettings* settings,
                            const LevelWorld* level) {
     close();
-    m_room = SettingsMenu::Room{online.controlsPlayer};
+    m_room =
+        SettingsMenu::Room{.controlsPlayer = online.controlsPlayer, .keyboard = online.keyboard};
     m_saveAvailable = online.canSave;
     return begin(device, services, online.seat, settings, level);
 }

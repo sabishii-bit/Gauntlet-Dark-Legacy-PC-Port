@@ -1129,9 +1129,11 @@ MenuEvent SettingsMenu::update(const MenuInput& input, s32 ticks) {
             if (link->page == Page::Controls) {
                 m_page = Page::Controls;
                 // In an online game a menu opened by one player offers that player's alone.
-                m_controls.begin(m_config, m_room && m_room->controlsPlayer >= 0
-                                               ? std::optional<s32>{m_room->controlsPlayer}
-                                               : std::nullopt);
+                m_controls.begin(m_config,
+                                 m_room && m_room->controlsPlayer >= 0
+                                     ? std::optional<s32>{m_room->controlsPlayer}
+                                     : std::nullopt,
+                                 !m_room || m_room->keyboard);
                 rebuild();
                 return event;
             }

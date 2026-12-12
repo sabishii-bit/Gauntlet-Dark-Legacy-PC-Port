@@ -77,7 +77,8 @@ bool Gauntlet::openOnlineMenu(const SceneInput& sceneInput) {
     if (!m_pause.openOnline(renderDevice(), services(),
                             {.seat = opening->seat,
                              .canSave = m_online->hasCompletedProgress(),
-                             .controlsPlayer = opening->device},
+                             .controlsPlayer = opening->device,
+                             .keyboard = opening->mayPoint},
                             &m_liveSettings, m_online->consoleWorld())) {
         releaseOnlineMenu();
         return false;

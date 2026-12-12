@@ -18,8 +18,11 @@ public:
         MenuEvent event;
         bool closed = false;
     };
-    /** Opens the list of players, every one of them, or `only` alone with the others greyed. */
-    void begin(const GameConfig& config, std::optional<s32> only = std::nullopt);
+    /** Opens the list of players, every one of them, or `only` alone with the others greyed:
+     * then only that player's controls work the page, the others playing on behind it, and the
+     * keyboard's own keys (Escape, the arrows, Enter) only with `keyboard`. */
+    void begin(const GameConfig& config, std::optional<s32> only = std::nullopt,
+               bool keyboard = true);
     void define(MenuDefinition& definition, const TextPainter& painter,
                 const std::function<std::string(std::string_view)>& text) const;
     /** Edits are committed transactionally. */
@@ -37,6 +40,7 @@ private:
     GameConfig m_draft;
     GameConfig m_navigation;
     std::optional<s32> m_only; ///< the one player whose controls open, when not every one
+    bool m_keyboard = true;    ///< the keyboard's own keys work the page
     s32 m_player = -1;
     s32 m_capture = -1;
     s32 m_timeout = 0;

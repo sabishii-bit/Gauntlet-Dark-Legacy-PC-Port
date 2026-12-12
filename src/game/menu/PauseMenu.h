@@ -55,6 +55,7 @@ public:
         s32 seat = 0;            ///< the seat its label names
         bool canSave = false;    ///< completed progress waits to be saved
         s32 controlsPlayer = -1; ///< the one player whose controls Settings opens; -1 every one
+        bool keyboard = true;    ///< the keyboard's own keys work that player's Controls page
     };
     /** Opens an online game's menu: Settings (as SettingsMenu::Room lists them), Save Completed
      * Progress and Leave Game. What would change what every player shares, the party, the shop
