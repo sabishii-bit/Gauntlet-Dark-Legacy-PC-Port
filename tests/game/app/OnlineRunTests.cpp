@@ -3,7 +3,10 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 #include <thread>
+#include <vector>
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
@@ -20,6 +23,7 @@
 #include "TestSupport.h"
 #include "game/app/NativeOnlineIdentity.h"
 #include "game/app/OnlineRun.h"
+#include "game/characters/ClassData.h"
 #include "game/characters/Party.h"
 #include "game/context/GameServices.h"
 #include "game/scenes/PlayScene.h"
@@ -122,6 +126,70 @@ TEST_CASE("the network line reads the ping alone", "[netplay][online-run]") {
     CHECK(OnlineRun::networkSummary(12) == "12 ms");
     CHECK(OnlineRun::networkSummary(140) == "140 ms");
     CHECK(OnlineRun::networkSummary(-1) == "ping ?");
+}
+
+TEST_CASE("connection boxes show every other machine's players in seat order",
+          "[netplay][online-run][peer-links]") {
+    using Peer = OnlineRun::LinkPeer;
+    using Row = PeerLinkPanel::Row;
+    std::array<std::optional<CharacterProfile>, 4> party;
+    const auto profile = [](const char* name, s32 color) {
+        CharacterProfile result;
+        result.name = name;
+        result.color = color;
+        return result;
+    };
+    party[0] = profile("HOST", 0);
+    party[1] = profile("COUCH", 1);
+    party[2] = profile("ONE_B", 2);
+    party[3] = profile("TWO", 3);
+    SECTION("the host shows only its guests, each on that guest's link") {
+        // The host plays seats 0 and 1; a machine never lists itself.
+        const std::array peers{Peer{2, {2}, 40, 20'000U}, Peer{3, {3}, 75, {}}};
+        const auto rows = OnlineRun::linkRows(peers, party);
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0] == Row{"ONE B", playerColor(2), 40}); // written as over the head
+        CHECK(rows[1] == Row{"TWO", playerColor(3), 75});
+    }
+    SECTION("a guest shows the host's players first, then the other guests by seat") {
+        const std::array peers{Peer{3, {3}, 12, {}}, Peer{1, {0, 1}, 40, {}}};
+        const auto rows = OnlineRun::linkRows(peers, party);
+        REQUIRE(rows.size() == 3);
+        CHECK(rows[0] == Row{"HOST", playerColor(0), 40});
+        CHECK(rows[1] == Row{"COUCH", playerColor(1), 40});
+        CHECK(rows[2] == Row{"TWO", playerColor(3), 12});
+    }
+    SECTION("a guest whose inputs come through the host reads twice their age") {
+        const auto ping = [&](std::optional<u32> age) {
+            const std::array peers{Peer{3, {3}, std::nullopt, age}};
+            const auto rows = OnlineRun::linkRows(peers, party);
+            REQUIRE(rows.size() == 1);
+            return rows[0].pingMs;
+        };
+        CHECK(ping(45'000U) == 90);
+        CHECK(ping(45'400U) == 91);
+        CHECK(ping(std::nullopt) == -1); // nothing has come yet
+        CHECK(ping(1'000'000U) == 267);  // never past the exchange's longest age, twice
+    }
+    SECTION("a link not yet measured reads unknown rather than an estimate") {
+        const std::array peers{Peer{3, {3}, -1, 45'000U}};
+        CHECK(OnlineRun::linkRows(peers, party)[0].pingMs == -1);
+    }
+    SECTION("a quiet machine reads unknown and a dropped one leaves the stack") {
+        const std::array peers{Peer{1, {0, 1}, 40, 20'000U, true},
+                               Peer{3, {3}, 12, {}, false, true}};
+        const auto rows = OnlineRun::linkRows(peers, party);
+        REQUIRE(rows.size() == 2);
+        CHECK(rows[0] == Row{"HOST", playerColor(0), -1});
+        CHECK(rows[1] == Row{"COUCH", playerColor(1), -1});
+    }
+    SECTION("a seat with no character shows no box") {
+        party[1].reset();
+        const std::array peers{Peer{1, {0, 1}, 40, {}}};
+        const auto rows = OnlineRun::linkRows(peers, party);
+        REQUIRE(rows.size() == 1);
+        CHECK(rows[0].name == "HOST");
+    }
 }
 
 TEST_CASE("a stall is announced after a second with the seconds left to its deadline",
@@ -301,6 +369,21 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
         CHECK(run->simulatedTick() - run->confirmedTick() <= 8);
         CHECK_FALSE(run->hasCompletedProgress());
     }
+    // Each machine shows a connection box for every player but its own, in seat order.
+    const auto names = [&](usize peer) {
+        std::vector<std::string> result;
+        for (const auto& row : runs[peer]->links()) {
+            result.push_back(row.name);
+        }
+        return result;
+    };
+    using Names = std::vector<std::string>;
+    CHECK(names(0) == Names{"GUEST1", "GUEST2"});
+    CHECK(names(1) == Names{"HOST", "LOCAL", "GUEST2"});
+    CHECK(names(2) == Names{"HOST", "LOCAL", "GUEST1"});
+    for (const auto& run : runs) {
+        CHECK(run->linksInset() > 0);
+    }
     // The host's canonical second seat is not its physical device 1.
     CHECK_FALSE(runs[0]->pause(1));
     CHECK_FALSE(runs[1]->pause(0));
@@ -338,6 +421,9 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
                runs[2]->status().empty();
     });
     CHECK_FALSE(runs[1]->playing());
+    // The departed guest's box is gone from both machines left.
+    CHECK(names(0) == Names{"GUEST2"});
+    CHECK(names(2) == Names{"HOST", "LOCAL"});
     for (const usize peer : {usize{0}, usize{2}}) {
         CAPTURE(peer);
         CHECK(runs[peer]->playing());

@@ -12,6 +12,10 @@
 #include "engine/ui/Canvas.h"
 #include "engine/ui/SystemFont.h"
 
+#include "game/characters/ClassData.h"
+#include "game/netplay/RollbackExchange.h"
+#include "game/party/PartyNames.h"
+
 #if GDL_ENABLE_NETPLAY
 #include "engine/net/SessionTransport.h"
 
@@ -24,8 +28,6 @@
 
 namespace gdl::game {
 namespace {
-constexpr u64 kNetworkLineTicks = 60; ///< one second at the native tick rate
-constexpr u32 kNetworkTextPixels = 24;
 constexpr s64 kNoticeSeconds = 5; ///< how long a one-off message such as a drop stays
 } // namespace
 struct OnlineRun::Impl {
@@ -56,7 +58,9 @@ struct OnlineRun::Impl {
     bool finished = false;
     u64 reportedEpoch = 0;
     u64 reportedTick = 0;
-    u64 networkTick = 0;
+    std::optional<std::chrono::steady_clock::time_point> linksDue;
+    PeerSet linksQuiet;
+    PeerSet linksDropped;
     std::array<bool, 5> droppedSeen{};
     std::string notice;
     std::optional<std::chrono::steady_clock::time_point> noticeUntil;
@@ -79,9 +83,7 @@ void OnlineRun::close() {
     m_impl.reset();
     m_statusTexture.reset();
     m_status.clear();
-    m_networkTexture.reset();
-    m_network.clear();
-    m_pingMs = -1;
+    m_links.clear();
 }
 std::optional<std::string> OnlineRun::stallNotice(f64 stalledSeconds) {
     if (stalledSeconds < kStallNoticeSeconds) {
@@ -92,27 +94,40 @@ std::optional<std::string> OnlineRun::stallNotice(f64 stalledSeconds) {
     return std::format("Waiting for another player... {}s", left);
 }
 std::string OnlineRun::networkSummary(s32 pingMs) {
-    return pingMs >= 0 ? std::format("{} ms", pingMs) : std::string("ping ?");
+    return PeerLinkPanel::figure(pingMs);
 }
-void OnlineRun::network(RenderDevice& device, std::string line, s32 pingMs) {
-    m_pingMs = pingMs;
-    if (line == m_network) {
-        return;
+std::vector<PeerLinkPanel::Row>
+OnlineRun::linkRows(std::span<const LinkPeer> peers,
+                    std::span<const std::optional<CharacterProfile>> party) {
+    std::vector<std::pair<u8, PeerLinkPanel::Row>> seated;
+    for (const auto& peer : peers) {
+        if (peer.dropped) {
+            continue;
+        }
+        // Whatever was measured last says nothing about a machine gone silent.
+        s32 pingMs = -1;
+        if (!peer.quiet && peer.pingMs) {
+            pingMs = *peer.pingMs;
+        } else if (!peer.quiet && peer.originAgeUs) {
+            // Through the host: the age is half of each hop's round trip and the waits between.
+            const u64 age = std::min(*peer.originAgeUs, RollbackExchange::kMaxProgressAgeUs);
+            pingMs = static_cast<s32>((2 * age + 500) / 1000);
+        }
+        for (const u8 seat : peer.seats) {
+            if (seat < party.size() && party[seat]) {
+                const auto& profile = *party[seat];
+                seated.emplace_back(seat, PeerLinkPanel::Row{PartyNames::shownName(profile.name),
+                                                             playerColor(profile.color), pingMs});
+            }
+        }
     }
-    m_network = std::move(line);
-    if (m_network.empty()) {
-        m_networkTexture.reset();
-        return;
+    std::ranges::sort(seated, {}, &std::pair<u8, PeerLinkPanel::Row>::first);
+    std::vector<PeerLinkPanel::Row> rows;
+    rows.reserve(seated.size());
+    for (auto& [seat, row] : seated) {
+        rows.push_back(std::move(row));
     }
-    try {
-        const auto image = rasterizeSystemText(m_network, kNetworkTextPixels);
-        m_networkTexture = device.createTexture(
-            {image.width, image.height, TextureFilter::Linear, TextureWrap::ClampToEdge},
-            image.pixels);
-    } catch (const std::exception& error) {
-        m_networkTexture.reset();
-        log::warn("Network line: {}", error.what());
-    }
+    return rows;
 }
 void OnlineRun::status(RenderDevice& device, std::string message) {
     if (message == m_status) {
@@ -590,16 +605,40 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
                       stats.nativeTicks, stats.replayTicks, stats.corrections, stats.maxReplay,
                       stats.stalls, stats.pacingIdles, run.nativePlay.confirmedTick());
         }
-        if ((phase == NativeOnlinePlay::Phase::Playing ||
-             phase == NativeOnlinePlay::Phase::Paused) &&
-            completed / kNetworkLineTicks != run.networkTick / kNetworkLineTicks) {
-            run.networkTick = completed;
-            const auto link = session.linkStatistics();
-            const s32 ping = link ? link->pingMs : -1;
-            network(*run.device, networkSummary(ping), ping);
-        } else if (phase != NativeOnlinePlay::Phase::Playing &&
-                   phase != NativeOnlinePlay::Phase::Paused) {
-            network(*run.device, "", -1);
+        if (phase == NativeOnlinePlay::Phase::Playing || phase == NativeOnlinePlay::Phase::Paused) {
+            // Wall time, so a stall shows on the boxes instead of freezing them.
+            PeerSet quiet;
+            PeerSet dropped;
+            for (const u8 peer : session.match().quietPeers(MatchSession::kQuietAfter, now)) {
+                quiet.insert(peer);
+            }
+            for (u8 peer = 1; peer <= 4; ++peer) {
+                if (session.match().dropped(peer)) {
+                    dropped.insert(peer);
+                }
+            }
+            if (!run.linksDue || now >= *run.linksDue || quiet != run.linksQuiet ||
+                dropped != run.linksDropped) {
+                run.linksDue =
+                    now + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                              std::chrono::duration<f64>(kLinkRefreshSeconds));
+                run.linksQuiet = quiet;
+                run.linksDropped = dropped;
+                std::vector<LinkPeer> peers;
+                for (const auto& member : session.memberLinks()) {
+                    peers.push_back(
+                        {member.peer, member.seats,
+                         member.link ? std::optional{member.link->pingMs} : std::nullopt,
+                         session.match().originAge(member.peer), quiet.contains(member.peer),
+                         dropped.contains(member.peer)});
+                }
+                const auto* party = session.party();
+                m_links.update(*run.device, party != nullptr ? linkRows(peers, *party)
+                                                             : std::vector<PeerLinkPanel::Row>{});
+            }
+        } else {
+            run.linksDue.reset();
+            m_links.clear();
         }
         // A peer that stops sending starves the simulation, however the pacing hides it: say
         // so after a moment, and at the deadline the host drops whoever went quiet and the
@@ -840,21 +879,6 @@ void OnlineRun::render(RenderDevice& device, const Mat4& projection, f32 width, 
     (void)seconds;
     (void)frameBlend;
 #endif
-    if (m_networkTexture != nullptr) {
-        Canvas canvas;
-        canvas.begin(device, projection, {.depthWrite = false, .depthTest = false});
-        const auto textWidth = static_cast<f32>(m_networkTexture->width()) / 2;
-        const auto textHeight = static_cast<f32>(m_networkTexture->height()) / 2;
-        // The signal mark sits above the ping, both against the panel's right edge.
-        const auto mark = LinkIndicator::size();
-        const f32 inner = std::max(textWidth, mark.x);
-        canvas.fill({width - inner - 12, 4, inner + 8, mark.y + textHeight + 6},
-                    Color::rgba(0, 0, 0, 160));
-        LinkIndicator::draw(canvas, {width - mark.x - 8, 6}, LinkIndicator::quality(m_pingMs));
-        canvas.draw(*m_networkTexture,
-                    {width - textWidth - 8, 6 + mark.y + 2, textWidth, textHeight});
-        canvas.end();
-    }
     if (m_statusTexture != nullptr) {
         Canvas canvas;
         canvas.begin(device, projection, {.depthWrite = false, .depthTest = false});
@@ -866,5 +890,20 @@ void OnlineRun::render(RenderDevice& device, const Mat4& projection, f32 width, 
         canvas.draw(*m_statusTexture, {8, height - textHeight - 8, textWidth, textHeight});
         canvas.end();
     }
+}
+bool OnlineRun::linksShown() const {
+#if GDL_ENABLE_NETPLAY
+    return m_impl && !m_impl->nativePlay.entryVisible() && !m_links.rows().empty();
+#else
+    return false;
+#endif
+}
+void OnlineRun::renderLinks(RenderDevice& device, Extent2D extent) const {
+    if (linksShown()) {
+        m_links.render(device, extent);
+    }
+}
+f32 OnlineRun::linksInset() const {
+    return linksShown() ? m_links.inset() : 0;
 }
 } // namespace gdl::game

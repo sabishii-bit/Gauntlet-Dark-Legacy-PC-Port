@@ -9,8 +9,9 @@
 #include "engine/render/RenderDevice.h"
 #include "engine/world/WorldCamera.h"
 
+#include "game/characters/CharacterProfile.h"
 #include "game/characters/Party.h"
-#include "game/hud/LinkIndicator.h"
+#include "game/hud/PeerLinkPanel.h"
 #include "game/online/NetplayMenu.h"
 #include "game/online/OnlineLinks.h"
 #include "game/rollback/SessionInputs.h"
@@ -78,12 +79,40 @@ public:
     std::vector<std::string> takeConsoleReplies();
     void render(RenderDevice& device, const Mat4& projection, f32 width, f32 height, f64 seconds,
                 f32 frameBlend);
+    /** The other players' connection boxes at the window's right edge, while the game is in
+     * play and no level entry covers it; drawn after the frame border, above everything. */
+    void renderLinks(RenderDevice& device, Extent2D extent) const;
+    /** How far the connection boxes reach in from the window's right edge, in the 384-row
+     * window space; 0 while none are drawn. */
+    f32 linksInset() const;
+    /** The boxes' rows as last refreshed. */
+    std::span<const PeerLinkPanel::Row> links() const { return m_links.rows(); }
     void close();
     const std::string& status() const { return m_status; }
-    /** The line drawn in the corner while playing: the ping alone; the rollback's other
+    /** The figure beside each connection box's mark: the ping alone; the rollback's other
      * figures go to the log. Unknown ping reads as such. */
     static std::string networkSummary(s32 pingMs);
-    const std::string& network() const { return m_network; }
+    /** Another machine as its connection boxes see it. */
+    struct LinkPeer {
+        u8 peer = 0;
+        std::vector<u8> seats; ///< lowest first
+        /** The round trip of the link its inputs come on straight from it, -1 while unmeasured;
+         * none when they come through the host. */
+        std::optional<s32> pingMs;
+        std::optional<u32> originAgeUs; ///< how old its inputs are when they reach this machine
+        bool quiet = false;             ///< silent long enough to count as stalled
+        bool dropped = false;
+    };
+    /** The connection boxes in seat order: one per seat of every other machine still in the
+     * game, named and coloured from `party`, with the round trip its inputs take. That is the
+     * link they come straight on, or, through the host, twice their age on arrival; unknown
+     * while the machine is quiet. */
+    static std::vector<PeerLinkPanel::Row>
+    linkRows(std::span<const LinkPeer> peers,
+             std::span<const std::optional<CharacterProfile>> party);
+    /** How often the boxes' figures refresh, in wall time; a peer turning quiet or dropping
+     * refreshes them at once. */
+    static constexpr f64 kLinkRefreshSeconds = 1;
     /** How long the quietest peer may send nothing, starving the simulation, before the host
      * drops it and play goes on; a guest leaves instead when it is the host that went quiet. */
     static constexpr f64 kStallDeadlineSeconds = 15;
@@ -94,17 +123,15 @@ public:
     static std::optional<std::string> stallNotice(f64 stalledSeconds);
 
 private:
+    bool linksShown() const;
     bool connect(RenderDevice& device, const GameServices& services, const Links& links,
                  bool localOnly, const std::string& invitation, const std::string& build,
                  const std::string& content, u8 localPlayers);
     void status(RenderDevice& device, std::string message);
-    void network(RenderDevice& device, std::string line, s32 pingMs);
     struct Impl;
     std::unique_ptr<Impl> m_impl;
     std::unique_ptr<Texture> m_statusTexture;
     std::string m_status;
-    std::unique_ptr<Texture> m_networkTexture;
-    std::string m_network;
-    s32 m_pingMs = -1;
+    PeerLinkPanel m_links;
 };
 } // namespace gdl::game

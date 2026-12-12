@@ -1403,7 +1403,7 @@ TEST_CASE("a guest's direct links feed the input exchange and nothing else",
 TEST_CASE("a peer's inputs are carried on the link the match opened with, or come relayed",
           "[netplay][match-session][peer-links]") {
     const MatchOwners owners{1, 2, 3, 0};
-    MatchSession offline;
+    const MatchSession offline;
     for (u8 peer = 0; peer <= 5; ++peer) {
         CHECK_FALSE(offline.directCarrier(peer));
     }

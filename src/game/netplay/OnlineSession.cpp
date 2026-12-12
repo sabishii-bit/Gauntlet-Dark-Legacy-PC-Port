@@ -547,7 +547,7 @@ std::vector<OnlineSession::MemberLink> OnlineSession::memberLinks() const {
             continue;
         }
         if (const auto carrier = m_match.directCarrier(peer)) {
-            member.link = m_transport.statistics(*carrier);
+            member.link = m_transport.statistics(*carrier).value_or(PacketTransport::Statistics{});
         }
         result.push_back(std::move(member));
     }

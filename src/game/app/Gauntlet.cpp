@@ -1432,8 +1432,15 @@ void Gauntlet::onRender(RenderDevice& device) {
     if (m_levelDebug.visible() && consoleScene() != nullptr) {
         m_levelDebug.render(device, device.framebufferExtent(), levelDebugLines());
     }
+    // The other players' connection boxes stand against the window's right edge, and the rune
+    // steps left of them.
+    f32 linksInset = 0;
+    if (m_online && m_online->playing() && !m_hudHidden) {
+        m_online->renderLinks(device, device.framebufferExtent());
+        linksInset = m_online->linksInset();
+    }
     if (!m_hudHidden) {
-        m_autoSaveIcon.render(device, device.framebufferExtent());
+        m_autoSaveIcon.render(device, device.framebufferExtent(), linksInset);
     }
 }
 

@@ -113,9 +113,12 @@ void PeerLinkPanel::render(RenderDevice& device, Extent2D extent) const {
     if (boxes.empty()) {
         return;
     }
+    // Over everything, whatever depth the scene left.
+    DrawState overlay;
+    overlay.depthWrite = false;
+    overlay.depthTest = false;
     Canvas canvas;
-    canvas.begin(device, makeScreenProjection(windowWidth(extent), kWindowRows),
-                 {.depthWrite = false, .depthTest = false});
+    canvas.begin(device, makeScreenProjection(windowWidth(extent), kWindowRows), overlay);
     for (usize index = 0; index < boxes.size(); ++index) {
         const auto& box = boxes[index];
         canvas.fill(box.area, kBackdrop);

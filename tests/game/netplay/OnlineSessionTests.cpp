@@ -841,10 +841,11 @@ TEST_CASE("each machine lists the others by player number with the link their in
     REQUIRE(atGuest[0].link);
     CHECK(atGuest[0].link->pingMs == 42);
     CHECK(atGuest[0].link->relayed);
-    // A link that reports nothing leaves its machine listed without figures.
+    // A link that reports nothing is still the one the inputs come on, its ping unmeasured.
     pair.hostWire.figures.reset();
     REQUIRE(pair.hostSession.memberLinks().size() == 1);
-    CHECK_FALSE(pair.hostSession.memberLinks()[0].link);
+    REQUIRE(pair.hostSession.memberLinks()[0].link);
+    CHECK(pair.hostSession.memberLinks()[0].link->pingMs == -1);
     pair.hostWire.figures = hostLink;
     // A dropped guest keeps its places but has no link any more.
     pair.hostWire.events.push_back({EventType::Disconnected, 1, {}, {}});

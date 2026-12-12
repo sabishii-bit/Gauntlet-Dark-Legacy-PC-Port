@@ -111,7 +111,8 @@ public:
     std::optional<PacketTransport::Statistics> linkStatistics() const;
     /** Another machine in the match: its player number, its seats lowest first, and the
      * figures of the connection its inputs reach this machine on, none when they come through
-     * the host (MatchSession::directCarrier). */
+     * the host (MatchSession::directCarrier). A carrier the transport reports nothing of reads
+     * as an unmeasured ping. */
     struct MemberLink {
         u8 peer = 0;
         std::vector<u8> seats;
