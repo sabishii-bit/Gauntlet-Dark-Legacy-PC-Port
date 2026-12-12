@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <exception>
 #include <format>
+#include <string_view>
 
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
 #include "game/level/LevelWorld.h"
+#include "game/menu/SettingsRows.h"
 #include "game/widgets/MenuFont.h"
 
 namespace gdl::game {
@@ -287,6 +289,10 @@ void PauseMenu::showMain(s32 selection) {
         // The secret world cannot be quit (options.c 1462: OPT_QUITLEVEL greyed for world 12).
         menu.items.push_back({text("pause.quitLevel"), kQuitLevelCode, 0, !m_inSecretWorld});
     }
+    // The rows keep to the parchment as the settings pages' on it do: a longer row, as an
+    // online game's Save Completed Progress, shrinks the column and its arrow.
+    SettingsRows rows(menu, m_text, [this](std::string_view id) { return text(id); });
+    rows.fit(menu.scale, m_screen.width);
     m_menu.open(menu, m_text, m_screen, selection);
 }
 /** The retail yes/no dialog (0x8011E8E0 "Abort Level?"): a small centred parchment fading

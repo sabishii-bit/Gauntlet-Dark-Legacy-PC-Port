@@ -1011,6 +1011,45 @@ TEST_CASE("an online game's scroll offers its settings, a save once there is one
     CHECK(f.press(false, false) == PauseOutcome::Running);
 }
 
+TEST_CASE("the pause scroll's rows keep to its parchment, online as in the tower",
+          "[pause][online-pause][assets]") {
+    OnlineScroll f;
+    const auto onParchment = [&] {
+        const OptionMenu& shown = f.menu.menu();
+        const f32 writing = shown.backdropArea().right() - static_cast<f32>(OptionMenu::kFitMargin);
+        for (usize i = 0; i < shown.definition().items.size(); ++i) {
+            CAPTURE(shown.definition().items[i].text);
+            CHECK(shown.itemArea(i).x >= shown.backdropArea().x);
+            CHECK(shown.itemArea(i).right() <= writing);
+        }
+    };
+    // The tower's rows, Manage Character the longest, stand at their full size.
+    const std::array party{PartyMember{}};
+    REQUIRE(f.menu.open(f.device, f.context, party, 0));
+    REQUIRE(f.rows().size() == 5);
+    CHECK(f.menu.menu().definition().scale == 1.0f);
+    CHECK(f.menu.menu().definition().cursorScale == 1.0f);
+    onParchment();
+    f.menu.close();
+    // Online, Save Completed Progress is longer: the column shrinks to it, the arrow with it,
+    // greyed or not, in the tower or a level.
+    for (const bool canSave : {false, true}) {
+        CAPTURE(canSave);
+        REQUIRE(f.menu.openOnline(f.device, f.context, {.canSave = canSave}));
+        REQUIRE(f.rows().size() == 3);
+        const auto& definition = f.menu.menu().definition();
+        CHECK(definition.scale < 1.0f);
+        CHECK(definition.cursorScale == definition.scale);
+        onParchment();
+        f.menu.close();
+    }
+    LevelWorld world;
+    REQUIRE_FALSE(world.load(f.device, f.context.unpackedRoot, castleLevel()));
+    REQUIRE(f.menu.openOnline(f.device, f.context, {}, nullptr, &world));
+    CHECK(f.menu.menu().definition().title == "Game Menu");
+    onParchment();
+}
+
 TEST_CASE("an online game's scroll asks before leaving, and its resume starts as it burns",
           "[pause][online-pause][assets]") {
     OnlineScroll f;
