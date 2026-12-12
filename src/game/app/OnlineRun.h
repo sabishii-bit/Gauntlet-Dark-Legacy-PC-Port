@@ -62,9 +62,19 @@ public:
     /** Whether different game assets turned a player away: this guest from the room, or a
      * guest from this host's room. */
     bool assetsRefused() const;
-    void resume();
+    /** Hands back the controls of local device `device`, -1 every one, once every button on
+     * it is up (NativeOnlinePlay::resume). */
+    void resume(s32 device = -1);
     /** The local devices whose controls a menu holds, a bit each. */
     u32 pausedDevices() const;
+    /** A menu covers this machine's view while the game goes on: the compass and the
+     * companion arrows hide, and `line`, when there is one, takes the bottom bar while nothing
+     * more pressing does. */
+    void menuOver(bool over, std::string line = {});
+    /** Shows `line` in the bottom bar for a few seconds, as a player dropping out is told. */
+    void notify(std::string line);
+    /** The seat whose input works Sumner's scroll of hints while it holds play, else -1. */
+    s32 hintScrollSeat() const;
     /** Takes from `local`, this machine's settings as just saved, what each player may change
      * for themselves during the game; the room's rules and the language stay as agreed. */
     void followSettings(const GameConfig& local);
@@ -83,8 +93,15 @@ public:
     void consoleSelect(const std::optional<SceneSelection>& selection);
     std::optional<SceneSelection> consolePick(Vec2 cursor);
     std::vector<std::string> takeConsoleReplies();
+    /** The game, then the bottom bar's notices. */
     void render(RenderDevice& device, const Mat4& projection, f32 width, f32 height, f64 seconds,
                 f32 frameBlend);
+    /** The game alone, for a menu to be drawn over before the notices. */
+    void renderScene(RenderDevice& device, const Mat4& projection, f32 width, f32 height,
+                     f64 seconds, f32 frameBlend);
+    /** The bottom bar: a stall, a drop, a resynchronisation, a menu's line; nothing while a
+     * level entry covers the view. */
+    void renderNotices(RenderDevice& device, const Mat4& projection, f32 width, f32 height) const;
     /** The other players' connection boxes at the window's right edge, while the game is in
      * play and no level entry covers it; drawn after the frame border, above everything. */
     void renderLinks(RenderDevice& device, Extent2D extent) const;

@@ -1514,8 +1514,15 @@ void Gauntlet::renderScene(RenderDevice& device) {
             m_select.render(device, projection, frameWidth, frameHeight);
         } else {
             if (m_online && m_online->playing()) {
-                m_online->render(device, projection, frameWidth, frameHeight, renderDeltaSeconds(),
-                                 presentationAlpha());
+                // Texture transfers precede all drawing: the scroll's burn changes its parchment
+                // each frame. Its notices stay readable over it.
+                m_pause.prepare(device);
+                m_online->renderScene(device, projection, frameWidth, frameHeight,
+                                      renderDeltaSeconds(), presentationAlpha());
+                if (m_pause.isOpen()) {
+                    m_pause.render(device, projection, frameWidth, frameHeight);
+                }
+                m_online->renderNotices(device, projection, frameWidth, frameHeight);
             } else {
                 m_title.render(device, projection, frameWidth, frameHeight);
             }
@@ -1664,7 +1671,7 @@ void Gauntlet::onShutdown() {
     m_legendsOrigin.reset();
     m_legendsEntryParty.clear();
     m_legendsTowerParty.clear();
-    m_pause.close();
+    m_pause.releaseArt(); // an online game's art stays loaded after the menu closes
     m_movie.close();
     m_title.close();
     m_select.close();

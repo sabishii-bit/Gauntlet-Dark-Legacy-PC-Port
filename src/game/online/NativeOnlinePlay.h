@@ -60,9 +60,18 @@ public:
     /** Captures only the specified local device's controls; never pauses the
      * shared scene or its clocks. -1 captures/releases all local devices. */
     bool pause(s32 device = -1);
+    /** Hands a captured device's controls back once every button on it is up: until then it
+     * plays nothing, so the press that closed a menu (a pad's Y, a right click, both a strong
+     * attack too) does not act in the game. Movement held through it passes at once. */
     bool resume(s32 device = -1);
     /** The local devices whose controls are captured, a bit each. */
     u32 pausedDevices() const;
+    /** The local devices handed back that wait for their buttons to come up, a bit each. */
+    u32 releasingDevices() const;
+    /** A menu covers this machine's view (PlayScene::setMenuOver). */
+    void setMenuOver(bool over);
+    /** The seat whose input works Sumner's scroll of hints while it holds play, else -1. */
+    s32 hintScrollOwner() const;
     /** Takes from `local`, this machine's settings as saved, what each player may change for
      * themselves during the game (followLivePresentation): the scenes read them from the next
      * frame, the soundtrack and HUD look between ticks. The agreed setup is never touched. */

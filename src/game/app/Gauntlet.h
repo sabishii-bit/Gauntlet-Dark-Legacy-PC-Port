@@ -255,6 +255,14 @@ private:
     void leaveNetplay();
     /** Starts the check of the native tree online rooms are admitted by. */
     void checkNativeTree();
+    /** Opens the pause scroll over the online game for whoever asks this update
+     * (OnlinePauseGate). Called before the game's update, so the press is never played. */
+    bool openOnlineMenu(const SceneInput& sceneInput);
+    /** Runs the open online scroll after the game's update, so the press that resumes is never
+     * played either; true once it has left Netplay. */
+    bool updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput);
+    /** Hands back the controls the online scroll holds. */
+    void releaseOnlineMenu();
     void updateTower(f64 deltaSeconds, const SceneInput& sceneInput);
     /** Every input slot's play controls through m_playInput, each cursor aimed in the scene
      * its slot plays; online each slot's noclip flight too. */
@@ -432,7 +440,12 @@ private:
         NetplayMenu::View view;
         NetplayMenu::Page previous = NetplayMenu::Page::Choose;
         bool overlay = true;
-        s32 pauseOwner = 0;
+        /** The input slot the online scroll reads and holds the controls of, -1 every local
+         * one; it holds them until it starts burning away. */
+        s32 scrollOwner = -1;
+        bool scrollHolds = false;
+        bool scrollPoints = false; ///< the mouse and Escape reach the scroll
+        bool scrollArt = false;    ///< the scroll's art has been loaded for this visit
         std::string pendingInvitation;
         std::string notice;
         /** Since when Host or Connect has waited on the native tree check. */

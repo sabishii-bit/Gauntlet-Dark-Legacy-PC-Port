@@ -109,15 +109,29 @@ void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
     }
     CHECK(host.status() == "Local menu open - the game continues for everyone.");
     CHECK(guest.status().empty());
+    // A menu's own line takes the bar in its place, as the host's does while it asks to leave.
+    host.menuOver(true, "Leaving closes the room for everyone.");
+    host.update({}, {});
+    CHECK(host.status() == "Leaving closes the room for everyone.");
+    host.menuOver(false);
     host.resume();
     host.update({}, {});
+    CHECK(host.pausedDevices() == 0);
     CHECK(host.status().empty());
     REQUIRE(guest.pause(2));
     guest.update({}, {});
     CHECK(guest.status() == "Local menu open - the game continues for everyone.");
+    // A notice, such as a save's outcome or a player dropping out, is not hidden by the menu.
+    guest.notify("Completed progress saved on this device.");
+    guest.update({}, {});
+    CHECK(guest.status() == "Completed progress saved on this device.");
+    guest.menuOver(true, "Leaving closes the room for everyone.");
+    guest.update({}, {});
+    CHECK(guest.status() == "Completed progress saved on this device.");
+    guest.menuOver(false);
     guest.resume();
     guest.update({}, {});
-    CHECK(guest.status().empty());
+    CHECK(guest.pausedDevices() == 0);
     hostDevice.waitIdle();
     guestDevice.waitIdle();
 }

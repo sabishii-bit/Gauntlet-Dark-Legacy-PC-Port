@@ -15,6 +15,7 @@
 #include "game/netplay/OnlineParty.h"
 #include "game/online/LivePresentation.h"
 #include "game/online/PartyStore.h"
+#include "game/party/PlayInput.h"
 #include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/ClassUnlocks.h"
 #include "game/scenes/ConsoleTravel.h"
@@ -284,7 +285,9 @@ struct NativeOnlinePlay::Data {
     NativeRollbackDriver::Status outcome = NativeRollbackDriver::Status::Held;
     u64 epoch = 0, entryEpoch = 0, completionEpoch = 0;
     u32 pausedDevices = 0;
+    u32 releasingDevices = 0; ///< handed back, playing nothing until their buttons are up
     bool consoleCaptured = false;
+    bool menuOver = false;
     std::vector<std::string> consoleReplies;
     std::array<PlayScene::ConsoleCheats, InputCommand::kSeats> consoleCheats{};
     std::array<PlayScene::ConsoleCheats, InputCommand::kSeats> levelConsoleCheats{};
@@ -335,7 +338,9 @@ struct NativeOnlinePlay::Data {
         outcome = NativeRollbackDriver::Status::Held;
         epoch = entryEpoch = completionEpoch = 0;
         pausedDevices = 0;
+        releasingDevices = 0;
         consoleCaptured = false;
+        menuOver = false;
         consoleReplies.clear();
         consoleCheats = levelConsoleCheats = {};
         advanced = afterShop = saveAfterShop = shopFinished = false;
@@ -1035,7 +1040,11 @@ struct NativeOnlinePlay::Data {
         advanced = false;
         auto localDevices = devices;
         for (usize index = 0; index < localDevices.size(); ++index) {
-            if (consoleCaptured || (pausedDevices & (1U << index)) != 0) {
+            const u32 bit = 1U << index;
+            if ((releasingDevices & bit) != 0 && buttonsUp(devices[index])) {
+                releasingDevices &= ~bit;
+            }
+            if (consoleCaptured || ((pausedDevices | releasingDevices) & bit) != 0) {
                 localDevices[index] = {};
             }
         }
@@ -1327,6 +1336,7 @@ bool NativeOnlinePlay::pause(s32 device) {
         }
     }
     data.pausedDevices |= mask;
+    data.releasingDevices &= ~mask;
     if (mask != 0 && data.appHaptics != nullptr) {
         data.appHaptics->stopRumble();
     }
@@ -1337,12 +1347,22 @@ bool NativeOnlinePlay::resume(s32 device) {
         return false;
     }
     const u32 mask = device == -1 ? m_data->pausedDevices : (1U << static_cast<u32>(device));
-    const bool captured = (m_data->pausedDevices & mask) != 0;
+    const u32 captured = m_data->pausedDevices & mask;
     m_data->pausedDevices &= ~mask;
-    return captured;
+    m_data->releasingDevices |= captured;
+    return captured != 0;
 }
 u32 NativeOnlinePlay::pausedDevices() const {
     return m_data->pausedDevices;
+}
+u32 NativeOnlinePlay::releasingDevices() const {
+    return m_data->releasingDevices;
+}
+void NativeOnlinePlay::setMenuOver(bool over) {
+    m_data->menuOver = over;
+}
+s32 NativeOnlinePlay::hintScrollOwner() const {
+    return m_data->level ? m_data->level->scene.hintScrollOwner() : -1;
 }
 void NativeOnlinePlay::followSettings(const GameConfig& local) {
     followLivePresentation(m_data->shown, local);
@@ -1382,6 +1402,7 @@ void NativeOnlinePlay::render(RenderDevice& device, const Mat4& projection, f32 
     } else if (data.phase == Phase::Loading && data.entry.visible()) {
         data.entry.render(device, projection, width, height);
     } else if (data.level) {
+        data.level->scene.setMenuOver(data.menuOver);
         data.level->scene.render(device, projection, width, height, false,
                                  data.advanced ? std::clamp(frameBlend, 0.0f, 1.0f) : 1.0f);
     }

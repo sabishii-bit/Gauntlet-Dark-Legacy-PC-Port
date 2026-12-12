@@ -171,6 +171,7 @@ add_executable(tests
     game/scenes/ConsoleTravelTests.cpp
     game/scenes/SceneDescriptionTests.cpp
     game/app/GameCursorTests.cpp
+    game/app/OnlinePauseGateTests.cpp
     game/scenes/PlaySceneRumbleTests.cpp
     game/scenes/PlaySceneMotionTests.cpp
     game/scenes/HapticsTests.cpp

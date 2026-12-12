@@ -137,9 +137,9 @@ TEST_CASE("online menu mouse hitboxes honor letterboxing and disabled actions",
     view.invitation = "private-ticket";
     menu.show(device, strings, view);
     CHECK(menu.update(click).action == NetplayMenu::Action::Connect);
-    view.page = NetplayMenu::Page::Pause;
+    view.page = NetplayMenu::Page::Finished;
     menu.show(device, strings, view);
-    CHECK(menu.update(confirm).action == NetplayMenu::Action::Resume);
+    CHECK(menu.update(confirm).action == NetplayMenu::Action::ReturnTitle);
     CHECK(menu.update(escape).action == NetplayMenu::Action::Back);
     view.status = std::string(300, '\n');
     CHECK_NOTHROW(menu.show(device, strings, view));
@@ -171,13 +171,6 @@ TEST_CASE("online completed progress and terminal return are explicit local acti
     down.down = true;
     menu.update(down);
     CHECK(menu.update(confirm).action == NetplayMenu::Action::ReturnTitle);
-    view.page = NetplayMenu::Page::Pause;
-    menu.show(device, strings, view);
-    CHECK(menu.update(confirm).action == NetplayMenu::Action::Resume);
-    menu.update(down);
-    CHECK(menu.update(confirm).action == NetplayMenu::Action::SaveCompletedProgress);
-    menu.update(down);
-    CHECK(menu.update(confirm).action == NetplayMenu::Action::Leave);
 }
 
 TEST_CASE("the online pages read the shipped text table, naming difficulties as the original",
@@ -238,11 +231,6 @@ TEST_CASE("the online pages read the shipped text table, naming difficulties as 
     CHECK(menu.title() == "Join Game");
     CHECK(labels(menu) ==
           std::vector<std::string>{"Paste invitation code", "Clear code", "Connect", "Back"});
-    view.page = NetplayMenu::Page::Pause;
-    menu.show(device, strings, view);
-    CHECK(menu.title() == "Online Menu - game continues");
-    CHECK(labels(menu) ==
-          std::vector<std::string>{"Resume", "Save Completed Progress", "Leave Game"});
     view.page = NetplayMenu::Page::Finished;
     menu.show(device, strings, view);
     CHECK(menu.title() == "Online Session Ended");

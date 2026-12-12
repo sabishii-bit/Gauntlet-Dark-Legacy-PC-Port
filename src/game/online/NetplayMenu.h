@@ -13,11 +13,12 @@
 #include "game/widgets/PointerTargets.h"
 
 namespace gdl::game {
-/** Local online UI. Contains no provider credentials beyond the displayed invitation and
- * never changes simulation state; the application consumes its explicit actions. */
+/** Local online UI: the lobby and the end of a session; a game in play is paused through the
+ * pause scroll. Contains no provider credentials beyond the displayed invitation and never
+ * changes simulation state; the application consumes its explicit actions. */
 class NetplayMenu {
 public:
-    enum class Page : u8 { Choose, Host, Join, Guest, Settings, Pause, Leave, Finished };
+    enum class Page : u8 { Choose, Host, Join, Guest, Settings, Leave, Finished };
     enum class Action : u8 {
         None,
         Host,
@@ -36,7 +37,6 @@ public:
         FriendlyFire,
         Camera,
         Rule, ///< one of the mechanics the room may switch on, `Event::rule`
-        Resume,
         SaveCompletedProgress,
         ReturnTitle,
         Leave,

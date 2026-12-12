@@ -1,7 +1,9 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 
 #include "game/app/Gauntlet.h"
+#include "game/app/OnlinePauseGate.h"
 #include "game/widgets/SceneInput.h"
 
 namespace gdl::game {
@@ -41,6 +43,7 @@ void Gauntlet::leaveNetplay() {
     resetConsoleFlights();
     window().holdCursor(false);
     m_select.close();
+    m_pause.releaseArt();
     m_online.reset();
     m_nativeTree.stop(); // an unfinished check would read the whole tree under offline play
     m_netplay.reset();
@@ -51,11 +54,102 @@ void Gauntlet::leaveNetplay() {
         startTitleScreen();
     }
 }
+bool Gauntlet::openOnlineMenu(const SceneInput& sceneInput) {
+    auto& ui = *m_netplay;
+    std::array<OnlinePauseGate::Slot, kInputSlots> slots{};
+    for (s32 slot = 0; slot < static_cast<s32>(kInputSlots); ++slot) {
+        const auto menu = sceneInput.slot(slot);
+        slots[static_cast<usize>(slot)] = {.seat = m_online->consoleSeat(slot),
+                                           .keyboard = sceneInput.source(slot).keyboard,
+                                           .asks = (menu.start && !menu.select) || menu.escape};
+    }
+    const auto opening =
+        OnlinePauseGate::open(slots, sceneInput.recoveryPressed(), m_online->hintScrollSeat());
+    // The game refuses outside play, loading and the shop.
+    if (!opening || !m_online->pause(opening->device)) {
+        return false;
+    }
+    ui.scrollOwner = opening->device;
+    ui.scrollHolds = true;
+    ui.scrollPoints = opening->mayPoint;
+    // The application's own services and settings, never the online game's: what is saved is
+    // this machine's settings, and the room's rules never reach them.
+    if (!m_pause.openOnline(renderDevice(), services(),
+                            {.seat = opening->seat,
+                             .canSave = m_online->hasCompletedProgress(),
+                             .controlsPlayer = opening->device},
+                            &m_liveSettings, m_online->consoleWorld())) {
+        releaseOnlineMenu();
+        return false;
+    }
+    window().stopRumble();
+    return true;
+}
+void Gauntlet::releaseOnlineMenu() {
+    auto& ui = *m_netplay;
+    if (!ui.scrollHolds) {
+        return;
+    }
+    ui.scrollHolds = false;
+    if (m_online) {
+        m_online->resume(ui.scrollOwner);
+    }
+    if (ui.scrollOwner < 0) {
+        resetPlayInput();
+    } else {
+        m_playInput.reset(ui.scrollOwner);
+    }
+}
+bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) {
+    auto& ui = *m_netplay;
+    u32 heldSeats = 0;
+    for (s32 slot = 0; slot < static_cast<s32>(kInputSlots) && ui.scrollHolds; ++slot) {
+        const auto seat = m_online->consoleSeat(slot);
+        if (seat && (ui.scrollOwner < 0 || slot == ui.scrollOwner)) {
+            heldSeats |= 1U << *seat;
+        }
+    }
+    switch (OnlinePauseGate::closing(m_online->playing(), m_online->hintScrollSeat(), heldSeats)) {
+    case OnlinePauseGate::Closing::Now:
+        releaseOnlineMenu();
+        m_pause.close();
+        return false;
+    case OnlinePauseGate::Closing::Burns: m_pause.resume(); break;
+    case OnlinePauseGate::Closing::Stays: break;
+    }
+    m_pause.setSaveAvailable(m_online->hasCompletedProgress());
+    m_pause.followLevel(m_online->consoleWorld());
+    const auto outcome =
+        m_pause.update(deltaSeconds, sceneInput.onlinePause(ui.scrollOwner, ui.scrollPoints));
+    // The controls come back as the scroll starts burning away, not 42 ticks later; the
+    // game keeps them still until every button on them is up.
+    if (m_pause.leaving() == PauseOutcome::Resume) {
+        releaseOnlineMenu();
+    }
+    switch (outcome) {
+    case PauseOutcome::SaveProgress:
+        m_online->notify(std::string(m_strings.get(m_online->saveCompletedProgress()
+                                                       ? "netplay.progressSaved"
+                                                       : "netplay.progressNotSaved")));
+        return false;
+    case PauseOutcome::Resume: m_pause.close(); return false;
+    case PauseOutcome::Title:
+        m_pause.close();
+        leaveNetplay();
+        return true;
+    case PauseOutcome::Desktop:
+        m_pause.close();
+        requestQuit();
+        return true;
+    default: return false;
+    }
+}
 void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
     using Page = NetplayMenu::Page;
     using Action = NetplayMenu::Action;
     auto& ui = *m_netplay;
-    const bool consoleOpen = updateOnlineConsole(deltaSeconds, ui.overlay || m_select.isOpen());
+    const bool consoleOpen =
+        updateOnlineConsole(deltaSeconds, ui.overlay || m_select.isOpen() || m_pause.isOpen());
     if (ui.waitingSince) {
         const auto check = m_nativeTree.poll();
         if (check == NativeTreeCheck::State::Failed) {
@@ -71,24 +165,10 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
             connectNetplay(); // opens the room, or starts a check dropped meanwhile again
         }
     }
-    auto menu = ui.overlay && (ui.view.page == Page::Pause || ui.view.page == Page::Leave)
-                    ? sceneInput.pause(ui.pauseOwner)
-                    : sceneInput.shared();
-    if (consoleOpen) {
-        menu = {};
-    }
+    const auto menu = consoleOpen ? MenuInput{} : sceneInput.shared();
     if (m_online) {
-        if (!consoleOpen && !ui.overlay &&
-            (menu.start || menu.escape || sceneInput.recoveryPressed())) {
-            ui.pauseOwner = sceneInput.recoveryPressed() ? -1 : playerPressingStart(sceneInput);
-            if (m_online->pause(ui.pauseOwner)) {
-                ui.overlay = true;
-                ui.view.page = Page::Pause;
-                ui.notice.clear();
-                menu = {}; // Opening the menu must not immediately confirm Resume.
-                window().stopRumble();
-            }
-        }
+        const bool opened =
+            !consoleOpen && !ui.overlay && !m_pause.isOpen() && openOnlineMenu(sceneInput);
         const bool blanked = m_select.isOpen() || consoleOpen;
         if (blanked) {
             resetConsoleFlights(); // a frame that reads no controls flies nobody
@@ -116,6 +196,20 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
             updateSelect(deltaSeconds);
             return;
         }
+        if (m_pause.isOpen() && !opened && updateOnlineMenu(deltaSeconds, sceneInput)) {
+            return;
+        }
+        // The host's question to leave warns that its room closes for everyone.
+        m_online->menuOver(m_pause.isOpen(),
+                           m_pause.askingToLeave() && m_online->consoleHost()
+                               ? std::string(m_strings.get("netplay.leaveClosesRoom"))
+                               : std::string{});
+        if (m_online->playing() && !ui.scrollArt && !m_pause.isOpen()) {
+            // Behind the first loading screen, where every player waits anyway: an opening
+            // during play then only lays the scroll out.
+            ui.scrollArt = true;
+            m_pause.preload(renderDevice(), services());
+        }
         if (!m_online->playing() && ui.view.page != Page::Leave) {
             // The lobby is read afresh each time; the rules page stays up over it.
             const Page shown = ui.view.page;
@@ -136,12 +230,6 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
     }
     if (!ui.notice.empty()) {
         ui.view.status = ui.notice;
-    }
-    if (ui.view.page == Page::Pause) {
-        if (ui.notice.empty()) {
-            ui.view.status = "Only your controls are paused. Your character can still be hurt.";
-        }
-        ui.view.invitation.clear();
     }
     ui.menu.show(renderDevice(), m_strings, ui.view);
     const auto event = ui.menu.update(menu);
@@ -238,17 +326,10 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         }
         break;
     }
-    case Action::Resume:
-        if (m_online) {
-            m_online->resume();
-        }
-        ui.overlay = false;
-        resetPlayInput();
-        break;
     case Action::SaveCompletedProgress:
-        ui.notice = m_online && m_online->saveCompletedProgress()
-                        ? "Completed progress saved on this device."
-                        : "Could not save all completed progress. Check available save slots.";
+        ui.notice = m_strings.get(m_online && m_online->saveCompletedProgress()
+                                      ? "netplay.progressSaved"
+                                      : "netplay.progressNotSaved");
         break;
     case Action::ReturnTitle: leaveNetplay(); return;
     case Action::Leave:
@@ -258,20 +339,15 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         }
         ui.previous = ui.view.page;
         ui.view.page = Page::Leave;
-        ui.notice = ui.previous == Page::Host ? "Leaving closes the room for everyone."
-                                              : "Disconnect from this game?";
+        ui.notice = ui.previous == Page::Host
+                        ? std::string(m_strings.get("netplay.leaveClosesRoom"))
+                        : "Disconnect from this game?";
         break;
     case Action::Back:
         // NOLINTNEXTLINE(bugprone-branch-clone): each page leaves for its own reason
         if (ui.view.page == Page::Finished) {
             leaveNetplay();
             return;
-        } else if (ui.view.page == Page::Pause) {
-            if (m_online) {
-                m_online->resume();
-            }
-            ui.overlay = false;
-            resetPlayInput();
         } else if (ui.view.page == Page::Leave || ui.view.page == Page::Settings) {
             ui.view.page = ui.previous;
             ui.notice.clear();

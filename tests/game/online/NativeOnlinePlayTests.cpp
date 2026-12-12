@@ -1648,6 +1648,126 @@ TEST_CASE("native pause discards only one local device's unpublished stalled tap
     pair->guestWire.beforeSend = {};
 }
 
+TEST_CASE("handing one local device's controls back leaves another's held still",
+          "[native-online-play][native-pause][online-pause][assets]") {
+    auto pair = std::make_unique<NativePair>(immediateTower(), "", false, "L1", false, 1, true);
+    pair->settle();
+    REQUIRE(pair->host.pause(kHostDevice));
+    REQUIRE(pair->host.pause(kSecondHostDevice));
+    REQUIRE(pair->host.resume(kHostDevice));
+    CHECK(pair->host.pausedDevices() == 1U << static_cast<u32>(kSecondHostDevice));
+    CHECK(pair->host.phase() == NativeOnlinePlay::Phase::Paused);
+    u32 checked = 0;
+    for (u32 frame = 0; frame < 50; ++frame) {
+        SessionInputs::Frame first;
+        first[kHostDevice].move = {{1, 0}, 1};
+        first[kSecondHostDevice].move = {{-1, 0}, 1};
+        pair->step(first);
+        if (frame > 10) {
+            for (const auto* play : {&pair->host, &pair->guest}) {
+                const auto* moving = play->scene()->actor(kSeats[0]);
+                const auto* held = play->scene()->actor(kSecondHostSeat);
+                REQUIRE(moving);
+                REQUIRE(held);
+                CHECK(moving->moving());
+                CHECK_FALSE(held->moving());
+                ++checked;
+            }
+        }
+    }
+    CHECK(checked > 0);
+    CHECK(pair->host.releasingDevices() == 0);
+}
+
+TEST_CASE("controls handed back play nothing until the button that closed the menu is let go",
+          "[native-online-play][native-pause][online-pause][assets]") {
+    // A pad's menu Back is Y, also its strong attack; a right click is the pointer's Back and
+    // the keyboard player's strong attack (data/config.json).
+    const bool rightClick = GENERATE(false, true);
+    CAPTURE(rightClick);
+    NativeCommandTrace published;
+    auto pair = std::make_unique<NativePair>(immediateTower());
+    pair->settle();
+    pair->synchronize();
+    pair->hostWire.beforeSend = [&](std::span<const u8> bytes, auto) {
+        published.observe(bytes, pair->hostSession.match().localPeer());
+        return PeerTransport::SendResult::Sent;
+    };
+    REQUIRE(pair->host.pause(kHostDevice));
+    for (u32 frame = 0; frame < 5; ++frame) {
+        pair->step();
+    }
+    // The menu reads the closing press after the game's update has fenced it.
+    SessionInputs::Frame closing;
+    closing[kHostDevice].strongAttack = true;
+    closing[kHostDevice].menu.back = !rightClick;
+    closing[kHostDevice].menu.pointerBack = rightClick;
+    pair->step(closing);
+    const u64 handedBack = published.latest(kSeats[0]);
+    REQUIRE(handedBack > 0);
+    REQUIRE(pair->host.resume(kHostDevice));
+    CHECK(pair->host.pausedDevices() == 0);
+    CHECK(pair->host.phase() == NativeOnlinePlay::Phase::Playing);
+    SessionInputs::Frame held;
+    held[kHostDevice].strongAttack = true;
+    held[kHostDevice].move = {{1, 0}, 1};
+    for (u32 frame = 0; frame < 20; ++frame) {
+        pair->step(held);
+    }
+    CHECK(pair->host.releasingDevices() == 1U << static_cast<u32>(kHostDevice));
+    REQUIRE(published.latest(kSeats[0]) > handedBack);
+    for (const auto& [tick, command] : published.seats[kSeats[0]]) {
+        if (tick > handedBack) {
+            CAPTURE(tick);
+            CHECK_FALSE(command.held(CommandHeld::StrongAttack));
+            CHECK(command.magnitude == 0);
+        }
+    }
+    // Let go: the controls play again, the next strong attack with them.
+    pair->step();
+    CHECK(pair->host.releasingDevices() == 0);
+    const u64 released = published.latest(kSeats[0]);
+    for (u32 frame = 0; frame < 10; ++frame) {
+        pair->step(held);
+    }
+    bool attacked = false;
+    for (const auto& [tick, command] : published.seats[kSeats[0]]) {
+        attacked = attacked || (tick > released && command.held(CommandHeld::StrongAttack));
+    }
+    CHECK(attacked);
+    pair->hostWire.beforeSend = {};
+}
+
+TEST_CASE("movement held as the controls come back plays at once",
+          "[native-online-play][native-pause][online-pause][assets]") {
+    NativeCommandTrace published;
+    auto pair = std::make_unique<NativePair>(immediateTower());
+    pair->settle();
+    pair->synchronize();
+    pair->hostWire.beforeSend = [&](std::span<const u8> bytes, auto) {
+        published.observe(bytes, pair->hostSession.match().localPeer());
+        return PeerTransport::SendResult::Sent;
+    };
+    REQUIRE(pair->host.pause(kHostDevice));
+    for (u32 frame = 0; frame < 5; ++frame) {
+        pair->step();
+    }
+    const u64 handedBack = published.latest(kSeats[0]);
+    REQUIRE(handedBack > 0);
+    REQUIRE(pair->host.resume(kHostDevice));
+    SessionInputs::Frame walking;
+    walking[kHostDevice].move = {{1, 0}, 1};
+    for (u32 frame = 0; frame < 5; ++frame) {
+        pair->step(walking);
+        CHECK(pair->host.releasingDevices() == 0);
+    }
+    const auto& commands = published.seats[kSeats[0]];
+    const auto first = commands.upper_bound(handedBack);
+    REQUIRE(first != commands.end());
+    CHECK(first->second.magnitude > 0);
+    pair->hostWire.beforeSend = {};
+}
+
 TEST_CASE("native online travel drains the terminal tick and retains the native shop party",
           "[native-online-play][native-travel][native-shop][assets]") {
     const bool autoSave = GENERATE(false, true);

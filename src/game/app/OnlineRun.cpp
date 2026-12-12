@@ -65,6 +65,7 @@ struct OnlineRun::Impl {
     std::array<bool, 5> droppedSeen{};
     std::string notice;
     std::optional<std::chrono::steady_clock::time_point> noticeUntil;
+    std::string menuLine; ///< what a menu over the game says in the bottom bar
     std::optional<u8> chosenLead;
 #endif
 };
@@ -409,11 +410,42 @@ usize OnlineRun::directLinks() const {
     return 0;
 #endif
 }
-void OnlineRun::resume() {
+void OnlineRun::resume(s32 device) {
 #if GDL_ENABLE_NETPLAY
     if (m_impl) {
-        m_impl->nativePlay.resume();
+        m_impl->nativePlay.resume(device);
     }
+#else
+    (void)device;
+#endif
+}
+void OnlineRun::menuOver(bool over, std::string line) {
+#if GDL_ENABLE_NETPLAY
+    if (m_impl) {
+        m_impl->nativePlay.setMenuOver(over);
+        m_impl->menuLine = over ? std::move(line) : std::string{};
+    }
+#else
+    (void)over;
+    (void)line;
+#endif
+}
+void OnlineRun::notify(std::string line) {
+#if GDL_ENABLE_NETPLAY
+    if (m_impl) {
+        m_impl->notice = std::move(line);
+        m_impl->noticeUntil =
+            std::chrono::steady_clock::now() + std::chrono::seconds(kNoticeSeconds);
+    }
+#else
+    (void)line;
+#endif
+}
+s32 OnlineRun::hintScrollSeat() const {
+#if GDL_ENABLE_NETPLAY
+    return m_impl ? m_impl->nativePlay.hintScrollOwner() : -1;
+#else
+    return -1;
 #endif
 }
 u32 OnlineRun::pausedDevices() const {
@@ -716,11 +748,17 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
             break;
         case NativeOnlinePlay::Phase::Playing:
         case NativeOnlinePlay::Phase::Shopping:
-            status(*run.device,
-                   run.noticeUntil && now < *run.noticeUntil ? run.notice : std::string{});
-            break;
         case NativeOnlinePlay::Phase::Paused:
-            status(*run.device, "Local menu open - the game continues for everyone.");
+            // A notice, such as a drop or a save, before a menu's own line.
+            if (run.noticeUntil && now < *run.noticeUntil) {
+                status(*run.device, run.notice);
+            } else if (!run.menuLine.empty()) {
+                status(*run.device, run.menuLine);
+            } else {
+                status(*run.device, phase == NativeOnlinePlay::Phase::Paused
+                                        ? "Local menu open - the game continues for everyone."
+                                        : std::string{});
+            }
             break;
         case NativeOnlinePlay::Phase::Resyncing:
             status(*run.device, "Resynchronising with the host...");
@@ -889,16 +927,30 @@ std::optional<SceneSelection> OnlineRun::consolePick(Vec2 cursor) {
 }
 void OnlineRun::render(RenderDevice& device, const Mat4& projection, f32 width, f32 height,
                        f64 seconds, f32 frameBlend) {
+    renderScene(device, projection, width, height, seconds, frameBlend);
+    renderNotices(device, projection, width, height);
+}
+void OnlineRun::renderScene(RenderDevice& device, const Mat4& projection, f32 width, f32 height,
+                            f64 seconds, f32 frameBlend) {
 #if GDL_ENABLE_NETPLAY
     if (m_impl) {
         m_impl->nativePlay.render(device, projection, width, height, seconds, frameBlend);
-        if (m_impl->nativePlay.entryVisible()) {
-            return;
-        }
     }
 #else
+    (void)device;
+    (void)projection;
+    (void)width;
+    (void)height;
     (void)seconds;
     (void)frameBlend;
+#endif
+}
+void OnlineRun::renderNotices(RenderDevice& device, const Mat4& projection, f32 width,
+                              f32 height) const {
+#if GDL_ENABLE_NETPLAY
+    if (m_impl && m_impl->nativePlay.entryVisible()) {
+        return;
+    }
 #endif
     if (m_statusTexture != nullptr) {
         Canvas canvas;

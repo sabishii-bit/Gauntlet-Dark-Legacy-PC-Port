@@ -136,13 +136,6 @@ void NetplayMenu::show(RenderDevice& device, const StringTable& strings, const V
         row(words("netplay.connect"), Action::Connect, !view.invitation.empty());
         row(words("netplay.back"), Action::Back);
         break;
-    case Page::Pause:
-        title = words("netplay.pauseTitle");
-        row(words("netplay.resume"), Action::Resume);
-        row(words("netplay.saveProgress"), Action::SaveCompletedProgress,
-            view.canSaveCompletedProgress);
-        row(words("netplay.leaveGame"), Action::Leave);
-        break;
     case Page::Finished:
         title = words("netplay.finishedTitle");
         row(words("netplay.saveProgress"), Action::SaveCompletedProgress,
