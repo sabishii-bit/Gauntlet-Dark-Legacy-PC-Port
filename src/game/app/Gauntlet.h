@@ -1,13 +1,12 @@
 #pragma once
 #include <array>
+#include <chrono>
 #include <filesystem>
-#include <future>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <vector>
 
 #include "engine/app/Application.h"
@@ -55,6 +54,7 @@
 #include "game/menu/LiveSettings.h"
 #include "game/menu/PauseMenu.h"
 #include "game/menu/TitleBackdrop.h"
+#include "game/netplay/NativeTreeCheck.h"
 #include "game/online/PartyStore.h"
 #include "game/party/PlayInputReader.h"
 #include "game/rollback/SessionInputs.h"
@@ -253,6 +253,8 @@ private:
     void updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput);
     void connectNetplay();
     void leaveNetplay();
+    /** Starts the check of the native tree online rooms are admitted by. */
+    void checkNativeTree();
     void updateTower(f64 deltaSeconds, const SceneInput& sceneInput);
     /** Every input slot's play controls through m_playInput, each cursor aimed in the scene
      * its slot plays; online each slot's noclip flight too. */
@@ -432,12 +434,14 @@ private:
         bool overlay = true;
         s32 pauseOwner = 0;
         std::string pendingInvitation;
-        std::string digest;
         std::string notice;
-        std::future<std::string> digestResult;
-        std::jthread digestWorker;
+        /** Since when Host or Connect has waited on the native tree check. */
+        std::optional<std::chrono::steady_clock::time_point> waitingSince;
+        bool assetsForgotten = false; ///< the room's asset refusal has dropped the record
     };
     std::unique_ptr<NetplayNavigation> m_netplay;
+    /** The native tree's digest for online rooms, kept from one Netplay visit to the next. */
+    NativeTreeCheck m_nativeTree;
     PlayInputReader m_playInput;
     SessionInputs m_sessionInputs;
     PromptDevices m_promptDevices;

@@ -213,6 +213,7 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
                 failure = Failure::Version;
             } else if (content != m_content) {
                 failure = Failure::Assets;
+                ++m_assetRefusals;
             } else if (players > free) {
                 failure = Failure::Full;
             }

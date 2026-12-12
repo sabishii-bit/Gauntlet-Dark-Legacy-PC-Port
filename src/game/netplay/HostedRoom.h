@@ -25,6 +25,8 @@ public:
     HostedRoom& operator=(HostedRoom&&) = delete;
     PeerTransport& transport() { return m_transport; }
     Failure failure() const { return m_failure; }
+    /** The host's: how many joins it refused for different game assets. */
+    u32 assetRefusals() const { return m_assetRefusals; }
     Update poll() override;
     bool ready(u64 revision, bool value = true) override;
     bool start(u64 revision) override;
@@ -83,6 +85,7 @@ private:
     bool m_dirty = false;
     bool m_closed = false;
     Failure m_failure = Failure::None;
+    u32 m_assetRefusals = 0;
     Transport m_transport;
 };
 } // namespace gdl::game

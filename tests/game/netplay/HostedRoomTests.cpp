@@ -241,18 +241,22 @@ TEST_CASE("hosted room admission rejects mismatched builds assets and full parti
         CHECK(pair.guestRoom.failure() == HostedRoom::Failure::Version);
         CHECK(pair.guest.failureDetail() == "Game versions do not match");
         CHECK(pair.host.phase() == OnlineSession::Phase::Lobby);
+        CHECK(pair.hostRoom.assetRefusals() == 0);
     }
     SECTION("assets") {
         Pair pair(1, 1, "test", std::string(64, 'b'));
         pair.pump();
         CHECK(pair.guestRoom.failure() == HostedRoom::Failure::Assets);
         CHECK(pair.guest.failureDetail() == "Game assets do not match");
+        CHECK(pair.hostRoom.assetRefusals() == 1);
+        CHECK(pair.guestRoom.assetRefusals() == 0);
     }
     SECTION("full") {
         Pair pair(3, 2);
         pair.pump();
         CHECK(pair.guestRoom.failure() == HostedRoom::Failure::Full);
         CHECK(pair.guest.failureDetail() == "Room has no free player slots");
+        CHECK(pair.hostRoom.assetRefusals() == 0);
     }
 }
 TEST_CASE("a hosted lobby survives guest departure and resets readiness",

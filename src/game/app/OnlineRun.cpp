@@ -363,6 +363,15 @@ bool OnlineRun::pause(s32 device) {
     return false;
 #endif
 }
+bool OnlineRun::assetsRefused() const {
+#if GDL_ENABLE_NETPLAY
+    return m_impl && m_impl->service &&
+           (m_impl->service->failure() == HostedRoom::Failure::Assets ||
+            m_impl->service->assetRefusals() > 0);
+#else
+    return false;
+#endif
+}
 u64 OnlineRun::simulatedTick() const {
 #if GDL_ENABLE_NETPLAY
     return m_impl ? m_impl->nativePlay.simulatedTick() : 0;

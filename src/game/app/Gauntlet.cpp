@@ -555,6 +555,8 @@ void Gauntlet::updateTitle(f64 deltaSeconds, const SceneInput& sceneInput) {
         if (!OnlineRun::available()) {
             m_netplay->notice = "Netplay is not included in this build.";
             m_netplay->view.status = m_netplay->notice;
+        } else {
+            checkNativeTree(); // under way while a room is chosen, before Host or Connect waits
         }
         m_netplay->menu.show(renderDevice(), m_strings, m_netplay->view);
         return;
@@ -1605,6 +1607,7 @@ std::vector<PartyMember> Gauntlet::participants() const {
 
 void Gauntlet::onShutdown() {
     m_netplay.reset();
+    m_nativeTree.stop();
     window().stopRumble();
     m_online.reset();
     const bool completingNative = saveLegendsCompletion();

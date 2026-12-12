@@ -353,6 +353,44 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
     }
 }
 
+TEST_CASE("a guest turned away for different game assets is known as such on both sides",
+          "[netplay][online-run][assets][serial]") {
+    REQUIRE(NativeOnlineIdentity::prepareProcessNumeric());
+    const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
+    const GameConfig config;
+    StringTable strings;
+    LevelCatalog levels;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    REQUIRE(levels.load(root));
+    GameServices context;
+    context.config = &config;
+    context.strings = &strings;
+    context.levels = &levels;
+    context.unpackedRoot = root;
+    test::FakeRenderDevice hostDevice;
+    test::FakeRenderDevice guestDevice;
+    OnlineRun host;
+    OnlineRun guest;
+    REQUIRE(host.openLobby(hostDevice, context, OnlineRun::Links{}, {}, "test",
+                           std::string(64, 'a'), 1, true));
+    const auto pump = [&](const auto& finished) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!finished() && std::chrono::steady_clock::now() < deadline) {
+            host.update({}, {});
+            guest.update({}, {});
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        REQUIRE(finished());
+    };
+    pump([&] { return !host.lobby().invitation.empty(); });
+    CHECK_FALSE(host.assetsRefused());
+    REQUIRE(guest.openLobby(guestDevice, context, OnlineRun::Links{}, host.lobby().invitation,
+                            "test", std::string(64, 'b'), 1, true));
+    pump([&] { return guest.assetsRefused() && host.assetsRefused(); });
+    CHECK(guest.lobby().page == NetplayMenu::Page::Finished);
+    CHECK(host.lobby().page == NetplayMenu::Page::Host);
+}
+
 TEST_CASE("development iroh launcher retains explicit native setup and automatic start",
           "[netplay][online-native-launch][assets][serial]") {
     REQUIRE(NativeOnlineIdentity::prepareProcessNumeric());

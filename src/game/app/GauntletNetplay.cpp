@@ -2,32 +2,34 @@
 #include <chrono>
 
 #include "game/app/Gauntlet.h"
-#include "game/netplay/AssetDigest.h"
 #include "game/widgets/SceneInput.h"
 
 namespace gdl::game {
+void Gauntlet::checkNativeTree() {
+    m_nativeTree.start(m_options.unpackedDirectory,
+                       GameConfig::userSettingsPath().parent_path() / NativeTreeCheck::kRecordFile);
+}
 void Gauntlet::connectNetplay() {
     setUpdateRate(60); // Shared native inputs advance at 60 Hz; video remains local.
     auto& ui = *m_netplay;
     ui.notice.clear();
-    ui.view.status = "Checking native assets...";
-    if (ui.digest.empty()) {
-        std::promise<std::string> promise;
-        ui.digestResult = promise.get_future();
-        ui.digestWorker =
-            std::jthread([root = m_options.unpackedDirectory,
-                          result = std::move(promise)](const std::stop_token& stop) mutable {
-                try {
-                    result.set_value(assetDigest(root, stop));
-                } catch (...) {
-                    result.set_exception(std::current_exception());
-                }
-            });
+    const auto check = m_nativeTree.poll();
+    if (check != NativeTreeCheck::State::Ready) {
+        // A check that failed or was dropped starts again; one still running carries on.
+        if (check != NativeTreeCheck::State::Pending) {
+            checkNativeTree();
+        }
+        if (!ui.waitingSince) {
+            ui.waitingSince = std::chrono::steady_clock::now();
+        }
+        ui.view.status = "Connecting...";
         return;
     }
+    ui.waitingSince.reset();
+    ui.assetsForgotten = false;
     m_online = std::make_unique<OnlineRun>();
     if (!m_online->openLobby(renderDevice(), services(), onlineLinks(), ui.pendingInvitation,
-                             m_version, ui.digest, ui.view.localPlayers)) {
+                             m_version, m_nativeTree.digest(), ui.view.localPlayers)) {
         ui.notice = m_online->status();
         m_online.reset();
     }
@@ -40,6 +42,7 @@ void Gauntlet::leaveNetplay() {
     window().holdCursor(false);
     m_select.close();
     m_online.reset();
+    m_nativeTree.stop(); // an unfinished check would read the whole tree under offline play
     m_netplay.reset();
     resetPlayInput();
     setUpdateRate(m_config.timing.tickRate);
@@ -53,13 +56,19 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
     using Action = NetplayMenu::Action;
     auto& ui = *m_netplay;
     const bool consoleOpen = updateOnlineConsole(deltaSeconds, ui.overlay || m_select.isOpen());
-    if (ui.digestResult.valid() &&
-        ui.digestResult.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        try {
-            ui.digest = ui.digestResult.get();
-            connectNetplay();
-        } catch (const std::exception& error) {
-            ui.notice = std::string("Asset check failed: ") + error.what();
+    if (ui.waitingSince) {
+        const auto check = m_nativeTree.poll();
+        if (check == NativeTreeCheck::State::Failed) {
+            ui.waitingSince.reset();
+            ui.notice = "Asset check failed: " + m_nativeTree.error();
+        } else if (check == NativeTreeCheck::State::Pending) {
+            const f64 waited =
+                std::chrono::duration<f64>(std::chrono::steady_clock::now() - *ui.waitingSince)
+                    .count();
+            ui.view.status =
+                NativeTreeCheck::noticeDue(waited) ? "Checking native assets..." : "Connecting...";
+        } else {
+            connectNetplay(); // opens the room, or starts a check dropped meanwhile again
         }
     }
     auto menu = ui.overlay && (ui.view.page == Page::Pause || ui.view.page == Page::Leave)
@@ -86,6 +95,12 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         }
         m_online->update(
             blanked ? SessionInputs::Frame{} : readPlayInputs(deltaSeconds, sceneInput), {});
+        if (!ui.assetsForgotten && m_online->assetsRefused()) {
+            // The recorded digest may vouch for files changed in place: the next room reads
+            // every file again, while this one keeps the digest it opened with.
+            ui.assetsForgotten = true;
+            m_nativeTree.forget();
+        }
         // A permission revocation can arrive during this update. Do not keep a guest
         // console (or its input capture) open for an additional rendered frame.
         if (!m_online->consoleAllowed()) {
@@ -263,6 +278,14 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         } else if (ui.view.page == Page::Join) {
             ui.view.page = Page::Choose;
             ui.view.invitation.clear();
+            ui.notice.clear();
+        } else if (!m_online && (ui.view.page == Page::Host || ui.view.page == Page::Guest)) {
+            // No room yet: back to the page it was asked from; the check carries on.
+            const bool joining = ui.view.page == Page::Guest;
+            ui.waitingSince.reset();
+            ui.view.page = joining ? Page::Join : Page::Choose;
+            ui.view.invitation = joining ? ui.pendingInvitation : std::string{};
+            ui.view.status.clear();
             ui.notice.clear();
         } else if (ui.view.page == Page::Choose || !m_online) {
             leaveNetplay();

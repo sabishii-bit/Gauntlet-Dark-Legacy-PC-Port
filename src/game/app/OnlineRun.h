@@ -57,6 +57,9 @@ public:
     /** Links straight to other guests, bypassing the host for their inputs. */
     usize directLinks() const;
     bool pause(s32 device);
+    /** Whether different game assets turned a player away: this guest from the room, or a
+     * guest from this host's room. */
+    bool assetsRefused() const;
     void resume();
     bool hasCompletedProgress() const;
     bool saveCompletedProgress();
