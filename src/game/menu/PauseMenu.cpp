@@ -19,7 +19,8 @@ constexpr s32 kShopCode = 6;
 constexpr s32 kInventoryCode = 7;
 constexpr s32 kQuitDesktopCode = 8;
 constexpr s32 kReturnMainMenuCode = 9;
-constexpr s32 kQuitGameCode = 10;
+constexpr s32 kQuitGameCode = 10; ///< Quit Game, or an online game's Leave Game
+constexpr s32 kSaveProgressCode = 11;
 constexpr s32 kConfirmYes = 1;
 constexpr std::string_view kSealTexture = "LOGO_BURN1";
 constexpr Rect kSealArea{290, 142, 224, 172};
@@ -35,50 +36,38 @@ bool PauseMenu::open(RenderDevice& device, const GameServices& services,
                      std::span<const PartyMember> party, s32 player, LiveSettings* settings,
                      const LevelWorld* level) {
     close();
-    m_services = &services;
-    m_liveSettings = settings;
-    m_device = &device;
+    m_room.reset();
+    m_saveAvailable = false;
     m_party.assign(party.begin(), party.end());
-    m_player = player;
-    m_inTower = level == nullptr || level->isTower();
-    m_inImportedTower = level != nullptr && level->isImportedTower();
-    m_inSecretWorld = level != nullptr && level->ref().isSecret();
     if (std::ranges::none_of(party,
                              [player](const auto& member) { return member.player == player; })) {
         return false;
     }
+    return begin(device, services, player, settings, level);
+}
+bool PauseMenu::openOnline(RenderDevice& device, const GameServices& services,
+                           const OnlineOpen& online, LiveSettings* settings,
+                           const LevelWorld* level) {
+    close();
+    m_room = SettingsMenu::Room{online.controlsPlayer};
+    m_saveAvailable = online.canSave;
+    return begin(device, services, online.seat, settings, level);
+}
+bool PauseMenu::begin(RenderDevice& device, const GameServices& services, s32 player,
+                      LiveSettings* settings, const LevelWorld* level) {
+    m_services = &services;
+    m_liveSettings = settings;
+    m_device = &device;
+    m_player = player;
+    m_inTower = level == nullptr || level->isTower();
+    m_inImportedTower = level != nullptr && level->isImportedTower();
+    m_inSecretWorld = level != nullptr && level->ref().isSecret();
     const auto config = services.config != nullptr ? *services.config : GameConfig{};
     m_screen = {static_cast<s32>(config.display.virtualWidth),
                 static_cast<s32>(config.display.virtualHeight), config.horizontalFovRadians()};
     try {
-        if (!m_textures.load(services.unpackedRoot / "STATIC") ||
-            !loadMenuFont(m_font, services.unpackedRoot, 16)) {
+        if (!loadArt(device)) {
             return false;
-        }
-        const auto font = m_textures.find("FONT32");
-        if (!font) {
-            return false;
-        }
-        m_art.font = &m_textures.texture(device, *font);
-        for (usize i = 0; i < AudioSlider::kTextures.size(); ++i) {
-            if (const auto image = m_textures.find(AudioSlider::kTextures[i])) {
-                m_art.audioSlider.textures[i] = &m_textures.texture(device, *image);
-            }
-        }
-        m_text.setFont(&m_font, m_art.font);
-        if (const auto scroll = m_textures.find("SCROLL_A")) {
-            m_art.backdrop = &m_textures.texture(device, *scroll);
-        }
-        if (const auto glow = m_textures.find("FONT32_GLOW")) {
-            m_art.glow = &m_textures.texture(device, *glow);
-        }
-        if (const auto parchment = m_textures.find("FONT32_PARCH")) {
-            m_art.parchment = &m_textures.texture(device, *parchment);
-        }
-        loadDecorations(device);
-        loadFireFrames(device);
-        if (m_services->sounds != nullptr) {
-            m_commonSounds.load(services.unpackedRoot / "audio/COMMON");
         }
         showMain();
         m_open = true;
@@ -90,6 +79,63 @@ bool PauseMenu::open(RenderDevice& device, const GameServices& services,
         return false;
     }
 }
+bool PauseMenu::loadArt(RenderDevice& device) {
+    if (m_preloaded && m_artRoot == m_services->unpackedRoot) {
+        return true;
+    }
+    ++m_artLoads;
+    const auto& root = m_services->unpackedRoot;
+    if (!m_textures.load(root / "STATIC") || !loadMenuFont(m_font, root, 16)) {
+        return false;
+    }
+    const auto font = m_textures.find("FONT32");
+    if (!font) {
+        return false;
+    }
+    m_art.font = &m_textures.texture(device, *font);
+    for (usize i = 0; i < AudioSlider::kTextures.size(); ++i) {
+        if (const auto image = m_textures.find(AudioSlider::kTextures[i])) {
+            m_art.audioSlider.textures[i] = &m_textures.texture(device, *image);
+        }
+    }
+    m_text.setFont(&m_font, m_art.font);
+    if (const auto scroll = m_textures.find("SCROLL_A")) {
+        m_art.backdrop = &m_textures.texture(device, *scroll);
+    }
+    if (const auto glow = m_textures.find("FONT32_GLOW")) {
+        m_art.glow = &m_textures.texture(device, *glow);
+    }
+    if (const auto parchment = m_textures.find("FONT32_PARCH")) {
+        m_art.parchment = &m_textures.texture(device, *parchment);
+    }
+    loadDecorations(device);
+    loadFireFrames(device);
+    if (m_services->sounds != nullptr) {
+        m_commonSounds.load(root / "audio/COMMON");
+    }
+    m_artRoot = root;
+    return true;
+}
+bool PauseMenu::preload(RenderDevice& device, const GameServices& services) {
+    if (m_preloaded || m_open) {
+        return m_preloaded;
+    }
+    m_services = &services;
+    try {
+        if (loadArt(device)) {
+            m_preloaded = true;
+            return true;
+        }
+    } catch (const std::exception& e) {
+        log::warn("Pause menu: {}", e.what());
+    }
+    dropArt();
+    return false;
+}
+void PauseMenu::releaseArt() {
+    m_preloaded = false;
+    close();
+}
 void PauseMenu::close() {
     stopSounds();
     m_settings.close();
@@ -97,18 +143,23 @@ void PauseMenu::close() {
     m_ticks.reset();
     m_pendingOutcome = PauseOutcome::Running;
     m_fire.reset();
-    m_fireMasks.clear();
-    m_fireRing.clear();
-    m_scrollImage = nullptr;
     m_device = nullptr;
     m_menu = OptionMenu{};
     m_settings = SettingsMenu{};
+    m_party.clear();
+    if (!m_preloaded) {
+        dropArt();
+    }
+}
+void PauseMenu::dropArt() {
+    m_fireMasks.clear();
+    m_fireRing.clear();
+    m_scrollImage = nullptr;
     m_art = MenuTextures{};
     m_text.setFont(nullptr, nullptr);
     m_textures.releaseTextures();
     m_powerupTextures.releaseTextures();
     m_arrow = ModelSprite{};
-    m_party.clear();
 }
 void PauseMenu::loadDecorations(RenderDevice& device) {
     if (const auto arrows = m_textures.find("ARROWS")) {
@@ -208,7 +259,10 @@ MenuDefinition PauseMenu::backdrop() const {
     menu.playerLabel = std::format("{}: {}", text("files.player"), m_player + 1);
     return menu;
 }
-void PauseMenu::showMain() {
+bool PauseMenu::showsMain() const {
+    return m_open && m_page == Page::Main && m_pendingOutcome == PauseOutcome::Running;
+}
+void PauseMenu::showMain(s32 selection) {
     m_page = Page::Main;
     auto menu = backdrop();
     menu.title = text(m_inTower || m_inImportedTower ? "pause.tower" : "pause.game");
@@ -216,8 +270,12 @@ void PauseMenu::showMain() {
     // The tower's menu manages the party and, through Quit Game, leaves for the main menu
     // or the desktop; a level's offers Quit Level, back to the tower, as the original does.
     // An imported game's tower has no level to quit either: it offers Quit Game as ours does,
-    // without the base tower's party and shop pages.
-    if (m_inTower) {
+    // without the base tower's party and shop pages. An online game's menu leaves out all
+    // that would change what every player shares: the party, the shop, a level given up.
+    if (m_room) {
+        menu.items.push_back({text("netplay.saveProgress"), kSaveProgressCode, 0, m_saveAvailable});
+        menu.items.push_back({text("netplay.leaveGame"), kQuitGameCode});
+    } else if (m_inTower) {
         menu.items.push_back({text("pause.manage"), kManageCode});
         menu.items.push_back({text("pause.shop"), kShopCode});
         menu.items.push_back({text("pause.inventory"), kInventoryCode});
@@ -228,7 +286,7 @@ void PauseMenu::showMain() {
         // The secret world cannot be quit (options.c 1462: OPT_QUITLEVEL greyed for world 12).
         menu.items.push_back({text("pause.quitLevel"), kQuitLevelCode, 0, !m_inSecretWorld});
     }
-    m_menu.open(menu, m_text, m_screen);
+    m_menu.open(menu, m_text, m_screen, selection);
 }
 /** The retail yes/no dialog (0x8011E8E0 "Abort Level?"): a small centred parchment fading
  * in, with only the title and No then Yes, No first. */
@@ -238,12 +296,13 @@ void PauseMenu::showQuitLevel() {
                                              text("pause.yes")),
                 m_text, m_screen);
 }
-/** Quit Game's choice, on the dialog's parchment with no title: back to the main menu or out
- * to the desktop, each taken at once. */
+/** Quit Game's choice, on the dialog's parchment with no title (an online game's asks whether to
+ * leave it): back to the main menu or out to the desktop, each taken at once. */
 void PauseMenu::showQuitGame() {
     m_page = Page::QuitGame;
     auto menu =
-        MenuDefinition::confirmation({}, text("pause.returnMainMenu"), text("menu.quitDesktop"));
+        MenuDefinition::confirmation(m_room ? text("netplay.leaveTitle") : std::string{},
+                                     text("pause.returnMainMenu"), text("menu.quitDesktop"));
     menu.items[0].code = kReturnMainMenuCode;
     menu.items[1].code = kQuitDesktopCode;
     m_menu.open(menu, m_text, m_screen);
@@ -314,9 +373,12 @@ PauseOutcome PauseMenu::update(f64 seconds, const MenuInput& rawInput) {
     if (event.code == kOptionsCode) {
         m_page = Page::Options;
         m_settings.setMechanics(m_services->mechanics);
+        m_settings.setRoom(m_room);
         m_settings.open(m_services->config != nullptr ? *m_services->config : GameConfig{},
                         m_services->strings, m_liveSettings, m_text, m_screen, backdrop(),
                         m_inTower ? SettingsMenu::Scope::Tower : SettingsMenu::Scope::Level);
+    } else if (event.code == kSaveProgressCode) {
+        return PauseOutcome::SaveProgress;
     } else if (event.code == kManageCode) {
         return PauseOutcome::Manage;
     } else if (event.code == kShopCode) {
@@ -329,6 +391,45 @@ PauseOutcome PauseMenu::update(f64 seconds, const MenuInput& rawInput) {
         showQuitGame();
     }
     return PauseOutcome::Running;
+}
+void PauseMenu::resume() {
+    if (!m_open || m_pendingOutcome != PauseOutcome::Running) {
+        return;
+    }
+    if (m_page == Page::Options) {
+        m_settings.leave();
+        m_page = Page::Main; // the main page burns away, as on a resume from it
+    }
+    if (dismiss(PauseOutcome::Resume) != PauseOutcome::Running) {
+        m_pendingOutcome = PauseOutcome::Resume; // no art to burn: the next update resumes
+    }
+}
+void PauseMenu::setSaveAvailable(bool available) {
+    if (available == m_saveAvailable) {
+        return;
+    }
+    m_saveAvailable = available;
+    if (m_room && showsMain()) {
+        showMain(m_menu.selection());
+    }
+}
+void PauseMenu::followLevel(const LevelWorld* level) {
+    const bool tower = level == nullptr || level->isTower();
+    const bool importedTower = level != nullptr && level->isImportedTower();
+    const bool secret = level != nullptr && level->ref().isSecret();
+    if (tower == m_inTower && importedTower == m_inImportedTower && secret == m_inSecretWorld) {
+        return;
+    }
+    m_inTower = tower;
+    m_inImportedTower = importedTower;
+    m_inSecretWorld = secret;
+    if (showsMain()) {
+        showMain(m_menu.selection());
+    }
+}
+bool PauseMenu::askingToLeave() const {
+    return m_room && m_open && m_page == Page::QuitGame &&
+           m_pendingOutcome == PauseOutcome::Running;
 }
 bool PauseMenu::musicAudible() const {
     return m_open && m_page == Page::Options && m_settings.playsMusic();

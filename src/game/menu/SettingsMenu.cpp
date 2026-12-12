@@ -514,6 +514,10 @@ void SettingsMenu::open(const GameConfig& config, const StringTable* strings,
     m_soundtracks = {};
     rebuild();
 }
+void SettingsMenu::leave() {
+    flushAudio();
+    close();
+}
 void SettingsMenu::close() {
     if (m_video.revert()) {
         m_confirmVideo = false;

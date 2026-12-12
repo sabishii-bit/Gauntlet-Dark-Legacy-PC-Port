@@ -198,6 +198,22 @@ TEST_CASE("mouse operates settings pages sliders and graphics without keyboard c
     CHECK(f.menu.page() == SettingsMenu::Page::Root);
 }
 
+TEST_CASE("leaving the settings from any page saves a volume still being changed",
+          "[settings][online-pause]") {
+    Fixture f;
+    f.select();
+    REQUIRE(f.menu.page() == SettingsMenu::Page::Volume);
+    MenuInput left;
+    left.left = true;
+    f.menu.update(left, 1);
+    CHECK(f.settings.writes == 0);
+    f.menu.leave();
+    CHECK(f.settings.writes == 1);
+    CHECK(AudioSlider::value(f.config.audio.musicVolume) == 127);
+    f.menu.leave(); // nothing left to save
+    CHECK(f.settings.writes == 1);
+}
+
 TEST_CASE("settings audio changes persist transactionally and stay bounded", "[settings]") {
     Fixture f;
     f.select();

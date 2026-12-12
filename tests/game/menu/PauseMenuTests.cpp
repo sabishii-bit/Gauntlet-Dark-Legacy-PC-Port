@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <array>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -915,3 +917,191 @@ TEST_CASE("the secret world cannot be quit from its menu", "[pause][assets]") {
     CHECK(menu.menu().selection() == 0); // the greyed row is skipped: nowhere else to go
 }
 } // namespace
+
+namespace {
+/** The services an online game's scroll is opened with, in the shipped words. */
+struct OnlineScroll {
+    test::FakeRenderDevice device;
+    GameConfig config;
+    StringTable strings;
+    GameServices context;
+    PauseMenu menu;
+    OnlineScroll() {
+        REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+        context.config = &config;
+        context.strings = &strings;
+        context.unpackedRoot = test::assetOrSkip("STATIC/textures.ngc").parent_path().parent_path();
+    }
+    /** One update of a sixtieth of a second, a press or two held. */
+    PauseOutcome press(bool down, bool select, bool back = false) {
+        MenuInput input;
+        input.down = down;
+        input.select = select;
+        input.back = back;
+        return menu.update(1.0 / 60, input);
+    }
+    std::vector<std::string> rows() const {
+        std::vector<std::string> texts;
+        for (const MenuItem& item : menu.menu().definition().items) {
+            texts.push_back(item.text);
+        }
+        return texts;
+    }
+};
+
+/** A level of the castle that is not unpacked: the world keeps the reference, which is all the
+ * scroll reads of it. */
+LevelRef castleLevel() {
+    LevelRef level;
+    level.realm = "CASTLE";
+    level.realmId = 1;
+    level.name = "G1";
+    level.directory = "LEVELS/LEVELG1-absent";
+    return level;
+}
+} // namespace
+
+TEST_CASE("an online game's scroll offers its settings, a save once there is one and a way out",
+          "[pause][online-pause][assets]") {
+    OnlineScroll f;
+    REQUIRE(f.menu.openOnline(f.device, f.context, {.seat = 2, .canSave = false}));
+    const auto& definition = f.menu.menu().definition();
+    CHECK(definition.title == "Tower Menu");
+    CHECK(definition.playerLabel == "PLAYER: 3");
+    CHECK(f.rows() ==
+          std::vector<std::string>{"Settings", "Save Completed Progress", "Leave Game"});
+    CHECK(f.menu.menu().definition().items[1].enabled == false);
+    CHECK(f.menu.party().empty());
+    f.press(true, false);
+    CHECK(f.menu.menu().selection() == 2); // the greyed save is passed over
+    // Completed progress to save brings the row in; the cursor stays where it is.
+    f.menu.setSaveAvailable(true);
+    CHECK(f.menu.menu().definition().items[1].enabled);
+    CHECK(f.menu.menu().selection() == 2);
+    // The title follows the stage the game moves on to.
+    LevelWorld world;
+    REQUIRE_FALSE(world.load(f.device, f.context.unpackedRoot, castleLevel()));
+    f.menu.followLevel(&world);
+    CHECK(f.menu.menu().definition().title == "Game Menu");
+    CHECK(f.rows() ==
+          std::vector<std::string>{"Settings", "Save Completed Progress", "Leave Game"});
+    CHECK(f.menu.menu().selection() == 2);
+    f.menu.followLevel(nullptr);
+    CHECK(f.menu.menu().definition().title == "Tower Menu");
+    // Saving keeps the scroll up, unburnt; the game says how it went.
+    f.press(true, false);
+    CHECK(f.menu.menu().selection() == 0);
+    f.press(true, false);
+    CHECK(f.press(false, true) == PauseOutcome::SaveProgress);
+    CHECK(f.menu.isOpen());
+    CHECK(f.menu.leaving() == PauseOutcome::Running);
+    CHECK_FALSE(f.menu.menu().closing());
+    CHECK(f.press(false, false) == PauseOutcome::Running);
+}
+
+TEST_CASE("an online game's scroll asks before leaving, and its resume starts as it burns",
+          "[pause][online-pause][assets]") {
+    OnlineScroll f;
+    const auto openOnLeave = [&] {
+        REQUIRE(f.menu.openOnline(f.device, f.context, {.seat = 0, .canSave = true}));
+        f.press(true, false);
+        f.press(true, false);
+        REQUIRE(f.press(false, true) == PauseOutcome::Running);
+        REQUIRE(f.menu.askingToLeave());
+        f.menu.update(1, {}); // the dialog fades in
+    };
+    openOnLeave();
+    const auto& dialog = f.menu.menu().definition();
+    CHECK(dialog.title == "Leave the online game?");
+    CHECK(f.rows() == std::vector<std::string>{"Return to Main Menu", "Quit to Desktop"});
+    CHECK(dialog.backdropWidth == 320);
+    // Back returns to the main page.
+    CHECK(f.press(false, false, true) == PauseOutcome::Running);
+    CHECK_FALSE(f.menu.askingToLeave());
+    CHECK(f.rows().size() == 3);
+    // Either way out is taken once the scroll has burnt away.
+    f.press(true, false);
+    f.press(true, false);
+    f.press(false, true);
+    f.menu.update(1, {});
+    CHECK(f.press(false, true) == PauseOutcome::Running);
+    CHECK(f.menu.leaving() == PauseOutcome::Title);
+    CHECK_FALSE(f.menu.askingToLeave());
+    CHECK(f.menu.update(1, {}) == PauseOutcome::Title);
+    f.menu.close();
+    openOnLeave();
+    f.press(true, false);
+    CHECK(f.press(false, true) == PauseOutcome::Running);
+    CHECK(f.menu.leaving() == PauseOutcome::Desktop);
+    CHECK(f.menu.update(1, {}) == PauseOutcome::Desktop);
+    f.menu.close();
+    // Back on the main page resumes: the game knows at once, while the scroll burns 42 ticks.
+    REQUIRE(f.menu.openOnline(f.device, f.context, {}));
+    CHECK(f.menu.leaving() == PauseOutcome::Running);
+    CHECK(f.press(false, false, true) == PauseOutcome::Running);
+    CHECK(f.menu.leaving() == PauseOutcome::Resume);
+    CHECK(f.menu.menu().closing());
+    CHECK(f.menu.update(0.5, {}) == PauseOutcome::Running);
+    CHECK(f.menu.update(0.2, {}) == PauseOutcome::Resume);
+}
+
+TEST_CASE("an online game's settings list only each player's own, and offline ones every row",
+          "[pause][online-pause][settings][assets]") {
+    OnlineScroll f;
+    const auto gameOptions = [&] {
+        REQUIRE(f.press(false, true) == PauseOutcome::Running); // Settings
+        REQUIRE(f.menu.settings().page() == SettingsMenu::Page::Root);
+        f.press(true, false);
+        f.press(false, true);
+        REQUIRE(f.menu.settings().page() == SettingsMenu::Page::Game);
+        std::vector<std::string> texts;
+        for (const MenuItem& item : f.menu.settings().menu().definition().items) {
+            texts.push_back(item.text);
+        }
+        return texts;
+    };
+    REQUIRE(f.menu.openOnline(f.device, f.context, {.controlsPlayer = 1}));
+    CHECK(gameOptions() == std::vector<std::string>{"Combat", "Auto-Save"});
+    // Leaving from the settings burns the scroll away and resumes.
+    f.menu.resume();
+    CHECK(f.menu.leaving() == PauseOutcome::Resume);
+    CHECK(f.menu.menu().closing());
+    CHECK(f.menu.update(0.7, {}) == PauseOutcome::Resume);
+    f.menu.close();
+    const std::array party{PartyMember{}};
+    REQUIRE(f.menu.open(f.device, f.context, party, 0));
+    const auto offline = gameOptions();
+    REQUIRE_FALSE(offline.empty());
+    CHECK(offline.front() == "Difficulty");
+}
+
+TEST_CASE("a preloaded scroll opens and closes without reading its art again",
+          "[pause][online-pause][assets]") {
+    OnlineScroll f;
+    REQUIRE(f.menu.preload(f.device, f.context));
+    CHECK(f.menu.preloaded());
+    CHECK(f.menu.artLoads() == 1);
+    CHECK_FALSE(f.menu.isOpen());
+    const auto created = f.device.texturesCreated;
+    for (s32 opening = 0; opening < 2; ++opening) {
+        CAPTURE(opening);
+        REQUIRE(f.menu.openOnline(f.device, f.context, {}));
+        CHECK(f.menu.arrowBound());
+        CHECK(f.menu.menu().definition().title == "Tower Menu");
+        f.menu.close();
+    }
+    CHECK(f.menu.artLoads() == 1);
+    CHECK(f.device.texturesCreated == created);
+    // It still burns away as it resumes.
+    REQUIRE(f.menu.openOnline(f.device, f.context, {}));
+    f.press(false, false, true);
+    CHECK(f.menu.menu().closing());
+    CHECK(f.menu.update(0.7, {}) == PauseOutcome::Resume);
+    f.menu.close();
+    CHECK(f.menu.artLoads() == 1);
+    f.menu.releaseArt();
+    CHECK_FALSE(f.menu.preloaded());
+    REQUIRE(f.menu.openOnline(f.device, f.context, {}));
+    CHECK(f.menu.artLoads() == 2);
+    f.menu.close();
+}
