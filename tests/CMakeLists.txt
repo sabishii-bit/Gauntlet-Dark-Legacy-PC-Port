@@ -216,6 +216,7 @@ add_executable(tests
     game/scenes/PostShopReturnTests.cpp
     game/shop/InventoryPanelTests.cpp
     game/hud/LinkIndicatorTests.cpp
+    game/hud/PeerLinkPanelTests.cpp
     TestSupport.h
     TestSupportTests.cpp
     LogCapture.h

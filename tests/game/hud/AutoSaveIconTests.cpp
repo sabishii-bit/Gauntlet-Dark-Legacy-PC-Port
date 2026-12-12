@@ -53,6 +53,25 @@ TEST_CASE("autosave rune animates only after success and expires across coarse u
     CHECK(icon.frameCount() == 0);
 }
 
+TEST_CASE("autosave rune steps left of whatever stands against the window's right edge",
+          "[autosave]") {
+    test::FakeRenderDevice device;
+    AutoSaveIcon icon;
+    const std::array<Image, 1> frames{Image::filled(32, 32, Color::white())};
+    REQUIRE(icon.load(device, frames));
+    icon.show();
+    // In a window space 384 rows tall a 640x480 window is 512 wide: 32 units at margin 8.
+    icon.render(device, {640, 480});
+    REQUIRE(device.draws.size() == 1);
+    CHECK(test::minCorner(device.draws.back()) == Vec2{472, 8});
+    CHECK(test::maxCorner(device.draws.back()) == Vec2{504, 40});
+    icon.render(device, {640, 480}, 0);
+    CHECK(test::minCorner(device.draws.back()) == Vec2{472, 8});
+    icon.render(device, {640, 480}, 44);
+    CHECK(test::minCorner(device.draws.back()) == Vec2{428, 8});
+    CHECK(test::maxCorner(device.draws.back()) == Vec2{460, 40}); // the same size, 8 clear of it
+}
+
 TEST_CASE("autosave rune rejects malformed frames and releases old artwork", "[autosave]") {
     test::FakeRenderDevice device;
     AutoSaveIcon icon;

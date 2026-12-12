@@ -25,7 +25,9 @@ public:
     bool visible() const { return !m_frames.empty() && m_remaining > 0; }
     usize frame() const;
     usize frameCount() const { return m_frames.size(); }
-    void render(RenderDevice& device, Extent2D extent) const;
+    /** Draws the rune at the window's top right, `rightInset` units further left in its
+     * window space 384 rows tall, clear of whatever stands against that edge. */
+    void render(RenderDevice& device, Extent2D extent, f32 rightInset = 0) const;
 
 private:
     std::vector<std::unique_ptr<Texture>> m_frames;

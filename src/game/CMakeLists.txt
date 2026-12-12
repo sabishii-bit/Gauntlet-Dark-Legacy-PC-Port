@@ -93,6 +93,7 @@ add_library(game STATIC
     shop/InventoryPanel.h
     shop/InventoryPanel.cpp
     hud/LinkIndicator.cpp
+    hud/PeerLinkPanel.cpp
     shop/ShopLook.h
     shop/ShopSession.h
     shop/ShopStyleOffer.h

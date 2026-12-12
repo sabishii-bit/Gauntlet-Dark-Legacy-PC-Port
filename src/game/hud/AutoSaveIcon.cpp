@@ -77,7 +77,7 @@ usize AutoSaveIcon::frame() const {
                ? 0
                : static_cast<usize>(m_elapsed / kFrameSeconds + kClockEpsilon) % m_frames.size();
 }
-void AutoSaveIcon::render(RenderDevice& device, Extent2D extent) const {
+void AutoSaveIcon::render(RenderDevice& device, Extent2D extent, f32 rightInset) const {
     if (!visible() || extent.isZero()) {
         return;
     }
@@ -89,7 +89,7 @@ void AutoSaveIcon::render(RenderDevice& device, Extent2D extent) const {
     Canvas canvas;
     canvas.begin(device, makeScreenProjection(width, kCanvasHeight),
                  {.depthWrite = false, .depthTest = false});
-    canvas.draw(*m_frames[frame()], {width - kMargin - kSize, kMargin, kSize, kSize});
+    canvas.draw(*m_frames[frame()], {width - rightInset - kMargin - kSize, kMargin, kSize, kSize});
     canvas.end();
 }
 } // namespace gdl::game
