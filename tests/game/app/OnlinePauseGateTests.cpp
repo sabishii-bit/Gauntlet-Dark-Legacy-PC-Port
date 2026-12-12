@@ -56,7 +56,8 @@ TEST_CASE("Start opens its presser's menu, the mouse only for a keyboard player 
     const std::array controllers{played(1), played(2, false, true), Slot{}, Slot{}};
     CHECK(same(OnlinePauseGate::open(controllers, false, kNoHints), {1, 2, true}));
     // A slot nobody plays on opens nothing.
-    const std::array idle{played(1), Slot{.asks = true}, Slot{}, Slot{}};
+    const std::array idle{played(1), Slot{.seat = std::nullopt, .keyboard = false, .asks = true},
+                          Slot{}, Slot{}};
     CHECK_FALSE(OnlinePauseGate::open(idle, false, kNoHints));
 }
 
