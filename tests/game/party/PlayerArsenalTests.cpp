@@ -3,6 +3,7 @@
 #include <cmath>
 #include <filesystem>
 #include <format>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
@@ -1580,7 +1581,7 @@ TEST_CASE("a throw is cleared from three behind the hand by the sweep it flies b
         f.arsenal.bind({f.device, f.classes, f.weapons, f.collision, f.effects, f.audio, nullptr,
                         "S_WEAPONHITWOOD"});
         f.effects.clear();
-        f.collision.build(faces);
+        f.collision.build(std::move(faces));
         PlayerFigure figure;
         f.arsenal.launchWeapon(f.actor, &figure, {0, 0, 1}, 1, false);
         return f.arsenal.missiles().count();
