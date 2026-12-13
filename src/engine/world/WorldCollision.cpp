@@ -1248,21 +1248,32 @@ std::optional<std::pair<f32, Vec3>> sphereMeetsFront(const CollisionTriangle& tr
 } // namespace
 
 std::optional<SphereHit> WorldCollision::sweepSphere(const Vec3& from, const Vec3& to, f32 radius,
-                                                     u32 mask, Prober prober) const {
+                                                     u32 mask, Prober prober, SlopeBand band,
+                                                     bool* secondary) const {
     radius = std::max(0.0f, radius);
     const Vec3 step = to - from;
     std::optional<SphereHit> best;
+    if (secondary != nullptr) {
+        *secondary = false;
+    }
     const auto consider = [&](const CollisionTriangle& triangle, f32 localNormalY) {
-        if (contactOnly(triangle.object) || (triangle.objectFlags & mask) == 0 ||
-            (triangle.objectFlags & kLiquidSurface) != 0) {
+        if (contactOnly(triangle.object) || (triangle.objectFlags & mask) == 0) {
             return;
         }
-        // CTriListCollide keeps the wall band by the object's own normal.
-        if ((triangle.objectFlags & kUnfilteredSurface) == 0 &&
+        const bool liquid = (triangle.objectFlags & kLiquidSurface) != 0;
+        if (liquid && (secondary == nullptr || *secondary)) {
+            return;
+        }
+        // CTriListCollide keeps the slope band by the object's own normal.
+        if (band == SlopeBand::Walls && (triangle.objectFlags & kUnfilteredSurface) == 0 &&
             (localNormalY < -kRayWallNormalY || localNormalY > kRayWallNormalY)) {
             return;
         }
         const auto met = sphereMeetsFront(triangle, from, step, radius);
+        if (met && liquid) {
+            *secondary = true; // WorldObjCollide's objAlt: met, never the hit
+            return;
+        }
         if (met && (!best || met->first < best->time)) {
             best = SphereHit{triangle.object, triangle.objectFlags, triangle.normal, met->second,
                              met->first};

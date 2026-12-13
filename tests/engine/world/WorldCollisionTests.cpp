@@ -1198,6 +1198,55 @@ TEST_CASE("a swept sphere meets a wall's front and never its back, first contact
     CHECK(corner->time == Approx((1.5f - std::sqrt(1.25f)) / 2.0f).margin(0.001f));
 }
 
+TEST_CASE("a weapon's swept sphere meets floors and ceilings from their front and reports water "
+          "beside the hit",
+          "[world][collision][sphere-sweep]") {
+    // WeaponWallCollide (0x8000CFA0): every slope (-2..2, 0x80345720), still front-only as
+    // BTriLineCol is; a 0x200 object goes to the secondary channel (objAlt), never the hit.
+    using Band = WorldCollision::SlopeBand;
+    constexpr u32 kWeapon = WorldCollision::kWeaponQueryFlags;
+    auto floor = triangle({-10, 0, -10}, {10, 0, -10}, {0, 0, 10}, {0, 1, 0}, 1);
+    auto ceiling = triangle({-10, 6, -10}, {0, 6, 10}, {10, 6, -10}, {0, -1, 0}, 2);
+    auto water = triangle({-10, 3, -10}, {10, 3, -10}, {0, 3, 10}, {0, 1, 0}, 3);
+    water.objectFlags = 0x200;
+    WorldCollision collision;
+    collision.build({floor, ceiling, water});
+    using enum WorldCollision::Prober;
+
+    // Falling onto the floor: met at its face, through the water above it.
+    bool wet = false;
+    const auto landed =
+        collision.sweepSphere({0, 4, 0}, {0, -1, 0}, 0.5f, kWeapon, Other, Band::All, &wet);
+    REQUIRE(landed.has_value());
+    CHECK(landed->object == 1);
+    CHECK(landed->point.y == Approx(0.0f));
+    CHECK(landed->time == Approx(3.5f / 5.0f));
+    CHECK(wet);
+    // The wall band leaves floors and ceilings alone.
+    CHECK_FALSE(collision.sweepSphere({0, 4, 0}, {0, -1, 0}, 0.5f, kWeapon, Other, Band::Walls));
+    // Rising into the ceiling stops under it; from above either face is behind the sweep.
+    const auto rose =
+        collision.sweepSphere({0, 4, 0}, {0, 7, 0}, 0.5f, kWeapon, Other, Band::All, &wet);
+    REQUIRE(rose.has_value());
+    CHECK(rose->object == 2);
+    CHECK(rose->point.y == Approx(6.0f));
+    CHECK_FALSE(wet); // the water's face is behind a rising sweep
+    CHECK_FALSE(
+        collision.sweepSphere({0, 8, 0}, {0, 5, 0}, 0.5f, kWeapon, Other, Band::All).has_value());
+    CHECK_FALSE(
+        collision.sweepSphere({0, -2, 0}, {0, 1, 0}, 0.5f, kWeapon, Other, Band::All).has_value());
+    // Into the water alone: no hit, but the water is met.
+    CHECK_FALSE(collision.sweepSphere({0, 5, 0}, {0, 2, 0}, 0.5f, kWeapon, Other, Band::All, &wet)
+                    .has_value());
+    CHECK(wet);
+    // A mask without the secondary channel never meets it.
+    CHECK_FALSE(collision
+                    .sweepSphere({0, 5, 0}, {0, 2, 0}, 0.5f, WorldCollision::kMissileQueryFlags,
+                                 Other, Band::All, &wet)
+                    .has_value());
+    CHECK_FALSE(wet);
+}
+
 TEST_CASE("the floor under a point outranks a nearer edge, and an edge within the width "
           "serves when there is no face",
           "[world][collision][floor-under]") {

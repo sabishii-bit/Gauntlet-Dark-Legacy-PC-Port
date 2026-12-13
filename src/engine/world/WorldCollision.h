@@ -71,6 +71,9 @@ public:
     static constexpr u32 kMissileQueryFlags = 0x3E;
     /** WorldObjCollide's secondary channel, not the solid floor result. */
     static constexpr u32 kLiquidSurface = 0x200;
+    /** WeaponWallCollide's whole mask (0x8000CFA0): a surface of the secondary channel it
+     * meets is reported beside the hit, never as it (sweepSphere's `secondary`). */
+    static constexpr u32 kWeaponQueryFlags = kMissileQueryFlags | kLiquidSurface;
 
     /** Reads WORLDS.PS2 (or legacy collision.json), leaving
      * out the objects `layout` marks as decoration; false (with a warning) when missing or
@@ -184,15 +187,26 @@ public:
     Vec3 sweepWalls(const Vec3& from, const Vec3& to, f32 radius, f32 bottom, f32 top,
                     std::vector<WallContact>* contacts = nullptr,
                     std::optional<f32> minimumY = std::nullopt) const;
+    /** Which faces a swept sphere meets by their slope (the normal-y window WorldCollide's
+     * callers set before CTriListCollide). */
+    enum class SlopeBand : u8 {
+        /** Walls only, the normal's y within +-0.866 (PlayerWallCollide, EnemyWallCollide). */
+        Walls,
+        /** Every face, floors and ceilings too (WeaponWallCollide's -2..2, 0x80345720). */
+        All,
+    };
     /**
-     * PlayerWallCollide's sphere, swept from `from` to `to` against the walls (faces within
-     * the wall band of slope, approached from their front): the first it meets. A face the
-     * centre starts behind never counts, as BTriLineCol has it, so nothing holds a body
-     * inside a wall. Contact-only objects are left out.
+     * PlayerWallCollide's sphere, swept from `from` to `to` against the faces of `band`
+     * approached from their front: the first it meets. A face the centre starts behind
+     * never counts, as BTriLineCol has it, so nothing holds a body inside a wall.
+     * Contact-only objects are left out. Objects of the secondary channel (0x200) are never
+     * the hit; when `mask` takes them and `secondary` is given, it is set to whether the
+     * sweep met one anywhere along it (WorldCollide's objAlt).
      */
     std::optional<SphereHit> sweepSphere(const Vec3& from, const Vec3& to, f32 radius,
-                                         u32 mask = kWallQueryFlags,
-                                         Prober prober = Prober::Other) const;
+                                         u32 mask = kWallQueryFlags, Prober prober = Prober::Other,
+                                         SlopeBand band = SlopeBand::Walls,
+                                         bool* secondary = nullptr) const;
     /** How CTriListCollide ranks what a floor probe's sphere meets (0x8000E548). */
     enum class FloorRank : u8 {
         /** A face crossing far before an edge contact, as FloorPos and the players ask (query
