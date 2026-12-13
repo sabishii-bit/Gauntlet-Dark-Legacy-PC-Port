@@ -27,6 +27,11 @@ struct ItemRest {
     std::optional<FloorHit> floor; ///< what FloorPos found; none out of its reach
 };
 ItemRest itemRestAt(const WorldCollision& collision, const Vec3& authored);
+/** The same rest by FloorPos's own ranking (flags 0x10, 0x8000D3D4-0x8000D464): of the faces
+ * its sphere crosses from four above to ten below, the highest; an edge within reach only
+ * failing a face (WorldCollision::FloorRank::CrossingFirst). Generators and scenery stand by
+ * it; itemRestAt keeps the port's nearest-height choice for the other items. */
+ItemRest floorPosRest(const WorldCollision& collision, const Vec3& authored);
 
 /** The same floor-local placement drives an item's figure and collision during gameplay
  * and camera-only updates. Collision flag 1 deliberately forbids floor placement. */

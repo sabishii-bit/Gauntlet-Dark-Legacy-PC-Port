@@ -197,7 +197,8 @@ TEST_CASE("prepared pickup births use native record floor flight and particle se
     CHECK(born.item(2).value == 99);
     CHECK(born.item(3).value == 11);            // nonpositive override uses the record
     CHECK_FALSE(born.item(3).player.playing()); // zero-sequence archive tree
-    CHECK(born.item(4).position == Vec3{2, 6, 3});
+    // Thrown from where AddItemSub sets it (StartSpewItem's PlaceItem), a tenth over the floor.
+    CHECK(born.item(4).position == Vec3{2, floor == 0 ? 6.0f : PlacedItems::kFloorLift, 3});
     CHECK(born.item(4).strength == 17);
     CHECK(born.item(4).thrown == (floor != 0));
     CHECK(born.item(4).velocity == (floor == 0 ? Vec3{0} : Vec3{3, 2, 1}));

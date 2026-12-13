@@ -740,13 +740,17 @@ std::optional<s32> PlacedItems::recordOf(std::string_view name) const {
 }
 
 bool PlacedItems::place(RenderDevice& device, std::string_view name, const Vec3& position,
-                        const WorldCollision* collision) {
+                        const WorldCollision* collision, f32 noGrabSeconds) {
     const auto info = recordOf(name);
     if (!info) {
         log::warn("Placed items: the level has no item record named {}", name);
         return false;
     }
-    return placeRecord(device, *info, position, collision);
+    if (!placeRecord(device, *info, position, collision)) {
+        return false;
+    }
+    m_sim.items.back().noGrabSeconds = noGrabSeconds;
+    return true;
 }
 
 void PlacedItems::setRecord(Item& item, const ItemInfo& info, s32 record, s32 amount) {
@@ -764,7 +768,8 @@ void PlacedItems::setRecord(Item& item, const ItemInfo& info, s32 record, s32 am
 void PlacedItems::placeAt(Item& item, const Vec3& position, const WorldCollision* collision) {
     item.position = position;
     item.transform = itemPlacement(item.position, Vec3{0.0f, 0.0f, 0.0f});
-    restOnFloor(item, collision, kFloorLift);
+    // PlaceItem, AddItem and the drops all set the item by AddItemSub.
+    setOnFloor(item, collision);
     item.visible = true;
 }
 
@@ -788,8 +793,8 @@ bool PlacedItems::placeRecord(RenderDevice& device, s32 record, const Vec3& posi
     return true;
 }
 
-/** Placed where it starts (not on the floor) and set flying; with no floor to land on it
- * stays where it is thrown. */
+/** Placed as AddItemSub sets it and set flying from there; with no floor to land on it stays
+ * where it is thrown. */
 bool PlacedItems::throwItem(RenderDevice& device, std::string_view name, const Vec3& position,
                             const Vec3& velocity, const WorldCollision* collision,
                             f32 noGrabSeconds, std::optional<f32> strength, s32 amount) {
@@ -801,7 +806,9 @@ bool PlacedItems::throwItem(RenderDevice& device, std::string_view name, const V
     if (!placeRecord(device, *info, position, collision, amount)) {
         return false;
     }
-    throwFrom(m_sim.items.back(), position, velocity, collision, noGrabSeconds, strength);
+    Item& placed = m_sim.items.back();
+    throwFrom(placed, Vec3{position.x, placed.position.y, position.z}, velocity, collision,
+              noGrabSeconds, strength);
     if (collision != nullptr) {
         m_collision = collision;
     }
@@ -854,6 +861,28 @@ bool PlacedItems::release(usize index, const Vec3& position, const Vec3& velocit
         return false;
     }
     releaseFrom(m_sim.items[index], position, velocity, collision, noGrabSeconds, m_sim.players);
+    if (collision != nullptr) {
+        m_collision = collision;
+    }
+    return true;
+}
+
+bool PlacedItems::setDown(usize index, const Vec3& position, const WorldCollision* collision,
+                          f32 noGrabSeconds) {
+    if (index >= m_sim.items.size() || !m_sim.items[index].carried) {
+        return false;
+    }
+    Item& item = m_sim.items[index];
+    item.carried = false;
+    ++item.continuity;
+    item.presentationCaptured = false;
+    item.visible = !item.taken && item.shownTo(m_sim.players);
+    item.velocity = Vec3{0};
+    item.thrown = false;
+    item.noGrabSeconds = noGrabSeconds;
+    item.position = position;
+    item.transform = itemPlacement(item.position, Vec3{0.0f, 0.0f, 0.0f});
+    setOnFloor(item, collision);
     if (collision != nullptr) {
         m_collision = collision;
     }

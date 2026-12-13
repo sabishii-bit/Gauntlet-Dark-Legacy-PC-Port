@@ -102,6 +102,37 @@ TEST_CASE("static item scenery is grounded, cylindrical and follows its supporti
     CHECK(device.draws.size() == 1);
 }
 
+TEST_CASE("static scenery stands where FloorPos sets it, an edge in reach or its own height",
+          "[static-scenery][floor]") {
+    // AddItemSub: a tenth over what FloorPos finds (four above to ten below at radius one,
+    // an edge within the radius when no face is under it), else over the authored height.
+    const auto dir = sceneryFixture("floorpos");
+    writeTextFile(dir / "world.json", R"({"objects":[{"name":"FLOOR","position":[0,0,0]}],
+      "itemInfos":[{"type":10,"subtype":0,"name":"PROPfloorpos","collisionType":1,
+        "radius":1,"height":5}],
+      "itemInstances":[{"info":0,"position":[0,2,0],"minPlayers":1},
+         {"info":0,"position":[30,2,0],"minPlayers":1}]})");
+    WorldLayout layout;
+    REQUIRE(layout.load(dir));
+    ItemArchive archive;
+    REQUIRE(archive.load(dir));
+    test::FakeRenderDevice device;
+    // A floor one under the first prop whose edge stands half a unit short of it.
+    CollisionTriangle floor;
+    floor.vertices = {Vec3{0.5f, 1, -5}, Vec3{0.5f, 1, 5}, Vec3{10, 1, -5}};
+    floor.objectFlags = 4;
+    floor.object = 0;
+    WorldCollision collision;
+    collision.build({floor});
+    StaticScenery props;
+    props.bind(device, layout, AssetScope(archive), &collision);
+    REQUIRE(props.size() == 2);
+    CHECK(props.prop(0).figure.position().y == Approx(1.1f));
+    CHECK(props.prop(1).figure.position() == Vec3{30, 2 + ItemFigure::kFloorLift, 0});
+    REQUIRE(props.obstacles().size() == 2);
+    CHECK(props.obstacles()[1].centre.y == Approx(2.1f));
+}
+
 TEST_CASE("scenery borrows missing realm meshes but preserves a level's animation tree",
           "[static-scenery][item-static-fallback]") {
     const auto realmDir = sceneryFixture("L1");
@@ -251,6 +282,41 @@ TEST_CASE("G1 exit sign stops the player through the live fixture update",
     CHECK(blocksEnemyShot);
     fixtures.clear();
     CHECK(fixtures.scenery().size() == 0);
+}
+
+TEST_CASE("G4's exit sign stands on the elevator deck FloorPos finds beside it",
+          "[static-scenery][exit-signs][floor][assets]") {
+    // G4's instance 131, authored at -0.25, has no floor face under it within FloorPos's reach
+    // but the edge of the elevator's deck (G4ELEV020) within a unit, 1.41 up where the level's
+    // first world_update leaves it before AddItemInstList (gauntworld.c 1492-1493), and rides
+    // it. The port's point probe found nothing and set it at its authored height until the deck
+    // first carried it.
+    const auto root =
+        test::assetOrSkip("LEVELS/LEVELG4/WORLDS.PS2").parent_path().parent_path().parent_path();
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    const auto level = catalog.byName("G4");
+    REQUIRE(level);
+    test::FakeRenderDevice device;
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *level));
+    ItemArchive weapons;
+    EffectTrees effects;
+    LevelSoundscape audio;
+    LevelFixtures fixtures;
+    fixtures.bind({device, world, weapons, effects, audio});
+    const StaticScenery::Prop* sign = nullptr;
+    for (usize i = 0; i < fixtures.scenery().size(); ++i) {
+        if (fixtures.scenery().prop(i).instance == 131) {
+            sign = &fixtures.scenery().prop(i);
+        }
+    }
+    REQUIRE(sign != nullptr);
+    CHECK(world.layout().itemInstances()[131].position.y == -0.25f);
+    CHECK(sign->figure.position().y == Approx(1.514f).margin(0.01f));
+    REQUIRE(sign->support.object() >= 0);
+    CHECK(world.layout().objects()[static_cast<usize>(sign->support.object())].name == "G4ELEV020");
+    fixtures.clear();
 }
 
 /** Scenery on a moving floor: a wall riding it, an animated prop for parties of two, a

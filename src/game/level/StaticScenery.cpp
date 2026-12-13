@@ -3,6 +3,7 @@
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
 
+#include "game/level/ItemSupport.h"
 #include "game/level/NativeStateResources.h"
 
 namespace gdl::game {
@@ -48,11 +49,10 @@ void StaticScenery::bind(RenderDevice& device, const WorldLayout& layout, const 
         prop.instance = static_cast<s32>(index);
         prop.minPlayers = instance.minPlayers;
         ItemInstance placed = instance;
-        // AddItemSub uses the initialized world, within four units above/ten below.
+        // AddItemSub uses the initialized world: a tenth over what FloorPos finds, or over the
+        // authored height when it finds nothing.
         if (collision != nullptr && (info.collisionFlags & ItemInfo::kKeepsHeight) == 0) {
-            if (const auto floor = collision->floorAt(instance.position, 4, 10)) {
-                placed.position.y = floor->y + ItemFigure::kFloorLift;
-            }
+            placed.position.y = floorPosRest(*collision, instance.position).y;
         }
         if ((instance.flags & ItemInstance::kNoGeometry) == 0) {
             prop.figure.placeStaticFallback(device, scope, info.name, placed, nullptr,

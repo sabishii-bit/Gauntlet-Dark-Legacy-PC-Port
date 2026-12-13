@@ -17,10 +17,12 @@ void LevelOpponents::releaseBag(const Bag& bag) {
         return;
     }
     auto& resources = *m_resources;
+    // Where the bag's effect ends, its item is set by AddItemSub (ProcessEffects, 0x80096F54):
+    // at rest a tenth over the floor, not dropped onto it.
     if (bag.item) {
-        resources.world.releaseItem(*bag.item, bag.position, Vec3{0}, kPickupDelay);
+        resources.world.setItemDown(*bag.item, bag.position, kPickupDelay);
     } else {
-        resources.world.throwItem(resources.device, bag.name, bag.position, Vec3{0}, kPickupDelay);
+        resources.world.placeItem(resources.device, bag.name, bag.position, kPickupDelay);
     }
 }
 

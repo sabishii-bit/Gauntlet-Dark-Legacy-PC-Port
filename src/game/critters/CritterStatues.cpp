@@ -421,6 +421,11 @@ void CritterStatues::update(s32 ticks, f32 seconds, const Seen& seen) {
         statue->figure.update(seconds);
         statue->ticksLeft -= ticks;
         if (statue->ticksLeft <= 0) {
+            // The great one is born from the statue item's matrix, which AddItemSub set
+            // (CritterInitGeo feels for its floor from there), not from the authored spot.
+            if (!statue->placement.enemy) {
+                statue->placement.instance.position = statue->figure.position();
+            }
             m_sim.risen.push_back(statue->placement);
             statue.reset();
         }

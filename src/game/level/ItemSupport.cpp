@@ -53,6 +53,15 @@ ItemRest itemRestAt(const WorldCollision& collision, const Vec3& authored) {
     return rest;
 }
 
+ItemRest floorPosRest(const WorldCollision& collision, const Vec3& authored) {
+    ItemRest rest;
+    rest.floor = collision.floorUnder(authored + Vec3{0, ItemFigure::kFloorReachAbove, 0},
+                                      ItemFigure::kFloorReachAbove + ItemFigure::kFloorReachBelow,
+                                      ItemFigure::kFloorReachRadius);
+    rest.y = (rest.floor ? rest.floor->y : authored.y) + ItemFigure::kFloorLift;
+    return rest;
+}
+
 void ItemSupport::bind(const ItemInstance& instance, const ItemInfo& info,
                        const WorldCollision* authored, const ItemFigure& figure,
                        const Obstacle& box, const WorldCollision* current) {

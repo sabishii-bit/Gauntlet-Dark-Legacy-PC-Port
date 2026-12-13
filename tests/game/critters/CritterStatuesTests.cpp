@@ -2,12 +2,14 @@
 #include <numbers>
 #include <vector>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/assets/AnimationSet.h"
 #include "engine/assets/ItemArchive.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/world/WorldCollision.h"
 #include "engine/world/WorldLighting.h"
 
 #include "FakeRenderDevice.h"
@@ -149,6 +151,34 @@ TEST_CASE("a golem statue wakes on approach before body contact, blocks walking,
     REQUIRE(statues.count() == 2);
     statues.clear();
     REQUIRE(statues.count() == 0);
+}
+
+TEST_CASE("a statue's great one is born where AddItemSub set its figure, floor or none",
+          "[game][enemies][critter-statues][floor]") {
+    // The great one rises from the statue item's matrix (AddItemSub: a tenth over what
+    // FloorPos finds, or over the authored height on a miss), not from the authored spot.
+    test::FakeRenderDevice device;
+    ItemArchive archive;
+    REQUIRE(archive.load(statueArchive()));
+    WorldCollision collision;
+    collision.build({{{0, 1, 0}, {Vec3{-10, 2, -10}, Vec3{10, 2, 10}, Vec3{10, 2, -10}}, 0, 4},
+                     {{0, 1, 0}, {Vec3{-10, 2, -10}, Vec3{-10, 2, 10}, Vec3{10, 2, 10}}, 0, 4}});
+    CritterStatues statues;
+    REQUIRE(statues.add(device, archive, golemAt(Vec3{0, 5, 0}), &collision));
+    REQUIRE(statues.add(device, archive, golemAt(Vec3{60, 5, 0}), &collision));
+    CHECK(statues.positionOf(0).y == Catch::Approx(2.1f));
+    CHECK(statues.positionOf(1).y == Catch::Approx(5.1f));
+    statues.wake(0);
+    statues.wake(1);
+    for (s32 i = 0; i < 12; ++i) {
+        statues.update(kTicks, kStep, nullptr);
+    }
+    const auto risen = statues.takeRisen();
+    REQUIRE(risen.size() == 2);
+    CHECK(risen[0].instance.position.x == 0);
+    CHECK(risen[0].instance.position.y == Catch::Approx(2.1f));
+    CHECK(risen[1].instance.position.x == 60);
+    CHECK(risen[1].instance.position.y == Catch::Approx(5.1f));
 }
 
 TEST_CASE("a statue with sight smaller than its body can be approached into wake range",

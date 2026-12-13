@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -307,6 +308,9 @@ TEST_CASE("loot checkpoint restores native carried death bag flight landing and 
     CHECK(reward.visible);
     CHECK(reward.takeable());
     CHECK(reward.name == (carried ? "COIN" : "GARGEAGL"));
+    // Set down where the bag ended by AddItemSub (0x80096F54), a tenth over the floor at rest.
+    CHECK_FALSE(reward.thrown);
+    CHECK(reward.position.y == Catch::Approx(0.1f));
 }
 
 TEST_CASE("loot checkpoint retains expired bag handles until native cleanup",

@@ -3515,7 +3515,8 @@ TEST_CASE("B1 gargoyle reveals its serpent piece only after its sack lands and o
     REQUIRE(reward.takeable());
     const auto landedOn = world.collision().floorAt(reward.position, 2, 10);
     REQUIRE(landedOn.has_value());
-    REQUIRE(reward.position.y == Catch::Approx(landedOn->y + PlacedItems::kThrownFloorLift));
+    // Set down where the sack ended by AddItemSub (0x80096F54): a tenth over the floor.
+    REQUIRE(reward.position.y == Catch::Approx(landedOn->y + PlacedItems::kFloorLift));
     opponents.close();
 }
 

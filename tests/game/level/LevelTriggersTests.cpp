@@ -616,6 +616,29 @@ TEST_CASE("floor-bound party pads require that floor while no-snap markers keep 
     CHECK(pad.fired);
 }
 
+TEST_CASE("a pad with no floor in reach stands a tenth above where it was set",
+          "[triggers][floor]") {
+    // AddItemSub lifts what FloorPos answers by a tenth (0x800641B4-0x800641CC), and FloorPos
+    // answers a miss with the height it was given (0x8000D49C). Collision flag 1 keeps it.
+    const bool keepsHeight = GENERATE(false, true);
+    CAPTURE(keepsHeight);
+    SwitchFixture f(R"({"info":0,"position":[40,15,0],"params":[0,0,0,0,2,3,0,0,0,0,20,0]})",
+                    R"({"name":"WALL","position":[0,10,0],"flags":4096})", 24, "", 3,
+                    keepsHeight ? 1U : 0U);
+    CollisionTriangle floor;
+    floor.object = 0;
+    floor.normal = Vec3{0, 1, 0};
+    floor.vertices = {Vec3{-10, 0, -10}, Vec3{10, 0, -10}, Vec3{0, 0, 10}};
+    WorldCollision collision;
+    collision.build({floor});
+    f.triggers.bind(f.layout, f.animator, &collision);
+    REQUIRE(f.triggers.size() == 1);
+    CHECK(f.triggers.trigger(0).spot.x == 40);
+    CHECK(f.triggers.trigger(0).spot.y == Approx(keepsHeight ? 15.0f : 15.1f));
+    CHECK(f.triggers.trigger(0).floor == -1);
+    CHECK(Vec3{f.triggers.trigger(0).placement[3]} == f.triggers.trigger(0).spot);
+}
+
 TEST_CASE("a lowered lift does not take its upper landing call switch down with it",
           "[triggers][platform-contact][initial-floor-binding]") {
     SwitchFixture f(

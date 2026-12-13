@@ -292,12 +292,11 @@ void LevelTriggers::bind(const WorldLayout& layout, WorldAnimator& animator,
                     support = rest;
                 }
             }
-            if (support) {
-                // AddItemSub first rests the item on its floor, then parents it.
-                // Several lift markers are authored well above the deck itself.
-                trigger.spot.y = support->y + kFloorLift;
-                trigger.placement[3] = Vec4{trigger.spot, 1};
-            }
+            // AddItemSub first rests the item on its floor, then parents it. Several lift
+            // markers are authored well above the deck itself. With no floor in reach FloorPos
+            // answers the authored height, which is lifted the same tenth (0x8000D49C).
+            trigger.spot.y = (support ? support->y : trigger.spot.y) + kFloorLift;
+            trigger.placement[3] = Vec4{trigger.spot, 1};
             if (support && (support->objectFlags & WorldObject::kAnimated) != 0) {
                 if (const auto placement = supportCollision->objectTransform(support->object)) {
                     trigger.floor = support->object;

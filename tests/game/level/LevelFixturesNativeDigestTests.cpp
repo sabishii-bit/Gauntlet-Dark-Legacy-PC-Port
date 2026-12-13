@@ -517,7 +517,7 @@ TEST_CASE("fixture native digest bytes stay pinned for a bound coordinator",
     // SHA-256 of the native digest of the fixtures above, which netplay peers must hash alike: a
     // literal moves only when what is visited changes on purpose.
     constexpr std::string_view kDigest =
-        "8fcd10aceb75e729fcad914772407e570b1c9d3d9d718243a022d4befded8c6c";
+        "d0cd27b5c460f9e2f0d436b9241b4c8da5523155e0cc67eb3fed347fc3474433";
     CHECK(test::hexBytes(liveHash(f.fixtures, f.resources)) == kDigest);
 }
 
@@ -620,8 +620,8 @@ TEST_CASE("fixture coordinator and child digest bytes stay pinned after a script
     // pins above hold its bytes.
     test::checkPinnedDigests("LevelFixtures", liveHash(fixtures, f.resources),
                              savedHash(fixtures, saved, f.resources),
-                             "06f36872f44a6b0d77254f6a53ff2ed0a635d0f73c1853c5186594cee5267f79",
-                             "4e9722e6bb7055f7e4d8f9ccdf6a9912f9397e69175d2d5d751b255fcdafce53");
+                             "a16fabd03830930f7fd8d07bfcf8eaca4d43d2cfa53fe89f596d7d04dbcbcd41",
+                             "29077945c5035cfc6d065ceb63ed6b60d0be047a2af2e9b3b8b81d5a1732ba3f");
     test::checkPinnedDigests("Chests", liveHash(fixtures.chests(), f.resources),
                              savedHash(fixtures.chests(), chests, f.resources),
                              "f9223ac57267c7a9c42d5b0bec84e7413faf87067d230534d08d670b7826400f",
@@ -644,7 +644,7 @@ TEST_CASE("fixture coordinator and child digest bytes stay pinned after a script
                              "6e544e07490e95de66d13385dca422316b52dec9bfa89ccf52d55f04c7e13f57");
     test::checkPinnedDigests("StaticScenery", liveHash(fixtures.scenery(), f.resources),
                              savedHash(fixtures.scenery(), scenery, f.resources),
-                             "44b78868be6618e7a99f5bf34d1d27ee332c209b8d9754ea1a961d0cc3a3dd22",
-                             "76b76ab2cfd353795a5d6d30161a08d9b6d0ec96a7524488a2922bc44aa9ce46");
+                             "30608e5ab556662dd164d395f7331003ef19d3044153cd79844134472d37a071",
+                             "a20701b2ca030f9c987704dcbfcf861792376744c2dc5b5acea118e5235d8f9e");
 }
 } // namespace

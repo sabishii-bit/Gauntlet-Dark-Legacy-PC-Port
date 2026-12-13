@@ -281,18 +281,19 @@ public:
      * of or leave; only those it took from are returned. */
     std::vector<Pickup> collect(RenderDevice& device, std::span<const Collector> collectors,
                                 const PickupJudge& judge = {});
-    /** Drops a pickup of the level's item record named `name` at `position` (on the floor
-     * under it, with a collision), as a chest or a fallen enemy leaves one; false when the
-     * level has no such record or no archive its figure. */
+    /** Drops a pickup of the level's item record named `name` at `position` (where AddItemSub
+     * sets it, with a collision), as a chest or a fallen enemy leaves one, not to be taken for
+     * `noGrabSeconds`; false when the level has no such record or no archive its figure. */
     bool place(RenderDevice& device, std::string_view name, const Vec3& position,
-               const WorldCollision* collision);
+               const WorldCollision* collision, f32 noGrabSeconds = 0);
     /** Drops the item of record number `record`, holding `amount` when that is over none
      * (a chest's keys) rather than the record's own. */
     bool placeRecord(RenderDevice& device, s32 record, const Vec3& position,
                      const WorldCollision* collision, s32 amount = 0);
-    /** Throws a pickup of the record named `name` from `position` at `velocity`: it sails
-     * out, falls, bounces and rolls to a stop on the floor the collision finds (or is lost,
-     * falling where there is none), and cannot be taken for `noGrabSeconds`. It holds
+    /** Throws a pickup of the record named `name` at `velocity` from where AddItemSub sets it
+     * under `position` (StartSpewItem places each by PlaceItem, 0x8001B210, before it flies):
+     * it sails out, falls, bounces and rolls to a stop on the floor the collision finds (or is
+     * lost, falling where there is none), and cannot be taken for `noGrabSeconds`. It holds
      * `amount` when that is over none (BossSpewCoins writes a coin's worth over its record's,
      * which the level's table keeps at a tenth). False as for `place`. */
     bool throwItem(RenderDevice& device, std::string_view name, const Vec3& position,
@@ -310,6 +311,10 @@ public:
     /** Lets a held pickup go from `position` at `velocity`, as `throwItem` throws one. */
     bool release(usize index, const Vec3& position, const Vec3& velocity,
                  const WorldCollision* collision, f32 noGrabSeconds);
+    /** Sets a held pickup down at rest where AddItemSub puts it from `position`, as a bag's
+     * effect leaves what it carried where it ends (ProcessEffects, 0x80096F54). */
+    bool setDown(usize index, const Vec3& position, const WorldCollision* collision,
+                 f32 noGrabSeconds);
     /** Whether any gold lies untaken. */
     bool goldLeft() const;
     /** Capture before the supporting floors or container sockets move this simulation step. */

@@ -476,6 +476,57 @@ TEST_CASE("a thrown item holds the worth its thrower names", "[placed-items]") {
           layout.itemInfos()[static_cast<usize>(items.item(first + 1).info)].value);
 }
 
+TEST_CASE("a spewed coin starts where AddItemSub sets it, and a bag's item is set down at rest",
+          "[placed-items][floor]") {
+    const auto root = pickupPresentationFixture();
+    WorldLayout layout;
+    ItemArchive archive;
+    REQUIRE(layout.load(root));
+    REQUIRE(archive.load(root));
+    WorldCollision collision;
+    const std::array<Vec3, 3> floor{Vec3{-100, 2, -100}, Vec3{100, 2, -100}, Vec3{0, 2, 100}};
+    collision.build({{{0, 1, 0}, floor, 0, 4}});
+    test::FakeRenderDevice device;
+    PlacedItems items;
+    const std::array archives{&archive};
+    items.bind(device, layout, &collision, archives);
+    items.setPlayerCount(1);
+    // StartSpewItem places each coin by PlaceItem (0x8001B210), so it flies from a tenth over
+    // the floor under the boss, and ProcessSpewItems rests it a unit over FloorPos.
+    REQUIRE(items.throwItem(device, "COIN", {7, 5, 0}, {0, 10, 0}, &collision, 2));
+    const PlacedItems::Item& coin = items.item(0);
+    CHECK(coin.position.x == 7);
+    CHECK(coin.position.y == Approx(2 + PlacedItems::kFloorLift));
+    CHECK(coin.thrown);
+    for (s32 frame = 0; frame < 200; ++frame) {
+        items.update(1.0f / 30);
+    }
+    CHECK_FALSE(coin.thrown);
+    CHECK(coin.position.y == Approx(2 + PlacedItems::kThrownFloorLift));
+    // Where a bag's effect ends its item is set by AddItemSub (0x80096F54): at rest a tenth
+    // over the floor, not flown down onto it at a coin's unit over it.
+    REQUIRE(items.place(device, "COIN", {20, 2, 0}, &collision));
+    const auto held = items.claim({20, 2, 0}, 2, 3);
+    REQUIRE(held == 1);
+    REQUIRE(items.setDown(*held, {24, 7.5f, 0}, &collision, 10.0f / 60.0f));
+    const PlacedItems::Item& set = items.item(1);
+    CHECK_FALSE(set.carried);
+    CHECK_FALSE(set.thrown);
+    CHECK(set.visible);
+    CHECK(set.position.x == 24);
+    CHECK(set.position.y == Approx(2 + PlacedItems::kFloorLift));
+    CHECK(Vec3{set.transform[3]} == set.position);
+    CHECK_FALSE(set.takeable());
+    CHECK_FALSE(items.setDown(*held, {24, 7.5f, 0}, &collision, 0)); // no longer held
+    // A bag carrying a record by name leaves it the same way, not to be taken for a while.
+    REQUIRE(items.place(device, "COIN", {30, 7.5f, 0}, &collision, 10.0f / 60.0f));
+    CHECK(items.item(2).position.y == Approx(2 + PlacedItems::kFloorLift));
+    CHECK_FALSE(items.item(2).takeable());
+    items.update(0.2f);
+    CHECK(items.item(1).takeable());
+    CHECK(items.item(2).takeable());
+}
+
 TEST_CASE("pickup presentation samples flight and fractional poses without changing collection",
           "[placed-items][presentation]") {
     const auto root = pickupPresentationFixture();
@@ -484,8 +535,10 @@ TEST_CASE("pickup presentation samples flight and fractional poses without chang
     REQUIRE(layout.load(root));
     REQUIRE(archive.load(root));
     WorldCollision collision;
-    const std::array<Vec3, 3> floor{Vec3{-100, 0, -100}, Vec3{100, 0, -100}, Vec3{0, 0, 100}};
+    // The ground lies past FloorPos's reach, so the coin leaves from a tenth over its spot.
+    const std::array<Vec3, 3> floor{Vec3{-100, -20, -100}, Vec3{100, -20, -100}, Vec3{0, -20, 100}};
     collision.build({{{0, 1, 0}, floor, 0, 4}});
+    constexpr f32 kStart = 5 + PlacedItems::kFloorLift;
     test::FakeRenderDevice device;
     PlacedItems items;
     const std::array archives{&archive};
@@ -498,7 +551,7 @@ TEST_CASE("pickup presentation samples flight and fractional poses without chang
         REQUIRE(device.draws.size() == 1);
         return device.draws[0].vertices[0].position;
     };
-    CHECK(corner(0) == Vec3{7, 5, 0}); // new drops have no prior occupant to interpolate
+    CHECK(corner(0) == Vec3{7, kStart, 0}); // new drops have no prior occupant to interpolate
     items.update(1.0f / 60);
     const Mat4 nativePose = items.item(0).pose.matrices()[0];
     const Mat4 nativePlacement = items.item(0).transform;
@@ -508,7 +561,7 @@ TEST_CASE("pickup presentation samples flight and fractional poses without chang
         CAPTURE(blend);
         const Vec3 vertex = corner(blend);
         CHECK(vertex.x == Approx(7 + blend));
-        CHECK(vertex.y == Approx(5 + 0.5f * blend));
+        CHECK(vertex.y == Approx(kStart + 0.5f * blend));
         CHECK(items.item(0).pose.matrices()[0] == nativePose);
         CHECK(items.item(0).transform == nativePlacement);
         CHECK(items.item(0).velocity == velocity);
@@ -517,7 +570,7 @@ TEST_CASE("pickup presentation samples flight and fractional poses without chang
     }
     const Vec3 native = corner(-1);
     CHECK(native.x == Approx(8));
-    CHECK(native.y == Approx(5 + items.item(0).player.frame()));
+    CHECK(native.y == Approx(kStart + items.item(0).player.frame()));
     items.capturePresentation(); // a held scene does not update this owner
     const Vec3 held = corner(0);
     CHECK(corner(0.25f) == held);
@@ -799,6 +852,14 @@ TEST_CASE("pickups with no floor in reach stand a tenth above where they were se
     CHECK_FALSE(items.item(0).floor);
     CHECK(items.item(1).position == Vec3{40, 10, 0}); // its record keeps its height
     CHECK(items.item(2).position.y == Approx(8 + PlacedItems::kFloorLift));
+    // What the level drops as it plays is set by AddItemSub too (PlaceItem 0x80063A0C, the
+    // container release 0x8005E90C, the enemy drop 0x8004EFE4), floor or none.
+    REQUIRE(items.place(device, "FOOD", Vec3{60, 10, 0}, &collision));
+    CHECK(items.item(3).position == Vec3{60, 10 + PlacedItems::kFloorLift, 0});
+    CHECK(Vec3{items.item(3).transform[3]} == items.item(3).position);
+    CHECK_FALSE(items.item(3).floor);
+    REQUIRE(items.place(device, "FOOD", Vec3{0, 9, 0}, &collision));
+    CHECK(items.item(4).position.y == Approx(8 + PlacedItems::kFloorLift));
     // Without a world nothing is probed, and every pickup keeps its authored height.
     items.clear();
     REQUIRE(items.bind(device, layout, nullptr, archives));
@@ -1395,7 +1456,8 @@ TEST_CASE("a thrown item sails out, bounces to rest on the floor and can be take
     const PlacedItems::Item& coin = items.item(index);
     REQUIRE(coin.thrown);
     REQUIRE(coin.value == 5000);
-    REQUIRE(coin.position == Vec3{0.0f, 3.0f, 0.0f}); // not on the floor yet
+    // StartSpewItem places it by PlaceItem, so it leaves from where AddItemSub sets it.
+    REQUIRE(coin.position == Vec3{0.0f, itemRestAt(collision, Vec3{0.0f, 3.0f, 0.0f}).y, 0.0f});
     REQUIRE_FALSE(coin.takeable());
     // These sprites spin through sequence-keyed texture frames, not geometry.
     coin.model->draw(device, Mat4{1}, coin.transform);

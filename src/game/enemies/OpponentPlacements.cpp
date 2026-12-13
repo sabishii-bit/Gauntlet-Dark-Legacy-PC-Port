@@ -66,10 +66,14 @@ OpponentPlacements::load(RenderDevice& device, const WorldLayout& layout,
             // do, then let PlacedEnemies use its current transform for admission.
             const auto* support =
                 itemSupportAt(instance.position, collision, authored ? &*authored : nullptr);
-            if (const auto floor = support != nullptr
-                                       ? support->restingFloorAt(instance.position, 4, 10, 1)
-                                       : std::nullopt) {
-                placement.spawn.position.y = floor->y + ItemFigure::kFloorLift;
+            // With no floor in reach FloorPos answers the authored height, lifted the same
+            // tenth (0x8000D49C).
+            const auto floor = support != nullptr
+                                   ? support->restingFloorAt(instance.position, 4, 10, 1)
+                                   : std::nullopt;
+            placement.spawn.position.y =
+                (floor ? floor->y : instance.position.y) + ItemFigure::kFloorLift;
+            if (floor) {
                 if (const auto transform = support->objectTransform(floor->object)) {
                     Mat4 placed = stood;
                     placed[3] = Vec4{placement.spawn.position, 1};

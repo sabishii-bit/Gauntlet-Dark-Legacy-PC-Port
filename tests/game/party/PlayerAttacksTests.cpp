@@ -4344,7 +4344,12 @@ TEST_CASE("switch melee and ranged acquisition share the authored anchor and eli
     CHECK((f.attacks.meleeSense(actor, true, f.targets, toward).range != MeleeRange::Beyond) ==
           eligible);
     if (eligible) {
-        CHECK(f.attacks.aim(actor, toward, f.targets) == Vec3{4, 3, 3});
+        // The switch stands a tenth over its spot, the level giving it no floor (AddItemSub).
+        const auto aimed = f.attacks.aim(actor, toward, f.targets);
+        REQUIRE(aimed);
+        CHECK(aimed->x == 4);
+        CHECK(aimed->y == Approx(3 + ItemFigure::kFloorLift));
+        CHECK(aimed->z == 3);
     }
 }
 
@@ -7592,9 +7597,12 @@ TEST_CASE("explosions shatter world potions into ownerless magic without consumi
     usize releases = 0;
     f.fixtureEvents.opponents = [](const Vec3&, f32, f32, std::vector<s32>&, u32) {};
     f.fixtureEvents.help = [](s32, usize) -> bool { FAIL("A bottle is not destroyed food"); };
+    // No floor lies in reach out there, so the bottle stands a tenth over its spot (AddItemSub).
+    CHECK(f.world.placedItems().item(bottle).position ==
+          origin + Vec3{0, PlacedItems::kFloorLift, 0});
     f.fixtureEvents.shatterPotion = [&](s32 kind, const Vec3& position) {
         CHECK(kind == 2);
-        CHECK(position == origin);
+        CHECK(position == f.world.placedItems().item(bottle).position);
         ++releases;
         f.attacks.shatterPotion(kind, position);
     };

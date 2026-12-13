@@ -4,6 +4,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
@@ -500,6 +501,59 @@ TEST_CASE("floor generators keep centered births after their supporting platform
     CHECK(glm::distance(enemies.positionOf(0), Vec3{20, 10, 30}) < 0.001f);
 }
 
+TEST_CASE("generators stand where FloorPos sets them, a tenth over its floor or their height",
+          "[game][generators][floor]") {
+    // AddItemSub (0x80064154): a tenth over what FloorPos finds from four above to ten below
+    // at radius one, ranking the faces its sphere crosses before any edge (flags 0x10), and
+    // over the authored height where it finds nothing (0x8000D49C).
+    const auto root = test::scratchDirectory("generator-floorpos");
+    writeGeneratorArchive(root);
+    writeTextFile(root / "world.json", R"({
+      "objects":[{"name":"GROUND","position":[0,0,0],"flags":4}],
+      "itemInfos":[{"type":3,"name":"GRU","radius":2,"height":5,"hitPoints":10}],
+      "itemInstances":[
+        {"info":0,"position":[-20,8,0],"params":[1,0,12,0,5,0,20,0,0,0,0,0]},
+        {"info":0,"position":[10,5,0],"params":[1,0,12,0,5,0,20,0,0,0,0,0]},
+        {"info":0,"position":[60,3,60],"params":[1,0,12,0,5,0,20,0,0,0,0,0]}]})");
+    WorldLayout layout;
+    REQUIRE(layout.load(root));
+    const auto quad = [](f32 x0, f32 x1, f32 y) {
+        return std::array{
+            CollisionTriangle{.vertices = {Vec3{x0, y, -10}, Vec3{x1, y, 10}, Vec3{x1, y, -10}},
+                              .object = 0,
+                              .objectFlags = 4},
+            CollisionTriangle{.vertices = {Vec3{x0, y, -10}, Vec3{x0, y, 10}, Vec3{x1, y, 10}},
+                              .object = 0,
+                              .objectFlags = 4}};
+    };
+    std::vector<CollisionTriangle> triangles;
+    // Ground eight under the first: past the point probe's six it kept its height.
+    for (const auto& t : quad(-30, -10, 0)) {
+        triangles.push_back(t);
+    }
+    // Under the second a floor one down, and a ledge half a unit up whose edge stands half a
+    // unit aside: the face crossed is the floor, though the ledge is nearer its height.
+    for (const auto& t : quad(0, 10.5f, 4)) {
+        triangles.push_back(t);
+    }
+    for (const auto& t : quad(10.5f, 20, 5.5f)) {
+        triangles.push_back(t);
+    }
+    WorldCollision collision;
+    collision.build(triangles);
+    test::FakeRenderDevice device;
+    Enemies enemies;
+    enemies.open(device, root, &collision, 4, {}, 1);
+    Generators generators;
+    REQUIRE(generators.bind(device, layout, enemies, &collision, {}, 1));
+    REQUIRE(generators.count() == 3);
+    CHECK(generators.positionOf(0).y == Approx(0.1f));
+    CHECK(generators.positionOf(1).y == Approx(4.1f));
+    CHECK(generators.positionOf(2).x == 60);
+    CHECK(generators.positionOf(2).y == Approx(3.1f));
+    CHECK(Vec3{generators.slot(2).placement[3]} == generators.positionOf(2));
+}
+
 TEST_CASE("generators retain authored support offsets through platform motion and collision holds",
           "[game][generators][generator-platform][alpha-aim-acquisition]") {
     const auto root = test::scratchDirectory("generator-platform");
@@ -837,6 +891,51 @@ TEST_CASE("Dream generators retain the floor clearance of their portal artwork",
         }
     }
     REQUIRE(grounded > 0);
+}
+
+TEST_CASE("D1 and B1 generators beside a ledge stand where FloorPos sets them",
+          "[game][generators][floor][assets]") {
+    // FloorPos's sphere takes the edge of a floor within a unit when none is under the
+    // generator, the highest face crossed when one is (CrossingFirst); the port's point probe
+    // missed such edges and kept the authored height. Heights from the player's data, by
+    // AddItemSub's rule.
+    struct Expected {
+        s32 instance;
+        f32 y;
+    };
+    const auto [name, expected] = GENERATE(
+        std::pair{"D1", std::vector<Expected>{{256, 12.346f}, {250, 14.768f}, {247, 20.209f}}},
+        std::pair{"B1", std::vector<Expected>{{56, 112.092f}, {58, 98.561f}}});
+    CAPTURE(name);
+    const auto root = test::assetOrSkip(std::string("LEVELS/LEVEL") + name + "/WORLDS.PS2")
+                          .parent_path()
+                          .parent_path()
+                          .parent_path();
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    const auto level = catalog.byName(name);
+    REQUIRE(level.has_value());
+    test::FakeRenderDevice device;
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *level));
+    Enemies enemies;
+    enemies.open(device, root, &world.collision(), Enemies::kMost, {}, 1);
+    Generators generators;
+    REQUIRE(generators.bind(device, world.layout(), enemies, &world.collision(), {}, 1,
+                            world.level()->enemies, 10, &world.items()));
+    for (const auto& [instance, y] : expected) {
+        CAPTURE(instance);
+        const Vec3 authored = world.layout().itemInstances()[static_cast<usize>(instance)].position;
+        std::optional<Vec3> stood;
+        for (s32 i = 0; i < static_cast<s32>(generators.count()); ++i) {
+            const Vec3 at = generators.positionOf(i);
+            if (at.x == authored.x && at.z == authored.z) {
+                stood = at;
+            }
+        }
+        REQUIRE(stood.has_value());
+        CHECK(stood->y == Approx(y).margin(0.01f));
+    }
 }
 
 TEST_CASE("Temple and Underworld special generators draw their authored trees and breed",

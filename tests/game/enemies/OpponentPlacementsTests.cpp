@@ -250,6 +250,40 @@ TEST_CASE("native placement loader retains missing-statue fallbacks and ordered 
     CHECK(rows[1].carried != rows[3].carried);
 }
 
+TEST_CASE("a placement with no floor in reach stands a tenth above where it was set",
+          "[opponent-placements][floor]") {
+    // AddItemSub lifts what FloorPos answers by a tenth, and FloorPos answers a miss with the
+    // height it was given (0x8000D49C); collision flag 1 keeps the authored height.
+    const auto directory = test::scratchDirectory("opponent-placement-floorless");
+    writeTextFile(directory / "world.json", R"({
+      "objects":[{"name":"FLOOR","position":[0,0,0]}],
+      "itemInfos":[
+        {"type":4,"name":"GENERAL","radius":1,"height":3},
+        {"type":4,"name":"GENERAL","radius":1,"height":3,"collisionFlags":1}],
+      "itemInstances":[
+        {"info":0,"position":[0,5,0]},
+        {"info":0,"position":[50,5,50]},
+        {"info":1,"position":[60,5,60]}]})");
+    WorldLayout layout;
+    REQUIRE(layout.load(directory));
+    WorldCollision collision;
+    collision.build({{{0, 1, 0}, {Vec3{-10, 0, -10}, Vec3{10, 0, 10}, Vec3{10, 0, -10}}, 0, 4},
+                     {{0, 1, 0}, {Vec3{-10, 0, -10}, Vec3{-10, 0, 10}, Vec3{10, 0, 10}}, 0, 4}});
+    test::FakeRenderDevice device;
+    Enemies enemies;
+    Critters critters;
+    CritterStatues statues;
+    const auto rows = OpponentPlacements::load(
+        device, layout, {}, 1, 1, enemies, critters, statues, &collision,
+        [](const Vec3&, f32, f32) -> std::optional<usize> { return std::nullopt; });
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].spawn.position.y == Catch::Approx(ItemFigure::kFloorLift));
+    CHECK(rows[0].support == -1); // a still floor carries nothing
+    CHECK(rows[1].spawn.position == Vec3{50, 5 + ItemFigure::kFloorLift, 50});
+    CHECK(rows[1].support == -1);
+    CHECK(rows[2].spawn.position == Vec3{60, 5, 60});
+}
+
 TEST_CASE("native statue placement loader preserves the authored floor-binding flag",
           "[rollback][opponent-placements][assets]") {
     const auto root = test::assetOrSkip("CRITTER/GOLEM.WAD").parent_path().parent_path();

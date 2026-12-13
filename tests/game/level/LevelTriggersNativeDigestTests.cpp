@@ -287,7 +287,7 @@ TEST_CASE("native trigger digest bytes stay pinned for distinct held and shot va
     // SHA-256 of the native digest of the triggers above, which netplay peers must hash alike: a
     // literal moves only when what is visited changes on purpose.
     constexpr std::string_view kDigest =
-        "c3d01f20fdda3ad2bcfa5f843671b87eba2cb51e9b683ca2d35d1f742ec16ff9";
+        "0ebd95e9cfeacea7441f099f7b37a91e783fa60306753a6523cdbfaef5627b4a";
     CHECK(test::hexBytes(digestOf(fixture.triggers)) == kDigest);
 }
 
@@ -307,7 +307,7 @@ TEST_CASE("native trigger digest bytes stay pinned after the trigger script and 
     // on purpose.
     test::checkPinnedDigests("LevelTriggers", test::liveDigest(fixture.triggers),
                              test::savedDigest(fixture.triggers, saved),
-                             "48a61d2879f2ab4f6ecbde7af405cd28fa20b90072fede6c3b3acde796bc6db5",
-                             "e914f7f87d8e08d62d631aa1c0abec29e14f0ce57c09f9cfeb396df01f4d8adf");
+                             "1afab60c64bbd5b7cf10ce606061e100b839bd9a04d28e3d5c4c167116a9c534",
+                             "1d2d965ec2912fe4440a44c58c1164e88ef574109044fa22bb8cc3f6c17f1b8a");
 }
 } // namespace

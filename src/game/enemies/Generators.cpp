@@ -529,11 +529,9 @@ bool Generators::stand(RenderDevice& device, Enemies& enemies, const Placement& 
     const Mat4 placed = itemPlacement(placement.position, placement.rotation);
     generator.position = placement.position;
     if (collision != nullptr && (info.collisionFlags & ItemInfo::kKeepsHeight) == 0) {
-        if (const auto floor = collision->floorAt(placement.position, 3.0f, 6.0f)) {
-            // AddItemSub uses the same floor lift as other placed items.
-            // Ground portals otherwise share the floor's depth exactly.
-            generator.position.y = floor->y + ItemFigure::kFloorLift;
-        }
+        // AddItemSub: a tenth over what FloorPos finds, or over the authored height when it
+        // finds nothing. Ground portals otherwise share the floor's depth exactly.
+        generator.position.y = floorPosRest(*collision, placement.position).y;
     }
     generator.yaw = portable::atan2(placed[2][0], placed[2][2]);
     generator.placement = placed;
@@ -765,19 +763,19 @@ void Generators::bindSupport(Generator& generator, const ItemInfo& info, const V
     if (collision == nullptr || (info.collisionFlags & ItemInfo::kKeepsHeight) != 0) {
         return;
     }
-    const auto floor = collision->floorAt(authored, 4, 10, 1);
-    if (!floor) {
+    const ItemRest rest = floorPosRest(*collision, authored);
+    if (!rest.floor) {
         return;
     }
-    const auto transform = collision->objectTransform(floor->object);
+    const auto transform = collision->objectTransform(rest.floor->object);
     if (!transform) {
         return;
     }
     generator.boxOffset = Vec3{glm::inverse(generator.placement) * Vec4{generator.box.centre, 1}};
     generator.boxYaw = generator.box.yaw - generator.yaw;
     Mat4 placement = generator.placement;
-    placement[3] = Vec4{authored.x, floor->y + ItemFigure::kFloorLift, authored.z, 1};
-    generator.support = floor->object;
+    placement[3] = Vec4{authored.x, rest.y, authored.z, 1};
+    generator.support = rest.floor->object;
     generator.supportLocal = glm::inverse(*transform) * placement;
 }
 

@@ -227,10 +227,12 @@ public:
                                 const PickupJudge& judge = {}) {
         return m_placedItems.collect(device, collectors, judge);
     }
-    /** Drops one of the level's items by its record's name at `position`. */
-    bool placeItem(RenderDevice& device, std::string_view name, const Vec3& position) {
+    /** Drops one of the level's items by its record's name at `position`, not to be taken for
+     * `noGrabSeconds`. */
+    bool placeItem(RenderDevice& device, std::string_view name, const Vec3& position,
+                   f32 noGrabSeconds = 0) {
         return m_placedItems.place(device, name, position,
-                                   m_collision.loaded() ? &m_collision : nullptr);
+                                   m_collision.loaded() ? &m_collision : nullptr, noGrabSeconds);
     }
     /** Drops the item of one of the level's records (what a chest held) at `position`. */
     bool placeItemRecord(RenderDevice& device, s32 record, const Vec3& position, s32 amount = 0) {
@@ -246,6 +248,11 @@ public:
     bool releaseItem(usize index, const Vec3& position, const Vec3& velocity, f32 noGrabSeconds) {
         return m_placedItems.release(index, position, velocity,
                                      m_collision.loaded() ? &m_collision : nullptr, noGrabSeconds);
+    }
+    /** Sets a carried pickup down at rest where AddItemSub puts it from `position`. */
+    bool setItemDown(usize index, const Vec3& position, f32 noGrabSeconds) {
+        return m_placedItems.setDown(index, position, m_collision.loaded() ? &m_collision : nullptr,
+                                     noGrabSeconds);
     }
     /** Throws one of the level's items by its record's name from `position`, as a boss
      * spews its coins; it lands on the floor and cannot be taken for `noGrabSeconds`, and
