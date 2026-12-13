@@ -1226,6 +1226,46 @@ TEST_CASE("the floor under a point outranks a nearer edge, and an edge within th
     CHECK(collision.floorUnder({-5, 7, 0}, 5.5f, 1.5f).has_value()); // the sphere's reach
 }
 
+TEST_CASE("a creature's floor probe takes what its sphere meets nearest the sweep's start",
+          "[world][collision][floor-under]") {
+    // FloorCollide without the query flag 0x10 (CTriListCollide, 0x8000E598): every contact
+    // ranks by its distance from where the sweep starts, so a ledge's edge within the sphere
+    // outranks the lower face crossed under the point, as FloorPos's ranking never lets it.
+    constexpr auto kNearest = WorldCollision::FloorRank::NearestStart;
+    constexpr auto kOther = WorldCollision::Prober::Other;
+    WorldCollision collision;
+    collision.build({
+        triangle({-10, 3, -4}, {0, 3, -4}, {0, 3, 4}, {0, 1, 0}),
+        triangle({-10, 3, -4}, {0, 3, 4}, {-10, 3, 4}, {0, 1, 0}),
+        triangle({0, 0, -4}, {10, 0, -4}, {10, 0, 4}, {0, 1, 0}),
+        triangle({0, 0, -4}, {10, 0, 4}, {0, 0, 4}, {0, 1, 0}),
+    });
+    const Vec3 origin{0.5f, 5.0f, 0.0f};
+    const auto crossing = collision.floorUnder(origin, 8, 1);
+    REQUIRE(crossing.has_value());
+    CHECK(crossing->y == 0.0f);
+    const auto ledge = collision.floorUnder(origin, 8, 1, kOther, kNearest);
+    REQUIRE(ledge.has_value());
+    CHECK(ledge->y == 3.0f);
+    CHECK(ledge->point.x == Approx(0.0f));
+    // Beyond the sphere's reach of the ledge, the face under the point is the floor.
+    const auto lower = collision.floorUnder({1.5f, 5.0f, 0.0f}, 8, 1, kOther, kNearest);
+    REQUIRE(lower.has_value());
+    CHECK(lower->y == 0.0f);
+    CHECK(lower->point.x == Approx(1.5f));
+    // A face under the sweep's end, within the sphere's reach of it, is met at its foot.
+    const auto below = collision.floorUnder({5.0f, 1.5f, 0.0f}, 1, 1, kOther, kNearest);
+    REQUIRE(below.has_value());
+    CHECK(below->y == 0.0f);
+    CHECK_FALSE(collision.floorUnder({5.0f, 1.5f, 0.0f}, 0.4f, 1, kOther, kNearest).has_value());
+    // A face above the origin is behind the sweep, whatever lies in reach beside it.
+    const auto under = collision.floorUnder({-5.0f, 2.0f, 0.0f}, 8, 1, kOther, kNearest);
+    CHECK_FALSE(under.has_value());
+    const auto beside = collision.floorUnder({0.5f, 2.0f, 0.0f}, 8, 1, kOther, kNearest);
+    REQUIRE(beside.has_value());
+    CHECK(beside->y == 0.0f);
+}
+
 TEST_CASE("a sphere is pushed out of a wall it is in front of and never through one it is "
           "behind or on",
           "[world][collision][sphere-push]") {

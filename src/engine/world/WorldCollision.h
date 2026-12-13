@@ -193,14 +193,25 @@ public:
     std::optional<SphereHit> sweepSphere(const Vec3& from, const Vec3& to, f32 radius,
                                          u32 mask = kWallQueryFlags,
                                          Prober prober = Prober::Other) const;
+    /** How CTriListCollide ranks what a floor probe's sphere meets (0x8000E548). */
+    enum class FloorRank : u8 {
+        /** A face crossing far before an edge contact, as FloorPos and the players ask (query
+         * flag 0x10). */
+        CrossingFirst,
+        /** Every contact, face or edge, by its distance from where the sweep starts, as the
+         * creatures' FloorCollide asks: a ledge's edge within reach outranks a lower face. */
+        NearestStart,
+    };
     /**
-     * FloorCollide's sphere, swept down from `origin` by `depth`: the highest floor face
-     * under the point within the sweep and the sphere's reach below it; failing a face,
-     * the nearest floor edge within `radius` (CTriListCollide ranks a crossing far before
-     * an edge contact). A floor above the origin is behind the sweep and never counts.
+     * FloorCollide's sphere, swept down from `origin` by `depth`. CrossingFirst: the highest
+     * floor face under the point within the sweep and the sphere's reach below it; failing a
+     * face, the nearest floor edge within `radius`. NearestStart: of the faces crossed, the
+     * faces within reach under the sweep's end and the edges within reach of it, the contact
+     * nearest the origin. A floor above the origin is behind the sweep and never counts.
      */
     std::optional<FloorHit> floorUnder(const Vec3& origin, f32 depth, f32 radius,
-                                       Prober prober = Prober::Other) const;
+                                       Prober prober = Prober::Other,
+                                       FloorRank rank = FloorRank::CrossingFirst) const;
     /**
      * Pushes PlayerWallCollide's sphere out of the walls it overlaps, as SlideAlongWall
      * corrects a step: out along each face's normal by what of the width is within its
@@ -241,6 +252,8 @@ public:
 private:
     bool appendDigest(NativeStateDigest& digest, const LocalSnapshot* saved) const;
     const CanonicalDigestSink::Digest& geometryDigest() const;
+    std::optional<FloorHit> nearestFloorUnder(const Vec3& origin, f32 depth, f32 radius,
+                                              Prober prober) const;
     std::optional<FloorHit> surfaceAt(const Vec3& position, f32 above, f32 below, bool liquid,
                                       f32 edgeReach = 0.0f, const Vec2* direction = nullptr,
                                       bool nearestToHeight = false, u8 sideMask = kPlayerSide,

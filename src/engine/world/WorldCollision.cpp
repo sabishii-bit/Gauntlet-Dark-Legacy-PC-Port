@@ -87,8 +87,9 @@ bool crossesFront(const CollisionTriangle& triangle, const Vec3& from, const Vec
     return insideFace(triangle, from + (to - from) * fraction);
 }
 
-/** Squared distance of two finite 3D segments, including stationary endpoints. */
-f32 segmentDistanceSquared(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d) {
+/** Where along two finite 3D segments their closest points lie, each from nought at its start
+ * to one at its end, including stationary endpoints. */
+std::pair<f32, f32> segmentClosest(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d) {
     const Vec3 u = b - a;
     const Vec3 v = d - c;
     const Vec3 offset = a - c;
@@ -117,7 +118,13 @@ f32 segmentDistanceSquared(const Vec3& a, const Vec3& b, const Vec3& c, const Ve
             s = std::clamp((uv - ur) / uu, 0.0f, 1.0f);
         }
     }
-    const Vec3 distance = offset + s * u - t * v;
+    return {s, t};
+}
+
+/** Squared distance of two finite 3D segments, including stationary endpoints. */
+f32 segmentDistanceSquared(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d) {
+    const auto [s, t] = segmentClosest(a, b, c, d);
+    const Vec3 distance = (a - c) + s * (b - a) - t * (d - c);
     return glm::dot(distance, distance);
 }
 
@@ -1285,8 +1292,11 @@ std::optional<SphereHit> WorldCollision::sweepSphere(const Vec3& from, const Vec
 }
 
 std::optional<FloorHit> WorldCollision::floorUnder(const Vec3& origin, f32 depth, f32 radius,
-                                                   Prober prober) const {
+                                                   Prober prober, FloorRank rank) const {
     radius = std::max(0.0f, radius);
+    if (rank == FloorRank::NearestStart) {
+        return nearestFloorUnder(origin, depth, radius, prober);
+    }
     const f32 lowest = origin.y - depth - radius;
     std::optional<FloorHit> face;
     std::optional<FloorHit> edge;
@@ -1344,6 +1354,64 @@ std::optional<FloorHit> WorldCollision::floorUnder(const Vec3& origin, f32 depth
         },
         kPlayerSide, prober);
     return face ? face : edge;
+}
+
+std::optional<FloorHit> WorldCollision::nearestFloorUnder(const Vec3& origin, f32 depth, f32 radius,
+                                                          Prober prober) const {
+    const Vec3 end = origin - Vec3{0.0f, depth, 0.0f};
+    std::optional<FloorHit> best;
+    f32 bestDistance = std::numeric_limits<f32>::max();
+    eachTriangle(
+        origin.x - radius, origin.z - radius, origin.x + radius, origin.z + radius,
+        [&](const CollisionTriangle& triangle) {
+            if ((triangle.objectFlags & kFloorQueryFlags) == 0 ||
+                (triangle.objectFlags & kLiquidSurface) != 0 || triangle.normal.y < kFloorNormalY) {
+                return;
+            }
+            const Vec3& normal = triangle.normal;
+            const f32 start = glm::dot(origin - triangle.vertices[0], normal);
+            const f32 finish = glm::dot(end - triangle.vertices[0], normal);
+            if (start < 0.0f || (start > radius && finish > radius)) {
+                return; // behind the face, or never within the sphere's reach of its plane
+            }
+            // BTriLineCol's contact: where the sweep crosses the face, or where the face lies
+            // under the sweep's end within reach, else the nearest point of an edge in reach.
+            std::optional<Vec3> contact;
+            if (finish <= 0.0f) {
+                const Vec3 crossing =
+                    origin + (end - origin) * (start > finish ? start / (start - finish) : 0.0f);
+                if (insideFace(triangle, crossing)) {
+                    contact = crossing;
+                }
+            } else if (const Vec3 foot = end - normal * finish; insideFace(triangle, foot)) {
+                contact = foot;
+            }
+            if (!contact) {
+                f32 nearest = radius * radius;
+                for (usize i = 0; i < triangle.vertices.size(); ++i) {
+                    const Vec3& a = triangle.vertices[i];
+                    const Vec3& b = triangle.vertices[(i + 1) % triangle.vertices.size()];
+                    const auto [s, t] = segmentClosest(origin, end, a, b);
+                    const Vec3 onEdge = a + (b - a) * t;
+                    const Vec3 apart = origin + (end - origin) * s - onEdge;
+                    if (const f32 distance = glm::dot(apart, apart); distance <= nearest) {
+                        nearest = distance;
+                        contact = onEdge;
+                    }
+                }
+                if (!contact) {
+                    return;
+                }
+            }
+            const Vec3 offset = *contact - origin;
+            if (const f32 distance = glm::dot(offset, offset); distance < bestDistance) {
+                bestDistance = distance;
+                best =
+                    FloorHit{contact->y, normal, triangle.object, triangle.objectFlags, *contact};
+            }
+        },
+        kPlayerSide, prober);
+    return best;
 }
 
 namespace {
