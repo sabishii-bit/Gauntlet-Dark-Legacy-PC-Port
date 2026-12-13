@@ -1440,7 +1440,7 @@ TEST_CASE("boss projectiles splash reaching a water bed at once but rebounds pla
     shot.target = Vec3{0, -1, 10};
     f.projectiles.launch(shot, f.archive, f.device, f.effects, f.sound);
     std::vector<CombatantWorldHit> hits;
-    // A third of a second a frame: the deep bed lies a frame past the water.
+    // A quarter or a fifth of a second a frame: the deep bed lies a frame past the water.
     const f32 frame = sameFrame ? 0.25f : 0.2f;
     for (s32 i = 0; i < 10 && hits.empty(); ++i) {
         f.step(frame, {}, &world);
@@ -2105,6 +2105,33 @@ TEST_CASE("critter projectiles pass a wall met from behind and stop at its front
         CHECK(walls.front().position.z == Approx(2.0f));
         CHECK(walls.front().position.y == Approx(5.0f));
     }
+}
+
+TEST_CASE("a critter projectile meets items along the step it flew, not along its impact's lift",
+          "[game][boss-projectiles][missile-sweep]") {
+    // ProcessEffects tests the items over the step's own segment (fn_8005ED44) before the wall
+    // sweep, and stands a floor-flagged impact two up (0x800967AC) only after: cover hanging just
+    // clear of the shot's line by the wall it strikes is passed.
+    Fixture f;
+    WorldCollision world;
+    CollisionTriangle wall;
+    wall.object = 1;
+    wall.normal = {0, 0, -1};
+    wall.vertices = {Vec3{-10, 0, 2}, Vec3{0, 20, 2}, Vec3{10, 0, 2}};
+    world.build({wall});
+    Obstacle cover;
+    cover.centre = {0, 3.6f, 1.75f}; // its foot over the reach of a shot flying at 3
+    cover.height = 2;
+    cover.halfAcross = 2;
+    cover.halfAlong = 0.2f;
+    const std::array stops{MissileStop{.box = cover}};
+    f.launch();
+    f.step(0.2f, {}, &world, stops);
+    const auto walls = f.projectiles.takeWorldHits();
+    REQUIRE(walls.size() == 1);
+    CHECK(walls.front().object == 1);
+    CHECK(walls.front().position.z == Approx(2.0f));
+    CHECK(walls.front().position.y == Approx(5.0f));
 }
 
 TEST_CASE("reflecting projectiles rebound from walls without impact bursts and shorten their life",

@@ -375,6 +375,7 @@ void CombatantProjectiles::update(f32 seconds, const WorldCollision* collision,
             bool liquid = false;
             Vec3 normal{0};
             Vec3 destination = to;
+            Vec3 reached = to;
             if (collision != nullptr &&
                 (damage.behaviorFlags & CombatantProjectile::kIgnoreWorld) == 0) {
                 // WeaponWallCollide (ProcessEffects, 0x80096764): the step swept by a sphere of
@@ -389,6 +390,7 @@ void CombatantProjectiles::update(f32 seconds, const WorldCollision* collision,
                 if (hit) {
                     wall = true;
                     normal = hit->normal;
+                    reached = hit->point;
                     destination = hit->point;
                     if ((hit->objectFlags & WorldObject::kFloor) != 0) {
                         destination.y += kFloorImpactLift;
@@ -450,7 +452,8 @@ void CombatantProjectiles::update(f32 seconds, const WorldCollision* collision,
                     }
                 }
             }
-            const auto item = hitItems(flying, from, wall ? destination : to, nearest, items);
+            // Items are met along the step as it flew, the impact's lift playing no part.
+            const auto item = hitItems(flying, from, reached, nearest, items);
             if (!wall && !item && victim != nullptr && victim->reflects) {
                 // ProcessEffects (80094BE0), mode 0: reverse a direct missile,
                 // cap its harm at 15, shorten its life, and enable critter hits.
@@ -481,7 +484,7 @@ void CombatantProjectiles::update(f32 seconds, const WorldCollision* collision,
             if (wall || item || victim != nullptr || returnedTarget != nullptr ||
                 struckBody != nullptr) {
                 if (item) {
-                    flying.position = glm::mix(from, wall ? destination : to, item->fraction);
+                    flying.position = glm::mix(from, reached, item->fraction);
                 } else {
                     flying.position = wall ? destination : glm::mix(from, to, nearest);
                 }
