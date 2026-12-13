@@ -146,6 +146,7 @@ struct EnemyHit {
     bool antiDeath = false;
     bool selfInflicted = false; ///< a suicide's own fuse: no cry, burst or death skin
     s32 node = -1;              ///< authored collision-part index within the struck combatant
+    bool quiet = false; ///< no cry (damage_enemy's play_effects 0), as for a fall that kills
 };
 
 /** Where an enemy is asked to appear: about `position`, facing `direction`. */
@@ -661,8 +662,29 @@ private:
     void move(Enemy& enemy, s32 slot, s32 ticks, f32 seconds, const Vec3& step,
               std::span<const EnemyView> players, std::span<const Obstacle> obstacles,
               bool seeking = false);
-    Vec3 travel(const Enemy& enemy, const Vec3& from, const Vec3& to) const;
+    /** What fn_80045C30 makes of the floor for a step. */
+    struct StepSupport {
+        enum class Verdict : u8 {
+            Held,    ///< found within its tolerance ahead and at the step's end
+            Refused, ///< found within it ahead, but not at the step's end
+            Beyond,  ///< found ahead beyond its tolerance
+            Missing, ///< none in the probe's window ahead
+        };
+        Verdict verdict = Verdict::Missing;
+        std::optional<FloorHit> floor; ///< the end's when held, the one ahead when beyond
+    };
+    /** Where a step leaves a body along the ground, and the floor do_enemy_collide's gravity then
+     * takes it toward (floory), when the step found one. */
+    struct Travel {
+        Vec3 position{0.0f};
+        std::optional<f32> floor;
+    };
+    Travel travel(const Enemy& enemy, const Vec3& from, const Vec3& to) const;
+    StepSupport stepSupport(const Enemy& enemy, const Vec3& from, const Vec3& to) const;
     std::optional<FloorHit> stepFloor(const Enemy& enemy, const Vec3& from, const Vec3& to) const;
+    /** do_enemy_collide's gravity: the body rises to the floor its step found at once and sinks
+     * to it at sixteen a second; a floor more than five under it kills it. */
+    Vec3 settle(Enemy& enemy, s32 slot, const Travel& travelled, f32 seconds);
     bool probeClear(const Enemy& enemy, const Vec3& at, std::span<const Obstacle> obstacles,
                     s32 self) const;
     static f32 turnToward(const Enemy& enemy, f32 wanted, s32 ticks);

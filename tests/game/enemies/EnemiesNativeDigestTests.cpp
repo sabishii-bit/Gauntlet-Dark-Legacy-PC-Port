@@ -390,7 +390,7 @@ TEST_CASE("enemy native digest bytes stay pinned after the chase script and what
     // which netplay peers must hash alike: a literal moves only when what is visited changes on
     // purpose.
     test::checkPinnedDigests("Enemies", pool.digest(), pool.digest(saved),
-                             "73bc6f4a88474bc8e9e1c6caac13f4966ad5452ca302341e6d23b6a7a5dddacc",
-                             "4c0641b47c87ba9a75a7bcfc423dc225078f082540cb8e56eecbca0e2d69e70e");
+                             "a9a3c9a10ac5138aeb0ce06243df8fb9f99dedb6956249b829bf4705b6fdb912",
+                             "ab1389bc5bae84c10be9b2846259b54c965982497d9291f9a351315d40814e62");
 }
 } // namespace

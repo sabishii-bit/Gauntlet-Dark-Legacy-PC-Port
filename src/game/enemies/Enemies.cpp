@@ -59,7 +59,7 @@ void visitNativeState(NativeStateDigest& digest, const EnemyCue& value) {
     digest.fields<5>(value);
 }
 void visitNativeState(NativeStateDigest& digest, const EnemyFeedback& value) {
-    digest.fields<12>(value);
+    digest.fields<13>(value);
 }
 void visitNativeState(NativeStateDigest& digest, const DeathEvent& value) {
     digest.fields<7>(value);
@@ -110,6 +110,24 @@ constexpr f32 kShadowReach = 1.0f; ///< a shadow finds its floor within this of 
 constexpr s32 kRetargetEvery = 8; ///< frames between a mind looking round again
 constexpr f32 kRunFrom = 1.25f;   ///< a pace this much over a walk's runs
 constexpr f32 kStopped = 0.01f;   ///< a step that gets less than this is a dead stop
+/** A body pushed at least this (pushmag2, the push's squared length along the ground; 0.01 from
+ * 0x80346878) goes on past where a walking one stops (fn_80045C30). */
+constexpr f32 kPushedMagnitude = 0.01f;
+constexpr f32 kWallTurn = 0.001f; ///< how far short of its step the walls leave a turned one
+/** With no floor in its probe's window, a pushed body heads for this far under the world's
+ * lowest point (lbl_80344880 - 1000.0, 0x80346890). */
+constexpr f32 kBottomlessDepth = 1000.0f;
+/** A floor more than this far under a body kills it (do_enemy_collide, -5.0 from 0x80346880). */
+constexpr f32 kFatalDrop = 5.0f;
+/** What the fall deals: damage_enemy(99999.0 from 0x80346888, by nobody, play_effects 0). */
+constexpr f32 kFallDamage = 99999.0f;
+/** The fastest a body sinks to a lower floor, a second (-16 x frame step, 0x80346860); it rises
+ * to a higher one at once. */
+constexpr f32 kSinkSpeed = 16.0f;
+/** How far over its floor a body sinking to it may stand after a frame of the swarm's 30 Hz. */
+constexpr f32 kFrameSink = kSinkSpeed / 30.0f;
+/** How near its floor a presented endpoint counts as standing on it. */
+constexpr f32 kPresentedContact = 0.1f;
 
 // fn_8005F0F4 lets an overlapping body leave an item. Cylinders use the radial
 // dot product; boxes only do so when neither local axis is moving farther inside.
@@ -1208,6 +1226,9 @@ void Enemies::step(f32 seconds, std::span<const EnemyView> players,
             enemy.yaw = turnToward(enemy, enemy.mind.heading, kMotionTicks);
             move(enemy, i, kMotionTicks, kMotionSeconds, Vec3{0.0f, 0.0f, 0.0f}, players,
                  obstacles);
+            // Its push dies away through its death too, as do_enemies decays it after every
+            // state's turn (enemy.c 5391-5409).
+            decayPush(enemy, kMotionSeconds);
             enemy.animator.updateCaptured(kMotionTicks, kMotionSeconds, false);
             // No skin sequence (the small swarm), or a completed one, retires the body
             // even if the fallback animation is still playing: do_enemies, DYING.
@@ -1815,6 +1836,13 @@ void Enemies::think(Enemy& enemy, s32 slot, s32 ticks, std::span<const EnemyView
 
 std::optional<FloorHit> Enemies::stepFloor(const Enemy& enemy, const Vec3& from,
                                            const Vec3& to) const {
+    const StepSupport support = stepSupport(enemy, from, to);
+    return support.verdict == StepSupport::Verdict::Held ? support.floor : std::nullopt;
+}
+
+Enemies::StepSupport Enemies::stepSupport(const Enemy& enemy, const Vec3& from,
+                                          const Vec3& to) const {
+    using Verdict = StepSupport::Verdict;
     // do_enemy_collide / fn_80045C30 (80045488 / 80045C30) probe from the
     // collision centre + 2, then reject excessive floor deltas separately.
     // A short upward ray from the feet instead sees the ground UNDER a raised
@@ -1843,46 +1871,90 @@ std::optional<FloorHit> Enemies::stepFloor(const Enemy& enemy, const Vec3& from,
     };
     const Vec3 ahead = distance > 0.0001f ? step * (enemy.radius / distance) : Vec3{0};
     const auto floor = probe(to + offset + ahead);
-    if (!floor || std::abs(floor->y - from.y) > tolerance) {
-        return std::nullopt;
+    if (!floor) {
+        return {Verdict::Missing, std::nullopt};
+    }
+    if (std::abs(floor->y - from.y) > tolerance) {
+        return {Verdict::Beyond, floor};
     }
     // Retail conditionally repeats at the endpoint when the ahead height
     // changes. Our multi-wall/substep solver must always re-resolve that
     // footprint: an equal-height surface ahead can skip a narrow rail below
     // the actual body, especially after a lateral wall slide.
     const auto endpoint = probe(to + offset);
-    return endpoint && std::abs(endpoint->y - from.y) <= tolerance ? endpoint : std::nullopt;
+    if (endpoint && std::abs(endpoint->y - from.y) <= tolerance) {
+        return {Verdict::Held, endpoint};
+    }
+    return {Verdict::Refused, std::nullopt};
 }
 
-Vec3 Enemies::travel(const Enemy& enemy, const Vec3& from, const Vec3& to) const {
+Enemies::Travel Enemies::travel(const Enemy& enemy, const Vec3& from, const Vec3& to) const {
     if (m_collision == nullptr) {
-        return to;
+        return {to, std::nullopt};
     }
+    using Verdict = StepSupport::Verdict;
     const Vec3 offset = to - from;
     const auto steps =
         std::max(1, static_cast<s32>(std::ceil(glm::length(offset) / (0.5f * enemy.radius))));
     const Vec3 stride = offset / static_cast<f32>(steps);
+    // fn_80045C30: a pushed body goes on past what stops a walking one, toward the floor its probe
+    // found beyond its tolerance or, finding none, toward the world's bottom.
+    const bool pushed = enemy.pushMagnitude >= kPushedMagnitude;
+    const auto carries = [&](const StepSupport& support) {
+        return pushed &&
+               (support.verdict == Verdict::Beyond || support.verdict == Verdict::Missing);
+    };
     Vec3 position = from;
+    std::optional<f32> floor;
     for (s32 i = 0; i < steps; ++i) {
         const Vec3 wanted = position + stride;
-        const auto support = stepFloor(enemy, position, wanted);
-        if (!support) {
+        const StepSupport support = stepSupport(enemy, position, wanted);
+        const bool held = support.verdict == Verdict::Held;
+        if (!held && !carries(support)) {
             break;
         }
-        const f32 wallY = std::max(position.y, support->y) + kWallHeight;
         // do_enemy_collide initially probes at 1.5 * rad, but fn_80045C30 resolves
         // the supported step with rad. Applying the enlarged radius to every pass
         // of our multi-wall sweep wedges bodies between nearby walls (B1's first
         // vent passage). Sweep the authored body, retaining solid-wall clipping.
-        Vec3 next = m_collision->sweepWalls(position, wanted, enemy.radius, wallY, wallY);
-        const auto floor = stepFloor(enemy, position, next);
-        if (!floor) {
+        // A carried body's walls stand on its own height: the floor it heads for
+        // does not lift them over a riser between.
+        const f32 wallY =
+            (held ? std::max(position.y, support.floor->y) : position.y) + kWallHeight;
+        const Vec3 next = m_collision->sweepWalls(position, wanted, enemy.radius, wallY, wallY);
+        // The floor is felt along what the walls leave of the step, as fn_80045C30 follows
+        // do_enemy_collide's walls; a pushed body they turn or stop feels it under itself, its
+        // probe no longer reaching on to what lies beyond the wall.
+        const bool turned = flatDistance(next, wanted) > kWallTurn;
+        const StepSupport landing =
+            pushed && turned ? stepSupport(enemy, next, next) : stepSupport(enemy, position, next);
+        if (landing.verdict == Verdict::Held) {
+            floor = landing.floor->y;
+        } else if (carries(landing)) {
+            floor = landing.floor ? landing.floor->y : m_collision->lowest() - kBottomlessDepth;
+        } else {
             break;
         }
-        next.y = floor->y;
-        position = next;
+        position = {next.x, position.y, next.z};
     }
-    return position;
+    return {position, floor};
+}
+
+Vec3 Enemies::settle(Enemy& enemy, s32 slot, const Travel& travelled, f32 seconds) {
+    Vec3 out = travelled.position;
+    if (!travelled.floor) {
+        return out;
+    }
+    const f32 drop = *travelled.floor - enemy.position.y;
+    if (drop < -kFatalDrop) {
+        EnemyHit fall;
+        fall.damage = kFallDamage;
+        fall.direction = Vec3{0.0f};
+        fall.quiet = true;
+        hurt(slot, fall);
+    }
+    out.y = enemy.position.y + std::max(drop, -kSinkSpeed * seconds);
+    return out;
 }
 
 void Enemies::move(Enemy& enemy, s32 slot, s32 ticks, f32 seconds, const Vec3& step,
@@ -1930,7 +2002,7 @@ void Enemies::move(Enemy& enemy, s32 slot, s32 ticks, f32 seconds, const Vec3& s
     // behind a wall must not intercept the unclipped part of a long movement.
     bool stoppedByWorld = false;
     if (m_collision != nullptr && glm::length(translation) > 0.0f) {
-        const Vec3 target = travel(enemy, from, to);
+        const Vec3 target = settle(enemy, slot, travel(enemy, from, to), seconds);
         stoppedByWorld = flatDistance(target, to) > 0.001f && flatDistance(target, from) < kStopped;
         to = target;
         if (stoppedByWorld) {
@@ -2030,7 +2102,7 @@ void Enemies::move(Enemy& enemy, s32 slot, s32 ticks, f32 seconds, const Vec3& s
             if (pushed != to) {
                 enemy.bumpedWall = true;
                 itemSide = turnDirection(from, box.centre);
-                to = travel(enemy, to, pushed);
+                to = settle(enemy, slot, travel(enemy, to, pushed), seconds);
                 if (flatDistance(to, from) < kStopped &&
                     flatDistance(from + translation, from) >= kStopped) {
                     enemy.blocked = true;
@@ -2051,7 +2123,9 @@ void Enemies::move(Enemy& enemy, s32 slot, s32 ticks, f32 seconds, const Vec3& s
             enemy.bumpedOther = true;
             if (enemy.pushMagnitude > 1.0f && enemy.animator.reacting()) {
                 other.push += 0.5f * enemy.push;
-                other.position = travel(other, other.position, other.position + 0.5f * translation);
+                other.position = settle(
+                    other, i, travel(other, other.position, other.position + 0.5f * translation),
+                    seconds);
                 rememberFloor(other);
             } else {
                 enemy.blocked = true;
@@ -2136,7 +2210,8 @@ f32 Enemies::hurt(s32 id, const EnemyHit& hit) {
                                  enemy.reach,
                                  id,
                                  enemy.instance,
-                                 enemy.health};
+                                 enemy.health,
+                                 hit.quiet};
     // A suicide's own fuse kills it without a cry, a burst of blood or a death skin
     // (damage_enemy's play_effects, fn_800945D0's player_index test).
     if (!hit.selfInflicted) {
@@ -2596,8 +2671,9 @@ Vec3 Enemies::supportedPresentation(const WorldCollision* collision, const Vec3&
     if (from.y == to.y && fromFloor == collision && toFloor == collision) {
         return position;
     }
-    const auto first = fromFloor->floorAt(from, 0.1f, 0.1f);
-    const auto last = toFloor->floorAt(to, 0.1f, 0.1f);
+    // An endpoint sinking to its floor stands up to a frame's sink over it.
+    const auto first = fromFloor->floorAt(from, kPresentedContact, kPresentedContact + kFrameSink);
+    const auto last = toFloor->floorAt(to, kPresentedContact, kPresentedContact + kFrameSink);
     if (!first || !last || !collision->solid(first->object) || !collision->solid(last->object)) {
         return position;
     }

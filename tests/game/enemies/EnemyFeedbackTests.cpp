@@ -161,6 +161,9 @@ TEST_CASE("enemy sounds distinguish tier hit count and close versus far damage",
     CHECK(feedback.sound({}).empty());
     const std::array temple{LevelEnemy{13, 12, "EGRUNT"}};
     CHECK(feedback.sound(temple) == "S_EGRUNT2DIEFAR");
+    // A fall's kill cries nothing (damage_enemy's play_effects 0).
+    feedback.quiet = true;
+    CHECK(feedback.sound(temple).empty());
 }
 
 TEST_CASE("enemy impact and death skins retain elemental and nonflesh distinctions",

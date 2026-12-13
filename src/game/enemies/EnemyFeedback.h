@@ -26,8 +26,9 @@ struct EnemyFeedback {
     f32 yaw = 0;
     f32 halfHeight = 0;
     s32 enemy = -1;
-    u64 instance = 0; ///< captured before the source slot can be recycled
+    u64 instance = 0;        ///< captured before the source slot can be recycled
     f32 remainingHealth = 0; ///< captured at this hit, before later hits or slot reuse
+    bool quiet = false;      ///< a death without its cry (damage_enemy's play_effects 0)
     bool operator==(const EnemyFeedback&) const = default;
 
     std::string sound(std::span<const LevelEnemy> roster, s32 bossType = -1) const;

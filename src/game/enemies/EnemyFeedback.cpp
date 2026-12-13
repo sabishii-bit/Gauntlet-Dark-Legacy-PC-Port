@@ -86,7 +86,7 @@ EnemyFeedback::meleeSound(s32 kind, s32 tier, std::span<const LevelEnemy> roster
 }
 
 std::string EnemyFeedback::sound(std::span<const LevelEnemy> roster, s32 bossType) const {
-    if (kind < 0 || kind >= kSwarmKindCount) {
+    if (quiet || kind < 0 || kind >= kSwarmKindCount) {
         return {};
     }
     const auto row = std::ranges::find(roster, kind, &LevelEnemy::kind);

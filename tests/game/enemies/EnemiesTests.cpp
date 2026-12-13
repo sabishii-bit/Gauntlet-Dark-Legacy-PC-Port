@@ -4594,4 +4594,281 @@ TEST_CASE("one of the swarm keeps a wait for the world's effects that a hit over
     }
 }
 
+/** A one-triangle grunt with a stance, a walk, its hits and a death of twenty frames: enough to
+ * stand, walk, be knocked back and die. */
+std::filesystem::path gruntArchive() {
+    const auto root = test::scratchDirectory("grunt-enemy");
+    const auto dir = root / "MONSTERS/GRU";
+    std::filesystem::create_directories(dir);
+    writeTextFile(dir / "body.obj",
+                  "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nusemtl tex0\nf 1//1 2//1 3//1\n");
+    writeTextFile(dir / "objects.json", R"({"objects":[
+        {"index":0,"name":"BODY","file":"body.obj","meshTriangles":1}]})");
+    writeFile(dir / "skin.png", test::kTinyPng);
+    writeTextFile(dir / "textures.json", R"({"bitmaps":[
+        {"index":0,"name":"SKIN","file":"skin.png","width":2,"height":2}]})");
+    test::convertModelFixture(dir);
+    writeTextFile(dir / "animations.json", R"({"trees":[{"name":"GRU1",
+        "nodes":[{"name":"BODY","object":"BODY","parent":-1,"position":[0,0,0]}],
+        "sequences":[{"name":"READY","frames":13,"frameRate":30,"repeats":true},
+                     {"name":"WALK","frames":13,"frameRate":30,"repeats":true},
+                     {"name":"RUN","frames":13,"frameRate":30,"repeats":true},
+                     {"name":"HIT1","frames":10,"frameRate":30},
+                     {"name":"HIT2","frames":10,"frameRate":30},
+                     {"name":"DEATH","frames":20,"frameRate":30}]}]})");
+    return root;
+}
+
+/** A floor across x -30..30 from z `start` to `end` at `height`, of `flags`. */
+void addEnemyFloor(std::vector<CollisionTriangle>& triangles, f32 start, f32 end, f32 height,
+                   u32 flags = 6) {
+    const Vec3 up{0, 1, 0};
+    for (auto face : {triangle({-30, height, start}, {30, height, start}, {30, height, end}, up),
+                      triangle({-30, height, start}, {30, height, end}, {-30, height, end}, up)}) {
+        face.objectFlags = flags;
+        triangles.push_back(face);
+    }
+}
+
+/** A grunt of `gruntArchive` placed on `collision` at `at`, knocked along +z by a blow that
+ * throws it down (a push of twenty), from player 0. */
+struct KnockedGrunt {
+    test::FakeRenderDevice device;
+    Enemies enemies;
+    s32 id = -1;
+
+    KnockedGrunt(const WorldCollision& collision, const Vec3& at, bool knocked = true) {
+        enemies.open(device, gruntArchive(), &collision, 1, {}, 1);
+        REQUIRE(enemies.loadKind(kGruntKind));
+        const auto spawned = enemies.spawn(
+            {.kind = kGruntKind, .algorithm = kSeekWay, .position = at, .placed = true}, {});
+        REQUIRE(spawned);
+        id = *spawned;
+        REQUIRE(enemies.positionOf(id).y == at.y);
+        if (knocked) {
+            EnemyHit hit;
+            hit.damage = 1;
+            hit.flags = EnemyHit::kKnockDown;
+            hit.direction = {0, 0, 1};
+            hit.player = 0;
+            enemies.hurt(id, hit);
+        }
+    }
+};
+
+TEST_CASE("a knocked-back enemy falls off a ledge and dies past a drop of five",
+          "[game][enemies][enemy-fall]") {
+    // fn_80045C30: a body pushed (pushmag2 >= 0.01, 0x80346878) whose probe finds no floor heads
+    // for a thousand under the world's lowest point (0x80346890); do_enemy_collide's gravity kills
+    // it past a drop of five (0x80346880) with damage_enemy(99999, nobody, play_effects 0) and
+    // lowers it no faster than sixteen a second (0x80346860), through its death too.
+    const bool floorBelow = GENERATE(true, false);
+    CAPTURE(floorBelow);
+    std::vector<CollisionTriangle> triangles;
+    addEnemyFloor(triangles, -30, 0, 0);
+    if (floorBelow) {
+        addEnemyFloor(triangles, 0, 30, -8); // out of the probe's window, eight down
+    }
+    WorldCollision collision;
+    collision.build(triangles);
+    KnockedGrunt grunt(collision, {0, 0, -1});
+    Enemies& enemies = grunt.enemies;
+    static_cast<void>(enemies.takeFeedback());
+    enemies.update(kTicks, kStep, {});
+    REQUIRE(enemies.dying(grunt.id));
+    CHECK(enemies.positionOf(grunt.id).y == Approx(-16.0f / 30.0f));
+    const auto losses = enemies.takeLosses();
+    CHECK(std::ranges::none_of(losses, [](const EnemyLoss& loss) { return loss.killed; }));
+    const auto feedback = enemies.takeFeedback();
+    REQUIRE(feedback.size() == 1);
+    CHECK(feedback[0].killed);
+    CHECK(feedback[0].quiet);
+    // Still carried on by its push, it goes on falling as it dies, onto the floor eight down
+    // once that comes into its probe's window.
+    s32 falls = 0;
+    f32 last = enemies.positionOf(grunt.id).y;
+    f32 along = enemies.positionOf(grunt.id).z;
+    for (s32 frame = 0; frame < 60 && enemies.count() > 0; ++frame) {
+        enemies.update(kTicks, kStep, {});
+        if (enemies.count() == 0) {
+            break;
+        }
+        along = enemies.positionOf(grunt.id).z;
+        const f32 y = enemies.positionOf(grunt.id).y;
+        CAPTURE(frame, y);
+        if (floorBelow && last <= -8.0f + 16.0f / 30.0f) {
+            CHECK(y == Approx(-8.0f));
+        } else {
+            CHECK(last - y == Approx(16.0f / 30.0f));
+            ++falls;
+        }
+        last = y;
+    }
+    CHECK(falls >= 10);
+    CHECK(enemies.count() == 0);
+    // Its push dies away by a fifth a frame as it dies (enemy.c 5391), carrying it a push's
+    // worth, 20/30 over one less four fifths, past where it was struck.
+    CHECK(along < -1.0f + 20.0f / 30.0f / (1.0f - 0.8f));
+}
+
+TEST_CASE("a knocked-back enemy over a lower floor within its tolerance sinks to it and lives",
+          "[game][enemies][enemy-fall]") {
+    // A floor 2.5 down is found and within fn_80045C30's tolerance: the body steps down as one
+    // walking does, sinking at sixteen a second.
+    std::vector<CollisionTriangle> triangles;
+    addEnemyFloor(triangles, -30, 0, 0);
+    addEnemyFloor(triangles, 0, 30, -2.5f);
+    WorldCollision collision;
+    collision.build(triangles);
+    KnockedGrunt grunt(collision, {0, 0, -1});
+    Enemies& enemies = grunt.enemies;
+    std::vector<f32> drops;
+    f32 last = 0;
+    for (s32 frame = 0; frame < 30; ++frame) {
+        enemies.update(kTicks, kStep, {});
+        const f32 y = enemies.positionOf(grunt.id).y;
+        if (y != last) {
+            drops.push_back(last - y);
+        }
+        last = y;
+    }
+    CAPTURE(drops);
+    CHECK(enemies.alive(grunt.id));
+    CHECK(last == Approx(-2.5f));
+    REQUIRE(drops.size() == 5);
+    for (usize i = 0; i < 4; ++i) {
+        CHECK(drops[i] == Approx(16.0f / 30.0f));
+    }
+}
+
+TEST_CASE("a walking enemy stops at a ledge a knocked one would fall from",
+          "[game][enemies][enemy-fall]") {
+    // Unpushed, fn_80045C30 stops the step along the ground where it finds no floor.
+    std::vector<CollisionTriangle> triangles;
+    addEnemyFloor(triangles, -30, 0, 0);
+    WorldCollision collision;
+    collision.build(triangles);
+    KnockedGrunt grunt(collision, {0, 0, -6}, false);
+    const std::array players{playerAt({0, -8, 10})};
+    for (s32 frame = 0; frame < 120; ++frame) {
+        grunt.enemies.update(kTicks, kStep, players);
+    }
+    const Vec3 at = grunt.enemies.positionOf(grunt.id);
+    CAPTURE(at.y, at.z);
+    CHECK(grunt.enemies.alive(grunt.id));
+    CHECK(at.y == 0.0f);
+    CHECK(at.z > -3.0f);
+    CHECK(at.z < 0.0f);
+}
+
+TEST_CASE("an enemy walking down a step sinks to the lower floor at sixteen a second",
+          "[game][enemies][enemy-fall]") {
+    std::vector<CollisionTriangle> triangles;
+    addEnemyFloor(triangles, -30, 0, 0);
+    addEnemyFloor(triangles, 0, 30, -2);
+    WorldCollision collision;
+    collision.build(triangles);
+    KnockedGrunt grunt(collision, {0, 0, -3}, false);
+    const std::array players{playerAt({0, -2, 12})};
+    std::vector<f32> drops;
+    f32 last = 0;
+    for (s32 frame = 0; frame < 90; ++frame) {
+        grunt.enemies.update(kTicks, kStep, players);
+        const f32 y = grunt.enemies.positionOf(grunt.id).y;
+        if (y != last) {
+            drops.push_back(last - y);
+        }
+        last = y;
+    }
+    CAPTURE(drops);
+    CHECK(last == Approx(-2.0f));
+    REQUIRE(drops.size() == 4);
+    for (usize i = 0; i < 3; ++i) {
+        CHECK(drops[i] == Approx(16.0f / 30.0f));
+    }
+}
+
+TEST_CASE("a knocked-back enemy is lifted onto a floor beyond its tolerance unless a wall stops it",
+          "[game][enemies][enemy-fall]") {
+    // fn_80045C30 sets a pushed body's floor to what its probe found beyond the tolerance, and
+    // do_enemy_collide's gravity rises to it at once: a floor-only ledge five up is stepped onto.
+    // A wall-faced riser stops the step first, and a stopped body feels the floor under itself.
+    const bool walled = GENERATE(false, true);
+    CAPTURE(walled);
+    std::vector<CollisionTriangle> triangles;
+    addEnemyFloor(triangles, -30, 0, 0);
+    addEnemyFloor(triangles, 0, 30, 5, 0x4);
+    if (walled) {
+        triangles.push_back(triangle({-30, 0, 0}, {30, 5, 0}, {-30, 5, 0}, {0, 0, -1}));
+        triangles.push_back(triangle({-30, 0, 0}, {30, 0, 0}, {30, 5, 0}, {0, 0, -1}));
+    }
+    WorldCollision collision;
+    collision.build(triangles);
+    KnockedGrunt grunt(collision, {0, 0, -2});
+    grunt.enemies.update(kTicks, kStep, {});
+    const Vec3 at = grunt.enemies.positionOf(grunt.id);
+    CAPTURE(at.y, at.z);
+    CHECK(grunt.enemies.alive(grunt.id));
+    CHECK(at.y == (walled ? 0.0f : 5.0f));
+}
+
+TEST_CASE("a still enemy whose floor goes from under it stays where it stands",
+          "[game][enemies][enemy-fall]") {
+    // do_enemy_collide skips to its gravity for a body that has not moved on a floor that does
+    // not, and that gravity takes it toward the height it last stood at.
+    std::vector<CollisionTriangle> triangles;
+    addEnemyFloor(triangles, -30, 30, 0);
+    WorldCollision collision;
+    collision.build(triangles);
+    KnockedGrunt grunt(collision, {0, 0, 0}, false);
+    collision.setSolid(0, false);
+    for (s32 frame = 0; frame < 30; ++frame) {
+        grunt.enemies.update(kTicks, kStep, {});
+    }
+    CHECK(grunt.enemies.alive(grunt.id));
+    CHECK(grunt.enemies.positionOf(grunt.id).y == 0.0f);
+}
+
+TEST_CASE("a grunt knocked off the Tree's branch falls to its death, one knocked along it lives",
+          "[game][enemies][enemy-fall][assets]") {
+    // D3's grunt 63 stands on a branch narrower than a grunt's knock-back carries it: thrown
+    // off it (headings in sixteenths of a turn, the branch's edge 1.5 to 2.5 off) its probe finds
+    // nothing under it and it dies as it goes over; thrown along it toward the trunk it lives.
+    const s32 sixteenth = GENERATE(0, 4, 8, 12, 6);
+    CAPTURE(sixteenth);
+    const auto root =
+        test::assetOrSkip("LEVELS/LEVELD3/WORLDS.PS2").parent_path().parent_path().parent_path();
+    test::FakeRenderDevice device;
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *catalog.byName("D3")));
+    const auto& instance = world.layout().itemInstances()[63];
+    REQUIRE(world.layout().itemInfos()[static_cast<usize>(instance.info)].name == "GRU");
+    Enemies enemies;
+    enemies.open(device, unpackedRoot(), &world.collision(), 1, {}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    const auto id = enemies.spawn(
+        {.kind = kGruntKind, .algorithm = kSeekWay, .position = instance.position, .placed = true},
+        {});
+    REQUIRE(id);
+    const f32 heading = static_cast<f32>(sixteenth) * std::numbers::pi_v<f32> / 8;
+    EnemyHit hit;
+    hit.damage = 1;
+    hit.flags = EnemyHit::kKnockDown;
+    hit.direction = {std::sin(heading), 0, std::cos(heading)};
+    hit.player = 0;
+    enemies.hurt(*id, hit);
+    const f32 start = enemies.positionOf(*id).y;
+    for (s32 frame = 0; frame < 15; ++frame) {
+        enemies.update(kTicks, kStep, {});
+    }
+    const bool thrownOff = sixteenth != 6;
+    CAPTURE(start, enemies.positionOf(*id).y);
+    CHECK(enemies.alive(*id) == !thrownOff);
+    if (!thrownOff) {
+        CHECK(enemies.positionOf(*id).y == Approx(start).margin(0.6f));
+    }
+}
+
 } // namespace
