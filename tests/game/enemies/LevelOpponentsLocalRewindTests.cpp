@@ -521,8 +521,8 @@ TEST_CASE("native opponent digest bytes stay pinned after the replay script and 
     // them, so that a moved digest names the child that moved it.
     test::checkPinnedDigests("LevelOpponents", test::liveDigest(opponents, resources),
                              test::savedDigest(opponents, *saved, resources),
-                             "3f4347ff31479aae750bb8617e3cb9b1c5cbf7f65a0fe565b4d33bcad3184bff",
-                             "c3a1fb8a4ce4857925c7e922a1acb88ebdb13b489b77a6c9eb5b77ade4203ef8");
+                             "d10de1d42a107cbac47b1bf54e0d21dd6c559c5e016ece97e63641928dc96c6f",
+                             "e6871be4a42775198ec7f24b3149f26a2814cb7f816373aae62dd10cf1e9fe87");
     test::checkPinnedDigests("LevelOpponents' follow-up", followupDigest(opponents),
                              followupDigest(opponents, *saved),
                              "f1769a112bec90a097c6912cccd388f9babe8ef28853f7d3685c53d4c634017f",
@@ -533,8 +533,8 @@ TEST_CASE("native opponent digest bytes stay pinned after the replay script and 
                              "7a4d103ae4a34a8b4b912050b9728b0d39aa0ec71614be24c277729f103333a6");
     test::checkPinnedDigests("Enemies", test::liveDigest(opponents.enemies(), resources),
                              test::savedDigest(opponents.enemies(), *enemies, resources),
-                             "543cf5641222ba4c1dc164cbc14ba2b708b712b9d0f156ab05477de23218250f",
-                             "70e7b278d5b4283c9aaa3b7f295db4c59e4e1743563ad4af936675bd1bee16e9");
+                             "2c431699df76ae3a8bef65a075338a902b39f34f9861486888cd13c5f1cd080c",
+                             "521fa82c18e37ac7f95e31b570bf57c683721e8f0439d96cb75729408441b534");
     test::checkPinnedDigests("PlacedEnemies", test::liveDigest(opponents.placements(), resources),
                              test::savedDigest(opponents.placements(), placements, resources),
                              "8056e05755aa6a463453a173150cc2ae7e2d855d0ee262daf0e7f541487b3f98",

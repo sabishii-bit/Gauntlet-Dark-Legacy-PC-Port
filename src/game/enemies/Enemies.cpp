@@ -77,7 +77,7 @@ void visitNativeState(NativeStateDigest& digest, const Enemies::BodyState::Floor
     digest.fields<2>(value);
 }
 void visitNativeState(NativeStateDigest& digest, const Enemies::BodyState& value) {
-    digest.fields<59>(value);
+    digest.fields<60>(value);
 }
 
 namespace {
@@ -114,6 +114,9 @@ constexpr f32 kStopped = 0.01f;   ///< a step that gets less than this is a dead
  * 0x80346878) goes on past where a walking one stops (fn_80045C30). */
 constexpr f32 kPushedMagnitude = 0.01f;
 constexpr f32 kWallTurn = 0.001f; ///< how far short of its step the walls leave a turned one
+/** How far a step's floor probe reaches below the body's half height (FloorCollide's
+ * -hht - 5.0, 0x80346870). */
+constexpr f32 kFloorProbeDrop = 5.0f;
 /** With no floor in its probe's window, a pushed body heads for this far under the world's
  * lowest point (lbl_80344880 - 1000.0, 0x80346890). */
 constexpr f32 kBottomlessDepth = 1000.0f;
@@ -128,6 +131,12 @@ constexpr f32 kSinkSpeed = 16.0f;
 constexpr f32 kFrameSink = kSinkSpeed / 30.0f;
 /** How near its floor a presented endpoint counts as standing on it. */
 constexpr f32 kPresentedContact = 0.1f;
+
+/** Whether a floor a body holds to moves: do_enemy_collide reads its 0x1000. */
+Enemies::Footing footingOn(const FloorHit& floor) {
+    return (floor.objectFlags & WorldObject::kAnimated) != 0 ? Enemies::Footing::Moving
+                                                             : Enemies::Footing::Still;
+}
 
 // fn_8005F0F4 lets an overlapping body leave an item. Cylinders use the radial
 // dot product; boxes only do so when neither local axis is moving farther inside.
@@ -1037,6 +1046,15 @@ std::optional<s32> Enemies::spawn(const EnemySpawn& spawn, std::span<const Enemy
     enemy.position = where;
     enemy.birthPosition = where;
     rememberFloor(enemy);
+    // floor_wobj starts empty (enemy.c 6963), and a still body's first do_enemy_collide fills it
+    // from under its feet before anything can push it.
+    enemy.footing = Footing::None;
+    if (m_collision != nullptr) {
+        const StepSupport standing = stepSupport(enemy, where, where);
+        if (standing.verdict == StepSupport::Verdict::Held) {
+            enemy.footing = footingOn(*standing.floor);
+        }
+    }
     enemy.yaw = yaw;
     enemy.mind.heading = yaw;
     enemy.mind.headingBefore = yaw;
@@ -1840,8 +1858,16 @@ std::optional<FloorHit> Enemies::stepFloor(const Enemy& enemy, const Vec3& from,
     return support.verdict == StepSupport::Verdict::Held ? support.floor : std::nullopt;
 }
 
-Enemies::StepSupport Enemies::stepSupport(const Enemy& enemy, const Vec3& from,
-                                          const Vec3& to) const {
+std::optional<FloorHit> Enemies::sphereFloor(const Enemy& enemy, const Vec3& at) const {
+    // FloorCollide(at, sphere 0.5 x rad, from hht above to hht + 5 below, useExtra 0): the
+    // contact nearest the sweep's top, a ledge's edge within the sphere on any side of it.
+    return m_collision->floorUnder(at + Vec3{0, enemy.reach, 0}, 2 * enemy.reach + kFloorProbeDrop,
+                                   0.5f * enemy.radius, WorldCollision::Prober::Other,
+                                   WorldCollision::FloorRank::NearestStart);
+}
+
+Enemies::StepSupport Enemies::stepSupport(const Enemy& enemy, const Vec3& from, const Vec3& to,
+                                          FloorProbe method) const {
     using Verdict = StepSupport::Verdict;
     // do_enemy_collide / fn_80045C30 (80045488 / 80045C30) probe from the
     // collision centre + 2, then reject excessive floor deltas separately.
@@ -1863,11 +1889,15 @@ Enemies::StepSupport Enemies::stepSupport(const Enemy& enemy, const Vec3& from,
         }
     }
     const auto probe = [&](const Vec3& at) {
+        if (method == FloorProbe::Sphere) {
+            return sphereFloor(enemy, at);
+        }
         // Forward-only footprint support cannot hold a body walking away from
         // a ledge on the surface behind it.
-        return distance > 0.0001f ? m_collision->floorAhead(at, step, enemy.reach, enemy.reach + 5,
-                                                            0.5f * enemy.radius)
-                                  : m_collision->floorAt(at, enemy.reach, enemy.reach + 5);
+        return distance > 0.0001f
+                   ? m_collision->floorAhead(at, step, enemy.reach, enemy.reach + kFloorProbeDrop,
+                                             0.5f * enemy.radius)
+                   : m_collision->floorAt(at, enemy.reach, enemy.reach + kFloorProbeDrop);
     };
     const Vec3 ahead = distance > 0.0001f ? step * (enemy.radius / distance) : Vec3{0};
     const auto floor = probe(to + offset + ahead);
@@ -1890,27 +1920,51 @@ Enemies::StepSupport Enemies::stepSupport(const Enemy& enemy, const Vec3& from,
 
 Enemies::Travel Enemies::travel(const Enemy& enemy, const Vec3& from, const Vec3& to) const {
     if (m_collision == nullptr) {
-        return {to, std::nullopt};
+        return {to, std::nullopt, std::nullopt};
     }
     using Verdict = StepSupport::Verdict;
     const Vec3 offset = to - from;
     const auto steps =
         std::max(1, static_cast<s32>(std::ceil(glm::length(offset) / (0.5f * enemy.radius))));
     const Vec3 stride = offset / static_cast<f32>(steps);
+    const Vec3 probeHeight{0, enemyKind(enemy.kind).collisionHeight + 2, 0};
     // fn_80045C30: a pushed body goes on past what stops a walking one, toward the floor its probe
     // found beyond its tolerance or, finding none, toward the world's bottom.
     const bool pushed = enemy.pushMagnitude >= kPushedMagnitude;
-    const auto carries = [&](const StepSupport& support) {
-        return pushed &&
-               (support.verdict == Verdict::Beyond || support.verdict == Verdict::Missing);
+    const auto overEdge = [](const StepSupport& support) {
+        return support.verdict == Verdict::Beyond || support.verdict == Verdict::Missing;
     };
+    // Whether it goes over is fn_80045C30's own probe's call: FloorCollide's sphere still holds it
+    // while a ledge's edge lies within half its radius of the probe point, on any side of it,
+    // where the footprint lets go of an edge once it lies behind.
+    const auto judge = [&](const Vec3& start, const Vec3& end) {
+        const StepSupport support = stepSupport(enemy, start, end);
+        return pushed && overEdge(support) ? stepSupport(enemy, start, end, FloorProbe::Sphere)
+                                           : support;
+    };
+    // do_enemy_collide lets it go over only from a floor that does not move (floor_wobj without
+    // 0x1000). From a moving floor, or none yet, it stops along the ground and takes the floor
+    // under its centre, keeping fn_80045C30's floor when it finds none there.
+    const bool carriable = pushed && enemy.footing == Footing::Still;
     Vec3 position = from;
     std::optional<f32> floor;
+    std::optional<FloorHit> held;
+    const auto halt = [&](const StepSupport& support) {
+        if (!pushed || !overEdge(support)) {
+            return;
+        }
+        if (const auto under = sphereFloor(enemy, position + probeHeight)) {
+            floor = under->y;
+        } else {
+            floor = support.floor ? support.floor->y : m_collision->lowest() - kBottomlessDepth;
+        }
+    };
     for (s32 i = 0; i < steps; ++i) {
         const Vec3 wanted = position + stride;
-        const StepSupport support = stepSupport(enemy, position, wanted);
-        const bool held = support.verdict == Verdict::Held;
-        if (!held && !carries(support)) {
+        const StepSupport support = judge(position, wanted);
+        const bool steady = support.verdict == Verdict::Held;
+        if (!steady && !(carriable && overEdge(support))) {
+            halt(support);
             break;
         }
         // do_enemy_collide initially probes at 1.5 * rad, but fn_80045C30 resolves
@@ -1920,27 +1974,33 @@ Enemies::Travel Enemies::travel(const Enemy& enemy, const Vec3& from, const Vec3
         // A carried body's walls stand on its own height: the floor it heads for
         // does not lift them over a riser between.
         const f32 wallY =
-            (held ? std::max(position.y, support.floor->y) : position.y) + kWallHeight;
+            (steady ? std::max(position.y, support.floor->y) : position.y) + kWallHeight;
         const Vec3 next = m_collision->sweepWalls(position, wanted, enemy.radius, wallY, wallY);
-        // The floor is felt along what the walls leave of the step, as fn_80045C30 follows
-        // do_enemy_collide's walls; a pushed body they turn or stop feels it under itself, its
-        // probe no longer reaching on to what lies beyond the wall.
+        // The floor is felt along what the walls leave of the step. A pushed body they turn or stop
+        // feels it under itself instead: fn_80045C30 probes a radius on along the slid step, but
+        // there the walls are a sphere of 1.5 x rad, which keeps that probe short of the wall,
+        // where behind this slice of the body's radius it would reach over a wall-faced riser onto
+        // the ledge above. A body slid along a wall toward a drop goes over a little later so.
         const bool turned = flatDistance(next, wanted) > kWallTurn;
-        const StepSupport landing =
-            pushed && turned ? stepSupport(enemy, next, next) : stepSupport(enemy, position, next);
+        const StepSupport landing = pushed && turned ? judge(next, next) : judge(position, next);
         if (landing.verdict == Verdict::Held) {
             floor = landing.floor->y;
-        } else if (carries(landing)) {
+            held = landing.floor;
+        } else if (carriable && overEdge(landing)) {
             floor = landing.floor ? landing.floor->y : m_collision->lowest() - kBottomlessDepth;
         } else {
+            halt(landing);
             break;
         }
         position = {next.x, position.y, next.z};
     }
-    return {position, floor};
+    return {position, floor, held};
 }
 
 Vec3 Enemies::settle(Enemy& enemy, s32 slot, const Travel& travelled, f32 seconds) {
+    if (travelled.held) {
+        enemy.footing = footingOn(*travelled.held);
+    }
     Vec3 out = travelled.position;
     if (!travelled.floor) {
         return out;

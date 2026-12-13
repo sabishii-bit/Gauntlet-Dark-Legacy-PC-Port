@@ -519,6 +519,9 @@ public:
 
     enum class State : u8 { Inactive, Active, Asleep, Dying };
     enum class Birth : u8 { Brood, Placement, Patrol };
+    /** What a body's last held step stood on (floor_wobj): nothing yet, a floor that does not
+     * move, or one flagged to move (0x1000). */
+    enum class Footing : u8 { None, Still, Moving };
 
     /** Pointer-free native slot state shared with checkpoints, so a new AI,
      * contact or lifecycle field cannot silently disappear from capture. */
@@ -551,6 +554,7 @@ public:
             friend void visitNativeState(NativeStateDigest& digest, const Floor& value);
         };
         std::optional<Floor> floor;
+        Footing footing = Footing::None;
         f32 yaw = 0.0f; ///< the way the body faces
         MindMemory mind;
         Vec3 push{0.0f, 0.0f, 0.0f};
@@ -678,12 +682,20 @@ private:
     struct Travel {
         Vec3 position{0.0f};
         std::optional<f32> floor;
+        std::optional<FloorHit> held; ///< what its last held step stood on (floor_wobj)
     };
+    /** How a step feels for its floor: the port's footprint, which takes a floor's edge only
+     * ahead of the probe point, or FloorCollide's own sphere (half the radius, the contact
+     * nearest the sweep's top), which takes one on any side. */
+    enum class FloorProbe : u8 { Footprint, Sphere };
     Travel travel(const Enemy& enemy, const Vec3& from, const Vec3& to) const;
-    StepSupport stepSupport(const Enemy& enemy, const Vec3& from, const Vec3& to) const;
+    StepSupport stepSupport(const Enemy& enemy, const Vec3& from, const Vec3& to,
+                            FloorProbe method = FloorProbe::Footprint) const;
+    std::optional<FloorHit> sphereFloor(const Enemy& enemy, const Vec3& at) const;
     std::optional<FloorHit> stepFloor(const Enemy& enemy, const Vec3& from, const Vec3& to) const;
     /** do_enemy_collide's gravity: the body rises to the floor its step found at once and sinks
-     * to it at sixteen a second; a floor more than five under it kills it. */
+     * to it at sixteen a second; a floor more than five under it kills it. It also keeps what
+     * the step held to (floor_wobj). */
     Vec3 settle(Enemy& enemy, s32 slot, const Travel& travelled, f32 seconds);
     bool probeClear(const Enemy& enemy, const Vec3& at, std::span<const Obstacle> obstacles,
                     s32 self) const;

@@ -4637,11 +4637,12 @@ struct KnockedGrunt {
     Enemies enemies;
     s32 id = -1;
 
-    KnockedGrunt(const WorldCollision& collision, const Vec3& at, bool knocked = true) {
+    KnockedGrunt(const WorldCollision& collision, const Vec3& at, bool knocked = true,
+                 s32 algorithm = kSeekWay) {
         enemies.open(device, gruntArchive(), &collision, 1, {}, 1);
         REQUIRE(enemies.loadKind(kGruntKind));
         const auto spawned = enemies.spawn(
-            {.kind = kGruntKind, .algorithm = kSeekWay, .position = at, .placed = true}, {});
+            {.kind = kGruntKind, .algorithm = algorithm, .position = at, .placed = true}, {});
         REQUIRE(spawned);
         id = *spawned;
         REQUIRE(enemies.positionOf(id).y == at.y);
@@ -4743,7 +4744,8 @@ TEST_CASE("a knocked-back enemy over a lower floor within its tolerance sinks to
 
 TEST_CASE("a walking enemy stops at a ledge a knocked one would fall from",
           "[game][enemies][enemy-fall]") {
-    // Unpushed, fn_80045C30 stops the step along the ground where it finds no floor.
+    // Unpushed, fn_80045C30 stops the step along the ground where it finds no floor. A guard:
+    // walking bodies stopped there before knocked ones went over.
     std::vector<CollisionTriangle> triangles;
     addEnemyFloor(triangles, -30, 0, 0);
     WorldCollision collision;
@@ -4812,10 +4814,95 @@ TEST_CASE("a knocked-back enemy is lifted onto a floor beyond its tolerance unle
     CHECK(at.y == (walled ? 0.0f : 5.0f));
 }
 
+TEST_CASE("a knocked-back enemy stops at the edge of a moving floor and stands on it",
+          "[game][enemies][enemy-fall]") {
+    // do_enemy_collide carries a body fn_80045C30 lets go on only from a floor that does not move
+    // (floor_wobj without 0x1000): from a lift's deck, raised four over the void, it stops the
+    // body along the ground and takes the floor under its centre. The same deck standing still
+    // lets it go over to its death.
+    const bool moving = GENERATE(true, false);
+    CAPTURE(moving);
+    constexpr s32 kDeck = 3;
+    constexpr f32 kRaised = 4.0f;
+    std::vector<CollisionTriangle> triangles;
+    addEnemyFloor(triangles, -30, 0, moving ? 0.0f : kRaised,
+                  moving ? 0x6U | WorldObject::kAnimated : 0x6U);
+    for (CollisionTriangle& face : triangles) {
+        face.object = kDeck;
+    }
+    WorldCollision collision;
+    collision.build(triangles);
+    if (moving) {
+        const std::array<s32, 1> deck{kDeck};
+        collision.setMovingObjects(deck);
+        collision.setObjectTransform(kDeck, glm::translate(Mat4{1}, Vec3{0, kRaised, 0}));
+    }
+    KnockedGrunt grunt(collision, {0, kRaised, -1}, true, kThrowWay);
+    for (s32 frame = 0; frame < 30; ++frame) {
+        grunt.enemies.update(kTicks, kStep, {});
+    }
+    CHECK(grunt.enemies.alive(grunt.id) == moving);
+    if (moving) {
+        const Vec3 at = grunt.enemies.positionOf(grunt.id);
+        CAPTURE(at.y, at.z);
+        CHECK(at.y == Approx(kRaised));
+        CHECK(at.z < 0.0f);
+    }
+}
+
+TEST_CASE("a knocked-back enemy whose probe still meets a ledge's edge behind it stays on the "
+          "ledge",
+          "[game][enemies][enemy-fall]") {
+    // fn_80045C30 probes a radius beyond the step's end with FloorCollide's sphere of half the
+    // radius, which meets a ledge's edge on any side of the probe point. A push that runs out with
+    // the probe point 0.4 x rad past an edge over the void leaves the body standing on the ledge;
+    // one that runs out with it 0.6 x rad past carries it over to its death.
+    const f32 past = GENERATE(0.4f, 0.6f);
+    CAPTURE(past);
+    const f32 radius = enemyKind(kGruntKind).radius;
+    constexpr f32 kStart = -20.0f;
+    constexpr s32 kFrames = 60;
+    // How far the knock carries a grunt that stands its ground, on open ground.
+    f32 carried = 0;
+    {
+        std::vector<CollisionTriangle> open;
+        addEnemyFloor(open, -30, 30, 0);
+        WorldCollision collision;
+        collision.build(open);
+        KnockedGrunt grunt(collision, {0, 0, kStart}, true, kThrowWay);
+        for (s32 frame = 0; frame < kFrames; ++frame) {
+            grunt.enemies.update(kTicks, kStep, {});
+        }
+        REQUIRE(grunt.enemies.alive(grunt.id));
+        carried = grunt.enemies.positionOf(grunt.id).z - kStart;
+    }
+    REQUIRE(carried > radius);
+    const f32 edge = kStart + carried + radius - past * radius;
+    std::vector<CollisionTriangle> triangles;
+    addEnemyFloor(triangles, -30, edge, 0);
+    WorldCollision collision;
+    collision.build(triangles);
+    KnockedGrunt grunt(collision, {0, 0, kStart}, true, kThrowWay);
+    for (s32 frame = 0; frame < kFrames; ++frame) {
+        grunt.enemies.update(kTicks, kStep, {});
+    }
+    const bool held = past < 0.5f;
+    CHECK(grunt.enemies.alive(grunt.id) == held);
+    if (held) {
+        // It stands on the ledge with its probe point past the edge, where the footprint alone
+        // lets go. (The push's last hundredths, under pushmag2's 0.01, walk and stop short.)
+        const Vec3 at = grunt.enemies.positionOf(grunt.id);
+        CAPTURE(at.z, edge);
+        CHECK(at.y == 0.0f);
+        CHECK(at.z + radius > edge);
+    }
+}
+
 TEST_CASE("a still enemy whose floor goes from under it stays where it stands",
           "[game][enemies][enemy-fall]") {
     // do_enemy_collide skips to its gravity for a body that has not moved on a floor that does
-    // not, and that gravity takes it toward the height it last stood at.
+    // not, and that gravity takes it toward the height it last stood at. A guard: a still body
+    // was never moved before either.
     std::vector<CollisionTriangle> triangles;
     addEnemyFloor(triangles, -30, 30, 0);
     WorldCollision collision;

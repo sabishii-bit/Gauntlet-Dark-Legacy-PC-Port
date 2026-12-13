@@ -294,6 +294,7 @@ TEST_CASE(
     changed([](auto& slot) { slot.hitWaits[Enemies::kHitOwners - 1] = 1.0f; });
     changed([](auto& slot) { slot.affinity = 2; });
     changed([](auto& slot) { slot.floor = Enemies::BodyState::Floor{2, {1, 3, 4}}; });
+    changed([](auto& slot) { slot.footing = Enemies::Footing::Moving; });
     changed([](auto& slot) { slot.deathSkin = "DEATHALT"; });
 
     const auto root = enemyDigestFixture();
@@ -371,7 +372,7 @@ TEST_CASE("enemy native digest bytes stay pinned for a seeded placed roster",
     // SHA-256 of the native digest of the swarm above, which netplay peers must hash alike: a
     // literal moves only when what is visited changes on purpose.
     constexpr std::string_view kDigest =
-        "3830c7b01e153c1fbca44cecf4c407b42f89c5955f94f59ff91d68186f0c9c67";
+        "fc9bab2bee4cc7c24b485d50f8540a63c1a923fa1986f1961cfab02d2106cedc";
     CHECK(test::hexBytes(pool.digest()) == kDigest);
 }
 
@@ -390,7 +391,7 @@ TEST_CASE("enemy native digest bytes stay pinned after the chase script and what
     // which netplay peers must hash alike: a literal moves only when what is visited changes on
     // purpose.
     test::checkPinnedDigests("Enemies", pool.digest(), pool.digest(saved),
-                             "a9a3c9a10ac5138aeb0ce06243df8fb9f99dedb6956249b829bf4705b6fdb912",
-                             "ab1389bc5bae84c10be9b2846259b54c965982497d9291f9a351315d40814e62");
+                             "a44f9a6ebee7a68806f026e2b41fa50df9bee838a6c039c719a9da4788e23241",
+                             "869cb202d2afafb3efd97a7b65f10a7b6e81c42c40048b90f0c6d3bb163ef3d2");
 }
 } // namespace
