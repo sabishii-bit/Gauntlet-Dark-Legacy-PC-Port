@@ -18,6 +18,16 @@ std::optional<WorldCollision> itemSupportWorld(const WorldLayout& layout,
 const WorldCollision* itemSupportAt(const Vec3& position, const WorldCollision* current,
                                     const WorldCollision* authored);
 
+/** Where AddItemSub sets an item placed at `authored` (0x800641A8-0x800641CC): a tenth above
+ * the floor FloorPos finds from four above to ten below at radius one, or, where it finds none,
+ * a tenth above the authored height, FloorPos answering a miss with the height it was given
+ * (0x8000D49C). */
+struct ItemRest {
+    f32 y = 0;
+    std::optional<FloorHit> floor; ///< what FloorPos found; none out of its reach
+};
+ItemRest itemRestAt(const WorldCollision& collision, const Vec3& authored);
+
 /** The same floor-local placement drives an item's figure and collision during gameplay
  * and camera-only updates. Collision flag 1 deliberately forbids floor placement. */
 class ItemSupport {

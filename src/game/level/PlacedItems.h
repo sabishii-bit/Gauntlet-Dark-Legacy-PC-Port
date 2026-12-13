@@ -400,6 +400,9 @@ private:
     /** Flies a thrown item `seconds` on. */
     void fly(Item& item, f32 seconds);
     static void restOnFloor(Item& item, const WorldCollision* collision, f32 lift);
+    /** AddItemSub for an item the level sets: at its rest height (itemRestAt), riding the
+     * moving floor it rests on; without a world it keeps its height. */
+    static void setOnFloor(Item& item, const WorldCollision* collision);
     std::vector<ArchiveMotion> m_motions;
     const WorldLayout* m_layout = nullptr;
     std::shared_ptr<const u8> m_checkpointBinding = std::make_shared<const u8>(0);

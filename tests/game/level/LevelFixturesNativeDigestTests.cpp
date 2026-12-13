@@ -517,7 +517,7 @@ TEST_CASE("fixture native digest bytes stay pinned for a bound coordinator",
     // SHA-256 of the native digest of the fixtures above, which netplay peers must hash alike: a
     // literal moves only when what is visited changes on purpose.
     constexpr std::string_view kDigest =
-        "5c9ac85316d653984c35575018b61c85719ee92067f0abd41dbfd2349302829c";
+        "8fcd10aceb75e729fcad914772407e570b1c9d3d9d718243a022d4befded8c6c";
     CHECK(test::hexBytes(liveHash(f.fixtures, f.resources)) == kDigest);
 }
 
@@ -620,24 +620,24 @@ TEST_CASE("fixture coordinator and child digest bytes stay pinned after a script
     // pins above hold its bytes.
     test::checkPinnedDigests("LevelFixtures", liveHash(fixtures, f.resources),
                              savedHash(fixtures, saved, f.resources),
-                             "0c334abfddf5570a184be7b4f5a786e25b3018518f3b7fa9a59ffdcb4fe420ef",
-                             "abf940e130f7b49b4b6a83514700c1343821de98371288b30e92cd8e3ad9dd78");
+                             "06f36872f44a6b0d77254f6a53ff2ed0a635d0f73c1853c5186594cee5267f79",
+                             "4e9722e6bb7055f7e4d8f9ccdf6a9912f9397e69175d2d5d751b255fcdafce53");
     test::checkPinnedDigests("Chests", liveHash(fixtures.chests(), f.resources),
                              savedHash(fixtures.chests(), chests, f.resources),
-                             "7acf81db02a35a922705af157f1e235debf05f28966b32b4fc8f3731340fefdd",
-                             "c19e3dc0252e0a012338a03f07856d985024795d9e4c3ce3a17a52bb3b1e9ef9");
+                             "f9223ac57267c7a9c42d5b0bec84e7413faf87067d230534d08d670b7826400f",
+                             "42dea431e2a851e94dc4b459b01cbc9cfd742b732e80c9731e9c62d6def9abde");
     test::checkPinnedDigests("LockedGates", liveHash(fixtures.gates(), f.resources),
                              savedHash(fixtures.gates(), gates, f.resources),
-                             "c172ce007f2c3926801ee018c558c878cf1bdbde27f83d0b253f72854388c931",
-                             "1e1596602be6669d4cdd0a43ce3897290697bcef2b36703077aa58326508d8cd");
+                             "e812c7a61cd28af644075d784e37a61436e7c3b538c5296e0faa51586fe58979",
+                             "a6c629591e472e9007caf8ea51bb1fc1d4d25544ab745087b944e27065ba1e8d");
     test::checkPinnedDigests("Traps", liveHash(fixtures.traps(), f.resources),
                              savedHash(fixtures.traps(), traps, f.resources),
-                             "691b9e01e777a878a51648110009892140120301875fbbec2f85f63fafbcf1b7",
-                             "5e2c631b70b7939b191801881dfa6bcfa3934820692c9709f719fa2e9d92818f");
+                             "1f60c8a6fe1b1e576cd4dfc04d80d1f4fd878cfb02d76d36f79821363ce8e3eb",
+                             "7a9f33495a01a87f6b9d7cc5786bca19bdf3420b86a00e6261ac8f8828984446");
     test::checkPinnedDigests("Breakables", liveHash(fixtures.barrels(), f.resources),
                              savedHash(fixtures.barrels(), barrels, f.resources),
-                             "466fac1641504067308b6b27399f712208d682a41ae5d84832fc86c6118fc1f6",
-                             "f86a6a076d0b2ee4601d1fcca36d3d50e5ad9877b6dacb372a8063ade6a75641");
+                             "c2c2e14bde8d81726eec922c19a4520d14ea71403c551cf1935c11a2e7dfde32",
+                             "3053e6d2f7466f024a47600a88baa9f6b937314b66d167f7baf478d5cde172d9");
     test::checkPinnedDigests("SafeRocks", liveHash(fixtures.safeRocks(), f.resources),
                              savedHash(fixtures.safeRocks(), rocks, f.resources),
                              "a847aa4b3f32765cd439769cd871b935afd4f54f93124df913b913baa6deb6bf",

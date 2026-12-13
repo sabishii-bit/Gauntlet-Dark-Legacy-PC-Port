@@ -90,11 +90,12 @@ public:
 
     static constexpr f32 kFloorLift = 0.1f;
 
-    /** Stands the figure `name` of `items` (which must outlive it) where `instance` is, on
-     * the floor the collision finds; false when the archive has no such figure, in which
-     * case the item still has its place and its obstacle. Explicit texture lenders
-     * support decoded native archives; they must outlive the figure. An empty list
-     * preserves the ordinary archive-local binding behavior. */
+    /** Stands the figure `name` of `items` (which must outlive it) where `instance` is, at
+     * AddItemSub's height in the collision (itemRestAt), or at the authored height without
+     * one; false when the archive has no such figure, in which case the item still has its
+     * place and its obstacle. Explicit texture lenders support decoded native archives; they
+     * must outlive the figure. An empty list preserves the ordinary archive-local binding
+     * behavior. */
     bool place(RenderDevice& device, ItemArchive& items, std::string_view name,
                const ItemInstance& instance, const WorldCollision* collision,
                std::span<TextureSet* const> lenders = {});

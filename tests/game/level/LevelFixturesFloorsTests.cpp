@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <numbers>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
@@ -14,6 +15,7 @@
 #include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/render/Mesh.h"
 #include "engine/world/WorldAnimator.h"
 
 #include "FakeRenderDevice.h"
@@ -277,6 +279,61 @@ TEST_CASE("Maze traps and fixtures ride their authored floors from the initial a
         }
     }
     CHECK(moved > 0);
+}
+
+TEST_CASE("the Maze's buttress spikes stand a tenth above where they were set, clear of the tops",
+          "[fixtures][item-support][assets]") {
+    const auto root =
+        test::assetOrSkip("LEVELS/LEVELJ4/WORLDS.PS2").parent_path().parent_path().parent_path();
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    test::FakeRenderDevice device;
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *catalog.byName("J4")));
+    Traps traps;
+    REQUIRE(traps.bind(device, world.layout(), world.itemScope(), &world.collision()));
+    const auto& layout = world.layout();
+    const auto top = [&](std::string_view name) {
+        const auto object = std::ranges::find(layout.objects(), name, &WorldObject::name);
+        REQUIRE(object != layout.objects().end());
+        const auto model = world.models().find(name);
+        REQUIRE(model);
+        const auto& vertices = world.models().mesh(*model).vertices;
+        REQUIRE_FALSE(vertices.empty());
+        const f32 highest = std::ranges::max(vertices, {}, [](const MeshVertex& v) {
+                                return v.position.y;
+                            }).position.y;
+        return layout.worldPosition(static_cast<usize>(object - layout.objects().begin())).y +
+               highest;
+    };
+    // The four buttresses around J4#09 (object 114) carry no collision, and nothing else lies
+    // within FloorPos's reach of the spikes set on them, the elevator's invisible deck (J4NEWE#1)
+    // standing ten above. The reported one is J4BUTTRESS#05 (object 431), whose top is 1/64 over
+    // the spikes' authored height.
+    struct Spikes {
+        usize instance;
+        std::string_view buttress;
+    };
+    constexpr std::array kSpikes{Spikes{265, "J4BUTTRESS#05"}, Spikes{266, "J4XS_BUTTRES#1"},
+                                 Spikes{267, "J4BUTTRESS#01"}, Spikes{268, "J4BUTTRESS#09"}};
+    REQUIRE(layout.objects()[431].name == "J4BUTTRESS#05");
+    CHECK(top("J4BUTTRESS#05") == Approx(25.921875f));
+    for (const Spikes& spikes : kSpikes) {
+        CAPTURE(spikes.instance, spikes.buttress);
+        const ItemInstance& instance = layout.itemInstances()[spikes.instance];
+        REQUIRE(layout.itemInfos()[static_cast<usize>(instance.info)].name == "SPIKES");
+        const Traps::Trap* placed = nullptr;
+        for (usize i = 0; i < traps.size() && placed == nullptr; ++i) {
+            if (traps.trap(i).instance == static_cast<s32>(spikes.instance)) {
+                placed = &traps.trap(i);
+            }
+        }
+        REQUIRE(placed != nullptr);
+        CHECK(placed->support.object() == -1);
+        CHECK(placed->figure.position().y == Approx(instance.position.y + ItemFigure::kFloorLift));
+        // The spikes' base plate (local y 0) clears the buttress's top.
+        CHECK(placed->figure.position().y > top(spikes.buttress) + 0.08f);
+    }
 }
 
 TEST_CASE("floor attachments move trap damage and fixture collision without reviving opened gates",
@@ -1162,10 +1219,59 @@ TEST_CASE("items stand on a floor up to ten units beneath or four above them, un
     REQUIRE(barrels.bind(device, layout, AssetScope(items), &collision));
     REQUIRE(barrels.size() == 4);
     const f32 rest = 2.344f + ItemFigure::kFloorLift;
-    CHECK(barrels.barrel(0).figure.position().y == Approx(rest));   // 4.3 above: found
-    CHECK(barrels.barrel(1).figure.position().y == Approx(rest));   // 1.3 beneath: found
-    CHECK(barrels.barrel(2).figure.position().y == Approx(14.0f));  // 11.7 above: beyond
+    CHECK(barrels.barrel(0).figure.position().y == Approx(rest)); // 4.3 above: found
+    CHECK(barrels.barrel(1).figure.position().y == Approx(rest)); // 1.3 beneath: found
+    // 11.7 above: beyond, so a tenth over its own height, FloorPos answering it unchanged.
+    CHECK(barrels.barrel(2).figure.position().y == Approx(14.0f + ItemFigure::kFloorLift));
     CHECK(barrels.barrel(3).figure.position().y == Approx(6.656f)); // keeps its height
+}
+
+TEST_CASE("items with no floor in reach stand a tenth above where they were set",
+          "[game][world][fixtures][floor]") {
+    // AddItemSub adds its tenth to whatever FloorPos answers (0x800641B4-0x800641CC), and
+    // FloorPos answers a miss with the height it was given (0x8000D49C): a trap set on a
+    // buttress that has no collision stands clear of its top.
+    const auto dir = test::scratchDirectory("fixtures-floorless");
+    writeTextFile(dir / "world.json", R"({
+      "objects":[{"name":"GROUND","position":[0,0,0],"next":-1,"child":-1}],
+      "itemInfos":[
+        {"type":8,"subtype":0,"name":"SPIKES","radius":1,"height":2,"value":20,"activeOff":1},
+        {"type":2,"subtype":46,"name":"CHEST","radius":1,"height":2},
+        {"type":7,"subtype":0,"name":"GATE","radius":1,"height":2},
+        {"type":8,"subtype":0,"name":"FIXED","radius":1,"height":2,"collisionFlags":1}],
+      "itemInstances":[
+        {"info":0,"position":[10,10,0]}, {"info":1,"position":[20,10,0]},
+        {"info":2,"position":[30,10,0]}, {"info":3,"position":[40,10,0]}]})");
+    WorldLayout layout;
+    REQUIRE(layout.load(dir));
+    // Ground eleven below every item: beyond FloorPos's ten.
+    WorldCollision collision;
+    collision.build(
+        {CollisionTriangle{.vertices = {Vec3{-50, -1, -50}, Vec3{50, -1, 50}, Vec3{50, -1, -50}},
+                           .object = 0},
+         CollisionTriangle{.vertices = {Vec3{-50, -1, -50}, Vec3{-50, -1, 50}, Vec3{50, -1, 50}},
+                           .object = 0}});
+    test::FakeRenderDevice device;
+    ItemArchive art;
+    Traps traps;
+    Chests chests;
+    LockedGates gates;
+    REQUIRE(traps.bind(device, layout, AssetScope(art), &collision));
+    REQUIRE(chests.bind(device, layout, AssetScope(art), &collision));
+    REQUIRE(gates.bind(device, layout, AssetScope(art), &collision));
+    REQUIRE(traps.size() == 2);
+    const f32 lifted = 10.0f + ItemFigure::kFloorLift;
+    CHECK(traps.trap(0).figure.position().y == Approx(lifted));
+    CHECK(traps.trap(0).box.centre.y == Approx(lifted + 1)); // SetItem's coloffset + 1
+    CHECK(traps.trap(0).support.object() == -1);
+    CHECK(chests.chest(0).figure.position().y == Approx(lifted));
+    CHECK_FALSE(chests.chest(0).floor);
+    CHECK(gates.gate(0).figure.position().y == Approx(lifted));
+    CHECK(traps.trap(1).figure.position().y == Approx(10)); // its record keeps its height
+    // Without a world nothing is probed, and every item keeps its authored height.
+    traps.clear();
+    REQUIRE(traps.bind(device, layout, AssetScope(art), nullptr));
+    CHECK(traps.trap(0).figure.position().y == Approx(10));
 }
 
 TEST_CASE("a chest of more than one key holds and shows the key ring", "[game][world][fixtures]") {

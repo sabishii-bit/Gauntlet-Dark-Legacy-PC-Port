@@ -274,6 +274,52 @@ TEST_CASE("exit portals ride their authored floor through motion and collision h
     CHECK(portals.size() == 0);
 }
 
+TEST_CASE("a portal with no floor in reach stands, icon and contact, a tenth above its height",
+          "[game][world][portals][floor]") {
+    // AddItemSub lifts whatever FloorPos answers (0x800641B4-0x800641CC), its authored height
+    // where nothing is in reach (0x8000D49C); a secret icon's figure and contact agree on it.
+    const auto dir = sampleLevel("portals-floorless");
+    writeTextFile(dir / "wdata/SECRET.json", R"({"realm":12,"prefix":"levelS",
+        "levels":[{"name":"S1","title":"Secret"}]})");
+    writeTextFile(dir / "world.json", R"({
+      "objects":[{"name":"GROUND","position":[0,0,0],"next":-1,"child":-1}],
+      "itemInfos":[{"type":9,"subtype":0,"name":"EXIT_PORTAL","radius":3},
+                   {"type":9,"subtype":50,"name":"SECRET_ICON","radius":1},
+                   {"type":9,"subtype":0,"name":"EXIT_PORTAL","radius":3,"collisionFlags":1}],
+      "itemInstances":[
+        {"info":0,"position":[10,5,10],"rotation":[0,0,0],
+         "params":[0,0,0,0,103,49,0,0,0,0,0,0]},
+        {"info":1,"position":[20,5,10],"rotation":[0,0,0],
+         "params":[0,0,0,0,83,49,0,0,0,0,0,0]},
+        {"info":2,"position":[30,5,10],"rotation":[0,0,0],
+         "params":[0,0,0,0,103,49,0,0,0,0,0,0]}]})");
+    WorldLayout layout;
+    REQUIRE(layout.load(dir));
+    // Ground eleven under every portal: beyond FloorPos's ten.
+    WorldCollision collision;
+    collision.build(
+        {CollisionTriangle{.vertices = {Vec3{-50, -6, -50}, Vec3{50, -6, 50}, Vec3{50, -6, -50}},
+                           .object = 0},
+         CollisionTriangle{.vertices = {Vec3{-50, -6, -50}, Vec3{-50, -6, 50}, Vec3{50, -6, 50}},
+                           .object = 0}});
+    test::FakeRenderDevice device;
+    ItemArchive items;
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(dir));
+    ExitPortals portals;
+    REQUIRE(portals.bind(device, layout, AssetScope(items), catalog, &collision));
+    REQUIRE(portals.size() == 3);
+    const f32 lifted = 5 + ExitPortals::kFloorLift;
+    CHECK(portals.portal(0).position == Vec3{10, lifted, 10});
+    CHECK(Vec3{portals.portal(0).transform[3]} == portals.portal(0).position);
+    CHECK(portals.portal(0).support == -1);
+    REQUIRE(portals.portal(1).secret);
+    CHECK(portals.portal(1).position == Vec3{20, lifted, 10});
+    CHECK(portals.portal(1).icon.position() == portals.portal(1).position);
+    CHECK(portals.portal(2).position == Vec3{30, 5, 10}); // its record keeps its height
+    CHECK(ExitPortals::contacts(layout, nullptr)[0].position == Vec3{10, 5, 10});
+}
+
 TEST_CASE("exit portal artwork retains authored yaw pitch and roll", "[portals][item-rotation]") {
     const auto dir = sampleLevel("portals-rotation");
     writeTextFile(dir / "world.json", R"({"objects":[{"name":"GROUND","position":[0,0,0]}],

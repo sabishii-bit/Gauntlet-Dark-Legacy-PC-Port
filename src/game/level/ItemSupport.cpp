@@ -44,6 +44,15 @@ const WorldCollision* itemSupportAt(const Vec3& position, const WorldCollision* 
     return authored;
 }
 
+ItemRest itemRestAt(const WorldCollision& collision, const Vec3& authored) {
+    ItemRest rest;
+    rest.floor =
+        collision.restingFloorAt(authored, ItemFigure::kFloorReachAbove,
+                                 ItemFigure::kFloorReachBelow, ItemFigure::kFloorReachRadius);
+    rest.y = (rest.floor ? rest.floor->y : authored.y) + ItemFigure::kFloorLift;
+    return rest;
+}
+
 void ItemSupport::bind(const ItemInstance& instance, const ItemInfo& info,
                        const WorldCollision* authored, const ItemFigure& figure,
                        const Obstacle& box, const WorldCollision* current) {
@@ -52,17 +61,17 @@ void ItemSupport::bind(const ItemInstance& instance, const ItemInfo& info,
     if (authored == nullptr || (info.collisionFlags & ItemInfo::kKeepsHeight) != 0) {
         return;
     }
-    const auto floor = authored->restingFloorAt(instance.position, 4, 10, 1);
-    if (!floor) {
+    const ItemRest rest = itemRestAt(*authored, instance.position);
+    if (!rest.floor) {
         return;
     }
-    const auto transform = authored->objectTransform(floor->object);
+    const auto transform = authored->objectTransform(rest.floor->object);
     if (!transform) {
         return;
     }
     Vec3 position = instance.position;
-    position.y = floor->y + ItemFigure::kFloorLift;
-    m_object = floor->object;
+    position.y = rest.y;
+    m_object = rest.floor->object;
     m_local = glm::inverse(*transform) * itemPlacement(position, instance.rotation);
     m_boxOffset = Vec3{glm::inverse(figure.transform()) * Vec4{box.centre, 1}};
     m_boxYaw = box.yaw - figure.yaw();

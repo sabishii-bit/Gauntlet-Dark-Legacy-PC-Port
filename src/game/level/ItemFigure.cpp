@@ -12,6 +12,7 @@
 #include "engine/math/PortableMath.h"
 
 #include "game/effects/ThermalTextures.h"
+#include "game/level/ItemSupport.h"
 #include "game/level/NativeStateResources.h"
 
 namespace gdl::game {
@@ -270,11 +271,7 @@ bool ItemFigure::place(RenderDevice& device, ItemArchive& items, std::string_vie
                        std::span<TextureSet* const> lenders) {
     m_sim.position = instance.position;
     if (collision != nullptr) {
-        if (const auto floor = collision->restingFloorAt(instance.position, kFloorReachAbove,
-                                                         kFloorReachBelow, kFloorReachRadius);
-            floor.has_value()) {
-            m_sim.position.y = floor->y + kFloorLift;
-        }
+        m_sim.position.y = itemRestAt(*collision, instance.position).y;
     }
     m_sim.transform = itemPlacement(m_sim.position, instance.rotation);
     m_sim.yaw = portable::atan2(m_sim.transform[2].x, m_sim.transform[2].z);

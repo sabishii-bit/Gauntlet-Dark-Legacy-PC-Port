@@ -375,7 +375,7 @@ TEST_CASE("native world digest bytes stay pinned for a bound level and queued cu
     // SHA-256 of the native digest of the world above, which netplay peers must hash alike: a
     // literal moves only when what is visited changes on purpose.
     constexpr std::string_view kDigest =
-        "4fe80eb6b1d9f752dbf1f78a21827955feee6f6c3400df4d7c519cfbeeea2442";
+        "93382d40f41d2e1dc13d879e5541ec2ad9f78a3ce106ef7551d3377e878137fb";
     CHECK(test::hexBytes(fixture.hash()) == kDigest);
 }
 
@@ -412,8 +412,8 @@ TEST_CASE("native world and child digest bytes stay pinned after the script and 
     // which netplay peers must hash alike: a literal moves only when what is visited changes on
     // purpose. The world's children follow it, so that a moved world names the child that moved.
     test::checkPinnedDigests("LevelWorld", fixture.hash(), fixture.hash(saved),
-                             "1cebc9fff6c821a46cc2e432e667d439b97bf722d406741588b753e6aa1f5cf2",
-                             "c9497b513a9fc5a075e4e27b0cfa96dd1bf9b40ccb235600abe739be242537f9");
+                             "334aefad0d53f50f1bb913aa1e37c661ba85159c6790c97f94330206eaa0d6f3",
+                             "211f04a42cf3dbd9bd0cc58ab379d769b45c4a777941464029d1f6038fcf58cc");
     const auto resources = fixture.refreshed();
     test::checkPinnedDigests("WorldScene", test::liveDigest(world.scene(), resources),
                              test::savedDigest(world.scene(), scene, resources),
@@ -429,8 +429,8 @@ TEST_CASE("native world and child digest bytes stay pinned after the script and 
                              "4fb92b7d327cd8d4b0dddac8d518f60f72771a7efd8b4a9fb17f48e1b948c9ef");
     test::checkPinnedDigests("PlacedItems", test::liveDigest(world.placedItems(), resources),
                              test::savedDigest(world.placedItems(), items, resources),
-                             "6a093a8504480677804b3e98b4c5b7df25265f5500ddd2978a57681839287042",
-                             "18de69562f7d491bf9d24ab7cc55ce0a7176f4d0adc29b05e8f4a9fc2e16ff13");
+                             "46ea24d9509e994c7c8e06cf6d31308b50bfd006a50bd1a3ebb3677dc4434b48",
+                             "07b36b41884c3fdb32633736242d0b39e3cab9b259498356ee4ff2f44ce35399");
     test::checkPinnedDigests("SkorneArena", test::liveDigest(world.skorneArena(), resources),
                              test::savedDigest(world.skorneArena(), arena, resources),
                              "a61b028b814bd841500e04b91e466f386c3741eb963ca839c40f4699cbce81b6",

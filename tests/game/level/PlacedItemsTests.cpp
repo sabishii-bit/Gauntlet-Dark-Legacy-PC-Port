@@ -743,6 +743,68 @@ TEST_CASE("pickups bind to authored floors and ride the current platform pose",
     }
 }
 
+TEST_CASE("pickups with no floor in reach stand a tenth above where they were set",
+          "[game][world][placed-items][floor]") {
+    // AddItemSub lifts whatever FloorPos answers by a tenth (0x800641B4-0x800641CC), and
+    // FloorPos answers a miss with the height it was given (0x8000D49C).
+    const auto dir = test::scratchDirectory("pickup-floorless");
+    std::filesystem::create_directories(dir / "models");
+    std::filesystem::create_directories(dir / "textures");
+    writeTextFile(dir / "models/FOOD.obj",
+                  "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 1 0\nusemtl tex0\nf 1//1 2//1 3//1\n");
+    writeTextFile(
+        dir / "objects.json",
+        R"({"objects":[{"index":0,"name":"FOOD","file":"models/FOOD.obj","meshTriangles":1}]})");
+    writeFile(dir / "textures/FOOD.png", test::kTinyPng);
+    writeTextFile(
+        dir / "textures.json",
+        R"({"defs":[],"bitmaps":[{"index":0,"name":"FOOD","file":"textures/FOOD.png","width":2,"height":2,"flags":0}]})");
+    writeTextFile(
+        dir / "animations.json",
+        R"({"trees":[{"name":"FOOD","nodes":[{"name":"FOOD","object":"FOOD","parent":-1,"position":[0,0,0]}]}]})");
+    writeTextFile(dir / "world.json", R"({"objects":[
+        {"name":"GROUND","position":[0,0,0],"next":1},
+        {"name":"LIFT","position":[-50,0,0],"flags":4100}],
+        "itemInfos":[{"type":1,"subtype":3,"name":"FOOD","radius":0.5,"height":2},
+                     {"type":1,"subtype":3,"name":"FOOD","radius":0.5,"height":2,
+                      "collisionFlags":1}],
+        "itemInstances":[{"info":0,"position":[30,10,0],"minPlayers":1},
+                         {"info":1,"position":[40,10,0],"minPlayers":1},
+                         {"info":0,"position":[0,10,0],"minPlayers":1}]})");
+    test::convertModelFixture(dir);
+    WorldLayout layout;
+    REQUIRE(layout.load(dir));
+    ItemArchive archive;
+    REQUIRE(archive.load(dir));
+    // Ground two under the third pickup only; a lift far off, when the level has one.
+    const std::array<Vec3, 3> ground{Vec3{-4, 8, -4}, Vec3{4, 8, -4}, Vec3{0, 8, 4}};
+    const std::array<Vec3, 3> deck{Vec3{-4, 0, -4}, Vec3{4, 0, -4}, Vec3{0, 0, 4}};
+    const bool lift = GENERATE(false, true);
+    CAPTURE(lift);
+    WorldCollision collision;
+    if (lift) {
+        collision.build({{{0, 1, 0}, ground, 0, 4}, {{0, 1, 0}, deck, 1, 4100}});
+        collision.setMovingObjects(std::array<s32, 1>{1});
+        collision.setObjectTransform(1, glm::translate(Mat4{1}, Vec3{-50, 0, 0}));
+    } else {
+        collision.build({{{0, 1, 0}, ground, 0, 4}});
+    }
+    test::FakeRenderDevice device;
+    PlacedItems items;
+    const std::array archives{&archive};
+    REQUIRE(items.bind(device, layout, &collision, archives));
+    REQUIRE(items.size() == 3);
+    CHECK(items.item(0).position == Vec3{30, 10 + PlacedItems::kFloorLift, 0});
+    CHECK(Vec3{items.item(0).transform[3]} == items.item(0).position);
+    CHECK_FALSE(items.item(0).floor);
+    CHECK(items.item(1).position == Vec3{40, 10, 0}); // its record keeps its height
+    CHECK(items.item(2).position.y == Approx(8 + PlacedItems::kFloorLift));
+    // Without a world nothing is probed, and every pickup keeps its authored height.
+    items.clear();
+    REQUIRE(items.bind(device, layout, nullptr, archives));
+    CHECK(items.item(0).position == Vec3{30, 10, 0});
+}
+
 TEST_CASE("food poisoning preserves missing artwork and uses record kind rather than value",
           "[game][world][poison-food][blast-items]") {
     const bool missingFigure = GENERATE(false, true);
@@ -1796,9 +1858,9 @@ TEST_CASE("the Ancient Tree's Mikeys stand where the original's code puts them, 
 
 TEST_CASE("every special the original's code places stands as its rows put it in its level",
           "[placed-items][code-specials][assets]") {
-    // How many of each level's rows find no floor in FloorPos's reach, and so stay where the
-    // row says. The table files the sky levels' rows one along (K4's fit K1, K3's K4, K2's
-    // K3) and J6's under J4, and A3's, A4's, B3's, D2's and D1's Mikey fit no level at all.
+    // How many of each level's rows find no floor in FloorPos's reach, and so stand a tenth over
+    // where the row says. The table files the sky levels' rows one along (K4's fit K1, K3's K4,
+    // K2's K3) and J6's under J4, and A3's, A4's, B3's, D2's and D1's Mikey fit no level at all.
     const std::map<std::string, usize> floorless{{"A3", 1}, {"A4", 1}, {"B3", 1}, {"D1", 1},
                                                  {"D2", 2}, {"J4", 2}, {"K1", 1}, {"K2", 1},
                                                  {"K3", 1}, {"K4", 2}};
@@ -1841,9 +1903,10 @@ TEST_CASE("every special the original's code places stands as its rows put it in
         const auto floor = support->restingFloorAt(special.position, PlacedItems::kFloorReachAbove,
                                                    PlacedItems::kFloorReachBelow, 1);
         if (!floor) {
+            // A tenth over its row's height, FloorPos answering a miss with that height.
             ++unsupported;
             CHECK_FALSE(item.floor);
-            CHECK(item.position == special.position);
+            CHECK(item.position == special.position + Vec3{0, PlacedItems::kFloorLift, 0});
             continue;
         }
         // A tenth over the floor FloorPos finds, riding it when it moves.

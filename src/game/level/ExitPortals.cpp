@@ -188,23 +188,19 @@ std::vector<ExitPortals::Contact> ExitPortals::contacts(const WorldLayout& layou
         portal.minPlayers = instance.minPlayers;
         portal.radius = info.radius;
         portal.position = instance.position;
+        // The contact stands where the secret icon's figure does (ItemFigure::place).
         if (collision != nullptr && (info.collisionFlags & ItemInfo::kKeepsHeight) == 0) {
-            if (const auto floor = collision->restingFloorAt(
-                    instance.position, ItemFigure::kFloorReachAbove, ItemFigure::kFloorReachBelow,
-                    ItemFigure::kFloorReachRadius);
-                floor.has_value()) {
-                portal.position.y = floor->y + kFloorLift;
-            }
+            portal.position.y = itemRestAt(*collision, instance.position).y;
         }
         portal.transform = itemPlacement(portal.position, instance.rotation);
         const auto* supportWorld =
             itemSupportAt(instance.position, collision, authored ? &*authored : nullptr);
         if (supportWorld != nullptr && (info.collisionFlags & ItemInfo::kKeepsHeight) == 0) {
-            if (const auto floor = supportWorld->restingFloorAt(instance.position, 4, 10, 1)) {
-                if (const auto transform = supportWorld->objectTransform(floor->object)) {
+            if (const ItemRest rest = itemRestAt(*supportWorld, instance.position); rest.floor) {
+                if (const auto transform = supportWorld->objectTransform(rest.floor->object)) {
                     Vec3 position = instance.position;
-                    position.y = floor->y + kFloorLift;
-                    portal.support = floor->object;
+                    position.y = rest.y;
+                    portal.support = rest.floor->object;
                     portal.supportLocal =
                         glm::inverse(*transform) * itemPlacement(position, instance.rotation);
                 }

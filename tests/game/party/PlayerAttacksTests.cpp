@@ -42,6 +42,7 @@
 #include "game/hud/HelpMessages.h"
 #include "game/level/BossKinds.h"
 #include "game/level/Chests.h"
+#include "game/level/ItemFigure.h"
 #include "game/level/SafeRocks.h"
 #include "game/level/ScriptedFixtures.h"
 #include "game/party/BodyCollision.h"
@@ -65,6 +66,13 @@ using Catch::Approx;
 
 using Fixture = test::PlayerAttacksFixture;
 using test::turboAssets;
+
+/** Whether an aim reached the barrel of the contact-priority fixtures, set at (0, 0, 1.2) with
+ * no floor in reach and so standing a tenth over that (AddItemSub), aimed at 2.5 over its feet. */
+bool aimsAtBarrel(const std::optional<Vec3>& aim) {
+    const Vec3 barrel{0, 2.5f + ItemFigure::kFloorLift, 1.2f};
+    return aim && glm::distance(*aim, barrel) < 0.0001f;
+}
 
 TEST_CASE("native turbo volleys retain distinct duplicate-row and catch-up release identities",
           "[game][player-attacks][turbo-volley-identity][assets]") {
@@ -336,14 +344,14 @@ TEST_CASE("touching a swarm enemy takes priority over a fresh barrel aim search"
     f.players[0].attackStep = PlayerRuntime::AttackStep{{1.5f, 2.5f, 1.0f}, actor.followPoint()};
     // Backing away escapes an overlapping contact even if the endpoint still
     // overlaps. The fresh search is then allowed to select the barrel.
-    CHECK(f.attacks.aim(actor, actor.facing(), f.targets) == Vec3{0, 2.5f, 1.2f});
+    CHECK(aimsAtBarrel(f.attacks.aim(actor, actor.facing(), f.targets)));
     f.players[0].attackStep.reset();
     CHECK(f.attacks.aim(actor, actor.facing(), f.targets) == enemyPoint);
     EnemyHit fatalHit{};
     fatalHit.damage = 100000;
     enemies.hurt(*id, fatalHit);
     CHECK_FALSE(enemies.alive(*id));
-    CHECK(f.attacks.aim(actor, actor.facing(), f.targets) == Vec3{0, 2.5f, 1.2f});
+    CHECK(aimsAtBarrel(f.attacks.aim(actor, actor.facing(), f.targets)));
     enemies.close();
 }
 
@@ -394,10 +402,10 @@ TEST_CASE("a stationary swarm contact keeps priority when a general also overlap
                                   &contactDistance));
     REQUIRE(contactDistance > 0);
     f.players[0].attackStep = PlayerRuntime::AttackStep{across, origin};
-    CHECK(f.attacks.aim(actor, actor.facing(), f.targets) == Vec3{0, 2.5f, 1.2f});
+    CHECK(aimsAtBarrel(f.attacks.aim(actor, actor.facing(), f.targets)));
     // A retreat still rejects the swarm seed and allows fresh selection.
     f.players[0].attackStep = PlayerRuntime::AttackStep{{1.5f, 2.5f, 1}, origin};
-    CHECK(f.attacks.aim(actor, actor.facing(), f.targets) == Vec3{0, 2.5f, 1.2f});
+    CHECK(aimsAtBarrel(f.attacks.aim(actor, actor.facing(), f.targets)));
 }
 
 TEST_CASE("Death contact requires facing even when inside his radius",

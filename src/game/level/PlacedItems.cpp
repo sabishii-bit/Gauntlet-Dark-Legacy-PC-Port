@@ -241,6 +241,12 @@ bool PlacedItems::bind(RenderDevice& device, const WorldLayout& layout,
     m_layout = &layout;
     m_collision = collision;
     const auto restCollision = itemSupportWorld(layout, collision);
+    // itemSupportAt names no world where neither finds a floor; FloorPos still answers there.
+    const auto supportAt = [&](const Vec3& position) {
+        const WorldCollision* support =
+            itemSupportAt(position, collision, restCollision ? &*restCollision : nullptr);
+        return support != nullptr ? support : collision;
+    };
     m_archives.assign(archives.begin(), archives.end());
     m_scope = AssetScope(archives);
     m_infos.clear();
@@ -321,10 +327,7 @@ bool PlacedItems::bind(RenderDevice& device, const WorldLayout& layout,
         item.position = instance.position;
         item.transform = itemPlacement(item.position, instance.rotation);
         if ((info.collisionFlags & ItemInfo::kKeepsHeight) == 0) {
-            restOnFloor(item,
-                        itemSupportAt(instance.position, collision,
-                                      restCollision ? &*restCollision : nullptr),
-                        kFloorLift);
+            setOnFloor(item, supportAt(instance.position));
         }
         item.visible = item.shownTo(m_sim.players);
         m_sim.items.push_back(std::move(item));
@@ -344,10 +347,7 @@ bool PlacedItems::bind(RenderDevice& device, const WorldLayout& layout,
         }
         item.position = special.position;
         item.transform = itemPlacement(item.position, Vec3{0.0f, 0.0f, 0.0f});
-        restOnFloor(
-            item,
-            itemSupportAt(special.position, collision, restCollision ? &*restCollision : nullptr),
-            kFloorLift);
+        setOnFloor(item, supportAt(special.position));
         item.noGrabSeconds = kSpecialNoGrabSeconds;
         item.visible = item.shownTo(m_sim.players);
         m_sim.items.push_back(std::move(item));
@@ -391,6 +391,22 @@ void PlacedItems::restOnFloor(Item& item, const WorldCollision* collision, f32 l
     item.transform[3] = Vec4{item.position, 1.0f};
     if (const auto placement = collision->objectTransform(floor->object)) {
         item.floor = Item::Floor{floor->object, glm::inverse(*placement) * item.transform};
+    }
+}
+
+void PlacedItems::setOnFloor(Item& item, const WorldCollision* collision) {
+    item.floor.reset();
+    if (collision == nullptr) {
+        return;
+    }
+    const ItemRest rest = itemRestAt(*collision, item.position);
+    item.position.y = rest.y;
+    item.transform[3] = Vec4{item.position, 1.0f};
+    if (!rest.floor) {
+        return;
+    }
+    if (const auto placement = collision->objectTransform(rest.floor->object)) {
+        item.floor = Item::Floor{rest.floor->object, glm::inverse(*placement) * item.transform};
     }
 }
 
