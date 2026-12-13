@@ -1959,6 +1959,11 @@ std::optional<Vec3> PlayerAttacks::aim(const PlayerActor& actor, const Vec3& fac
         }
     }
     const auto* imported = m_resources->world.imported();
+    // PlayerGetTarget (0x80086C78) and its scans (closest_enemy 0x800444C0, CritterLineCollide
+    // 0x80037F84, CritterLineRootColSub 0x800380F0, fn_8005B274) ask the world nothing: the
+    // nearest target in the cone is taken whatever stands between. The imported Legends levels
+    // keep the port's sight test (their binaries are unread).
+    const WorldCollision* sight = imported != nullptr ? &m_resources->world.collision() : nullptr;
     const auto* encounter = imported ? imported->importedBoss() : nullptr;
     if (encounter != nullptr && encounter->rangedAimFirst &&
         targets.opponents.bosses().view().awake) {
@@ -1966,8 +1971,7 @@ std::optional<Vec3> PlayerAttacks::aim(const PlayerActor& actor, const Vec3& fac
         // the ordinary facing, cursor-line, range and wall tests still apply.
         // Do not remove fixtures from the physical or melee target rosters.
         const auto bossTargets = targets.opponents.bosses().targets();
-        if (const auto boss = TargetAssist::select(origin, facing, bossTargets, range,
-                                                   &m_resources->world.collision(),
+        if (const auto boss = TargetAssist::select(origin, facing, bossTargets, range, sight,
                                                    m_resources->acquisitionCone, fixedFacing)) {
             return boss;
         }
@@ -1978,9 +1982,8 @@ std::optional<Vec3> PlayerAttacks::aim(const PlayerActor& actor, const Vec3& fac
             return contact->acquisition->point;
         }
     }
-    const auto ordinary =
-        TargetAssist::select(origin, facing, candidates, range, &m_resources->world.collision(),
-                             m_resources->acquisitionCone, fixedFacing);
+    const auto ordinary = TargetAssist::select(origin, facing, candidates, range, sight,
+                                               m_resources->acquisitionCone, fixedFacing);
     if (ordinary || targets.multiplayer != MultiplayerMode::Hurt) {
         return ordinary;
     }
@@ -1996,8 +1999,8 @@ std::optional<Vec3> PlayerAttacks::aim(const PlayerActor& actor, const Vec3& fac
             }
         }
     }
-    return TargetAssist::select(origin, facing, candidates, range, &m_resources->world.collision(),
-                                TargetAssist::kFacingDot, fixedFacing);
+    return TargetAssist::select(origin, facing, candidates, range, sight, TargetAssist::kFacingDot,
+                                fixedFacing);
 }
 
 /** Whether a target id is a creature: an enemy, a great one or a boss, not a thing. */

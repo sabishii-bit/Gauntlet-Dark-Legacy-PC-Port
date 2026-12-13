@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -578,6 +579,38 @@ TEST_CASE("moving melee capture leaves empty and ranged-only arenas on the throw
     REQUIRE(close);
     CHECK(close->size() == 1);
     CHECK_FALSE(f.attacks.rangedOnly(actor, f.targets));
+}
+
+TEST_CASE("a Dark Legacy shot turns to the nearest enemy in its cone whatever stands between",
+          "[game][player-attacks][target-assist]") {
+    // PlayerGetTarget (0x80086C78) and its scans ask the world nothing: a fence only bodies
+    // meet and a solid wall alike leave the enemy beyond them the target.
+    const u32 flags = GENERATE(0x100U, 0x6U);
+    CAPTURE(flags);
+    Fixture f;
+    const auto root = turboAssets();
+    const auto directory = root / "PLAYERS/WAR/YEL";
+    writeTextFile(directory / "world.json", std::format(R"({{"objects":[
+      {{"name":"BODY","position":[0,0,0],"flags":{}}}]}})",
+                                                        flags));
+    writeTextFile(directory / "collision.json", R"({"objects":[
+      {"object":0,"normals":[0,0,-1],
+       "vertices":[-20,0,5,20,0,5,0,20,5]}]})");
+    LevelRef level;
+    level.directory = "PLAYERS/WAR/YEL";
+    REQUIRE(f.world.load(f.device, root, level));
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 4, {}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    const auto enemy =
+        enemies.spawn({.kind = kGruntKind, .position = {0, 0, 10}, .placed = true}, {});
+    REQUIRE(enemy);
+    auto& actor = f.players[0].actor;
+    REQUIRE(f.world.collision().sweepSphere(actor.followPoint(), Vec3{0, 3, 10}, 0.25f));
+    const auto aimed = f.attacks.aim(actor, actor.facing(), f.targets);
+    REQUIRE(aimed);
+    CHECK(aimed->z == Approx(10.0f));
+    CHECK_FALSE(f.attacks.aim(actor, {0, 0, -1}, f.targets)); // the cone still holds
 }
 
 TEST_CASE("moving melee capture retains ordered enemy identities behind walls and headings",
