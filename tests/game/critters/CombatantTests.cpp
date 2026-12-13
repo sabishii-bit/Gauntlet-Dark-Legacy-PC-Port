@@ -559,6 +559,144 @@ TEST_CASE("a gargoyle feels for the floor from its centre five ahead and stops s
     CHECK(actor.position().z > 5.0f - 7.5f);
 }
 
+/** A face across x -20..20 standing at z `at` from `low` to `high`, facing -z. */
+void addFacing(std::vector<CollisionTriangle>& triangles, f32 at, f32 low, f32 high,
+               u32 flags = 6) {
+    const Vec3 normal{0, 0, -1};
+    triangles.push_back(
+        CollisionTriangle{.normal = normal,
+                          .vertices = {Vec3{-20, low, at}, Vec3{20, high, at}, Vec3{-20, high, at}},
+                          .objectFlags = flags});
+    triangles.push_back(
+        CollisionTriangle{.normal = normal,
+                          .vertices = {Vec3{-20, low, at}, Vec3{20, low, at}, Vec3{20, high, at}},
+                          .objectFlags = flags});
+}
+
+TEST_CASE("a great one stops at the walls the original's sphere about its centre meets",
+          "[combatant][critter-traversal]") {
+    // EnemyWallCollide (0x8000D1E0) sweeps the wall radius (2) from the general's collision
+    // centre, three over its feet, against faces within 0.866 of upright (0x80345740/44), and
+    // SlideAlongWall holds the step where the sphere meets a face head on. The sphere reaches from
+    // a unit over the feet to five over them.
+    const auto root = familyAssets();
+    writeWalkingGeneral(root);
+    std::vector<CollisionTriangle> triangles;
+    addFloor(triangles, -20, 5, 0);
+    bool stops = true;
+    f32 height = 0;
+    SECTION("a walled riser of 1.5 stops it") {
+        addFacing(triangles, 5, 0, 1.5f);
+        addFloor(triangles, 5, 30, 1.5f);
+    }
+    SECTION("a riser of 1.5 whose object carries 0x8 lets it through") {
+        // Faces of objects with any of 0x38 hurt it (CritterWorldDamage) and do not stop it.
+        addFacing(triangles, 5, 0, 1.5f, 0xE);
+        addFloor(triangles, 5, 30, 1.5f);
+        stops = false;
+        height = 1.5f;
+    }
+    SECTION("a walled riser of 0.9, under the sphere, is climbed") {
+        addFacing(triangles, 5, 0, 0.9f);
+        addFloor(triangles, 5, 30, 0.9f);
+        stops = false;
+        height = 0.9f;
+    }
+    SECTION("a lintel 5.5 over its feet, over the sphere, lets it under") {
+        addFacing(triangles, 5, 5.5f, 9);
+        addFloor(triangles, 5, 30, 0);
+        stops = false;
+    }
+    SECTION("a lintel 4.5 over its feet stops it") {
+        addFacing(triangles, 5, 4.5f, 9);
+        addFloor(triangles, 5, 30, 0);
+    }
+    SECTION("a ramp of slope 0.6 flagged as a wall stops it at its foot") {
+        // Floor (ny 0.6 >= 0.5) and wall (<= 0.866) at once.
+        const Vec3 normal = glm::normalize(Vec3{0, 3, -4});
+        triangles.push_back(CollisionTriangle{
+            .normal = normal, .vertices = {Vec3{-20, 0, 5}, Vec3{20, 4, 8}, Vec3{-20, 4, 8}}});
+        triangles.push_back(CollisionTriangle{
+            .normal = normal, .vertices = {Vec3{-20, 0, 5}, Vec3{20, 0, 5}, Vec3{20, 4, 8}}});
+        addFloor(triangles, 8, 30, 4);
+    }
+    SECTION("the same ramp flagged as floor alone is climbed") {
+        const Vec3 normal = glm::normalize(Vec3{0, 3, -4});
+        triangles.push_back(
+            CollisionTriangle{.normal = normal,
+                              .vertices = {Vec3{-20, 0, 5}, Vec3{20, 4, 8}, Vec3{-20, 4, 8}},
+                              .objectFlags = 0x4});
+        triangles.push_back(
+            CollisionTriangle{.normal = normal,
+                              .vertices = {Vec3{-20, 0, 5}, Vec3{20, 0, 5}, Vec3{20, 4, 8}},
+                              .objectFlags = 0x4});
+        addFloor(triangles, 8, 30, 4);
+        stops = false;
+        height = 4;
+    }
+    WorldCollision collision;
+    collision.build(triangles);
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, Vec3{0}, 0, &collision, {}, 'G'));
+    const std::array players{EnemyView{.player = 0, .position = Vec3{0, 0, 40}}};
+    for (s32 i = 0; i < 120; ++i) {
+        actor.update(2, 1.0f / 30, players);
+    }
+    CAPTURE(actor.position().y, actor.position().z);
+    if (stops) {
+        CHECK(actor.position().z < 5.0f);
+        CHECK(actor.position().z > 1.5f);
+        CHECK(actor.position().y == 0.0f);
+    } else {
+        CHECK(actor.position().z > 12.0f);
+        CHECK(actor.position().y == Approx(height));
+    }
+}
+
+TEST_CASE("a golem's solid part meets the walls in its body's stead",
+          "[combatant][critter-traversal]") {
+    // TYPE 0x100: CritterCollideWorld sweeps each live hit node flagged 8 with its own radius
+    // (critter.c 7036-7056). A part 2.5 wide standing 6.5 over the feet meets a wall from eight
+    // up that the body's own sphere, 2.5 wide at four over the feet, passes under.
+    const auto root = familyAssets();
+    const bool byParts = GENERATE(true, false);
+    CAPTURE(byParts);
+    const auto& golem = Golem::definition();
+    writeTextFile(root / "critter" / (golem.name + ".json"),
+                  R"({"descriptors":[{"prefix":"BODY","name":")" + golem.name + R"(","type":)" +
+                      std::to_string(static_cast<s32>(golem.kind)) + R"(}],
+      "types":[{"moveCount":2,"maxHealth":100,"radius":4,"wallRadius":2.5,
+                "originOffset":[0,4,0],"typeFlags":)" +
+                      std::to_string(byParts ? CritterData::kSolidParts : 0U) + R"(,
+                "colBase":0,"colCount":1}],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":60},
+               {"name":"WALK","anim":"STEP","type":52,"speed":5,"priority":10}],
+      "nodes":[{"nodeName":"BODY","flags":8,"position":[0,6.5,0],"radius":2.5}]})");
+    std::vector<CollisionTriangle> triangles;
+    addFloor(triangles, -20, 30, 0);
+    addFacing(triangles, 5, 8, 14);
+    WorldCollision collision;
+    collision.build(triangles);
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, golem, 'G'));
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, Vec3{0}, 0, &collision, {}, 'G'));
+    const std::array players{EnemyView{.player = 0, .position = Vec3{0, 0, 40}}};
+    for (s32 i = 0; i < 120; ++i) {
+        actor.update(2, 1.0f / 30, players);
+    }
+    CAPTURE(actor.position().z);
+    if (byParts) {
+        CHECK(actor.position().z < 5.0f);
+    } else {
+        CHECK(actor.position().z > 12.0f);
+    }
+}
+
 TEST_CASE("Sky Dominion generals retain forward support during charges and melee knockback",
           "[combatant][critter-traversal][assets]") {
     const usize instanceIndex = GENERATE(119U, 189U);
@@ -698,9 +836,9 @@ PlacedWalk walkFromPlacement(std::string_view level, usize instanceIndex, f32 he
 
 TEST_CASE("generals climb risers that are not walls up to twice their probe's reach",
           "[combatant][critter-traversal][assets]") {
-    // The sixteenths of a turn the original's CritterCollideWorld walks a general up floor-only
-    // rises the port's old two-unit step refused: Cavern's general 13 up the slope behind it to
-    // 84.9, and Castle Treasury's general 26 west up the stair to 14.2.
+    // Headings, in sixteenths of a turn, on which the original's CritterCollideWorld walks a
+    // general up floor-only rises the port's old two-unit step refused: B1's general 13 up the
+    // slope behind it to 84.9, and A4's (the Treasury's) general 26 west up the stair to 14.2.
     struct Case {
         std::string_view level;
         usize instance;
@@ -715,6 +853,48 @@ TEST_CASE("generals climb risers that are not walls up to twice their probe's re
     CAPTURE(walk.progress, walk.top, walk.end.x, walk.end.y, walk.end.z);
     CHECK(walk.progress > 12.0f);
     CHECK(walk.top == Approx(place.top).margin(0.25f));
+}
+
+TEST_CASE("generals stop at the walls the original's sphere meets in K1",
+          "[combatant][critter-traversal][assets]") {
+    // K1's general 118 walking nine and twelve sixteenths of a turn: EnemyWallCollide's sphere
+    // about its centre meets walls the old two-slice cylinder passed (it walked 13.7 and 13.0).
+    const s32 sixteenth = GENERATE(9, 12);
+    CAPTURE(sixteenth);
+    test::assetOrSkip("LEVELS/LEVELK1/WORLDS.PS2");
+    const auto walk =
+        walkFromPlacement("K1", 118, static_cast<f32>(sixteenth) * glm::pi<f32>() / 8);
+    CAPTURE(walk.progress, walk.top, walk.end.x, walk.end.y, walk.end.z);
+    CHECK(walk.progress < (sixteenth == 9 ? 9.0f : 4.0f));
+}
+
+TEST_CASE("a golem's solid parts stop it at the walls beside its spot in the Dream's house",
+          "[combatant][critter-traversal][assets]") {
+    // J3's golem 121 walking north: its TORSO and HEAD spheres (TYPE 0x100, NODE flag 8) meet
+    // the walls round its spot, which the old cylinder at its feet let it walk fourteen past.
+    const auto root = test::assetOrSkip("CRITTER/GOLEM.WAD").parent_path().parent_path();
+    test::assetOrSkip("LEVELS/LEVELJ3/WORLDS.PS2");
+    test::FakeRenderDevice device;
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *catalog.byName("J3")));
+    const auto& instance = world.layout().itemInstances()[121];
+    REQUIRE(
+        world.layout().itemInfos()[static_cast<usize>(instance.info)].name.starts_with("GOLEM"));
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, Golem::definition('J'), 'J'));
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, instance.position, 0, &world.collision(), {}, 'J'));
+    const Vec3 start = actor.position();
+    for (s32 i = 0; i < 90; ++i) {
+        const std::array players{
+            EnemyView{.player = 0, .position = actor.position() + Vec3{0, 0, 20}}};
+        actor.update(2, 1.0f / 30, players);
+    }
+    const Vec3 end = actor.position();
+    CAPTURE(start.x, start.z, end.x, end.y, end.z);
+    CHECK(end.z - start.z < 2.0f);
 }
 
 TEST_CASE("ordinary combatants rank four player slots by facing and recent hit grace",

@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <vector>
 
 #include "engine/core/Types.h"
 #include "engine/math/ApproximateLength.h"
@@ -33,8 +34,13 @@ constexpr f32 kRecheckShare = 0.1f;
 /** The fastest a great one sinks to a lower floor, a second (-16 x frame step, 0x803464A0);
  * it rises to a higher one at once. */
 constexpr f32 kSinkSpeed = 16.0f;
-constexpr f32 kFootClearance = 0.1f;
-constexpr f32 kWallProbeHeight = 8.0f; ///< how high over its feet walls stop it
+/** EnemyWallCollide meets the faces of objects carrying any of these, and they hurt a great one
+ * (CritterWorldDamage) but let its step through (CritterCollideWorld, critter.c 7072). */
+constexpr u32 kPassedWalls = 0x38;
+/** SlideAlongWall's limit (0.5 from 0x80345738, read at 0x8000D114): taking an axis out of a
+ * wall by more than half the radius beyond that axis's own travel stops the axis instead. */
+constexpr f32 kSlideLimit = 0.5f;
+constexpr f32 kWallProbeHeight = 8.0f; ///< how high over its feet harmful walls touch it
 constexpr f32 kBlindTurnShare = 0.1f;
 constexpr f32 kSupportReach = 0.1f;
 constexpr u32 kReturnFacing = 0x20;
@@ -50,14 +56,87 @@ constexpr f32 kBossFloorAbove = 4.0f;
 constexpr f32 kBossFloorBelow = 1000.0f;
 constexpr f32 kBossFloorEdgeReach = 0.0f; ///< only the faces under it, no edge beside it
 
+/** A live solid part's sphere, which meets the walls for a great one of TYPE 0x100. */
+struct WallSphere {
+    Vec3 centre{0.0f};
+    f32 radius = 0.0f;
+};
+
 /** What a great one's body brings to CritterCollideWorld: its feet, its collision centre (the
  * TYPE originOffset turned with it, a gargoyle's five ahead of its feet) and its TYPE sizes. */
 struct WorldBody {
     Vec3 feet{0.0f};
     Vec3 centre{0.0f};
     f32 wallRadius = 0.0f;
-    f32 radius = 0.0f; ///< TYPE +0x78: how far over and under the centre its floor probe reaches
+    f32 radius = 0.0f;    ///< TYPE +0x78: how far over and under the centre its floor probe reaches
+    bool byParts = false; ///< TYPE 0x100: its parts meet the walls, not its body
+    std::vector<WallSphere> parts;
 };
+
+/**
+ * SlideAlongWall (0x8000D034): what of the step's end lies within `radius` of the wall met is
+ * taken off it along the wall's ground normal an axis at a time, the step's lesser axis always
+ * and its greater only where that axis heads into the wall. An axis that would need more than
+ * kSlideLimit of the radius beyond its own travel stops instead. Negative when an axis stopped.
+ */
+s32 slideAlongWall(f32 radius, const Vec3& from, Vec3& step, const SphereHit& wall) {
+    const f32 depth = (from.x + step.x - wall.point.x) * wall.normal.x +
+                      (from.z + step.z - wall.point.z) * wall.normal.z - radius;
+    if (!(depth < 0.0f)) {
+        return 0;
+    }
+    const bool alongZ = std::abs(step.x) < std::abs(step.z);
+    const auto into = [](f32 travel, f32 out) {
+        return (travel > 0.0f && out > 0.0f) || (travel < 0.0f && out < 0.0f);
+    };
+    s32 result = 1;
+    const auto takeOut = [&](f32& travel, f32 out) {
+        if (std::abs(out) < kSlideLimit * radius + std::abs(travel)) {
+            travel -= out;
+        } else {
+            travel = 0.0f;
+            result = -1;
+        }
+    };
+    const f32 outX = wall.normal.x * depth;
+    if (alongZ || into(step.x, outX)) {
+        takeOut(step.x, outX);
+    }
+    const f32 outZ = wall.normal.z * depth;
+    if (!alongZ || into(step.z, outZ)) {
+        takeOut(step.z, outZ);
+    }
+    return result;
+}
+
+/**
+ * CritterCollideWorld's walls (critter.c 7034-7084): EnemyWallCollide (0x8000D1E0; mask 0x13A,
+ * faces within 0.866 of upright, met from the front) sweeps the wall radius from the collision
+ * centre along the step, or for TYPE 0x100 each live solid part's own sphere, the first part met
+ * ending the search. A face of an object carrying kPassedWalls lets the step through; another
+ * slides it along at the wall radius, an axis stopped stopping it along the ground.
+ */
+Vec3 meetWalls(const WorldCollision& collision, const WorldBody& body, Vec3 delta) {
+    std::optional<SphereHit> wall;
+    Vec3 from = body.centre;
+    if (body.byParts) {
+        for (const WallSphere& part : body.parts) {
+            wall = collision.sweepSphere(part.centre, part.centre + delta, part.radius);
+            if (wall) {
+                from = part.centre;
+                break;
+            }
+        }
+    } else {
+        wall = collision.sweepSphere(body.centre, body.centre + delta, body.wallRadius);
+    }
+    if (wall && (wall->objectFlags & kPassedWalls) == 0 &&
+        slideAlongWall(body.wallRadius, from, delta, *wall) < 0) {
+        delta.x = 0.0f;
+        delta.z = 0.0f;
+    }
+    return delta;
+}
 
 /** The floor CritterCollideWorld's FloorCollide finds for a body at `centre`: its sphere swept
  * from the TYPE radius above the centre to the radius and three below, the contact nearest the
@@ -72,19 +151,15 @@ std::optional<FloorHit> floorProbe(const WorldCollision& collision, const Vec3& 
 
 /**
  * CritterCollideWorld (0x80035408), once an update with the whole step `delta` (the move's pace
- * and the knock-back, CritterTranslate 0x8003AE38): the floor is felt a wall radius beyond the
- * step's end from the collision centre. Found there within twice that reach of the feet, the step
- * holds, checked again at its end past a tenth of its length; else it stops along the ground and
- * the floor under the centre is taken. No floor in the probe's window stops it where it is. The
- * body rises to the floor it takes at once and sinks to it at sixteen a second.
+ * and the knock-back, CritterTranslate 0x8003AE38): the walls have it first; then the floor is felt
+ * a wall radius beyond the step's end from the collision centre. Found there within twice that
+ * reach of the feet, the step holds, checked again at its end past a tenth of its length; else it
+ * stops along the ground and the floor under the centre is taken. No floor in the probe's window
+ * stops it where it is. The body rises to the floor it takes at once and sinks to it at sixteen a
+ * second.
  */
 Vec3 travelWorld(const WorldCollision& collision, const WorldBody& body, Vec3 delta, f32 seconds) {
-    const Vec3 wanted{body.feet.x + delta.x, body.feet.y, body.feet.z + delta.z};
-    const Vec3 walled =
-        collision.sweepWalls(body.feet, wanted, body.wallRadius, body.feet.y + kFootClearance,
-                             body.feet.y + kWallProbeHeight);
-    delta.x = walled.x - body.feet.x;
-    delta.z = walled.z - body.feet.z;
+    delta = meetWalls(collision, body, delta);
     const f32 length = glm::length(delta);
     const Vec3 direction = length > 0.0f ? delta / length : Vec3{0.0f};
     const f32 reach = body.wallRadius + length;
@@ -273,9 +348,26 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
     // that goes nowhere takes this path too, the only early return being for a TYPE speed of
     // zero (0x8003AA08-0x8003AA1C): so a still great one shoves a player inside it and holds its
     // turn, tramples, rams and is hurt by the ground under it.
+    // Its nodes, composed once for the walls, items, players and enemies its parts may meet.
+    const TreePose::RigidNodes nodes = (critter.definition->typeFlags() & kNodeMovement) != 0
+                                           ? simulationNodes(critter)
+                                           : TreePose::RigidNodes{};
     if (m_sim.collision != nullptr) {
-        const WorldBody body{critter.position, bodyOrigin(critter),
-                             critter.definition->wallRadius(), critter.definition->radius()};
+        WorldBody body{critter.position, bodyOrigin(critter), critter.definition->wallRadius(),
+                       critter.definition->radius()};
+        if ((critter.definition->typeFlags() & kNodeMovement) != 0) {
+            // A hit node meets the walls while it stands, is still whole and is flagged 8
+            // (critter.c 7040-7050).
+            body.byParts = true;
+            const auto parts = critter.definition->parts();
+            for (usize i = 0; i < parts.size(); ++i) {
+                const auto& part = parts[i];
+                if ((part.flags & CritterPart::kSolid) != 0 && critter.hitNodes[i].health > 0 &&
+                    nodeAvailable(critter, part.node)) {
+                    body.parts.push_back({partCentre(critter, part, nodes), part.radius});
+                }
+            }
+        }
         to = travelWorld(*m_sim.collision, body, translation, seconds);
         // A wall it walks against or the floor its step finds may hurt it, before any later pass
         // can stop the step (CritterWorldDamage, critter.c 7071, 7098): the swarm's harms, burns
@@ -301,10 +393,6 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
             }
         }
     }
-    // Its nodes, composed once for every item, player and enemy its parts may meet.
-    const TreePose::RigidNodes nodes = (critter.definition->typeFlags() & kNodeMovement) != 0
-                                           ? simulationNodes(critter)
-                                           : TreePose::RigidNodes{};
     if (blockedByItems(critter, to, nodes)) {
         // Only along the ground, the floor's rise kept (critter.c 7336-7339).
         to = {critter.position.x, to.y, critter.position.z};
