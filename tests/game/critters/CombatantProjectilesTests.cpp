@@ -1413,16 +1413,26 @@ TEST_CASE("planted hand traps hold a fixed position, allow escape, and end their
     REQUIRE(f.effects.count() == 0);
 }
 
-TEST_CASE("boss projectiles report water hits but rebounds do not play impact sounds",
-          "[boss-projectiles][projectile-impact]") {
+TEST_CASE("boss projectiles splash reaching a water bed at once but rebounds play no impact sound",
+          "[boss-projectiles][projectile-impact][missile-sweep]") {
+    // WeaponWallCollide meets the water on its secondary channel only: the shot goes on to the
+    // bed, and splashes (objAlt, 0x8009677C) when the frame that meets the bed met the water.
     const bool reflects = GENERATE(false, true);
+    const bool sameFrame = GENERATE(true, false);
+    CAPTURE(reflects, sameFrame);
     Fixture f;
     WorldCollision world;
     CollisionTriangle water;
     water.object = 73;
     water.objectFlags = WorldCollision::kLiquidSurface;
     water.vertices = {Vec3{-100, 0, -100}, Vec3{100, 0, -100}, Vec3{0, 0, 100}};
-    world.build({water});
+    CollisionTriangle bed = water;
+    bed.object = 74;
+    bed.objectFlags = 0x2;
+    for (auto& vertex : bed.vertices) {
+        vertex.y = sameFrame ? -0.3f : -1.5f;
+    }
+    world.build({water, bed});
     CombatShot shot;
     shot.data = &f.data;
     shot.damageIndex = reflects ? 1 : 0;
@@ -1430,13 +1440,15 @@ TEST_CASE("boss projectiles report water hits but rebounds do not play impact so
     shot.target = Vec3{0, -1, 10};
     f.projectiles.launch(shot, f.archive, f.device, f.effects, f.sound);
     std::vector<CombatantWorldHit> hits;
-    for (s32 frame = 0; frame < 60 && hits.empty(); ++frame) {
-        f.step(1.0f / 120, {}, &world);
+    // A third of a second a frame: the deep bed lies a frame past the water.
+    const f32 frame = sameFrame ? 0.25f : 0.2f;
+    for (s32 i = 0; i < 10 && hits.empty(); ++i) {
+        f.step(frame, {}, &world);
         hits = f.projectiles.takeWorldHits();
     }
     REQUIRE_FALSE(hits.empty());
-    CHECK(hits.front().object == 73);
-    CHECK(hits.front().splash == !reflects);
+    CHECK(hits.front().object == 74);
+    CHECK(hits.front().splash == (sameFrame && !reflects));
     CHECK(hits.front().instance != 0);
     CHECK(std::ranges::find(f.sounds, "S_HIT") == f.sounds.end());
     CHECK(f.projectiles.count() == (reflects ? 1 : 0));
@@ -2068,6 +2080,33 @@ TEST_CASE("critter projectiles cannot damage players through a world wall",
     REQUIRE(f.projectiles.takeHits().empty());
     REQUIRE(f.effects.effect(0).name == "HIT");
 }
+TEST_CASE("critter projectiles pass a wall met from behind and stop at its front, two up",
+          "[game][boss-projectiles][missile-sweep]") {
+    // WeaponWallCollide is front-only (BTriLineCol), and ProcessEffects stands an impact on a
+    // floor-flagged object two over the face it met (0x800967AC).
+    const bool behind = GENERATE(true, false);
+    CAPTURE(behind);
+    Fixture f;
+    WorldCollision world;
+    CollisionTriangle wall;
+    wall.object = 1;
+    wall.normal = {0, 0, behind ? 1.0f : -1.0f};
+    wall.vertices = {Vec3{-10, 0, 2}, Vec3{0, 20, 2}, Vec3{10, 0, 2}};
+    world.build({wall});
+    f.launch();
+    const std::vector<EnemyView> players{EnemyView{0, {0, 0, 5}, 1, 6}};
+    f.step(0.2f, players, &world);
+    const auto hits = f.projectiles.takeHits();
+    CHECK(hits.size() == (behind ? 1U : 0U));
+    const auto walls = f.projectiles.takeWorldHits();
+    REQUIRE(walls.size() == (behind ? 0U : 1U));
+    if (!behind) {
+        CHECK(walls.front().object == 1);
+        CHECK(walls.front().position.z == Approx(2.0f));
+        CHECK(walls.front().position.y == Approx(5.0f));
+    }
+}
+
 TEST_CASE("reflecting projectiles rebound from walls without impact bursts and shorten their life",
           "[game][boss-projectiles][yeti]") {
     Fixture f;

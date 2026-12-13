@@ -29,6 +29,10 @@ constexpr s32 kWizard = 2;
 constexpr f32 kReflectedDamage = 15.0f;
 constexpr f32 kReflectionTime = 1.0f;
 constexpr f32 kPlayerPassThroughGap = 1.0f;
+/** ProcessEffects sweeps WeaponWallCollide's sphere at half the effect's radius (lfd 0x803480B0,
+ * 0x80096750) and stands an impact on a floor-flagged object two up (0x80348150, 0x800967AC). */
+constexpr f32 kWallSweepScale = 0.5f;
+constexpr f32 kFloorImpactLift = 2.0f;
 
 /** The sixteen classes' throws: the eight to start with, then the eight that shadow them. */
 constexpr std::array<MissileSpec, 16> kSpecs{{
@@ -373,12 +377,15 @@ void PlayerMissiles::update(f32 seconds, const WorldCollision* collision,
             contact.remaining -= seconds;
         }
         const bool penetrates = missile.potion == 0 && (missile.flags & damage::kSuperShot) != 0;
-        // Steps no longer than half its size, so no wall is flown clean through.
+        // Steps no longer than half its size: what it strikes is felt at each step's end.
         const f32 radius = missile.spec->radius;
         const f32 travel = glm::length(missile.velocity) * seconds;
         const auto steps = std::max(1, static_cast<s32>(std::ceil(travel / (radius * 0.5f))));
         const f32 step = seconds / static_cast<f32>(steps);
+        // Water met by any of this frame's steps, as the frame's one sweep would meet it.
+        bool wet = false;
         for (s32 i = 0; i < steps && missile.age < kLifeSeconds; ++i) {
+            const Vec3 from = missile.position;
             missile.velocity.y -= missile.spec->weight * step;
             missile.position += missile.velocity * step;
             missile.tumble += missile.spec->spin * step;
@@ -489,29 +496,25 @@ void PlayerMissiles::update(f32 seconds, const WorldCollision* collision,
             if (collision == nullptr || penetrates) {
                 continue;
             }
-            std::vector<WallContact> contacts;
-            // WeaponWallCollide: the fences only the party walks against let shots by.
-            const Vec3 pushed = collision->resolveWalls(
-                missile.position, radius, missile.position.y - radius * 0.5f,
-                missile.position.y + radius * 0.5f, &contacts, std::nullopt,
-                WorldCollision::WallPush::All, WorldCollision::kMissileQueryFlags);
-            const bool wall = glm::distance(pushed, missile.position) > 1e-4f;
-            const auto floor =
-                collision->projectileFloorAt(missile.position, radius, radius * 0.5f);
-            if (wall || floor.has_value()) {
-                s32 object = floor ? floor->object : -1;
-                if (wall && !contacts.empty()) {
-                    object = contacts.front().object;
+            // WeaponWallCollide (ProcessEffects, 0x80096764): the step swept by a sphere of half
+            // its size against every slope, from the front only, so a shot passes a face from
+            // behind and under a deck; the fences only the party walks against let it by, and
+            // water is only met beside a hit (the splash).
+            bool steppedWet = false;
+            const auto hit = collision->sweepSphere(
+                from, missile.position, radius * kWallSweepScale, WorldCollision::kWeaponQueryFlags,
+                WorldCollision::Prober::Other, WorldCollision::SlopeBand::All, &steppedWet);
+            wet = wet || steppedWet;
+            if (hit) {
+                const s32 object = hit->object;
+                missile.position = hit->point;
+                if ((hit->objectFlags & WorldObject::kFloor) != 0) {
+                    missile.position.y += kFloorImpactLift;
                 }
                 if (missile.potion == 0 && (missile.flags & damage::kReflect) != 0) {
                     ++missile.continuity;
                     missile.presentationCaptured = false;
-                    const Vec3 normal =
-                        wall ? glm::normalize(pushed - missile.position) : floor->normal;
-                    missile.position = pushed;
-                    if (!wall) {
-                        missile.position.y = floor->y + radius + 0.01f;
-                    }
+                    const Vec3 normal = hit->normal;
                     if (glm::dot(missile.velocity, normal) < 0) {
                         missile.velocity = glm::reflect(missile.velocity, normal);
                         if (missile.velocity.y > 0) {
@@ -536,11 +539,10 @@ void PlayerMissiles::update(f32 seconds, const WorldCollision* collision,
                     }
                     continue;
                 }
-                m_sim.impacts.push_back(MissileImpact{
-                    missile.position, missile.owner, missile.potion, missile.potency,
-                    missile.damage, -1, missile.spec->impactTree, missile.wallSound, missile.flags,
-                    -1, object,
-                    !wall && floor && (floor->objectFlags & WorldCollision::kLiquidSurface) != 0});
+                m_sim.impacts.push_back(
+                    MissileImpact{missile.position, missile.owner, missile.potion, missile.potency,
+                                  missile.damage, -1, missile.spec->impactTree, missile.wallSound,
+                                  missile.flags, -1, object, wet});
                 missile.age = kLifeSeconds;
             }
         }

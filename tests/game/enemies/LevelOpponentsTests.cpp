@@ -485,7 +485,8 @@ TEST_CASE("an archer's world hit detonates explosive scenery once without player
     CHECK_FALSE(world.collision().solid(kCart));
     const auto explosions = world.takeWorldExplosions();
     REQUIRE(explosions.size() == 1);
-    CHECK(explosions.front().z < 12);
+    // WorldObjectExplode takes the point the shot's sweep met the face at (0x800967F0).
+    CHECK(explosions.front().z == Catch::Approx(12.0f));
     CHECK(world.takeWorldExplosions().empty());
     opponents.close();
 }
@@ -883,7 +884,8 @@ TEST_CASE("ordinary aimed shots break Garm's limbs and spawn brood in his actual
         effects.update(1.0f / 30);
     }
     REQUIRE(enemies.count() == before + 2);
-    // BossGenerateEnemy: two tier-three brood, three units out at a quarter turn apart.
+    // BossGenerateEnemy: two tier-three brood, three units out at a quarter turn apart, from
+    // where the break shot's sweep first met the floor.
     std::vector<s32> brood;
     for (s32 id = 0; id < Enemies::kMost; ++id) {
         if (enemies.alive(id) && enemies.instanceOf(id) != lifetimes[static_cast<usize>(id)]) {
@@ -896,8 +898,8 @@ TEST_CASE("ordinary aimed shots break Garm's limbs and spawn brood in his actual
         f32 yaw;
     };
     constexpr std::array<Body, 2> kBrood{{
-        {Vec3{10.397882462f, -0.046875f, 5.349876404f}, 1.029741526f},
-        {Vec3{6.281263351f, -0.046875f, 6.376253128f}, -0.541054785f},
+        {Vec3{10.379493713f, -0.046875f, 5.276125908f}, 1.029741526f},
+        {Vec3{6.26287508f, -0.046875f, 6.302502632f}, -0.541054785f},
     }};
     for (usize i = 0; i < brood.size(); ++i) {
         const s32 id = brood[i];

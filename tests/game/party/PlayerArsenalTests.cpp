@@ -1543,6 +1543,73 @@ TEST_CASE("a fence only the party walks against lets a weapon out of the muzzle"
     f.effects.clear();
 }
 
+TEST_CASE("a throw is cleared from three behind the hand by the sweep it flies by, at full size",
+          "[game][world][player-arsenal][projectile-impact][missile-sweep]") {
+    // PlayerStartMissile: WeaponWallCollide(collisionRadius, hand - 3 x way, hand + 2 x way)
+    // (0x800302E4; lfd 0x803463A0, 0x80346388): every slope, front-only. Met, the throw ends
+    // in an impact where the face was met, unless it turns back off what it meets (DMG_REFLECT),
+    // when it leaves from three behind the hand instead.
+    const auto root = impactAssets();
+    Fixture f;
+    REQUIRE(f.weapons.load(root / "WEAPONS"));
+    f.arsenal.bind({f.device, f.classes, f.weapons, f.collision, f.effects, f.audio, nullptr,
+                    "S_WEAPONHITWOOD"});
+    const auto throwing = f.arsenal.weaponThrow(f.actor, 0);
+    REQUIRE(throwing);
+    const MissileLaunch first = PlayerMissiles::weaponLaunches(*throwing).front();
+    const Vec3 muzzle = first.position;
+    const f32 radius = first.spec->radius;
+    const auto wall = [&](f32 z, f32 facing) {
+        CollisionTriangle face;
+        face.normal = {0, 0, facing};
+        face.vertices = {Vec3{-30, -5, z}, Vec3{30, -5, z}, Vec3{0, 40, z}};
+        face.objectFlags = 0x2;
+        face.object = 5;
+        return face;
+    };
+    const auto ceiling = [&](f32 y) {
+        CollisionTriangle face;
+        face.normal = {0, -1, 0};
+        face.vertices = {Vec3{-30, y, -30}, Vec3{0, y, 60}, Vec3{30, y, -30}};
+        face.objectFlags = 0x2;
+        face.object = 6;
+        return face;
+    };
+    const auto launch = [&](std::vector<CollisionTriangle> faces) {
+        f.arsenal.clear(); // releases its resources: bind them again
+        f.arsenal.bind({f.device, f.classes, f.weapons, f.collision, f.effects, f.audio, nullptr,
+                        "S_WEAPONHITWOOD"});
+        f.effects.clear();
+        f.collision.build(faces);
+        PlayerFigure figure;
+        f.arsenal.launchWeapon(f.actor, &figure, {0, 0, 1}, 1, false);
+        return f.arsenal.missiles().count();
+    };
+    SECTION("a face met from behind does not stop it; met from its front, it does") {
+        CHECK(launch({wall(muzzle.z - 1, 1)}) == 1);
+        CHECK(f.effects.count() == 0);
+        CHECK(launch({wall(muzzle.z - 1, -1)}) == 0);
+        REQUIRE(f.effects.count() == 1);
+        CHECK(f.effects.effect(0).position.z == Approx(muzzle.z - 1));
+        // Three behind the hand still lies within the sweep.
+        CHECK(launch({wall(muzzle.z - 4.5f, -1)}) == 0);
+        CHECK(launch({wall(muzzle.z - 6, -1)}) == 1);
+    }
+    SECTION("a ceiling within the shot's full size of its way stops it") {
+        CHECK(launch({ceiling(muzzle.y + radius * 0.8f)}) == 0);
+        CHECK(launch({ceiling(muzzle.y + radius * 1.5f)}) == 1);
+    }
+    SECTION("a shot that turns back off what it meets leaves from behind the hand instead") {
+        f.actor.save().progress().inventory.addPowerup(powerup::kWeapon, damage::kReflect, 0, 30,
+                                                       true);
+        REQUIRE(launch({wall(muzzle.z - 1, -1)}) == 1);
+        CHECK(f.arsenal.missiles().missile(0).position.z == Approx(muzzle.z - 5));
+        CHECK(f.effects.count() == 0);
+    }
+    f.arsenal.clear();
+    f.effects.clear();
+}
+
 TEST_CASE("spread volleys leave every impact but sound only the centre shot",
           "[game][world][player-arsenal][projectile-impact]") {
     const auto root = impactAssets();

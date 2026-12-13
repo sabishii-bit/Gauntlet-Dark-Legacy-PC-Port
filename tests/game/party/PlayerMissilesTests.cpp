@@ -16,6 +16,8 @@
 #include "TestSupport.h"
 #include "fixtures/NativeModelFixture.h"
 #include "game/combat/MissileTarget.h"
+#include "game/level/LevelCatalog.h"
+#include "game/level/LevelWorld.h"
 #include "game/party/PlayerMissiles.h"
 
 namespace {
@@ -723,8 +725,11 @@ TEST_CASE("Super Shot rolls its flat bolt toward the camera while preserving fli
     missiles.clear();
 }
 
-TEST_CASE("weapons strike water above the floor without making water walkable",
-          "[missiles][projectile-impact]") {
+TEST_CASE("weapons sink through water to its bed and splash only when they reach it at once",
+          "[missiles][projectile-impact][missile-sweep]") {
+    // WeaponWallCollide meets a 0x200 surface on the secondary channel only: the shot goes on
+    // under it, and ProcessEffects splashes (objAlt, 0x8009677C) only when the same frame's
+    // sweep also meets something solid. Water never becomes walkable.
     WorldCollision collision;
     CollisionTriangle water;
     water.object = 42;
@@ -739,23 +744,186 @@ TEST_CASE("weapons strike water above the floor without making water walkable",
     collision.build({water, floor});
     REQUIRE(collision.floorAt({0, 3, 0}, 1, 5));
     CHECK(collision.floorAt({0, 3, 0}, 1, 5)->object == 19);
-    REQUIRE(collision.projectileFloorAt({0, 3, 0}, 1, 5));
-    CHECK(collision.projectileFloorAt({0, 3, 0}, 1, 5)->object == 42);
-    PlayerMissiles missiles;
     MissileLaunch shot;
     shot.spec = &MissileSpec::of(0);
     shot.position = {0, 5, 0};
     shot.velocity = Vec3{0, -10, 0};
+    // Through the water and onto its bed in one frame: the bed is struck, with a splash, and
+    // the floor-flagged bed stands the impact two up (0x800967AC).
+    PlayerMissiles missiles;
     REQUIRE(missiles.launch(shot));
     missiles.update(0.5f, &collision);
-    const auto hits = missiles.takeImpacts();
+    auto hits = missiles.takeImpacts();
     REQUIRE(hits.size() == 1);
     CHECK(hits.front().liquid);
-    CHECK(hits.front().worldObject == 42);
+    CHECK(hits.front().worldObject == 19);
+    CHECK(hits.front().position.y == Approx(2.0f));
     CHECK(hits.front().target == -1);
     CHECK(missiles.count() == 0);
-    collision.setSolid(42, false);
-    CHECK(collision.projectileFloorAt({0, 3, 0}, 1, 5)->object == 19);
+    // Through the water one frame and onto the bed the next: no splash.
+    REQUIRE(missiles.launch(shot));
+    missiles.update(0.3f, &collision);
+    CHECK(missiles.takeImpacts().empty());
+    REQUIRE(missiles.count() == 1);
+    CHECK(missiles.missile(0).position.y < 2.0f);
+    missiles.update(0.3f, &collision);
+    hits = missiles.takeImpacts();
+    REQUIRE(hits.size() == 1);
+    CHECK_FALSE(hits.front().liquid);
+    CHECK(hits.front().worldObject == 19);
+}
+
+TEST_CASE("a shot meets the world by a sphere of half its size from the front of every face",
+          "[missiles][projectile-impact][missile-sweep]") {
+    // ProcessEffects: WeaponWallCollide(0.5 x radius, oldpos, pos) over every slope
+    // (0x80345720), front-only as BTriLineCol is. The axe is a unit wide: a half-unit sphere.
+    const auto fly = [](const WorldCollision& collision, const Vec3& from, const Vec3& velocity,
+                        s32 frames = 30) {
+        PlayerMissiles missiles;
+        MissileLaunch shot;
+        shot.spec = &MissileSpec::of(0);
+        shot.position = from;
+        shot.velocity = velocity;
+        REQUIRE(missiles.launch(shot));
+        for (s32 i = 0; i < frames && missiles.count() > 0; ++i) {
+            missiles.update(kStep, &collision);
+        }
+        return missiles.takeImpacts();
+    };
+    const auto face = [](const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& normal,
+                         s32 object, u32 flags) {
+        CollisionTriangle triangle;
+        triangle.vertices = {a, b, c};
+        triangle.normal = normal;
+        triangle.object = object;
+        triangle.objectFlags = flags;
+        return triangle;
+    };
+    SECTION("a wall met from behind lets it by; met from its front, it stops it") {
+        WorldCollision collision;
+        collision.build({face({-20, -5, 10}, {20, -5, 10}, {0, 40, 10}, {0, 0, -1}, 1, 0x2)});
+        CHECK(fly(collision, {0, 3, 12}, {0, 0, -30}).empty());
+        const auto met = fly(collision, {0, 3, 8}, {0, 0, 30});
+        REQUIRE(met.size() == 1);
+        CHECK(met.front().worldObject == 1);
+        CHECK(met.front().position.z == Approx(10.0f));
+    }
+    SECTION("it passes under a deck within its reach, the deck's face behind it") {
+        WorldCollision collision;
+        collision.build(
+            {face({-20, 3.3f, -20}, {20, 3.3f, -20}, {0, 3.3f, 40}, {0, 1, 0}, 1, 0x6)});
+        CHECK(fly(collision, {0, 3, 0}, {0, 0, 30}, 10).empty());
+    }
+    SECTION("a ceiling stops it rising, and a wall top flagged as wall alone stops it falling") {
+        WorldCollision collision;
+        collision.build({face({-20, 6, -20}, {0, 6, 40}, {20, 6, -20}, {0, -1, 0}, 1, 0x2),
+                         face({-20, 0, -20}, {20, 0, -20}, {0, 0, 40}, {0, 1, 0}, 2, 0x2)});
+        const auto up = fly(collision, {0, 3, 0}, {0, 20, 0});
+        REQUIRE(up.size() == 1);
+        CHECK(up.front().worldObject == 1);
+        CHECK(up.front().position.y == Approx(6.0f));
+        const auto down = fly(collision, {0, 3, 0}, {0, -10, 0});
+        REQUIRE(down.size() == 1);
+        CHECK(down.front().worldObject == 2);
+        CHECK(down.front().position.y == Approx(0.0f));
+    }
+    SECTION("it skims a wall's end at more than half its size") {
+        WorldCollision collision;
+        collision.build({face({-20, -5, 10}, {0, -5, 10}, {0, 40, 10}, {0, 0, -1}, 1, 0x2),
+                         face({-20, -5, 10}, {0, 40, 10}, {-20, 40, 10}, {0, 0, -1}, 1, 0x2)});
+        CHECK(fly(collision, {0.6f, 3, 0}, {0, 0, 30}).empty());
+        CHECK(fly(collision, {0.4f, 3, 0}, {0, 0, 30}).size() == 1);
+    }
+    SECTION("an impact on a floor-flagged object stands two up") {
+        WorldCollision wall;
+        wall.build({face({-20, -5, 10}, {20, -5, 10}, {0, 40, 10}, {0, 0, -1}, 1, 0x2)});
+        WorldCollision floored;
+        floored.build({face({-20, -5, 10}, {20, -5, 10}, {0, 40, 10}, {0, 0, -1}, 1, 0x6)});
+        const auto plain = fly(wall, {0, 3, 8}, {0, 0, 30});
+        const auto lifted = fly(floored, {0, 3, 8}, {0, 0, 30});
+        REQUIRE(plain.size() == 1);
+        REQUIRE(lifted.size() == 1);
+        CHECK(lifted.front().position.y == Approx(plain.front().position.y + 2.0f));
+        CHECK(lifted.front().position.z == Approx(plain.front().position.z));
+    }
+}
+
+TEST_CASE("a shot dropped into D1's water sinks to its bed and splashes there",
+          "[missiles][projectile-impact][missile-sweep][assets]") {
+    // D1's water (D1#58, flags 0x202) is on WeaponWallCollide's secondary channel: the shot
+    // goes under it to the bed (object 1124, 0x6, about 1.46 down here) and stands its impact
+    // two over it, splashing because the same frame met the water.
+    const auto root =
+        test::assetOrSkip("LEVELS/LEVELD1/WORLDS.PS2").parent_path().parent_path().parent_path();
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    const auto level = catalog.byName("D1");
+    REQUIRE(level);
+    test::FakeRenderDevice device;
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *level));
+    const Vec3 spot{35.432f, 12.805f, -39.836f};
+    const auto water = world.collision().liquidAt(spot, 1, 1);
+    REQUIRE(water);
+    const auto bed = world.collision().floorAt(spot, 1, 5);
+    REQUIRE(bed);
+    REQUIRE(bed->y < water->y - 1);
+    PlayerMissiles missiles;
+    MissileLaunch shot;
+    shot.spec = &MissileSpec::of(0);
+    shot.position = spot + Vec3{0, 4, 0};
+    shot.velocity = Vec3{0, -20, 0};
+    REQUIRE(missiles.launch(shot));
+    missiles.update(1.0f / 3.0f, &world.collision());
+    const auto hits = missiles.takeImpacts();
+    REQUIRE(hits.size() == 1);
+    CHECK(hits.front().worldObject == bed->object);
+    CHECK(hits.front().worldObject != water->object);
+    CHECK(hits.front().liquid);
+    CHECK(hits.front().position.y == Approx(bed->y + 2).margin(0.05f));
+}
+
+TEST_CASE("a shot crosses C4's one-sided wall from behind but not from its front",
+          "[missiles][projectile-impact][missile-sweep][assets]") {
+    // C4#82 (flags 0x2) faces one way; WeaponWallCollide meets a face only from its front, so
+    // a shot thrown from behind it, over the floor there, flies on (the port's cylinder used
+    // to stop it), and one thrown back at it from in front stops on it.
+    const auto root =
+        test::assetOrSkip("LEVELS/LEVELC4/WORLDS.PS2").parent_path().parent_path().parent_path();
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    const auto level = catalog.byName("C4");
+    REQUIRE(level);
+    test::FakeRenderDevice device;
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *level));
+    s32 wall = -1;
+    for (usize i = 0; i < world.layout().objects().size(); ++i) {
+        if (world.layout().objects()[i].name == "C4#82") {
+            wall = static_cast<s32>(i);
+        }
+    }
+    REQUIRE(wall >= 0);
+    const Vec3 behind{53.659f, 2.411f, 64.975f};
+    const Vec3 ahead{49.84f, 2.411f, 63.786f};
+    const Vec3 way = glm::normalize(ahead - behind);
+    const auto fly = [&](const Vec3& from, const Vec3& direction) {
+        PlayerMissiles missiles;
+        MissileLaunch shot;
+        shot.spec = &MissileSpec::of(0);
+        shot.position = from;
+        shot.velocity = direction * 30.0f;
+        REQUIRE(missiles.launch(shot));
+        // Four units of flight: over the wall and short of anything past it.
+        for (s32 i = 0; i < 4 && missiles.count() > 0; ++i) {
+            missiles.update(1.0f / 30.0f, &world.collision());
+        }
+        return missiles.takeImpacts();
+    };
+    CHECK(fly(behind, way).empty());
+    const auto met = fly(ahead, -way);
+    REQUIRE(met.size() == 1);
+    CHECK(met.front().worldObject == wall);
 }
 
 TEST_CASE("gauntlet missiles own independent moving particle trees and retire with live tails",
@@ -1107,7 +1275,8 @@ TEST_CASE("walls and floors stop a missile where it strikes", "[game][world][mis
     REQUIRE(landed.size() == 1);
     CHECK(landed[0].worldObject == 19);
     REQUIRE(landed[0].position.z > 15.0f); // past its reach, the floor lower than its drop
-    REQUIRE(landed[0].position.y < 1.5f);
+    // Where it met the floor-flagged ground, two up (ProcessEffects, 0x800967AC).
+    REQUIRE(landed[0].position.y == Approx(2.0f));
     // A potion flies off at the velocity it is given and says what it was where it lands.
     MissileLaunch toss = axeFrom(Vec3{0.0f, 4.0f, 0.0f});
     toss.spec = &MissileSpec::potion();

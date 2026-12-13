@@ -22,10 +22,13 @@ namespace gdl::game {
 
 namespace {
 
-constexpr f32 kFootClearance = 0.1f;
 constexpr f32 kSimulationStep = 1.0f / 30.0f;
 constexpr f32 kLeastSpatialStep = 0.05f;
 constexpr f32 kFlatEnough = 0.001f;
+/** ProcessEffects sweeps WeaponWallCollide's sphere at half the effect's radius (lfd 0x803480B0,
+ * 0x80096750) and stands an impact on a floor-flagged object two up (0x80348150, 0x800967AC). */
+constexpr f32 kWallSweepScale = 0.5f;
+constexpr f32 kFloorImpactLift = 2.0f;
 constexpr f32 kShotHeight = 2.5f; ///< over the body's middle, for the arrow and the lob
 constexpr f32 kSightProbe = 0.1f; ///< the width of the look a blast takes at a player
 constexpr f32 kHeldFrom = 2.0f;   ///< a blast's hit past this holds its victim off
@@ -385,10 +388,12 @@ bool EnemyMissiles::launch(const EnemyMissileKind& kind, const EnemyMissileLaunc
     start += Vec3{way.x, 0.0f, way.z} * launch.point.shift;
     const Vec3 from = start + way * kLead;
     const f32 radius = std::max(kind.radius, 0.01f);
-    // EnemyStartMissile clears the way with WeaponWallCollide (0x8002FFE0), the query the
-    // missile flies by, so a fence only bodies meet keeps nothing in hand.
+    // EnemyStartMissile clears the way with WeaponWallCollide (0x8002FFE0), the sweep the
+    // missile flies by at its full size: a fence only bodies meet keeps nothing in hand, nor a
+    // face met from behind, and a floor or ceiling in the way does.
     if (collision != nullptr &&
-        walled(*collision, start, from, radius, WorldCollision::kMissileQueryFlags)) {
+        collision->sweepSphere(start, from, radius, WorldCollision::kWeaponQueryFlags,
+                               WorldCollision::Prober::Other, WorldCollision::SlopeBand::All)) {
         return false;
     }
     if (std::ranges::any_of(items, [&](const Obstacle& item) {
@@ -627,6 +632,8 @@ void EnemyMissiles::update(f32 seconds, const WorldCollision* collision,
         const f32 gravity = std::max(missile.kind.weight, 0.0f);
         const f32 radius = std::max(missile.kind.radius, 0.0f);
         const bool pierces = missile.kind.pierces();
+        // Water met by any of this update's steps, as the frame's one sweep would meet it.
+        bool wet = false;
         while (remaining > 0 && missile.secondsLeft > 0) {
             // Bound travel as well as time: the world collider tests overlaps, not segments.
             const f32 speedBound = glm::length(missile.velocity) + gravity * kSimulationStep;
@@ -656,24 +663,22 @@ void EnemyMissiles::update(f32 seconds, const WorldCollision* collision,
             bool liquid = false;
             Vec3 destination = to;
             if (collision != nullptr && !missile.kind.throughWorld) {
-                std::vector<WallContact> contacts;
-                const Vec3 pushed = collision->resolveWalls(
-                    to, radius, to.y - radius, to.y + radius, &contacts, std::nullopt,
-                    WorldCollision::WallPush::All, WorldCollision::kMissileQueryFlags);
-                struckWorld = glm::distance(pushed, to) > 0.001f;
-                if (struckWorld) {
-                    destination = pushed;
-                    if (!contacts.empty()) {
-                        worldObject = contacts.front().object;
-                    }
-                } else if (const auto floor = collision->projectileFloorAt(
-                               to, std::abs(to.y - from.y) + radius, radius + kFootClearance);
-                           floor && to.y <= floor->y + radius &&
-                           glm::dot(missile.velocity, floor->normal) < 0) {
+                // WeaponWallCollide (ProcessEffects, 0x80096764): the step swept by a sphere of
+                // half its size against every slope, from the front only; water is only met
+                // beside a hit (the splash).
+                bool steppedWet = false;
+                const auto hit = collision->sweepSphere(
+                    from, to, radius * kWallSweepScale, WorldCollision::kWeaponQueryFlags,
+                    WorldCollision::Prober::Other, WorldCollision::SlopeBand::All, &steppedWet);
+                wet = wet || steppedWet;
+                if (hit) {
                     struckWorld = true;
-                    destination.y = floor->y + radius;
-                    worldObject = floor->object;
-                    liquid = (floor->objectFlags & WorldCollision::kLiquidSurface) != 0;
+                    destination = hit->point;
+                    if ((hit->objectFlags & WorldObject::kFloor) != 0) {
+                        destination.y += kFloorImpactLift;
+                    }
+                    worldObject = hit->object;
+                    liquid = wet;
                 }
             }
             if (!struckWorld && !missile.kind.throughWorld &&

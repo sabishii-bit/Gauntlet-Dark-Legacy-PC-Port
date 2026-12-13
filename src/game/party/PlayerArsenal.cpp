@@ -403,14 +403,20 @@ PlayerArsenal::WeaponCue PlayerArsenal::weaponCue(u32 weapon, const PlayerFigure
     return {.name = {}, .call = figure.throwSound()};
 }
 
-Vec3 PlayerArsenal::weaponMuzzle(const MissileLaunch& first,
-                                 std::vector<WallContact>* contacts) const {
-    const f32 radius = first.spec->radius;
-    // PlayerStartMissile clears the muzzle with WeaponWallCollide, so the fences only the
-    // party walks against (a lava ledge's) are no obstruction to the shot.
-    return m_resources->collision.resolveWalls(
-        first.position, radius, first.position.y - radius * 0.5f, first.position.y + radius * 0.5f,
-        contacts, std::nullopt, WorldCollision::WallPush::All, WorldCollision::kMissileQueryFlags);
+Vec3 PlayerArsenal::muzzleClearanceStart(const MissileLaunch& first) {
+    constexpr f32 kBehindHand = 3.0f; // lfd 0x803463A0 (-3.0) times the throw's direction
+    const f32 length = glm::length(first.direction);
+    const Vec3 direction = length > 0 ? first.direction / length : Vec3{0};
+    return first.position - direction * (kBehindHand + PlayerMissiles::kMuzzle);
+}
+
+std::optional<SphereHit> PlayerArsenal::weaponMuzzle(const MissileLaunch& first) const {
+    // PlayerStartMissile clears the throw with WeaponWallCollide, so the fences only the party
+    // walks against (a lava ledge's) are no obstruction to it, nor a face met from behind.
+    return m_resources->collision.sweepSphere(muzzleClearanceStart(first), first.position,
+                                              first.spec->radius, WorldCollision::kWeaponQueryFlags,
+                                              WorldCollision::Prober::Other,
+                                              WorldCollision::SlopeBand::All);
 }
 
 void PlayerArsenal::launchWeapon(const PlayerActor& actor, PlayerFigure* body,
@@ -430,22 +436,29 @@ void PlayerArsenal::launchWeapon(const PlayerActor& actor, PlayerFigure* body,
     const bool superShot = prepared->missiles.front().spec == &MissileSpec::superShot();
     bindWeaponAppearance(actor, figure, *prepared, weaponStreak(actor, superShot));
     const auto& launch = prepared->missiles.front();
-    // An obstructed muzzle still produces a world impact, without a flying weapon.
-    std::vector<WallContact> muzzleContacts;
-    const Vec3 clear = superShot ? launch.position : weaponMuzzle(launch, &muzzleContacts);
-    if (glm::distance(clear, launch.position) > 1e-4f) {
-        // A native imported shootwall is both an item and world geometry.
-        // Let its authored owner receive this physical contact even though no
-        // flying missile is created. An unrelated wall must still stop it.
-        if (m_resources->strikeMuzzleObject && !muzzleContacts.empty() &&
-            muzzleContacts.front().object >= 0) {
-            m_resources->strikeMuzzleObject(muzzleContacts.front().object, launch.damage,
-                                            launch.flags, launch.owner);
+    // The super shot is never cleared (PlayerStartMissile skips DMG_SUPER).
+    if (const auto muzzle = superShot ? std::nullopt : weaponMuzzle(launch)) {
+        if ((launch.flags & damage::kReflect) != 0) {
+            // A shot that turns back off what it meets starts behind the hand instead (pt1 = pt0)
+            // and meets the face in flight.
+            const Vec3 behind = muzzleClearanceStart(launch);
+            for (auto& member : prepared->missiles) {
+                member.position = behind;
+            }
+        } else {
+            // An obstructed muzzle still produces a world impact where the sweep met the face,
+            // without a flying weapon. A native imported shootwall is both an item and world
+            // geometry: let its authored owner receive this physical contact even though no
+            // flying missile is created. An unrelated wall must still stop it.
+            if (m_resources->strikeMuzzleObject && muzzle->object >= 0) {
+                m_resources->strikeMuzzleObject(muzzle->object, launch.damage, launch.flags,
+                                                launch.owner);
+            }
+            presentImpact({.position = muzzle->point, .owner = launch.owner});
+            return;
         }
-        presentImpact({.position = clear, .owner = launch.owner});
-        return;
     }
-    const auto release = launch.release;
+    const auto release = prepared->missiles.front().release;
     bool launched = false;
     for (const auto& member : prepared->missiles) {
         if (m_missiles.launch(member)) {

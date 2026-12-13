@@ -19,7 +19,6 @@ namespace gdl::game {
 namespace {
 constexpr f32 kMorphLife = 15.0f;
 constexpr f32 kSimulationStep = 1.0f / 120.0f;
-constexpr f32 kWallTolerance = 0.001f;
 constexpr f32 kFloorClearance = 0.1f;
 constexpr u32 kSpin = 8;
 constexpr f32 kBounceLift = 0.4f;
@@ -357,7 +356,9 @@ void CombatantProjectiles::update(f32 seconds, const WorldCollision* collision,
         }
         std::vector<s32> contacted;
         std::vector<s32> piercedSwarm;
-        // Small steps also cover thin walls with the world's overlap-based collider.
+        // Water met by any of this update's steps, as the frame's one sweep would meet it.
+        bool wet = false;
+        // Small steps: what it strikes is felt along each step.
         const f32 spatialStep =
             std::max(radius * 0.5f, kFloorClearance) / std::max(glm::length(flying.velocity), 1.0f);
         const auto steps =
@@ -376,35 +377,24 @@ void CombatantProjectiles::update(f32 seconds, const WorldCollision* collision,
             Vec3 destination = to;
             if (collision != nullptr &&
                 (damage.behaviorFlags & CombatantProjectile::kIgnoreWorld) == 0) {
-                // WeaponWallCollide uses half the player-contact radius.
-                const f32 worldRadius = 0.5f * radius;
-                std::vector<WallContact> contacts;
-                const Vec3 pushed =
-                    collision->resolveWalls(to, worldRadius, to.y - worldRadius, to.y + worldRadius,
-                                            &contacts, std::nullopt, WorldCollision::WallPush::All,
-                                            WorldCollision::kMissileQueryFlags);
-                wall = glm::length(pushed - to) > kWallTolerance;
-                if (wall) {
-                    normal = glm::normalize(pushed - to);
-                    destination = pushed;
-                    if (!contacts.empty()) {
-                        worldObject = contacts.front().object;
-                    }
-                }
-                const auto floor = collision->projectileFloorAt(
-                    to, std::abs(to.y - from.y) + worldRadius, worldRadius + kFloorClearance);
-                if (floor.has_value() && to.y <= floor->y + worldRadius &&
-                    glm::dot(flying.velocity, floor->normal) < 0) {
+                // WeaponWallCollide (ProcessEffects, 0x80096764): the step swept by a sphere of
+                // half the player-contact radius against every slope, from the front only;
+                // water is only met beside a hit (the splash). An impact on a floor-flagged
+                // object stands two up (0x800967AC).
+                bool steppedWet = false;
+                const auto hit = collision->sweepSphere(
+                    from, to, 0.5f * radius, WorldCollision::kWeaponQueryFlags,
+                    WorldCollision::Prober::Other, WorldCollision::SlopeBand::All, &steppedWet);
+                wet = wet || steppedWet;
+                if (hit) {
                     wall = true;
-                    normal = floor->normal;
-                    destination.y = floor->y + worldRadius;
-                    worldObject = floor->object;
-                    liquid = (floor->objectFlags & WorldCollision::kLiquidSurface) != 0;
-                    // Floor objects lift effect impacts off the hit plane. Without this
-                    // clearance, a shallow rebound hits again on every physics substep.
-                    if ((floor->objectFlags & WorldObject::kFloor) != 0) {
-                        destination.y = floor->y + kFloorImpactLift;
+                    normal = hit->normal;
+                    destination = hit->point;
+                    if ((hit->objectFlags & WorldObject::kFloor) != 0) {
+                        destination.y += kFloorImpactLift;
                     }
+                    worldObject = hit->object;
+                    liquid = wet;
                 }
             }
             f32 nearest = 1.0f;

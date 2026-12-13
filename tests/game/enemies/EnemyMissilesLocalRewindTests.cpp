@@ -266,6 +266,15 @@ TEST_CASE("restored enemy lobs retain exact world impacts and liquid collision o
         triangle.object = 73;
         triangle.objectFlags = water ? WorldCollision::kLiquidSurface : WorldObject::kFloor;
     }
+    if (water) {
+        // Water is met only beside a solid hit: a bed flush under it takes the lob.
+        for (usize i = 0; i < 2; ++i) {
+            CollisionTriangle bed = floor[i];
+            bed.object = 74;
+            bed.objectFlags = WorldObject::kFloor;
+            floor.push_back(bed);
+        }
+    }
     WorldCollision collision;
     collision.build(floor);
     EnemyMissiles pool;
@@ -282,7 +291,7 @@ TEST_CASE("restored enemy lobs retain exact world impacts and liquid collision o
     const auto hits = pool.takeHits();
     REQUIRE(hits.size() == 1);
     CHECK(hits[0].worldContact);
-    CHECK(hits[0].worldObject == 73);
+    CHECK(hits[0].worldObject == (water ? 74 : 73));
     CHECK(hits[0].liquid == water);
     REQUIRE(pool.restoreLocal(baseline));
     EnemyMissiles::LocalSnapshot current;

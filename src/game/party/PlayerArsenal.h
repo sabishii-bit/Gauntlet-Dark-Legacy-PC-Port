@@ -204,9 +204,14 @@ private:
                                bool superShot = false) const;
     void bindWeaponAppearance(const PlayerActor& actor, PlayerFigure& figure,
                               PreparedWeapon& prepared, const MissileStreak& streak) const;
-    /** Native ordinary fans share the first muzzle; later flight directions
-     * never add separate launch-time wall queries. Caller has a bound owner. */
-    Vec3 weaponMuzzle(const MissileLaunch& first, std::vector<WallContact>* contacts) const;
+    /** PlayerStartMissile's clearance (WeaponWallCollide at the shot's full size, 0x800302E4):
+     * from three behind the hand (lfd 0x803463A0) to where the shot appears two ahead of it
+     * (0x80346388), every slope, from the front only; the first face met. Native
+     * ordinary fans share the first muzzle; later flight directions never add separate
+     * launch-time wall queries. Caller has a bound owner. */
+    std::optional<SphereHit> weaponMuzzle(const MissileLaunch& first) const;
+    /** Where that clearance starts: three behind the hand. */
+    static Vec3 muzzleClearanceStart(const MissileLaunch& first);
     void loadPotionModels();
     void presentPotion(const PotionEmission::Burst& burst, bool castSound);
     void healingCast(const PlayerActor& actor, f32 power);

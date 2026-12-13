@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
@@ -291,7 +292,8 @@ TEST_CASE("a shot flies straight at its mark and a lob falls on it; a player in 
     REQUIRE((hits[0].flags & EnemyMissileKind::kKnockBack) != 0);
     REQUIRE(highest > 5.0f);
     REQUIRE(hits[0].position.z == Approx(20.0f).margin(1.5f));
-    REQUIRE(hits[0].position.y < 0.5f);
+    // Where it met the floor-flagged ground, two up (ProcessEffects, 0x800967AC).
+    REQUIRE(hits[0].position.y == Approx(2.0f).margin(0.01f));
     // A shot with nothing in its way just goes after its life; a lob bursts where it is.
     missiles.launch(EnemyMissileKind::arrow(), Vec3{0.0f, 4.0f, 0.0f}, Vec3{0.0f, 4.0f, 100.0f},
                     1.0f, nullptr, 0);
@@ -324,11 +326,20 @@ TEST_CASE("a shot flies straight at its mark and a lob falls on it; a player in 
 TEST_CASE(
     "swarm projectiles retain solid and liquid collision owners without inventing expiry hits",
     "[projectile-impact][enemies]") {
+    // Water is met beside a solid hit only (WeaponWallCollide's secondary channel): over water,
+    // the lob lands on the bed lying flush under it and splashes.
     const bool water = GENERATE(false, true);
     auto triangles = floor();
     for (auto& surface : triangles) {
         surface.object = 73;
         surface.objectFlags = water ? WorldCollision::kLiquidSurface : WorldObject::kFloor;
+    }
+    if (water) {
+        for (auto bed : floor()) {
+            bed.object = 74;
+            bed.objectFlags = WorldObject::kFloor;
+            triangles.push_back(bed);
+        }
     }
     WorldCollision collision;
     collision.build(triangles);
@@ -337,7 +348,7 @@ TEST_CASE(
     missiles.update(2, &collision, {});
     const auto hits = missiles.takeHits();
     REQUIRE(hits.size() == 1);
-    CHECK(hits.front().worldObject == 73);
+    CHECK(hits.front().worldObject == (water ? 74 : 73));
     CHECK(hits.front().worldContact);
     CHECK(hits.front().liquid == water);
     CHECK(hits.front().sound() == (water ? "S_SPLASH" : "S_LOBBER_BOMB"));
@@ -391,8 +402,9 @@ TEST_CASE("fast enemy shots stop at thin walls before reaching sheltered players
     CHECK(hits[0].player == -1);
     CHECK(hits[0].worldContact);
     CHECK(hits[0].effect() == "HITCOL");
-    CHECK(hits[0].position.z < 1);
-    CHECK(hits[0].position.z > 0.5f);
+    // Where the sweep met the face, two up on its floor-flagged object (0x800967AC).
+    CHECK(hits[0].position.z == Approx(1));
+    CHECK(hits[0].position.y == Approx(5).margin(0.1f));
     CHECK(hits[0].direction.z == Approx(1));
     CHECK(missiles.count() == 0);
     missiles.update(dt, &collision, party);
@@ -419,7 +431,8 @@ TEST_CASE("enemy projectiles use the first body along their travel and catch des
         const auto hits = missiles.takeHits();
         REQUIRE(hits.size() == 1);
         CHECK(hits[0].worldContact);
-        CHECK(hits[0].position.y == Approx(0.2f).margin(0.001f));
+        // Met at the face, two up on the floor-flagged ground (0x800967AC).
+        CHECK(hits[0].position.y == Approx(2.0f).margin(0.001f));
     }
     SECTION("paused time neither moves a projectile nor applies a contact") {
         const std::array party{playerAt({0, 0, 0})};
@@ -429,6 +442,68 @@ TEST_CASE("enemy projectiles use the first body along their travel and catch des
         REQUIRE(missiles.count() == 1);
         CHECK(missiles.takeHits().empty());
         CHECK(missiles.missile(0).position == Vec3{0, 3, 0});
+    }
+}
+
+TEST_CASE("the swarm's missiles meet the world by half their size from the front of every face",
+          "[game][enemies][missile-sweep]") {
+    // ProcessEffects: WeaponWallCollide(0.5 x radius, oldpos, pos) over every slope, front-only;
+    // water only beside a solid hit (the splash, objAlt 0x8009677C).
+    const auto fly = [](const WorldCollision& collision, const Vec3& from, const Vec3& aim,
+                        std::span<const EnemyView> party = {}) {
+        EnemyMissiles missiles;
+        missiles.launch(EnemyMissileKind::bolt(10, 25, 0.5f), from, aim, 1, nullptr, 1);
+        std::vector<EnemyMissileHit> hits;
+        for (s32 i = 0; i < 60 && missiles.count() > 0; ++i) {
+            missiles.update(kStep, &collision, party);
+            const auto taken = missiles.takeHits();
+            hits.insert(hits.end(), taken.begin(), taken.end());
+        }
+        return hits;
+    };
+    SECTION("past a wall's back to the player beyond it") {
+        WorldCollision collision;
+        auto wall = triangle({-20, -10, 5}, {20, -10, 5}, {0, 40, 5}, {0, 0, 1});
+        wall.objectFlags = 0x2;
+        collision.build({wall});
+        const std::array party{playerAt({0, 0, 20})};
+        const auto hits = fly(collision, {0, 3, 0}, {0, 3, 20}, party);
+        REQUIRE(hits.size() == 1);
+        CHECK(hits[0].player == 0);
+        CHECK_FALSE(hits[0].worldContact);
+    }
+    SECTION("a corner a half unit wide of its half-unit path lets it by") {
+        WorldCollision collision;
+        auto wall = triangle({-20, -10, 5}, {0, -10, 5}, {0, 40, 5}, {0, 0, -1});
+        wall.objectFlags = 0x2;
+        auto rest = triangle({-20, -10, 5}, {0, 40, 5}, {-20, 40, 5}, {0, 0, -1});
+        rest.objectFlags = 0x2;
+        collision.build({wall, rest});
+        CHECK(fly(collision, {0.3f, 3, 0}, {0.3f, 3, 20}).empty());
+        CHECK(fly(collision, {0.2f, 3, 0}, {0.2f, 3, 20}).size() == 1);
+    }
+    SECTION("down through water onto its bed in one update, with a splash") {
+        auto water = floor();
+        for (auto& face : water) {
+            face.object = 4;
+            face.objectFlags = WorldCollision::kLiquidSurface;
+            for (auto& vertex : face.vertices) {
+                vertex.y = 1;
+            }
+        }
+        auto bed = floor();
+        bed.insert(bed.end(), water.begin(), water.end());
+        WorldCollision collision;
+        collision.build(bed);
+        EnemyMissiles missiles;
+        missiles.launch(EnemyMissileKind::bolt(10, 80, 0.5f), {0, 4, 0}, {0, -4, 0}, 1, nullptr, 0);
+        missiles.update(0.2f, &collision, {});
+        const auto hits = missiles.takeHits();
+        REQUIRE(hits.size() == 1);
+        CHECK(hits[0].worldContact);
+        CHECK(hits[0].worldObject == 0);
+        CHECK(hits[0].liquid);
+        CHECK(hits[0].position.y == Approx(2.0f).margin(0.001f));
     }
 }
 
@@ -1152,6 +1227,35 @@ TEST_CASE("a throw leaves past a fence only bodies meet, and the walls a missile
         CHECK(hits.size() == (thrown ? 1U : 0U));
         CHECK(
             std::ranges::all_of(hits, [](const EnemyMissileHit& hit) { return hit.player == 0; }));
+    }
+}
+
+TEST_CASE("a throw is cleared by the sweep the missile flies by, at its full size",
+          "[game][enemies][enemy-launch-walls][missile-sweep]") {
+    // EnemyStartMissile's WeaponWallCollide (0x8002FFE0) at the missile's full radius, every
+    // slope, front-only: a face met from its back keeps nothing in hand; a ceiling or floor
+    // the way heads into, within the missile's size of where it starts, does.
+    EnemyMissileLaunch launch;
+    launch.body = Vec3{0, 3, 0};
+    launch.target = Vec3{0, 3, 20};
+    auto back = triangle({-20, -10, 1}, {20, -10, 1}, {0, 40, 1}, {0, 0, 1});
+    back.objectFlags = 0x2;
+    WorldCollision collision;
+    collision.build({back});
+    EnemyMissiles missiles;
+    REQUIRE(missiles.launch(EnemyMissileKind::arrow(), launch, &collision));
+    const Vec3 start = missiles.missile(0).position;
+    const bool rising = missiles.missile(0).velocity.y > 0;
+    missiles.clear();
+    const f32 side = rising ? 1.0f : -1.0f;
+    for (const f32 gap : {0.3f, 3.0f}) {
+        CAPTURE(gap, rising);
+        const f32 y = start.y + side * gap;
+        auto face = triangle({-20, y, -20}, {0, y, 40}, {20, y, -20}, {0, -side, 0});
+        face.objectFlags = 0x2;
+        collision.build({face});
+        CHECK(missiles.launch(EnemyMissileKind::arrow(), launch, &collision) == (gap > 1));
+        missiles.clear();
     }
 }
 
