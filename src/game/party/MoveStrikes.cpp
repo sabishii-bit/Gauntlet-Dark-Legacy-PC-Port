@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
@@ -149,7 +150,11 @@ std::vector<StrikeHit> MoveStrikes::update(f32 seconds, const WorldCollision* co
         for (s32 step = 0; step < steps; ++step) {
             const Vec3 next = strike.position + strike.facing * (travel / static_cast<f32>(steps));
             if (collision != nullptr && strike.collidesWorld) {
-                const Vec3 pushed = collision->resolveWalls(next, 0.5f, next.y, next.y + 1.0f);
+                // A flying row's effect carries flag 4 (PlyrSfxDoDamageSub), so it meets the
+                // world through WeaponWallCollide: body fences let it by.
+                const Vec3 pushed = collision->resolveWalls(
+                    next, 0.5f, next.y, next.y + 1.0f, nullptr, std::nullopt,
+                    WorldCollision::WallPush::All, WorldCollision::kMissileQueryFlags);
                 if (glm::distance(pushed, next) > 1e-3f) {
                     strike.secondsLeft = 0.0f;
                     break;

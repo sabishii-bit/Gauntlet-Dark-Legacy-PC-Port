@@ -3,7 +3,9 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
+#include "engine/world/WorldCollision.h"
 
 #include "game/combat/StrikeHit.h"
 #include "game/party/MoveStrikes.h"
@@ -229,6 +231,34 @@ TEST_CASE("turbo waves obey yaw and explicit world-collision policy", "[game][wo
         REQUIRE(hits.size() == 1);
         CHECK(hits[0].centre.x == Approx(15));
         CHECK(hits[0].centre.z == Approx(2));
+    }
+}
+
+TEST_CASE("a flying strike crosses a body fence and ends at the walls a weapon meets",
+          "[game][world][strikes][body-fence]") {
+    // PlyrSfxDoDamageSub gives a flying row's effect flag 4, which WeaponWallCollide (0x23E)
+    // answers: it crosses a body fence and ends at a wall or a steep face flagged floor alone.
+    MoveStrike row;
+    row.type = MoveStrike::kFlies;
+    row.hitRadius = 0.1f;
+    row.speed = 30;
+    row.maxTime = 2;
+    row.amount = 70;
+    for (const u32 flags : {WorldObject::kBodyFence, WorldObject::kPrelit, WorldObject::kFloor}) {
+        CAPTURE(flags);
+        CollisionTriangle wall;
+        wall.normal = {0, 0, -1};
+        wall.vertices = {Vec3{-20, -20, 5}, Vec3{0, 20, 5}, Vec3{20, -20, 5}};
+        wall.objectFlags = flags;
+        WorldCollision world;
+        world.build({wall});
+        MoveStrikes strikes;
+        strikes.start(row, 0, {0, 2, 0}, {0, 0, 1}, 10);
+        const auto hits = strikes.update(0.5f, &world);
+        REQUIRE(hits.size() == 1);
+        const bool crossed = flags == WorldObject::kBodyFence;
+        CHECK((hits[0].centre.z > 5) == crossed);
+        CHECK(strikes.count() == (crossed ? 1U : 0U));
     }
 }
 
