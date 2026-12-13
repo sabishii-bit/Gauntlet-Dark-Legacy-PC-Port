@@ -1691,7 +1691,7 @@ MazeRing mazeRing(const std::filesystem::path& dir) {
     return maze;
 }
 
-TEST_CASE("Maze of Illusion's archer shoots over the invisible fence on the ring of low walls",
+TEST_CASE("Maze of Illusion's archer shoots through the invisible fence on the ring of low walls",
           "[game][enemies][assets][body-fence]") {
     const auto dir = test::assetOrSkip("LEVELS/LEVELJ4/WORLDS.PS2").parent_path();
     const MazeRing maze = mazeRing(dir);
