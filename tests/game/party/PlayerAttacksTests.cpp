@@ -613,6 +613,36 @@ TEST_CASE("a Dark Legacy shot turns to the nearest enemy in its cone whatever st
     CHECK_FALSE(f.attacks.aim(actor, {0, 0, -1}, f.targets)); // the cone still holds
 }
 
+TEST_CASE("a still melee swing on a Dark Legacy level turns as a shot does, past a wall",
+          "[game][player-attacks][target-assist]") {
+    // PlayerMotion turns a still attack by PlayerGetTarget's pick (melee_yaw, pmotion.c
+    // 1565-1591), which asks the world nothing; what the blow is for still stops at walls (the
+    // melee pick's FastWallCollide at 0x13A). A grunt behind a narrow wall straight ahead is
+    // nearer than one beside it: the swing is for the one beside it and turns to the one behind.
+    Fixture f;
+    const auto root = turboAssets();
+    const auto directory = root / "PLAYERS/WAR/YEL";
+    writeTextFile(directory / "world.json", R"({"objects":[
+      {"name":"BODY","position":[0,0,0],"flags":6}]})");
+    writeTextFile(directory / "collision.json", R"({"objects":[
+      {"object":0,"normals":[0,0,-1,0,0,-1],
+       "vertices":[-0.8,0,2,0.8,0,2,0.8,8,2,-0.8,0,2,0.8,8,2,-0.8,8,2]}]})");
+    LevelRef level;
+    level.directory = "PLAYERS/WAR/YEL";
+    REQUIRE(f.world.load(f.device, root, level));
+    auto& enemies = f.opponents.enemies();
+    enemies.open(f.device, root, nullptr, 4, {}, 1);
+    REQUIRE(enemies.loadKind(kGruntKind));
+    REQUIRE(enemies.spawn({.kind = kGruntKind, .position = {0, 0, 4}, .placed = true}, {}));
+    REQUIRE(enemies.spawn({.kind = kGruntKind, .position = {2.6f, 0, 3.6f}, .placed = true}, {}));
+    auto& actor = f.players[0].actor;
+    CHECK(f.attacks.attackDeed(actor, false, f.targets) == PlayerDeed::Melee);
+    const auto turned = f.attacks.aim(actor, actor.facing(), f.targets);
+    REQUIRE(turned);
+    CHECK(turned->x == Approx(0.0f).margin(0.01f));
+    CHECK(turned->z == Approx(4.0f));
+}
+
 TEST_CASE("moving melee capture retains ordered enemy identities behind walls and headings",
           "[game][player-attacks][moving-melee-capture]") {
     Fixture f;
