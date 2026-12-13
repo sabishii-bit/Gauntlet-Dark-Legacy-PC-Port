@@ -18,12 +18,21 @@ f32 yawBetween(const Vec3& from, const Vec3& to) {
 } // namespace
 
 namespace {
-constexpr f32 kStepUp = 2.0f;
-constexpr f32 kDrop = 6.0f;
 /** CritterCollideWorld's FloorCollide sphere (1.0 from 0x803464A8, loaded at 0x80035650): a
  * floor's edge within it holds a great one up where no face lies under the probe, such as the
  * steep riser strips between Maze of Illusion's tilted treads. */
 constexpr f32 kFloorProbeRadius = 1.0f;
+/** How far below its collision centre the probe's window ends beyond the TYPE radius
+ * (-radius - 3.0, 0x80346498); it starts the TYPE radius above the centre. */
+constexpr f32 kFloorProbeDrop = 3.0f;
+/** A floor found ahead holds the step within this many of its reach of the feet (0x80346478). */
+constexpr f32 kReachLimit = 2.0f;
+/** Past this share of the step's length the floor ahead is checked at the step's end
+ * (0x803464B0). */
+constexpr f32 kRecheckShare = 0.1f;
+/** The fastest a great one sinks to a lower floor, a second (-16 x frame step, 0x803464A0);
+ * it rises to a higher one at once. */
+constexpr f32 kSinkSpeed = 16.0f;
 constexpr f32 kFootClearance = 0.1f;
 constexpr f32 kWallProbeHeight = 8.0f; ///< how high over its feet walls stop it
 constexpr f32 kBlindTurnShare = 0.1f;
@@ -41,55 +50,63 @@ constexpr f32 kBossFloorAbove = 4.0f;
 constexpr f32 kBossFloorBelow = 1000.0f;
 constexpr f32 kBossFloorEdgeReach = 0.0f; ///< only the faces under it, no edge beside it
 
-/** The floor a great one's probe at `point` meets: a face under it from kStepUp above to kDrop
- * below, else the nearest edge within kFloorProbeRadius (WorldCollision::floorUnder's sphere). */
-std::optional<FloorHit> floorProbe(const WorldCollision& collision, const Vec3& point) {
-    return collision.floorUnder(point + Vec3{0, kStepUp, 0}, kStepUp + kDrop - kFloorProbeRadius,
-                                kFloorProbeRadius);
+/** What a great one's body brings to CritterCollideWorld: its feet, its collision centre (the
+ * TYPE originOffset turned with it, a gargoyle's five ahead of its feet) and its TYPE sizes. */
+struct WorldBody {
+    Vec3 feet{0.0f};
+    Vec3 centre{0.0f};
+    f32 wallRadius = 0.0f;
+    f32 radius = 0.0f; ///< TYPE +0x78: how far over and under the centre its floor probe reaches
+};
+
+/** The floor CritterCollideWorld's FloorCollide finds for a body at `centre`: its sphere swept
+ * from the TYPE radius above the centre to the radius and three below, the contact nearest the
+ * sweep's start winning (no query flag 0x10), so a ledge's edge within a unit of the probe is
+ * taken before a lower face under it. */
+std::optional<FloorHit> floorProbe(const WorldCollision& collision, const Vec3& centre,
+                                   f32 radius) {
+    return collision.floorUnder(centre + Vec3{0.0f, radius, 0.0f}, 2.0f * radius + kFloorProbeDrop,
+                                kFloorProbeRadius, WorldCollision::Prober::Other,
+                                WorldCollision::FloorRank::NearestStart);
 }
 
-Vec3 travelWorld(const WorldCollision& collision, const Vec3& from, const Vec3& wanted,
-                 f32 radius) {
-    const Vec3 offset{wanted.x - from.x, 0, wanted.z - from.z};
-    const f32 stepLength = std::max(kFootClearance, 0.5f * radius);
-    const auto steps = std::max(1, static_cast<s32>(std::ceil(glm::length(offset) / stepLength)));
-    const Vec3 stride = offset / static_cast<f32>(steps);
-    Vec3 position = from;
-    bool moved = false;
-    for (s32 i = 0; i < steps; ++i) {
-        const Vec3 next =
-            collision.sweepWalls(position, position + stride, radius, position.y + kFootClearance,
-                                 position.y + kWallProbeHeight);
-        const Vec3 delta = next - position;
-        const f32 distance = glm::length(Vec2{delta.x, delta.z});
-        if (distance <= 0) {
-            break;
-        }
-        // CritterCollideWorld (0x80035408) checks support a wall radius beyond
-        // the destination before committing movement. A floor ray at the centre
-        // alone lets a charge step onto a ship's sloping hull and off the deck.
-        const f32 reach = radius + distance;
-        const Vec3 ahead = position + delta * (reach / distance);
-        const auto lead = floorProbe(collision, ahead);
-        if (!lead || std::abs(lead->y - position.y) > 2.0f * reach) {
-            break;
-        }
-        const auto floor = floorProbe(collision, next);
-        if (!floor) {
-            break;
-        }
-        position = {next.x, floor->y, next.z};
-        moved = true;
+/**
+ * CritterCollideWorld (0x80035408), once an update with the whole step `delta` (the move's pace
+ * and the knock-back, CritterTranslate 0x8003AE38): the floor is felt a wall radius beyond the
+ * step's end from the collision centre. Found there within twice that reach of the feet, the step
+ * holds, checked again at its end past a tenth of its length; else it stops along the ground and
+ * the floor under the centre is taken. No floor in the probe's window stops it where it is. The
+ * body rises to the floor it takes at once and sinks to it at sixteen a second.
+ */
+Vec3 travelWorld(const WorldCollision& collision, const WorldBody& body, Vec3 delta, f32 seconds) {
+    const Vec3 wanted{body.feet.x + delta.x, body.feet.y, body.feet.z + delta.z};
+    const Vec3 walled =
+        collision.sweepWalls(body.feet, wanted, body.wallRadius, body.feet.y + kFootClearance,
+                             body.feet.y + kWallProbeHeight);
+    delta.x = walled.x - body.feet.x;
+    delta.z = walled.z - body.feet.z;
+    const f32 length = glm::length(delta);
+    const Vec3 direction = length > 0.0f ? delta / length : Vec3{0.0f};
+    const f32 reach = body.wallRadius + length;
+    const auto ahead = floorProbe(collision, body.centre + direction * reach, body.radius);
+    if (!ahead) {
+        return body.feet + Vec3{0.0f, delta.y, 0.0f};
     }
-    // A step that gets nowhere along the ground still takes the height of the floor under it
-    // (CritterCollideWorld probes there, critter.c 7106-7140): one a stop left over or under the
-    // ground it stands on stands on it again.
-    if (!moved) {
-        if (const auto floor = floorProbe(collision, from)) {
-            position.y = floor->y;
-        }
+    bool grounded = std::abs(ahead->y - body.feet.y) <= kReachLimit * reach;
+    f32 floorY = ahead->y;
+    if (grounded && length > 0.0f && std::abs(ahead->y - body.feet.y) > kRecheckShare * length) {
+        const auto end = floorProbe(collision, body.centre + delta, body.radius);
+        grounded = end.has_value();
+        floorY = end ? end->y : floorY;
     }
-    return position;
+    if (!grounded) {
+        const auto under = floorProbe(collision, body.centre, body.radius);
+        floorY = under ? under->y : body.feet.y;
+        delta.x = 0.0f;
+        delta.z = 0.0f;
+    }
+    delta.y += std::max(floorY - body.feet.y, -kSinkSpeed * seconds);
+    return body.feet + delta;
 }
 } // namespace
 void Combatant::rememberFloor() {
@@ -257,7 +274,9 @@ bool Combatant::translate(Actor& critter, f32 seconds, const MoveDefinition* mov
     // zero (0x8003AA08-0x8003AA1C): so a still great one shoves a player inside it and holds its
     // turn, tramples, rams and is hurt by the ground under it.
     if (m_sim.collision != nullptr) {
-        to = travelWorld(*m_sim.collision, critter.position, to, critter.definition->wallRadius());
+        const WorldBody body{critter.position, bodyOrigin(critter),
+                             critter.definition->wallRadius(), critter.definition->radius()};
+        to = travelWorld(*m_sim.collision, body, translation, seconds);
         // A wall it walks against or the floor its step finds may hurt it, before any later pass
         // can stop the step (CritterWorldDamage, critter.c 7071, 7098): the swarm's harms, burns
         // and knocks at five and the felling kinds at fifteen. The port deliberately limits

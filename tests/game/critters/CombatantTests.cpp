@@ -302,14 +302,15 @@ TEST_CASE("a charging general checks the floor ahead before stepping off a deck"
     };
     plane(-20, 5, 0);
     std::optional<f32> stepHeight;
-    // The lead a wall radius (2) ahead of a held step's end: CritterCollideWorld's FloorCollide
-    // sphere (radius 1) takes the deck's edge for it up to a unit past the edge, at z 6.
+    // The probe a wall radius (2) and a step (0.25) ahead of the collision centre:
+    // CritterCollideWorld's FloorCollide sphere (radius 1) takes the deck's edge for it up to a
+    // unit past the edge, at z 6.
     f32 farthest = 4.001f;
     SECTION("empty space beyond the deck") {}
-    SECTION("lower hull surface is too far down") {
-        // A face under the lead outranks the deck's edge and lies beyond twice the reach.
+    SECTION("a lower hull out of the probe's window holds it as empty space does") {
+        // The window ends the TYPE radius and three under the centre, 3.5 under the feet, and
+        // the sphere reaches a unit further: a hull 5.5 down is out of it.
         plane(5, 30, -5.5f);
-        farthest = 3.001f;
     }
     SECTION("ordinary descending steps remain traversable") {
         plane(5, 30, -1);
@@ -319,12 +320,16 @@ TEST_CASE("a charging general checks the floor ahead before stepping off a deck"
         plane(5, 30, 1);
         stepHeight = 1.0f;
     }
-    SECTION("a floor-only step just under the probe's two units up is climbed") {
-        plane(5, 30, 1.9f);
-        stepHeight = 1.9f;
+    SECTION("a floor-only step of three is climbed") {
+        // Within twice the probe's reach of the feet (2 x 2.25).
+        plane(5, 30, 3.0f);
+        stepHeight = 3.0f;
     }
-    SECTION("a floor-only step over two units holds it at the deck's edge") {
-        plane(5, 30, 2.5f);
+    SECTION("a floor-only step over twice the reach holds it short of the step") {
+        // The step's edge, nearer the window's top than the deck under the probe, is taken a
+        // unit before the probe reaches it, and it is too high.
+        plane(5, 30, 4.6f);
+        farthest = 2.001f;
     }
     WorldCollision collision;
     collision.build(triangles);
@@ -414,6 +419,146 @@ TEST_CASE("a walking general crosses steep riser strips between treads at every 
     CHECK(actor.position().y == Approx(down ? 0.0f : kRise));
 }
 
+/** A level floor across x -20..20 from z `start` to `end` at `height`, of the given flags. */
+void addFloor(std::vector<CollisionTriangle>& triangles, f32 start, f32 end, f32 height,
+              u32 flags = 6) {
+    triangles.push_back(CollisionTriangle{
+        .vertices = {Vec3{-20, height, start}, Vec3{20, height, end}, Vec3{20, height, start}},
+        .objectFlags = flags});
+    triangles.push_back(CollisionTriangle{
+        .vertices = {Vec3{-20, height, start}, Vec3{-20, height, end}, Vec3{20, height, end}},
+        .objectFlags = flags});
+}
+
+/** A general's TYPE sizes (radius 3.5, wall radius 2, its centre three up) walking at five. */
+void writeWalkingGeneral(const std::filesystem::path& root) {
+    writeTextFile(root / "critter/GENERAL.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"GENERAL","type":8}],
+      "types":[{"moveCount":2,"maxHealth":100,"radius":3.5,"wallRadius":2,
+                "originOffset":[0,3,0]}],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":60},
+               {"name":"WALK","anim":"STEP","type":52,"speed":5,"priority":10}]})");
+}
+
+TEST_CASE(
+    "a great one sinks to a lower floor at sixteen a second and rises to a higher one at once",
+    "[combatant][critter-traversal]") {
+    // CritterCollideWorld adds the floor's rise to the step whole, and its fall no faster than
+    // -16 x the frame step (0x803464A0).
+    const auto root = familyAssets();
+    writeWalkingGeneral(root);
+    std::vector<CollisionTriangle> triangles;
+    addFloor(triangles, -20, 5, 0);
+    addFloor(triangles, 5, 30, -3);
+    WorldCollision collision;
+    collision.build(triangles);
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    const bool down = GENERATE(true, false);
+    CAPTURE(down);
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, Vec3{0, down ? 0.0f : -3.0f, down ? 0.0f : 12.0f},
+                        down ? 0.0f : glm::pi<f32>(), &collision, {}, 'G'));
+    const std::array players{EnemyView{.player = 0, .position = Vec3{0, 0, down ? 25.0f : -15.0f}}};
+    constexpr f32 kSettled = 0.001f;
+    const f32 goal = down ? -3.0f : 0.0f;
+    std::vector<f32> heights{actor.position().y};
+    for (s32 i = 0; i < 150 && std::abs(heights.back() - goal) > kSettled; ++i) {
+        actor.update(2, 1.0f / 30, players);
+        heights.push_back(actor.position().y);
+    }
+    CAPTURE(heights);
+    REQUIRE(heights.back() == Approx(goal));
+    std::vector<f32> changes;
+    for (usize i = 1; i < heights.size(); ++i) {
+        if (std::abs(heights[i] - heights[i - 1]) > kSettled) {
+            changes.push_back(heights[i] - heights[i - 1]);
+        }
+    }
+    if (down) {
+        // Five updates of 16/30 and the rest of the three units on the sixth.
+        REQUIRE(changes.size() == 6);
+        for (usize i = 0; i < 5; ++i) {
+            CHECK(changes[i] == Approx(-16.0f / 30.0f));
+        }
+        CHECK(changes[5] == Approx(-3.0f + 5.0f * 16.0f / 30.0f));
+    } else {
+        REQUIRE(changes.size() == 1);
+        CHECK(changes[0] == Approx(3.0f));
+    }
+}
+
+TEST_CASE("a great one takes a deck within its probe's window over its feet as its floor",
+          "[combatant][critter-traversal]") {
+    // The probe's window starts the TYPE radius over the collision centre (feet + 6.5 for a
+    // general) and the contact nearest that start wins: a floor-only deck three over the feet,
+    // with no wall under its edge, is stepped up onto once its edge is within a unit of the
+    // step's end; one seven over is above the window and passes over the general.
+    const auto root = familyAssets();
+    writeWalkingGeneral(root);
+    const f32 deck = GENERATE(3.0f, 7.0f);
+    CAPTURE(deck);
+    std::vector<CollisionTriangle> triangles;
+    addFloor(triangles, -20, 30, 0);
+    addFloor(triangles, 6, 12, deck, 0x4);
+    WorldCollision collision;
+    collision.build(triangles);
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, Vec3{0}, 0, &collision, {}, 'G'));
+    const std::array players{EnemyView{.player = 0, .position = Vec3{0, 0, 40}}};
+    f32 risenAt = -1;
+    for (s32 i = 0; i < 90 && risenAt < 0; ++i) {
+        actor.update(2, 1.0f / 30, players);
+        if (actor.position().y > 0.0f) {
+            risenAt = actor.position().z;
+        }
+    }
+    CAPTURE(risenAt, actor.position().y, actor.position().z);
+    if (deck < 6.5f) {
+        CHECK(actor.position().y == Approx(deck));
+        CHECK(risenAt >= 5.0f);
+        CHECK(risenAt < 5.2f);
+    } else {
+        CHECK(risenAt < 0.0f);
+        CHECK(actor.position().z > 12.0f);
+    }
+}
+
+TEST_CASE("a gargoyle feels for the floor from its centre five ahead and stops shy of a drop",
+          "[combatant][critter-traversal]") {
+    // GAR_* TYPE originOffset (0, 3, 5): the collision centre CritterCollideWorld probes from
+    // stands five ahead of the feet, the probe a wall radius (3) and the step beyond it, and the
+    // sphere meets the edge a unit before that: the feet stop about seven short of the drop.
+    const auto root = familyAssets();
+    writeTextFile(root / "critter/GAR_EAGL.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"GAR_EAGL","type":7}],
+      "types":[{"moveCount":2,"maxHealth":100,"radius":3,"wallRadius":3,
+                "originOffset":[0,3,5]}],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":60},
+               {"name":"WALK","anim":"STEP","type":52,"speed":5,"priority":10}]})");
+    std::vector<CollisionTriangle> triangles;
+    addFloor(triangles, -30, 5, 0);
+    WorldCollision collision;
+    collision.build(triangles);
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, Gargoyle::definition(), 'G'));
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, Vec3{0, 0, -15}, 0, &collision, {}, 'G'));
+    const std::array players{EnemyView{.player = 0, .position = Vec3{0, 0, 20}}};
+    for (s32 i = 0; i < 150; ++i) {
+        actor.update(2, 1.0f / 30, players);
+    }
+    CAPTURE(actor.position().z);
+    CHECK(actor.position().y == 0.0f);
+    CHECK(actor.position().z < 5.0f - 6.99f);
+    CHECK(actor.position().z > 5.0f - 7.5f);
+}
+
 TEST_CASE("Sky Dominion generals retain forward support during charges and melee knockback",
           "[combatant][critter-traversal][assets]") {
     const usize instanceIndex = GENERATE(119U, 189U);
@@ -454,10 +599,14 @@ TEST_CASE("Sky Dominion generals retain forward support during charges and melee
         const f32 distance = glm::length(Vec2{delta.x, delta.z});
         travelled += distance;
         if (distance > 0.001f) {
-            const Vec3 ahead = actor.position() +
+            const Vec3 ahead = actor.position() + assets.data.originOffset() +
                                Vec3{delta.x, 0, delta.z} * (assets.data.wallRadius() / distance);
-            // CritterCollideWorld's sphere probe: a face under the lead, else an edge within one.
-            const auto support = world.collision().floorUnder(ahead + Vec3{0, 2, 0}, 7, 1);
+            // CritterCollideWorld's sphere probe a wall radius ahead of the collision centre:
+            // what it meets nearest the window's top, the TYPE radius over the centre.
+            const f32 radius = assets.data.radius();
+            const auto support = world.collision().floorUnder(
+                ahead + Vec3{0, radius, 0}, 2 * radius + 3, 1, WorldCollision::Prober::Other,
+                WorldCollision::FloorRank::NearestStart);
             CAPTURE(frame, actor.position().x, actor.position().y, actor.position().z);
             REQUIRE(support);
         }
@@ -508,6 +657,64 @@ TEST_CASE("Maze of Illusion's first general walks its round over the steps at it
     REQUIRE(visited.size() == 5);
     CHECK(visited.back() == first);
     CHECK(critters.patrolling(*id));
+}
+
+/** How far a general with the original's TYPE sizes walking at five gets in three seconds at
+ * 30 Hz from a level's placement along a heading, and the highest floor it stands on. */
+struct PlacedWalk {
+    f32 progress = 0;
+    f32 top = 0;
+    Vec3 end{0};
+};
+
+PlacedWalk walkFromPlacement(std::string_view level, usize instanceIndex, f32 heading) {
+    const auto root = test::assetOrSkip("CRITTER/GENERAL.WAD").parent_path().parent_path();
+    test::FakeRenderDevice device;
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *catalog.byName(level)));
+    const auto& instance = world.layout().itemInstances()[instanceIndex];
+    REQUIRE(world.layout().itemInfos()[static_cast<usize>(instance.info)].name == "GENERAL");
+    const auto walker = familyAssets();
+    writeWalkingGeneral(walker);
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, walker, General::definition(), 'G'));
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, instance.position, heading, &world.collision(), {}, 'G'));
+    const Vec3 start = actor.position();
+    const Vec3 direction{std::sin(heading), 0, std::cos(heading)};
+    PlacedWalk walk{0, start.y, start};
+    for (s32 i = 0; i < 90; ++i) {
+        const std::array players{
+            EnemyView{.player = 0, .position = actor.position() + direction * 20.0f}};
+        actor.update(2, 1.0f / 30, players);
+        walk.top = std::max(walk.top, actor.position().y);
+    }
+    walk.end = actor.position();
+    walk.progress = glm::dot(walk.end - start, direction);
+    return walk;
+}
+
+TEST_CASE("generals climb risers that are not walls up to twice their probe's reach",
+          "[combatant][critter-traversal][assets]") {
+    // The sixteenths of a turn the original's CritterCollideWorld walks a general up floor-only
+    // rises the port's old two-unit step refused: Cavern's general 13 up the slope behind it to
+    // 84.9, and Castle Treasury's general 26 west up the stair to 14.2.
+    struct Case {
+        std::string_view level;
+        usize instance;
+        s32 sixteenth;
+        f32 top;
+    };
+    const auto place = GENERATE(Case{"B1", 13, 7, 84.93f}, Case{"A4", 26, 12, 14.15f});
+    CAPTURE(place.level, place.instance, place.sixteenth);
+    test::assetOrSkip(std::string{"LEVELS/LEVEL"} + std::string{place.level} + "/WORLDS.PS2");
+    const auto walk = walkFromPlacement(place.level, place.instance,
+                                        static_cast<f32>(place.sixteenth) * glm::pi<f32>() / 8);
+    CAPTURE(walk.progress, walk.top, walk.end.x, walk.end.y, walk.end.z);
+    CHECK(walk.progress > 12.0f);
+    CHECK(walk.top == Approx(place.top).margin(0.25f));
 }
 
 TEST_CASE("ordinary combatants rank four player slots by facing and recent hit grace",
@@ -5483,12 +5690,19 @@ TEST_CASE("a great one is hurt by the harmful ground under it whatever then stop
 TEST_CASE("a great one held back keeps its walk's rise and stands on the ground under it again",
           "[combatant][critter-contact]") {
     // CritterCollidePlayers and CritterCollideItems take only x and z from the step (critter.c
-    // 7249-7252, 7336-7339), keeping the rise CritterCollideWorld found for it. A step that then
-    // goes nowhere has CritterCollideWorld probe the floor under it and take that floor's height
+    // 7249-7252, 7336-7339), keeping the rise CritterCollideWorld found for it; a ledge down is
+    // held by the edge its sphere meets at the step's end. A step that then goes nowhere has
+    // CritterCollideWorld probe the floor under its centre and sink to it at sixteen a second
     // (7106-7140).
     test::FakeRenderDevice device;
     CombatantAssets assets;
-    loadStanceGeneral(device, assets);
+    const auto root = familyAssets();
+    writeTextFile(root / "critter/GENERAL.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"GENERAL","type":8}],
+      "types":[{"moveCount":1,"maxHealth":100,"radius":2,"wallRadius":1,
+                "originOffset":[0,4,0]}],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":0,"turnRate":3}]})");
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
     f32 beyond = 1.5f;
     bool byItem = false;
     SECTION("a ledge up, a player in the way") {}
@@ -5506,6 +5720,8 @@ TEST_CASE("a great one held back keeps its walk's rise and stands on the ground 
     std::vector<CollisionTriangle> triangles;
     addGround(triangles, -20, 0.2f);
     addGround(triangles, 0.2f, 20, beyond);
+    constexpr s32 kBeyond = 1;
+    triangles[2].object = triangles[3].object = kBeyond;
     WorldCollision collision;
     collision.build(triangles);
     Combatant actor;
@@ -5530,11 +5746,25 @@ TEST_CASE("a great one held back keeps its walk's rise and stands on the ground 
     actor.update(2, 1.0f / 30, players);
     CHECK(actor.position().x == 0);
     CHECK(actor.position().z == 0);
-    CHECK(actor.position().y == Approx(beyond));
+    CHECK(actor.position().y == Approx(beyond > 0 ? beyond : 0.0f));
     CHECK(actor.takePushes().size() == (byItem ? 0 : 1));
-    // A frame that carries it nowhere: it stands on the ground under it again.
-    actor.update(1, 0.0f, players);
-    CHECK(actor.position() == Vec3{0});
+    // Its knock spent short of the edge, it stands on the edge its sphere meets.
+    for (s32 i = 0; i < 40; ++i) {
+        actor.update(2, 1.0f / 30, players);
+    }
+    CAPTURE(actor.position().x, actor.position().y, actor.position().z);
+    CHECK(actor.position().x <= 0.2f);
+    CHECK(actor.position().y == (beyond > 0 ? beyond : 0.0f));
+    CHECK(actor.position().z == 0);
+    if (beyond > 0) {
+        // That ledge gone, a step that goes nowhere feels for the floor under its centre and
+        // sinks to it, 16/30 a frame.
+        collision.setSolid(kBeyond, false);
+        for (const f32 expected : {1.5f - 16.0f / 30.0f, 1.5f - 32.0f / 30.0f, 0.0f}) {
+            actor.update(2, 1.0f / 30, players);
+            CHECK(actor.position().y == Approx(expected).margin(0.0001f));
+        }
+    }
 }
 
 TEST_CASE("a still great one shoves a player inside it and holds its turn",
