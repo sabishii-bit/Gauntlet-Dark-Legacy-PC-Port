@@ -133,6 +133,50 @@ TEST_CASE("static scenery stands where FloorPos sets it, an edge in reach or its
     CHECK(props.obstacles()[1].centre.y == Approx(2.1f));
 }
 
+TEST_CASE("static scenery rides the floor FloorPos sets it on, not the one nearest its height",
+          "[static-scenery][item-support][floor]") {
+    // AddItemSub sets a prop on what FloorPos finds (the highest face its sphere crosses), and
+    // that floor carries it. With a still floor and a moving deck both in reach, the deck carries
+    // it only when FloorPos takes the deck, whichever lies nearer the authored height.
+    const bool deckAbove = GENERATE(true, false);
+    CAPTURE(deckAbove);
+    const auto dir = sceneryFixture("ride");
+    writeTextFile(dir / "world.json", R"({"objects":[{"name":"FLOOR","position":[0,0,0]}],
+      "itemInfos":[{"type":10,"subtype":0,"name":"PROPride","collisionType":1,
+        "radius":1,"height":5}],
+      "itemInstances":[{"info":0,"position":[0,2,0],"minPlayers":1}]})");
+    WorldLayout layout;
+    REQUIRE(layout.load(dir));
+    ItemArchive archive;
+    REQUIRE(archive.load(dir));
+    test::FakeRenderDevice device;
+    constexpr s32 kDeck = 7;
+    constexpr f32 kHigher = 3.0f; // a unit over the authored height
+    constexpr f32 kLower = 1.5f;  // half a unit under it
+    const auto face = [](f32 y, s32 object, u32 flags) {
+        CollisionTriangle triangle;
+        triangle.vertices = {Vec3{-5, y, -5}, Vec3{0, y, 5}, Vec3{5, y, -5}};
+        triangle.object = object;
+        triangle.objectFlags = flags;
+        return triangle;
+    };
+    WorldCollision collision;
+    collision.build({face(deckAbove ? kLower : kHigher, 0, 0x4),
+                     face(deckAbove ? kHigher : kLower, kDeck, 0x1004)});
+    const std::array<s32, 1> moving{kDeck};
+    collision.setMovingObjects(moving);
+    collision.setObjectTransform(kDeck, Mat4{1});
+    StaticScenery props;
+    props.bind(device, layout, AssetScope(archive), &collision);
+    REQUIRE(props.size() == 1);
+    CHECK(props.prop(0).figure.position().y == Approx(kHigher + ItemFigure::kFloorLift));
+    CHECK(props.prop(0).support.object() == (deckAbove ? kDeck : -1));
+    collision.setObjectTransform(kDeck, glm::translate(Mat4{1}, Vec3{0, -1, 0}));
+    props.syncFloors();
+    CHECK(props.prop(0).figure.position().y ==
+          Approx(kHigher + ItemFigure::kFloorLift - (deckAbove ? 1.0f : 0.0f)));
+}
+
 TEST_CASE("scenery borrows missing realm meshes but preserves a level's animation tree",
           "[static-scenery][item-static-fallback]") {
     const auto realmDir = sceneryFixture("L1");

@@ -66,7 +66,8 @@ void StaticScenery::bind(RenderDevice& device, const WorldLayout& layout, const 
         if (info.collisionType == 1) {
             prop.box.cylinderRadius = info.radius;
         }
-        prop.support.bind(instance, info, collision, prop.figure, prop.box);
+        // Bound to the floor its height came from, so a moving deck carries it from there.
+        prop.support.bind(instance, info, collision, prop.figure, prop.box, nullptr, floorPosRest);
         m_sim.props.push_back(std::move(prop));
     }
     setPlayerCount(1);

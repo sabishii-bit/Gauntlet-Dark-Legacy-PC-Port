@@ -37,9 +37,12 @@ ItemRest floorPosRest(const WorldCollision& collision, const Vec3& authored);
  * and camera-only updates. Collision flag 1 deliberately forbids floor placement. */
 class ItemSupport {
 public:
+    /** Where an item comes to rest: itemRestAt, or floorPosRest for the items that stand by it. */
+    using RestRule = ItemRest (*)(const WorldCollision&, const Vec3&);
+    /** Binds the item to the moving floor `rest` sets it on, at the height it sets. */
     void bind(const ItemInstance& instance, const ItemInfo& info, const WorldCollision* authored,
               const ItemFigure& figure, const Obstacle& box,
-              const WorldCollision* current = nullptr);
+              const WorldCollision* current = nullptr, RestRule rest = itemRestAt);
     void sync(const WorldCollision* collision, ItemFigure& figure, Obstacle& box);
     s32 object() const { return m_object; }
     bool operator==(const ItemSupport&) const = default;

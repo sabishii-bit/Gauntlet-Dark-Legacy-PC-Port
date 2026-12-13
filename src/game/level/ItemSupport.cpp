@@ -64,23 +64,23 @@ ItemRest floorPosRest(const WorldCollision& collision, const Vec3& authored) {
 
 void ItemSupport::bind(const ItemInstance& instance, const ItemInfo& info,
                        const WorldCollision* authored, const ItemFigure& figure,
-                       const Obstacle& box, const WorldCollision* current) {
+                       const Obstacle& box, const WorldCollision* current, RestRule rest) {
     m_object = -1;
     authored = itemSupportAt(instance.position, current, authored);
     if (authored == nullptr || (info.collisionFlags & ItemInfo::kKeepsHeight) != 0) {
         return;
     }
-    const ItemRest rest = itemRestAt(*authored, instance.position);
-    if (!rest.floor) {
+    const ItemRest rested = rest(*authored, instance.position);
+    if (!rested.floor) {
         return;
     }
-    const auto transform = authored->objectTransform(rest.floor->object);
+    const auto transform = authored->objectTransform(rested.floor->object);
     if (!transform) {
         return;
     }
     Vec3 position = instance.position;
-    position.y = rest.y;
-    m_object = rest.floor->object;
+    position.y = rested.y;
+    m_object = rested.floor->object;
     m_local = glm::inverse(*transform) * itemPlacement(position, instance.rotation);
     m_boxOffset = Vec3{glm::inverse(figure.transform()) * Vec4{box.centre, 1}};
     m_boxYaw = box.yaw - figure.yaw();
