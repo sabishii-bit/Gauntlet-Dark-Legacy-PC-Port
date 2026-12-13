@@ -18,7 +18,12 @@
 #include "game/players/EnemyShrink.h"
 namespace gdl::game {
 namespace {
-constexpr f32 kDrop = 6.0f;
+constexpr f32 kDrop = 6.0f; ///< how far over and under its placement a boss's spawn finds floor
+/** CritterInitGeo's FloorCollide (0x8003E3E8, critter.c 2035): a sphere of 5.0 (0x803464B8)
+ * swept from four over the root to a thousand under it, useExtra 0. */
+constexpr f32 kSpawnProbeRadius = 5.0f;
+constexpr f32 kSpawnProbeAbove = 4.0f;
+constexpr f32 kSpawnProbeBelow = 1000.0f;
 constexpr f32 kDeathFade = 1.0f;
 /** The last of a held death, over which a boss fades out (CritterBossAI 0x8003a10c-0x8003a13c). */
 constexpr f32 kBossDeathFade = 0.5f;
@@ -364,7 +369,16 @@ bool Combatant::spawnActor(CombatantAssets& stock, const CritterData& definition
     }
     critter.position = position;
     if (m_sim.collision != nullptr) {
-        if (const auto floor = m_sim.collision->floorAt(position, kDrop, kDrop)) {
+        // A great one stands on what CritterInitGeo's wide sphere meets nearest its top, a
+        // ledge's edge within five included, else where it was put; a boss keeps the old reach.
+        const auto floor =
+            stock.definition.boundsToHome
+                ? m_sim.collision->floorAt(position, kDrop, kDrop)
+                : m_sim.collision->floorUnder(position + Vec3{0.0f, kSpawnProbeAbove, 0.0f},
+                                              kSpawnProbeAbove + kSpawnProbeBelow,
+                                              kSpawnProbeRadius, WorldCollision::Prober::Other,
+                                              WorldCollision::FloorRank::NearestStart);
+        if (floor) {
             critter.position.y = floor->y;
         }
     }

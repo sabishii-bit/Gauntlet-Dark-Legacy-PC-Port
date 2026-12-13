@@ -559,6 +559,42 @@ TEST_CASE("a gargoyle feels for the floor from its centre five ahead and stops s
     CHECK(actor.position().z > 5.0f - 7.5f);
 }
 
+TEST_CASE("a great one stands where the original's spawn probe finds its floor",
+          "[combatant][critter-traversal][critter-spawn]") {
+    // CritterInitGeo (0x8003E3E8): FloorCollide with a sphere of five (0x803464B8) from four over
+    // the placement to a thousand under it, the contact nearest the sweep's start winning.
+    const auto root = familyAssets();
+    writeWalkingGeneral(root);
+    std::vector<CollisionTriangle> triangles;
+    addFloor(triangles, -20, 30, 0);
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    SECTION("a placement twenty over its floor stands on it") {
+        WorldCollision collision;
+        collision.build(triangles);
+        Combatant actor;
+        REQUIRE(actor.spawn(assets, 0, Vec3{0, 20, 0}, 0, &collision, {}, 'G'));
+        CHECK(actor.position().y == 0.0f);
+    }
+    SECTION("a ledge's edge three aside and two up stands it on the ledge's height, then it "
+            "sinks to the floor under it") {
+        addFloor(triangles, 3, 30, 2, 0x4);
+        WorldCollision collision;
+        collision.build(triangles);
+        Combatant actor;
+        REQUIRE(actor.spawn(assets, 0, Vec3{0}, glm::pi<f32>(), &collision, {}, 'G'));
+        CHECK(actor.position().y == 2.0f);
+        // Standing, CritterCollideWorld feels the floor under its centre, the edge out of its
+        // one-unit sphere, and sinks to it at 16/30 a frame.
+        for (const f32 expected :
+             {2.0f - 16.0f / 30.0f, 2.0f - 32.0f / 30.0f, 2.0f - 48.0f / 30.0f, 0.0f}) {
+            actor.update(2, 1.0f / 30, {});
+            CHECK(actor.position().y == Approx(expected).margin(0.0001f));
+        }
+    }
+}
+
 /** A face across x -20..20 standing at z `at` from `low` to `high`, facing -z. */
 void addFacing(std::vector<CollisionTriangle>& triangles, f32 at, f32 low, f32 high,
                u32 flags = 6) {
@@ -895,6 +931,28 @@ TEST_CASE("a golem's solid parts stop it at the walls beside its spot in the Dre
     const Vec3 end = actor.position();
     CAPTURE(start.x, start.z, end.x, end.y, end.z);
     CHECK(end.z - start.z < 2.0f);
+}
+
+TEST_CASE("a general stands where the original's spawn probe finds its floor in H1",
+          "[combatant][critter-traversal][critter-spawn][assets]") {
+    // H1's general 99 is placed by a ledge whose edge lies within the spawn sphere's five units:
+    // CritterInitGeo stands it at the ledge's height, 26.4, where the old point probe stood it
+    // on the floor under it, 22.2.
+    const auto root = test::assetOrSkip("CRITTER/GENERAL.WAD").parent_path().parent_path();
+    test::assetOrSkip("LEVELS/LEVELH1/WORLDS.PS2");
+    test::FakeRenderDevice device;
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *catalog.byName("H1")));
+    const auto& instance = world.layout().itemInstances()[99];
+    REQUIRE(world.layout().itemInfos()[static_cast<usize>(instance.info)].name == "GENERAL");
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, General::definition(), 'H'));
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, instance.position, 0, &world.collision(), {}, 'H'));
+    CAPTURE(instance.position.y, actor.position().y);
+    CHECK(actor.position().y == Approx(26.42f).margin(0.05f));
 }
 
 TEST_CASE("ordinary combatants rank four player slots by facing and recent hit grace",
