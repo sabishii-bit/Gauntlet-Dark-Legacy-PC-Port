@@ -20,6 +20,10 @@ f32 yawBetween(const Vec3& from, const Vec3& to) {
 namespace {
 constexpr f32 kStepUp = 2.0f;
 constexpr f32 kDrop = 6.0f;
+/** CritterCollideWorld's FloorCollide sphere (1.0 from 0x803464A8, loaded at 0x80035650): a
+ * floor's edge within it holds a great one up where no face lies under the probe, such as the
+ * steep riser strips between Maze of Illusion's tilted treads. */
+constexpr f32 kFloorProbeRadius = 1.0f;
 constexpr f32 kFootClearance = 0.1f;
 constexpr f32 kWallProbeHeight = 8.0f; ///< how high over its feet walls stop it
 constexpr f32 kBlindTurnShare = 0.1f;
@@ -36,6 +40,13 @@ constexpr f32 kShoveMostDepth = 3.0f;  ///< the deepest
 constexpr f32 kBossFloorAbove = 4.0f;
 constexpr f32 kBossFloorBelow = 1000.0f;
 constexpr f32 kBossFloorEdgeReach = 0.0f; ///< only the faces under it, no edge beside it
+
+/** The floor a great one's probe at `point` meets: a face under it from kStepUp above to kDrop
+ * below, else the nearest edge within kFloorProbeRadius (WorldCollision::floorUnder's sphere). */
+std::optional<FloorHit> floorProbe(const WorldCollision& collision, const Vec3& point) {
+    return collision.floorUnder(point + Vec3{0, kStepUp, 0}, kStepUp + kDrop - kFloorProbeRadius,
+                                kFloorProbeRadius);
+}
 
 Vec3 travelWorld(const WorldCollision& collision, const Vec3& from, const Vec3& wanted,
                  f32 radius) {
@@ -59,11 +70,11 @@ Vec3 travelWorld(const WorldCollision& collision, const Vec3& from, const Vec3& 
         // alone lets a charge step onto a ship's sloping hull and off the deck.
         const f32 reach = radius + distance;
         const Vec3 ahead = position + delta * (reach / distance);
-        const auto lead = collision.floorAt(ahead, kStepUp, kDrop);
+        const auto lead = floorProbe(collision, ahead);
         if (!lead || std::abs(lead->y - position.y) > 2.0f * reach) {
             break;
         }
-        const auto floor = collision.floorAt(next, kStepUp, kDrop);
+        const auto floor = floorProbe(collision, next);
         if (!floor) {
             break;
         }
@@ -74,7 +85,7 @@ Vec3 travelWorld(const WorldCollision& collision, const Vec3& from, const Vec3& 
     // (CritterCollideWorld probes there, critter.c 7106-7140): one a stop left over or under the
     // ground it stands on stands on it again.
     if (!moved) {
-        if (const auto floor = collision.floorAt(from, kStepUp, kDrop)) {
+        if (const auto floor = floorProbe(collision, from)) {
             position.y = floor->y;
         }
     }

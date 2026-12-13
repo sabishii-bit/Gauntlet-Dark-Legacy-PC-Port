@@ -46,6 +46,7 @@
 #include "game/enemies/ScriptedOpponents.h"
 #include "game/level/CombatantObstacle.h"
 #include "game/level/HazardSurfaces.h"
+#include "game/level/ItemFigure.h"
 #include "game/level/LevelWorld.h"
 #include "game/level/NativeStateResources.h"
 #include "game/party/PlayerRuntime.h"
@@ -301,9 +302,14 @@ TEST_CASE("a charging general checks the floor ahead before stepping off a deck"
     };
     plane(-20, 5, 0);
     std::optional<f32> stepHeight;
+    // The lead a wall radius (2) ahead of a held step's end: CritterCollideWorld's FloorCollide
+    // sphere (radius 1) takes the deck's edge for it up to a unit past the edge, at z 6.
+    f32 farthest = 4.001f;
     SECTION("empty space beyond the deck") {}
     SECTION("lower hull surface is too far down") {
+        // A face under the lead outranks the deck's edge and lies beyond twice the reach.
         plane(5, 30, -5.5f);
+        farthest = 3.001f;
     }
     SECTION("ordinary descending steps remain traversable") {
         plane(5, 30, -1);
@@ -312,6 +318,13 @@ TEST_CASE("a charging general checks the floor ahead before stepping off a deck"
     SECTION("ordinary ascending steps remain traversable") {
         plane(5, 30, 1);
         stepHeight = 1.0f;
+    }
+    SECTION("a floor-only step just under the probe's two units up is climbed") {
+        plane(5, 30, 1.9f);
+        stepHeight = 1.9f;
+    }
+    SECTION("a floor-only step over two units holds it at the deck's edge") {
+        plane(5, 30, 2.5f);
     }
     WorldCollision collision;
     collision.build(triangles);
@@ -327,7 +340,7 @@ TEST_CASE("a charging general checks the floor ahead before stepping off a deck"
         charged = charged || actor.moveName() == "CHARGE";
         if (!stepHeight) {
             REQUIRE(actor.position().y == Approx(0));
-            REQUIRE(actor.position().z <= 3.001f);
+            REQUIRE(actor.position().z <= farthest);
         }
     }
     REQUIRE(charged);
@@ -335,7 +348,70 @@ TEST_CASE("a charging general checks the floor ahead before stepping off a deck"
     if (stepHeight) {
         CHECK(actor.position().z > 6);
         CHECK(actor.position().y == Approx(*stepHeight));
+    } else {
+        CHECK(actor.position().z > farthest - 0.5f); // held only where the lead loses support
     }
+}
+
+TEST_CASE("a walking general crosses steep riser strips between treads at every update rate",
+          "[combatant][critter-traversal]") {
+    // Maze of Illusion's maze floor: treads 0.78 apart joined by strips too steep to stand on
+    // (ny 0.45) and 0.4 deep, with no floor face under them. CritterCollideWorld's FloorCollide
+    // sphere of radius one (0x80035650) meets a tread's edge across the strip, so the general's
+    // lead and step keep their support down the step and back up it.
+    const auto root = familyAssets();
+    writeTextFile(root / "critter/GENERAL.json", R"({
+      "descriptors":[{"prefix":"BODY","name":"GENERAL","type":8}],
+      "types":[{"moveCount":2,"maxHealth":100,"radius":3.5,"wallRadius":2,
+                "originOffset":[0,3,0]}],
+      "moves":[{"name":"READY","anim":"STEP","type":32,"interrupt":60},
+               {"name":"WALK","anim":"STEP","type":52,"speed":5,"priority":10}]})");
+    constexpr f32 kRise = 0.78f;
+    constexpr f32 kDepth = 0.4f;
+    constexpr f32 kBeyond = 3.0f;
+    std::vector<CollisionTriangle> triangles;
+    const auto strip = [&](f32 start, f32 end, f32 high, f32 low) {
+        const Vec3 normal = glm::normalize(Vec3{0, end - start, high - low});
+        triangles.push_back(CollisionTriangle{
+            .normal = normal,
+            .vertices = {Vec3{-20, high, start}, Vec3{20, low, end}, Vec3{20, high, start}}});
+        triangles.push_back(CollisionTriangle{
+            .normal = normal,
+            .vertices = {Vec3{-20, high, start}, Vec3{-20, low, end}, Vec3{20, low, end}}});
+    };
+    strip(-20, 0, kRise, kRise);
+    strip(0, kDepth, kRise, 0);
+    strip(kDepth, 20, 0, 0);
+    REQUIRE(triangles[2].normal.y == Approx(0.456f).margin(0.001f));
+    WorldCollision collision;
+    collision.build(triangles);
+    test::FakeRenderDevice device;
+    CombatantAssets assets;
+    REQUIRE(assets.load(device, root, General::definition(), 'G'));
+    struct Rate {
+        s32 ticks;
+        f32 seconds;
+    };
+    const auto rate = GENERATE(Rate{2, 1.0f / 30}, Rate{1, 1.0f / 60}, Rate{1, 1.0f / 120});
+    const bool down = GENERATE(true, false);
+    CAPTURE(rate.seconds, down);
+    const f32 ahead = down ? 1.0f : -1.0f;
+    const Vec3 start = down ? Vec3{0, kRise, -5} : Vec3{0, 0, kDepth + 5};
+    const f32 goal = down ? kDepth + kBeyond : -kBeyond;
+    Combatant actor;
+    REQUIRE(actor.spawn(assets, 0, start, down ? 0.0f : glm::pi<f32>(), &collision, {}, 'G'));
+    REQUIRE(actor.position().y == Approx(start.y));
+    const std::array players{EnemyView{.player = 0, .position = Vec3{0, 0, 15 * ahead}}};
+    bool passed = false;
+    const auto updates = static_cast<s32>(10.0f / rate.seconds);
+    for (s32 i = 0; i < updates && !passed; ++i) {
+        actor.update(rate.ticks, rate.seconds, players);
+        passed = actor.position().z * ahead > goal * ahead;
+    }
+    CAPTURE(actor.position().x, actor.position().y, actor.position().z);
+    CHECK(actor.moveName() == "WALK");
+    CHECK(passed);
+    CHECK(actor.position().y == Approx(down ? 0.0f : kRise));
 }
 
 TEST_CASE("Sky Dominion generals retain forward support during charges and melee knockback",
@@ -380,7 +456,8 @@ TEST_CASE("Sky Dominion generals retain forward support during charges and melee
         if (distance > 0.001f) {
             const Vec3 ahead = actor.position() +
                                Vec3{delta.x, 0, delta.z} * (assets.data.wallRadius() / distance);
-            const auto support = world.collision().floorAt(ahead, 2, 6);
+            // CritterCollideWorld's sphere probe: a face under the lead, else an edge within one.
+            const auto support = world.collision().floorUnder(ahead + Vec3{0, 2, 0}, 7, 1);
             CAPTURE(frame, actor.position().x, actor.position().y, actor.position().z);
             REQUIRE(support);
         }
@@ -388,6 +465,49 @@ TEST_CASE("Sky Dominion generals retain forward support during charges and melee
     CHECK(charged);
     CHECK(travelled > 0.5f);
     CHECK(glm::distance(actor.position(), start) > 0.1f);
+}
+
+TEST_CASE("Maze of Illusion's first general walks its round over the steps at its start",
+          "[combatant][critter-traversal][assets]") {
+    // critter#0 in a party of one: the general of J4 instance 82 paces lookouts along z 13.25
+    // and back over the maze floor's tilted treads, where steep riser strips 0.35 to 0.4 deep
+    // (x -106.2 and -100.0, and z 7.1 on the way back) have no floor face under them.
+    const auto root = test::assetOrSkip("CRITTER/GENERAL.WAD").parent_path().parent_path();
+    test::assetOrSkip("LEVELS/LEVELJ4/WORLDS.PS2");
+    test::FakeRenderDevice device;
+    LevelCatalog catalog;
+    REQUIRE(catalog.load(root));
+    LevelWorld world;
+    REQUIRE(world.load(device, root, *catalog.byName("J4")));
+    const auto& instance = world.layout().itemInstances()[82];
+    REQUIRE(world.layout().itemInfos()[static_cast<usize>(instance.info)].name == "GENERAL");
+    REQUIRE(instance.minPlayers == 1);
+    Critters critters;
+    critters.open(device, root, &world.collision(), EnemyScales{}, 'J');
+    critters.setLookouts(LookoutRoute::of(world.layout().locators()));
+    const Mat4 stood = itemPlacement(instance.position, instance.rotation);
+    const auto id = critters.spawn(CombatantKind::General, instance.position,
+                                   std::atan2(stood[2][0], stood[2][2]), "", 10.0f);
+    REQUIRE(id);
+    REQUIRE(critters.patrolling(*id));
+    const s32 first = critters.lookoutOf(*id);
+    REQUIRE(first >= 0);
+    std::vector<s32> visited{first};
+    f32 east = critters.positionOf(*id).x;
+    constexpr s32 kUpdates = 600; // twenty seconds at 30 Hz
+    for (s32 i = 0; i < kUpdates && (visited.size() < 2 || visited.back() != first); ++i) {
+        critters.update(2, 1.0f / 30, {});
+        east = std::max(east, critters.positionOf(*id).x);
+        if (critters.lookoutOf(*id) != visited.back()) {
+            visited.push_back(critters.lookoutOf(*id));
+        }
+    }
+    const Vec3 at = critters.positionOf(*id);
+    CAPTURE(visited, east, at.x, at.y, at.z);
+    CHECK(east > -99.8f); // over both strips on z 13.25
+    REQUIRE(visited.size() == 5);
+    CHECK(visited.back() == first);
+    CHECK(critters.patrolling(*id));
 }
 
 TEST_CASE("ordinary combatants rank four player slots by facing and recent hit grace",
@@ -5137,10 +5257,11 @@ TEST_CASE("a great one meets players along the step its walls leave",
         }
         return Vec3{1.8f, 0, 2.4f};
     };
-    // Knocked a third of a unit along x, it finds no ground a wall radius past the step, which
-    // takes the step's x and z away.
+    // Knocked a third of a unit along x, it finds no ground within its floor probe's unit of a
+    // wall radius past the step (1.33, the ground ending at 0.2), which takes the step's x and z
+    // away.
     const auto ledge = [&] {
-        addGround(triangles, -20, 1);
+        addGround(triangles, -20, 0.2f);
         return Vec3{1, 0, 0};
     };
     Vec3 knock{0};
