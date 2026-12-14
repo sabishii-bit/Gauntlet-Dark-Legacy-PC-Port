@@ -118,6 +118,9 @@ private:
     /** Whether the menu is the tower's: titled Tower Menu, its settings in the Tower scope. */
     bool inTower(const LevelWorld* level) const;
     void showMain(s32 selection = 0);
+    void showMainFrom(s32 code);
+    /** The main page's rows for where the menu stands, fitted to its parchment. */
+    MenuDefinition mainPage() const;
     void showQuitLevel();
     void showQuitGame();
     void loadDecorations(RenderDevice& device);

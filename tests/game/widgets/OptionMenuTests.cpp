@@ -374,6 +374,10 @@ TEST_CASE("the confirmation dialog is the retail yes/no parchment", "[game][menu
     CHECK(dialog.items[0].code == 0);
     CHECK(dialog.items[1].text == "YES");
     CHECK(dialog.items[1].code == 1);
+    // Its rows and arrow are written smaller than its title.
+    CHECK(dialog.scale == OptionMenu::kDialogRowScale);
+    CHECK(dialog.scale < dialog.titleScale);
+    CHECK(dialog.cursorScale == dialog.scale);
 }
 
 TEST_CASE("navigation wraps and reports choices and backing out", "[game][menu]") {
@@ -1125,7 +1129,7 @@ TEST_CASE("rows and a title wider than the width a menu is given shrink to fit i
     }
     // Rows that fit are left at their size.
     f.menu.open(MenuDefinition::confirmation("QUIT?", "NO", "YES"), f.painter, MenuScreen{});
-    CHECK(f.menu.definition().scale == 1.0f);
+    CHECK(f.menu.definition().scale == OptionMenu::kDialogRowScale);
     CHECK(f.menu.definition().titleScale == 1.2f);
     // Without a width to fit, nothing changes however long the row.
     MenuDefinition free;

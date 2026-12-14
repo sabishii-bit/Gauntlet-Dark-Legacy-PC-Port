@@ -667,9 +667,7 @@ TEST_CASE("pause menus route character management and preserve the live party", 
         menu.update(1, {});
         CHECK(step(back) == PauseOutcome::Running);
         CHECK(menu.menu().definition().items.size() == 5); // the main page again
-        for (s32 i = 0; i < 4; ++i) {
-            step(down);
-        }
+        CHECK(menu.menu().selection() == 4);               // Quit Game still chosen
         step(select);
         menu.update(1, {});
         CHECK(step(select) == PauseOutcome::Running); // Return to Main Menu, no question asked
@@ -786,8 +784,13 @@ TEST_CASE("level abort uses the retail parchment dialog without character-file w
     menu.update(1.0 / 60, select);
     const auto& definition = menu.menu().definition();
     CHECK(definition.title == "Abort Level?");
-    CHECK(definition.items[0].text == "No");
-    CHECK(definition.items[1].text == "Yes");
+    // Yes stands over No, and the dialog opens on No; both smaller than the question.
+    REQUIRE(definition.items.size() == 2);
+    CHECK(definition.items[0].text == "Yes");
+    CHECK(definition.items[1].text == "No");
+    CHECK(menu.menu().selection() == 1);
+    CHECK(definition.scale == OptionMenu::kDialogRowScale);
+    CHECK(definition.scale < definition.titleScale);
     CHECK(definition.body.empty());
     CHECK(definition.playerLabel.empty());
     CHECK_FALSE(definition.prompts);
@@ -799,12 +802,18 @@ TEST_CASE("level abort uses the retail parchment dialog without character-file w
     CHECK(definition.backdropWidth == 320);
     CHECK(definition.backdropHeight == 220);
     menu.update(1, {});
+    CHECK(menu.menu().iconY() == menu.menu().itemY(1) + menu.menu().lineHeight() / 2);
     CHECK(menu.update(1.0 / 60, select) == PauseOutcome::Running); // default No
-    CHECK(menu.menu().definition().items.size() == 2);             // the main page again
-    menu.update(1.0 / 60, down);
+    // The main page again, Quit Level still chosen, as retail's menu stack leaves it.
+    REQUIRE(menu.menu().definition().items.size() == 2);
+    CHECK(menu.menu().definition().items[1].text == strings.get("pause.quitLevel"));
+    CHECK(menu.menu().selection() == 1);
     menu.update(1.0 / 60, select);
+    CHECK(menu.menu().definition().title == "Abort Level?");
     menu.update(1, {});
-    menu.update(1.0 / 60, down);
+    MenuInput up;
+    up.up = true;
+    menu.update(1.0 / 60, up);
     const auto outcome = menu.update(1.0 / 60, select);
     CHECK(
         (outcome == PauseOutcome::ReturnTower || menu.update(1, {}) == PauseOutcome::ReturnTower));
@@ -1066,13 +1075,12 @@ TEST_CASE("an online game's scroll asks before leaving, and its resume starts as
     CHECK(dialog.title == "Leave the online game?");
     CHECK(f.rows() == std::vector<std::string>{"Return to Main Menu", "Quit to Desktop"});
     CHECK(dialog.backdropWidth == 320);
-    // Back returns to the main page.
+    // Back returns to the main page, Leave Game still chosen.
     CHECK(f.press(false, false, true) == PauseOutcome::Running);
     CHECK_FALSE(f.menu.askingToLeave());
     CHECK(f.rows().size() == 3);
+    CHECK(f.menu.menu().selection() == 2);
     // Either way out is taken once the scroll has burnt away.
-    f.press(true, false);
-    f.press(true, false);
     f.press(false, true);
     f.menu.update(1, {});
     CHECK(f.press(false, true) == PauseOutcome::Running);

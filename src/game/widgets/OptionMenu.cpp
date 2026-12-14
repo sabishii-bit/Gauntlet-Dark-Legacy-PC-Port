@@ -84,6 +84,9 @@ MenuDefinition MenuDefinition::confirmation(std::string title, std::string no, s
     MenuDefinition menu = parchment();
     menu.title = std::move(title);
     menu.titleScale = kTitleScale;
+    // The rows stand apart from the title (the user's request); the arrow keeps to them.
+    menu.scale = OptionMenu::kDialogRowScale;
+    menu.cursorScale = menu.scale;
     menu.x = kTextX;
     menu.backdropX = -1;
     menu.backdropY = kBackdropY;

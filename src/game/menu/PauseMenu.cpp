@@ -24,6 +24,7 @@ constexpr s32 kReturnMainMenuCode = 9;
 constexpr s32 kQuitGameCode = 10; ///< Quit Game, or an online game's Leave Game
 constexpr s32 kSaveProgressCode = 11;
 constexpr s32 kConfirmYes = 1;
+constexpr s32 kAbortNoRow = 1; ///< Abort Level? lists Yes over No and opens on No
 constexpr std::string_view kSealTexture = "LOGO_BURN1";
 constexpr Rect kSealArea{290, 142, 224, 172};
 } // namespace
@@ -267,6 +268,18 @@ bool PauseMenu::showsMain() const {
 }
 void PauseMenu::showMain(s32 selection) {
     m_page = Page::Main;
+    m_menu.open(mainPage(), m_text, m_screen, selection);
+}
+/** Back on the main page from a page `code` opened, that row chosen again, as retail's menu
+ * stack returns to the menu it left (end_optmenu). */
+void PauseMenu::showMainFrom(s32 code) {
+    m_page = Page::Main;
+    const auto menu = mainPage();
+    const auto row = std::ranges::find(menu.items, code, &MenuItem::code);
+    m_menu.open(menu, m_text, m_screen,
+                row != menu.items.end() ? static_cast<s32>(row - menu.items.begin()) : 0);
+}
+MenuDefinition PauseMenu::mainPage() const {
     auto menu = backdrop();
     menu.title = text(m_inTower || m_inImportedTower ? "pause.tower" : "pause.game");
     menu.items = {{text("pause.settings"), kOptionsCode}};
@@ -293,15 +306,17 @@ void PauseMenu::showMain(s32 selection) {
     // online game's Save Completed Progress, shrinks the column and its arrow.
     SettingsRows rows(menu, m_text, [this](std::string_view id) { return text(id); });
     rows.fit(menu.scale, m_screen.width);
-    m_menu.open(menu, m_text, m_screen, selection);
+    return menu;
 }
 /** The retail yes/no dialog (0x8011E8E0 "Abort Level?"): a small centred parchment fading
- * in, with only the title and No then Yes, No first. */
+ * in, with only the title, Yes over No and No chosen as it opens (the user's order; retail
+ * lists No first and opens on it, options.c 909-911). */
 void PauseMenu::showQuitLevel() {
     m_page = Page::QuitLevel;
-    m_menu.open(MenuDefinition::confirmation(text("pause.abortConfirm"), text("pause.no"),
-                                             text("pause.yes")),
-                m_text, m_screen);
+    auto dialog = MenuDefinition::confirmation(text("pause.abortConfirm"), text("pause.no"),
+                                               text("pause.yes"));
+    std::ranges::reverse(dialog.items);
+    m_menu.open(dialog, m_text, m_screen, kAbortNoRow);
 }
 /** Quit Game's choice, on the dialog's parchment with no title (an online game's asks whether to
  * leave it): back to the main menu or out to the desktop, each taken at once. */
@@ -358,7 +373,7 @@ PauseOutcome PauseMenu::update(f64 seconds, const MenuInput& rawInput) {
             return dismiss(PauseOutcome::ReturnTower);
         }
         if (event.action == MenuAction::Back || event.action == MenuAction::Choice) {
-            showMain(); // No, or a step back
+            showMainFrom(kQuitLevelCode); // No, or a step back
         }
         return PauseOutcome::Running;
     }
@@ -370,7 +385,7 @@ PauseOutcome PauseMenu::update(f64 seconds, const MenuInput& rawInput) {
             return dismiss(PauseOutcome::Desktop);
         }
         if (event.action == MenuAction::Back) {
-            showMain();
+            showMainFrom(kQuitGameCode);
         }
         return PauseOutcome::Running;
     }

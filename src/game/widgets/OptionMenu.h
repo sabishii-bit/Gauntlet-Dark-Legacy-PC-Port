@@ -75,7 +75,8 @@ struct MenuDefinition {
     /** Shared parchment menu: red ink, purple selection glow, no instruction footer. */
     static MenuDefinition parchment();
     /** The retail yes/no dialog (0x8011EB1C "Quit Game?", 0x8011E8E0 "Abort Level?"): a
-     * small centred parchment fading in, with only `title` and then `no` and `yes`, no first. */
+     * small centred parchment fading in, with only `title` and then `no` and `yes`, no first,
+     * written smaller than the title. */
     static MenuDefinition confirmation(std::string title, std::string no, std::string yes);
 
     std::string title; ///< drawn above the backdrop; empty for a bare menu
@@ -202,6 +203,8 @@ public:
     /** SCROLL_A's curled foot, on a parchment 360 rows tall: nothing is written on it. */
     static constexpr s32 kParchmentFoot = 32;
     static constexpr s32 kDialogRowGap = 10; ///< between a dialog's rows
+    /** A dialog's rows and arrow, two thirds of its title (the records write them at 1.0). */
+    static constexpr f32 kDialogRowScale = 0.8f;
     /** The lowest a row may stand under a title: the title's cell, by the painter's font. */
     s32 titleBottom() const { return m_titleBottom; }
     static constexpr f32 kPromptScale = 0.667f;
