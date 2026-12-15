@@ -47,9 +47,11 @@ enum class BlendMode : u8 {
 
 /** How one batch is drawn. */
 struct DrawState {
+    /** The least texel alpha the translucent test keeps; texels below it are dropped. */
+    static constexpr u8 kTranslucentAlphaFloor = 3;
     /** The alpha test translucent surfaces use, so their clear texels neither show nor
      * write depth, like the console's compare. */
-    static constexpr f32 kTranslucentAlphaTest = 3.0f / 255.0f;
+    static constexpr f32 kTranslucentAlphaTest = static_cast<f32>(kTranslucentAlphaFloor) / 255.0f;
 
     BlendMode blend = BlendMode::Alpha;
     /** Sampled with the vertices' second coordinates, its alpha scales the colour; null

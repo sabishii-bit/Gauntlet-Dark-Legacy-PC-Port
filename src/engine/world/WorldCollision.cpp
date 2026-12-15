@@ -666,6 +666,28 @@ usize WorldCollision::triangleCount() const {
     return count;
 }
 
+std::vector<s32> WorldCollision::floorOwners() const {
+    const auto standsOn = [](const CollisionTriangle& triangle) {
+        return (triangle.objectFlags & kFloorQueryFlags) != 0 &&
+               (triangle.objectFlags & kLiquidSurface) == 0 && triangle.normal.y >= kFloorNormalY;
+    };
+    std::vector<s32> owners;
+    for (const CollisionTriangle& triangle : m_triangles) {
+        if (standsOn(triangle)) {
+            owners.push_back(triangle.object);
+        }
+    }
+    for (const MovingObject& mover : m_moving) {
+        if (std::ranges::any_of(mover.local, standsOn)) {
+            owners.push_back(mover.object);
+        }
+    }
+    std::ranges::sort(owners);
+    const auto [first, last] = std::ranges::unique(owners);
+    owners.erase(first, last);
+    return owners;
+}
+
 template <typename Visit>
 void WorldCollision::eachTriangle(f32 minX, f32 minZ, f32 maxX, f32 maxZ, const Visit& visit,
                                   u8 sideMask, Prober prober) const {

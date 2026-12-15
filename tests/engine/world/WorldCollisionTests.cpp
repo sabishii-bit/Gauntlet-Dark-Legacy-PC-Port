@@ -1334,4 +1334,30 @@ TEST_CASE("a sphere is pushed out of a wall it is in front of and never through 
     CHECK(collision.resolveSphere({4, 3.5f, -10.5f}, 1.5f).x == Approx(3.5f)); // its corner
 }
 
+TEST_CASE("floor owners are the objects with a face a floor probe stands on, still or moving",
+          "[world][collision][floor-owners]") {
+    const Vec3 up{0, 1, 0};
+    const auto face = [](s32 object, const Vec3& normal, u32 flags) {
+        CollisionTriangle out = triangle({0, 0, 0}, {1, 0, 0}, {0, 0, 1}, normal, object);
+        out.objectFlags = flags;
+        return out;
+    };
+    constexpr u32 kFloorOnly = 0x4;
+    constexpr u32 kWallAndFloor = 0x6;
+    constexpr u32 kSecondary = WorldCollision::kLiquidSurface | kFloorOnly;
+    const Vec3 steep = glm::normalize(Vec3{2, 1, 0}); // y under kFloorNormalY: a slope too steep
+    REQUIRE(steep.y < WorldCollision::kFloorNormalY);
+    WorldCollision collision;
+    collision.build({face(1, up, kFloorOnly), face(2, {1, 0, 0}, kWallAndFloor),
+                     face(3, up, kSecondary), face(4, up, kWallAndFloor),
+                     face(5, steep, kWallAndFloor), face(1, up, kFloorOnly)});
+    CHECK(collision.floorOwners() == std::vector<s32>{1, 4});
+    // A moving object counts by its own faces, before and after it is placed.
+    collision.setMovingObjects(std::array<s32, 1>{4});
+    REQUIRE(collision.moving(4));
+    CHECK(collision.floorOwners() == std::vector<s32>{1, 4});
+    collision.setObjectTransform(4, glm::translate(Mat4{1}, Vec3{0, 50, 0}));
+    CHECK(collision.floorOwners() == std::vector<s32>{1, 4});
+}
+
 } // namespace

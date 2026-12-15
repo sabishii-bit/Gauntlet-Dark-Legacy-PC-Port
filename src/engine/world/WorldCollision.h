@@ -135,6 +135,10 @@ public:
     void clear();
     bool loaded() const { return !m_triangles.empty() || !m_moving.empty(); }
     usize triangleCount() const;
+    /** The objects, sorted and each once, owning a face a floor probe can stand on: one of
+     * the floor queries' flags, not the secondary channel, facing up at least kFloorNormalY.
+     * Moving objects count by their own faces, before and after they are placed. */
+    std::vector<s32> floorOwners() const;
     /** The lowest point of the still triangles; nought with none. */
     f32 lowest() const { return m_triangles.empty() ? 0.0f : m_min.y; }
 

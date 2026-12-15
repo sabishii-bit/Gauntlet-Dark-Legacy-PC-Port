@@ -2,16 +2,22 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <format>
+#include <iterator>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/assets/AnimationSet.h"
+#include "engine/assets/ItemArchive.h"
 #include "engine/assets/ModelSet.h"
+#include "engine/assets/TextureSet.h"
 #include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
@@ -19,6 +25,8 @@
 #include "engine/world/SampleLevel.h"
 #include "engine/world/WorldAnimator.h"
 #include "engine/world/WorldCamera.h"
+#include "engine/world/WorldCollision.h"
+#include "engine/world/WorldScene.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
@@ -30,10 +38,13 @@
 #include "game/characters/Progression.h"
 #include "game/config/GameConfig.h"
 #include "game/context/GameServices.h"
+#include "game/effects/BlobShadow.h"
+#include "game/effects/BlobShadowArchive.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/Generators.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/LevelWorld.h"
+#include "game/level/PlacedItems.h"
 #include "game/level/TowerAccess.h"
 #include "game/players/PlayerActor.h"
 #include "game/scenes/PlayScene.h"
@@ -1392,6 +1403,425 @@ TEST_CASE("a level's flame surfaces and torch particles shimmer by the game's na
     }
     CHECK(surfaceHeat);
     CHECK(particleHeat);
+}
+
+/** A catalogued level's world, loaded with its collision as the game loads it. */
+struct CatalogLevel {
+    test::FakeRenderDevice device;
+    LevelWorld world;
+
+    explicit CatalogLevel(std::string_view name) {
+        const auto root = test::assetOrSkip(std::format("LEVELS/LEVEL{}/WORLDS.PS2", name))
+                              .parent_path()
+                              .parent_path()
+                              .parent_path();
+        LevelCatalog catalog;
+        REQUIRE(catalog.load(root));
+        const auto level = catalog.byName(name);
+        REQUIRE(level);
+        REQUIRE(world.load(device, root, *level));
+    }
+
+    /** The level's own texture by name, as the scene draws it. */
+    const Texture* texture(std::string_view name) {
+        const auto slot = world.textures().find(name);
+        REQUIRE(slot);
+        return &world.textures().texture(device, *slot);
+    }
+    /** What the scene shows for the level's texture by name, an animation's frame included. */
+    const Texture* shown(std::string_view name) {
+        const auto slot = world.textures().find(name);
+        REQUIRE(slot);
+        const Texture* drawn = world.scene().textureOf(*slot);
+        REQUIRE(drawn);
+        return drawn;
+    }
+    /** The scene's draws wearing `texture`: drawVeils' when `veils`, else drawOpaque's. */
+    std::vector<test::RecordedDraw> drawsWith(const Texture* texture, bool veils,
+                                              const CameraFrame& camera = {}) {
+        device.draws.clear();
+        if (veils) {
+            world.scene().drawVeils(device, Mat4{1}, camera);
+        } else {
+            world.scene().drawOpaque(device, Mat4{1}, camera);
+        }
+        std::vector<test::RecordedDraw> found;
+        std::ranges::copy_if(device.draws, std::back_inserter(found),
+                             [&](const auto& draw) { return draw.texture == texture; });
+        device.draws.clear();
+        return found;
+    }
+};
+
+TEST_CASE("the Trenches' haze stays a veil with its level's collision loaded",
+          "[game][world][veil][assets]") {
+    // Nothing stands on the haze sheet, so the figures under it are drawn before it and it
+    // blends over them.
+    CatalogLevel h1("H1");
+    const Texture* haze = h1.texture("BATTLEHAZE");
+    const CameraFrame camera = CameraFrame::at(Vec3{68.0f, 11.0f, 304.0f});
+    CHECK(h1.drawsWith(haze, false, camera).empty());
+    const auto veils = h1.drawsWith(haze, true, camera);
+    REQUIRE_FALSE(veils.empty());
+    for (const auto& draw : veils) {
+        CHECK(draw.state.depthWrite);
+        CHECK(draw.state.depthTest);
+        CHECK(draw.state.alphaTest == WorldScene::kAlphaTest);
+        CHECK(draw.blend() == BlendMode::Alpha);
+    }
+}
+
+/** A camera at `eye` turned, to the degree, to look at `target`. */
+WorldCamera aimedAt(const Vec3& eye, const Vec3& target) {
+    constexpr s32 kTurn = 360;
+    constexpr s32 kSteepest = 89;
+    const Vec3 want = glm::normalize(target - eye);
+    WorldCamera best{.position = eye};
+    f32 closest = -2;
+    for (s32 yaw = 0; yaw < kTurn; ++yaw) {
+        for (s32 pitch = -kSteepest; pitch <= kSteepest; ++pitch) {
+            const WorldCamera view{.position = eye,
+                                   .pitch = glm::radians(static_cast<f32>(pitch)),
+                                   .yaw = glm::radians(static_cast<f32>(yaw))};
+            if (const f32 along = glm::dot(view.forward(), want); along > closest) {
+                closest = along;
+                best = view;
+            }
+        }
+    }
+    return best;
+}
+
+/** The height of a recorded draw's triangle over (x, z) within [low, high], if one covers it. */
+std::optional<f32> coveredHeight(const test::RecordedDraw& draw, const Vec2& at, f32 low,
+                                 f32 high) {
+    constexpr f32 kDegenerate = 1e-6f;
+    constexpr f32 kEdge = -1e-4f;
+    const auto world = [&](usize v) {
+        return Vec3{draw.transform * Vec4{draw.vertices[v].position, 1}};
+    };
+    for (usize v = 0; v + 2 < draw.vertices.size(); v += 3) {
+        const Vec3 a = world(v);
+        const Vec3 b = world(v + 1);
+        const Vec3 c = world(v + 2);
+        const f32 det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+        if (std::abs(det) < kDegenerate) {
+            continue;
+        }
+        const f32 first = ((b.z - c.z) * (at.x - c.x) + (c.x - b.x) * (at.y - c.z)) / det;
+        const f32 second = ((c.z - a.z) * (at.x - c.x) + (a.x - c.x) * (at.y - c.z)) / det;
+        const f32 third = 1 - first - second;
+        if (first < kEdge || second < kEdge || third < kEdge) {
+            continue;
+        }
+        const f32 height = first * a.y + second * b.y + third * c.y;
+        if (height >= low && height <= high) {
+            return height;
+        }
+    }
+    return std::nullopt;
+}
+
+TEST_CASE("the Maze of Illusion key's shadow blends over the buttress cap drawn before it",
+          "[game][world][veil][pickup-occlusion][shadow][assets]") {
+    // The key's ground shadow (KEYL1, alpha-textured, writing depth as authored) lies about a
+    // quarter of a unit over J4BUTTRESS#04's cap, a cutout. The cap is drawn in place with the
+    // solids, before every figure and shadow, as the original draws its world before its
+    // items; drawn after them, it would fail the depth test where the shadow wrote depth and
+    // leave a hole to the stars below.
+    test::assetOrSkip("POWERUPS/ANIM.PS2");
+    CatalogLevel j4("J4");
+    LevelWorld& world = j4.world;
+    auto& draws = j4.device.draws;
+    world.setPlayerCount(1);
+    constexpr usize kKeyPickup = 24;
+    constexpr s32 kKeyInstance = 225;
+    REQUIRE(world.placedItems().size() > kKeyPickup);
+    const auto& key = world.placedItems().item(kKeyPickup);
+    REQUIRE(key.name == "KEY");
+    REQUIRE(key.instance == kKeyInstance);
+    REQUIRE(key.visible);
+    REQUIRE(key.archive != nullptr);
+    const Texture* cap = j4.texture("AAAWHITE+6");
+    const Texture* buttress = j4.texture("BUTTRESS1");
+    const auto shadowSlot = key.archive->textures.find("SAND_ANIM00+5");
+    REQUIRE(shadowSlot);
+    const Texture* shadow = &key.archive->textures.texture(j4.device, *shadowSlot);
+
+    const WorldCamera camera = aimedAt(key.position + Vec3{0, 18, 14}, key.position);
+    const Mat4 clip{1};
+    draws.clear();
+    world.drawOpaque(j4.device, clip, camera);
+    const usize opaqueEnd = draws.size();
+    // The cap under the key stands at 25.92; the key, with no floor in reach, a tenth over
+    // where the level sets it, at 26.10.
+    constexpr f32 kCapReach = 0.5f;
+    const Vec2 under{key.position.x, key.position.z};
+    std::optional<usize> capDraw;
+    f32 capY = 0;
+    for (usize i = 0; i < opaqueEnd && !capDraw; ++i) {
+        if (draws[i].texture != cap) {
+            continue;
+        }
+        if (const auto height =
+                coveredHeight(draws[i], under, key.position.y - kCapReach, key.position.y)) {
+            capDraw = i;
+            capY = *height;
+        }
+    }
+    REQUIRE(capDraw);
+    CHECK(draws[*capDraw].state.depthTest);
+    CHECK(draws[*capDraw].state.depthWrite);
+
+    // A body's blob shadow on the cap, drawn where the party's are: between the world's
+    // solids and its blended half.
+    ItemArchive shadowArchive;
+    REQUIRE(shadowArchive.load(test::shadowArchive()));
+    BlobShadow blob;
+    REQUIRE(blob.bind(j4.device, shadowArchive, "SHADOW2L1"));
+    const usize blobDraw = draws.size();
+    blob.draw(j4.device, clip, camera.position, Vec3{key.position.x, capY, key.position.z},
+              Vec3{0, 1, 0}, world.lighting(), 1.0f);
+    REQUIRE(draws.size() == blobDraw + 1);
+    CHECK_FALSE(draws[blobDraw].state.depthWrite);
+
+    world.drawDeferred(j4.device, clip, camera);
+    constexpr f32 kShadowReach = 1.5f;
+    std::optional<usize> shadowDraw;
+    for (usize i = blobDraw + 1; i < draws.size() && !shadowDraw; ++i) {
+        if (draws[i].texture != shadow || draws[i].vertices.empty()) {
+            continue;
+        }
+        Vec2 centre{0};
+        for (const auto& vertex : draws[i].vertices) {
+            const Vec3 at{draws[i].transform * Vec4{vertex.position, 1}};
+            centre += Vec2{at.x, at.z};
+        }
+        centre /= static_cast<f32>(draws[i].vertices.size());
+        if (glm::distance(centre, under) <= kShadowReach) {
+            shadowDraw = i;
+        }
+    }
+    REQUIRE(shadowDraw);
+    CHECK(*capDraw < blobDraw);
+    CHECK(blobDraw < *shadowDraw);
+    CHECK(draws[*shadowDraw].state.depthWrite); // KEYL1 keeps its authored depth write
+    // The level's sorted pieces wearing the same textures (J4XS_*, 0x800 with alpha meshes)
+    // stay in the deferred queue, as the original sorts them; none of them is the ground
+    // under this key (the fourth buttress key's, below).
+    for (usize i = opaqueEnd; i < draws.size(); ++i) {
+        if (draws[i].texture == cap || draws[i].texture == buttress) {
+            CAPTURE(i);
+            CHECK_FALSE(coveredHeight(draws[i], under, key.position.y - kCapReach, key.position.y));
+        }
+    }
+    CHECK(j4.drawsWith(cap, true).empty());
+    CHECK(j4.drawsWith(buttress, true).empty());
+}
+
+TEST_CASE("soft ground the party and items stand on keeps the solids' place",
+          "[game][world][veil][assets]") {
+    // Soft texture or not, ground that carries something is drawn in place before the
+    // figures, shadows and pickups on it, as the original draws its world before its items:
+    // B5's moving fire pools, D4's vine floor lying on another, G3's lifts and the tower's
+    // light under its exit portals.
+    const auto [name, textureName] = GENERATE(table<std::string_view, std::string_view>(
+        {{"B5", "POOLFIREC+2"}, {"D4", "VINES-05"}, {"G3", "HAZE"}, {"L1", "LIGHTRAY2+6"}}));
+    CAPTURE(name, textureName);
+    CatalogLevel level(name);
+    const Texture* texture = level.texture(textureName);
+    CHECK_FALSE(level.drawsWith(texture, false).empty());
+    CHECK(level.drawsWith(texture, true).empty());
+    const auto objectNamed = [&](std::string_view object) {
+        const auto& objects = level.world.layout().objects();
+        const auto found = std::ranges::find(objects, object, &WorldObject::name);
+        REQUIRE(found != objects.end());
+        return static_cast<s32>(found - objects.begin());
+    };
+    const auto owns = [&](s32 object) {
+        return std::ranges::binary_search(level.world.collision().floorOwners(), object);
+    };
+    if (name == "D4") {
+        // No floor of its own: it lies over D4FLOOR#06, which is what keeps it a solid.
+        CHECK_FALSE(owns(objectNamed("D4NC_FLOOR")));
+    }
+    if (name == "G3") {
+        CHECK(owns(objectNamed("G3ELEV8")));
+    }
+}
+
+/** Whether a recorded draw's vertices centre within `reach` of `at` along the ground. */
+bool centredNear(const test::RecordedDraw& draw, const Vec2& at, f32 reach) {
+    if (draw.vertices.empty()) {
+        return false;
+    }
+    Vec2 centre{0};
+    for (const auto& vertex : draw.vertices) {
+        const Vec3 placed{draw.transform * Vec4{vertex.position, 1}};
+        centre += Vec2{placed.x, placed.z};
+    }
+    centre /= static_cast<f32>(draw.vertices.size());
+    return glm::distance(centre, at) <= reach;
+}
+
+/** A shown pickup of a catalogued level by its instance, with the textures of its blended parts
+ * as the native flipbook selects them. */
+struct PickupParts {
+    const PlacedItems::Item* item = nullptr;
+    std::vector<const Texture*> blended;
+
+    PickupParts(CatalogLevel& level, s32 instance) {
+        const PlacedItems& items = level.world.placedItems();
+        for (usize index = 0; index < items.size() && item == nullptr; ++index) {
+            if (items.item(index).instance == instance) {
+                item = &items.item(index);
+            }
+        }
+        REQUIRE(item != nullptr);
+        REQUIRE(item->visible);
+        REQUIRE(item->model);
+        auto& draws = level.device.draws;
+        items.draw(level.device, Mat4{1}, {}); // the native flipbook selection
+        draws.clear();
+        item->model->draw(level.device, Mat4{1}, item->transform, {}, item->pose.matrices(),
+                          nullptr, 1.0f, TreeModel::Pass::BlendedAhead);
+        blended.reserve(draws.size());
+        for (const auto& draw : draws) {
+            blended.push_back(draw.texture);
+        }
+        draws.clear();
+        REQUIRE_FALSE(blended.empty());
+    }
+
+    /** Whether `draw` is one of the pickup's blended parts. */
+    bool drawnBy(const test::RecordedDraw& draw) const {
+        constexpr f32 kPartReach = 1.5f;
+        return std::ranges::find(blended, draw.texture) != blended.end() &&
+               centredNear(draw, {item->position.x, item->position.z}, kPartReach);
+    }
+};
+
+TEST_CASE("a pickup's blended parts are drawn after the sorted floor under it",
+          "[game][world][pickup-occlusion][shadow][deferred-guests][assets]") {
+    // A pickup on sorted ground draws its depth-writing shadow in the sorted queue right after
+    // that ground, so it blends over it instead of cutting a hole where it wrote depth: the
+    // Maze of Illusion's fourth buttress key (four players) on J4XS_BUTTRES#0's cap and the
+    // black gems on I2's sorted lifts. The original keys its items 20 deeper and draws them
+    // first, so it shows the hole.
+    const auto [name, players, instance] = GENERATE(table<std::string_view, s32, s32>(
+        {{"J4", 4, 227}, {"I2", 1, 576}, {"I2", 1, 577}, {"I2", 1, 578}}));
+    CAPTURE(name, instance);
+    test::assetOrSkip("POWERUPS/ANIM.PS2");
+    CatalogLevel level(name);
+    LevelWorld& world = level.world;
+    world.setPlayerCount(players);
+    const PickupParts pickup(level, instance);
+    const Vec3 place = pickup.item->position;
+    const WorldCamera camera = aimedAt(place + Vec3{0, 18, 14}, place);
+    REQUIRE(world.scene().sortedGround(place, CameraFrame::of(camera)));
+    auto& draws = level.device.draws;
+    draws.clear();
+    world.drawOpaque(level.device, Mat4{1}, camera);
+    world.drawDeferred(level.device, Mat4{1}, camera);
+    const auto coversSpot = [&](const test::RecordedDraw& draw) {
+        return !pickup.drawnBy(draw) &&
+               coveredHeight(draw, {place.x, place.z}, place.y - WorldScene::kGroundReach,
+                             place.y + WorldScene::kGroundSlack)
+                   .has_value();
+    };
+    const auto pickupDraw = std::ranges::find_if(
+        draws, [&](const test::RecordedDraw& draw) { return pickup.drawnBy(draw); });
+    REQUIRE(pickupDraw != draws.end());
+    CHECK(std::ranges::any_of(draws.begin(), pickupDraw, coversSpot));
+    CHECK(std::ranges::none_of(pickupDraw, draws.end(), coversSpot));
+}
+
+TEST_CASE("a pickup's blended parts are drawn before the veils, as the figures are",
+          "[game][world][veil][pickup-occlusion][assets]") {
+    // Drawn after a veil, a pickup's shadow and see-through parts would fail the depth test where
+    // the veil wrote depth and vanish; drawn before it, the veil blends over them: G2's banana
+    // and green gem under the sheets G2NSPOLYSUR#08 and #09, and A4's blue gem seen through the
+    // curtain A4CURTAIN01.
+    const auto [name, instance] =
+        GENERATE(table<std::string_view, s32>({{"G2", 237}, {"G2", 535}, {"A4", 282}}));
+    CAPTURE(name, instance);
+    test::assetOrSkip("POWERUPS/ANIM.PS2");
+    CatalogLevel level(name);
+    LevelWorld& world = level.world;
+    world.setPlayerCount(1);
+    const PickupParts pickup(level, instance);
+    const Vec3 place = pickup.item->position;
+    const WorldCamera camera = aimedAt(place + Vec3{0, 18, 14}, place);
+    CHECK_FALSE(world.scene().sortedGround(place, CameraFrame::of(camera)));
+    auto& draws = level.device.draws;
+    draws.clear();
+    world.scene().drawVeils(level.device, Mat4{1}, CameraFrame::of(camera));
+    std::vector<const Texture*> veils;
+    veils.reserve(draws.size());
+    for (const auto& draw : draws) {
+        veils.push_back(draw.texture);
+    }
+    REQUIRE_FALSE(veils.empty());
+    draws.clear();
+    world.drawOpaque(level.device, Mat4{1}, camera);
+    const usize opaqueEnd = draws.size();
+    world.drawDeferred(level.device, Mat4{1}, camera);
+    const auto deferred = draws | std::views::drop(opaqueEnd);
+    const auto veilDraw = std::ranges::find_if(deferred, [&](const test::RecordedDraw& draw) {
+        return std::ranges::find(veils, draw.texture) != veils.end();
+    });
+    const auto pickupDraw = std::ranges::find_if(
+        deferred, [&](const test::RecordedDraw& draw) { return pickup.drawnBy(draw); });
+    REQUIRE(veilDraw != deferred.end());
+    REQUIRE(pickupDraw != deferred.end());
+    CHECK(pickupDraw < veilDraw);
+}
+
+TEST_CASE("translucent scenery is drawn after the solids under it",
+          "[game][world][veil][walk-order][assets]") {
+    // Of the solids, those wearing a translucent texture blend over what lies behind them, so
+    // they come after the rest: G3's pool floor under its water (G3FLOOR_BOTOFPO under
+    // G3NS_WATER01), and C2's floor under the mist lying on it (C2FLOOR_LIN#04 under
+    // C2NODE#135).
+    const auto [name, overName, underName] =
+        GENERATE(table<std::string_view, std::string_view, std::string_view>(
+            {{"G3", "WATER", "P_TORCH+12"}, {"C2", "MISTPART+30", "MISTPART+22"}}));
+    CAPTURE(name, overName);
+    CatalogLevel level(name);
+    const Texture* over = level.shown(overName);
+    const Texture* under = level.shown(underName);
+    auto& draws = level.device.draws;
+    draws.clear();
+    level.world.scene().drawOpaque(level.device, Mat4{1}, CameraFrame{});
+    const auto wears = [](const Texture* texture) {
+        return [texture](const test::RecordedDraw& draw) { return draw.texture == texture; };
+    };
+    const auto firstOver = std::ranges::find_if(draws, wears(over));
+    REQUIRE(firstOver != draws.end());
+    REQUIRE(std::ranges::any_of(draws, wears(under)));
+    CHECK(std::ranges::none_of(firstOver, draws.end(), wears(under)));
+}
+
+TEST_CASE("the tower's green fog is drawn before the clouds over it, both with the veils",
+          "[game][world][veil][veil-stack][assets]") {
+    // L1#024's clouds (CLOUDLAYER+6, half their drawn texels partly see-through) lie a fifth of
+    // a unit over L1#022's green fog, a veil. Drawn with the solids they would hide the fog
+    // wherever they show; carrying nothing, they join the veils and come after it, as the
+    // original's scene walk draws them.
+    CatalogLevel tower("L1");
+    const Texture* fog = tower.shown("GREENFOGA");
+    const Texture* clouds = tower.shown("CLOUDLAYER+6");
+    CHECK(tower.drawsWith(clouds, false).empty());
+    auto& draws = tower.device.draws;
+    draws.clear();
+    tower.world.scene().drawVeils(tower.device, Mat4{1}, CameraFrame{});
+    const auto firstFog =
+        std::ranges::find_if(draws, [&](const auto& draw) { return draw.texture == fog; });
+    const auto firstClouds =
+        std::ranges::find_if(draws, [&](const auto& draw) { return draw.texture == clouds; });
+    REQUIRE(firstFog != draws.end());
+    REQUIRE(firstClouds != draws.end());
+    CHECK(firstFog < firstClouds);
 }
 
 } // namespace

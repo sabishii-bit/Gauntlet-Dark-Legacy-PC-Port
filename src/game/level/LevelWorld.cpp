@@ -15,6 +15,7 @@
 #include "engine/platform/Paths.h"
 
 #include "game/effects/DynamicLights.h"
+#include "game/effects/ThermalTextures.h"
 #include "game/level/BossKinds.h"
 #include "game/level/NativeStateResources.h"
 
@@ -298,7 +299,8 @@ bool LevelWorld::load(RenderDevice& device, const std::filesystem::path& unpacke
             }
         }
     }
-    // The collision comes first: the scene asks it which translucent sheets lie on a floor.
+    // The collision comes first: the scene asks it which soft sheets lie on a floor or carry
+    // one, and so draw with the solids.
     if (!m_collision.load(directory, m_layout)) {
         log::warn("Level: no collision; characters will walk through everything");
     }
@@ -538,6 +540,47 @@ std::optional<f32> LevelWorld::presentedTextureFrameOffset(f32 alpha) const {
         return std::nullopt;
     }
     return m_sim.frameRemainder - m_sim.textureAdvance * (1.0f - std::clamp(alpha, 0.0f, 1.0f));
+}
+
+void LevelWorld::drawDeferred(RenderDevice& device, const Mat4& clip, const WorldCamera& camera,
+                              f32 presentationAlpha) const {
+    const CameraFrame frame = CameraFrame::of(camera);
+    const std::optional<f32> textureFrameOffset = presentedTextureFrameOffset(presentationAlpha);
+    if (m_imported) {
+        m_placedItems.draw(device, clip, m_sim.litNow, &frame, TreeModel::Pass::BlendedAhead,
+                           presentationAlpha);
+        m_imported->draw(device, clip, camera, TreeModel::Pass::Blended, presentationAlpha);
+        m_scene.drawVeils(device, clip, frame, presentationAlpha, textureFrameOffset);
+        m_scene.drawDeferred(device, clip, frame, presentationAlpha, textureFrameOffset);
+    } else {
+        std::vector<Vec3> places;
+        std::vector<usize> items;
+        m_placedItems.shownPlaces(places, items, presentationAlpha);
+        // A pickup draws its blended parts before the veils, as the figures do, so a veil
+        // blends over them; one standing on sorted ground waits for that ground in the queue.
+        std::vector<usize> grounds;
+        std::vector<usize> waiting;
+        for (usize i = 0; i < places.size(); ++i) {
+            if (const auto ground = m_scene.sortedGround(places[i], frame, presentationAlpha)) {
+                grounds.push_back(*ground);
+                waiting.push_back(items[i]);
+            } else {
+                m_placedItems.drawItem(items[i], device, clip, m_sim.litNow, &frame,
+                                       TreeModel::Pass::BlendedAhead, presentationAlpha);
+            }
+        }
+        m_placedItems.drawBursts(device, clip, &frame, presentationAlpha);
+        m_scene.drawVeils(device, clip, frame, presentationAlpha, textureFrameOffset);
+        m_scene.drawDeferred(
+            device, clip, frame, presentationAlpha, textureFrameOffset, grounds, [&](usize guest) {
+                m_placedItems.drawItem(waiting[guest], device, clip, m_sim.litNow, &frame,
+                                       TreeModel::Pass::BlendedAhead, presentationAlpha);
+            });
+    }
+    m_placedItems.draw(device, clip, m_sim.litNow, &frame, TreeModel::Pass::BlendedBehind,
+                       presentationAlpha);
+    m_sim.particles.draw(device, clip, frame.right, frame.up,
+                         m_sim.particlesAdvanced ? presentationAlpha : -1.0f, kThermalTextures);
 }
 
 /** Takes the light, the camera range and the sounds from the realm's data. */

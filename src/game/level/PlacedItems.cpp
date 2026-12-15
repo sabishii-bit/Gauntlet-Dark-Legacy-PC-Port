@@ -1235,63 +1235,96 @@ f32 PlacedItems::textureFrame(const Item& item) const {
 
 void PlacedItems::draw(RenderDevice& device, const Mat4& clip, const WorldLighting& lighting,
                        const CameraFrame* camera, TreeModel::Pass pass, f32 frameBlend) const {
-    const f32 blend = std::clamp(frameBlend, 0.0f, 1.0f);
     if (frameBlend >= 0) {
         m_presentedPoses.resize(m_sim.items.size());
     }
     for (usize index = 0; index < m_sim.items.size(); ++index) {
-        const Item& item = m_sim.items[index];
-        if (item.visible) {
-            const TreePose* pose = &item.pose;
-            Mat4 transform = item.transform;
-            f32 alpha = item.alpha;
-            f32 visualFrame = item.player.frame();
-            if (frameBlend >= 0 && item.presentationCaptured &&
-                glm::distance(Vec3{item.previousTransform[3]}, item.position) <=
-                    kPresentationCutDistance) {
-                transform = blendPlacement(item.previousTransform, item.transform, blend);
-                alpha = glm::mix(item.previousAlpha, item.alpha, blend);
-                if (item.figure != nullptr && item.player.playing()) {
-                    visualFrame =
-                        item.previousGeneration == item.player.generation()
-                            ? glm::mix(item.previousFrame, item.player.presentationFrame(), blend)
-                            : item.player.presentationFrame();
-                    auto& presented = m_presentedPoses[index];
-                    presented.evaluate(*item.figure, item.player.sequence(), visualFrame,
-                                       TreePose::Sampling::Smooth);
-                    pose = &presented;
-                }
-            }
-            if (item.figure != nullptr) {
-                for (const auto& motion : m_motions) {
-                    if (motion.archive == item.archive) {
-                        motion.animator.apply(*item.model, *item.figure, item.player.sequence(),
-                                              visualFrame,
-                                              motion.animator.presentationOffset(frameBlend));
-                        motion.animator.apply(item.particles, *item.figure, item.player.sequence(),
-                                              visualFrame,
-                                              motion.animator.presentationOffset(frameBlend));
-                    }
-                }
-                item.model->setPresentationFrame(item.player.sequence(), visualFrame);
-            }
-            item.model->setHighlight(static_cast<s32>(index) == m_highlightedId ? m_highlight
-                                                                                : nullptr);
-            item.model->draw(device, clip, transform, lighting, pose->matrices(), camera, alpha,
-                             pass);
-            item.model->setHighlight(nullptr);
-            if (TreeModel::compositesEffects(pass)) {
-                const CameraFrame frame = camera != nullptr ? *camera : CameraFrame{};
-                item.particles.draw(device, clip, frame.right, frame.up,
-                                    m_sim.burstsAdvanced ? frameBlend : -1.0f, kThermalTextures);
-            }
-        }
+        drawItem(index, device, clip, lighting, camera, pass, frameBlend);
     }
     if (TreeModel::compositesEffects(pass)) {
-        const CameraFrame frame = camera != nullptr ? *camera : CameraFrame{};
-        m_sim.bursts.draw(device, clip, frame.right, frame.up,
-                          m_sim.burstsAdvanced ? frameBlend : -1.0f, kThermalTextures);
+        drawBursts(device, clip, camera, frameBlend);
     }
+}
+
+bool PlacedItems::presentationBlends(const Item& item, f32 frameBlend) {
+    return frameBlend >= 0 && item.presentationCaptured &&
+           glm::distance(Vec3{item.previousTransform[3]}, item.position) <=
+               kPresentationCutDistance;
+}
+
+Mat4 PlacedItems::presentedTransform(usize index, f32 frameBlend) const {
+    const Item& item = m_sim.items[index];
+    return presentationBlends(item, frameBlend)
+               ? blendPlacement(item.previousTransform, item.transform,
+                                std::clamp(frameBlend, 0.0f, 1.0f))
+               : item.transform;
+}
+
+void PlacedItems::shownPlaces(std::vector<Vec3>& places, std::vector<usize>& items,
+                              f32 frameBlend) const {
+    places.clear();
+    items.clear();
+    for (usize index = 0; index < m_sim.items.size(); ++index) {
+        if (m_sim.items[index].visible) {
+            places.emplace_back(presentedTransform(index, frameBlend)[3]);
+            items.push_back(index);
+        }
+    }
+}
+
+void PlacedItems::drawItem(usize index, RenderDevice& device, const Mat4& clip,
+                           const WorldLighting& lighting, const CameraFrame* camera,
+                           TreeModel::Pass pass, f32 frameBlend) const {
+    const Item& item = m_sim.items[index];
+    if (!item.visible) {
+        return;
+    }
+    const f32 blend = std::clamp(frameBlend, 0.0f, 1.0f);
+    const TreePose* pose = &item.pose;
+    const Mat4 transform = presentedTransform(index, frameBlend);
+    f32 alpha = item.alpha;
+    f32 visualFrame = item.player.frame();
+    if (presentationBlends(item, frameBlend)) {
+        alpha = glm::mix(item.previousAlpha, item.alpha, blend);
+        if (item.figure != nullptr && item.player.playing()) {
+            visualFrame = item.previousGeneration == item.player.generation()
+                              ? glm::mix(item.previousFrame, item.player.presentationFrame(), blend)
+                              : item.player.presentationFrame();
+            if (m_presentedPoses.size() < m_sim.items.size()) {
+                m_presentedPoses.resize(m_sim.items.size());
+            }
+            auto& presented = m_presentedPoses[index];
+            presented.evaluate(*item.figure, item.player.sequence(), visualFrame,
+                               TreePose::Sampling::Smooth);
+            pose = &presented;
+        }
+    }
+    if (item.figure != nullptr) {
+        for (const auto& motion : m_motions) {
+            if (motion.archive == item.archive) {
+                motion.animator.apply(*item.model, *item.figure, item.player.sequence(),
+                                      visualFrame, motion.animator.presentationOffset(frameBlend));
+                motion.animator.apply(item.particles, *item.figure, item.player.sequence(),
+                                      visualFrame, motion.animator.presentationOffset(frameBlend));
+            }
+        }
+        item.model->setPresentationFrame(item.player.sequence(), visualFrame);
+    }
+    item.model->setHighlight(static_cast<s32>(index) == m_highlightedId ? m_highlight : nullptr);
+    item.model->draw(device, clip, transform, lighting, pose->matrices(), camera, alpha, pass);
+    item.model->setHighlight(nullptr);
+    if (TreeModel::compositesEffects(pass)) {
+        const CameraFrame frame = camera != nullptr ? *camera : CameraFrame{};
+        item.particles.draw(device, clip, frame.right, frame.up,
+                            m_sim.burstsAdvanced ? frameBlend : -1.0f, kThermalTextures);
+    }
+}
+
+void PlacedItems::drawBursts(RenderDevice& device, const Mat4& clip, const CameraFrame* camera,
+                             f32 frameBlend) const {
+    const CameraFrame frame = camera != nullptr ? *camera : CameraFrame{};
+    m_sim.bursts.draw(device, clip, frame.right, frame.up,
+                      m_sim.burstsAdvanced ? frameBlend : -1.0f, kThermalTextures);
 }
 
 void PlacedItems::hideCrystals() {

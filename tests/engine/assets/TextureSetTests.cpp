@@ -1,6 +1,9 @@
 #include <algorithm>
+#include <array>
 #include <filesystem>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -8,6 +11,8 @@
 #include "engine/core/Error.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/math/Math.h"
+#include "engine/render/Image.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
@@ -186,6 +191,38 @@ TEST_CASE("the last Plague acid frame ends exactly at the texture file boundary"
     REQUIRE(bitmap.mipmapCount == 1);
     CHECK(bitmap.dataOffset + formats::bitmapDataSize(bitmap) == pixels.size());
     CHECK_NOTHROW(formats::decodeGcTexture(bitmap, pixels));
+}
+
+TEST_CASE("a texture set measures each picture's alpha once, as it decodes it",
+          "[textures][texel-alpha]") {
+    constexpr u32 kNoPicture = 0x100;
+    std::vector<TextureSetEntry> entries{
+        {.name = "SOFT", .width = 2, .height = 2, .flags = TextureSetEntry::kHasAlpha},
+        {.name = "CUT", .width = 2, .height = 2, .flags = TextureSetEntry::kHasAlpha},
+        {.name = "BLANK", .width = 2, .height = 2, .flags = kNoPicture, .noPicture = true},
+        {.name = "LENT",
+         .width = 2,
+         .height = 2,
+         .flags = TextureSetEntry::kHasAlpha | TextureSetEntry::kExternal}};
+    std::vector<Image> images;
+    images.push_back(test::alphaPicture({128, 128, 128, 0}));
+    images.push_back(test::alphaPicture({255, 255, 0, 0}));
+    images.emplace_back();
+    images.emplace_back();
+    TextureSet set = TextureSet::fromDecoded(std::move(entries), std::move(images));
+    const TexelAlpha& soft = set.texelAlpha(0);
+    CHECK(soft.partial == 3);
+    CHECK(soft.clear == 1);
+    CHECK(soft.opaque == 0);
+    const TexelAlpha& cut = set.texelAlpha(1);
+    CHECK(cut.partial == 0);
+    CHECK(cut.opaque == 2);
+    CHECK(cut.clear == 2);
+    // The stand-in for a slot without a picture draws nothing; a lent slot has no picture
+    // here to measure.
+    CHECK(set.texelAlpha(2).visible() == 0);
+    CHECK_THROWS_AS(set.texelAlpha(3), FileError);
+    CHECK(&set.texelAlpha(0) == &set.texelAlpha(0));
 }
 
 } // namespace

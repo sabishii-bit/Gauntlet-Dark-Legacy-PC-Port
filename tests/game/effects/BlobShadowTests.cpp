@@ -1,40 +1,19 @@
-#include <filesystem>
-
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include "engine/io/File.h"
-
 #include "FakeRenderDevice.h"
-#include "TestSupport.h"
-#include "fixtures/NativeModelFixture.h"
 #include "game/effects/BlobShadow.h"
+#include "game/effects/BlobShadowArchive.h"
 
 namespace {
 using namespace gdl;
 using namespace gdl::game;
 using Catch::Approx;
 
-/** An archive holding one flat shadow square's corner. */
-std::filesystem::path shadowArchive() {
-    const auto root = test::scratchDirectory("blob-shadow");
-    writeTextFile(root / "flat.obj", "v 0 0 0\nv 1 0 0\nv 0 0 1\nvt 0 1\nvt 1 1\nvt 0 0\nvn 0 1 0\n"
-                                     "usemtl tex0\nf 1/1/1 2/2/1 3/3/1\n");
-    writeFile(root / "skin.png", test::kTinyPng);
-    writeTextFile(root / "objects.json", R"({"objects":[
-        {"index":0,"name":"SHADOW2L1","file":"flat.obj","meshTriangles":1}]})");
-    writeTextFile(root / "textures.json", R"({"defs":[],"bitmaps":[
-        {"index":0,"name":"SHADOW","file":"skin.png","width":2,"height":2,"flags":0}]})");
-    writeTextFile(root / "animations.json", R"({"trees":[{"name":"BODY",
-        "nodes":[{"name":"BODY","object":"SHADOW2L1","position":[0,0,0]}],"sequences":[]}]})");
-    test::convertModelFixture(root);
-    return root;
-}
-
 TEST_CASE("a blob shadow binds only the object it names", "[game][world][shadow]") {
     test::FakeRenderDevice device;
     ItemArchive archive;
-    REQUIRE(archive.load(shadowArchive()));
+    REQUIRE(archive.load(test::shadowArchive()));
     BlobShadow shadow;
     REQUIRE_FALSE(shadow.bind(device, archive, "SHADOW1L1"));
     REQUIRE_FALSE(shadow.bound());

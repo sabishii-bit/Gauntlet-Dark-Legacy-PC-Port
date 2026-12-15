@@ -1675,9 +1675,9 @@ TEST_CASE("the tower's gem halos composite over the rune strips and trees sorted
     for (const auto& draw : device.draws) {
         CHECK(std::ranges::find(behindTextures, draw.texture) == behindTextures.end());
     }
-    // The rune strips lying on the floor (SUNBEAMS+6, DRAGONBODY2) wear alpha and are veils;
-    // the town tree is a sorted object with an alpha-textured mesh. All three draw after
-    // the pickups' ordinary blended parts and before the halos.
+    // The rune strips lying on the floor (SUNBEAMS+6, DRAGONBODY2) are decals drawn with the
+    // solids; the town tree is a sorted object with an alpha-textured mesh, drawn in the
+    // scenery's deferred queue. All three draw before the halos.
     std::vector<const Texture*> sceneryTextures;
     for (const auto* name : {"L1LINE148", "L1LINE154", "L1XLTOWNTREE00"}) {
         const auto model = world.models().find(name);

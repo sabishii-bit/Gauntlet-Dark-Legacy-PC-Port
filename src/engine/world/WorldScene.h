@@ -1,5 +1,8 @@
 #pragma once
 
+#include <array>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -36,9 +39,18 @@ class WorldCollision;
  * compare (the Armory's weapon-rack overlay) is tested after all, lifted a little toward
  * the eye so it still lies over the face it was cut from, because the original paints it
  * through the walls in front of it; the camera-facing glows flagged so keep their word.
- * Nor is the order: a solid wearing a translucent texture (the Trenches' haze) is a veil,
- * drawn after the figures that stand under it so it blends over them, where the original,
- * drawing its world before its items, cut them off behind the haze.
+ * Nor is the order. A veil, a face of a still sheet wearing a soft translucent texture (most
+ * of what it draws partly see-through) that nothing stands on, such as the Trenches' haze, is
+ * drawn after the figures under it so it blends over them, where the original, drawing its
+ * world before its items, cuts them off behind it; a translucent face nothing stands on lying
+ * nearest over a point of a veil (kFootingSpacing apart) joins the veils, so the two blend in
+ * the original's order. Cutouts, moving solids, decals and the faces of soft ground that
+ * something stands on draw with the solids, as the original draws every world object before
+ * its items, so the shadows and figures on them blend over them. Of the solids, those wearing a
+ * translucent texture draw after the rest, in the order the original's scene walk meets them (a
+ * batch where its first object stands), so each blends over what lies behind it; the original's
+ * walk interleaves them with the rest, so a depth-writing translucent part it meets first cuts a
+ * hole in an opaque surface it meets later, which the remake does not.
  */
 // NOLINTNEXTLINE(bugprone-exception-escape): the map's move is not noexcept on every library
 class WorldScene {
@@ -72,7 +84,10 @@ public:
      * the model's sorting flags alone do not make geometry a backdrop.
      * `cameraFadeObjects` opts selected geometry into the short camera-depth fade
      * without changing the authored layout, collision or gameplay opacity. `floors`, when
-     * given, tells a decal lying on the level's floor from a veil hanging over it. An object
+     * given, tells a decal lying on the level's floor, or a face of soft ground something
+     * stands on, from a veil hanging over the floor; without it every face of a still sheet
+     * wearing a soft translucent texture is a veil, and so is every face of a still sheet drawn
+     * in place with a partly see-through texel that lies nearest over a point of one. An object
      * wearing one of `thermal`'s surface textures stands as a unit of its own and adds heat. */
     bool build(const WorldLayout& layout, ModelSet& models, TextureSet& textures,
                RenderDevice& device, const WorldLighting& lighting = {},
@@ -84,6 +99,16 @@ public:
     /** A sheet no thicker than this, lying on another object's floor, is a decal. */
     static constexpr f32 kDecalThickness = 1.0f;
     static constexpr f32 kDecalLift = 0.5f; ///< how far above its floor a decal may lie
+    /** The share, in percent, of a texture's drawn texels that must be partly see-through
+     * for a still solid wearing it to be a veil; a texture under it is a cutout. */
+    static constexpr u32 kVeilSoftnessPercent = 66;
+    /** How far apart the points lie, on a candidate veil's level faces, at which a floor
+     * within kDecalLift is looked for, one found meaning something can stand on the face, and
+     * on a veil's, at which a sheet lying over it is looked for. */
+    static constexpr f32 kFootingSpacing = 2.0f;
+    /** How far under a pickup's place its sorted ground may lie (sortedGround), and over it. */
+    static constexpr f32 kGroundReach = 1.0f;
+    static constexpr f32 kGroundSlack = 0.05f;
 
     void clear();
     bool built() const { return !m_batches.empty() || !m_units.empty(); }
@@ -93,6 +118,12 @@ public:
     usize triangleCount() const { return m_triangles; }
     /** Whether an object is placed every frame: it, or something above it, is animated. */
     bool moving(usize object) const;
+    /** The sorted unit whose level face lies nearest under `place`, within kGroundReach, when
+     * the sorted queue draws it this frame: ground a pickup's blended parts must follow, as
+     * drawDeferred's guests, or they would cut holes in it where they write depth. Asked
+     * after the frame's drawOpaque, which places the moving units for it. */
+    std::optional<usize> sortedGround(const Vec3& place, const CameraFrame& camera,
+                                      f32 presentationAlpha = -1.0f) const;
     /** Marks `object` out with `highlight` where it stands now, as the developer console's
      * selection; nothing for one that has no mesh. */
     void drawHighlight(RenderDevice& device, const Mat4& clip, usize object,
@@ -144,17 +175,26 @@ public:
     void draw(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
               f32 presentationAlpha = -1.0f, std::optional<f32> textureFrameOffset = {}) const;
     /** Insert dynamic solid objects between these passes so glass and light rays
-     * blend over them while still respecting the completed depth buffer. */
+     * blend over them while still respecting the completed depth buffer. The solids wearing
+     * a translucent texture come last, in the original's scene walk order. */
     void drawOpaque(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
                     f32 presentationAlpha = -1.0f,
                     std::optional<f32> textureFrameOffset = {}) const;
-    /** The veils: solids wearing a translucent texture, drawn with the solids' depth rules
-     * once the figures standing under them have drawn, so they blend over those figures. */
+    /** The veils, in the original's scene walk order: still sheets wearing a soft translucent
+     * texture that nothing stands on, and the sheets lying over them, drawn with the solids'
+     * depth rules once the figures under them have drawn, so they blend over those figures. */
     void drawVeils(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
                    f32 presentationAlpha = -1.0f, std::optional<f32> textureFrameOffset = {}) const;
+    /** The sorted objects, farthest first, then the glows. `guests` names, for each of the
+     * caller's own things standing on sorted ground (a pickup's blended parts), the unit it
+     * stands on (sortedGround); `drawGuest` draws each by its index right after that unit, so
+     * it blends over the ground. The original keys every item node 20 deeper (SetItem's
+     * MBTreeSetZMod, added by AddSortObject), so it draws them before ground that near and
+     * shows the hole. */
     void drawDeferred(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
-                      f32 presentationAlpha = -1.0f,
-                      std::optional<f32> textureFrameOffset = {}) const;
+                      f32 presentationAlpha = -1.0f, std::optional<f32> textureFrameOffset = {},
+                      std::span<const usize> guests = {},
+                      const std::function<void(usize)>& drawGuest = {}) const;
     /** Takes this much of the colour out of everything but what glows (the level's light is
      * baked into its vertices, so a change of ambient light is made this way). */
     /** The light everything placed is lit by as it is drawn, as the level scales it. */
@@ -202,6 +242,8 @@ private:
         const Texture* texture = nullptr; ///< immutable archive binding
         bool usable = false;
         bool thermal = false;
+        bool soft = false;    ///< translucent, its picture mostly partly see-through (from the art)
+        bool blended = false; ///< translucent, some texel of its picture partly see-through
 
         const Texture* current() const { return frame != nullptr ? frame : texture; }
         Vec2 presentedOffset(std::optional<f32> frameOffset) const;
@@ -218,7 +260,9 @@ private:
         bool additive = false;
         bool depthWrite = true;
         bool depthTest = true;
-        bool veil = false; ///< wears a translucent texture: drawn after the figures
+        bool veil = false;        ///< faces nothing stands on: drawn after the figures
+        bool translucent = false; ///< wears a translucent texture: after the other solids
+        u32 walk = std::numeric_limits<u32>::max(); ///< where the scene walk first meets it
     };
     struct UnitPart {
         u32 slot = 0;
@@ -254,7 +298,11 @@ private:
         bool depthWrite = true;
         bool depthTest = true;
         bool lifted = false; ///< authored without a depth compare: tested, moved toward the eye
-        bool veil = false;   ///< a solid wearing a translucent texture: drawn after the figures
+        bool veil = false;   ///< a sheet nothing stands on: drawn after the figures
+        /** A plain part wears a translucent texture; with `walk` it orders drawing within a
+         * pass only and is not part of the roster digest. */
+        bool translucent = false;
+        u32 walk = 0; ///< where the original's scene walk meets it
 
         /** Drawn after the solids, farthest first, as the original's MBSetupObject decides. */
         bool deferred(f32 opacity) const {
@@ -299,6 +347,11 @@ private:
     f32 drawnOpacity(const Unit& unit, const CameraFrame& camera, f32 presentationAlpha) const;
     void drawBatch(RenderDevice& device, const Batch& batch, const Mat4& clip,
                    std::optional<f32> textureFrameOffset) const;
+    /** Draws the batches and undeferred units wearing a translucent texture in the scene
+     * walk's order: the veils when `veils`, else the rest. */
+    void drawTranslucent(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
+                         bool veils, f32 presentationAlpha,
+                         std::optional<f32> textureFrameOffset) const;
     /** Draws the unit's plain parts, its additive parts, or both. */
     void drawUnit(RenderDevice& device, const Unit& unit, const Mat4& clip,
                   const CameraFrame& camera, bool plainParts, bool additiveParts, f32 alpha,
@@ -337,6 +390,30 @@ private:
     std::vector<const Mesh*> m_objectMeshes; ///< one per layout object, null for none
     std::vector<Batch> m_batches;
     std::vector<Unit> m_units;
+    /** A batch or unit wearing a translucent texture, as the scene walk orders them. */
+    struct WalkStep {
+        u32 walk = 0;
+        usize index = 0;
+        bool unit = false;
+    };
+    std::vector<WalkStep> m_translucentWalk;
+    /** A level face of a unit the sorted queue may draw: in the level for a still unit, in
+     * its own space for a moving one. */
+    struct GroundFace {
+        std::array<Vec3, 3> corners{};
+        usize unit = 0;
+    };
+    /** A moving unit's run of ground faces, with the ball round them in its own space. */
+    struct MovingGround {
+        usize unit = 0;
+        usize first = 0;
+        usize count = 0;
+        Vec3 centre{0.0f};
+        f32 radius = 0.0f;
+    };
+    std::vector<GroundFace> m_groundFaces;
+    std::unordered_map<u64, std::vector<u32>> m_groundCells; ///< the still faces by square
+    std::vector<MovingGround> m_movingGrounds;
     std::vector<Placement> m_placements;
     std::vector<usize> m_movingPlacements;
     std::shared_ptr<const StaticPlacements> m_staticPlacements =
@@ -353,7 +430,7 @@ private:
     mutable std::vector<u8> m_worldValid;
     mutable std::vector<Mat4> m_presentedWorld;
     mutable std::vector<u8> m_presentedValid;
-    mutable std::vector<usize> m_order; ///< the sorted units, farthest first
+    mutable std::vector<usize> m_order; ///< the sorted units and guests, farthest first
     mutable std::vector<usize> m_chain; ///< ancestors awaiting composition
     mutable ImmediateBatch m_scratch;
     mutable ImmediateBatch m_lit; ///< a batch with this frame's point lights added

@@ -59,6 +59,11 @@ public:
 
     /** Decoded pixels; throws FileError or FormatError when the image cannot be read. */
     const Image& image(u32 index);
+    /** How the picture's texels divide by alpha against the translucent test
+     * (DrawState::kTranslucentAlphaFloor), measured once. It decodes the picture like image()
+     * and throws like it, so it serves the slots a renderer binds, never binding inspection
+     * (cachedImage is the path that does not decode). */
+    const TexelAlpha& texelAlpha(u32 index);
 
     /** GPU texture, created on first use; throws like image(). */
     const Texture& texture(RenderDevice& device, u32 index);
@@ -89,6 +94,7 @@ private:
     std::vector<TextureSetEntry> m_entries;
     std::unordered_map<std::string, u32> m_byName;
     std::vector<Image> m_images;
+    std::vector<std::optional<TexelAlpha>> m_texelAlpha;
     std::vector<std::unique_ptr<Texture>> m_textures;
     std::vector<std::optional<Image>> m_silhouettes;
     std::vector<bool> m_silhouetteKnown;

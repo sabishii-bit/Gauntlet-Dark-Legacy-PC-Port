@@ -2793,7 +2793,7 @@ TEST_CASE("the garm brood sends its death shot from its corpse at its player as 
 }
 
 TEST_CASE("the warlock comes and goes: seen a while, faded out, unseen a while, back again",
-          "[game][enemies][veil]") {
+          "[game][enemies][enemy-veil]") {
     const auto root = test::scratchDirectory("enemy-veil");
     const auto archive = root / "MONSTERS/WAR";
     std::filesystem::create_directories(archive);

@@ -347,6 +347,17 @@ public:
     void draw(RenderDevice& device, const Mat4& clip, const WorldLighting& lighting,
               const CameraFrame* camera = nullptr, TreeModel::Pass pass = TreeModel::Pass::All,
               f32 frameBlend = -1.0f) const;
+    /** Where each shown item stands as drawn at `frameBlend`, with its index, so a pass of
+     * its parts can take its place among the scenery's sorted objects. */
+    void shownPlaces(std::vector<Vec3>& places, std::vector<usize>& items,
+                     f32 frameBlend = -1.0f) const;
+    /** Draws one item's `pass`, with its own particles when the pass composites effects. */
+    void drawItem(usize index, RenderDevice& device, const Mat4& clip,
+                  const WorldLighting& lighting, const CameraFrame* camera, TreeModel::Pass pass,
+                  f32 frameBlend = -1.0f) const;
+    /** Draws the bursts of the items taken, which follow the items' blended parts. */
+    void drawBursts(RenderDevice& device, const Mat4& clip, const CameraFrame* camera,
+                    f32 frameBlend = -1.0f) const;
     /** Marks `id` out with `highlight` as it is drawn, as the developer console's
      * selection; null, or nobody's id, marks nothing. */
     void setHighlight(s32 id, const SelectionHighlight* highlight) {
@@ -355,6 +366,9 @@ public:
     }
 
 private:
+    /** Whether an item is drawn between its last two placements at `frameBlend`. */
+    static bool presentationBlends(const Item& item, f32 frameBlend);
+    Mat4 presentedTransform(usize index, f32 frameBlend) const;
     bool appendDigest(NativeStateDigest& digest, const LocalSnapshot* saved) const;
     std::optional<std::vector<Pickup>>
     collectUsing(std::span<const Collector> collectors, const StagedPickupJudge& judge,

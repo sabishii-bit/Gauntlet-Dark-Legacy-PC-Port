@@ -31,8 +31,8 @@ public:
      * blended submeshes even when their native material writes depth (pickup shadows).
      * Blended splits in two for a pickup standing among scenery: BlendedAhead is its
      * deferred parts with an ordinary sort key, drawn before the scenery's own deferred
-     * queue; BlendedBehind those the authored flags sort behind (a gem's halo, its crystal),
-     * which the original's lowered key puts after every ordinary sorted object. */
+     * queue (or in it right after the sorted ground it stands on); BlendedBehind those the
+     * authored flags sort behind (a gem's halo, its crystal), drawn after that queue. */
     enum class Pass : u8 {
         All,
         DepthWriting,

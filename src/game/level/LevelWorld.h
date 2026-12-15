@@ -27,7 +27,6 @@
 #include "engine/world/WorldScene.h"
 
 #include "game/camera/TowerCamera.h"
-#include "game/effects/ThermalTextures.h"
 #include "game/level/DestructibleWalls.h"
 #include "game/level/FallingScenery.h"
 #include "game/level/HazardSurfaces.h"
@@ -359,30 +358,19 @@ public:
         m_placedItems.draw(device, clip, m_sim.litNow, &frame, TreeModel::Pass::Opaque,
                            presentationAlpha);
     }
-    /** The pickups' alpha-textured bodies composite over the solids first; the veils
-     * (the Trenches' haze) then blend over everything standing under them; the sorted
-     * objects follow. The pickup parts the authored flags sort behind (a gem's halo and
-     * crystal, which write no depth) come after the scenery's deferred queue, as the
-     * original's lowered sort key orders them: the tower's rune strips, veils since they
-     * wear alpha, and its sorted trees no longer paint over the glow of a gem standing
-     * before them. The particles close. */
+    /** The pickups' alpha-textured bodies and shadows, then the bursts of items taken, draw
+     * before the veils (the Trenches' haze, sheets nothing stands on), as the figures do, so
+     * the veils blend over them; the ground under them is already among the solids. A pickup
+     * standing on sorted ground draws them in the sorted queue right after that ground,
+     * which they would cut holes in where they write depth; the original keys its items 20
+     * deeper and draws them first there. The pickup parts the authored flags sort behind (a
+     * gem's halo and crystal, which write no depth) come after the whole queue, where the
+     * original sorts them by depth among the world's objects sorted behind, so the tower's
+     * sorted trees never paint over the glow of a gem standing before them. The particles
+     * close. An imported level draws its pickups' blended parts before its own blended
+     * scenery. */
     void drawDeferred(RenderDevice& device, const Mat4& clip, const WorldCamera& camera,
-                      f32 presentationAlpha = -1.0f) const {
-        const CameraFrame frame = CameraFrame::of(camera);
-        m_placedItems.draw(device, clip, m_sim.litNow, &frame, TreeModel::Pass::BlendedAhead,
-                           presentationAlpha);
-        if (m_imported) {
-            m_imported->draw(device, clip, camera, TreeModel::Pass::Blended, presentationAlpha);
-        }
-        m_scene.drawVeils(device, clip, frame, presentationAlpha,
-                          presentedTextureFrameOffset(presentationAlpha));
-        m_scene.drawDeferred(device, clip, frame, presentationAlpha,
-                             presentedTextureFrameOffset(presentationAlpha));
-        m_placedItems.draw(device, clip, m_sim.litNow, &frame, TreeModel::Pass::BlendedBehind,
-                           presentationAlpha);
-        m_sim.particles.draw(device, clip, frame.right, frame.up,
-                             m_sim.particlesAdvanced ? presentationAlpha : -1.0f, kThermalTextures);
-    }
+                      f32 presentationAlpha = -1.0f) const;
 
 private:
     bool appendDigest(NativeStateDigest& digest, const LocalSnapshot* saved) const;

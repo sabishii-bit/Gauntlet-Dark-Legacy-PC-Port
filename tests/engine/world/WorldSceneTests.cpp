@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
@@ -18,6 +19,7 @@
 #include "engine/world/SelectionHighlight.h"
 #include "engine/world/TextureAnimator.h"
 #include "engine/world/ThermalMaterial.h"
+#include "engine/world/WorldCollision.h"
 #include "engine/world/WorldScene.h"
 
 #include "FakeRenderDevice.h"
@@ -385,7 +387,7 @@ TEST_CASE("a world scene places every object that has a mesh and draws it in pas
     // The solid batches draw in object order: the wall offset by its parent, then the
     // lightmapped floor (its own batch under the wall's texture); the moving blade follows;
     // the window (alpha-textured but not authored to sort, so a solid, though a veil for
-    // its translucent texture) comes after the figures' turn; the sorted panes come
+    // its soft translucent glass) comes after the figures' turn; the sorted panes come
     // farthest first; the flame and the glowing copy of the wall add themselves last.
     const auto& window = f.device.draws[3];
     REQUIRE(window.vertices[0].position == Vec3{10.0f, 5.0f, 0.0f});
@@ -691,8 +693,8 @@ TEST_CASE("alpha-textured scenery is a solid unless its object is authored to so
           "[world][scene][draw-policy]") {
     // MBSetupObject defers only sortable objects (0x800) that are faded, glowing, flagged
     // behind, or whose mesh is marked alpha-textured; the texture alone decides nothing
-    // but when the solid is drawn: one wearing a translucent texture is a veil, drawn with
-    // the solids' depth rules after the figures standing under it.
+    // but when the solid is drawn: one wearing a soft translucent texture is a veil, drawn
+    // with the solids' depth rules after the figures under it.
     Fixture f("world-scene-draw-policy");
     writeTextFile(f.directory / "world.json", R"({"objects":[
       {"name":"WALL","position":[0,0,0],"next":1,"child":-1,"objectFlags":0},
@@ -755,8 +757,8 @@ TEST_CASE("alpha-textured scenery is a solid unless its object is authored to so
     CHECK(f.device.draws[3].vertices[0].position.z == 20.0f);
 }
 
-TEST_CASE("the Castle Treasury weapon rack is a veil drawn with the solids' depth rules",
-          "[world][scene][assets]") {
+TEST_CASE("the Castle Treasury weapon rack is drawn with the solids",
+          "[world][scene][veil][assets]") {
     const auto root = test::assetOrSkip("LEVELS/LEVELA4/WORLDS.PS2").parent_path();
     test::FakeRenderDevice device;
     ModelSet models;
@@ -774,28 +776,33 @@ TEST_CASE("the Castle Treasury weapon rack is a veil drawn with the solids' dept
     const auto slot = textures.find("SWRDSHLD_3");
     REQUIRE(slot);
     REQUIRE(textures.entry(*slot).translucent());
+    // Flagged translucent, but a cutout: every texel it draws is whole (0 of 12294 partly
+    // see-through), so it is no veil and draws in place, as the original draws it.
+    REQUIRE_FALSE(textures.texelAlpha(*slot).softAtLeast(WorldScene::kVeilSoftnessPercent));
     const Texture* texture = &textures.texture(device, *slot);
     REQUIRE(scene.build(layout, models, textures, device, {}, {}));
     scene.drawOpaque(device, Mat4{1}, CameraFrame{});
-    for (const auto& draw : device.draws) {
-        CHECK(draw.texture != texture);
-    }
-    device.draws.clear();
-    scene.drawVeils(device, Mat4{1}, CameraFrame{});
-    usize veilDraws = 0;
+    usize solidDraws = 0;
     for (const auto& draw : device.draws) {
         if (draw.texture == texture) {
-            ++veilDraws;
+            ++solidDraws;
             CHECK(draw.state.depthWrite);
             CHECK(draw.state.depthTest);
             CHECK(draw.state.alphaTest == WorldScene::kAlphaTest);
         }
     }
-    REQUIRE(veilDraws > 0);
-    device.draws.clear();
-    scene.drawDeferred(device, Mat4{1}, CameraFrame{});
-    for (const auto& draw : device.draws) {
-        CHECK(draw.texture != texture);
+    REQUIRE(solidDraws > 0);
+    for (const bool veils : {true, false}) {
+        INFO(veils);
+        device.draws.clear();
+        if (veils) {
+            scene.drawVeils(device, Mat4{1}, CameraFrame{});
+        } else {
+            scene.drawDeferred(device, Mat4{1}, CameraFrame{});
+        }
+        for (const auto& draw : device.draws) {
+            CHECK(draw.texture != texture);
+        }
     }
 }
 
@@ -815,6 +822,8 @@ TEST_CASE("the Trenches' haze is a veil: a solid drawn after the figures standin
     const auto slot = textures.find("BATTLEHAZE");
     REQUIRE(slot);
     REQUIRE(textures.entry(*slot).translucent());
+    // Soft: of what it draws, 13645 of 13803 texels are partly see-through.
+    REQUIRE(textures.texelAlpha(*slot).softAtLeast(WorldScene::kVeilSoftnessPercent));
     const Texture* haze = &textures.texture(device, *slot);
     REQUIRE(scene.build(layout, models, textures, device, {}, {}));
     const CameraFrame camera = CameraFrame::at(Vec3{68.0f, 11.0f, 304.0f});
@@ -841,6 +850,527 @@ TEST_CASE("the Trenches' haze is a veil: a solid drawn after the figures standin
     for (const auto& draw : device.draws) {
         CHECK(draw.texture != haze);
     }
+}
+
+/** The sample's four textures with GLASS a 10x20 picture: 100 clear texels, `partial` at
+ * alpha 128 and the rest whole, flagged `flags`. */
+TextureSet softnessTextures(u32 partial, u32 flags) {
+    constexpr u32 kWidth = 10;
+    constexpr u32 kHeight = 20;
+    constexpr u32 kClear = 100;
+    constexpr u8 kHalf = 128;
+    constexpr u8 kWhole = 255;
+    Image glass = Image::filled(kWidth, kHeight, Color::white());
+    for (u32 i = 0; i < kWidth * kHeight; ++i) {
+        u8 alpha = kWhole;
+        if (i < kClear) {
+            alpha = 0;
+        } else if (i < kClear + partial) {
+            alpha = kHalf;
+        }
+        glass.setPixel(i % kWidth, i / kWidth, Color::rgba(kWhole, kWhole, kWhole, alpha));
+    }
+    constexpr u32 kExternalAlpha = TextureSetEntry::kHasAlpha | TextureSetEntry::kExternal;
+    std::vector<TextureSetEntry> entries{
+        {.name = "STONE", .width = 2, .height = 2},
+        {.name = "GLASS", .width = kWidth, .height = kHeight, .flags = flags},
+        {.name = "LM", .width = 2, .height = 2},
+        {.name = "TORCHB", .width = 2, .height = 2, .flags = kExternalAlpha}};
+    std::vector<Image> images;
+    images.push_back(Image::filled(2, 2, Color::white()));
+    images.push_back(std::move(glass));
+    images.push_back(Image::filled(2, 2, Color::white()));
+    images.emplace_back();
+    return TextureSet::fromDecoded(std::move(entries), std::move(images));
+}
+
+TEST_CASE("only a soft translucent texture makes a still solid a veil",
+          "[world][scene][veil][veil-softness]") {
+    // A veil is drawn after the figures so it blends over them; a cutout, whose texels are
+    // whole or dropped, has nothing to blend and draws in place with the solids. Soft is
+    // kVeilSoftnessPercent of the texels drawn, the clear ones never counting.
+    const auto [partial, flags, veil] =
+        GENERATE(table<u32, u32, bool>({{66, TextureSetEntry::kHasAlpha, true},
+                                        {65, TextureSetEntry::kHasAlpha, false},
+                                        {0, TextureSetEntry::kHasAlpha, false},
+                                        {100, 0, false}}));
+    CAPTURE(partial, flags);
+    Fixture f("world-scene-veil-softness");
+    writeTextFile(f.directory / "world.json", R"({"objects":[
+      {"name":"WALL","position":[0,0,0],"next":1,"child":-1},
+      {"name":"WINDOW","position":[0,0,10],"next":-1,"child":-1}]})");
+    REQUIRE(f.layout.load(f.directory));
+    TextureSet textures = softnessTextures(partial, flags);
+    REQUIRE(f.scene.build(f.layout, f.models, textures, f.device));
+    const Texture* glass = &textures.texture(f.device, 1);
+    const auto glassDraws = [&] {
+        usize count = 0;
+        for (const auto& draw : f.device.draws) {
+            if (draw.texture == glass) {
+                ++count;
+                CHECK(draw.state.depthWrite);
+                CHECK(draw.state.depthTest);
+                CHECK(draw.state.alphaTest == WorldScene::kAlphaTest);
+            }
+        }
+        return count;
+    };
+    const CameraFrame camera;
+    f.scene.drawOpaque(f.device, Mat4{1}, camera);
+    CHECK(glassDraws() == (veil ? 0U : 1U));
+    f.device.draws.clear();
+    f.scene.drawVeils(f.device, Mat4{1}, camera);
+    CHECK(glassDraws() == (veil ? 1U : 0U));
+}
+
+/** The height a footing case's sheet stands at; each case lays its floor relative to it. */
+constexpr f32 kSheetHeight = 5.0f;
+
+/** A flat sheet 20 by 20 on its object's x and z, raised `rise` at its far corner. */
+Mesh softSheet(f32 rise = 0.0f) {
+    Mesh mesh;
+    const Vec3 up{0, 1, 0};
+    mesh.vertices = {{.position = {0, 0, 0}, .normal = up},
+                     {.position = {20, 0, 0}, .normal = up},
+                     {.position = {20, rise, 20}, .normal = up},
+                     {.position = {0, 0, 20}, .normal = up}};
+    mesh.parts.push_back({.indices = {0, 2, 1, 0, 3, 2}});
+    return mesh;
+}
+
+/** A pane four units square standing up from its object's place. */
+Mesh softPane() {
+    Mesh mesh;
+    const Vec3 toward{0, 0, 1};
+    mesh.vertices = {{.position = {0, 0, 0}, .normal = toward},
+                     {.position = {4, 0, 0}, .normal = toward},
+                     {.position = {4, 4, 0}, .normal = toward},
+                     {.position = {0, 4, 0}, .normal = toward}};
+    mesh.parts.push_back({.indices = {0, 1, 2, 0, 2, 3}});
+    return mesh;
+}
+
+/** Floor faces of `owner` over the ground from `low` to `high` (x and z) at height `y`. */
+std::vector<CollisionTriangle> floorRect(s32 owner, const Vec2& low, const Vec2& high, f32 y) {
+    const Vec3 up{0, 1, 0};
+    const auto face = [&](const Vec3& a, const Vec3& b, const Vec3& c) {
+        CollisionTriangle out;
+        out.vertices = {a, b, c};
+        out.normal = up;
+        out.object = owner;
+        return out;
+    };
+    return {face({low.x, y, low.y}, {high.x, y, high.y}, {high.x, y, low.y}),
+            face({low.x, y, low.y}, {low.x, y, high.y}, {high.x, y, high.y})};
+}
+
+/** Floor faces of `owner` over x and z from `low` to `high` at height `y`. */
+std::vector<CollisionTriangle> floorSquare(s32 owner, f32 low, f32 high, f32 y) {
+    return floorRect(owner, {low, low}, {high, high}, y);
+}
+
+TEST_CASE("a soft solid something stands on keeps the solids' place",
+          "[world][scene][veil][veil-footing]") {
+    // A veil blends over what is under it; soft ground drawn after the pickups and shadows
+    // standing on it would cut holes where they wrote depth, so it draws with the solids.
+    struct Case {
+        const char* what = "";
+        const char* object = "SHEET";
+        u32 flags = 0;
+        bool collision = true;
+        std::vector<CollisionTriangle> floors;
+        bool veil = false;
+    };
+    const f32 y = kSheetHeight;
+    const std::array<Case, 7> cases{{
+        {.what = "without collision", .collision = false, .veil = true},
+        {.what = "hanging two over a floor, as the haze does",
+         .floors = floorSquare(1, -5, 25, y - 2),
+         .veil = true},
+        {.what = "standing up from a floor, with no face to stand on",
+         .object = "PANE",
+         .floors = floorSquare(1, -5, 25, y),
+         .veil = true},
+        {.what = "over a small floor under none of its corners",
+         .floors = floorSquare(1, 9, 11, y - 0.3f)},
+        {.what = "owning a floor face of its own", .floors = floorSquare(0, 100, 101, y)},
+        {.what = "moving", .flags = WorldObject::kAnimated, .collision = false},
+        {.what = "a decal lying on a floor",
+         .object = "SLAB",
+         .floors = floorSquare(1, -5, 25, y - 0.2f)},
+    }};
+    for (const Case& footing : cases) {
+        CAPTURE(footing.what);
+        test::FakeRenderDevice device;
+        ModelSet models =
+            ModelSet::fromDecoded({{.name = "SHEET"}, {.name = "PANE"}, {.name = "SLAB"}},
+                                  {softSheet(), softPane(), softSheet(0.5f)});
+        constexpr u8 kHalf = 128;
+        TextureSet textures = TextureSet::fromDecoded(
+            {{.name = "HAZE", .width = 2, .height = 2, .flags = TextureSetEntry::kHasAlpha}},
+            {Image::filled(2, 2, Color::rgba(255, 255, 255, kHalf))});
+        const WorldLayout layout = WorldLayout::fromDecoded(
+            {{.name = footing.object, .position = {0, y, 0}, .flags = footing.flags}}, {}, Vec3{0},
+            Vec3{0});
+        WorldCollision floors;
+        floors.build(footing.floors);
+        WorldScene scene;
+        REQUIRE(scene.build(layout, models, textures, device, {}, {}, {}, {}, {},
+                            footing.collision ? &floors : nullptr));
+        CHECK(scene.moving(0) == (footing.flags == WorldObject::kAnimated));
+        const Texture* haze = &textures.texture(device, 0);
+        const auto hazeDraws = [&] {
+            return std::ranges::count_if(device.draws,
+                                         [&](const auto& draw) { return draw.texture == haze; });
+        };
+        scene.drawOpaque(device, Mat4{1}, CameraFrame{});
+        CHECK(hazeDraws() == (footing.veil ? 0 : 1));
+        device.draws.clear();
+        scene.drawVeils(device, Mat4{1}, CameraFrame{});
+        CHECK(hazeDraws() == (footing.veil ? 1 : 0));
+    }
+}
+
+/** A flat 20 by 20 sheet on its object's x and z wearing `texture`. */
+Mesh sheetOf(u32 texture) {
+    Mesh mesh = softSheet();
+    mesh.parts.front().texture = texture;
+    return mesh;
+}
+
+/** Translucent textures by what they draw: HAZE all partly see-through, CUT a cutout with one
+ * partly see-through texel, WHOLE a cutout drawn whole where drawn, and the opaque STONE. */
+TextureSet layerTextures() {
+    constexpr u8 kHalf = 128;
+    constexpr u8 kWhole = 255;
+    constexpr u32 kAlpha = TextureSetEntry::kHasAlpha;
+    std::vector<Image> images;
+    images.push_back(test::alphaPicture({kHalf, kHalf, kHalf, kHalf}));
+    images.push_back(test::alphaPicture({kWhole, kHalf, 0, 0}));
+    images.push_back(test::alphaPicture({kWhole, kWhole, 0, 0}));
+    images.push_back(Image::filled(2, 2, Color::white()));
+    return TextureSet::fromDecoded({{.name = "HAZE", .width = 2, .height = 2, .flags = kAlpha},
+                                    {.name = "CUT", .width = 2, .height = 2, .flags = kAlpha},
+                                    {.name = "WHOLE", .width = 2, .height = 2, .flags = kAlpha},
+                                    {.name = "STONE", .width = 2, .height = 2}},
+                                   std::move(images));
+}
+constexpr u32 kLayerHaze = 0;
+constexpr u32 kLayerCut = 1;
+constexpr u32 kLayerWhole = 2;
+constexpr u32 kLayerStone = 3;
+
+/** The slots of `textures` the recorded draws wear, in order. */
+std::vector<u32> drawnSlots(test::FakeRenderDevice& device, TextureSet& textures) {
+    std::vector<u32> slots;
+    for (const auto& draw : device.draws) {
+        for (u32 slot = 0; slot < textures.size(); ++slot) {
+            if (draw.texture == &textures.texture(device, slot)) {
+                slots.push_back(slot);
+            }
+        }
+    }
+    return slots;
+}
+
+TEST_CASE("a soft sheet is told face by face, a unit as a whole",
+          "[world][scene][veil][veil-footing]") {
+    // A floor under one of the sheet's two faces (x > z): batched, that face draws with the
+    // solids and the other with the veils; kept a unit, drawn whole, the sheet stays a solid. A
+    // floor a moving object owns lies in its own space while the scene is built, and carries
+    // nothing.
+    struct Case {
+        const char* what = "";
+        bool unit = false;
+        s32 owner = 9;
+        long solid = 1;
+        long veil = 1;
+    };
+    const std::array<Case, 3> cases{{
+        {.what = "batched"},
+        {.what = "a unit", .unit = true, .veil = 0},
+        {.what = "over a moving object's floor", .owner = 1, .solid = 0},
+    }};
+    for (const Case& sheet : cases) {
+        CAPTURE(sheet.what);
+        test::FakeRenderDevice device;
+        ModelSet models = ModelSet::fromDecoded({{.name = "SHEET"}}, {sheetOf(kLayerHaze)});
+        TextureSet textures = layerTextures();
+        const WorldLayout layout = WorldLayout::fromDecoded(
+            {{.name = "SHEET", .position = {0, kSheetHeight, 0}, .next = 1},
+             {.name = "LIFT", .flags = WorldObject::kAnimated}},
+            {}, Vec3{0}, Vec3{0});
+        WorldCollision floors;
+        floors.build(floorRect(sheet.owner, {15, 1}, {19, 5}, kSheetHeight - 0.2f));
+        const std::array<usize, 1> controlled{0};
+        WorldScene scene;
+        REQUIRE(
+            scene.build(layout, models, textures, device, {}, {},
+                        sheet.unit ? std::span<const usize>{controlled} : std::span<const usize>{},
+                        {}, {}, &floors));
+        const Texture* haze = &textures.texture(device, kLayerHaze);
+        const auto hazeDraws = [&] {
+            return std::ranges::count_if(device.draws,
+                                         [&](const auto& draw) { return draw.texture == haze; });
+        };
+        scene.drawOpaque(device, Mat4{1}, CameraFrame{});
+        CHECK(hazeDraws() == sheet.solid);
+        device.draws.clear();
+        scene.drawVeils(device, Mat4{1}, CameraFrame{});
+        CHECK(hazeDraws() == sheet.veil);
+    }
+}
+
+TEST_CASE("a veil the sorted queue draws lets nothing join it",
+          "[world][scene][veil][veil-stack]") {
+    // Drawn after every other in the queue, a sorted veil cannot be drawn before a sheet over
+    // it, so the sheet keeps its place with the solids.
+    Mesh veil = sheetOf(kLayerHaze);
+    veil.flags = mesh_flags::kAlphaTextured;
+    test::FakeRenderDevice device;
+    ModelSet models =
+        ModelSet::fromDecoded({{.name = "VEIL"}, {.name = "LID"}}, {veil, sheetOf(kLayerCut)});
+    TextureSet textures = layerTextures();
+    const WorldLayout layout =
+        WorldLayout::fromDecoded({{.name = "VEIL", .objectFlags = WorldObject::kSorted, .next = 1},
+                                  {.name = "LID", .position = {0, 2, 0}}},
+                                 {}, Vec3{0}, Vec3{0});
+    WorldCollision floors;
+    floors.build({});
+    WorldScene scene;
+    REQUIRE(scene.build(layout, models, textures, device, {}, {}, {}, {}, {}, &floors));
+    scene.drawOpaque(device, Mat4{1}, CameraFrame{});
+    CHECK(drawnSlots(device, textures) == std::vector<u32>{kLayerCut});
+    device.draws.clear();
+    scene.drawVeils(device, Mat4{1}, CameraFrame{});
+    CHECK(device.draws.empty());
+    scene.drawDeferred(device, Mat4{1}, CameraFrame{});
+    CHECK(drawnSlots(device, textures) == std::vector<u32>{kLayerHaze});
+}
+
+TEST_CASE("a veil's softness comes from its own texture, whatever was drawn before it",
+          "[world][scene][veil][veil-softness]") {
+    // A burning part first and a soft one after it, worn by nothing earlier in the level: the
+    // soft part still makes the still sheet a veil.
+    constexpr std::array<std::string_view, 1> kFlames{"STONE"};
+    const ThermalMaterial thermal{{}, kFlames};
+    Mesh mesh = sheetOf(kLayerStone);
+    mesh.parts.push_back({.texture = kLayerHaze, .indices = {0, 2, 1}});
+    test::FakeRenderDevice device;
+    ModelSet models = ModelSet::fromDecoded({{.name = "PYRE"}}, {std::move(mesh)});
+    TextureSet textures = layerTextures();
+    const WorldLayout layout = WorldLayout::fromDecoded({{.name = "PYRE"}}, {}, Vec3{0}, Vec3{0});
+    WorldScene scene;
+    REQUIRE(scene.build(layout, models, textures, device, {}, {}, {}, {}, {}, nullptr, thermal));
+    REQUIRE(scene.unitCount() == 1); // burning: a unit of its own
+    scene.drawOpaque(device, Mat4{1}, CameraFrame{});
+    CHECK(drawnSlots(device, textures).empty());
+    device.draws.clear();
+    scene.drawVeils(device, Mat4{1}, CameraFrame{});
+    CHECK(drawnSlots(device, textures) == std::vector<u32>{kLayerStone, kLayerHaze});
+}
+
+TEST_CASE("solids wearing a translucent texture draw after the rest, in the scene walk's order",
+          "[world][scene][veil][walk-order]") {
+    // Under a root (no mesh), the walk meets the floor, then sheet A, then sheet B, though B
+    // comes first in the layout and the floor last of the three.
+    test::FakeRenderDevice device;
+    ModelSet models =
+        ModelSet::fromDecoded({{.name = "FLOOR"}, {.name = "SHEETA"}, {.name = "SHEETB"}},
+                              {sheetOf(kLayerStone), sheetOf(kLayerCut), sheetOf(kLayerWhole)});
+    TextureSet textures = layerTextures();
+    const WorldLayout layout =
+        WorldLayout::fromDecoded({{.name = "ROOT", .child = 3},
+                                  {.name = "SHEETB", .position = {60, 0, 0}},
+                                  {.name = "SHEETA", .position = {30, 0, 0}, .next = 1},
+                                  {.name = "FLOOR", .next = 2}},
+                                 {}, Vec3{0}, Vec3{0});
+    WorldScene scene;
+    REQUIRE(scene.build(layout, models, textures, device));
+    scene.drawOpaque(device, Mat4{1}, CameraFrame{});
+    CHECK(drawnSlots(device, textures) == std::vector<u32>{kLayerStone, kLayerCut, kLayerWhole});
+    device.draws.clear();
+    scene.drawVeils(device, Mat4{1}, CameraFrame{});
+    CHECK(device.draws.empty());
+}
+
+TEST_CASE("a sheet nothing stands on lying over a veil joins the veils, after the veil",
+          "[world][scene][veil][veil-stack]") {
+    // The original draws a stack of see-through sheets in its walk's order. A sheet drawn with
+    // the solids before the veil under it would hide the veil wherever its partly see-through
+    // texels cover it, so its faces that carry nothing are drawn with the veils, after it.
+    struct Case {
+        const char* what = "";
+        u32 lid = kLayerCut;
+        Vec3 at{0, 2, 0};
+        std::vector<CollisionTriangle> floors;
+        std::vector<u32> solids;
+        std::vector<u32> veils{kLayerHaze};
+    };
+    const std::array<Case, 5> cases{{
+        {.what = "a cutout with a partly see-through texel over it",
+         .veils = {kLayerHaze, kLayerCut}},
+        {.what = "a cutout drawn whole, which cannot hide it",
+         .lid = kLayerWhole,
+         .solids = {kLayerWhole}},
+        {.what = "a cutout beside it", .at = {100, 2, 0}, .solids = {kLayerCut}},
+        {.what = "a cutout over it that owns a floor",
+         .floors = floorSquare(1, -5, 25, 2),
+         .solids = {kLayerCut}},
+        // The sheet's two faces meet on its diagonal; the floor lies under the one with x > z.
+        {.what = "a cutout over it something stands on at one corner",
+         .floors = floorRect(9, {15, 1}, {19, 5}, 1.8f),
+         .solids = {kLayerCut},
+         .veils = {kLayerHaze, kLayerCut}},
+    }};
+    for (const Case& stack : cases) {
+        CAPTURE(stack.what);
+        test::FakeRenderDevice device;
+        ModelSet models = ModelSet::fromDecoded({{.name = "VEIL"}, {.name = "LID"}},
+                                                {sheetOf(kLayerHaze), sheetOf(stack.lid)});
+        TextureSet textures = layerTextures();
+        // The walk meets the veil before the sheet over it, though the layout lists it after.
+        const WorldLayout layout = WorldLayout::fromDecoded({{.name = "ROOT", .child = 2},
+                                                             {.name = "LID", .position = stack.at},
+                                                             {.name = "VEIL", .next = 1}},
+                                                            {}, Vec3{0}, Vec3{0});
+        WorldCollision floors;
+        floors.build(stack.floors);
+        WorldScene scene;
+        REQUIRE(scene.build(layout, models, textures, device, {}, {}, {}, {}, {}, &floors));
+        scene.drawOpaque(device, Mat4{1}, CameraFrame{});
+        CHECK(drawnSlots(device, textures) == stack.solids);
+        device.draws.clear();
+        scene.drawVeils(device, Mat4{1}, CameraFrame{});
+        CHECK(drawnSlots(device, textures) == stack.veils);
+    }
+}
+
+TEST_CASE("sheets stacked over a veil join it in turn until a solid face comes between",
+          "[world][scene][veil][veil-stack]") {
+    // A cutout at 2 and another at 4 over the veil at 0 both join it. With an opaque slab at 1
+    // between, the nearest face over the veil is a solid's, and neither joins.
+    const bool slab = GENERATE(false, true);
+    CAPTURE(slab);
+    test::FakeRenderDevice device;
+    ModelSet models =
+        ModelSet::fromDecoded({{.name = "VEIL"}, {.name = "LID"}, {.name = "SLAB"}},
+                              {sheetOf(kLayerHaze), sheetOf(kLayerCut), sheetOf(kLayerStone)});
+    TextureSet textures = layerTextures();
+    std::vector<WorldObject> objects{{.name = "VEIL", .next = 1},
+                                     {.name = "LID", .position = {0, 2, 0}, .next = 2},
+                                     {.name = "LID", .position = {0, 4, 0}}};
+    if (slab) {
+        objects.back().next = 3;
+        objects.push_back({.name = "SLAB", .position = {0, 1, 0}});
+    }
+    const WorldLayout layout = WorldLayout::fromDecoded(std::move(objects), {}, Vec3{0}, Vec3{0});
+    WorldCollision floors;
+    floors.build({});
+    WorldScene scene;
+    REQUIRE(scene.build(layout, models, textures, device, {}, {}, {}, {}, {}, &floors));
+    scene.drawOpaque(device, Mat4{1}, CameraFrame{});
+    CHECK(drawnSlots(device, textures) ==
+          (slab ? std::vector<u32>{kLayerStone, kLayerCut} : std::vector<u32>{}));
+    device.draws.clear();
+    scene.drawVeils(device, Mat4{1}, CameraFrame{});
+    CHECK(drawnSlots(device, textures) ==
+          (slab ? std::vector<u32>{kLayerHaze} : std::vector<u32>{kLayerHaze, kLayerCut}));
+}
+
+/** A level of three of `sheet`: sorted and still at the origin, sorted and moving at z 40,
+ * and drawn in place at x 40, as units 0 and 1 and a batch. */
+WorldLayout groundLayout() {
+    return WorldLayout::fromDecoded(
+        {{.name = "SHEET", .objectFlags = WorldObject::kSorted, .next = 1},
+         {.name = "SHEET",
+          .position = {0, 0, 40},
+          .flags = WorldObject::kAnimated,
+          .objectFlags = WorldObject::kSorted,
+          .next = 2},
+         {.name = "SHEET", .position = {40, 0, 0}}},
+        {}, Vec3{0}, Vec3{0});
+}
+
+/** An alpha-textured sheet, which the queue draws when it is sorted. */
+Mesh sortedSheet() {
+    Mesh mesh = sheetOf(kLayerCut);
+    mesh.flags = mesh_flags::kAlphaTextured;
+    return mesh;
+}
+
+TEST_CASE("a pickup's sorted ground is the sorted face nearest under it that the queue draws",
+          "[world][scene][deferred-guests]") {
+    test::FakeRenderDevice device;
+    ModelSet models = ModelSet::fromDecoded({{.name = "SHEET"}}, {sortedSheet()});
+    TextureSet textures = layerTextures();
+    WorldScene scene;
+    REQUIRE(scene.build(groundLayout(), models, textures, device));
+    REQUIRE(scene.unitCount() == 2);
+    const CameraFrame camera;
+    CHECK(scene.sortedGround({10, 0.1f, 10}, camera) == 0U);
+    CHECK(scene.sortedGround({10, WorldScene::kGroundReach - 0.1f, 10}, camera) == 0U);
+    CHECK_FALSE(scene.sortedGround({10, WorldScene::kGroundReach + 0.1f, 10}, camera));
+    CHECK_FALSE(scene.sortedGround({10, -0.5f, 10}, camera)); // under the ground, not on it
+    CHECK_FALSE(scene.sortedGround({50, 0.1f, 10}, camera));  // drawn in place, not sorted
+    CHECK_FALSE(scene.sortedGround({-5, 0.1f, 10}, camera));  // beside it
+    // The moving ground is met where it stands now.
+    CHECK(scene.sortedGround({10, 0.1f, 50}, camera) == 1U);
+    scene.setObjectTransform(1, glm::translate(Mat4{1}, Vec3{0, 0, 80}));
+    CHECK_FALSE(scene.sortedGround({10, 0.1f, 50}, camera));
+    CHECK(scene.sortedGround({10, 0.1f, 90}, camera) == 1U);
+    // Raised and turned a quarter about y: its faces lie over x 0 to 20, z 60 to 80, at 5.
+    scene.setObjectTransform(1, glm::translate(Mat4{1}, Vec3{0, 5, 80}) *
+                                    glm::rotate(Mat4{1}, glm::radians(90.0f), Vec3{0, 1, 0}));
+    CHECK(scene.sortedGround({10, 5.1f, 70}, camera) == 1U);
+    CHECK_FALSE(scene.sortedGround({10, 0.1f, 70}, camera));
+    CHECK_FALSE(scene.sortedGround({10, 5.1f, 90}, camera));
+    // Presented halfway between where it stood and where it stands, once the frame's solids
+    // have placed it.
+    scene.setObjectTransform(1, glm::translate(Mat4{1}, Vec3{0, 0, 80}));
+    scene.capturePresentation();
+    scene.setObjectTransform(1, glm::translate(Mat4{1}, Vec3{0, 10, 80}));
+    constexpr f32 kHalfway = 0.5f;
+    scene.drawOpaque(device, Mat4{1}, camera, kHalfway);
+    CHECK(scene.sortedGround({10, 5.1f, 90}, camera, kHalfway) == 1U);
+    CHECK_FALSE(scene.sortedGround({10, 10.1f, 90}, camera, kHalfway));
+    CHECK(scene.sortedGround({10, 10.1f, 90}, camera) == 1U);
+    scene.clear();
+    CHECK_FALSE(scene.sortedGround({10, 0.1f, 10}, camera));
+}
+
+TEST_CASE("ground the queue does not draw now is no pickup's sorted ground",
+          "[world][scene][deferred-guests]") {
+    // Without its alpha-textured mesh a sorted sheet waits only when faded.
+    test::FakeRenderDevice device;
+    ModelSet models = ModelSet::fromDecoded({{.name = "SHEET"}}, {sheetOf(kLayerCut)});
+    TextureSet textures = layerTextures();
+    WorldScene scene;
+    REQUIRE(scene.build(groundLayout(), models, textures, device));
+    const CameraFrame camera;
+    CHECK_FALSE(scene.sortedGround({10, 0.1f, 10}, camera));
+    scene.setObjectAlpha(0, 0.5f);
+    CHECK(scene.sortedGround({10, 0.1f, 10}, camera) == 0U);
+}
+
+TEST_CASE("a caller's guest is drawn right after the sorted ground it stands on",
+          "[world][scene][deferred-guests]") {
+    // Guests on the far and the near pane, and one naming no unit, which goes first.
+    Fixture f("world-scene-deferred-guests");
+    writeTextFile(f.directory / "world.json", R"({"objects":[
+      {"name":"PANE","position":[0,0,10],"next":1,"child":-1,"objectFlags":2048},
+      {"name":"PANE","position":[0,0,30],"next":-1,"child":-1,"objectFlags":2048}]})");
+    REQUIRE(f.layout.load(f.directory));
+    REQUIRE(f.build());
+    REQUIRE(f.scene.unitCount() == 2);
+    const std::array<usize, 3> grounds{1, 0, 7};
+    std::vector<std::pair<usize, usize>> met; // a guest and the draws made before it
+    f.scene.drawDeferred(f.device, Mat4{1}, CameraFrame{}, -1.0f, {}, grounds,
+                         [&](usize guest) { met.emplace_back(guest, f.device.draws.size()); });
+    CHECK(met == std::vector<std::pair<usize, usize>>{{2, 0}, {0, 1}, {1, 2}});
+    REQUIRE(f.device.draws.size() == 2);
+    CHECK(f.device.draws[0].vertices[0].position.z == 30.0f);
+    CHECK(f.device.draws[1].vertices[0].position.z == 10.0f);
 }
 
 TEST_CASE("S8 wheat cutouts reject clear texels in both batched and independent scenery",

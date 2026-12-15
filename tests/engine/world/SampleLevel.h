@@ -12,7 +12,8 @@ namespace gdl::test {
 
 /**
  * A level for the world scene and its animators: under one group at (10, 0, 0) stand a lit
- * wall (texture 0), a translucent window (texture 1), a glowing copy of the wall, a
+ * wall (texture 0), a window of soft translucent glass (texture 1, every texel it draws
+ * partly see-through), a glowing copy of the wall, a
  * lightmapped floor (texture 0 under lightmap 2), a torch flame on the external texture 3
  * (sorted, glowing, leaving depth unwritten), a particle marker wearing the wall's mesh,
  * two sorted panes near and far, a spinning group whose blade turns with it over four
@@ -57,7 +58,7 @@ inline std::filesystem::path sampleLevel(std::string_view name) {
   ]
 })");
     writeFile(dir / "textures/000_STONE.png", kTinyPng);
-    writeFile(dir / "textures/001_GLASS.png", kTinyPng);
+    writeFile(dir / "textures/001_GLASS.png", kSoftPng);
     writeFile(dir / "textures/002_LM.png", kTinyPng);
     // The torch's texture is external: flagged, named, but without an image of its own.
     writeTextFile(dir / "textures.json", R"({

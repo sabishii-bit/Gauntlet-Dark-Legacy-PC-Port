@@ -1,5 +1,7 @@
 #include "engine/render/Image.h"
 
+#include <limits>
+
 #include "engine/core/Types.h"
 
 namespace gdl {
@@ -18,6 +20,23 @@ Image Image::filled(u32 width, u32 height, Color color) {
 Color Image::pixel(u32 x, u32 y) const {
     const auto p = row(y).subspan(usize{x} * 4, 4);
     return Color::rgba(p[0], p[1], p[2], p[3]);
+}
+
+TexelAlpha Image::texelAlpha(u8 clearBelow) const {
+    TexelAlpha counts;
+    for (u32 y = 0; y < height; ++y) {
+        for (u32 x = 0; x < width; ++x) {
+            const u8 alpha = pixel(x, y).a;
+            if (alpha < clearBelow) {
+                ++counts.clear;
+            } else if (alpha == std::numeric_limits<u8>::max()) {
+                ++counts.opaque;
+            } else {
+                ++counts.partial;
+            }
+        }
+    }
+    return counts;
 }
 
 void Image::bleedIntoTransparent() {

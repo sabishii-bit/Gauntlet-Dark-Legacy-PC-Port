@@ -6,6 +6,9 @@
 #include <exception>
 #include <limits>
 #include <ranges>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 #include "engine/assets/ObjectMaterial.h"
 #include "engine/assets/TextureBindings.h"
@@ -73,6 +76,195 @@ Vec2 chromeUv(const Vec3& normal) {
     return Vec2{0.5f * (1.0f - normal.x), 0.5f * (1.0f - normal.y)};
 }
 
+/** Whether a triangle lies flat enough, facing up or down, to stand on or to hang over. */
+bool levelFace(const Vec3& a, const Vec3& b, const Vec3& c) {
+    const Vec3 normal = glm::cross(b - a, c - a);
+    const f32 area = glm::length(normal);
+    return std::isfinite(area) && area > 0.0f &&
+           std::abs(normal.y) >= WorldCollision::kFloorNormalY * area;
+}
+
+/** The height of a level face straight over or under `point`, or none beside it. */
+std::optional<f32> heightAt(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& point) {
+    // A level face is never upright, so its ground projection has an area.
+    const f32 det = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+    const f32 first = ((b.z - c.z) * (point.x - c.x) + (c.x - b.x) * (point.z - c.z)) / det;
+    const f32 second = ((c.z - a.z) * (point.x - c.x) + (a.x - c.x) * (point.z - c.z)) / det;
+    const f32 third = 1.0f - first - second;
+    if (first < 0.0f || second < 0.0f || third < 0.0f) {
+        return std::nullopt;
+    }
+    return first * a.y + second * b.y + third * c.y;
+}
+
+/** The ground grid level faces are filed on: squares this many world units a side. */
+constexpr f32 kFaceCell = 8.0f;
+/** The most squares a face may span along either axis, and in all, to be filed; a level's
+ * largest spans a few dozen, so a wider one is corrupt data and is left out rather than filed
+ * everywhere. */
+constexpr s32 kMostFaceCells = 1024;
+constexpr s64 kMostFaceArea = s64{kMostFaceCells} * 64;
+/** The square of a coordinate no level reaches (or not a number), where nothing is filed. */
+constexpr s32 kNoCell = std::numeric_limits<s32>::min();
+constexpr f32 kFarthestCell = 1073741824.0f; ///< 2^30 squares: past every level, inside an s32
+s32 faceCell(f32 coordinate) {
+    const f32 cell = std::floor(coordinate / kFaceCell);
+    return std::isfinite(cell) && std::abs(cell) < kFarthestCell ? static_cast<s32>(cell) : kNoCell;
+}
+u64 faceCellKey(s32 x, s32 z) {
+    return (u64{static_cast<u32>(x)} << 32U) | u64{static_cast<u32>(z)};
+}
+/** Visits the key of every square the face's ground bounds touch; none for a face too wide to
+ * file (kMostFaceCells) or beyond any level. */
+template <class File>
+void eachFaceCell(const Vec3& a, const Vec3& b, const Vec3& c, const File& file) {
+    const Vec3 low = glm::min(glm::min(a, b), c);
+    const Vec3 high = glm::max(glm::max(a, b), c);
+    const s32 west = faceCell(low.x);
+    const s32 east = faceCell(high.x);
+    const s32 south = faceCell(low.z);
+    const s32 north = faceCell(high.z);
+    if (west == kNoCell || east == kNoCell || south == kNoCell || north == kNoCell ||
+        east - west >= kMostFaceCells || north - south >= kMostFaceCells ||
+        s64{east - west + 1} * (north - south + 1) > kMostFaceArea) {
+        return;
+    }
+    for (s32 x = west; x <= east; ++x) {
+        for (s32 z = south; z <= north; ++z) {
+            file(faceCellKey(x, z));
+        }
+    }
+}
+
+/** Visits points across a triangle no further apart than `spacing`, or kMostFaceCells steps
+ * along an edge if those lie wider, its corners included, until `visit` answers true; true when
+ * it did. */
+template <class Visit>
+bool anyLatticePoint(const Vec3& a, const Vec3& b, const Vec3& c, f32 spacing, const Visit& visit) {
+    const f32 longest = std::max({glm::length(b - a), glm::length(c - b), glm::length(a - c)});
+    if (!std::isfinite(longest)) {
+        return false;
+    }
+    const auto steps = static_cast<u32>(
+        std::clamp(std::ceil(longest / spacing), 1.0f, static_cast<f32>(kMostFaceCells)));
+    const f32 stride = 1.0f / static_cast<f32>(steps);
+    for (u32 i = 0; i <= steps; ++i) {
+        for (u32 j = 0; i + j <= steps; ++j) {
+            if (visit(a + (b - a) * (static_cast<f32>(i) * stride) +
+                      (c - a) * (static_cast<f32>(j) * stride))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/** Where the original's scene walk meets each object: from the first object along its
+ * siblings, each object before its children and they before its next sibling. An object no
+ * list reaches follows the rest in layout order. */
+std::vector<u32> walkOrder(const std::vector<WorldObject>& objects) {
+    constexpr u32 kUnmet = std::numeric_limits<u32>::max();
+    std::vector<u32> place(objects.size(), kUnmet);
+    u32 next = 0;
+    std::vector<s32> pending;
+    if (!objects.empty()) {
+        pending.push_back(0);
+    }
+    while (!pending.empty()) {
+        const s32 at = pending.back();
+        pending.pop_back();
+        if (at < 0 || static_cast<usize>(at) >= objects.size() ||
+            place[static_cast<usize>(at)] != kUnmet) {
+            continue;
+        }
+        const WorldObject& object = objects[static_cast<usize>(at)];
+        place[static_cast<usize>(at)] = next++;
+        pending.push_back(object.next);
+        pending.push_back(object.child);
+    }
+    for (u32& unmet : place) {
+        if (unmet == kUnmet) {
+            unmet = next++;
+        }
+    }
+    return place;
+}
+
+/** One triangle of an object's mesh part. */
+struct FaceRef {
+    usize object = 0;
+    usize part = 0;
+    usize triangle = 0;
+};
+
+/** The level faces of the drawn geometry on a ground grid, to find the face lying straight
+ * over a point where a lid might: the lids, faces of sheets that may join the veils under them,
+ * are filed first, and the other faces only where a lid lies. */
+class LevelFaces {
+public:
+    struct Face {
+        Vec3 a{0.0f};
+        Vec3 b{0.0f};
+        Vec3 c{0.0f};
+        FaceRef ref;
+        bool lid = false;
+    };
+
+    void addLid(Face face) {
+        face.lid = true;
+        file(face, [&](u64 key) {
+            m_lidCells.insert(key);
+            return true;
+        });
+    }
+    void addSolid(Face face) {
+        face.lid = false;
+        file(face, [&](u64 key) { return m_lidCells.contains(key); });
+    }
+
+    /** The lid that is the nearest face over `point` of any object but `object`, or null
+     * when the nearest is no lid or nothing lies over it. */
+    const Face* lidOver(const Vec3& point, usize object) const {
+        const auto found = m_cells.find(faceCellKey(faceCell(point.x), faceCell(point.z)));
+        if (found == m_cells.end()) {
+            return nullptr;
+        }
+        const Face* nearest = nullptr;
+        f32 nearestHeight = std::numeric_limits<f32>::max();
+        for (const u32 index : found->second) {
+            const Face& face = m_faces[index];
+            if (face.ref.object == object) {
+                continue;
+            }
+            const auto height = heightAt(face.a, face.b, face.c, point);
+            if (height && *height > point.y && *height < nearestHeight) {
+                nearest = &face;
+                nearestHeight = *height;
+            }
+        }
+        return nearest != nullptr && nearest->lid ? nearest : nullptr;
+    }
+
+private:
+    template <class Keep> void file(const Face& face, const Keep& keep) {
+        const auto index = static_cast<u32>(m_faces.size());
+        bool filed = false;
+        eachFaceCell(face.a, face.b, face.c, [&](u64 key) {
+            if (keep(key)) {
+                m_cells[key].push_back(index);
+                filed = true;
+            }
+        });
+        if (filed) {
+            m_faces.push_back(face);
+        }
+    }
+
+    std::vector<Face> m_faces;
+    std::unordered_map<u64, std::vector<u32>> m_cells;
+    std::unordered_set<u64> m_lidCells;
+};
+
 /** One placed flame, not the union of every fire sharing its animated texture. */
 void submitHeat(RenderDevice& device, const ImmediateBatch& geometry, const Mat4& clip,
                 const CameraFrame& camera, f32 seconds) {
@@ -115,6 +307,11 @@ WorldScene::Slot& WorldScene::slotFor(u32 index, TextureSet& textures, RenderDev
         if (const auto binding = TextureBindings(textures, lenders).slot(index)) {
             slot.texture = &binding->set->texture(device, binding->index);
             slot.thermal = thermal.surface(entry.name);
+            if (entry.translucent()) {
+                const TexelAlpha& texels = binding->set->texelAlpha(binding->index);
+                slot.soft = texels.softAtLeast(kVeilSoftnessPercent);
+                slot.blended = texels.partial > 0;
+            }
             slot.usable = true;
             return slot;
         }
@@ -168,10 +365,23 @@ bool WorldScene::build(const WorldLayout& layout, ModelSet& models, TextureSet& 
     // Still geometry is keyed by texture and lightmap, the glows and the objects that keep
     // depth unwritten apart from the rest.
     std::unordered_map<u64, usize> batchByKey;
-    // A veil is a solid seen through: its texture blends by its alpha instead of cutting
-    // out, so it is drawn after the figures standing under it (the Trenches' haze).
-    const auto veilOf = [&](u32 slot, bool additive) {
+    const std::vector<u32> walk = walkOrder(objects);
+    const auto materialOf = [&](usize object) {
+        const bool cameraFade =
+            std::ranges::find(cameraFadeObjects, object) != cameraFadeObjects.end();
+        // A presentation-only opt-in to MBSetupObject's 100-unit fade. Existing
+        // long-distance fade flags, if present, retain their native precedence.
+        return ObjectMaterial::fromFlags(objects[object].objectFlags | (cameraFade ? 0x400U : 0U));
+    };
+    const auto translucentOf = [&](u32 slot, bool additive) {
         return !additive && slot < textures.size() && textures.entry(slot).translucent();
+    };
+    // A veil is a still solid seen through: its texture is soft, most of what it draws
+    // blending by its alpha rather than cutting out, so it is drawn after the figures under
+    // it (the Trenches' haze). Cutouts, whose texels are whole or dropped, are solids.
+    const auto veilOf = [&](u32 slot, bool additive) {
+        return translucentOf(slot, additive) &&
+               slotFor(slot, textures, device, lenders, thermal).soft;
     };
     // Not so a decal: a flat sheet lying on another object's floor (the tower's rune strips)
     // has nothing standing under it, and drawn after the pickups it would cut a hole where
@@ -207,13 +417,234 @@ bool WorldScene::build(const WorldLayout& layout, ModelSet& models, TextureSet& 
         }
         return tried > 0 && supported * 2 >= tried;
     };
+    // Nor ground: a face with a floor within kDecalLift of one of its points kFootingSpacing
+    // apart, or any face of a sheet owning a floor face, carries what stands there, and drawn
+    // after the pickups and shadows on it, it would cut holes where they wrote depth. It stays
+    // among the solids.
+    const std::vector<s32> floorOwners =
+        floors != nullptr ? floors->floorOwners() : std::vector<s32>{};
+    const auto ownsFloor = [&](usize object) {
+        return std::ranges::binary_search(floorOwners, static_cast<s32>(object));
+    };
+    const auto onFloor = [&](const Vec3& point) {
+        const auto hit =
+            floors->floorAt(point + Vec3{0.0f, kDecalLift, 0.0f}, 0.0f, kDecalLift * 2);
+        // A moving object's faces lie in its own space until the level places them.
+        return hit.has_value() &&
+               (hit->object < 0 || static_cast<usize>(hit->object) >= m_placements.size() ||
+                !m_placements[static_cast<usize>(hit->object)].moving);
+    };
+    const auto cornersOf = [&](const FaceRef& face) {
+        const Mesh& mesh = *m_objectMeshes[face.object];
+        const MeshPart& part = mesh.parts[face.part];
+        const Vec3 offset = layout.worldPosition(face.object);
+        const usize first = face.triangle * 3;
+        return std::array<Vec3, 3>{mesh.vertices[part.indices[first]].position + offset,
+                                   mesh.vertices[part.indices[first + 1]].position + offset,
+                                   mesh.vertices[part.indices[first + 2]].position + offset};
+    };
+    const auto footed = [&](const FaceRef& face) {
+        if (floors == nullptr) {
+            return false;
+        }
+        const auto [a, b, c] = cornersOf(face);
+        return levelFace(a, b, c) && anyLatticePoint(a, b, c, kFootingSpacing, onFloor);
+    };
+    const auto unitOf = [&](usize object, const Mesh& mesh, const ObjectMaterial& material) {
+        const bool burning = std::ranges::any_of(mesh.parts, [&](const MeshPart& part) {
+            return slotFor(part.texture, textures, device, lenders, thermal).thermal;
+        });
+        const bool lifted = !material.depthTest && material.facing == 0;
+        return burning || std::ranges::find(backgroundObjects, object) != backgroundObjects.end() ||
+               m_placements[object].moving || material.sorted || material.distanceFadeRange > 0 ||
+               material.facing != 0 || lifted ||
+               std::ranges::find(controlledObjects, object) != controlledObjects.end();
+    };
+
+    // Each face's lot, a flag per triangle of each part: a veil, or known to stay a solid.
+    enum class Lot : u8 { Unsettled, Veil, Solid };
+    std::vector<std::vector<std::vector<Lot>>> lots(objects.size());
+    const auto lotOf = [&](const FaceRef& face) {
+        const auto& parts = lots[face.object];
+        return parts.empty() ? Lot::Unsettled : parts[face.part][face.triangle];
+    };
+    const auto settle = [&](const FaceRef& face, Lot lot) {
+        auto& parts = lots[face.object];
+        if (parts.empty()) {
+            for (const MeshPart& part : m_objectMeshes[face.object]->parts) {
+                parts.emplace_back(part.indices.size() / 3, Lot::Unsettled);
+            }
+        }
+        parts[face.part][face.triangle] = lot;
+    };
+    const auto eachFace = [&](usize object, const auto& sampled, const auto& visit) {
+        const Mesh& mesh = *m_objectMeshes[object];
+        for (usize p = 0; p < mesh.parts.size(); ++p) {
+            if (!sampled(mesh.parts[p])) {
+                continue;
+            }
+            for (usize t = 0; t < mesh.parts[p].indices.size() / 3; ++t) {
+                visit(FaceRef{.object = object, .part = p, .triangle = t});
+            }
+        }
+    };
+    // Makes veils of an object's `sampled` faces that nothing stands on: each such face of a
+    // batched object, or all of a unit's when none carries anything, since a unit draws whole.
+    // Returns the faces made veils.
+    const auto veilFaces = [&](usize object, const auto& sampled, bool unit) {
+        std::vector<FaceRef> made;
+        if (unit) {
+            bool carries = false;
+            eachFace(object, sampled,
+                     [&](const FaceRef& face) { carries = carries || footed(face); });
+            if (!carries) {
+                eachFace(object, sampled, [&](const FaceRef& face) {
+                    settle(face, Lot::Veil);
+                    made.push_back(face);
+                });
+            }
+        } else {
+            eachFace(object, sampled, [&](const FaceRef& face) {
+                if (lotOf(face) != Lot::Unsettled) {
+                    return;
+                }
+                const bool veil = !footed(face);
+                settle(face, veil ? Lot::Veil : Lot::Solid);
+                if (veil) {
+                    made.push_back(face);
+                }
+            });
+        }
+        return made;
+    };
+
+    m_objectMeshes.assign(objects.size(), nullptr);
+    std::vector<u8> units(objects.size(), 0);
+    std::vector<FaceRef> unchecked;
+    for (usize i = 0; i < objects.size(); ++i) {
+        const WorldObject& object = objects[i];
+        // A particle system's marker is where its effect plays, not something to draw.
+        if (object.particles()) {
+            continue;
+        }
+        const auto model = models.find(object.name);
+        if (!model.has_value()) {
+            continue;
+        }
+        try {
+            m_objectMeshes[i] = &models.mesh(*model);
+        } catch (const std::exception& e) {
+            log::warn("World scene: {}: {}", object.name, e.what());
+            continue;
+        }
+        const Mesh& mesh = *m_objectMeshes[i];
+        const ObjectMaterial material = materialOf(i);
+        units[i] = unitOf(i, mesh, material) ? 1 : 0;
+        const auto soft = [&](const MeshPart& part) {
+            return veilOf(part.texture, material.additive);
+        };
+        if (m_placements[i].moving || !std::ranges::any_of(mesh.parts, soft) || ownsFloor(i) ||
+            decalOf(mesh, layout.worldPosition(i), i)) {
+            continue;
+        }
+        const std::vector<FaceRef> made = veilFaces(i, soft, units[i] != 0);
+        // A veil the sorted queue draws, after every other, lets nothing join it in order.
+        if (!material.deferred(mesh.alphaTextured())) {
+            unchecked.insert(unchecked.end(), made.begin(), made.end());
+        }
+    }
+
+    // A translucent sheet lying over a veil, drawn with the solids before it, would hide it
+    // wherever its partly see-through texels cover it. Where a face of a still one drawn in
+    // place is the nearest face over a point of a veil's lattice and nothing stands on it, it
+    // joins the veils (the clouds over the tower's green fog), so the two blend in the scene
+    // walk's order; where something stands on it, it stays a solid.
+    if (!unchecked.empty()) {
+        LevelFaces faces;
+        const auto fileFaces = [&](bool lids) {
+            for (usize i = 0; i < objects.size(); ++i) {
+                const Mesh* mesh = m_objectMeshes[i];
+                const ObjectMaterial material = materialOf(i);
+                if (mesh == nullptr || material.additive ||
+                    std::ranges::find(backgroundObjects, i) != backgroundObjects.end()) {
+                    continue;
+                }
+                const bool sheet =
+                    !m_placements[i].moving && !material.deferred(mesh->alphaTextured());
+                eachFace(
+                    i, [](const MeshPart&) { return true; },
+                    [&](const FaceRef& face) {
+                        const u32 slot = mesh->parts[face.part].texture;
+                        const bool lid = sheet && lotOf(face) != Lot::Veil &&
+                                         translucentOf(slot, false) &&
+                                         slotFor(slot, textures, device, lenders, thermal).blended;
+                        const auto [a, b, c] = cornersOf(face);
+                        if (lid != lids || !levelFace(a, b, c)) {
+                            return;
+                        }
+                        const LevelFaces::Face filed{.a = a, .b = b, .c = c, .ref = face};
+                        if (lids) {
+                            faces.addLid(filed);
+                        } else {
+                            faces.addSolid(filed);
+                        }
+                    });
+            }
+        };
+        fileFaces(true);
+        fileFaces(false);
+        // Whether an object may not join: it owns a floor or is a decal; asked once.
+        std::vector<std::optional<bool>> barred(objects.size());
+        const auto free = [&](usize object) {
+            if (!barred[object]) {
+                barred[object] = ownsFloor(object) || decalOf(*m_objectMeshes[object],
+                                                              layout.worldPosition(object), object);
+            }
+            return !*barred[object];
+        };
+        while (!unchecked.empty()) {
+            const FaceRef veil = unchecked.back();
+            unchecked.pop_back();
+            const auto [a, b, c] = cornersOf(veil);
+            if (!levelFace(a, b, c)) {
+                continue;
+            }
+            anyLatticePoint(a, b, c, kFootingSpacing, [&](const Vec3& point) {
+                const LevelFaces::Face* lid = faces.lidOver(point, veil.object);
+                if (lid == nullptr || lotOf(lid->ref) != Lot::Unsettled || !free(lid->ref.object)) {
+                    return false;
+                }
+                const usize object = lid->ref.object;
+                const auto translucent = [&](const MeshPart& part) {
+                    return translucentOf(part.texture, false);
+                };
+                if (units[object] != 0) {
+                    const std::vector<FaceRef> made = veilFaces(object, translucent, true);
+                    if (made.empty()) {
+                        barred[object] = true;
+                    }
+                    unchecked.insert(unchecked.end(), made.begin(), made.end());
+                } else {
+                    const bool joins = !footed(lid->ref);
+                    const FaceRef joined = lid->ref;
+                    settle(joined, joins ? Lot::Veil : Lot::Solid);
+                    if (joins) {
+                        unchecked.push_back(joined);
+                    }
+                }
+                return false;
+            });
+        }
+    }
+    const auto veilAt = [&](const FaceRef& face) { return lotOf(face) == Lot::Veil; };
+
     const auto batchFor = [&](u32 slot, u32 lightmap, bool additive, bool depthWrite,
-                              bool depthTest, bool veil) -> Batch& {
+                              bool depthTest, bool veil) -> usize {
         const u64 key = u64{slot} | (u64{lightmap} << kLightmapShift) |
                         (additive ? kAdditiveKey : 0) | (depthWrite ? 0 : kNoDepthKey) |
                         (depthTest ? 0 : kNoDepthTestKey) | (veil ? kVeilKey : 0);
         if (const auto found = batchByKey.find(key); found != batchByKey.end()) {
-            return m_batches[found->second];
+            return found->second;
         }
         Batch batch;
         batch.slot = slot;
@@ -227,36 +658,20 @@ bool WorldScene::build(const WorldLayout& layout, ModelSet& models, TextureSet& 
         batch.depthWrite = depthWrite;
         batch.depthTest = depthTest;
         batch.veil = veil;
+        batch.translucent = translucentOf(slot, additive);
         batch.geometry.begin(PrimitiveTopology::TriangleList);
         m_batches.push_back(std::move(batch));
         batchByKey[key] = m_batches.size() - 1;
-        return m_batches.back();
+        return m_batches.size() - 1;
     };
 
-    m_objectMeshes.assign(objects.size(), nullptr);
     for (usize i = 0; i < objects.size(); ++i) {
+        const Mesh* mesh = m_objectMeshes[i];
+        if (mesh == nullptr) {
+            continue;
+        }
         const WorldObject& object = objects[i];
-        // A particle system's marker is where its effect plays, not something to draw.
-        if (object.particles()) {
-            continue;
-        }
-        const auto model = models.find(object.name);
-        if (!model.has_value()) {
-            continue;
-        }
-        const Mesh* mesh = nullptr;
-        try {
-            mesh = &models.mesh(*model);
-        } catch (const std::exception& e) {
-            log::warn("World scene: {}: {}", object.name, e.what());
-            continue;
-        }
-        m_objectMeshes[i] = mesh;
-        const bool cameraFade = std::ranges::find(cameraFadeObjects, i) != cameraFadeObjects.end();
-        // A presentation-only opt-in to MBSetupObject's 100-unit fade. Existing
-        // long-distance fade flags, if present, retain their native precedence.
-        const auto material =
-            ObjectMaterial::fromFlags(object.objectFlags | (cameraFade ? 0x400U : 0U));
+        const auto material = materialOf(i);
         const bool chrome = material.chrome;
         const bool additive = material.additive;
         // A mesh with a colour stream is shaded by it (the lightmapped geometry); an object
@@ -272,12 +687,7 @@ bool WorldScene::build(const WorldLayout& layout, ModelSet& models, TextureSet& 
         const bool lifted = !material.depthTest && facing == 0;
         const bool depthTest = material.depthTest || lifted;
         const bool background = std::ranges::find(backgroundObjects, i) != backgroundObjects.end();
-        const bool burning = std::ranges::any_of(mesh->parts, [&](const MeshPart& part) {
-            return slotFor(part.texture, textures, device, lenders, thermal).thermal;
-        });
-        const bool unit = burning || background || m_placements[i].moving || material.sorted ||
-                          material.distanceFadeRange > 0 || facing != 0 || lifted ||
-                          std::ranges::find(controlledObjects, i) != controlledObjects.end();
+        const bool unit = units[i] != 0;
         Unit placedUnit;
         placedUnit.object = i;
         placedUnit.mesh = mesh;
@@ -294,10 +704,11 @@ bool WorldScene::build(const WorldLayout& layout, ModelSet& models, TextureSet& 
         placedUnit.sortBias = material.sortBias;
         placedUnit.distanceFadeRange = material.distanceFadeRange;
         placedUnit.distanceSortScale = material.distanceSortScale;
+        placedUnit.walk = walk[i];
         const Vec3 offset = layout.worldPosition(i);
-        const bool decal = !m_placements[i].moving && decalOf(*mesh, offset, i);
         bool placed = false;
-        for (const MeshPart& part : mesh->parts) {
+        for (usize p = 0; p < mesh->parts.size(); ++p) {
+            const MeshPart& part = mesh->parts[p];
             const Slot& slot = slotFor(part.texture, textures, device, lenders, thermal);
             if (!slot.usable) {
                 continue;
@@ -316,24 +727,38 @@ bool WorldScene::build(const WorldLayout& layout, ModelSet& models, TextureSet& 
                                  1.0f / static_cast<f32>(std::max(map.height, 1U))};
                     }
                     unitPart.additive = additive;
-                    placedUnit.veil = placedUnit.veil || (veilOf(part.texture, additive) && !decal);
+                    for (usize t = 0; t < part.indices.size() / 3 && !placedUnit.veil; ++t) {
+                        placedUnit.veil = veilAt({.object = i, .part = p, .triangle = t});
+                    }
+                    placedUnit.translucent =
+                        placedUnit.translucent || translucentOf(part.texture, additive);
                     placedUnit.parts.push_back(unitPart);
                 } else {
-                    Batch& batch = batchFor(part.texture, lightmap, additive, depthWrite, depthTest,
-                                            veilOf(part.texture, additive) && !decal);
-                    for (const u32 index : part.indices) {
-                        const MeshVertex& v = mesh->vertices[index];
-                        const Vec3 at = v.position + offset;
-                        batch.geometry.vertex(at, shadeOf(additive, prelit, v),
-                                              chrome ? chromeUv(v.normal) : v.uv,
-                                              v.lightmapUv * batch.lightmapScale);
-                        if (batch.normals.empty()) {
-                            batch.lowest = at;
-                            batch.highest = at;
+                    // A batched object's faces go where their lots say: the veils apart.
+                    std::array<std::optional<usize>, 2> batches;
+                    for (usize t = 0; t < part.indices.size() / 3; ++t) {
+                        const bool veil = veilAt({.object = i, .part = p, .triangle = t});
+                        std::optional<usize>& chosen = batches[veil ? 1 : 0];
+                        if (!chosen) {
+                            chosen = batchFor(part.texture, lightmap, additive, depthWrite,
+                                              depthTest, veil);
                         }
-                        batch.normals.push_back(v.normal);
-                        batch.lowest = glm::min(batch.lowest, at);
-                        batch.highest = glm::max(batch.highest, at);
+                        Batch& batch = m_batches[*chosen];
+                        batch.walk = std::min(batch.walk, walk[i]);
+                        for (usize k = t * 3; k < t * 3 + 3; ++k) {
+                            const MeshVertex& v = mesh->vertices[part.indices[k]];
+                            const Vec3 at = v.position + offset;
+                            batch.geometry.vertex(at, shadeOf(additive, prelit, v),
+                                                  chrome ? chromeUv(v.normal) : v.uv,
+                                                  v.lightmapUv * batch.lightmapScale);
+                            if (batch.normals.empty()) {
+                                batch.lowest = at;
+                                batch.highest = at;
+                            }
+                            batch.normals.push_back(v.normal);
+                            batch.lowest = glm::min(batch.lowest, at);
+                            batch.highest = glm::max(batch.highest, at);
+                        }
                     }
                 }
             } catch (const std::exception& e) {
@@ -359,6 +784,59 @@ bool WorldScene::build(const WorldLayout& layout, ModelSet& models, TextureSet& 
     std::stable_sort(m_batches.begin(), m_batches.end(), [](const Batch& a, const Batch& b) {
         return static_cast<int>(a.additive) < static_cast<int>(b.additive);
     });
+    // What wears a translucent texture blends over what lies behind it, so it is drawn in
+    // the order the original's scene walk draws it, a batch where its first object stands.
+    for (usize b = 0; b < m_batches.size(); ++b) {
+        if (m_batches[b].translucent) {
+            m_translucentWalk.push_back({.walk = m_batches[b].walk, .index = b, .unit = false});
+        }
+    }
+    for (usize u = 0; u < m_units.size(); ++u) {
+        if (m_units[u].translucent) {
+            m_translucentWalk.push_back({.walk = m_units[u].walk, .index = u, .unit = true});
+        }
+    }
+    std::ranges::stable_sort(m_translucentWalk, {}, &WalkStep::walk);
+    // The ground the sorted queue may draw, where pickups standing on it wait for it.
+    for (usize u = 0; u < m_units.size(); ++u) {
+        const Unit& unit = m_units[u];
+        if (unit.background || (!unit.sorted && unit.distanceFadeRange <= 0)) {
+            continue;
+        }
+        const bool still = !m_placements[unit.object].moving;
+        const Vec3 offset = still ? layout.worldPosition(unit.object) : Vec3{0.0f};
+        const usize first = m_groundFaces.size();
+        Vec3 low{std::numeric_limits<f32>::max()};
+        Vec3 high{std::numeric_limits<f32>::lowest()};
+        for (const UnitPart& unitPart : unit.parts) {
+            const MeshPart& part = *unitPart.part;
+            for (usize t = 0; t < part.indices.size() / 3; ++t) {
+                GroundFace face{.unit = u};
+                for (usize k = 0; k < face.corners.size(); ++k) {
+                    face.corners[k] =
+                        unit.mesh->vertices[part.indices[t * 3 + k]].position + offset;
+                }
+                const auto& [a, b, c] = face.corners;
+                if (!levelFace(a, b, c)) {
+                    continue;
+                }
+                if (still) {
+                    const auto index = static_cast<u32>(m_groundFaces.size());
+                    eachFaceCell(a, b, c, [&](u64 key) { m_groundCells[key].push_back(index); });
+                }
+                low = glm::min(low, glm::min(glm::min(a, b), c));
+                high = glm::max(high, glm::max(glm::max(a, b), c));
+                m_groundFaces.push_back(face);
+            }
+        }
+        if (!still && m_groundFaces.size() > first) {
+            m_movingGrounds.push_back({.unit = u,
+                                       .first = first,
+                                       .count = m_groundFaces.size() - first,
+                                       .centre = (low + high) * 0.5f,
+                                       .radius = glm::length(high - low) * 0.5f});
+        }
+    }
     m_world.assign(objects.size(), Mat4{1.0f});
     m_worldValid.assign(objects.size(), 0);
     m_presentedWorld.assign(objects.size(), Mat4{1.0f});
@@ -585,6 +1063,10 @@ void WorldScene::clear() {
     m_objectMeshes.clear();
     m_batches.clear();
     m_units.clear();
+    m_translucentWalk.clear();
+    m_groundFaces.clear();
+    m_groundCells.clear();
+    m_movingGrounds.clear();
     m_placements.clear();
     m_movingPlacements.clear();
     m_staticPlacements = std::make_shared<const StaticPlacements>();
@@ -603,6 +1085,53 @@ void WorldScene::clear() {
 
 bool WorldScene::moving(usize object) const {
     return object < m_placements.size() && m_placements[object].moving;
+}
+
+std::optional<usize> WorldScene::sortedGround(const Vec3& place, const CameraFrame& camera,
+                                              f32 presentationAlpha) const {
+    std::optional<usize> ground;
+    f32 groundHeight = std::numeric_limits<f32>::lowest();
+    // `at` is the place in the face's space, which `toLevel` maps back.
+    const auto consider = [&](const GroundFace& face, const Vec3& at, const Mat4& toLevel) {
+        const auto& [a, b, c] = face.corners;
+        const auto height = heightAt(a, b, c, at);
+        if (!height) {
+            return;
+        }
+        const f32 y = (toLevel * Vec4{at.x, *height, at.z, 1.0f}).y;
+        if (y <= place.y + kGroundSlack && y >= place.y - kGroundReach && y > groundHeight) {
+            ground = face.unit;
+            groundHeight = y;
+        }
+    };
+    const auto found = m_groundCells.find(faceCellKey(faceCell(place.x), faceCell(place.z)));
+    if (found != m_groundCells.end()) {
+        for (const u32 face : found->second) {
+            consider(m_groundFaces[face], place, Mat4{1.0f});
+        }
+    }
+    for (const MovingGround& moving : m_movingGrounds) {
+        const Mat4& world = presentedWorldOf(m_units[moving.unit].object, presentationAlpha);
+        const Vec3 centre{world * Vec4{moving.centre, 1.0f}};
+        const f32 scale = std::max({glm::length(Vec3{world[0]}), glm::length(Vec3{world[1]}),
+                                    glm::length(Vec3{world[2]})});
+        if (glm::distance(Vec2{centre.x, centre.z}, Vec2{place.x, place.z}) >
+            moving.radius * scale) {
+            continue;
+        }
+        const Vec3 local{glm::inverse(world) * Vec4{place, 1.0f}};
+        for (usize face = moving.first; face < moving.first + moving.count; ++face) {
+            consider(m_groundFaces[face], local, world);
+        }
+    }
+    if (!ground) {
+        return std::nullopt;
+    }
+    const Unit& unit = m_units[*ground];
+    if (!unit.deferred(drawnOpacity(unit, camera, presentationAlpha))) {
+        return std::nullopt;
+    }
+    return ground;
 }
 
 void WorldScene::capturePresentation() {
@@ -1056,37 +1585,45 @@ void WorldScene::drawOpaque(RenderDevice& device, const Mat4& clip, const Camera
             drawUnit(device, unit, clip, camera, true, true, presentationAlpha, textureFrameOffset);
         }
     }
+    // Whatever the original draws at once joins the solids, cutouts included; only the
+    // units it defers wait, the veils for the figures, and the glows add themselves after
+    // everything. The solids without a translucent texture come first, in any order, since
+    // the depth test sorts them; then those with one, each over what lies behind it.
     usize next = 0;
     while (next < m_batches.size() && !m_batches[next].additive) {
-        if (!m_batches[next].veil) {
+        if (!m_batches[next].translucent) {
             drawBatch(device, m_batches[next], clip, textureFrameOffset);
         }
         ++next;
     }
-    // Whatever the original draws at once joins the solids, cutouts included; only the
-    // units it defers wait, the veils for the figures, and the glows add themselves after
-    // everything.
     for (const Unit& unit : m_units) {
-        if (!unit.background && !unit.deferred(drawnOpacity(unit, camera, presentationAlpha)) &&
-            !unit.veil) {
+        if (!unit.background && !unit.translucent &&
+            !unit.deferred(drawnOpacity(unit, camera, presentationAlpha))) {
             drawUnit(device, unit, clip, camera, true, false, presentationAlpha,
                      textureFrameOffset);
         }
     }
+    drawTranslucent(device, clip, camera, false, presentationAlpha, textureFrameOffset);
 }
 
 void WorldScene::drawVeils(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
                            f32 presentationAlpha, std::optional<f32> textureFrameOffset) const {
-    usize next = 0;
-    while (next < m_batches.size() && !m_batches[next].additive) {
-        if (m_batches[next].veil) {
-            drawBatch(device, m_batches[next], clip, textureFrameOffset);
+    drawTranslucent(device, clip, camera, true, presentationAlpha, textureFrameOffset);
+}
+
+void WorldScene::drawTranslucent(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
+                                 bool veils, f32 presentationAlpha,
+                                 std::optional<f32> textureFrameOffset) const {
+    for (const WalkStep& step : m_translucentWalk) {
+        if (!step.unit) {
+            if (m_batches[step.index].veil == veils) {
+                drawBatch(device, m_batches[step.index], clip, textureFrameOffset);
+            }
+            continue;
         }
-        ++next;
-    }
-    for (const Unit& unit : m_units) {
-        if (!unit.background && !unit.deferred(drawnOpacity(unit, camera, presentationAlpha)) &&
-            unit.veil) {
+        const Unit& unit = m_units[step.index];
+        if (unit.veil == veils && !unit.background &&
+            !unit.deferred(drawnOpacity(unit, camera, presentationAlpha))) {
             drawUnit(device, unit, clip, camera, true, false, presentationAlpha,
                      textureFrameOffset);
         }
@@ -1094,7 +1631,9 @@ void WorldScene::drawVeils(RenderDevice& device, const Mat4& clip, const CameraF
 }
 
 void WorldScene::drawDeferred(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
-                              f32 presentationAlpha, std::optional<f32> textureFrameOffset) const {
+                              f32 presentationAlpha, std::optional<f32> textureFrameOffset,
+                              std::span<const usize> guests,
+                              const std::function<void(usize)>& drawGuest) const {
     const Vec3& eye = camera.position;
     std::fill(m_worldValid.begin(), m_worldValid.end(), u8{0});
     std::fill(m_presentedValid.begin(), m_presentedValid.end(), u8{0});
@@ -1104,9 +1643,11 @@ void WorldScene::drawDeferred(RenderDevice& device, const Mat4& clip, const Came
     }
     // Larger view depths draw first. Negative authored biases defer overlays until after
     // ordinary translucent surfaces; depth testing still occludes them behind solid walls.
-    m_order.resize(m_units.size());
-    std::vector<f32> keys(m_units.size());
-    for (usize i = 0; i < m_units.size(); ++i) {
+    // A guest takes its ground's key and follows the units in the list, so it comes right after.
+    const usize units = m_units.size();
+    m_order.resize(units + guests.size());
+    std::vector<f32> keys(m_order.size());
+    for (usize i = 0; i < units; ++i) {
         m_order[i] = i;
         const Vec3 origin{presentedWorldOf(m_units[i].object, presentationAlpha)[3]};
         const Unit& unit = m_units[i];
@@ -1115,9 +1656,20 @@ void WorldScene::drawDeferred(RenderDevice& device, const Mat4& clip, const Came
         const f32 depth = glm::dot(origin - eye, camera.forward);
         keys[i] = nearFade ? depth * unit.distanceSortScale : depth + unit.sortBias;
     }
+    for (usize guest = 0; guest < guests.size(); ++guest) {
+        m_order[units + guest] = units + guest;
+        keys[units + guest] =
+            guests[guest] < units ? keys[guests[guest]] : std::numeric_limits<f32>::max();
+    }
     std::stable_sort(m_order.begin(), m_order.end(),
                      [&](usize a, usize b) { return keys[a] > keys[b]; });
     for (const usize i : m_order) {
+        if (i >= units) {
+            if (drawGuest) {
+                drawGuest(i - units);
+            }
+            continue;
+        }
         const Unit& unit = m_units[i];
         if (!unit.background) {
             drawUnit(device, unit, clip, camera,

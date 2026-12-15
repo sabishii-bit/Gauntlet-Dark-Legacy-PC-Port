@@ -55,6 +55,7 @@ TextureSet TextureSet::fromDecoded(std::vector<TextureSetEntry> entries,
     }
     result.m_entries = std::move(entries);
     result.m_images = std::move(images);
+    result.m_texelAlpha.resize(result.m_entries.size());
     result.m_textures.resize(result.m_entries.size());
     result.m_silhouettes.resize(result.m_entries.size());
     result.m_silhouetteKnown.assign(result.m_entries.size(), true);
@@ -67,6 +68,7 @@ bool TextureSet::load(const std::filesystem::path& directory) {
     m_entries.clear();
     m_byName.clear();
     m_images.clear();
+    m_texelAlpha.clear();
     m_textures.clear();
     m_silhouettes.clear();
     m_silhouetteKnown.clear();
@@ -123,6 +125,7 @@ bool TextureSet::load(const std::filesystem::path& directory) {
     }
 
     m_images.resize(m_entries.size());
+    m_texelAlpha.resize(m_entries.size());
     m_textures.resize(m_entries.size());
     return !m_entries.empty();
 }
@@ -168,6 +171,15 @@ const Image& TextureSet::image(u32 index) {
         }
     }
     return image;
+}
+
+const TexelAlpha& TextureSet::texelAlpha(u32 index) {
+    GDL_VERIFY(index < m_entries.size(), "texture index out of range");
+    std::optional<TexelAlpha>& counts = m_texelAlpha[index];
+    if (!counts) {
+        counts = image(index).texelAlpha(DrawState::kTranslucentAlphaFloor);
+    }
+    return *counts;
 }
 
 const Texture& TextureSet::texture(RenderDevice& device, u32 index) {
@@ -287,6 +299,7 @@ bool TextureSet::loadNative(const std::filesystem::path& directory,
             m_byName.try_emplace(entry.name, i);
         }
         m_images.resize(m_entries.size());
+        m_texelAlpha.resize(m_entries.size());
         m_textures.resize(m_entries.size());
         return !m_entries.empty();
     } catch (const std::exception& e) {
