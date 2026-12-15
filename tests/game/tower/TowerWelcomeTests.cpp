@@ -23,6 +23,7 @@
 #include "game/characters/CharacterSave.h"
 #include "game/characters/Party.h"
 #include "game/characters/Relics.h"
+#include "game/config/GameConfig.h"
 #include "game/hud/LevelMessages.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/LevelTriggers.h"
@@ -39,8 +40,9 @@ using namespace gdl::game;
 
 /** GarmMessage's scale in the table below, unlike the welcome's. */
 constexpr f32 kGarmScale = 2.0f;
-/** The game's own words for Sumner's gateways in the table below. */
-constexpr std::string_view kGatewayPage = "G\nGG\nA";
+/** The pages of Sumner's word of his gateways in the table below; a fourth, past the gap,
+ * is never shown. */
+constexpr std::array<std::string_view, 2> kGatewayPages{"G\nGG\nA", "GA"};
 
 /** The tower's arrival scrolls in a table of their own, with the art to show them (no burn
  * frames, so a scroll read through closes at once), and the game's text for the gateways. */
@@ -69,8 +71,9 @@ struct ArrivalScrolls {
         writeTextFile(root / "text/scroll_e.json", R"({"fonts": ["font32"], "messages": [
             {"name": "WELCOMEMESSAGE", "font": 0, "scale": 1, "lines": ["A", "AA"]},
             {"name": "GARMMESSAGE", "font": 0, "scale": 2, "lines": ["G", "GG"]}], "lists": []})");
-        writeTextFile(root / "strings/en.json",
-                      R"({"gateway.announcement": "G\nGG\nA", "scroll.pressButton": "A"})");
+        writeTextFile(root / "strings/en.json", R"({"gateway.announcement.1": "G\nGG\nA",
+            "gateway.announcement.2": "GA", "gateway.announcement.4": "AAA",
+            "scroll.pressButton": "A"})");
         messages.load(device, textures, root, nullptr);
         REQUIRE(strings.load(root / "strings", "en"));
     }
@@ -86,12 +89,13 @@ struct ArrivalScrolls {
     TowerWelcome::Due close(TowerWelcome& welcome) {
         return welcome.scrollClosed(device, messages, &strings, world.layout(), sumner);
     }
-    /** Whether the scroll up is the gateways' page, at GarmMessage's scale. */
-    bool showsGateways() const {
+    /** Whether the scroll up is the gateways' page `page`, at GarmMessage's scale. */
+    bool showsGateways(usize page = 0) const {
         const ScrollBox& scroll = messages.scroll();
-        return scroll.active() && !shown() && scroll.pageCount() == 1 &&
-               scroll.lines() == ScrollBox::splitLines(kGatewayPage) &&
-               scroll.area() == scroll.layout(kGatewayPage, kGarmScale, "A").area;
+        return scroll.active() && !shown() && scroll.pageCount() == kGatewayPages.size() &&
+               scroll.page() == page &&
+               scroll.lines() == ScrollBox::splitLines(kGatewayPages.at(page)) &&
+               scroll.area() == scroll.layout(kGatewayPages.at(page), kGarmScale, "A").area;
     }
     /** Turns every page as soon as it may be turned. */
     void readThrough() {
@@ -165,7 +169,7 @@ TEST_CASE("no other level beaten brings a scroll, and a new party's welcome goes
     CHECK_FALSE(f.messages.active());
 }
 
-TEST_CASE("a party owed word of the gateways arrives to its one page, drawn as GarmMessage is",
+TEST_CASE("a party owed word of the gateways arrives to its pages, drawn as GarmMessage is",
           "[game][screens][welcome][gateways]") {
     ArrivalScrolls f;
     REQUIRE(f.messages.text().ready());
@@ -177,9 +181,13 @@ TEST_CASE("a party owed word of the gateways arrives to its one page, drawn as G
     // The game's own words, none of the rom's messages, at GarmMessage's scale.
     CHECK(f.showsGateways());
     CHECK_FALSE(f.messages.scroll().area() ==
-                f.messages.scroll().layout(kGatewayPage, 1.0f, "A").area);
+                f.messages.scroll().layout(kGatewayPages[0], 1.0f, "A").area);
     CHECK(welcome.due() == TowerWelcome::Due::Nothing);
     CHECK(welcome.intro() == TowerWelcome::Intro::None);
+    // Its next page follows once the first takes a button, sized to its own lines.
+    f.messages.step(ScrollBox::kHoldTicks, 0);
+    f.messages.step(1, 1);
+    CHECK(f.showsGateways(1));
     // Read through, nothing follows it, no cut and no other scroll; it is shown once an arrival.
     f.readThrough();
     REQUIRE_FALSE(f.messages.active());
@@ -261,6 +269,20 @@ TEST_CASE("word of the gateways that cannot be shown waits for a later arrival",
     }
 }
 
+TEST_CASE("Sumner's word of his gateways is its pages numbered from one without a gap",
+          "[game][screens][welcome][gateways]") {
+    const ArrivalScrolls f;
+    CHECK(TowerWelcome::gatewayPages(&f.strings) ==
+          std::vector<std::string>(kGatewayPages.begin(), kGatewayPages.end()));
+    CHECK(TowerWelcome::gatewayPages(nullptr).empty());
+    // A first page missing leaves nothing to show, whatever follows it.
+    StringTable later;
+    const auto root = test::scratchDirectory("tower-gateway-pages-later");
+    writeTextFile(root / "en.json", R"({"gateway.announcement.2": "GA"})");
+    REQUIRE(later.load(root, "en"));
+    CHECK(TowerWelcome::gatewayPages(&later).empty());
+}
+
 TEST_CASE("a party is owed word of the gateways while one of it has beaten Garm untold",
           "[game][screens][welcome][gateways]") {
     test::FixedGateways gateways;
@@ -336,27 +358,58 @@ TEST_CASE("Sumner's word of his gateways fits his scroll as GarmMessage's pages 
     const auto garm = messages.strings().find("GARMMESSAGE");
     REQUIRE(garm.has_value());
     const f32 scale = messages.strings().message(*garm).scale;
-    // One page of the user's words, every one of them kept, in lines the font draws whole
-    // within the scroll's room, on a scroll that stays on the screen.
+    // Three pages of the user's words, every one of them kept in its paragraph, in lines the
+    // font draws whole within the scroll's room, on scrolls that stay on the screen.
     const ScrollBox& scroll = messages.scroll();
-    CHECK(scroll.pageCount() == 1);
-    CHECK(scroll.lines().size() <= 9);
-    std::string words;
-    for (const std::string& line : scroll.lines()) {
-        CAPTURE(line);
-        CHECK(messages.text().measure(line, scale) <= ScrollBox::kMaxWidth - ScrollBox::kMargin);
-        for (const char c : line) {
-            CHECK((c == ' ' || messages.text().font()->glyph(static_cast<u8>(c)) != nullptr));
+    const std::vector<std::string> pages = TowerWelcome::gatewayPages(&strings);
+    REQUIRE(pages.size() == 3);
+    REQUIRE(scroll.pageCount() == pages.size());
+    const auto screenHeight = static_cast<f32>(DisplayConfig{}.virtualHeight);
+    std::vector<std::string> paragraphs;
+    for (usize page = 0; page < pages.size(); ++page) {
+        CAPTURE(page);
+        if (page > 0) {
+            messages.step(ScrollBox::kHoldTicks, 0);
+            messages.step(1, 1);
         }
-        words += words.empty() ? line : " " + line;
+        REQUIRE(scroll.page() == page);
+        CHECK(scroll.lines() == ScrollBox::splitLines(pages[page]));
+        CHECK(scroll.lines().size() <= 9);
+        CHECK(scroll.area() ==
+              scroll.layout(pages[page], scale, strings.get("scroll.pressButton")).area);
+        CHECK(scroll.area().y >= 0.0f);
+        CHECK(scroll.area().y + scroll.area().height <= screenHeight);
+        paragraphs.emplace_back(); // a page starts a paragraph, as a blank line does
+        for (const std::string& line : scroll.lines()) {
+            CAPTURE(line);
+            CHECK(messages.text().measure(line, scale) <=
+                  ScrollBox::kMaxWidth - ScrollBox::kMargin);
+            for (const char c : line) {
+                CHECK((c == ' ' || messages.text().font()->glyph(static_cast<u8>(c)) != nullptr));
+            }
+            if (line.empty()) {
+                paragraphs.emplace_back();
+            } else {
+                paragraphs.back() += paragraphs.back().empty() ? line : " " + line;
+            }
+        }
     }
-    CHECK(words == "Garm is no more! My old gateways have woken. Speak to me to travel through "
-                   "the Legacy of Legends.");
-    CHECK(scroll.area() == scroll
-                               .layout(strings.get(TowerWelcome::kGatewayScroll), scale,
-                                       strings.get("scroll.pressButton"))
-                               .area);
-    CHECK(scroll.area().y >= 0.0f);
+    // The paragraphs, one to a line.
+    std::string text;
+    for (const std::string& paragraph : paragraphs) {
+        text += paragraph + "\n";
+    }
+    CHECK(text == "Through the power of the Runestones, I have discovered two worlds remarkably "
+                  "similar to our own.\n"
+                  "In each of these worlds, my brother succeeded in finding the elusive "
+                  "thirteenth Runestone.\n"
+                  "Alas, even with all thirteen stones in his possession, Garm was unable to "
+                  "control the Demon Prince.\n"
+                  "Now, strengthened by the very power his counterpart lost in our world, Skorne "
+                  "threatens to bring these realms to ruin.\n"
+                  "I can use the Runestones to send you along the same path his power has "
+                  "traveled.\n"
+                  "Speak to me to traverse the realms of legends.\n");
 }
 
 TEST_CASE("Sumner's approach pad and the completed Temple window own different light rays",

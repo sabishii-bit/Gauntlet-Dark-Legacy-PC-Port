@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "engine/assets/StringTable.h"
 #include "engine/core/Log.h"
@@ -82,6 +84,20 @@ usize TowerWelcome::tellGateways(std::span<PlayerRuntime> players) {
     return told;
 }
 
+std::vector<std::string> TowerWelcome::gatewayPages(const StringTable* strings) {
+    std::vector<std::string> pages;
+    if (strings == nullptr) {
+        return pages;
+    }
+    for (usize page = 1;; ++page) {
+        const std::string id = std::format("{}.{}", kGatewayScroll, page);
+        if (!strings->has(id)) {
+            return pages;
+        }
+        pages.emplace_back(strings->get(id));
+    }
+}
+
 std::optional<s32> TowerWelcome::visitorOf(const LevelTriggers& triggers,
                                            std::span<const PlayerRuntime> players) {
     for (usize i = 0; i < triggers.size(); ++i) {
@@ -143,9 +159,9 @@ TowerWelcome::Due TowerWelcome::openDue(RenderDevice& device, LevelMessages& mes
             break;
         case Due::Gateways:
             // Drawn as GarmMessage is, the arrival's scroll before it.
-            if (strings != nullptr && strings->has(kGatewayScroll) &&
-                messages.openStyled(device, kGarmMessage,
-                                    {std::string(strings->get(kGatewayScroll))}, strings)) {
+            if (auto pages = gatewayPages(strings);
+                !pages.empty() &&
+                messages.openStyled(device, kGarmMessage, std::move(pages), strings)) {
                 return due;
             }
             log::warn("Tower: no scroll to tell of Sumner's gateways; a later arrival tells it");

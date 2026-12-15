@@ -1446,28 +1446,35 @@ TEST_CASE("back from beating Garm, Sumner tells the party once that his gateways
     tower.arrive(std::vector{PartyMember{0, garmBeaten("AB")}}, step);
     // The worlds past the gateways were looked for once, as the tower opened.
     CHECK(tower.gateways.asks == 1);
-    // The tick the party stands, his page unrolls, and the character has been told: as it is
-    // and as it came in, which a level given up goes back to.
+    // The tick the party stands, his first page unrolls, and the character has been told: as
+    // it is and as it came in, which a level given up goes back to.
     REQUIRE(tower.tellingGateways());
+    REQUIRE(scene.scroll().page() == 0);
+    const usize pages = scene.scroll().pageCount();
+    CHECK(pages == 3);
     CHECK(scene.party()[0].save.gatewaysAnnounced);
     CHECK(scene.runtime(0)->entrySave.gatewaysAnnounced);
-    // It holds everything as the original's message boxes do: the page takes no button for
+    // It holds everything as the original's message boxes do: each page takes no button for
     // its first fifteen ticks, and meanwhile nobody walks, pauses or joins.
     PlayScene::Inputs accept{};
     accept[0].menu.select = true;
-    scene.update(step, accept);
-    REQUIRE(tower.tellingGateways());
     PlayScene::Inputs walk{};
     walk[0].move = MoveInput{Vec2{0.0f, 1.0f}, 1.0f};
     const Vec3 position = scene.actor(0)->position();
-    for (s32 i = 0; i < 20; ++i) {
-        scene.update(step, walk);
+    for (usize page = 0; page < pages; ++page) {
+        CAPTURE(page);
+        scene.update(step, accept);
         REQUIRE(tower.tellingGateways());
-        REQUIRE(scene.actor(0)->position() == position);
-        REQUIRE_FALSE(scene.canPause(0));
-        REQUIRE_FALSE(scene.canJoin(1));
+        REQUIRE(scene.scroll().page() == page);
+        for (s32 i = 0; i < 20; ++i) {
+            scene.update(step, walk);
+            REQUIRE(tower.tellingGateways());
+            REQUIRE(scene.actor(0)->position() == position);
+            REQUIRE_FALSE(scene.canPause(0));
+            REQUIRE_FALSE(scene.canJoin(1));
+        }
+        scene.update(step, accept);
     }
-    scene.update(step, accept);
     // It burns away, and only then is the party free again.
     const PlayScene::Inputs still{};
     for (s32 i = 0; i < 300 && scene.scroll().active(); ++i) {

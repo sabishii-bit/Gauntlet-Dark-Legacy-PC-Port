@@ -4,6 +4,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -92,11 +93,14 @@ struct GatewayTower {
         }
         REQUIRE_FALSE(scene.spawning());
     }
-    /** Whether the scroll up is Sumner's one page about his gateways, as the English has it. */
+    /** Whether the scroll up is Sumner's word of his gateways, as the English has it, on
+     * whichever of its pages it shows. */
     bool tellingGateways() const {
-        return scene.scroll().active() && !scene.scrollLook() && scene.scroll().pageCount() == 1 &&
-               scene.scroll().lines() ==
-                   game::ScrollBox::splitLines(strings.get(game::TowerWelcome::kGatewayScroll));
+        const std::vector<std::string> pages = game::TowerWelcome::gatewayPages(&strings);
+        const game::ScrollBox& scroll = scene.scroll();
+        return scroll.active() && !scene.scrollLook() && !pages.empty() &&
+               scroll.pageCount() == pages.size() &&
+               scroll.lines() == game::ScrollBox::splitLines(pages[scroll.page()]);
     }
     /** Turns the scroll's pages as they take a button, until it has burnt away. */
     void readThrough(f64 step) {

@@ -2,7 +2,9 @@
 
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "engine/core/Types.h"
 #include "engine/render/RenderDevice.h"
@@ -22,7 +24,7 @@ namespace gdl::game {
  * The spot before Sumner that makes a visit, and the scrolls a party's arrival opens once it has
  * materialised, one after another: a new party's welcome (his scroll, then the cut to the
  * crystals while he gestures at them, the controls held meanwhile), the scroll for the level a
- * party comes back having beaten, and his word that his gateways have woken to a party owed it.
+ * party comes back having beaten, and his word of his gateways to a party owed it.
  * It borrows the world, the level's messages and his figure.
  */
 class TowerWelcome {
@@ -39,7 +41,7 @@ public:
     enum class Intro : u8 { None, Scroll, Crystal, Done };
     /** What the party's arrival opens, in this order: a new party's welcome, GarmMessage for a
      * party back from the Underworld's throne (do_players 0x80076B18-0x80076B94), then Sumner's
-     * word that his gateways have woken. The original's arrival tries its modal scrolls in turn,
+     * word of his gateways. The original's arrival tries its modal scrolls in turn,
      * once for a tower loaded afresh (0x80344AF8, armed by LoadTowerAndSelect at 0x80053C44 and
      * spent at 0x80076B9C); it welcomes only a party's first coming to the tower (0x800A3A90),
      * which follows no level and no Garm beaten, so the welcome comes alone. */
@@ -48,8 +50,12 @@ public:
     static constexpr u32 kCrystalCamera = 198; ///< the trigger camera the welcome cuts to
     static constexpr s32 kCrystalTicks = 300;  ///< fifty frames of six ticks
     static constexpr s32 kSumnerSpot = 240;    ///< the id of the trigger before him
-    /** The text id of Sumner's word that his gateways have woken, its one page. */
+    /** The text ids of Sumner's word of his gateways, this and a page number from 1. */
     static constexpr std::string_view kGatewayScroll = "gateway.announcement";
+
+    /** The pages of Sumner's word of his gateways in `strings`, as many as are numbered without
+     * a gap; none without the table. */
+    static std::vector<std::string> gatewayPages(const StringTable* strings);
 
     /** Readies what the arrival opens, from the welcome asked for, the level the party has just
      * beaten and whether it is owed word of the gateways; a welcome due hides the crystals until
@@ -60,7 +66,7 @@ public:
 
     /** A party is new to the tower while no class of any of its characters has experience. */
     static bool freshParty(std::span<const PartyMember> party);
-    /** Whether `party` is owed word that the gateways have woken: one of it has beaten Garm and
+    /** Whether `party` is owed word of the gateways: one of it has beaten Garm and
      * not been told, and one of the worlds `gateways` offers is usable. Those are looked for only
      * then, and never without the link, as online. */
     static bool owesGateways(std::span<const PartyMember> party, TowerGateways* gateways);
