@@ -1,4 +1,7 @@
 add_executable(tests
+    game/scenes/play/PlayEncounterMediatorTests.cpp
+    game/scenes/play/PlayMotionAdapterTests.cpp
+    game/scenes/play/PlayPickupMediatorTests.cpp
     game/scenes/play/PlayOutputMediatorTests.cpp
     game/scenes/play/PlayHudFacadeTests.cpp
     game/scenes/play/PlayConsoleFacadeTests.cpp

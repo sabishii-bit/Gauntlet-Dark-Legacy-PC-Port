@@ -569,6 +569,12 @@ add_library(game STATIC
     scenes/play/PlayHudFacade.cpp
     scenes/play/PlayConsoleFacade.h
     scenes/play/PlayConsoleFacade.cpp
+    scenes/play/PlayEncounterMediator.h
+    scenes/play/PlayEncounterMediator.cpp
+    scenes/play/PlayMotionAdapter.h
+    scenes/play/PlayMotionAdapter.cpp
+    scenes/play/PlayPickupMediator.h
+    scenes/play/PlayPickupMediator.cpp
     scenes/PlayScene.cpp
     scenes/PlaySceneImported.cpp
     scenes/PlaySceneGateways.cpp
