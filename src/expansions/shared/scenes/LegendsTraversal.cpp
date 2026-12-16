@@ -5,24 +5,20 @@
 #include <utility>
 
 #include "engine/core/Error.h"
+#include "engine/core/Types.h"
 
 #include "game/players/CursorAim.h"
+#include "game/players/SceneryStepAdapter.h"
 
 namespace gdl::game {
 namespace {
 constexpr f32 kStartProbe = 12.0f;
-constexpr f32 kPositionLimit = 100'000.0f;
 constexpr f32 kNormalEpsilon = 0.0001f;
 constexpr f32 kLostMargin = 10.0f;
 constexpr usize kMaxTriangles = 1'000'000;
 constexpr u64 kMaxGridCells = 1'000'000;
 constexpr u64 kMaxCellReferences = 8'000'000;
-
-bool validPosition(const Vec3& point) {
-    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
-           glm::all(glm::lessThanEqual(glm::abs(point), Vec3{kPositionLimit}));
 }
-} // namespace
 
 void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const CharacterSave& save,
                             const ClassStats* stats,
@@ -35,21 +31,18 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
         throw FormatError("Legends traversal: collision budget exceeded");
     }
     triangles.reserve(map.collision.size());
-    // Only the N64 reader supplies this explicit authored-draw provenance.
-    // e0040958/e003faf4 select walls by native channel220; e003f58c does not
-    // impose GameCube's +/- .866 normal band. Keep steep authored wall faces
-    // (including Dagger Peak's statue underside) in the imported wall query.
+
     const bool n64 = std::ranges::any_of(
         map.objects, [](const auto& object) { return object.hasNativeDrawState; });
-    Vec3 low{kPositionLimit};
-    Vec3 high{-kPositionLimit};
+    Vec3 low{SceneryStepAdapter::kPositionLimit};
+    Vec3 high{-SceneryStepAdapter::kPositionLimit};
     for (const auto& source : map.collision) {
-        if (!validPosition(source.normal) || glm::length(source.normal) < kNormalEpsilon ||
-            source.owner < -1) {
+        if (!SceneryStepAdapter::validPosition(source.normal) ||
+            glm::length(source.normal) < kNormalEpsilon || source.owner < -1) {
             throw FormatError("Legends traversal: invalid collision normal or owner");
         }
         for (const auto& vertex : source.vertices) {
-            if (!validPosition(vertex)) {
+            if (!SceneryStepAdapter::validPosition(vertex)) {
                 throw FormatError("Legends traversal: invalid collision vertex");
             }
         }
@@ -61,17 +54,13 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
             low = glm::min(low, vertex);
             high = glm::max(high, vertex);
         }
-        // These are the port's query channels, not an interpretation of native flags.
+
         u32 queries = (source.floor ? 4U : 0U) | (source.wall ? 2U : 0U);
         if (n64 && source.wall) {
-            // Native projectile collision (e0077738 -> e0040238) requests
-            // CTRI channels 0x30, not the body's 0x220. Channel 0x200 bounds
-            // ravines without stopping shots. Translate it to the engine's
-            // body-only fence channel instead of an ordinary solid wall.
             if ((source.flags & 0x220U) == 0x200U) {
                 queries = (queries & ~2U) | 0x100U;
             }
-            queries |= 0x40U; // common unfiltered-surface semantic, not copied native flags
+            queries |= 0x40U;
         }
         if (source.floor && normal.y >= WorldCollision::kFloorNormalY && normal.y < 0.999f) {
             queries |= PlayerActor::kSlopedFloor;
@@ -92,8 +81,7 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
         const auto& v = triangle.vertices;
         const Vec3 minimum = glm::min(glm::min(v[0], v[1]), v[2]);
         const Vec3 maximum = glm::max(glm::max(v[0], v[1]), v[2]);
-        // Indexing includes both end cells. Two extra cells conservatively cover
-        // the grid origin's fractional offset without duplicating index internals.
+
         const u64 width =
             static_cast<u64>(std::ceil((maximum.x - minimum.x) / WorldCollision::kCellSize)) + 2;
         const u64 depth =
@@ -124,7 +112,8 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
     f32 facing = 0;
     bool authored = false;
     const auto stand = [&](const formats::LegendsMapStart& marker) {
-        if (!validPosition(marker.position) || !std::isfinite(marker.facingRadians)) {
+        if (!SceneryStepAdapter::validPosition(marker.position) ||
+            !std::isfinite(marker.facingRadians)) {
             throw FormatError("Legends traversal: invalid start marker");
         }
         if (const auto point = standingPoint(marker.position)) {
@@ -142,8 +131,6 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
         }
     }
     if (!start) {
-        // Some native maps only receive returning players. Until those destination rules
-        // are implemented, an explicit exploration fallback uses a real collision face.
         for (const auto& triangle : map.collision) {
             if (!triangle.floor || triangle.normal.y < WorldCollision::kFloorNormalY) {
                 continue;
@@ -173,7 +160,8 @@ void LegendsTraversal::step(const MoveInput& input, f32 cameraYaw, f32 seconds,
         return;
     }
     MoveInput move = input;
-    const bool aiming = aim && validPosition(*aim) && glm::length(*aim) > kNormalEpsilon;
+    const bool aiming =
+        aim && SceneryStepAdapter::validPosition(*aim) && glm::length(*aim) > kNormalEpsilon;
     if (aiming) {
         const Vec3 target = m_actor.position() + *aim;
         m_actor.faceToward(target);
@@ -188,11 +176,7 @@ void LegendsTraversal::step(const MoveInput& input, f32 cameraYaw, f32 seconds,
                             m_actor.position().z - before.position().z};
     const Vec2 requested{m_actor.stepAim().x - before.position().x,
                          m_actor.stepAim().z - before.position().z};
-    // The shared GameCube slide response uses a wall's plane normal even at a
-    // finite triangle edge. On imported low walls this can push a sphere farther
-    // backwards than its intended step. Exploration has no external pushes:
-    // conservatively refuse that step instead of oscillating across the edge.
-    // Keep this adapter guard separate from the retail movement implementation.
+
     constexpr f32 kMargin = 0.001f;
     if (glm::length(displacement) > glm::length(requested) + kMargin ||
         glm::dot(displacement, requested) < -kMargin * glm::length(requested)) {
@@ -202,7 +186,7 @@ void LegendsTraversal::step(const MoveInput& input, f32 cameraYaw, f32 seconds,
         m_actor.update({}, cameraYaw, seconds, &m_collision, 1.0f, true);
     }
     m_actor.fall(seconds, m_collision);
-    if (!validPosition(m_actor.position()) ||
+    if (!SceneryStepAdapter::validPosition(m_actor.position()) ||
         m_actor.position().y < m_collision.lowest() - kLostMargin) {
         m_actor.place(m_start);
         m_actor.settle(m_collision);
@@ -211,76 +195,6 @@ void LegendsTraversal::step(const MoveInput& input, f32 cameraYaw, f32 seconds,
 
 bool LegendsTraversal::correctSceneryStep(const PlayerActor& before, const Vec3& correctedPosition,
                                           f32 seconds) {
-    return correctImportedSceneryStep(m_actor, before, m_collision, correctedPosition, seconds);
+    return SceneryStepAdapter::apply(m_actor, before, m_collision, correctedPosition, seconds);
 }
-
-bool correctImportedSceneryStep(PlayerActor& actor, const PlayerActor& before,
-                                const WorldCollision& collision, const Vec3& correctedPosition,
-                                f32 seconds) {
-    constexpr f32 kMargin = 0.001f;
-    const f32 facing = actor.yaw();
-    const auto refuse = [&] {
-        CharacterSave save = std::move(actor.save());
-        actor = before;
-        actor.save() = std::move(save);
-        if (std::isfinite(facing)) {
-            actor.turnTo(facing);
-        }
-        return false;
-    };
-    if (!validPosition(correctedPosition) || !std::isfinite(seconds) || seconds <= 0 ||
-        seconds > 0.1f || !std::isfinite(facing) ||
-        std::abs(correctedPosition.y - actor.position().y) > kMargin) {
-        return refuse();
-    }
-    const Vec2 offset{correctedPosition.x - before.position().x,
-                      correctedPosition.z - before.position().z};
-    const Vec2 original{actor.position().x - before.position().x,
-                        actor.position().z - before.position().z};
-    const f32 distance = glm::length(offset);
-    if (distance > glm::length(original) + kMargin) {
-        return refuse();
-    }
-    const Vec3 centre = before.followPoint() + Vec3{0, PlayerActor::kWallSphereLift, 0};
-    const Vec3 horizontal{offset.x, 0, offset.y};
-    // A second slide along a static wall could put the body back inside the
-    // door. Refuse instead of composing two competing collision responses.
-    if (collision.sweepSphere(centre, centre + horizontal, before.reach())) {
-        return refuse();
-    }
-    PlayerActor candidate = before;
-    candidate.save() = actor.save();
-    candidate.clearWallContacts();
-    candidate.turnTo(facing);
-    // Reuse PlayerActor's complete floor/step/ledge rules, including its rise
-    // scaling and bounded descent. update() also records the corrected moving
-    // state without retaining the previous frame's animation intent.
-    if (distance > 0) {
-        const f32 pace = candidate.speed();
-        if (!std::isfinite(pace) || pace <= 0) {
-            return refuse();
-        }
-        const f32 scale = distance / (pace * seconds);
-        if (!std::isfinite(scale)) {
-            return refuse();
-        }
-        candidate.update({offset / distance, 1}, 0, seconds, &collision, scale, true);
-    } else {
-        candidate.update({}, 0, seconds, &collision, 1, true);
-    }
-    const Vec2 reached{candidate.position().x, candidate.position().z};
-    if (glm::distance(reached, Vec2{correctedPosition.x, correctedPosition.z}) > kMargin) {
-        return refuse();
-    }
-    candidate.fall(seconds, collision);
-    const Vec3 endCentre = candidate.followPoint() + Vec3{0, PlayerActor::kWallSphereLift, 0};
-    if (!validPosition(candidate.position()) ||
-        collision.sweepSphere(centre, endCentre, candidate.reach()) ||
-        glm::distance(collision.resolveSphere(endCentre, candidate.reach()), endCentre) > kMargin) {
-        return refuse();
-    }
-    actor = std::move(candidate);
-    return true;
 }
-
-} // namespace gdl::game
