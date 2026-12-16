@@ -1,26 +1,37 @@
 #pragma once
+#include <array>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "engine/assets/BitmapFont.h"
 #include "engine/assets/MessageTable.h"
+#include "engine/assets/ShopCatalog.h"
 #include "engine/assets/SoundSet.h"
 #include "engine/assets/TextureSet.h"
 #include "engine/ui/Canvas.h"
 #include "engine/ui/TextPainter.h"
 
 #include "game/audio/SpeechTiming.h"
+#include "game/characters/ClassData.h"
 #include "game/characters/Party.h"
 #include "game/context/GameServices.h"
 #include "game/hud/StatusBox.h"
+#include "game/party/PlayInput.h"
 #include "game/shop/ShopLook.h"
 #include "game/shop/ShopSession.h"
 #include "game/shop/ShopSounds.h"
 #include "game/widgets/PointerTargets.h"
 
 namespace gdl::game {
+/** A purchase or sale a seat made on the live screen, as the order that makes it in the room. */
+struct LiveShopTrade {
+    s32 seat = 0;
+    ShopOrder order;
+    bool operator==(const LiveShopTrade&) const = default;
+};
 /** Presentation and sound for the tally/shop; ShopSession owns transactions and flow. The
  * screen is drawn in Dark Legacy's own look, or in the look the settings choose among those
  * the services' ShopStyles offer: that one draws every frame until it throws, when it is let
@@ -44,6 +55,25 @@ public:
     bool open(RenderDevice&, const GameServices&&, std::span<const PartyMember>,
               std::span<const LevelResults>, const std::array<s32, 3>&, std::string_view,
               ShopVisit = ShopVisit::Level, bool = false, std::string_view = {}) = delete;
+    /** Opens the online Tower's shop screen with no visit yet, for this machine's `local`
+     * members by seat and the room's `catalog`: all a visit draws or plays is loaded now. */
+    bool openLive(RenderDevice& device, const GameServices& services,
+                  std::span<const PartyMember> local, ShopCatalog catalog,
+                  std::string_view levelName);
+    bool openLive(RenderDevice&, const GameServices&&, std::span<const PartyMember>, ShopCatalog,
+                  std::string_view) = delete;
+    /** Starts a visit of the live screen, a fallen member's lane done from the start and each
+     * seat read from input slot `inputSlots[seat]`. */
+    bool beginVisit(std::span<const PartyMember> members, const std::array<s32, 4>& inputSlots);
+    void followLive(s32 seat, const CharacterSave& save);
+    /** The purchases and sales of the visit's updates since last taken. */
+    std::vector<LiveShopTrade> takeLiveTrades();
+    /** Ends the visit and what it plays; the screen stays open for the next. */
+    void endVisit();
+    /** Between visits, opens the look the settings choose once they choose another. */
+    void settleLook();
+    bool visiting() const { return m_visiting; }
+    SoundHandle music() const { return m_music; }
     void close();
     bool isOpen() const { return m_open; }
     /** True once every lane is done and its effects' simulation-time durations have elapsed. */
@@ -87,6 +117,7 @@ private:
         SoundHandle handle = kNoSound;
         SpeechTiming timing;
     };
+    static constexpr std::array<s32, 4> kOwnInputSlots{0, 1, 2, 3};
     using PointerAction = ShopPointerAction;
     using ShopControl = ShopPointerControl;
     /** The part of the screen `lane`'s controls answer in: in Dark Legacy's look its column
@@ -103,6 +134,16 @@ private:
     private:
         AfterLevelScene& m_scene;
     };
+    bool loadBanks(const GameServices& services, ClassDataSet& classes);
+    void predecode(const ShopCatalog& catalog, std::span<const PartyMember> members);
+    void resetScroll();
+    void loadCommon();
+    void loadMusicBank(std::string_view levelName);
+    void startMusic();
+    void stopScreenSounds();
+    void releaseLookSounds();
+    ShopSoundsSetup liveSetup() const;
+    void noteLiveTrades();
     /** Opens the look the settings choose, if an expansion offers it, and what its own game
      * is heard saying when audio is on. */
     void openLook(const ShopSoundsSetup& setup);
@@ -196,5 +237,15 @@ private:
     std::vector<SoundHandle> m_outputEffects; ///< stopped before their borrowed banks are replaced
     std::vector<std::string> m_lastSounds;
     bool m_cuesHeard = true;
+    std::array<s32, 4> m_inputSlots = kOwnInputSlots;
+    std::optional<u32> m_musicCue;
+    bool m_live = false;
+    bool m_visiting = false;
+    ClassDataSet m_classes;
+    ShopCatalog m_liveCatalog;
+    std::string m_liveLevelName;
+    std::vector<PartyMember> m_liveMembers;
+    std::string m_lookTried;
+    std::vector<LiveShopTrade> m_liveTrades;
 };
 } // namespace gdl::game

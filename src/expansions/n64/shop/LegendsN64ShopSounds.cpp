@@ -95,6 +95,9 @@ bool LegendsN64ShopSounds::open(const std::filesystem::path& nativeRoot,
 
 void LegendsN64ShopSounds::startSong(SoundPlayer& output) {
     if (m_song != nullptr && m_songHandle == kNoSound) {
+        if (std::exchange(m_songPlayed, true)) {
+            m_song->rewind();
+        }
         m_songHandle = output.playStream(m_song, true, 1.0f, SoundCategory::Music);
     }
 }
@@ -307,6 +310,13 @@ void LegendsN64ShopSounds::stop(SoundPlayer& output) {
     m_songHandle = kNoSound;
     m_sting.reset();
     m_words.clear();
+}
+
+void LegendsN64ShopSounds::endVisit(SoundPlayer& output) {
+    stop(output);
+    m_tallied = false;
+    m_closed = false;
+    m_entryLevels = {};
 }
 
 } // namespace gdl::game

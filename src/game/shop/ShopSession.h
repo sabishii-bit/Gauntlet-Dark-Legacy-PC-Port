@@ -90,6 +90,8 @@ public:
     bool focus(s32 player, usize row);
     /** Ends a lane at once for a player who is no longer there. */
     void abandon(s32 player);
+    /** Shows `save` in `player`'s lane, its place in the visit kept. */
+    void follow(s32 player, const CharacterSave& save);
     bool finished() const;
     const std::vector<ShopLane>& lanes() const { return m_lanes; }
     const ShopCatalog& catalog() const { return m_catalog; }

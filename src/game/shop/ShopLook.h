@@ -1,10 +1,8 @@
 #pragma once
 
-#include <array>
 #include <memory>
 #include <optional>
 #include <span>
-#include <string>
 #include <string_view>
 
 #include "engine/core/Types.h"
@@ -92,6 +90,9 @@ public:
      * them: a trade this peer presses for the seat meanwhile is dropped, as the look's own game
      * ignores a seat's presses while its list moves. */
     virtual bool rowsMoving(s32 /*seat*/) const noexcept { return false; }
+    /** A new visit of a screen kept open (the online Tower's shop): what the look keeps of the
+     * last visit starts over. */
+    virtual void beginVisit() {}
 };
 
 /** The looks besides Dark Legacy's that the optional expansions offer for the results and

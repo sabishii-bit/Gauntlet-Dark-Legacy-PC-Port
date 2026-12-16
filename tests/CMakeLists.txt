@@ -212,6 +212,7 @@ add_executable(tests
     formats/ShopWadTests.cpp
     game/shop/ShopTests.cpp
     game/scenes/AfterLevelDrawPinTests.cpp
+    game/scenes/AfterLevelLiveScreenTests.cpp
     game/scenes/AfterLevelLookTests.cpp
     game/scenes/AfterLevelSceneTests.cpp
     game/hud/AutoSaveIconTests.cpp
@@ -1061,6 +1062,7 @@ if(GDL_ENABLE_NETPLAY)
         game/rollback/LockstepInputsTests.cpp game/rollback/LockstepInputs.cpp game/rollback/MatchLockstepTests.cpp
         game/netplay/MatchSessionTests.cpp game/netplay/ShopSyncTests.cpp game/shop/ShopTests.cpp
         game/scenes/AfterLevelDrawPinTests.cpp
+    game/scenes/AfterLevelLiveScreenTests.cpp
     game/scenes/AfterLevelLookTests.cpp
     game/scenes/AfterLevelSceneTests.cpp
         game/online/NativeRollbackLifecycleTests.cpp game/online/NativePlaySetupTests.cpp

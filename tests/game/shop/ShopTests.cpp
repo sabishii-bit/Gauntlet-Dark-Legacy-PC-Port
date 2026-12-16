@@ -455,6 +455,49 @@ TEST_CASE("tower shop starts shopping without tallying a fictitious level", "[sh
     REQUIRE(session.party()[0].save.experience() == party[0].save.experience());
 }
 
+TEST_CASE("a tower shop lane follows the save it is shown and keeps its place in the visit",
+          "[shop][tower-shop]") {
+    ShopSession session;
+    auto standing = shopper();
+    standing.progress().experience = levelExperience(3);
+    auto fallen = shopper();
+    fallen.gold = 100;
+    const std::array<PartyMember, 2> party{{{1, standing}, {2, fallen, std::nullopt, true}}};
+    session.start(party, {}, {}, classes(), catalog(), ShopVisit::Shop);
+    REQUIRE(session.lanes()[0].phase == ShopPhase::Shopping);
+    CHECK(session.lanes()[1].phase == ShopPhase::Done);
+    CHECK(session.lanes()[0].entryLevel == 3);
+    CHECK(session.lanes()[0].statsValues(true) == session.lanes()[0].statsValues(false));
+    ShopSession::Inputs inputs{};
+    inputs[1].down = true;
+    session.update(0, inputs);
+    inputs = {};
+    inputs[1].select = true;
+    session.update(0, inputs);
+    const ShopLane before = session.lanes()[0];
+    REQUIRE(before.cursor == 1);
+    REQUIRE(before.flashTicks == ShopLane::kFlashTicks);
+
+    auto shown = standing;
+    shown.gold = 1234;
+    shown.progress().inventory.addKeys(3);
+    shown.progress().experience = levelExperience(5);
+    session.follow(1, shown);
+    const ShopLane& after = session.lanes()[0];
+    CHECK(after.member.save.gold == 1234);
+    CHECK(after.member.save.progress().inventory.keys == 3);
+    CHECK(after.phase == ShopPhase::Shopping);
+    CHECK(after.cursor == before.cursor);
+    CHECK(after.flashRow == before.flashRow);
+    CHECK(after.flashTicks == before.flashTicks);
+    CHECK(after.entryLevel == before.entryLevel);
+    CHECK(after.entryStats.values == before.entryStats.values);
+    CHECK(after.statsValues(true) == before.statsValues(true));
+    CHECK(after.statsValues(false) != before.statsValues(false));
+    session.follow(3, shown);
+    CHECK(session.lanes()[1].member.save.gold == 100);
+}
+
 TEST_CASE("seeded shop visits reproduce native lane-order potion choices independently",
           "[shop][shop-random]") {
     const u32 seed = GENERATE(0U, 5489U, 0xffffffffU);

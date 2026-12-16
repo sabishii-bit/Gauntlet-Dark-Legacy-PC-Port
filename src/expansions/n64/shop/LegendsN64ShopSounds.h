@@ -84,6 +84,7 @@ public:
      * `levelGained` only plays it. */
     void update(SoundPlayer& output, const ShopSession& session, bool heard) override;
     void stop(SoundPlayer& output) override;
+    void endVisit(SoundPlayer& output) override;
     /** How many of its sounds it has rendered, each once, since it was last stopped. */
     usize renders() const { return (m_sting ? 1 : 0) + m_words.size(); }
 
@@ -112,6 +113,7 @@ private:
     LegendsSpeech m_speech;
     std::shared_ptr<StreamSource> m_song;
     SoundHandle m_songHandle = kNoSound;
+    bool m_songPlayed = false;
     ShopVisit m_visit = ShopVisit::Level;
     bool m_keepsWorldMusic = false;
     std::array<Count, 4> m_counts;

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <optional>
@@ -219,7 +220,8 @@ TEST_CASE("the N64 results are silent but for each seat's count, and a promotion
     ShopSession session;
     session.start(party, results, {100, 10, 100}, classes(), catalog());
     Sounds sounds;
-    REQUIRE(sounds.open(root, {.visit = ShopVisit::Level, .levelName = "G1", .party = party}));
+    REQUIRE(sounds.open(
+        root, {.visit = ShopVisit::Level, .levelName = "G1", .party = party, .worldGame = {}}));
     CHECK_FALSE(sounds.keepsWorldMusic());
     // No song while the tally counts, and no shared loop: each seat counts.
     CHECK(sounds.startMusic(output) == kNoSound);
@@ -276,7 +278,8 @@ TEST_CASE("an N64 seat's tally cut short by A ends without its sting",
     ShopSession session;
     session.start(party, results, {100, 10, 100}, classes(), catalog());
     Sounds sounds;
-    REQUIRE(sounds.open(root, {.visit = ShopVisit::Level, .levelName = "G1", .party = party}));
+    REQUIRE(sounds.open(
+        root, {.visit = ShopVisit::Level, .levelName = "G1", .party = party, .worldGame = {}}));
     sounds.update(output, session, true);
     REQUIRE(playing(mixer, output) == 1);
     ShopSession::Inputs inputs{};
@@ -313,7 +316,8 @@ TEST_CASE("the N64 tally ends with a sting and the Tower's song once every seat 
     ShopSession session;
     session.start(fallen, results, {100, 10, 100}, classes(), catalog());
     Sounds sounds;
-    REQUIRE(sounds.open(root, {.visit = ShopVisit::Level, .levelName = "G1", .party = fallen}));
+    REQUIRE(sounds.open(
+        root, {.visit = ShopVisit::Level, .levelName = "G1", .party = fallen, .worldGame = {}}));
     sounds.update(output, session, true);
     REQUIRE(playing(mixer, output) == 2);
     const auto leave = [&](s32 player) {
@@ -347,7 +351,8 @@ TEST_CASE("the N64 shop closes with a sting that outlives the screen",
     ShopSession session;
     session.start(party, {}, {100, 10, 100}, classes(), catalog(), ShopVisit::Shop);
     Sounds sounds;
-    REQUIRE(sounds.open(root, {.visit = ShopVisit::Shop, .levelName = "T1", .party = party}));
+    REQUIRE(sounds.open(
+        root, {.visit = ShopVisit::Shop, .levelName = "T1", .party = party, .worldGame = {}}));
     REQUIRE(sounds.startMusic(output));
     sounds.update(output, session, true);
     REQUIRE(playing(mixer, output) == 1);
@@ -372,7 +377,8 @@ TEST_CASE("the N64 shop plays the Tower's song from the first, or keeps its own 
     SoundPlayer output{mixer};
     {
         Sounds sounds;
-        REQUIRE(sounds.open(root, {.visit = ShopVisit::Shop, .levelName = "T1"}));
+        REQUIRE(sounds.open(
+            root, {.visit = ShopVisit::Shop, .levelName = "T1", .party = {}, .worldGame = {}}));
         CHECK_FALSE(sounds.keepsWorldMusic());
         const auto song = sounds.startMusic(output);
         REQUIRE(song);
@@ -384,18 +390,80 @@ TEST_CASE("the N64 shop plays the Tower's song from the first, or keeps its own 
     // Sumner's shop in the N64's own Tower plays over the Tower's song (e0042614 never stops
     // it on the way there).
     Sounds sounds;
-    REQUIRE(sounds.open(
-        root, {.visit = ShopVisit::Shop, .levelName = "tower2", .worldGame = kLegendsN64HudStyle}));
+    REQUIRE(sounds.open(root, {.visit = ShopVisit::Shop,
+                               .levelName = "tower2",
+                               .party = {},
+                               .worldGame = kLegendsN64HudStyle}));
     CHECK(sounds.keepsWorldMusic());
     CHECK(sounds.startMusic(output) == kNoSound);
     sounds.stop(output);
+}
+
+TEST_CASE("each visit of an N64 shop screen kept open starts the Tower's song afresh and stings "
+          "again as it closes",
+          "[legends][n64-shop-look][shop-look-sounds][tower-shop][assets]") {
+    const auto root = nativeRootOrSkip();
+    constexpr usize kFrames = 4800;
+    constexpr s32 kSongChunks = 20;
+    constexpr s32 kMostChunks = 2000;
+    const std::array<PartyMember, 1> party{{{0, saveOf(kWarriorClass, 0)}}};
+    const ShopSoundsSetup setup{
+        .visit = ShopVisit::Shop, .levelName = "L1", .party = party, .worldGame = {}};
+    const auto heard = [](AudioMixer& mixer, SoundPlayer& output) {
+        std::vector<f32> frames(kFrames * 2);
+        mixer.mix(frames);
+        output.update();
+        return frames;
+    };
+    AudioMixer mixer{48000};
+    SoundPlayer output{mixer};
+    Sounds sounds;
+    REQUIRE(sounds.open(root, setup));
+    for (s32 visit = 0; visit < 2; ++visit) {
+        CAPTURE(visit);
+        AudioMixer freshMixer{48000};
+        SoundPlayer freshOutput{freshMixer};
+        Sounds fresh;
+        REQUIRE(fresh.open(root, setup));
+        const auto freshSong = fresh.startMusic(freshOutput);
+        REQUIRE(freshSong);
+        const auto song = sounds.startMusic(output);
+        REQUIRE(song);
+        REQUIRE(*song != kNoSound);
+        const auto first = heard(mixer, output);
+        CHECK(first == heard(freshMixer, freshOutput));
+        CHECK(std::ranges::any_of(first, [](f32 value) { return value != 0; }));
+        for (s32 chunk = 0; chunk < kSongChunks; ++chunk) {
+            heard(mixer, output);
+        }
+        fresh.stop(freshOutput);
+
+        ShopSession session;
+        session.start(party, {}, {100, 10, 100}, classes(), catalog(), ShopVisit::Shop);
+        sounds.update(output, session, true);
+        REQUIRE(playing(mixer, output) == 1);
+        ShopSession::Inputs inputs{};
+        inputs[0].select = true;
+        for (s32 step = 0; step < 8 && !session.finished(); ++step) {
+            session.update(1, inputs);
+            sounds.update(output, session, true);
+        }
+        REQUIRE(session.finished());
+        CHECK(playing(mixer, output) == 2);
+        sounds.endVisit(output);
+        CHECK(playing(mixer, output) == 1);
+        for (s32 chunk = 0; chunk < kMostChunks && playing(mixer, output) != 0; ++chunk) {
+        }
+        REQUIRE(playing(mixer, output) == 0);
+    }
 }
 
 TEST_CASE("the N64 shop's sounds do not open without the extraction's audio",
           "[legends][n64-shop-look][shop-look-sounds]") {
     const auto empty = test::scratchDirectory("n64-shop-sounds-none");
     Sounds sounds;
-    CHECK_FALSE(sounds.open(empty, {.visit = ShopVisit::Level, .levelName = "G1"}));
+    CHECK_FALSE(sounds.open(
+        empty, {.visit = ShopVisit::Level, .levelName = "G1", .party = {}, .worldGame = {}}));
 }
 
 } // namespace

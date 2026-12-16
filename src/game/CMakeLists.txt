@@ -106,6 +106,7 @@ add_library(game STATIC
     scenes/AfterLevelScene.cpp
     hud/AutoSaveIcon.cpp
     scenes/AfterLevelPresentation.cpp
+    scenes/AfterLevelLiveScreen.cpp
     scenes/FinalStatsPresentation.cpp
     shop/ShopLayout.cpp
     app/Gauntlet.h

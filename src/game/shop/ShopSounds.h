@@ -53,6 +53,9 @@ public:
     /** Stops all it started that it did not hand the screen. Called once the screen has stopped
      * every handle it was given, and before this is freed. */
     virtual void stop(SoundPlayer& output) = 0;
+    /** The visit of a screen kept open has ended: stop what it started, as stop does, ready to
+     * be asked for another visit's music and cues; its sounds kept. */
+    virtual void endVisit(SoundPlayer& output) { stop(output); }
 };
 
 } // namespace gdl::game

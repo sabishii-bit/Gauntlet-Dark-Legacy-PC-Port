@@ -15,6 +15,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "engine/assets/BitmapFont.h"
+#include "engine/assets/ShopCatalog.h"
 #include "engine/assets/StringTable.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
@@ -32,6 +33,7 @@
 #include "expansions/shared/hud/LegendsHudStyleIds.h"
 #include "game/characters/Progression.h"
 #include "game/scenes/AfterLevelScene.h"
+#include "game/shop/ShopOrders.h"
 #include "game/shop/ShopSounds.h"
 
 namespace {
@@ -444,13 +446,14 @@ TEST_CASE("a Dreamcast plate's name never reaches its price, and all stays in th
 TEST_CASE("a Dreamcast plate raises its price for a name line too long to read beside it",
           "[legends][dreamcast-shop-look]") {
     const MadeFonts made;
-    const auto key = Look::letterRow(made.fonts(), {.name = "Key", .price = 1000});
+    const auto key =
+        Look::letterRow(made.fonts(), {.name = "Key", .price = 1000, .saleMark = {}, .sale = {}});
     CHECK(key.price.y == Look::kRowPriceY);
     CHECK(key.price.height == Look::kPriceHeight);
     // INVULNERABILITY is 137 units at its lines' size: beside the full price it would be
     // lettered under half of it, under the raised price in the plate's 62 units at 0.82.
-    const auto row =
-        Look::letterRow(made.fonts(), {.name = "Gold\nInvulnerability", .price = 1000});
+    const auto row = Look::letterRow(
+        made.fonts(), {.name = "Gold\nInvulnerability", .price = 1000, .saleMark = {}, .sale = {}});
     CHECK(row.price.y == Look::kSaleBuyTop);
     CHECK(row.price.height == Look::kSaleFigureHeight);
     CHECK(row.price.x == Catch::Approx(Look::kRowRight - 4 * 8 * Look::kSaleAcross));
@@ -486,7 +489,8 @@ TEST_CASE("a Dreamcast plate letters what FONT32 lacks in 8hi_fonts5, dropping n
           "[legends][dreamcast-shop-look]") {
     const MadeFonts made;
     // Hand -of- Death's middle line begins and ends with the hyphens of the smaller font.
-    const auto row = Look::letterRow(made.fonts(), {.name = "Hand\n-of-\nDeath", .price = 1000});
+    const auto row = Look::letterRow(
+        made.fonts(), {.name = "Hand\n-of-\nDeath", .price = 1000, .saleMark = {}, .sale = {}});
     const s32 y = 14 * kPlateTexels;
     std::vector<f32> line;
     // The price, 1000, begins 24 short of the plate's right, the name three units before.
@@ -506,7 +510,8 @@ TEST_CASE("a Dreamcast plate letters what FONT32 lacks in 8hi_fonts5, dropping n
 TEST_CASE("the Dreamcast way out is its word alone about x 56, on its filled pad",
           "[legends][dreamcast-shop-look]") {
     const MadeFonts made;
-    const auto row = Look::letterRow(made.fonts(), {.name = "EXIT", .wayOut = true});
+    const auto row =
+        Look::letterRow(made.fonts(), {.name = "EXIT", .wayOut = true, .saleMark = {}, .sale = {}});
     s32 left = -1;
     s32 right = -1;
     for (s32 x = 0; x < PlateLettering::kWidth * kPlateTexels; ++x) {
@@ -1244,6 +1249,36 @@ TEST_CASE("the Dreamcast tally's and banner's letters are white, as opaque as th
         quads, [&](const test::Quad& quad) { return test::showsPixels(quad, large); }));
 }
 
+TEST_CASE("a Dreamcast shop screen kept open types BUY POWERUPS again at each visit",
+          "[legends][dreamcast-shop-look][tower-shop][assets]") {
+    Fixture f{false, false, ShopVisit::Shop};
+    ShopCatalog catalog;
+    REQUIRE(loadShopCatalog(catalog, f.context.unpackedRoot, false, &f.strings));
+    REQUIRE(f.scene.openLive(f.device, f.context, f.party, catalog, "L1"));
+    REQUIRE(f.scene.lookId() == kLegendsDreamcastHudStyle);
+    Image large = f.picture("FONT32");
+    for (usize i = 0; i + 3 < large.pixels.size(); i += 4) {
+        large.pixels[i] = large.pixels[i + 1] = large.pixels[i + 2] = 255;
+    }
+    const auto lettersTyped = [&] {
+        return std::ranges::count_if(
+            f.frame(), [&](const test::Quad& quad) { return test::showsPixels(quad, large); });
+    };
+    constexpr s32 kFramesToType = 3;
+    for (s32 visit = 0; visit < 2; ++visit) {
+        CAPTURE(visit);
+        REQUIRE(f.scene.beginVisit(f.party, {0, 1, 2, 3}));
+        f.scene.update(0, {});
+        CHECK(lettersTyped() > 0);
+        for (s32 step = 0; step < kFramesToType; ++step) {
+            f.scene.update(1, {});
+            lettersTyped();
+        }
+        CHECK(lettersTyped() == 0);
+        f.scene.endVisit();
+    }
+}
+
 TEST_CASE("the Dreamcast shop look's words are keyed", "[legends][dreamcast-shop-look]") {
     StringTable text;
     REQUIRE(text.load(test::dataDirectory() / "text", "en"));
@@ -1318,7 +1353,8 @@ TEST_CASE("a Legends look's own sounds are none where no look or extraction is",
     const auto empty = test::scratchDirectory("shop-look-sounds-none");
     const LegendsHudRoots nowhere{
         .assetRoot = empty, .executableDirectory = empty, .workingDirectory = empty};
-    const ShopSoundsSetup setup{.visit = ShopVisit::Level, .levelName = "G1"};
+    const ShopSoundsSetup setup{
+        .visit = ShopVisit::Level, .levelName = "G1", .party = {}, .worldGame = {}};
     CHECK(openLegendsShopSounds("darkLegacy", setup, nowhere) == nullptr);
     CHECK(openLegendsShopSounds(kLegendsDreamcastHudStyle, setup, nowhere) == nullptr);
     CHECK(openLegendsShopSounds(kLegendsN64HudStyle, setup, nowhere) == nullptr);
@@ -1330,7 +1366,8 @@ TEST_CASE("each Legends look's own sounds open from the extraction its art is fo
     const LegendsHudRoots roots{.assetRoot = test::dataDirectory().parent_path(),
                                 .executableDirectory = {},
                                 .workingDirectory = {}};
-    const ShopSoundsSetup setup{.visit = ShopVisit::Level, .levelName = "G1"};
+    const ShopSoundsSetup setup{
+        .visit = ShopVisit::Level, .levelName = "G1", .party = {}, .worldGame = {}};
     const auto opens = [&](std::string_view id, LegendsPlatform platform) {
         if (!legendsHudRoot(platform, roots)) {
             SKIP(std::format("The {} look's Legends extraction is not installed", id));
