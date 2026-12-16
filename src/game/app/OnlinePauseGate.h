@@ -35,12 +35,14 @@ public:
      * it to the keyboard player with the lowest seat, and with nobody on the keyboard to every
      * local slot at once, named by the lowest seat. The mouse and Escape work it when its
      * owner plays on the keyboard or nobody local does. None for a seat that works Sumner's
-     * scroll (`hintOwner`), whose input every player's tower waits on. */
+     * scroll (`hintOwner`): the scroll goes only by that seat's input, which a menu would hold
+     * neutral, leaving it stuck. */
     static std::optional<Opening> open(std::span<const Slot> slots, bool recoveryKey,
                                        s32 hintOwner);
     /** Whether a menu holding the controls of the seats in `heldSeats` (a bit each; none once
      * they are handed back) must close: at once when the game is no longer `playing`, by
-     * burning away when one of those seats has come to work Sumner's scroll. */
+     * burning away when one of those seats has come to work Sumner's scroll, which the menu's
+     * hold on its input would leave stuck. */
     static Closing closing(bool playing, s32 hintOwner, u32 heldSeats);
     /** The way out a menu closed by the game's end still takes: the main menu or the desktop
      * its player chose (`leaving`, as it burns away), since the end only cuts the burn short;

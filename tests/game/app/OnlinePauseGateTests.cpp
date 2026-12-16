@@ -82,7 +82,7 @@ TEST_CASE("an online menu closes at once when the game ends, and burns away for 
     CHECK(OnlinePauseGate::closing(false, kNoHints, 0b10) == Closing::Now);
     CHECK(OnlinePauseGate::closing(false, 1, 0b10) == Closing::Now);
     CHECK(OnlinePauseGate::closing(true, kNoHints, 0b10) == Closing::Stays);
-    // The seat it holds has come to work Sumner's scroll: every tower waits on its input.
+    // The seat it holds has come to work Sumner's scroll, which goes only by that seat's input.
     CHECK(OnlinePauseGate::closing(true, 1, 0b10) == Closing::Burns);
     // Every local seat in the recovery menu.
     CHECK(OnlinePauseGate::closing(true, 2, 0b101) == Closing::Burns);

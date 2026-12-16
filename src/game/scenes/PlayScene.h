@@ -217,7 +217,7 @@ private:
      * and persistent save-slot identities stay in their existing owners. */
     struct Simulation {
         friend void visitNativeState(NativeStateDigest& digest, const Simulation& value) {
-            digest.fields<29>(value);
+            digest.fields<30>(value);
         }
         BossCamera bossCamera;
         GameOver gameOver;
@@ -248,6 +248,7 @@ private:
         std::optional<s32> partyCountOverride; ///< the console's party count, when set
         bool soloCameras = false; ///< each seat looks through its own camera (a netplay rule)
         bool fixedRoster = false; ///< nobody leaves the party before it ends (a netplay rule)
+        bool liveHints = false;   ///< an open hint scroll holds only its owner (a netplay rule)
 
         bool operator==(const Simulation&) const = default;
     };
@@ -461,8 +462,11 @@ public:
     const ScrollBox& scroll() const { return m_messages.scroll(); }
     std::optional<LevelMessages::Look> scrollLook() const { return m_messages.look(); }
     const HintMenu& hints() const { return m_sumnerVisit.menu(); }
-    /** The seat whose input works Sumner's scroll of hints while it holds play, else -1. */
+    /** The seat whose input works Sumner's scroll of hints while it is open, else -1. */
     s32 hintScrollOwner() const { return m_sumnerVisit.active() ? m_sumnerVisit.owner() : -1; }
+    /** Whether Sumner's scroll of hints is open for one of this machine's seats: only that
+     * machine draws it and plays its sounds. Presentation only. */
+    bool hintScrollShown() const;
     /** Where the party last asked Sumner's gateways to take it, until the scene closes or the
      * journey is called off. */
     const std::optional<GatewayDestination>& gatewayRequest() const {
@@ -585,6 +589,10 @@ public:
      * whole to the match's end; leaving is the netplay menu's, as a drop. */
     void setFixedRoster(bool fixed) { m_sim.fixedRoster = fixed; }
     bool fixedRoster() const { return m_sim.fixedRoster; }
+    /** An online match's rule: Sumner's open scroll of hints holds only the player working it,
+     * whose presses work the scroll and nothing else, while the others play on. */
+    void setLiveHints(bool live) { m_sim.liveHints = live; }
+    bool liveHints() const { return m_sim.liveHints; }
     /** Whether the seats look through their own cameras now: solo cameras, with neither a
      * boss camera nor an imported level's own in charge. */
     bool soloViewActive() const;
@@ -870,6 +878,9 @@ private:
     /** Whether a tick now would heed `seat`'s selector: no hold owns it and the seat's member
      * stands free to act. */
     bool hudBrowsable(s32 seat) const;
+    /** The seat an open hint scroll holds alone under the live-hints rule, the others playing
+     * on; -1 when no scroll is open, or when one holds everyone (offline, a Legends tower). */
+    s32 liveHintReader() const;
     bool leaveBy(usize portal);
     void updateFixtures(s32 ticks, f32 seconds);
     void updateTransporters(s32 ticks, f32 seconds, bool held);

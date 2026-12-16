@@ -133,10 +133,12 @@ bool PlayScene::hudBrowsable(s32 seat) const {
         return false;
     }
     // A hold that owns the tick heeds no selector: the console's journey, then advanceNative's
-    // holds in their order, then those that hold play's party still.
+    // holds in their order, then those that hold play's party still. A live hint scroll holds
+    // its reader alone.
+    const s32 reader = liveHintReader();
     if (m_sim.consoleTravel.has_value() || m_sim.gameOver.active() ||
         m_sim.switchCutscene.active() || m_messages.active() || m_sim.leaving ||
-        m_sumnerVisit.active() || spawning() ||
+        (m_sumnerVisit.active() && (reader < 0 || reader == seat)) || spawning() ||
         (m_ceremonies.promotion().active() && !m_sim.welcome.cutting() && !relicsLead()) ||
         relicCeremonyOn() || m_sim.welcome.holds() || importedOpening() ||
         m_gatewayDeparture.holding()) {

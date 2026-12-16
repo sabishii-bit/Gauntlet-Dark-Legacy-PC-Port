@@ -84,8 +84,11 @@ public:
     void menuOver(bool over, std::string line = {});
     /** Shows `line` in the bottom bar for a few seconds, as a player dropping out is told. */
     void notify(std::string line);
-    /** The seat whose input works Sumner's scroll of hints while it holds play, else -1. */
+    /** The seat whose input works Sumner's scroll of hints while it is open, else -1. */
     s32 hintScrollSeat() const;
+    /** Whether Sumner's scroll of hints is open over this machine's view, for one of its
+     * players. */
+    bool hintScrollShown() const;
     /** Takes from `local`, this machine's settings as just saved, what each player may change
      * for themselves during the game; the room's rules and the language stay as agreed. */
     void followSettings(const GameConfig& local);

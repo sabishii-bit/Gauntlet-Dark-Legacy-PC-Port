@@ -391,6 +391,7 @@ void PlayScene::close() {
     m_seats.setViewSeat(-1);
     m_previousSeatView.reset();
     m_sim.soloCameras = false;
+    m_sim.liveHints = false;
     m_staticTextures.releaseTextures();
     m_sim.welcome.clear();
     m_levelBeaten.reset();
@@ -946,13 +947,20 @@ void PlayScene::updateHints(const Inputs& inputs, s32 ticks) {
     }
     const auto player = static_cast<usize>(std::max(m_sumnerVisit.owner(), 0));
     const PlayInput input = player < inputs.size() ? inputs[player] : PlayInput{};
+    // The scroll's sounds are heard where it is drawn; Sumner's gestures are everyone's.
+    const bool heard = hintScrollShown();
+    const auto sound = [this, heard](std::string_view name) {
+        if (heard) {
+            m_audio.playNamed(name);
+        }
+    };
     const HintMenuEvent event =
         m_sumnerVisit.updateNative(*m_device, static_cast<s32>(player), input.menu, ticks,
                                    input.hintTopic, input.hintRevision);
     switch (event.kind) {
-    case HintMenuEvent::Kind::Moved: m_audio.playNamed(kMenuMoveSound); break;
+    case HintMenuEvent::Kind::Moved: sound(kMenuMoveSound); break;
     case HintMenuEvent::Kind::Asked: {
-        m_audio.playNamed(kMenuSelectSound);
+        sound(kMenuSelectSound);
         if (event.topic == kGatewayTopic) {
             openGatewayChoices();
             break;
@@ -966,15 +974,15 @@ void PlayScene::updateHints(const Inputs& inputs, s32 ticks) {
                              HintKnowledge::ofParty(party));
         break;
     }
-    case HintMenuEvent::Kind::Returned: m_audio.playNamed(kMenuExitSound); break;
+    case HintMenuEvent::Kind::Returned: sound(kMenuExitSound); break;
     case HintMenuEvent::Kind::Left:
-        m_audio.playNamed(m_sumnerVisit.menu().burning() ? kScrollBurnSound : kMenuExitSound);
+        sound(m_sumnerVisit.menu().burning() ? kScrollBurnSound : kMenuExitSound);
         m_sumner.play(SumnerFigure::kGoAwayIndex);
         break;
     case HintMenuEvent::Kind::Chose:
-        m_audio.playNamed(kMenuSelectSound);
+        sound(kMenuSelectSound);
         if (m_sumnerVisit.menu().burning()) {
-            m_audio.playNamed(kScrollBurnSound);
+            sound(kScrollBurnSound);
         }
         // He sends a party through his gateways with his sweep, where a visit done gets his wave.
         if (takeGatewayChoice(event.topic)) {
@@ -1328,15 +1336,25 @@ PlayOutcome PlayScene::advanceNative(f64 deltaSeconds, const Inputs& inputs) {
         return advanceDeparture(ticks, seconds, inputs);
     }
     // Sumner's scroll of hints holds play the same way, while he goes on moving behind it.
+    // Under the live-hints rule it holds only its reader, whose presses work the scroll and
+    // nothing else while the others play on.
+    std::optional<Inputs> othersPlay;
     if (m_sumnerVisit.active()) {
-        advanceHintScroll(ticks, seconds, inputs);
-        return PlayOutcome::Running;
+        const s32 reader = liveHintReader();
+        if (reader < 0) {
+            advanceHintScroll(ticks, seconds, inputs);
+            return PlayOutcome::Running;
+        }
+        updateHints(inputs, ticks);
+        othersPlay = inputs;
+        (*othersPlay)[static_cast<usize>(reader)] = {};
     }
+    const Inputs& playing = othersPlay ? *othersPlay : inputs;
     // Materialising, the party stands still, playing its entrance, while the level runs on
     // around it and the start camera holds, then rides in; the title slides up until the
     // ride, when it sits.
     if (spawning()) {
-        advanceEntrance(ticks, seconds, inputs);
+        advanceEntrance(ticks, seconds, playing);
         return PlayOutcome::Running;
     }
     if (m_ceremonies.promotion().active() && !m_sim.welcome.cutting() && !relicsLead() &&
@@ -1348,7 +1366,7 @@ PlayOutcome PlayScene::advanceNative(f64 deltaSeconds, const Inputs& inputs) {
         updateTowerRelics(ticks, seconds);
         return PlayOutcome::Running;
     }
-    return advancePlay(ticks, seconds, inputs);
+    return advancePlay(ticks, seconds, playing);
 }
 
 PlayScene::TickClock PlayScene::beginTick(f64 deltaSeconds) {
@@ -1396,10 +1414,14 @@ PlayScene::TickClock PlayScene::beginTick(f64 deltaSeconds) {
     m_hud.stepRelics(ticks);
     m_hud.stepHourglass(seconds, m_players);
     // Entry presentation also holds the names, preserving their full time after the camera ride.
+    // A live hint scroll holds its reader's alone.
+    const s32 reader = liveHintReader();
     m_names.step(m_players, ticks,
                  spawning() || m_sim.gameOver.active() || m_sim.switchCutscene.active() ||
-                     m_messages.active() || m_sim.welcome.cutting() || m_sumnerVisit.active() ||
-                     m_ceremonies.promotion().active() || relicCeremonyOn());
+                     m_messages.active() || m_sim.welcome.cutting() ||
+                     (m_sumnerVisit.active() && reader < 0) || m_ceremonies.promotion().active() ||
+                     relicCeremonyOn(),
+                 reader);
     return {ticks, seconds};
 }
 
@@ -1606,7 +1628,9 @@ PlayOutcome PlayScene::advancePlay(s32 ticks, f32 seconds, const Inputs& inputs)
         updateAmbience();
         return PlayOutcome::Running;
     }
-    if (!held && !m_messages.active() && m_world->isTower()) {
+    // An open scroll's visit waits for it to burn away: another visitor's greeting would hand
+    // them a scroll of their own over it.
+    if (!held && !m_messages.active() && m_world->isTower() && !m_sumnerVisit.active()) {
         updateSumnerVisit(seconds);
     }
     answerTowerPrompts(inputs);
@@ -2031,7 +2055,10 @@ void PlayScene::render(RenderDevice& device, const Mat4& frameProjection, f32 fr
     }
     const GameConfig& config = *m_services->config;
     m_messages.prepare(device);
-    m_sumnerVisit.prepare(device);
+    const bool hintsShown = hintScrollShown();
+    if (hintsShown) {
+        m_sumnerVisit.prepare(device);
+    }
     gatherLights();
     const f32 effectBlend = optionsOpen ? -1.0f : frameBlend;
     const f32 opponentBlend = m_sim.opponentsAdvanced ? effectBlend : -1.0f;
@@ -2285,7 +2312,9 @@ void PlayScene::render(RenderDevice& device, const Mat4& frameProjection, f32 fr
     if (relicCeremonyOn()) {
         m_ceremonies.relics().drawCaption(m_canvas, m_messages.text(), width, height);
     }
-    m_sumnerVisit.draw(m_canvas, m_messages.text());
+    if (hintsShown) {
+        m_sumnerVisit.draw(m_canvas, m_messages.text());
+    }
     drawNativeCover(); // Special departures cover the entire window, including the HUD.
     m_canvas.end();
 }
@@ -2399,9 +2428,29 @@ void PlayScene::beginSpawn(RenderDevice& device, const std::optional<WorldCamera
     }
 }
 
-/** Opens one page of a scroll message over the tower: the party reads it and presses on. */
+/** Opens one page of a scroll message over the tower: the party reads it and presses on. None
+ * opens over a live hint scroll, which it would hold for everyone and its reader's presses
+ * would dismiss; the tower's gates and notices that ask meanwhile ask again. */
 bool PlayScene::openMessage(std::string_view name, usize page) {
-    return m_device != nullptr && m_messages.open(*m_device, name, m_services->strings, page);
+    return m_device != nullptr && liveHintReader() < 0 &&
+           m_messages.open(*m_device, name, m_services->strings, page);
+}
+
+bool PlayScene::hintScrollShown() const {
+    if (!m_sumnerVisit.active()) {
+        return false;
+    }
+    // Only a scroll known to be another machine's seat's goes unseen here.
+    const s32 owner = m_sumnerVisit.owner();
+    return owner < 0 || owner >= kPlayerCount ||
+           ((static_cast<u32>(m_localSeats) >> static_cast<u32>(owner)) & 1U) != 0;
+}
+
+s32 PlayScene::liveHintReader() const {
+    const s32 owner = m_sumnerVisit.owner();
+    const bool live = m_sim.liveHints && m_sumnerVisit.active() && m_world != nullptr &&
+                      m_world->imported() == nullptr && owner >= 0 && owner < kPlayerCount;
+    return live ? owner : -1;
 }
 
 void PlayScene::arrivalScrollOpened(TowerWelcome::Due opened) {

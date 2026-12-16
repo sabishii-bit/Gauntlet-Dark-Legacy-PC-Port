@@ -484,6 +484,13 @@ s32 OnlineRun::hintScrollSeat() const {
     return -1;
 #endif
 }
+bool OnlineRun::hintScrollShown() const {
+#if GDL_ENABLE_NETPLAY
+    return m_impl && m_impl->nativePlay.hintScrollShown();
+#else
+    return false;
+#endif
+}
 u32 OnlineRun::pausedDevices() const {
 #if GDL_ENABLE_NETPLAY
     return m_impl ? m_impl->nativePlay.pausedDevices() : 0;
@@ -983,7 +990,7 @@ void OnlineRun::renderNotices(RenderDevice& device, const Mat4& projection, f32 
 #endif
     if (m_statusTexture != nullptr) {
         Canvas canvas;
-        canvas.begin(device, projection, {.depthWrite = false, .depthTest = false});
+        canvas.begin(device, projection, {.depthWrite = false, .depthTest = false, .fog = {}});
         const f32 textWidth = std::min(width - 16, static_cast<f32>(m_statusTexture->width()) / 2);
         const f32 textHeight = textWidth * static_cast<f32>(m_statusTexture->height()) /
                                static_cast<f32>(m_statusTexture->width());

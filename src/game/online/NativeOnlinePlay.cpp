@@ -729,6 +729,7 @@ struct NativeOnlinePlay::Data {
             candidate->scene.setSoloCameras(services.config != nullptr &&
                                             services.config->multiplayer.soloCamera);
             candidate->scene.setFixedRoster(true);
+            candidate->scene.setLiveHints(true);
             candidate->scene.setViewSeat(lowestSeat(session->seats()));
             if (!candidate->scene.nativePresentationReady() || !candidate->bind(match)) {
                 fail(Failure::Assets);
@@ -873,6 +874,7 @@ struct NativeOnlinePlay::Data {
             candidate->scene.setSoloCameras(services.config != nullptr &&
                                             services.config->multiplayer.soloCamera);
             candidate->scene.setFixedRoster(true);
+            candidate->scene.setLiveHints(true);
             candidate->scene.setViewSeat(lowestSeat(session->seats()));
         }
         if (!candidate->scene.nativePresentationReady() ||
@@ -1363,6 +1365,9 @@ void NativeOnlinePlay::setMenuOver(bool over) {
 }
 s32 NativeOnlinePlay::hintScrollOwner() const {
     return m_data->level ? m_data->level->scene.hintScrollOwner() : -1;
+}
+bool NativeOnlinePlay::hintScrollShown() const {
+    return m_data->level && m_data->level->scene.hintScrollShown();
 }
 void NativeOnlinePlay::followSettings(const GameConfig& local) {
     followLivePresentation(m_data->shown, local);

@@ -105,6 +105,26 @@ TEST_CASE("names show for 240 ticks as a level opens, held while play is held",
     CHECK(players[1].nameTicks == 0);
 }
 
+TEST_CASE("a player held on their own keeps their name's time while the others' runs down",
+          "[game][screens][names]") {
+    std::array<PlayerRuntime, 2> players;
+    players[0].actor.spawn(1, {}, nullptr, Vec3{0}, 0);
+    players[1].actor.spawn(3, {}, nullptr, Vec3{0}, 0);
+    PartyNames::show(players);
+    PartyNames names;
+    names.step(players, 100, false, 3);
+    CHECK_FALSE(names.held());
+    CHECK(players[0].nameTicks == PartyNames::kTicks - 100);
+    CHECK(players[1].nameTicks == PartyNames::kTicks);
+    // Play held for everyone holds every name; nobody held lets them all run.
+    names.step(players, 100, true, 3);
+    CHECK(names.held());
+    CHECK(players[0].nameTicks == PartyNames::kTicks - 100);
+    names.step(players, 100, false);
+    CHECK(players[0].nameTicks == PartyNames::kTicks - 200);
+    CHECK(players[1].nameTicks == PartyNames::kTicks - 100);
+}
+
 TEST_CASE("names are written in the initials font over the standing only",
           "[game][screens][names][assets]") {
     const std::filesystem::path root =

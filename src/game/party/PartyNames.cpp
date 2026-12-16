@@ -62,17 +62,19 @@ void PartyNames::show(std::span<PlayerRuntime> players) {
     }
 }
 
-void PartyNames::step(std::span<PlayerRuntime> players, s32 ticks, bool held) {
+void PartyNames::step(std::span<PlayerRuntime> players, s32 ticks, bool held, s32 waiting) {
     m_held = held;
     if (held) {
         return;
     }
-    advance(players, ticks);
+    advance(players, ticks, waiting);
 }
 
-void PartyNames::advance(std::span<PlayerRuntime> players, s32 ticks) {
+void PartyNames::advance(std::span<PlayerRuntime> players, s32 ticks, s32 waiting) {
     for (PlayerRuntime& runtime : players) {
-        runtime.nameTicks = std::max(runtime.nameTicks - ticks, 0);
+        if (waiting < 0 || runtime.actor.player() != waiting) {
+            runtime.nameTicks = std::max(runtime.nameTicks - ticks, 0);
+        }
     }
 }
 

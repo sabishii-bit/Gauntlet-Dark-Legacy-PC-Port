@@ -44,10 +44,12 @@ public:
 
     /** Starts every standing member's name showing again. */
     static void show(std::span<PlayerRuntime> players);
-    /** Value-only countdown, shared with speculative gameplay. */
-    static void advance(std::span<PlayerRuntime> players, s32 ticks);
-    /** Runs the names down by `ticks`, unless play is `held`. */
-    void step(std::span<PlayerRuntime> players, s32 ticks, bool held);
+    /** Value-only countdown, shared with speculative gameplay; player `waiting`'s name (below
+     * nought for none) keeps its time. */
+    static void advance(std::span<PlayerRuntime> players, s32 ticks, s32 waiting = -1);
+    /** Runs the names down by `ticks`, unless play is `held`; player `waiting`'s, held on its
+     * own while the others play on (below nought for none), keeps its time. */
+    void step(std::span<PlayerRuntime> players, s32 ticks, bool held, s32 waiting = -1);
     bool held() const { return m_held; }
     void restoreHeld(bool held) { m_held = held; }
     void draw(Canvas& canvas, std::span<const PlayerRuntime> players, const Mat4& clip,

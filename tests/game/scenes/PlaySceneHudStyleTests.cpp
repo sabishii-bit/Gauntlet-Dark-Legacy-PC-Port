@@ -469,6 +469,28 @@ TEST_CASE("the selector's presses reach no page while the scene holds them",
     CHECK(browses() == before);
 }
 
+TEST_CASE("under the live-hints rule Sumner's scroll keeps only its reader's presses from a page",
+          "[play-scene][hud-style][live-hints][assets]") {
+    auto fixture = std::make_unique<HudScene>("L1", 2);
+    PlayScene& scene = fixture->scene;
+    const test::FakeHudRecord& record = fixture->styles.record;
+    fixture->open(kFakeLook);
+    scene.setLiveHints(true);
+    fixture->settle();
+    REQUIRE(scene.relocate(kSumnerSpot));
+    for (u32 guard = 0; guard < 600 && !scene.hints().active(); ++guard) {
+        fixture->step({});
+    }
+    REQUIRE(scene.hints().active());
+    const s32 reader = scene.hintScrollOwner();
+    REQUIRE((reader == 0 || reader == 1));
+    // Both seats turn a page down; only the one not reading is heeded.
+    const usize from = record.calls.size();
+    fixture->step(everyone(Press::Down));
+    CHECK(browsedFrom(record, from) == std::vector{1 - reader});
+    CHECK(scene.hints().active());
+}
+
 TEST_CASE("a seat's presses reach no page while its member cannot act",
           "[play-scene][hud-style][assets]") {
     // A warrior and, in the second seat, a wizard, whose combo lifts its partner and sets it

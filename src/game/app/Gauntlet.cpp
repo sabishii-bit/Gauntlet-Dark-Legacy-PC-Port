@@ -1454,14 +1454,14 @@ void Gauntlet::onRender(RenderDevice& device) {
         m_levelDebug.render(device, device.framebufferExtent(), levelDebugLines());
     }
     // The other players' connection boxes stand against the window's right edge, and the rune
-    // steps left of them. A scroll open over the picture, the menu's or Sumner's, keeps them
-    // only where the margin beside the picture holds them.
+    // steps left of them. A scroll open over this machine's picture, the menu's or Sumner's for
+    // one of its players, keeps them only where the margin beside the picture holds them.
     f32 linksInset = 0;
     if (m_online && m_online->playing() && !m_hudHidden) {
         const auto extent = device.framebufferExtent();
         const Vec2 picture{static_cast<f32>(m_config.display.frameWidth),
                            static_cast<f32>(m_config.display.frameHeight)};
-        const bool scrollOver = m_pause.isOpen() || m_online->hintScrollSeat() >= 0;
+        const bool scrollOver = m_pause.isOpen() || m_online->hintScrollShown();
         if (PeerLinkPanel::shows(m_online->linksInset(), extent, picture, scrollOver)) {
             m_online->renderLinks(device, extent);
             linksInset = m_online->linksInset();

@@ -73,8 +73,11 @@ public:
     u32 releasingDevices() const;
     /** A menu covers this machine's view (PlayScene::setMenuOver). */
     void setMenuOver(bool over);
-    /** The seat whose input works Sumner's scroll of hints while it holds play, else -1. */
+    /** The seat whose input works Sumner's scroll of hints while it is open, else -1. */
     s32 hintScrollOwner() const;
+    /** Whether Sumner's scroll of hints is open over this machine's view, for one of its
+     * players (PlayScene::hintScrollShown). */
+    bool hintScrollShown() const;
     /** Takes from `local`, this machine's settings as saved, what each player may change for
      * themselves during the game (followLivePresentation): the scenes read them from the next
      * frame, the soundtrack and HUD look between ticks. The agreed setup is never touched. */
