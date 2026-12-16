@@ -1,6 +1,9 @@
 #include <chrono>
 #include <iterator>
+#include <set>
+#include <string>
 #include <system_error>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -114,4 +117,45 @@ TEST_CASE("the native tree's stamps refuse what its digest refuses", "[netplay][
     stop.request_stop();
     CHECK_THROWS(assetStamps(plain, stop.get_token()));
     CHECK_THROWS(nativeTreeDigest(plain, stop.get_token()));
+}
+
+TEST_CASE("a look over the native tree tells of each file it lists, stamps and reads",
+          "[netplay][asset-digest]") {
+    using Stage = NativeTreeProgress::Stage;
+    const auto root = test::scratchDirectory("asset-digest-progress");
+    writeTextFile(root / "TEST.WAD", "abc");
+    std::filesystem::create_directories(root / "Sub");
+    writeTextFile(root / "Sub" / "X.bin", "wxyz");
+    std::vector<NativeTreeProgress> told;
+    const NativeTreeReport tell = [&told](const NativeTreeProgress& progress) {
+        told.push_back(progress);
+    };
+    const auto listed = [&told] {
+        // Listed in the order the folder gives, each by its name on disk.
+        REQUIRE(told.size() >= 2);
+        CHECK(told[0].stage == Stage::Listing);
+        CHECK(told[0].files == 1);
+        CHECK(told[1] == NativeTreeProgress{.files = 2, .file = told[1].file});
+        CHECK(std::set<std::string>{told[0].file, told[1].file} ==
+              std::set<std::string>{"TEST.WAD", "Sub/X.bin"});
+    };
+
+    // Read in the digest's order, each chunk telling its bytes; telling changes no digest.
+    const auto hashed = nativeTreeDigest(root, {}, tell);
+    CHECK(hashed.digest == assetDigest(root));
+    REQUIRE(told.size() == 6);
+    listed();
+    CHECK(std::vector(told.begin() + 2, told.end()) ==
+          std::vector<NativeTreeProgress>{{Stage::Reading, 1, 2, 0, 7, "Sub/X.bin"},
+                                          {Stage::Reading, 1, 2, 4, 7, "Sub/X.bin"},
+                                          {Stage::Reading, 2, 2, 4, 7, "TEST.WAD"},
+                                          {Stage::Reading, 2, 2, 7, 7, "TEST.WAD"}});
+
+    told.clear();
+    CHECK(assetStamps(root, {}, tell) == hashed.stamps);
+    REQUIRE(told.size() == 4);
+    listed();
+    CHECK(std::vector(told.begin() + 2, told.end()) ==
+          std::vector<NativeTreeProgress>{{Stage::Comparing, 1, 2, 0, 0, "Sub/X.bin"},
+                                          {Stage::Comparing, 2, 2, 0, 0, "TEST.WAD"}});
 }

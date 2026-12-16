@@ -1,3 +1,5 @@
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,18 @@ std::vector<std::string> labels(const NetplayMenu& menu) {
         shown.push_back(menu.label(row));
     }
     return shown;
+}
+/** Where what was drawn from the progress bar's top edge starts and ends. */
+std::set<f32> barEdges(const test::FakeRenderDevice& device) {
+    std::set<f32> edges;
+    for (const auto& draw : device.draws) {
+        for (const auto& vertex : draw.vertices) {
+            if (vertex.position.y == NetplayMenu::kProgressBarArea.y) {
+                edges.insert(vertex.position.x);
+            }
+        }
+    }
+    return edges;
 }
 } // namespace
 TEST_CASE("netplay menu drills into host join and readiness without starting from a settings click",
@@ -269,4 +283,76 @@ TEST_CASE("the online pages take a translation's words and show an entry that do
     menu.show(device, strings, view);
     CHECK(menu.label(0) == "Niveau    < Moyen >");
     CHECK(menu.label(3) == "Rage    < Oui >");
+}
+
+TEST_CASE("the online pages show the native asset check's file, bar and count as it runs",
+          "[netplay][netplay-menu][text]") {
+    using Stage = NativeTreeProgress::Stage;
+    StringTable strings;
+    if (!strings.load(test::dataDirectory() / "text", "en")) {
+        SKIP("data/text/en.json is not available");
+    }
+    test::FakeRenderDevice device;
+    NetplayMenu menu;
+    NetplayMenu::View view;
+    view.page = NetplayMenu::Page::Host;
+    menu.show(device, strings, view);
+    CHECK_FALSE(menu.progressShare());
+
+    // Nothing told yet: the check's name alone, over an empty bar.
+    menu.progress(device, strings, NativeTreeProgress{}, 0);
+    CHECK(menu.progressCount() == "Checking native assets...");
+    CHECK(menu.progressFile().empty());
+    CHECK(menu.progressShare() == 0.0f);
+
+    // The words wait for the refresh within a stage.
+    const NativeTreeProgress listing{.files = 5, .file = "LEVELS/A.WAD"};
+    menu.progress(device, strings, listing, 0.05);
+    CHECK(menu.progressCount() == "Checking native assets...");
+    menu.progress(device, strings, listing, NetplayMenu::kProgressRefreshSeconds);
+    CHECK(menu.progressCount() == "Listing native assets... 5");
+    CHECK(menu.progressFile() == "LEVELS/A.WAD");
+
+    // A new stage shows at once; reading fills the bar by the bytes read, at every call.
+    const NativeTreeProgress reading{.stage = Stage::Reading,
+                                     .files = 1,
+                                     .totalFiles = 4,
+                                     .bytes = 25,
+                                     .totalBytes = 100,
+                                     .file = "AUDIO/B.VBK"};
+    menu.progress(device, strings, reading, 0);
+    CHECK(menu.progressCount() == "Reading native assets... 1 / 4");
+    CHECK(menu.progressFile() == "AUDIO/B.VBK");
+    CHECK(menu.progressShare() == 0.25f);
+    const auto textures = device.texturesCreated;
+    auto further = reading;
+    further.files = 2;
+    further.bytes = 50;
+    menu.progress(device, strings, further, 0.01);
+    CHECK(menu.progressShare() == 0.5f);
+    CHECK(menu.progressCount() == "Reading native assets... 1 / 4");
+    CHECK(device.texturesCreated == textures);
+    device.draws.clear();
+    menu.render(device, makeScreenProjection(1280, 720), 1280, 720);
+    const auto& bar = NetplayMenu::kProgressBarArea;
+    CHECK(barEdges(device) == std::set<f32>{bar.x, bar.x + (bar.width / 2), bar.right()});
+
+    // Comparing fills it by the files stamped; a long name loses its middle.
+    const std::string named = "LEVELS/" + std::string(80, 'x') + "/LAST.WAD";
+    const NativeTreeProgress comparing{
+        .stage = Stage::Comparing, .files = 3, .totalFiles = 4, .file = named};
+    menu.progress(device, strings, comparing, 0);
+    CHECK(menu.progressCount() == "Checking native assets... 3 / 4");
+    CHECK(menu.progressShare() == 0.75f);
+    CHECK(menu.progressFile().size() == 64);
+    CHECK(menu.progressFile() == named.substr(0, 20) + "..." + named.substr(named.size() - 41));
+
+    // Once it is gone nothing of it is drawn.
+    menu.progress(device, strings, std::nullopt, 0);
+    CHECK_FALSE(menu.progressShare());
+    CHECK(menu.progressCount().empty());
+    CHECK(menu.progressFile().empty());
+    device.draws.clear();
+    menu.render(device, makeScreenProjection(1280, 720), 1280, 720);
+    CHECK(barEdges(device).empty());
 }

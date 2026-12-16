@@ -1,5 +1,6 @@
 #include <atomic>
 #include <chrono>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -32,9 +33,10 @@ std::filesystem::path nativeTree(std::string_view name) {
 
 /** Hashes as the game does, counting each full hash. */
 NativeTreeCheck::Hashing counted(std::atomic<s32>& hashes) {
-    return [&hashes](const std::filesystem::path& root, const std::stop_token& stop) {
+    return [&hashes](const std::filesystem::path& root, const std::stop_token& stop,
+                     const NativeTreeReport& report) {
         ++hashes;
-        return nativeTreeDigest(root, stop);
+        return nativeTreeDigest(root, stop, report);
     };
 }
 
@@ -47,6 +49,15 @@ State settled(NativeTreeCheck& check) {
         state = check.poll();
     }
     return state;
+}
+
+/** Waits for `flag` to be raised; whether it was in time. */
+bool raised(const std::atomic<bool>& flag) {
+    const auto deadline = std::chrono::steady_clock::now() + kSettleTimeout;
+    while (!flag && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return flag;
 }
 
 /** Rewrites one field of the record at `file`. */
@@ -159,9 +170,8 @@ TEST_CASE("a native tree check that fails or is stopped writes nothing",
     const auto record = config / "record.json";
 
     NativeTreeCheck refused(
-        [](const std::filesystem::path&, const std::stop_token&) -> HashedNativeTree {
-            throw std::runtime_error("refused");
-        });
+        [](const std::filesystem::path&, const std::stop_token&,
+           const NativeTreeReport&) -> HashedNativeTree { throw std::runtime_error("refused"); });
     refused.start(root, record);
     REQUIRE(settled(refused) == State::Failed);
     CHECK(refused.error() == "refused");
@@ -176,14 +186,15 @@ TEST_CASE("a native tree check that fails or is stopped writes nothing",
 
     std::atomic<bool> hashing{false};
     std::atomic<s32> hashes{0};
-    NativeTreeCheck stopped([&](const std::filesystem::path& tree, const std::stop_token& stop) {
+    NativeTreeCheck stopped([&](const std::filesystem::path& tree, const std::stop_token& stop,
+                                const NativeTreeReport& report) {
         ++hashes;
         hashing = true;
         const auto deadline = std::chrono::steady_clock::now() + kSettleTimeout;
         while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
-        return nativeTreeDigest(tree, stop);
+        return nativeTreeDigest(tree, stop, report);
     });
     stopped.start(root, record);
     const auto deadline = std::chrono::steady_clock::now() + kSettleTimeout;
@@ -230,12 +241,13 @@ TEST_CASE("a forgotten native asset record that could not be removed is not trus
         test::scratchDirectory("native-tree-check-undeleted-config") / "record.json";
     std::atomic<s32> hashes{0};
     std::atomic<bool> refuse{false};
-    NativeTreeCheck check([&](const std::filesystem::path& tree, const std::stop_token& stop) {
+    NativeTreeCheck check([&](const std::filesystem::path& tree, const std::stop_token& stop,
+                              const NativeTreeReport& report) {
         ++hashes;
         if (refuse) {
             throw std::runtime_error("refused");
         }
-        return nativeTreeDigest(tree, stop);
+        return nativeTreeDigest(tree, stop, report);
     });
     check.start(root, record);
     REQUIRE(settled(check) == State::Ready);
@@ -281,6 +293,94 @@ TEST_CASE("a native asset record that cannot be saved is kept for the run",
     next.start(root, record);
     REQUIRE(settled(next) == State::Ready);
     CHECK(hashes == 2);
+}
+
+TEST_CASE("a native tree check tells how far it has come, afresh each check",
+          "[netplay][native-tree-check]") {
+    using Stage = NativeTreeProgress::Stage;
+    const auto root = nativeTree("native-tree-check-progress");
+    const auto record = test::scratchDirectory("native-tree-check-progress-config") / "record.json";
+    const NativeTreeProgress told{.stage = Stage::Reading,
+                                  .files = 1,
+                                  .totalFiles = 2,
+                                  .bytes = 3,
+                                  .totalBytes = 6,
+                                  .file = "SUB/X.BIN"};
+    std::atomic<bool> tells{true};
+    std::atomic<bool> reached{false};
+    std::atomic<bool> released{false};
+    NativeTreeCheck check([&](const std::filesystem::path& tree, const std::stop_token& stop,
+                              const NativeTreeReport& report) {
+        if (tells) {
+            report(told);
+        }
+        reached = true;
+        const auto deadline = std::chrono::steady_clock::now() + kSettleTimeout;
+        while (!released && !stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return nativeTreeDigest(tree, stop, report);
+    });
+    CHECK(check.progress() == NativeTreeProgress{});
+    check.start(root, record);
+    REQUIRE(raised(reached));
+    CHECK(check.poll() == State::Pending);
+    CHECK(check.progress() == told);
+    released = true;
+    REQUIRE(settled(check) == State::Ready);
+    // Read in full, every byte of both files.
+    CHECK(check.progress() == NativeTreeProgress{.stage = Stage::Reading,
+                                                 .files = 2,
+                                                 .totalFiles = 2,
+                                                 .bytes = 6,
+                                                 .totalBytes = 6,
+                                                 .file = "TEST.WAD"});
+
+    // The record vouches next time: only the stamps are compared.
+    check.start(root, record);
+    REQUIRE(settled(check) == State::Ready);
+    CHECK(check.progress() ==
+          NativeTreeProgress{
+              .stage = Stage::Comparing, .files = 2, .totalFiles = 2, .file = "TEST.WAD"});
+
+    // A check that has told nothing yet shows nothing of the last.
+    check.forget();
+    tells = false;
+    reached = false;
+    released = false;
+    check.start(root, record);
+    REQUIRE(raised(reached));
+    CHECK(check.progress() == NativeTreeProgress{});
+    released = true;
+    REQUIRE(settled(check) == State::Ready);
+}
+
+TEST_CASE("a changed native tree goes from its stamps to its reading without listing again",
+          "[netplay][native-tree-check]") {
+    using Stage = NativeTreeProgress::Stage;
+    const auto root = nativeTree("native-tree-check-relist");
+    const auto record = test::scratchDirectory("native-tree-check-relist-config") / "record.json";
+    const NativeTreeProgress listing{.files = 1, .file = "TEST.WAD"};
+    const NativeTreeCheck* watched = nullptr;
+    std::optional<NativeTreeProgress> heard; // what the check showed after a listing step
+    NativeTreeCheck check([&](const std::filesystem::path& tree, const std::stop_token& stop,
+                              const NativeTreeReport& report) {
+        report(listing);
+        heard = watched->progress();
+        return nativeTreeDigest(tree, stop, report);
+    });
+    watched = &check;
+    // Read the first time, its listing shows.
+    check.start(root, record);
+    REQUIRE(settled(check) == State::Ready);
+    CHECK(heard == listing);
+    // Changed, its stamps are taken and differ: the count of them stands until the reading.
+    writeTextFile(root / "SUB" / "X.BIN", "xyzw");
+    check.start(root, record);
+    REQUIRE(settled(check) == State::Ready);
+    CHECK(heard == NativeTreeProgress{
+                       .stage = Stage::Comparing, .files = 2, .totalFiles = 2, .file = "TEST.WAD"});
+    CHECK(check.progress().stage == Stage::Reading);
 }
 
 TEST_CASE("the native asset notice waits for a second", "[netplay][native-tree-check]") {

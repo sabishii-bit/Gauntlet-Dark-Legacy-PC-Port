@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -22,10 +24,10 @@ namespace gdl::game {
 class NativeTreeCheck {
 public:
     enum class State : u8 { Idle, Pending, Ready, Failed };
-    /** Takes the tree's digest and the stamps of the files read; throws on a refusal or when
-     * stopped. */
-    using Hashing =
-        std::function<HashedNativeTree(const std::filesystem::path&, const std::stop_token&)>;
+    /** Takes the tree's digest and the stamps of the files read, telling the report of its
+     * steps; throws on a refusal or when stopped. */
+    using Hashing = std::function<HashedNativeTree(
+        const std::filesystem::path&, const std::stop_token&, const NativeTreeReport&)>;
     /** The record's name, in the settings' folder. */
     static constexpr std::string_view kRecordFile = "native-assets.json";
     /** How long a player may wait on a check before being told of it. */
@@ -47,6 +49,8 @@ public:
     const std::string& digest() const { return m_digest; }
     /** What refused the tree while Failed. */
     const std::string& error() const { return m_error; }
+    /** How far the check last started has come, as its worker last told. */
+    NativeTreeProgress progress() const;
     /** Drops the record and the digest held, as when another machine found the trees to
      * differ: the next check reads every file again, and trusts no record, one that could not
      * be removed included, until that check has succeeded. */
@@ -63,11 +67,16 @@ private:
      * unless `distrust`, and otherwise from hashing it. */
     static Record check(const std::filesystem::path& root, const std::filesystem::path& record,
                         const std::optional<Record>& held, bool distrust, const Hashing& hashing,
-                        const std::stop_token& stop);
+                        const NativeTreeReport& report, const std::stop_token& stop);
     /** The record at `file` if it is this build's for the tree at `root`. */
     static std::optional<Record> read(const std::filesystem::path& file, const std::string& root);
     /** Saves the record; a record that cannot be saved is only warned of. */
     static void write(const std::filesystem::path& file, const Record& record);
+    /** The progress a worker tells and the frame reads. */
+    struct ProgressSlot {
+        mutable std::mutex lock;
+        NativeTreeProgress progress;
+    };
     /** Takes a finished worker's outcome; an error leaves `failed`. */
     void settle(State failed);
     Hashing m_hashing;
@@ -78,6 +87,7 @@ private:
     std::string m_digest;
     std::string m_error;
     std::future<Record> m_result;
+    std::shared_ptr<ProgressSlot> m_progress = std::make_shared<ProgressSlot>();
     std::jthread m_worker;
 };
 } // namespace gdl::game

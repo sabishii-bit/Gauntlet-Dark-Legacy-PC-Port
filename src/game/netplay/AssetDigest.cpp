@@ -3,9 +3,11 @@
 #include <array>
 #include <map>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "engine/core/Types.h"
@@ -47,11 +49,25 @@ void check(const std::stop_token& stop) {
         throw std::runtime_error("Asset check cancelled");
     }
 }
+/** A file of the native tree as listed. */
+struct NativeFile {
+    std::filesystem::path path;
+    std::string shown; ///< relative to the tree, as named on disk
+    u64 size = 0;      ///< as listed, for the progress told; 0 when it could not be had
+};
+/** Tells `report`, if any, of `progress`. */
+void tell(const NativeTreeReport& report, const NativeTreeProgress& progress) {
+    if (report) {
+        report(progress);
+    }
+}
 /** The tree's files by case-folded relative name. Refuses links, files that are neither
  * regular files nor folders, non-ASCII names and names differing only in case. */
-std::map<std::string, std::filesystem::path> nativeTreeFiles(const std::filesystem::path& root,
-                                                             const std::stop_token& stop) {
-    std::map<std::string, std::filesystem::path> files;
+std::map<std::string, NativeFile> nativeTreeFiles(const std::filesystem::path& root,
+                                                  const std::stop_token& stop,
+                                                  const NativeTreeReport& report) {
+    std::map<std::string, NativeFile> files;
+    NativeTreeProgress progress;
     for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
         check(stop);
         bool linked = entry.is_symlink(); // NOLINT(misc-const-correctness): Windows also tests
@@ -72,7 +88,8 @@ std::map<std::string, std::filesystem::path> nativeTreeFiles(const std::filesyst
         if (!entry.is_regular_file()) {
             throw std::runtime_error("Unsupported native asset file");
         }
-        auto name = paths::genericUtf8(entry.path().lexically_relative(root));
+        const auto shown = paths::genericUtf8(entry.path().lexically_relative(root));
+        auto name = shown;
         for (auto& c : name) {
             // Retail paths are ASCII. Reject non-ASCII mods instead of applying a different
             // locale-specific fold from the launcher's Unicode casefold.
@@ -83,9 +100,14 @@ std::map<std::string, std::filesystem::path> nativeTreeFiles(const std::filesyst
                 c = static_cast<char>(c + ('a' - 'A'));
             }
         }
-        if (!files.emplace(name, entry.path()).second) {
+        std::error_code unsized;
+        const auto size = entry.file_size(unsized);
+        if (!files.emplace(name, NativeFile{entry.path(), shown, unsized ? 0 : size}).second) {
             throw std::runtime_error("Ambiguous native asset casing");
         }
+        progress.files = files.size();
+        progress.file = shown;
+        tell(report, progress);
     }
     if (files.empty()) {
         throw std::runtime_error("No native assets found");
@@ -115,15 +137,25 @@ void addStamp(Sha256& stamps, std::string_view name, const FileStamp& file) {
     }
 }
 } // namespace
-HashedNativeTree nativeTreeDigest(const std::filesystem::path& root, const std::stop_token& stop) {
-    const auto files = nativeTreeFiles(root, stop);
+HashedNativeTree nativeTreeDigest(const std::filesystem::path& root, const std::stop_token& stop,
+                                  const NativeTreeReport& report) {
+    const auto files = nativeTreeFiles(root, stop, report);
     Sha256 digest;
     tag(digest, kNativeTreeFormat);
     Sha256 stamps;
     tag(stamps, kNativeStampsFormat);
     std::vector<u8> buffer(kReadChunk);
-    for (const auto& [name, path] : files) {
+    NativeTreeProgress progress{
+        .stage = NativeTreeProgress::Stage::Reading, .totalFiles = files.size(), .file = {}};
+    for (const auto& listed : files | std::views::values) {
+        progress.totalBytes += listed.size;
+    }
+    for (const auto& [name, listed] : files) {
         check(stop);
+        const auto& path = listed.path;
+        ++progress.files;
+        progress.file = listed.shown;
+        tell(report, progress);
         // Taken before the read, so a file replaced while it is read can only leave stamps
         // that will not match again, never stamps that vouch for bytes not hashed.
         const FileStamp before = stamp(path);
@@ -132,6 +164,8 @@ HashedNativeTree nativeTreeDigest(const std::filesystem::path& root, const std::
         while (const auto count = file.read(buffer)) {
             check(stop);
             content.update(std::span(buffer).first(count));
+            progress.bytes += count;
+            tell(report, progress);
         }
         if (before.size != std::filesystem::file_size(path) ||
             before.time != std::filesystem::last_write_time(path)) {
@@ -148,13 +182,19 @@ HashedNativeTree nativeTreeDigest(const std::filesystem::path& root, const std::
 std::string assetDigest(const std::filesystem::path& root, const std::stop_token& stop) {
     return nativeTreeDigest(root, stop).digest;
 }
-std::string assetStamps(const std::filesystem::path& root, const std::stop_token& stop) {
-    const auto files = nativeTreeFiles(root, stop);
+std::string assetStamps(const std::filesystem::path& root, const std::stop_token& stop,
+                        const NativeTreeReport& report) {
+    const auto files = nativeTreeFiles(root, stop, report);
     Sha256 stamps;
     tag(stamps, kNativeStampsFormat);
-    for (const auto& [name, path] : files) {
+    NativeTreeProgress progress{
+        .stage = NativeTreeProgress::Stage::Comparing, .totalFiles = files.size(), .file = {}};
+    for (const auto& [name, file] : files) {
         check(stop);
-        addStamp(stamps, name, stamp(path));
+        ++progress.files;
+        progress.file = file.shown;
+        tell(report, progress);
+        addStamp(stamps, name, stamp(file.path));
     }
     return stamps.hex();
 }

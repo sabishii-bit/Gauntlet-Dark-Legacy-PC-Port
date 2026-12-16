@@ -1,12 +1,29 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <format>
+#include <optional>
+#include <string>
+
+#include "engine/assets/StringTable.h"
 
 #include "game/app/Gauntlet.h"
 #include "game/app/OnlinePauseGate.h"
 #include "game/widgets/SceneInput.h"
 
 namespace gdl::game {
+namespace {
+/** The asset check's refusal in `strings`' words; an entry that does not format reads as
+ * written, then the refusal. */
+std::string assetCheckFailed(const StringTable& strings, const std::string& error) {
+    const auto pattern = strings.get("netplay.assets.failed");
+    try {
+        return std::vformat(pattern, std::make_format_args(error));
+    } catch (const std::format_error&) {
+        return std::format("{} {}", pattern, error);
+    }
+}
+} // namespace
 void Gauntlet::checkNativeTree() {
     m_nativeTree.start(m_options.unpackedDirectory,
                        GameConfig::userSettingsPath().parent_path() / NativeTreeCheck::kRecordFile);
@@ -24,7 +41,7 @@ void Gauntlet::connectNetplay() {
         if (!ui.waitingSince) {
             ui.waitingSince = std::chrono::steady_clock::now();
         }
-        ui.view.status = "Connecting...";
+        ui.view.status = m_strings.get("netplay.connecting");
         return;
     }
     ui.waitingSince.reset();
@@ -156,17 +173,23 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
     auto& ui = *m_netplay;
     const bool consoleOpen =
         updateOnlineConsole(deltaSeconds, ui.overlay || m_select.isOpen() || m_pause.isOpen());
+    std::optional<NativeTreeProgress> checking;
     if (ui.waitingSince) {
         const auto check = m_nativeTree.poll();
         if (check == NativeTreeCheck::State::Failed) {
             ui.waitingSince.reset();
-            ui.notice = "Asset check failed: " + m_nativeTree.error();
+            ui.notice = assetCheckFailed(m_strings, m_nativeTree.error());
         } else if (check == NativeTreeCheck::State::Pending) {
             const f64 waited =
                 std::chrono::duration<f64>(std::chrono::steady_clock::now() - *ui.waitingSince)
                     .count();
-            ui.view.status =
-                NativeTreeCheck::noticeDue(waited) ? "Checking native assets..." : "Connecting...";
+            if (NativeTreeCheck::noticeDue(waited)) {
+                // The check's own count takes the status line, under its bar.
+                ui.view.status.clear();
+                checking = m_nativeTree.progress();
+            } else {
+                ui.view.status = m_strings.get("netplay.connecting");
+            }
         } else {
             connectNetplay(); // opens the room, or starts a check dropped meanwhile again
         }
@@ -386,6 +409,9 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
     if (!ui.notice.empty()) {
         ui.view.status = ui.notice;
     }
+    // A wait given up this frame shows no more of the check.
+    ui.menu.progress(renderDevice(), m_strings, ui.waitingSince ? checking : std::nullopt,
+                     deltaSeconds);
     ui.menu.show(renderDevice(), m_strings, ui.view);
 }
 } // namespace gdl::game

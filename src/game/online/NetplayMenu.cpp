@@ -4,6 +4,7 @@
 #include <array>
 #include <format>
 #include <string_view>
+#include <utility>
 
 #include "engine/core/Log.h"
 #include "engine/ui/Canvas.h"
@@ -21,6 +22,16 @@ constexpr std::array<std::string_view, 2> kCameraText{"netplay.camera.shared",
                                                       "netplay.camera.solo"};
 /** A room rule's words, off then on, as the settings pages write a switch. */
 constexpr std::array<std::string_view, 2> kSwitchText{"settings.off", "settings.on"};
+/** The longest name of a file in hand shown whole; a longer one loses its middle. */
+constexpr usize kShownFileLength = 64;
+/** How much of a shortened name's start is kept. */
+constexpr usize kShownFileHead = 20;
+constexpr std::string_view kElided = "...";
+/** Where the status line stands, on the 512x384 screen. */
+constexpr Rect kStatusArea{44, 331, 424, 15};
+constexpr Color kProgressFileColor = Color::rgba(170, 170, 190);
+constexpr Color kProgressTrack = Color::rgba(45, 45, 70);
+constexpr Color kProgressFill = Color::rgba(92, 25, 130);
 
 /** A table entry with its `{}` filled in; one that does not format reads as written. */
 template <typename... Values>
@@ -50,6 +61,40 @@ std::unique_ptr<Texture> text(RenderDevice& device, const std::string& label) {
     const auto image = rasterizeSystemText(printable, 32);
     return device.createTexture(
         {image.width, image.height, TextureFilter::Linear, TextureWrap::ClampToEdge}, image.pixels);
+}
+/** `name`, shortened to kShownFileLength by eliding its middle. */
+std::string shownFile(const std::string& name) {
+    if (name.size() <= kShownFileLength) {
+        return name;
+    }
+    const usize tail = kShownFileLength - kShownFileHead - kElided.size();
+    return name.substr(0, kShownFileHead) + std::string(kElided) + name.substr(name.size() - tail);
+}
+/** The bar's filled share: the bytes read while reading, the files stamped while comparing,
+ * none while the files are still being listed. */
+f32 barShare(const NativeTreeProgress& progress) {
+    using Stage = NativeTreeProgress::Stage;
+    f64 share = 0;
+    if (progress.stage == Stage::Reading && progress.totalBytes > 0) {
+        share = static_cast<f64>(progress.bytes) / static_cast<f64>(progress.totalBytes);
+    } else if (progress.stage != Stage::Listing && progress.totalFiles > 0) {
+        share = static_cast<f64>(progress.files) / static_cast<f64>(progress.totalFiles);
+    }
+    return static_cast<f32>(std::clamp(share, 0.0, 1.0));
+}
+/** The check's count in `strings`' words. */
+std::string countWords(const StringTable& strings, const NativeTreeProgress& progress) {
+    using Stage = NativeTreeProgress::Stage;
+    switch (progress.stage) {
+    case Stage::Listing:
+        return progress.files == 0 ? std::string(strings.get("netplay.assets.checking"))
+                                   : filled(strings.get("netplay.assets.listing"), progress.files);
+    case Stage::Comparing:
+        return filled(strings.get("netplay.assets.comparing"), progress.files, progress.totalFiles);
+    case Stage::Reading:
+        return filled(strings.get("netplay.assets.reading"), progress.files, progress.totalFiles);
+    }
+    return {};
 }
 void draw(Canvas& canvas, const Texture* texture, f32 x, f32 y, f32 width, f32 height,
           Color color = Color::white()) {
@@ -174,6 +219,36 @@ void NetplayMenu::show(RenderDevice& device, const StringTable& strings, const V
         m_selection = (m_selection + 1) % m_rows.size();
     }
 }
+void NetplayMenu::progress(RenderDevice& device, const StringTable& strings,
+                           const std::optional<NativeTreeProgress>& progress, f64 deltaSeconds) {
+    if (!progress) {
+        m_progress.reset();
+        m_progressShare.reset();
+        m_progressCount.clear();
+        m_progressFile.clear();
+        m_progressCountText.reset();
+        m_progressFileText.reset();
+        m_progressAge = 0;
+        return;
+    }
+    m_progressShare = barShare(*progress);
+    m_progressAge += deltaSeconds;
+    const bool due = !m_progress || m_progress->stage != progress->stage ||
+                     m_progressAge >= kProgressRefreshSeconds;
+    if (!due || m_progress == progress) {
+        return;
+    }
+    m_progress = progress;
+    m_progressAge = 0;
+    if (auto count = countWords(strings, *progress); count != m_progressCount) {
+        m_progressCount = std::move(count);
+        m_progressCountText = text(device, m_progressCount);
+    }
+    if (auto file = shownFile(progress->file); file != m_progressFile) {
+        m_progressFile = std::move(file);
+        m_progressFileText = text(device, m_progressFile);
+    }
+}
 Rect NetplayMenu::rowArea(usize row) {
     return {44, 100 + static_cast<f32>(row) * 27, 424, 24};
 }
@@ -227,7 +302,20 @@ void NetplayMenu::render(RenderDevice& device, const Mat4& projection, f32 width
         draw(canvas, m_rows[i].texture.get(), area.x + 6, area.y + 3, area.width - 12, 18,
              m_rows[i].enabled ? Color::white() : Color::rgba(130, 130, 130));
     }
-    draw(canvas, m_notice.get(), 44, 331, 424, 15);
+    if (m_progressShare) {
+        const auto& file = kProgressFileArea;
+        draw(canvas, m_progressFileText.get(), file.x, file.y, file.width, file.height,
+             kProgressFileColor);
+        const auto& bar = kProgressBarArea;
+        canvas.fill(bar, kProgressTrack);
+        if (*m_progressShare > 0) {
+            canvas.fill({bar.x, bar.y, bar.width * *m_progressShare, bar.height}, kProgressFill);
+        }
+    }
+    // The check's count stands in the status line until something else is said there.
+    const bool counting = m_progressShare && m_view.status.empty();
+    draw(canvas, counting ? m_progressCountText.get() : m_notice.get(), kStatusArea.x,
+         kStatusArea.y, kStatusArea.width, kStatusArea.height);
     canvas.end();
 }
 } // namespace gdl::game

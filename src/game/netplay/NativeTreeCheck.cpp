@@ -48,17 +48,27 @@ void NativeTreeCheck::start(const std::filesystem::path& root,
     m_state = State::Pending;
     m_digest.clear();
     m_error.clear();
+    // A fresh slot each check, so a worker of an earlier check can never tell this one's.
+    m_progress = std::make_shared<ProgressSlot>();
+    NativeTreeReport report = [slot = m_progress](const NativeTreeProgress& progress) {
+        const std::scoped_lock held(slot->lock);
+        slot->progress = progress;
+    };
     std::promise<Record> promise;
     m_result = promise.get_future();
-    m_worker =
-        std::jthread([root, record, held = m_held, distrust = m_distrust, hashing = m_hashing,
-                      result = std::move(promise)](const std::stop_token& stop) mutable {
-            try {
-                result.set_value(check(root, record, held, distrust, hashing, stop));
-            } catch (...) {
-                result.set_exception(std::current_exception());
-            }
-        });
+    m_worker = std::jthread([root, record, held = m_held, distrust = m_distrust,
+                             hashing = m_hashing, report = std::move(report),
+                             result = std::move(promise)](const std::stop_token& stop) mutable {
+        try {
+            result.set_value(check(root, record, held, distrust, hashing, report, stop));
+        } catch (...) {
+            result.set_exception(std::current_exception());
+        }
+    });
+}
+NativeTreeProgress NativeTreeCheck::progress() const {
+    const std::scoped_lock held(m_progress->lock);
+    return m_progress->progress;
 }
 void NativeTreeCheck::stop() {
     if (m_state != State::Pending) {
@@ -104,22 +114,27 @@ void NativeTreeCheck::settle(State failed) {
         }
     }
 }
-NativeTreeCheck::Record NativeTreeCheck::check(const std::filesystem::path& root,
-                                               const std::filesystem::path& record,
-                                               const std::optional<Record>& held, bool distrust,
-                                               const Hashing& hashing,
-                                               const std::stop_token& stop) {
+NativeTreeCheck::Record
+NativeTreeCheck::check(const std::filesystem::path& root, const std::filesystem::path& record,
+                       const std::optional<Record>& held, bool distrust, const Hashing& hashing,
+                       const NativeTreeReport& report, const std::stop_token& stop) {
     const auto began = std::chrono::steady_clock::now();
     const std::string folder = canonicalRoot(root);
     std::optional<Record> known;
     if (!distrust) {
         known = held && held->root == folder ? held : read(record, folder);
     }
-    if (known && known->fingerprint == assetStamps(root, stop)) {
+    if (known && known->fingerprint == assetStamps(root, stop, report)) {
         log::info("Native assets unchanged since their last check ({:.2f} s)", secondsSince(began));
         return *known;
     }
-    auto hashed = hashing(root, stop);
+    // A tree whose stamps were taken has been listed: its count stands until the reading.
+    const auto unlisted = [&report](const NativeTreeProgress& progress) {
+        if (report && progress.stage != NativeTreeProgress::Stage::Listing) {
+            report(progress);
+        }
+    };
+    auto hashed = known ? hashing(root, stop, unlisted) : hashing(root, stop, report);
     if (stop.stop_requested()) {
         throw std::runtime_error("Asset check cancelled");
     }
