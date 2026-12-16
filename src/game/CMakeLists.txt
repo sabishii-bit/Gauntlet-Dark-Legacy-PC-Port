@@ -557,6 +557,12 @@ add_library(game STATIC
     scenes/play/PlayPartyFacade.cpp
     scenes/play/PlayCombatFacade.h
     scenes/play/PlayCombatFacade.cpp
+    scenes/play/PlayDialogueMediator.h
+    scenes/play/PlayDialogueMediator.cpp
+    scenes/play/PlayTravelState.h
+    scenes/play/PlayTravelState.cpp
+    scenes/play/PlayCameraMediator.h
+    scenes/play/PlayCameraMediator.cpp
     scenes/PlayScene.cpp
     scenes/PlaySceneImported.cpp
     scenes/PlaySceneGateways.cpp
