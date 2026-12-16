@@ -248,7 +248,7 @@ TEST_CASE("the online pages read the shipped text table, naming difficulties as 
     view.page = NetplayMenu::Page::Finished;
     menu.show(device, strings, view);
     CHECK(menu.title() == "Online Session Ended");
-    CHECK(labels(menu) == std::vector<std::string>{"Save Completed Progress", "Return to Title"});
+    CHECK(labels(menu) == std::vector<std::string>{"Save Progress", "Return to Title"});
     view.page = NetplayMenu::Page::Leave;
     menu.show(device, strings, view);
     CHECK(menu.title() == "Leave the online game?");

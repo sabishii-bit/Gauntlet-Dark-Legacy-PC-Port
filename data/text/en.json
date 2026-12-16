@@ -370,7 +370,7 @@
   "netplay.connect": "Connect",
   "netplay.code": "Code: {}",
   "netplay.pauseTitle": "Online Menu - game continues",
-  "netplay.saveProgress": "Save Completed Progress",
+  "netplay.saveProgress": "Save Progress",
   "netplay.progressSaved": "Completed progress saved on this device.",
   "netplay.progressNotSaved": "Could not save all completed progress. Check available save slots.",
   "netplay.leaveGame": "Leave Game",

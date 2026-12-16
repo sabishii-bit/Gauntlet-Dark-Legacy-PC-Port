@@ -987,7 +987,7 @@ TEST_CASE("an online game's scroll offers its settings, a save once there is one
     CHECK(definition.title == "Tower Menu");
     CHECK(definition.playerLabel == "PLAYER: 3");
     CHECK(f.rows() ==
-          std::vector<std::string>{"Settings", "Save Completed Progress", "Leave Game"});
+          std::vector<std::string>{"Settings", "Save Progress", "Leave Game"});
     CHECK(f.menu.menu().definition().items[1].enabled == false);
     CHECK(f.menu.party().empty());
     f.press(true, false);
@@ -1002,7 +1002,7 @@ TEST_CASE("an online game's scroll offers its settings, a save once there is one
     f.menu.followLevel(&world);
     CHECK(f.menu.menu().definition().title == "Game Menu");
     CHECK(f.rows() ==
-          std::vector<std::string>{"Settings", "Save Completed Progress", "Leave Game"});
+          std::vector<std::string>{"Settings", "Save Progress", "Leave Game"});
     CHECK(f.menu.menu().selection() == 2);
     // Between stages, in the shop or while the next loads, there is no tower either.
     f.menu.followLevel(nullptr);
@@ -1040,14 +1040,13 @@ TEST_CASE("the pause scroll's rows keep to its parchment, online as in the tower
     CHECK(f.menu.menu().definition().cursorScale == 1.0f);
     onParchment();
     f.menu.close();
-    // Online, Save Completed Progress is longer: the column shrinks to it, the arrow with it,
-    // greyed or not, in the tower or a level.
+    // Online the rows stand at their full size too, greyed or not, in the tower or a level.
     for (const bool canSave : {false, true}) {
         CAPTURE(canSave);
         REQUIRE(f.menu.openOnline(f.device, f.context, {.canSave = canSave}));
         REQUIRE(f.rows().size() == 3);
         const auto& definition = f.menu.menu().definition();
-        CHECK(definition.scale < 1.0f);
+        CHECK(definition.scale == 1.0f);
         CHECK(definition.cursorScale == definition.scale);
         onParchment();
         f.menu.close();

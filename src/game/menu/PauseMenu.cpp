@@ -302,8 +302,8 @@ MenuDefinition PauseMenu::mainPage() const {
         // The secret world cannot be quit (options.c 1462: OPT_QUITLEVEL greyed for world 12).
         menu.items.push_back({text("pause.quitLevel"), kQuitLevelCode, 0, !m_inSecretWorld});
     }
-    // The rows keep to the parchment as the settings pages' on it do: a longer row, as an
-    // online game's Save Completed Progress, shrinks the column and its arrow.
+    // The rows keep to the parchment as the settings pages' on it do: a longer row shrinks the
+    // column and its arrow.
     SettingsRows rows(menu, m_text, [this](std::string_view id) { return text(id); });
     rows.fit(menu.scale, m_screen.width);
     return menu;

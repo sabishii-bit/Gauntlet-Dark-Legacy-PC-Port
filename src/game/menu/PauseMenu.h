@@ -32,7 +32,7 @@ enum class PauseOutcome : u8 {
     Shop,
     Inventory,
     Desktop,     ///< the player, asked, quits the game to the desktop
-    SaveProgress ///< an online game's Save Completed Progress, chosen; the menu stays open
+    SaveProgress ///< an online game's Save Progress, chosen; the menu stays open
 };
 
 /** A paused party's menu. File operations never mutate a running scene directly. */
@@ -57,8 +57,8 @@ public:
         s32 controlsPlayer = -1; ///< the one player whose controls Settings opens; -1 every one
         bool keyboard = true;    ///< the keyboard's own keys work that player's Controls page
     };
-    /** Opens an online game's menu: Settings (as SettingsMenu::Room lists them), Save Completed
-     * Progress and Leave Game. What would change what every player shares, the party, the shop
+    /** Opens an online game's menu: Settings (as SettingsMenu::Room lists them), Save Progress
+     * and Leave Game. What would change what every player shares, the party, the shop
      * or a level given up, is not offered. Leave Game asks first, then leaves for the main menu
      * or the desktop. */
     bool openOnline(RenderDevice& device, const GameServices& services, const OnlineOpen& online,
