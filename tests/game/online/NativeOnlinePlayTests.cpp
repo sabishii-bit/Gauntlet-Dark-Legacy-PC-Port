@@ -50,6 +50,8 @@ constexpr u8 kSecondHostSeat = 2;
 constexpr s32 kRumbleFrames = 10;               ///< how long each presented damage rumble lasts
 constexpr std::string_view kGuestLook = "fake"; ///< the HUD look a guest may draw in, its own
 constexpr std::string_view kFakeSoundtrack = "fake"; ///< a soundtrack of the test's own
+constexpr usize kRetailShopRows = 34;                ///< the rows of the original's shop catalog
+constexpr usize kExpandedShopRows = 39; ///< with the five carried powerups the expansion adds
 
 /** A controller's rumble as a machine was asked for it. */
 std::string rumble(s32 device, s32 frames, ControlFeedback cue) {
@@ -134,11 +136,13 @@ struct NativePair {
 
     /** With `guestLook`, the guest draws its HUD in a look of its own catalog, the host in Dark
      * Legacy's. With `music`, both hear their level's music, and the soundtrack `fake` beside
-     * it; it wants `withAudio`. */
+     * it; it wants `withAudio`. With `expandedShop`, the room agrees to that shop rule while
+     * each machine's own setting says the other. */
     explicit NativePair(const PlayOptions& options = {}, std::string_view beatenLevel = {},
                         std::optional<bool> autoSave = {}, std::string_view initialLevel = "L1",
                         bool withAudio = false, u8 inputDelay = 1, bool secondHostPlayer = false,
-                        bool guestLook = false, bool music = false)
+                        bool guestLook = false, bool music = false,
+                        std::optional<bool> expandedShop = {})
         : hostSession(hostService, hostWire, true, static_cast<u8>(secondHostPlayer ? 2 : 1)) {
         if (secondHostPlayer) {
             room.members[0].seats.push_back(kSecondHostSeat);
@@ -160,6 +164,9 @@ struct NativePair {
         }
         hostConfig.game.autoSave = guestConfig.game.autoSave =
             autoSave.value_or(!beatenLevel.empty());
+        if (expandedShop) {
+            hostConfig.game.expandedShop = guestConfig.game.expandedShop = !*expandedShop;
+        }
         hostContext.config = &hostConfig;
         guestContext.config = &guestConfig;
         if (withAudio) {
@@ -224,6 +231,7 @@ struct NativePair {
                                                      "en"};
         auto rules = OnlineSession::NativeRules{};
         rules.startupDelay = inputDelay;
+        rules.expandedShop = expandedShop.value_or(rules.expandedShop);
         const auto initial = catalog.byName(initialLevel);
         REQUIRE(initial);
         const auto scene = NativeOnlinePlay::sceneId(catalog, *initial);
@@ -1819,6 +1827,18 @@ TEST_CASE("movement held as the controls come back plays at once",
     REQUIRE(first != commands.end());
     CHECK(first->second.magnitude > 0);
     pair->hostWire.beforeSend = {};
+}
+
+TEST_CASE("the online tower's shop offers the rows of the shop rule the room agreed to",
+          "[native-online-play][native-shop][assets]") {
+    const bool expanded = GENERATE(false, true);
+    auto pair = std::make_unique<NativePair>(immediateTower(), "", false, "L1", false, 1, false,
+                                             false, false, expanded);
+    const usize rows = expanded ? kExpandedShopRows : kRetailShopRows;
+    for (const NativeOnlinePlay* play : {&pair->host, &pair->guest}) {
+        REQUIRE(play->scene()->towerShop() != nullptr);
+        CHECK(play->scene()->towerShop()->items().size() == rows);
+    }
 }
 
 TEST_CASE("native online travel drains the terminal tick and retains the native shop party",
