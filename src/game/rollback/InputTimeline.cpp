@@ -100,7 +100,8 @@ InputTimeline::Admission InputTimeline::submit(Peer sender, const InputCommand& 
 }
 
 void InputTimeline::traceAdmission(Peer sender, const InputCommand& command, Admission admission) {
-    if (command.heldButtons == 0 && command.pressedButtons == 0 && command.hintTopic == 0) {
+    if (command.heldButtons == 0 && command.pressedButtons == 0 && command.hintTopic == 0 &&
+        command.shopOrder == 0) {
         return;
     }
     const auto found = std::ranges::find_if(m_commandTrace, [&](const CommandTrace& trace) {
@@ -120,11 +121,16 @@ void InputTimeline::traceAdmission(Peer sender, const InputCommand& command, Adm
         m_commandTrace.pop_front();
         ++m_droppedCommandTraces;
     }
-    m_commandTrace.push_back({command, sender, m_tick, admission});
+    m_commandTrace.push_back({.command = command,
+                              .sender = sender,
+                              .receivedTick = m_tick,
+                              .admission = admission,
+                              .executedTick = std::nullopt});
 }
 
 void InputTimeline::traceExecution(Peer sender, const InputCommand& command, bool concealed) {
-    if (command.heldButtons == 0 && command.pressedButtons == 0 && command.hintTopic == 0) {
+    if (command.heldButtons == 0 && command.pressedButtons == 0 && command.hintTopic == 0 &&
+        command.shopOrder == 0) {
         return;
     }
     const auto found = std::ranges::find_if(m_commandTrace, [&](const CommandTrace& trace) {
@@ -153,6 +159,8 @@ InputCommand InputTimeline::heldOrNeutral(const std::optional<InputCommand>& pre
         command.pressedButtons = 0;
         command.hintTopic = 0;
         command.hintRevision = 0;
+        command.shopOrder = 0;
+        command.shopRow = 0;
         command.console.reset();
     }
     command.epoch = epoch;

@@ -25,7 +25,8 @@ bool sameControls(const InputCommand& a, const InputCommand& b) {
            bits(aimA.x) == bits(aimB.x) && bits(aimA.y) == bits(aimB.y) &&
            bits(aimA.z) == bits(aimB.z) && a.heldButtons == b.heldButtons &&
            a.pressedButtons == b.pressedButtons && a.hintTopic == b.hintTopic &&
-           a.hintRevision == b.hintRevision && a.console == b.console &&
+           a.hintRevision == b.hintRevision && a.shopOrder == b.shopOrder &&
+           a.shopRow == b.shopRow && a.console == b.console &&
            bits(a.consoleFlight.x) == bits(b.consoleFlight.x) &&
            bits(a.consoleFlight.y) == bits(b.consoleFlight.y) &&
            bits(a.consoleFlight.z) == bits(b.consoleFlight.z);
@@ -53,6 +54,8 @@ void writeRun(ByteWriter& out, const InputCommand& command, u16 run) {
          {command.consoleFlight.x, command.consoleFlight.y, command.consoleFlight.z}) {
         out.writeU8(std::bit_cast<u8>(static_cast<s8>(std::round(value * 127.0f))));
     }
+    out.writeU8(command.shopOrder);
+    out.writeU8(command.shopRow);
     out.writeU8(command.console ? static_cast<u8>(command.console->line.size()) : u8{0});
     if (command.console) {
         out.writeU8(command.console->seat);
@@ -234,6 +237,8 @@ std::optional<JournalPacket::Chunk> JournalPacket::decode(std::span<const u8> by
                     command.consoleFlight[static_cast<glm::length_t>(axis)] =
                         static_cast<f32>(value) / 127.0f;
                 }
+                command.shopOrder = reader.readU8();
+                command.shopRow = reader.readU8();
                 const usize consoleLength = reader.readU8();
                 if (consoleLength != 0) {
                     if (consoleLength > ConsoleAction::kMaxLine) {

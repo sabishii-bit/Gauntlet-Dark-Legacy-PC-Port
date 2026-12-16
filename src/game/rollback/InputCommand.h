@@ -58,6 +58,7 @@ struct InputCommand {
     static constexpr usize kSeats = 4;
     static constexpr u32 kHeldMask = (1U << 12U) - 1U;
     static constexpr u32 kPressMask = ((1U << 19U) - 1U) & ~(1U << 1U);
+    static constexpr u8 kShopRows = 128; ///< rows a shop order may name
     u64 epoch = 0;
     u64 tick = 0;
     u32 grant = 0;
@@ -67,8 +68,10 @@ struct InputCommand {
     std::optional<Vec3> aimDirection;
     u32 heldButtons = 0;
     u32 pressedButtons = 0;
-    u8 hintTopic = 0;                     ///< one-shot Sumner topic row + 1; zero means absent
-    u8 hintRevision = 0;                  ///< observed menu revision; zero when no topic is present
+    u8 hintTopic = 0;    ///< one-shot Sumner topic row + 1; zero means absent
+    u8 hintRevision = 0; ///< observed menu revision; zero when no topic is present
+    u8 shopOrder = 0;    ///< ShopOrder::Kind as a number; one-shot, never predicted or repeated
+    u8 shopRow = 0;      ///< the row a Buy or Sell names; zero for any other order
     std::optional<ConsoleAction> console; ///< host-admitted, never predicted or repeated
     Vec3 consoleFlight{0}; ///< held world-space noclip wish; ignored unless noclip is admitted
 
@@ -86,16 +89,16 @@ struct InputCommand {
 };
 
 /** Versioned, little-endian, bounded input datagrams. No native struct serialization.
- * Four seats can resend four ordinary ticks each in one 968-byte packet. Console
+ * Four seats can resend four ordinary ticks each in one 1000-byte packet. Console
  * mutations consume variable space; callers split only between complete frames. Redundancy recovers
  * short losses without replaying edges; it is not reliable delivery for menu transactions.
  * The transport must authenticate the sender separately; a packet cannot name its peer. */
 class InputPacket {
 public:
-    static constexpr u16 kVersion = 6;
+    static constexpr u16 kVersion = 7;
     static constexpr usize kMaxCommands = 16;
     static constexpr usize kHeaderBytes = 8;
-    static constexpr usize kCommandBytes = 60; ///< ordinary command; console text is variable
+    static constexpr usize kCommandBytes = 62; ///< ordinary command; console text is variable
     static constexpr usize kMaxBytes = kHeaderBytes + kMaxCommands * kCommandBytes;
 
     static usize commandBytes(const InputCommand& command) {

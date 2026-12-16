@@ -10,6 +10,15 @@
 
 namespace gdl::game {
 
+/** A seat's one-shot trade with the tower's shop: a row bought or sold, or the visit left. The
+ * kinds' numbers travel on the wire; append only with a protocol version change. */
+struct ShopOrder {
+    enum class Kind : u8 { None, Buy, Sell, Leave };
+    Kind kind = Kind::None;
+    u8 row = 0; ///< the catalog row a Buy or Sell names; zero otherwise
+    bool operator==(const ShopOrder&) const = default;
+};
+
 /** One player's input for a simulation update. Local UI fields are never serialized. */
 struct PlayInput {
     MoveInput move;
@@ -34,6 +43,7 @@ struct PlayInput {
     SelectorInput selector;          ///< this frame's presses for the powerup selector
     u8 hintTopic = 0;                ///< captured Sumner row + 1; never a pointer coordinate
     u8 hintRevision = 0;             ///< menu revision observed when the row was clicked
+    ShopOrder shopOrder;             ///< one-shot; never predicted or repeated
 };
 
 /** Whether every button `input` reads is up: nothing held, pressed or asked of a menu. Movement,

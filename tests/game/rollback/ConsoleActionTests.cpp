@@ -95,7 +95,7 @@ TEST_CASE("a console line's packet bytes stay as they are",
     const auto input = InputPacket::encode(std::array{command});
     REQUIRE(input);
     constexpr std::string_view kInput = "47444c49"                    // magic
-                                        "0600"                        // version
+                                        "0700"                        // version
                                         "01"                          // commands
                                         "00"                          // zero
                                         "0300000000000000"            // epoch
@@ -106,6 +106,7 @@ TEST_CASE("a console line's packet bytes stay as they are",
                                         "000000000000000000000000"    // aim
                                         "0000000000000000"            // held, pressed
                                         "408100"                      // flight
+                                        "0000"                        // shop order, row
                                         "0d"                          // console length
                                         "01"                          // console seat
                                         "737061776e206772756e742032"; // "spawn grunt 2"
@@ -125,7 +126,7 @@ TEST_CASE("a console line's packet bytes stay as they are",
     const auto journal = JournalPacket::encode(chunk);
     REQUIRE(journal);
     constexpr std::string_view kJournal = "47444c4a"                   // magic
-                                          "02010200"                   // version, last, seats
+                                          "03010200"                   // version, last, seats
                                           "0300000000000000"           // epoch
                                           "0700000000000000"           // first tick
                                           "0100"                       // count
@@ -136,6 +137,7 @@ TEST_CASE("a console line's packet bytes stay as they are",
                                           "0000000000000000"           // held, pressed
                                           "0000"                       // hint topic, revision
                                           "408100"                     // flight
+                                          "0000"                       // shop order, row
                                           "0d"                         // console length
                                           "01"                         // console seat
                                           "737061776e206772756e742032" // "spawn grunt 2"

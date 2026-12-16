@@ -10,6 +10,8 @@
 #include "engine/io/ByteWriter.h"
 #include "engine/math/PortableMath.h"
 
+#include "game/party/PlayInput.h"
+
 namespace gdl::game {
 namespace {
 constexpr u32 kMagic = fourcc("GDLI");
@@ -19,6 +21,14 @@ bool validAim(const Vec3& aim) {
     const f32 length = glm::dot(aim, aim);
     return std::isfinite(aim.x) && std::isfinite(aim.z) && aim.y == 0 &&
            (length == 0 || (length >= 0.99999f && length <= 1.00001f));
+}
+
+/** Whether a shop order is one of ShopOrder's kinds and names a row exactly when it trades. */
+bool validShopOrder(u8 order, u8 row) {
+    const bool trades = order == static_cast<u8>(ShopOrder::Kind::Buy) ||
+                        order == static_cast<u8>(ShopOrder::Kind::Sell);
+    return order <= static_cast<u8>(ShopOrder::Kind::Leave) &&
+           (trades ? row < InputCommand::kShopRows : row == 0);
 }
 } // namespace
 
@@ -78,8 +88,9 @@ bool InputCommand::valid() const {
            (magnitude == 0 || lengthSquared >= 0.99999f) && (heldButtons & ~kHeldMask) == 0 &&
            (pressedButtons & ~kPressMask) == 0 && (!aimDirection || validAim(*aimDirection)) &&
            hintTopic <= 4 && (hintTopic != 0 || hintRevision == 0) &&
-           (!console || console->valid()) && std::isfinite(consoleFlight.x) &&
-           std::isfinite(consoleFlight.y) && std::isfinite(consoleFlight.z) &&
+           validShopOrder(shopOrder, shopRow) && (!console || console->valid()) &&
+           std::isfinite(consoleFlight.x) && std::isfinite(consoleFlight.y) &&
+           std::isfinite(consoleFlight.z) &&
            glm::all(glm::lessThanEqual(glm::abs(consoleFlight), Vec3{1}));
 }
 
@@ -114,6 +125,8 @@ std::optional<std::vector<u8>> InputPacket::encode(std::span<const InputCommand>
              {command.consoleFlight.x, command.consoleFlight.y, command.consoleFlight.z}) {
             out.writeU8(std::bit_cast<u8>(static_cast<s8>(std::round(value * 127.0f))));
         }
+        out.writeU8(command.shopOrder);
+        out.writeU8(command.shopRow);
         out.writeU8(command.console ? static_cast<u8>(command.console->line.size()) : u8{0});
         if (command.console) {
             out.writeU8(command.console->seat);
@@ -178,6 +191,8 @@ std::optional<std::vector<InputCommand>> InputPacket::decode(std::span<const u8>
             command.consoleFlight[static_cast<glm::length_t>(axis)] =
                 static_cast<f32>(value) / 127.0f;
         }
+        command.shopOrder = reader.readU8();
+        command.shopRow = reader.readU8();
         const usize consoleLength = reader.readU8();
         if (consoleLength != 0) {
             if (consoleLength > ConsoleAction::kMaxLine || reader.remaining() < consoleLength + 1) {
