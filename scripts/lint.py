@@ -92,6 +92,27 @@ def translation_units(filters: list[str]) -> list[pathlib.Path]:
 
 INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 SOURCE_SUFFIXES = (".cpp", ".cc", ".cxx", ".h", ".hpp", ".inl")
+PLAY_SOURCE_LIMIT = 1000
+
+
+def play_size_findings(root: pathlib.Path) -> list[str]:
+    scenes = root / "src/game/scenes"
+    files = set(scenes.glob("PlayScene*"))
+    for tree in ("src", "tests"):
+        game = root / tree / "game"
+        files.update((game / "scenes").glob("ConsoleStage*"))
+        files.update((game / "scenes/play").rglob("*"))
+        files.update((game / "players").glob("SceneryStepAdapter*"))
+    findings = []
+    for path in sorted(files):
+        if path.suffix not in SOURCE_SUFFIXES or not path.is_file():
+            continue
+        with path.open(encoding="utf-8") as source:
+            lines = sum(1 for _ in source)
+        if lines > PLAY_SOURCE_LIMIT:
+            findings.append(f"{path.relative_to(root)} has {lines} lines "
+                            f"(play scene limit {PLAY_SOURCE_LIMIT})")
+    return findings
 
 
 def changed_files(revision: str, git: str = "git") -> list[pathlib.Path]:
@@ -348,6 +369,10 @@ def main(argv=None) -> int:
         select_shard([], args.shard_index, args.shard_count)
     except ValueError as error:
         parser.error(str(error))
+    oversized = play_size_findings(ROOT)
+    if oversized:
+        print("\n".join(oversized), file=sys.stderr)
+        return 1
     # Before any thread starts: on Linux the nice value is a thread's, and the threads
     # started later, and the workers they start, take it from this one.
     lowered = process_tree.lower_priority()
