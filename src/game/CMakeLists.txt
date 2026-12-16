@@ -575,6 +575,10 @@ add_library(game STATIC
     scenes/play/PlayMotionAdapter.cpp
     scenes/play/PlayPickupMediator.h
     scenes/play/PlayPickupMediator.cpp
+    scenes/play/ImportedPlayAdapter.h
+    scenes/play/ImportedPlayAdapter.cpp
+    scenes/play/PlayTriggerMediator.h
+    scenes/play/PlayTriggerMediator.cpp
     scenes/PlayScene.cpp
     scenes/PlaySceneImported.cpp
     scenes/PlaySceneGateways.cpp
