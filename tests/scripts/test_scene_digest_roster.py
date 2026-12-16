@@ -40,11 +40,11 @@ def function_body(text, signature):
 
 class SceneDigestRosterTests(unittest.TestCase):
     def test_samples_keep_their_names_and_order(self):
-        text = (SCENES / "PlaySceneRewind.cpp").read_text(encoding="utf-8")
-        body = function_body(text, "bool PlayScene::appendSceneDigest(")
-        self.assertIsNotNone(body, "Missing PlayScene::appendSceneDigest")
-        roster = function_body(text, "PlayScene::sceneOwners(")
-        self.assertIsNotNone(roster, "Missing PlayScene::sceneOwners")
+        text = (SCENES / "play/PlayRewindFacade.cpp").read_text(encoding="utf-8")
+        body = function_body(text, "bool PlayRewindFacade::appendSceneDigest(")
+        self.assertIsNotNone(body, "Missing PlayRewindFacade::appendSceneDigest")
+        roster = function_body(text, "PlayRewindFacade::sceneOwners(")
+        self.assertIsNotNone(roster, "Missing PlayRewindFacade::sceneOwners")
         # clang-format may break a call after its parenthesis.
         measured = [(m.start(), m.group(1))
                     for m in re.finditer(r'\bmeasured\(\s*"([a-z0-9-]+)"', body)]
@@ -60,9 +60,9 @@ class SceneDigestRosterTests(unittest.TestCase):
                          [SCHEMA], HOW)
 
     def test_resources_are_sampled_before_the_scene(self):
-        text = (SCENES / "PlaySceneSimulation.cpp").read_text(encoding="utf-8")
-        body = function_body(text, "PlayScene::nativeAgreementDigest(")
-        self.assertIsNotNone(body, "Missing PlayScene::nativeAgreementDigest")
+        text = (SCENES / "play/PlayRewindFacade.cpp").read_text(encoding="utf-8")
+        body = function_body(text, "PlayRewindFacade::nativeAgreementDigest(")
+        self.assertIsNotNone(body, "Missing PlayRewindFacade::nativeAgreementDigest")
         resources = body.find('{"resources"')
         self.assertGreaterEqual(resources, 0, HOW)
         self.assertLess(resources, body.find("appendSceneDigest("), HOW)

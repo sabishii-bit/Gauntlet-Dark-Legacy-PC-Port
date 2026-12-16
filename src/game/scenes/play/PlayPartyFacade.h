@@ -10,7 +10,6 @@
 #include "game/characters/LevelResults.h"
 #include "game/characters/Party.h"
 #include "game/level/ExitPortals.h"
-#include "game/party/PartyMotion.h"
 #include "game/party/PlayerRuntime.h"
 #include "game/players/PlayerAnimator.h"
 #include "game/players/TurboMeter.h"

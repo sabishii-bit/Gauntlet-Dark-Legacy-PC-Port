@@ -9,8 +9,8 @@ using namespace gdl::game;
 
 TEST_CASE("HUD seats reflect the local mask independently of the shared roster", "[play-parts]") {
     test::PlayFixture stage;
-    PlayHudFacade subject{stage.audio,    stage.session, stage.party,  stage.combat,
-                          stage.dialogue, stage.travel,  stage.cameras};
+    const PlayHudFacade subject{stage.audio,    stage.session, stage.party,  stage.combat,
+                                stage.dialogue, stage.travel,  stage.cameras};
 
     stage.add(3);
     stage.add(1);

@@ -22,7 +22,6 @@
 #include "game/level/TowerAccess.h"
 #include "game/party/PartyPickups.h"
 #include "game/party/PlayerHealth.h"
-#include "game/rollback/SessionInputs.h"
 #include "game/scenes/ClassUnlocks.h"
 #include "game/scenes/Haptics.h"
 #include "game/tower/GameOver.h"
@@ -49,27 +48,21 @@ struct ConsoleCheats {
 
 struct PlayOptions {
     static constexpr usize kSeats = 4;
-
     std::optional<Vec3> position;
-
     std::optional<f32> yaw;
     std::optional<bool> welcome;
     std::vector<DroppedItem> items;
     u32 arrivalWorld = 0;
     bool arriving = false;
-
     std::optional<LevelBeaten> beaten;
     bool gatewayScroll = true;
-
     std::optional<s32> partyCount;
-
     std::array<ConsoleCheats, kSeats> consoleCheats{};
 };
 
 struct PlaySceneLinks {
     Haptics* haptics = nullptr;
     ClassUnlocks* unlocks = nullptr;
-
     f32* stopTimeTotal = nullptr;
     TowerGateways* gateways = nullptr;
     HudStyles* hudStyles = nullptr;
@@ -88,6 +81,7 @@ struct ConsoleTravelRequest {
     }
     bool operator==(const ConsoleTravelRequest&) const = default;
 };
+
 struct PlayControlState {
     friend void visitNativeState(NativeStateDigest& digest, const PlayControlState& value) {
         digest.fields<30>(value);

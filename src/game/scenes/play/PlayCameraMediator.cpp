@@ -5,6 +5,7 @@
 #include "engine/core/Types.h"
 
 #include "game/camera/CameraMovementLimit.h"
+#include "game/party/PartyMotion.h"
 #include "game/players/CursorAim.h"
 
 namespace gdl::game {

@@ -54,7 +54,6 @@ add_library(game STATIC
     app/OnlineRun.cpp
     app/NativeOnlineIdentity.cpp
     app/NumericWitness.cpp
-    scenes/PlaySceneSimulation.cpp
     party/PlayerNativeState.cpp
     party/PlayInput.h
     party/PlayInput.cpp
@@ -69,7 +68,6 @@ add_library(game STATIC
     level/SecretChallenge.cpp
     hud/ChallengeHud.cpp
     hud/RuneMeter.cpp
-    scenes/PlaySceneChallenge.cpp
     level/DestructibleWalls.cpp
     combat/MissileTarget.h
     combat/MissileTarget.cpp
@@ -385,8 +383,6 @@ add_library(game STATIC
     tower/TowerRelics.cpp
     tower/TowerCompletion.cpp
     scenes/TowerCeremonies.cpp
-    scenes/PlaySceneCeremonies.cpp
-    scenes/PlaySceneRewind.cpp
     party/PlayerArsenal.cpp
     party/PotionEmission.cpp
     audio/LevelStreams.h
@@ -579,10 +575,17 @@ add_library(game STATIC
     scenes/play/ImportedPlayAdapter.cpp
     scenes/play/PlayTriggerMediator.h
     scenes/play/PlayTriggerMediator.cpp
+    scenes/play/PlayRenderFacade.h
+    scenes/play/PlayRenderFacade.cpp
+    scenes/play/PlayPassageMediator.h
+    scenes/play/PlayPassageMediator.cpp
+    scenes/play/PlayTickMediator.h
+    scenes/play/PlayTickMediator.cpp
+    scenes/play/PlayRewindFacade.h
+    scenes/play/PlayRewindFacade.cpp
+    scenes/play/PlayStageBuilder.h
+    scenes/play/PlayStageBuilder.cpp
     scenes/PlayScene.cpp
-    scenes/PlaySceneImported.cpp
-    scenes/PlaySceneGateways.cpp
-    scenes/PlaySceneConsole.cpp
     scenes/SharedConsoleVerbs.h
     scenes/SharedConsoleVerbs.cpp
     scenes/SharedConsoleCommand.h
@@ -599,16 +602,9 @@ add_library(game STATIC
     scenes/ConsoleTravel.cpp
     scenes/SceneDescription.h
     scenes/SceneDescription.cpp
-    scenes/PlaySceneTransport.cpp
-    scenes/PlaySceneMotion.cpp
-    scenes/PlaySceneHarm.cpp
-    scenes/PlaySceneOpponents.cpp
-    scenes/PlaySceneCamera.cpp
-    scenes/PlaySceneHud.cpp
     scenes/ScenePicking.cpp
     scenes/SeatCameras.cpp
     scenes/SceneSelection.cpp
-    scenes/PlaySceneSwitch.cpp
     level/SwitchCutscene.cpp
     level/SwitchCutscene.h)
 

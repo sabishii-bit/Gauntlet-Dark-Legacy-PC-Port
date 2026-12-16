@@ -8,6 +8,7 @@
 #include "engine/math/PortableMath.h"
 
 #include "game/characters/NameCheats.h"
+#include "game/party/PartyMotion.h"
 #include "game/party/PartyRecords.h"
 
 namespace gdl::game {

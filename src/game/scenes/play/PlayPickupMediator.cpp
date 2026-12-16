@@ -6,6 +6,7 @@
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
+#include "game/party/PartyMotion.h"
 #include "game/party/PlayerPowerups.h"
 #include "game/players/ItemPickup.h"
 
