@@ -551,6 +551,12 @@ add_library(game STATIC
     party/PowerupCompanion.cpp
     effects/WeaponTrail.cpp
     party/PlayerHealth.cpp
+    scenes/play/PlaySessionState.h
+    scenes/play/PlaySessionState.cpp
+    scenes/play/PlayPartyFacade.h
+    scenes/play/PlayPartyFacade.cpp
+    scenes/play/PlayCombatFacade.h
+    scenes/play/PlayCombatFacade.cpp
     scenes/PlayScene.cpp
     scenes/PlaySceneImported.cpp
     scenes/PlaySceneGateways.cpp

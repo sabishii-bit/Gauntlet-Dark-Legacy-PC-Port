@@ -1,4 +1,7 @@
 add_executable(tests
+    game/scenes/play/PlaySessionStateTests.cpp
+    game/scenes/play/PlayPartyFacadeTests.cpp
+    game/scenes/play/PlayCombatFacadeTests.cpp
     game/players/SceneryStepAdapterTests.cpp
     expansions/n64/level/LegendsUnlocksTests.cpp
     expansions/n64/level/LegendsPortalAppearanceTests.cpp
