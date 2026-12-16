@@ -2,6 +2,7 @@
 #include <array>
 #include <chrono>
 #include <iostream>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -1659,4 +1660,292 @@ TEST_CASE("a guest corrects a directly delivered frame that the host's drop hold
         CHECK(frame.input.commands[1].magnitude == 0.0f);
     }
     CHECK(fixture->driver.confirmedTick() == 5);
+}
+
+namespace {
+/** The shop order a command carries. */
+ShopOrder carriedOrder(const InputCommand& command) {
+    return SessionInputs::playInput(command).shopOrder;
+}
+
+/** A driver's own commands for one tick, as its transport sends them. */
+std::vector<InputCommand> sentAt(const NativeRollbackDriver& driver, u64 tick) {
+    std::vector<InputCommand> result;
+    std::ranges::copy_if(driver.redundantInputs(), std::back_inserter(result),
+                         [&](const InputCommand& command) { return command.tick == tick; });
+    return result;
+}
+
+/** Runs ticks first..last with every remote input in hand, returning seat 0's order on each. */
+std::vector<ShopOrder> runOrders(Fixture& fixture, u64 first, u64 last) {
+    std::vector<ShopOrder> ran;
+    for (u64 tick = first; tick <= last; ++tick) {
+        fixture.progress(tick);
+        REQUIRE(fixture.driver.sample({}));
+        const auto result = fixture.driver.advance();
+        REQUIRE(result.status == Status::Advanced);
+        REQUIRE(result.frames.size() == 1);
+        CHECK(result.frames.front().tick == tick);
+        ran.push_back(carriedOrder(result.frames.front().input.commands[0]));
+    }
+    return ran;
+}
+
+/** Leaves tick 9 admitted but held on the exhausted remote window, sampling at tick 10. */
+void holdAtNinth(Fixture& fixture) {
+    fixture.predict(RollbackInputs::kPredictionTicks);
+    fixture.progress(9);
+    REQUIRE(fixture.driver.sample({}));
+    REQUIRE(fixture.driver.advance().status == Status::Held);
+    REQUIRE(fixture.driver.sampleTick() == 10);
+}
+
+/** With every remote input through tick 12 in hand, runs ticks 9 and 10 after holdAtNinth, tick
+ * 10 on the capture that waited, admitted without another sample; returns both frames' input. */
+std::array<RollbackInputs::Frame, 2> releaseHold(Fixture& fixture) {
+    for (u64 tick = 1; tick <= 12; ++tick) {
+        fixture.remote(2, tick);
+    }
+    REQUIRE(fixture.driver.advance(false).status == Status::Held);
+    std::array<RollbackInputs::Frame, 2> frames;
+    for (u64 tick = 9; tick <= 10; ++tick) {
+        fixture.progress(tick);
+        const auto result = fixture.driver.advance();
+        REQUIRE(result.status == Status::Advanced);
+        REQUIRE(result.frames.size() == 1);
+        REQUIRE(result.frames.front().tick == tick);
+        frames.at(tick - 9) = result.frames.front().input;
+    }
+    return frames;
+}
+} // namespace
+
+TEST_CASE("a shop order queued under a neutral device rides exactly one admitted command",
+          "[native-rollback][shop-order][assets]") {
+    auto fixture = std::make_unique<Fixture>();
+    auto& driver = fixture->driver;
+    REQUIRE(driver.bind(fixture->scene, fixture->match, 1));
+    constexpr u64 kQueued = 5;
+    constexpr u64 kThrough = 12;
+    const ShopOrder buy{.kind = ShopOrder::Kind::Buy, .row = 3};
+    std::vector<u64> carried;
+    for (u64 tick = 1; tick <= kThrough; ++tick) {
+        fixture->remote(2, tick);
+        fixture->progress(tick);
+        if (tick == kQueued) {
+            REQUIRE(driver.queueShopOrder(0, buy));
+            CHECK(driver.queuedShopOrders(0) == 1);
+            CHECK(driver.unsimulatedShopOrders(0) == std::vector<TimedShopOrder>{{tick, buy}});
+        }
+        REQUIRE(driver.sample({})); // The fenced device reads neutral.
+        CHECK(driver.queuedShopOrders(0) == 0);
+        const auto sent = sentAt(driver, tick);
+        REQUIRE(sent.size() == 1);
+        CHECK(carriedOrder(sent.front()) == (tick == kQueued ? buy : ShopOrder{}));
+        const auto result = driver.advance();
+        REQUIRE(result.status == Status::Advanced);
+        REQUIRE(result.frames.size() == 1);
+        const auto& commands = result.frames.front().input.commands;
+        REQUIRE(commands[0].tick == tick);
+        if (commands[0].shopOrder != 0) {
+            carried.push_back(tick);
+            CHECK(carriedOrder(commands[0]) == buy);
+        }
+        CHECK(commands[1].shopOrder == 0);
+    }
+    CHECK(carried == std::vector<u64>{kQueued});
+    CHECK(driver.unsimulatedShopOrders(0).empty());
+    REQUIRE(driver.confirmedTick() == kThrough);
+    const auto& journal = driver.journal();
+    REQUIRE(journal.through() == kThrough);
+    CHECK(std::ranges::count_if(journal.frames(),
+                                [](const auto& frame) { return frame[0].shopOrder != 0; }) == 1);
+    CHECK(carriedOrder(journal.frame(kQueued)->at(0)) == buy);
+}
+
+TEST_CASE("a shop order waiting out backpressure is admitted once, in queue order",
+          "[native-rollback][shop-order][assets]") {
+    auto fixture = std::make_unique<Fixture>();
+    auto& driver = fixture->driver;
+    REQUIRE(driver.bind(fixture->scene, fixture->match, 1));
+    holdAtNinth(*fixture);
+    const ShopOrder first{.kind = ShopOrder::Kind::Buy, .row = 2};
+    const ShopOrder second{.kind = ShopOrder::Kind::Sell, .row = 5};
+    REQUIRE(driver.queueShopOrder(0, first));
+    REQUIRE(driver.queueShopOrder(0, second));
+    const std::vector<TimedShopOrder> waiting{{10, first}, {11, second}};
+    for (usize poll = 0; poll < 6; ++poll) {
+        REQUIRE(driver.sample({})); // Each capture carries the same front, unadmitted.
+        CHECK(driver.sampleTick() == 10);
+        CHECK(driver.queuedShopOrders(0) == 2);
+        CHECK(driver.unsimulatedShopOrders(0) == waiting);
+        CHECK(std::ranges::none_of(driver.redundantInputs(), [](const InputCommand& command) {
+            return command.shopOrder != 0;
+        }));
+        CHECK(driver.advance().status == Status::Held);
+    }
+    const auto [ninth, tenth] = releaseHold(*fixture);
+    CHECK(ninth.commands[0].shopOrder == 0);
+    CHECK(carriedOrder(tenth.commands[0]) == first);
+    CHECK(driver.queuedShopOrders(0) == 1);
+    CHECK(runOrders(*fixture, 11, 12) == std::vector<ShopOrder>{second, ShopOrder{}});
+    CHECK(driver.queuedShopOrders(0) == 0);
+    CHECK(driver.unsimulatedShopOrders(0).empty());
+    CHECK(driver.statistics().corrections == 0);
+}
+
+TEST_CASE("queued shop orders are refused, kept and listed until the simulation runs them",
+          "[native-rollback][shop-order][assets]") {
+    using Kind = ShopOrder::Kind;
+    const ShopOrder buy{.kind = Kind::Buy, .row = 1};
+    const ShopOrder sell{.kind = Kind::Sell, .row = 4};
+    const ShopOrder leave{.kind = Kind::Leave};
+    NativeRollbackDriver unbound;
+    CHECK_FALSE(unbound.queueShopOrder(0, buy));
+    CHECK(unbound.queuedShopOrders(0) == 0);
+    CHECK(unbound.unsimulatedShopOrders(0).empty());
+    auto fixture = std::make_unique<Fixture>(MatchOwners{1, 2, 1, 0});
+    auto& driver = fixture->driver;
+    REQUIRE(driver.bind(fixture->scene, fixture->match, 1));
+    CHECK_FALSE(driver.queueShopOrder(1, buy)); // Another peer owns this seat.
+    CHECK_FALSE(driver.queueShopOrder(3, buy)); // Unoccupied.
+    CHECK_FALSE(driver.queueShopOrder(4, buy)); // Outside the roster.
+    CHECK_FALSE(driver.queueShopOrder(0, {}));
+    CHECK_FALSE(driver.queueShopOrder(0, {.kind = Kind::Buy, .row = InputCommand::kShopRows}));
+    CHECK_FALSE(driver.queueShopOrder(0, {.kind = Kind::Leave, .row = 1}));
+    CHECK_FALSE(driver.queueShopOrder(0, {.kind = static_cast<Kind>(4)}));
+    for (u8 row = 0; row < NativeRollbackDriver::kShopOrders; ++row) {
+        REQUIRE(driver.queueShopOrder(2, {.kind = Kind::Sell, .row = row}));
+    }
+    CHECK_FALSE(driver.queueShopOrder(2, sell)); // The ninth.
+    CHECK(driver.queuedShopOrders(2) == NativeRollbackDriver::kShopOrders);
+    CHECK(driver.queuedShopOrders(0) == 0);
+    CHECK(driver.failure() == NativeRollbackDriver::Failure::None);
+    REQUIRE(driver.takeQueuedShopOrders()[2].size() == NativeRollbackDriver::kShopOrders);
+
+    fixture->predict(RollbackInputs::kPredictionTicks);
+    fixture->progress(9);
+    REQUIRE(driver.queueShopOrder(0, buy));
+    REQUIRE(driver.sample({})); // Tick 9 is admitted with it, held on the remote window.
+    REQUIRE(driver.advance().status == Status::Held);
+    REQUIRE(driver.sampleTick() == 10);
+    REQUIRE(driver.queueShopOrder(0, sell));
+    REQUIRE(driver.queueShopOrder(0, leave));
+    SessionInputs::Frame pressing;
+    pressing[0].attack = pressing[0].attackPressed = true;
+    REQUIRE(driver.sample(pressing)); // Tick 10 waits, carrying the queue's front.
+    CHECK(driver.queuedShopOrders(0) == 2);
+    const std::vector<TimedShopOrder> ahead{{9, buy}, {10, sell}, {11, leave}};
+    CHECK(driver.unsimulatedShopOrders(0) == ahead);
+    CHECK(driver.unsimulatedShopOrders(2).empty());
+    REQUIRE(driver.clearPendingInput(0)); // A menu opening clears the press, not the order.
+    CHECK(driver.unsimulatedShopOrders(0) == ahead);
+
+    const auto [ninth, tenth] = releaseHold(*fixture); // Tick 10 runs the cleared capture.
+    CHECK(carriedOrder(ninth.commands[0]) == buy);
+    CHECK_FALSE(tenth.commands[0].pressed(CommandPress::Attack));
+    CHECK(carriedOrder(tenth.commands[0]) == sell);
+    CHECK(driver.unsimulatedShopOrders(0) == std::vector<TimedShopOrder>{{11, leave}});
+    CHECK(runOrders(*fixture, 11, 12) == std::vector<ShopOrder>{leave, ShopOrder{}});
+    CHECK(driver.unsimulatedShopOrders(0).empty());
+    CHECK(driver.queuedShopOrders(0) == 0);
+}
+
+TEST_CASE("another peer predicts no shop order and corrects the tick the order arrives for",
+          "[native-rollback][shop-order][assets]") {
+    auto host = std::make_unique<Fixture>(MatchOwners{1, 2, 0, 0});
+    auto guest = std::make_unique<Fixture>(MatchOwners{1, 2, 0, 0});
+    REQUIRE(host->driver.bind(host->scene, host->match, 1));
+    REQUIRE(guest->driver.bind(guest->scene, guest->match, 2));
+    const ShopOrder seen{.kind = ShopOrder::Kind::Buy, .row = 7};
+    const ShopOrder late{.kind = ShopOrder::Kind::Sell, .row = 2};
+    constexpr u64 kSeen = 4; // reaches the guest in time
+    constexpr u64 kLate = 5; // reaches it once the guest has run past it
+    constexpr u64 kThrough = 7;
+    const auto observed = [](Admission admission) {
+        return admission == Admission::Accepted || admission == Admission::Duplicate;
+    };
+    std::vector<RollbackInputs::Frame> predicted;
+    for (u64 tick = 1; tick <= kThrough; ++tick) {
+        if (tick == kSeen) {
+            REQUIRE(host->driver.queueShopOrder(0, seen));
+        }
+        if (tick == kLate) {
+            REQUIRE(host->driver.queueShopOrder(0, late));
+        }
+        REQUIRE(host->driver.sample({}));
+        REQUIRE(guest->driver.sample({}));
+        REQUIRE(host->driver.submit(2, sentAt(guest->driver, tick)) == Admission::Accepted);
+        if (tick < kLate) {
+            REQUIRE(guest->driver.submit(1, sentAt(host->driver, tick)) == Admission::Accepted);
+        }
+        REQUIRE(observed(host->driver.observePeerTick(2, kEpoch, tick)));
+        REQUIRE(observed(guest->driver.observePeerTick(1, kEpoch, tick)));
+        REQUIRE(host->driver.advance().status == Status::Advanced);
+        const auto result = guest->driver.advance();
+        REQUIRE(result.status == Status::Advanced);
+        REQUIRE(result.frames.size() == 1);
+        if (tick >= kLate) {
+            predicted.push_back(result.frames.front().input);
+        }
+    }
+    REQUIRE(predicted.size() == kThrough - kLate + 1);
+    for (const auto& frame : predicted) {
+        CHECK((frame.predictedSeats & 1U) != 0);
+        CHECK(frame.commands[0].shopOrder == 0); // Not the order seen at tick four.
+        CHECK(frame.commands[0].shopRow == 0);
+    }
+    REQUIRE(guest->driver.confirmedTick() == kSeen);
+    CHECK(carriedOrder(guest->driver.journal().frame(kSeen)->at(0)) == seen);
+
+    std::vector<InputCommand> delayed;
+    for (u64 tick = kLate; tick <= kThrough; ++tick) {
+        std::ranges::copy(sentAt(host->driver, tick), std::back_inserter(delayed));
+    }
+    REQUIRE(guest->driver.submit(1, delayed) == Admission::Accepted);
+    CHECK(guest->driver.mismatchTick() == kLate);
+    const auto corrected = guest->driver.advance(false);
+    REQUIRE(corrected.status != Status::Failed);
+    REQUIRE(corrected.frames.size() == kThrough - kLate + 1);
+    for (const auto& frame : corrected.frames) {
+        CHECK(frame.replay);
+        CHECK(frame.input.predictedSeats == 0);
+        CHECK(carriedOrder(frame.input.commands[0]) == (frame.tick == kLate ? late : ShopOrder{}));
+    }
+    CHECK(corrected.frames.front().tick == kLate);
+    CHECK(guest->driver.statistics().corrections == 1);
+    CHECK(host->driver.statistics().corrections == 0);
+    CHECK(guest->driver.confirmedTick() == kThrough);
+    CHECK(carriedOrder(guest->driver.journal().frame(kLate)->at(0)) == late);
+}
+
+TEST_CASE("taken shop orders leave the capture awaiting admission and keep their order",
+          "[native-rollback][shop-order][assets]") {
+    auto fixture = std::make_unique<Fixture>();
+    auto& driver = fixture->driver;
+    REQUIRE(driver.bind(fixture->scene, fixture->match, 1));
+    holdAtNinth(*fixture);
+    const ShopOrder first{.kind = ShopOrder::Kind::Sell, .row = 6};
+    const ShopOrder second{.kind = ShopOrder::Kind::Leave};
+    REQUIRE(driver.queueShopOrder(0, first));
+    REQUIRE(driver.queueShopOrder(0, second));
+    REQUIRE(driver.sample({})); // Tick 10 waits, carrying the first.
+    const auto taken = driver.takeQueuedShopOrders();
+    CHECK(taken[0] == std::vector<ShopOrder>{first, second});
+    CHECK(taken[1].empty());
+    CHECK(taken[2].empty());
+    CHECK(taken[3].empty());
+    CHECK(driver.queuedShopOrders(0) == 0);
+    CHECK(driver.unsimulatedShopOrders(0).empty());
+
+    const auto [ninth, tenth] = releaseHold(*fixture); // Tick 10 runs the capture that waited.
+    CHECK(ninth.commands[0].shopOrder == 0);
+    CHECK(tenth.commands[0].shopOrder == 0);
+    // Queued again, as on the driver bound in this one's place, they keep their order.
+    for (const auto& order : taken[0]) {
+        REQUIRE(driver.queueShopOrder(0, order));
+    }
+    CHECK(driver.unsimulatedShopOrders(0) ==
+          std::vector<TimedShopOrder>{{11, first}, {12, second}});
+    CHECK(runOrders(*fixture, 11, 12) == std::vector<ShopOrder>{first, second});
 }

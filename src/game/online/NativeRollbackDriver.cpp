@@ -1,10 +1,13 @@
 #include "game/online/NativeRollbackDriver.h"
 
 #include <algorithm>
+#include <array>
+#include <deque>
 #include <exception>
 #include <iterator>
 #include <map>
 #include <utility>
+#include <vector>
 
 #include "engine/io/NativeStateDigest.h"
 
@@ -36,6 +39,8 @@ struct NativeRollbackDriver::Data {
     Ledger ledger;
     Control control;
     std::vector<InputCommand> pending;
+    /** Each seat's shop orders not yet admitted; the front rides every capture until then. */
+    std::array<std::deque<ShopOrder>, InputCommand::kSeats> shopOrders;
     // Only digest-period and terminal post-tick states are retained here, not
     // another every-frame history. Correction discards the wrong suffix.
     std::map<u64, State> hashes;
@@ -85,12 +90,22 @@ struct NativeRollbackDriver::Data {
                    ? true
                    : fail(Failure::Binding);
     }
+    bool ownsSeat(u8 seat) const {
+        return scene != nullptr && failed == Failure::None && localPeer != 0 &&
+               seat < context.owners.size() && context.owners[seat] == localPeer;
+    }
     bool admitPending() {
         if (pending.empty() || control.terminal || terminalReported || !inputs.sampleReady()) {
             return true;
         }
         if (!inputs.sample(pending)) {
             return fail(Failure::Input);
+        }
+        for (const auto& command : pending) {
+            auto& queue = shopOrders[command.seat];
+            if (command.shopOrder != 0 && !queue.empty()) {
+                queue.pop_front();
+            }
         }
         pending.clear();
         return true;
@@ -502,6 +517,9 @@ bool NativeRollbackDriver::sample(const SessionInputs::Frame& local,
     }
     for (usize index = 0; index < commands.size(); ++index) {
         auto& command = commands[index];
+        const auto& orders = data.shopOrders[command.seat];
+        command.shopOrder = orders.empty() ? u8{0} : static_cast<u8>(orders.front().kind);
+        command.shopRow = orders.empty() ? u8{0} : orders.front().row;
         if (!command.valid()) {
             return data.fail(Failure::Input);
         }
@@ -532,20 +550,67 @@ bool NativeRollbackDriver::sample(const SessionInputs::Frame& local,
 }
 bool NativeRollbackDriver::clearPendingInput(u8 canonicalSeat) {
     auto& data = *m_data;
-    if (data.scene == nullptr || data.failed != Failure::None || data.localPeer == 0 ||
-        canonicalSeat >= data.context.owners.size() ||
-        data.context.owners[canonicalSeat] != data.localPeer || !data.valid()) {
+    if (!data.ownsSeat(canonicalSeat) || !data.valid()) {
         return false;
     }
     for (auto& command : data.pending) {
         if (command.seat == canonicalSeat) {
-            auto console = std::move(command.console);
-            command = SessionInputs::command({}, command.epoch, command.tick, command.grant,
-                                             command.seat);
-            command.console = std::move(console);
+            auto cleared = SessionInputs::command({}, command.epoch, command.tick, command.grant,
+                                                  command.seat);
+            cleared.console = std::move(command.console);
+            cleared.shopOrder = command.shopOrder;
+            cleared.shopRow = command.shopRow;
+            command = std::move(cleared);
         }
     }
     return true;
+}
+bool NativeRollbackDriver::queueShopOrder(u8 canonicalSeat, ShopOrder order) {
+    auto& data = *m_data;
+    const bool trades = order.kind == ShopOrder::Kind::Buy || order.kind == ShopOrder::Kind::Sell;
+    const bool carried = trades ? order.row < InputCommand::kShopRows
+                                : order.kind == ShopOrder::Kind::Leave && order.row == 0;
+    if (!carried || !data.ownsSeat(canonicalSeat) ||
+        data.shopOrders[canonicalSeat].size() >= kShopOrders) {
+        return false;
+    }
+    data.shopOrders[canonicalSeat].push_back(order);
+    return true;
+}
+usize NativeRollbackDriver::queuedShopOrders(u8 canonicalSeat) const {
+    const auto& orders = m_data->shopOrders;
+    return canonicalSeat < orders.size() ? orders[canonicalSeat].size() : 0;
+}
+std::vector<TimedShopOrder> NativeRollbackDriver::unsimulatedShopOrders(u8 canonicalSeat) const {
+    const auto& data = *m_data;
+    std::vector<TimedShopOrder> result;
+    if (canonicalSeat >= data.shopOrders.size()) {
+        return result;
+    }
+    for (const auto& command : data.inputs.actualAfter(data.inputs.tick() - 1)) {
+        if (command.seat == canonicalSeat && command.shopOrder != 0) {
+            result.push_back({command.tick, SessionInputs::playInput(command).shopOrder});
+        }
+    }
+    // A capture keeps its sample tick until admitted, and each admission takes one order.
+    u64 tick = data.inputs.sampleTick();
+    for (const auto& order : data.shopOrders[canonicalSeat]) {
+        result.push_back({tick++, order});
+    }
+    return result;
+}
+std::array<std::vector<ShopOrder>, InputCommand::kSeats>
+NativeRollbackDriver::takeQueuedShopOrders() {
+    auto& data = *m_data;
+    std::array<std::vector<ShopOrder>, InputCommand::kSeats> taken;
+    for (usize seat = 0; seat < taken.size(); ++seat) {
+        taken[seat].assign(data.shopOrders[seat].begin(), data.shopOrders[seat].end());
+        data.shopOrders[seat].clear();
+    }
+    for (auto& command : data.pending) {
+        command.shopOrder = command.shopRow = 0;
+    }
+    return taken;
 }
 NativeRollbackDriver::Admission
 NativeRollbackDriver::submit(u8 authenticatedPeer, std::span<const InputCommand> commands) {
