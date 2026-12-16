@@ -1,0 +1,109 @@
+#include "game/scenes/play/PlayConsoleFacade.h"
+
+#include <cmath>
+#include <utility>
+
+#include "engine/core/Types.h"
+#include "engine/math/PortableMath.h"
+
+#include "game/console/NoclipMotion.h"
+#include "game/level/LevelItemArchives.h"
+#include "game/scenes/SharedConsoleVerbs.h"
+
+namespace gdl::game {
+bool PlayConsoleFacade::spawnObject(const LevelRef& level, std::string_view name,
+                                    const Vec3& position, f32 yaw) {
+    if (m_session.device == nullptr) {
+        return false;
+    }
+    const Mat4 transform =
+        portable::rotate(glm::translate(Mat4{1.0f}, position), yaw, Vec3{0.0f, 1.0f, 0.0f});
+    return spawned.spawn(*m_session.device, m_session.services->unpackedRoot, level, name,
+                         transform);
+}
+
+ItemArchive* PlayConsoleFacade::borrowItems(const LevelRef& level) {
+    for (auto& [name, archives] : borrowedItems) {
+        if (name == level.name) {
+            return &archives->primary();
+        }
+    }
+    auto archives = std::make_unique<LevelItemArchives>();
+    if (!archives->load(m_session.services->unpackedRoot, level)) {
+        return nullptr;
+    }
+    borrowedItems.emplace_back(level.name, std::move(archives));
+    return &borrowedItems.back().second->primary();
+}
+
+bool PlayConsoleFacade::borrowOpponentSounds(const LevelInfo& source, const LevelAudioInfo* audio) {
+    if (m_session.world == nullptr) {
+        return false;
+    }
+    m_combat.opponents.borrowRoster(source.enemies);
+    return audio != nullptr && !audio->bank.empty() &&
+           m_audio.borrowBank(m_session.services->unpackedRoot / "audio" / audio->bank);
+}
+
+void PlayConsoleFacade::advanceConsoleFlight(f64 deltaSeconds, const SessionInputs::Frame& inputs) {
+    if (!m_session.open || !std::isfinite(deltaSeconds) || deltaSeconds <= 0) {
+        return;
+    }
+    for (s32 player = 0; player < PlaySessionState::kPlayerCount; ++player) {
+        if (!m_session.cheats(player).noclip) {
+            continue;
+        }
+        Vec3 wish = inputs[static_cast<usize>(player)].consoleFlight;
+        if (!consolePointInRange(wish)) {
+            continue;
+        }
+        const f32 length = glm::length(wish);
+        if (length == 0) {
+            continue;
+        }
+        if (length > 1) {
+            wish /= length;
+        }
+
+        const Vec3 offset = wish * NoclipMotion::kSpeed * static_cast<f32>(deltaSeconds);
+        const std::optional<f32> yaw = wish.x * wish.x + wish.z * wish.z > 1.0e-6f
+                                           ? std::optional{portable::atan2(wish.x, wish.z)}
+                                           : std::nullopt;
+        noclipMove(player, offset, yaw);
+    }
+}
+
+bool PlayConsoleFacade::pressSwitch(usize index) {
+    return m_session.open && m_session.world != nullptr && m_session.world->pressTrigger(index);
+}
+
+bool PlayConsoleFacade::unlockGate(usize index) {
+    return m_session.open && m_combat.fixtures.unlockGate(index);
+}
+
+bool PlayConsoleFacade::lockGate(usize index) {
+    return m_session.open && m_combat.fixtures.lockGate(index);
+}
+
+bool PlayConsoleFacade::setChestLocked(usize index, bool locked) {
+    return m_session.open && m_combat.fixtures.setChestLocked(index, locked);
+}
+
+bool PlayConsoleFacade::noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw) {
+    for (PlayerRuntime& runtime : m_party.players) {
+        if (runtime.actor.player() != player) {
+            continue;
+        }
+        if (runtime.departed || runtime.life != PlayerLife::Standing) {
+            return false;
+        }
+        runtime.actor.place(runtime.actor.position() + offset);
+        if (yaw.has_value()) {
+            runtime.actor.turnTo(*yaw);
+        }
+        runtime.fixtureSpot.reset();
+        return true;
+    }
+    return false;
+}
+}
