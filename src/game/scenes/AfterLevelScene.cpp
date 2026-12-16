@@ -17,6 +17,7 @@
 #include "game/config/ControlProfiles.h"
 #include "game/players/PickupVoices.h"
 #include "game/shop/ShopLayout.h"
+#include "game/shop/ShopOrders.h"
 #include "game/widgets/MenuFont.h"
 #include "game/widgets/OptionMenu.h"
 #include "game/widgets/PointerTargets.h"
@@ -157,7 +158,9 @@ bool AfterLevelScene::open(RenderDevice& device, const GameServices& services,
     try {
         ShopCatalog catalog;
         ClassDataSet classes;
-        if (!catalog.loadRoot(services.unpackedRoot) ||
+        const bool expanded = services.strings != nullptr && services.config != nullptr &&
+                              services.config->game.expandedShop;
+        if (!loadShopCatalog(catalog, services.unpackedRoot, expanded, services.strings) ||
             !classes.load(services.unpackedRoot / "pdata") ||
             !m_select.load(services.unpackedRoot / "SELECT") ||
             !m_inventory.load(services.unpackedRoot / "INVENTORY") ||
@@ -169,9 +172,6 @@ bool AfterLevelScene::open(RenderDevice& device, const GameServices& services,
         }
         if (services.strings != nullptr) {
             m_titles.translate(*services.strings, kHelpTextPrefix);
-            if (services.config != nullptr && services.config->game.expandedShop) {
-                expandShopCatalog(catalog, *services.strings);
-            }
         }
         const auto* font = texture("FONT32");
         m_glow = texture("FONT32_GLOW");

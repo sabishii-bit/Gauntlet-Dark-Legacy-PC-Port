@@ -956,6 +956,11 @@ TEST_CASE("a guest rebuilt from the host's journal opens its HUD look again and 
     REQUIRE(rebuilt);
     REQUIRE(pair->guest.phase() == NativeOnlinePlay::Phase::Playing);
     REQUIRE(pair->guest.scene() != diverged);
+    // The rebuilt tower carries its shop again.
+    REQUIRE(pair->guest.scene()->towerShop() != nullptr);
+    CHECK(pair->guest.scene()->towerShop()->items().size() ==
+          pair->host.scene()->towerShop()->items().size());
+    CHECK(pair->guest.scene()->takesShopOrders(kSeats[1]));
     // The scene rebuilt opened the guest's look again, for the same party, and the look the
     // diverged scene drew went with it.
     CHECK(pair->guestLooks.opened == std::vector<std::string>(2, std::string{kGuestLook}));
@@ -1828,6 +1833,12 @@ TEST_CASE("native online travel drains the terminal tick and retains the native 
     CHECK(pair->guestStore.saves == 0);
     pair->settle();
     pair->synchronize();
+    // The tower's stage carries the shop its players trade in; a level's has none.
+    REQUIRE(pair->host.scene()->towerShop() != nullptr);
+    REQUIRE(pair->guest.scene()->towerShop() != nullptr);
+    CHECK(pair->host.scene()->towerShop()->items().size() ==
+          pair->guest.scene()->towerShop()->items().size());
+    CHECK(pair->host.scene()->takesShopOrders(kSeats[0]));
     const auto epoch = pair->hostSession.match().context().epoch;
     bool observedDrain = false;
     u64 sourceTick = 0;
@@ -1887,6 +1898,8 @@ TEST_CASE("native online travel drains the terminal tick and retains the native 
     REQUIRE(pair->guest.scene());
     CHECK(pair->host.scene()->world()->ref().name == "G1");
     CHECK(pair->guest.scene()->world()->ref().name == "G1");
+    CHECK(pair->host.scene()->towerShop() == nullptr);
+    CHECK(pair->guest.scene()->towerShop() == nullptr);
     // Leaving the tower beats nothing, and only the tower is told what was beaten.
     CHECK_FALSE(pair->host.scene()->levelBeaten().has_value());
     CHECK_FALSE(pair->guest.scene()->levelBeaten().has_value());

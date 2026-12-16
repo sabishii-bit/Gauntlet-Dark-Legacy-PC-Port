@@ -931,7 +931,7 @@ if(GDL_ENABLE_NETPLAY)
     target_sources(netplayplaytests PRIVATE game/level/SimulationSeedTests.cpp
         game/scenes/NativePresentationReadinessTests.cpp
         game/rollback/HintInputCommandTests.cpp game/rollback/NativeHintInputTests.cpp
-        game/rollback/ShopOrderCommandTests.cpp
+        game/rollback/ShopOrderCommandTests.cpp game/rollback/NativeShopOrderTests.cpp
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
@@ -1049,7 +1049,7 @@ if(GDL_ENABLE_NETPLAY)
         game/rollback/ConsoleActionTests.cpp game/rollback/SharedConsoleWordsTests.cpp
         game/rollback/InputCommandTests.cpp
         game/rollback/HintInputCommandTests.cpp game/rollback/NativeHintInputTests.cpp
-        game/rollback/ShopOrderCommandTests.cpp
+        game/rollback/ShopOrderCommandTests.cpp game/rollback/NativeShopOrderTests.cpp
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineSessionTests.cpp game/netplay/OnlineNativeBootstrapTests.cpp
@@ -1093,7 +1093,7 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/audio/SceneSoundEventsTests.cpp
     game/scenes/NativePresentationReadinessTests.cpp
     game/rollback/HintInputCommandTests.cpp game/rollback/NativeHintInputTests.cpp
-    game/rollback/ShopOrderCommandTests.cpp
+    game/rollback/ShopOrderCommandTests.cpp game/rollback/NativeShopOrderTests.cpp
     game/online/NetplayMenuTests.cpp
     game/level/SimulationSeedTests.cpp game/rollback/SimulationObservationTests.cpp
     game/scenes/PlaySceneSimulationCameraTests.cpp game/online/NativePlaySetupTests.cpp

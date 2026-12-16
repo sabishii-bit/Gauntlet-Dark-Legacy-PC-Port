@@ -20,6 +20,7 @@
 #include "game/scenes/ClassUnlocks.h"
 #include "game/scenes/ConsoleTravel.h"
 #include "game/scenes/Haptics.h"
+#include "game/shop/ShopOrders.h"
 #include "game/tower/LevelBeaten.h"
 
 namespace {
@@ -275,6 +276,8 @@ struct NativeOnlinePlay::Data {
     };
     std::optional<ConfirmedTerminal> terminal;
     std::optional<ShopSetup> shopSetup;
+    /** The tower shop's catalog by the room's rules, read as the first tower stage is built. */
+    std::optional<ShopCatalog> towerCatalog;
     PlayOptions options;
     OnlineLevelEntry entry;
     OnlineCompletion completion;
@@ -293,6 +296,25 @@ struct NativeOnlinePlay::Data {
     std::array<PlayScene::ConsoleCheats, InputCommand::kSeats> levelConsoleCheats{};
     bool advanced = false, afterShop = false, saveAfterShop = false, shopFinished = false;
     bool completedProgress = false;
+
+    /** Gives a stage of the tower the shop its players trade in, each alone; other stages have
+     * none. False when the catalog cannot be read. */
+    bool offerTowerShop(Level& stage) {
+        if (!stage.world.isTower()) {
+            return true;
+        }
+        if (!towerCatalog) {
+            ShopCatalog catalog;
+            if (!loadShopCatalog(catalog, services.unpackedRoot, shown.game.expandedShop,
+                                 services.strings)) {
+                log::error("Native online stage: the tower's shop catalog could not be read");
+                return false;
+            }
+            towerCatalog = std::move(catalog);
+        }
+        stage.scene.setTowerShop(*towerCatalog);
+        return true;
+    }
 
     void quiet() {
         if (level) {
@@ -320,6 +342,7 @@ struct NativeOnlinePlay::Data {
         current.reset();
         secretParent.reset();
         shopSetup.reset();
+        towerCatalog.reset();
         services = {};
         setup.reset();
         shown = {};
@@ -731,7 +754,8 @@ struct NativeOnlinePlay::Data {
             candidate->scene.setFixedRoster(true);
             candidate->scene.setLiveHints(true);
             candidate->scene.setViewSeat(lowestSeat(session->seats()));
-            if (!candidate->scene.nativePresentationReady() || !candidate->bind(match)) {
+            if (!offerTowerShop(*candidate) || !candidate->scene.nativePresentationReady() ||
+                !candidate->bind(match)) {
                 fail(Failure::Assets);
                 return false;
             }
@@ -876,6 +900,9 @@ struct NativeOnlinePlay::Data {
             candidate->scene.setFixedRoster(true);
             candidate->scene.setLiveHints(true);
             candidate->scene.setViewSeat(lowestSeat(session->seats()));
+            if (!offerTowerShop(*candidate)) {
+                return fail(Failure::Assets);
+            }
         }
         if (!candidate->scene.nativePresentationReady() ||
             !(levelResumed ? candidate->rebindDriver(match) : candidate->bindDriver(match)) ||
