@@ -6,7 +6,7 @@
 #include "engine/core/Types.h"
 
 #include "game/audio/LevelSoundscape.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
@@ -26,7 +26,7 @@ public:
     PlayStageBuilder(LevelSoundscape& audioRef, TextureSet& staticTexturesRef,
                      PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
                      PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
-                     PlayTravelState& travelRef, PlayCameraMediator& camerasRef,
+                     PlayTravelState& travelRef, PlayCameraChain& camerasRef,
                      PlayOutputMediator& outputRef, PlayHudFacade& hudLayerRef,
                      PlayConsoleFacade& consoleRef, PlayRenderFacade& renderingRef,
                      PlayPickupMediator& lootRef, PlayTriggerMediator& triggersRef,
@@ -50,7 +50,7 @@ private:
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
     PlayTravelState& m_travel;
-    PlayCameraMediator& m_cameras;
+    PlayCameraChain& m_cameras;
     PlayOutputMediator& m_output;
     PlayHudFacade& m_hudLayer;
     PlayConsoleFacade& m_console;

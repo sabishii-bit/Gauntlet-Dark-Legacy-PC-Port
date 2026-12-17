@@ -148,10 +148,8 @@ void PlayStageBuilder::close() {
         m_session.links.haptics->stopRumble();
     }
     m_session.links = {};
-    m_cameras.presentedClip.reset();
+    m_cameras.clearPresentation();
     m_session.presentedCanvas.reset();
-    m_cameras.previousCamera.reset();
-    m_cameras.previousSeatView.reset();
     m_session.sim.runeMeter.clear();
     m_session.sim.runeItem.reset();
     m_session.sim.challenge.clear();
@@ -198,8 +196,6 @@ void PlayStageBuilder::close() {
     m_hudLayer.names.clear();
     m_hudLayer.glowSheet = nullptr;
     m_session.localSeats = 0xF;
-    m_cameras.seats.setViewSeat(-1);
-    m_cameras.previousSeatView.reset();
     m_session.sim.soloCameras = false;
     m_session.sim.liveHints = false;
     m_staticTextures.releaseTextures();
@@ -296,17 +292,7 @@ void PlayStageBuilder::loadFigures(RenderDevice& device, LevelWorld& world) {
         subjects.push_back(CameraSubject{runtime.actor.position(), runtime.actor.followPoint(),
                                          runtime.actor.height() * 0.5f});
     }
-    m_cameras.follow.reset(subjects, world.cameraMarkers(), world.cameraRange(),
-                           PlayCameraMediator::cameraView());
-    m_cameras.resetSeatCameras(subjects, world.cameraMarkers(), world.cameraRange());
-    if (auto* imported = world.imported()) {
-        imported->resetCamera(subjects);
-    }
-    if (const LevelInfo* level = world.level();
-        level != nullptr && level->bossCamera.has_value() && m_cameras.bossCameraOn()) {
-        m_session.sim.bossCamera.reset(m_cameras.bossSubject(), subjects, *level->bossCamera,
-                                       PlayCameraMediator::cameraView(), world.cameraMarkers());
-    }
+    m_cameras.frameParty(subjects, world);
 }
 
 void PlayStageBuilder::openCeremonies(LevelWorld& world) {

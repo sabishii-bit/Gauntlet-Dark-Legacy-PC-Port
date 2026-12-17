@@ -557,8 +557,8 @@ add_library(game STATIC
     scenes/play/PlayDialogueMediator.cpp
     scenes/play/PlayTravelState.h
     scenes/play/PlayTravelState.cpp
-    scenes/play/PlayCameraMediator.h
-    scenes/play/PlayCameraMediator.cpp
+    scenes/play/PlayCameraChain.h
+    scenes/play/PlayCameraChain.cpp
     scenes/play/PlayOutputMediator.h
     scenes/play/PlayOutputMediator.cpp
     scenes/play/PlayHudFacade.h

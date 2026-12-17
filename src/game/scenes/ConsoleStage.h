@@ -18,7 +18,7 @@
 #include "game/level/LevelCatalog.h"
 #include "game/players/PlayerActor.h"
 #include "game/rollback/ConsoleAction.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
@@ -85,7 +85,7 @@ public:
 private:
     friend class PlayScene;
     ConsoleStage(PlaySessionState& session, PlayPartyFacade& party, PlayCombatFacade& combat,
-                 PlayConsoleFacade& console, PlayCameraMediator& cameras,
+                 PlayConsoleFacade& console, PlayCameraChain& cameras,
                  PlayEncounterMediator& encounter, PlayOutputMediator::ConsolePlay play)
         : m_session(session), m_party(party), m_combat(combat), m_console(console),
           m_cameras(cameras), m_encounter(encounter), m_play(play) {}
@@ -95,7 +95,7 @@ private:
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayConsoleFacade& m_console;
-    PlayCameraMediator& m_cameras;
+    PlayCameraChain& m_cameras;
     PlayEncounterMediator& m_encounter;
     PlayOutputMediator::ConsolePlay m_play;
 };

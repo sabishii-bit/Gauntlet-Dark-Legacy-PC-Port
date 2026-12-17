@@ -14,7 +14,7 @@
 #include "game/hud/HudView.h"
 #include "game/hud/PartyHud.h"
 #include "game/party/PartyNames.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayPartyFacade.h"
@@ -27,7 +27,7 @@ public:
     PlayHudFacade(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
                   PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                   PlayDialogueMediator& dialogueRef, PlayTravelState& travelRef,
-                  PlayCameraMediator& camerasRef)
+                  PlayCameraChain& camerasRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef) {}
 
@@ -62,7 +62,7 @@ private:
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
     PlayTravelState& m_travel;
-    PlayCameraMediator& m_cameras;
+    PlayCameraChain& m_cameras;
 
     void drawMechanicsHud();
     bool hudBrowsable(s32 seat) const;

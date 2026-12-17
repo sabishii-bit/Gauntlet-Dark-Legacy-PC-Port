@@ -22,7 +22,7 @@
 #include "game/rollback/InputCommand.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/play/ImportedPlayAdapter.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
@@ -167,14 +167,14 @@ public:
 
     bool nativePresentationReady() const { return m_rewind.nativePresentationReady(); }
     const LevelWorld* world() const { return m_session.world; }
-    static CameraView cameraView() { return PlayCameraMediator::cameraView(); }
+    static CameraView cameraView() { return PlayCameraChain::cameraView(); }
 
     bool cameraContinuous() const { return m_cameras.cameraContinuous(); }
     u32 simulationTickRate() const { return m_session.simulationTickRate(); }
     const PlayerActor* actor(s32 player) const { return m_party.actor(player); }
 
     const PlayerAnimator* animator(s32 player) const { return m_party.animator(player); }
-    const TowerCamera& camera() const { return m_cameras.follow; }
+    const TowerCamera& camera() const { return m_cameras.sharedCamera(); }
 
     WorldCamera viewCamera() const { return m_cameras.viewCamera(); }
 
@@ -322,8 +322,8 @@ public:
 
     bool soloViewActive() const { return m_cameras.soloViewActive(); }
 
-    void setViewSeat(s32 seat) { m_cameras.seats.setViewSeat(seat); }
-    s32 viewSeat() const { return m_cameras.seats.viewSeat(); }
+    void setViewSeat(s32 seat) { m_cameras.setViewSeat(seat); }
+    s32 viewSeat() const { return m_cameras.viewSeat(); }
     const TowerCamera& seatCamera(s32 seat) const { return m_cameras.seatCamera(seat); }
     const CompanionArrows& companionArrows() const { return m_hudLayer.arrows; }
 
@@ -456,7 +456,7 @@ private:
     PlayCombatFacade m_combat{m_audio, m_session, m_party};
     PlayDialogueMediator m_dialogue{m_audio, m_session, m_party};
     PlayTravelState m_travel{m_audio, m_session, m_party, m_combat, m_dialogue};
-    PlayCameraMediator m_cameras{m_session, m_party, m_combat, m_travel};
+    PlayCameraChain m_cameras{m_session, m_party, m_combat, m_travel};
     PlayOutputMediator m_output{m_audio,  m_triggerCues, m_session, m_party,
                                 m_combat, m_travel,      m_cameras};
     PlayHudFacade m_hudLayer{m_audio,    m_session, m_party,  m_combat,

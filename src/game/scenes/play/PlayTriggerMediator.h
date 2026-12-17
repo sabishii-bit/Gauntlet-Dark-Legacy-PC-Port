@@ -5,7 +5,7 @@
 
 #include "game/audio/LevelSoundscape.h"
 #include "game/level/TriggerCues.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
@@ -22,7 +22,7 @@ public:
     PlayTriggerMediator(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
                         PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
                         PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
-                        PlayTravelState& travelRef, PlayCameraMediator& camerasRef,
+                        PlayTravelState& travelRef, PlayCameraChain& camerasRef,
                         PlayOutputMediator& outputRef, PlayHudFacade& hudLayerRef,
                         PlayEncounterMediator& encounterRef, PlayMotionAdapter& motionRef)
         : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_session(sessionRef),
@@ -44,7 +44,7 @@ private:
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
     PlayTravelState& m_travel;
-    PlayCameraMediator& m_cameras;
+    PlayCameraChain& m_cameras;
     PlayOutputMediator& m_output;
     PlayHudFacade& m_hudLayer;
     PlayEncounterMediator& m_encounter;

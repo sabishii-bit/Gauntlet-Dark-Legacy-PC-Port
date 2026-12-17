@@ -4,7 +4,7 @@
 #include "game/audio/LevelSoundscape.h"
 #include "game/level/LevelWorld.h"
 #include "game/level/TriggerCues.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
@@ -28,7 +28,7 @@ struct PlayFixture {
     game::PlayCombatFacade combat{audio, session, party};
     game::PlayDialogueMediator dialogue{audio, session, party};
     game::PlayTravelState travel{audio, session, party, combat, dialogue};
-    game::PlayCameraMediator cameras{session, party, combat, travel};
+    game::PlayCameraChain cameras{session, party, combat, travel};
     game::PlayOutputMediator output{audio, triggerCues, session, party, combat, travel, cameras};
     game::PlayHudFacade hudLayer{audio, session, party, combat, dialogue, travel, cameras};
     game::PlayConsoleFacade console{audio, session, party, combat};

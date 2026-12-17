@@ -6,7 +6,7 @@
 #include "game/party/PartyFigures.h"
 #include "game/scenes/ScenePicking.h"
 #include "game/scenes/SceneSelection.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
@@ -20,7 +20,7 @@ class PlayRenderFacade {
 public:
     PlayRenderFacade(PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
                      PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
-                     PlayTravelState& travelRef, PlayCameraMediator& camerasRef,
+                     PlayTravelState& travelRef, PlayCameraChain& camerasRef,
                      PlayHudFacade& hudLayerRef, PlayConsoleFacade& consoleRef)
         : m_session(sessionRef), m_party(partyRef), m_combat(combatRef), m_dialogue(dialogueRef),
           m_travel(travelRef), m_cameras(camerasRef), m_hudLayer(hudLayerRef),
@@ -42,7 +42,7 @@ private:
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
     PlayTravelState& m_travel;
-    PlayCameraMediator& m_cameras;
+    PlayCameraChain& m_cameras;
     PlayHudFacade& m_hudLayer;
     PlayConsoleFacade& m_console;
 

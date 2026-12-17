@@ -14,10 +14,10 @@
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
-class PlayCameraMediator {
+class PlayCameraChain {
 public:
-    PlayCameraMediator(PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
-                       PlayCombatFacade& combatRef, PlayTravelState& travelRef)
+    PlayCameraChain(PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
+                    PlayCombatFacade& combatRef, PlayTravelState& travelRef)
         : m_session(sessionRef), m_party(partyRef), m_combat(combatRef), m_travel(travelRef) {}
 
     using SeatCameraStates = SeatCameras::States;
@@ -50,17 +50,46 @@ public:
     Vec3 limitStep(usize index, const Vec3& before, const Vec3& after) const;
     void capture();
 
-    TowerCamera follow;
-    SeatCameras seats;
-    std::optional<Mat4> presentedClip;
-    WorldCamera presentedView;
-    f32 presentedWorldAlpha = -1;
-    std::optional<WorldCamera> previousCamera;
-    std::optional<WorldCamera> previousSeatView;
-    std::optional<WorldCamera> viewOverride;
-    bool previousBossCamera = false;
+    struct Memento {
+        TowerCamera::State camera;
+        std::optional<WorldCamera> previous;
+        SeatCameraStates seats{};
+        std::optional<WorldCamera> previousSeatView;
+        bool boss = false;
+    };
+    Memento saveView() const;
+    void restoreView(const Memento& saved);
+    void clearPresentation();
+    void setViewSeat(s32 seat) { m_seats.setViewSeat(seat); }
+    s32 viewSeat() const { return m_seats.viewSeat(); }
+    const TowerCamera& sharedCamera() const { return m_follow; }
+    bool overridden() const { return m_viewOverride.has_value(); }
+    void present(const Mat4& clip, const WorldCamera& view, f32 blend);
+    const std::optional<Mat4>& presentedClip() const { return m_presentedClip; }
+    const WorldCamera& presentedView() const { return m_presentedView; }
+    f32 presentedWorldAlpha() const { return m_presentedWorldAlpha; }
+    void frameParty(std::span<const CameraSubject> subjects, LevelWorld& world);
+    void followParty(std::span<const CameraSubject> subjects, f32 seconds);
+    void snapAttention(std::span<const CameraSubject> subjects);
 
 private:
+    std::optional<WorldCamera> switchView() const;
+    std::optional<WorldCamera> arrivalView() const;
+    std::optional<WorldCamera> welcomeView() const;
+    std::optional<WorldCamera> promotionView() const;
+    std::optional<WorldCamera> ceremonyView() const;
+    std::optional<WorldCamera> importedView() const;
+    std::optional<WorldCamera> bossView() const;
+    TowerCamera m_follow;
+    SeatCameras m_seats;
+    std::optional<Mat4> m_presentedClip;
+    WorldCamera m_presentedView;
+    f32 m_presentedWorldAlpha = -1;
+    std::optional<WorldCamera> m_previousCamera;
+    std::optional<WorldCamera> m_previousSeatView;
+    std::optional<WorldCamera> m_viewOverride;
+    bool m_previousBossCamera = false;
+
     PlaySessionState& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;

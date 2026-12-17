@@ -62,11 +62,11 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     WorldCamera camera = m_cameras.cameraContinuous() && previousView
                              ? currentCamera.interpolate(*previousView, frameBlend)
                              : currentCamera;
-    if (!m_cameras.viewOverride && !m_cameras.scriptedCamera()) {
+    if (!m_cameras.overridden() && !m_cameras.scriptedCamera()) {
         if (const auto* imported = m_session.world->imported()) {
             if (const auto sampled = imported->camera(effectBlend)) {
-                const f32 distance =
-                    std::max(1.0f, glm::distance(sampled->position, m_cameras.follow.attention()));
+                const f32 distance = std::max(
+                    1.0f, glm::distance(sampled->position, m_cameras.sharedCamera().attention()));
                 camera = m_session.sim.shake.apply(*sampled, sampled->position +
                                                                  sampled->forward() * distance);
             }
@@ -77,9 +77,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
             ? m_session.world->imported()->horizontalFov(config.horizontalFovRadians())
             : config.horizontalFovRadians();
     const Mat4 clip = camera.clipTransform(horizontalFov, frameWidth, frameHeight, frameProjection);
-    m_cameras.presentedClip = clip;
-    m_cameras.presentedView = camera;
-    m_cameras.presentedWorldAlpha = effectBlend;
+    m_cameras.present(clip, camera, effectBlend);
     const CameraFrame companionCamera = CameraFrame::of(camera);
     const SelectionHighlight highlight{camera.position};
     const auto nativeDeparture = m_session.world->imported()
@@ -237,11 +235,11 @@ ScenePicking::Scene PlayRenderFacade::pickingScene() {
 }
 
 std::optional<SceneSelection> PlayRenderFacade::pick(Vec2 cursor) {
-    if (!m_session.open || m_session.world == nullptr || !m_cameras.presentedClip.has_value()) {
+    if (!m_session.open || m_session.world == nullptr || !m_cameras.presentedClip().has_value()) {
         return std::nullopt;
     }
-    return ScenePicking::pick(pickingScene(), cursor, *m_cameras.presentedClip,
-                              m_cameras.presentedView, m_cameras.presentedWorldAlpha);
+    return ScenePicking::pick(pickingScene(), cursor, *m_cameras.presentedClip(),
+                              m_cameras.presentedView(), m_cameras.presentedWorldAlpha());
 }
 
 void PlayRenderFacade::markSelection(const SelectionHighlight* highlight) {

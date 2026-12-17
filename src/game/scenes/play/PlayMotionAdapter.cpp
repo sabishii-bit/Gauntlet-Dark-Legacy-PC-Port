@@ -52,7 +52,7 @@ std::vector<CameraSubject> PlayMotionAdapter::advancePartyMotion(s32 ticks, f32 
     }
     const f32 sharedYaw = m_session.world->imported() ? m_cameras.simulationCamera().yaw
                           : m_cameras.bossCameraOn()  ? m_session.sim.bossCamera.yaw()
-                                                      : m_cameras.follow.yaw();
+                                                      : m_cameras.sharedCamera().yaw();
     const std::vector<f32> yaws = m_cameras.movementYaws(sharedYaw);
     std::vector<CameraSubject> subjects = stepParty(inputs, held, yaws, ticks, seconds);
     if (auto* imported = m_session.world->imported()) {
@@ -215,7 +215,7 @@ void PlayMotionAdapter::updateTransporters(s32 ticks, f32 seconds, bool held) {
         }
         if (const auto destination = m_travel.transporters.landing(
                 *source, actor.radius(), m_session.world->collision(), m_cameras.cameraFor(actor),
-                PlayCameraMediator::cameraView());
+                PlayCameraChain::cameraView());
             destination && transport.begin(*destination)) {
             const auto sound = LevelTransporters::soundForRealm(m_session.world->ref().realmId);
             if (!sound.empty()) {

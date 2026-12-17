@@ -9,7 +9,7 @@
 #include "game/audio/LevelSoundscape.h"
 #include "game/party/PartyMotion.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
@@ -26,7 +26,7 @@ public:
     PlayMotionAdapter(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
                       PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                       PlayDialogueMediator& dialogueRef, PlayTravelState& travelRef,
-                      PlayCameraMediator& camerasRef, PlayHudFacade& hudLayerRef,
+                      PlayCameraChain& camerasRef, PlayHudFacade& hudLayerRef,
                       PlayEncounterMediator& encounterRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef),
@@ -47,7 +47,7 @@ private:
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
     PlayTravelState& m_travel;
-    PlayCameraMediator& m_cameras;
+    PlayCameraChain& m_cameras;
     PlayHudFacade& m_hudLayer;
     PlayEncounterMediator& m_encounter;
 

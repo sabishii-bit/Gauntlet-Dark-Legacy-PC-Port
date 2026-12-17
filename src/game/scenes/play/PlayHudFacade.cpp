@@ -47,10 +47,12 @@ void PlayHudFacade::advanceRuneMeter() {
         const auto& items = m_session.world->placedItems();
         const bool available =
             *m_session.sim.runeItem < items.size() && !items.item(*m_session.sim.runeItem).taken;
-        const auto cue = m_session.sim.runeMeter.update(m_cameras.follow.attention(), available);
+        const auto cue =
+            m_session.sim.runeMeter.update(m_cameras.sharedCamera().attention(), available);
         if (cue != RuneMeter::Cue::None) {
             const auto frame = CameraFrame::of(m_cameras.presentedCamera());
-            m_audio.announceRune(cue == RuneMeter::Cue::Nearby, m_cameras.follow.attention(),
+            m_audio.announceRune(cue == RuneMeter::Cue::Nearby,
+                                 m_cameras.sharedCamera().attention(),
                                  {frame.position, frame.right});
         }
     }
@@ -238,7 +240,7 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
     if (!m_travel.spawning() && (cut || !hudOff)) {
         names.draw(canvas, m_party.players, clip, canvasProjection, frameBlend);
     }
-    if (!hudOff && !optionsOpen && !menuOver && !m_cameras.viewOverride) {
+    if (!hudOff && !optionsOpen && !menuOver && !m_cameras.overridden()) {
         arrows.draw(canvas, m_party.players, m_cameras.arrowOwnSeats(), camera, clip,
                     canvasProjection, width, height, hudStyle.painter(darkLegacyHud).statusTop(),
                     frameBlend);

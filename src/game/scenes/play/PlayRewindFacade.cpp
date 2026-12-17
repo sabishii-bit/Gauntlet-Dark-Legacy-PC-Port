@@ -45,16 +45,12 @@ struct PlayMemento::Data {
     LevelSoundscape::LocalSnapshot audio;
     ChallengeHud::LocalSnapshot challengeHud;
     MechanicsFacade::LocalSnapshot mechanics;
-    TowerCamera::State camera;
+    PlayCameraChain::Memento camera;
     TransitionScreen::State transition;
     SpeechTiming relicSpeech;
     SpeechTiming promotionSpeech;
     SoundCueToken relicCue;
     SoundCueToken promotionCue;
-    std::optional<WorldCamera> previousCamera;
-    SeatCameras::States seatCameras{};
-    std::optional<WorldCamera> previousSeatView;
-    bool previousBossCamera = false;
     bool namesHeld = false;
 };
 
@@ -174,9 +170,7 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
                                       portals, transporters, departure, arrival, sumner, hud,
                                       messages, sumnerVisit, promotion, relics, bossSequence, audio,
                                       challengeHud, mechanics, camera, transition, relicSpeech,
-                                      promotionSpeech, relicCue, promotionCue, previousCamera,
-                                      seatCameras, previousSeatView, previousBossCamera,
-                                      namesHeld] = *data;
+                                      promotionSpeech, relicCue, promotionCue, namesHeld] = *data;
     }
     measured("control", [&] {
         digest.string("PlayScene.native.11");
@@ -226,15 +220,13 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
     };
     local::eachSample(sceneOwners(), child);
     measured("camera-speech", [&] {
-        digest.values(data ? data->camera : m_cameras.follow.localState(),
-                      data ? data->transition : m_travel.transition.state(),
+        const auto view = data ? data->camera : m_cameras.saveView();
+        digest.values(view.camera, data ? data->transition : m_travel.transition.state(),
                       data ? data->relicSpeech : m_travel.ceremonies.relicVoice().timing,
                       data ? data->promotionSpeech : m_travel.ceremonies.promotionVoice().timing,
                       data ? data->relicCue : m_travel.ceremonies.relicVoice().cue,
                       data ? data->promotionCue : m_travel.ceremonies.promotionVoice().cue,
-                      data ? data->previousCamera : m_cameras.previousCamera,
-                      data ? data->seatCameras : m_cameras.seatCameraStates(),
-                      data ? data->previousBossCamera : m_cameras.previousBossCamera,
+                      view.previous, view.seats, view.boss,
                       data ? data->namesHeld : m_hudLayer.names.held());
         return digest.good();
     });
@@ -280,12 +272,8 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
     }
     m_travel.ceremonies.saveVoices(data.relicSpeech, data.promotionSpeech, data.relicCue,
                                    data.promotionCue);
-    data.camera = m_cameras.follow.localState();
+    data.camera = m_cameras.saveView();
     data.transition = m_travel.transition.state();
-    data.previousCamera = m_cameras.previousCamera;
-    data.seatCameras = m_cameras.seatCameraStates();
-    data.previousSeatView = m_cameras.previousSeatView;
-    data.previousBossCamera = m_cameras.previousBossCamera;
     data.namesHeld = m_hudLayer.names.held();
     data.owner = this;
     return true;
@@ -351,12 +339,8 @@ bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
 
         live.ghost = m_session.cheats(live.actor.player()).noclip;
     }
-    m_cameras.follow.restoreLocal(data.camera);
+    m_cameras.restoreView(data.camera);
     m_travel.transition.restoreLocal(data.transition);
-    m_cameras.previousCamera = data.previousCamera;
-    m_cameras.seats.restore(data.seatCameras);
-    m_cameras.previousSeatView = data.previousSeatView;
-    m_cameras.previousBossCamera = data.previousBossCamera;
     m_hudLayer.names.restoreHeld(data.namesHeld);
     return true;
 }

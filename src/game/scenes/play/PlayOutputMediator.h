@@ -14,7 +14,7 @@
 #include "game/level/TriggerCues.h"
 #include "game/rollback/FrameEventLedger.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionState.h"
@@ -26,7 +26,7 @@ public:
     PlayOutputMediator(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
                        PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
                        PlayCombatFacade& combatRef, PlayTravelState& travelRef,
-                       PlayCameraMediator& camerasRef)
+                       PlayCameraChain& camerasRef)
         : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_session(sessionRef),
           m_party(partyRef), m_combat(combatRef), m_travel(travelRef), m_cameras(camerasRef) {}
 
@@ -116,7 +116,7 @@ private:
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelState& m_travel;
-    PlayCameraMediator& m_cameras;
+    PlayCameraChain& m_cameras;
     struct OutputFrame {
         u64 epoch = 0;
         u64 tick = 0;

@@ -11,7 +11,7 @@
 #include "game/party/AttackHost.h"
 #include "game/party/PlayerPowerups.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlayCameraMediator.h"
+#include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayOutputMediator.h"
@@ -29,7 +29,7 @@ public:
     GDL_NON_COPYABLE_NON_MOVABLE(PlayEncounterMediator);
     PlayEncounterMediator(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
                           PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                          PlayTravelState& travelRef, PlayCameraMediator& camerasRef,
+                          PlayTravelState& travelRef, PlayCameraChain& camerasRef,
                           PlayOutputMediator& outputRef, PlayHudFacade& hudLayerRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
           m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef), m_hudLayer(hudLayerRef) {
@@ -55,7 +55,7 @@ private:
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelState& m_travel;
-    PlayCameraMediator& m_cameras;
+    PlayCameraChain& m_cameras;
     PlayOutputMediator& m_output;
     PlayHudFacade& m_hudLayer;
     static constexpr s32 kLevelUpHealth = 100;

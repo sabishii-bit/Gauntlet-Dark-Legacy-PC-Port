@@ -104,7 +104,7 @@ void PlayTriggerMediator::updateSwitchCutscene(s32 ticks, f32 seconds) {
     const auto subjects = m_motion.stepParty(
         {}, true,
         m_cameras.movementYaws(m_cameras.bossCameraOn() ? m_session.sim.bossCamera.yaw()
-                                                        : m_cameras.follow.yaw()),
+                                                        : m_cameras.sharedCamera().yaw()),
         ticks, seconds);
     m_session.sim.shake.update(ticks);
     m_combat.attacks.updateProjectiles(seconds, m_party.players, m_encounter.attackTargets());
@@ -125,7 +125,7 @@ void PlayTriggerMediator::updateSwitchCutscene(s32 ticks, f32 seconds) {
                 standing.push_back(subjects[i]);
             }
         }
-        m_cameras.follow.snapAttention(standing, m_session.world->cameraRange());
+        m_cameras.snapAttention(standing);
         if (m_session.sim.soloCameras) {
             m_cameras.snapSeatCameras(subjects);
         }

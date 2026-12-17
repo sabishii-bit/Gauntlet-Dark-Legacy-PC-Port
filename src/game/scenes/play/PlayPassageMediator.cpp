@@ -81,9 +81,7 @@ PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
                                     actor.height() * 0.5f});
             }
         }
-        m_cameras.follow.update(subjects, m_session.world->cameraMarkers(),
-                                m_session.world->cameraRange(), PlayCameraMediator::cameraView(),
-                                seconds);
+        m_cameras.followParty(subjects, seconds);
         if (m_session.sim.soloCameras) {
             m_cameras.followSeatCameras(m_cameras.partySubjects(m_travel.departure.displacement()),
                                         seconds);
@@ -137,10 +135,11 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
     const bool cameraHandoff = m_travel.arrival.camera().active();
 
     const bool bossView = m_cameras.bossCameraOn();
-    m_travel.arrival.advance(
-        ticks, anyButton(inputs),
-        bossView ? m_session.sim.bossCamera.camera().position : m_cameras.follow.camera().position,
-        bossView ? m_session.sim.bossCamera.attention() : m_cameras.follow.attention());
+    m_travel.arrival.advance(ticks, anyButton(inputs),
+                             bossView ? m_session.sim.bossCamera.camera().position
+                                      : m_cameras.sharedCamera().camera().position,
+                             bossView ? m_session.sim.bossCamera.attention()
+                                      : m_cameras.sharedCamera().attention());
     if (m_travel.arrival.takeTitleLanded()) {
         if (const LevelInfo* level = m_session.world->level();
             level != nullptr && !m_session.world->isTower()) {
@@ -158,9 +157,7 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
             }
             const auto everyone = m_cameras.partySubjects(Vec3{0.0f});
             for (s32 i = 0; i < StartCamera::kWarmSteps; ++i) {
-                m_cameras.follow.update(
-                    subjects, m_session.world->cameraMarkers(), m_session.world->cameraRange(),
-                    PlayCameraMediator::cameraView(), 1.0f / TowerCamera::kStepRate);
+                m_cameras.followParty(subjects, 1.0f / TowerCamera::kStepRate);
                 if (m_session.sim.soloCameras) {
                     m_cameras.followSeatCameras(everyone, 1.0f / TowerCamera::kStepRate);
                 }

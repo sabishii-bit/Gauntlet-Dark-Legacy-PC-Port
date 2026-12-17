@@ -67,7 +67,7 @@ void PlayEncounterMediator::updateFixtures(s32 ticks, f32 seconds) {
     m_combat.fixtures.update(ticks, seconds, m_party.players, *this);
     const CameraFrame ear = CameraFrame::of(m_cameras.presentedCamera());
     const Vec3 attention = m_cameras.bossCameraOn() ? m_session.sim.bossCamera.attention()
-                                                    : m_cameras.follow.attention();
+                                                    : m_cameras.sharedCamera().attention();
     for (const usize index : m_combat.fixtures.traps().wakes()) {
         const auto& trap = m_combat.fixtures.traps().trap(index);
         if (trap.subtype == Traps::kBlades) {
