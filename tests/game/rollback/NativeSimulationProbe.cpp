@@ -30,6 +30,7 @@
 
 #include "FakeRenderDevice.h"
 #include "game/app/NativeOnlineIdentity.h"
+#include "game/characters/CharacterProfile.h"
 #include "game/mechanics/MechanicCatalog.h"
 #include "game/netplay/AssetDigest.h"
 #include "game/rollback/InputCommand.h"
@@ -228,9 +229,16 @@ std::string eventDigest(const PlayScene::OutputLedger::Journal& journal) {
         digest.values(id, policy, loop, payload.index());
         std::visit(
             [&](const auto& value) {
-                if constexpr (std::is_same_v<std::decay_t<decltype(value)>,
-                                             PlayScene::RumbleOutput>) {
+                using Value = std::decay_t<decltype(value)>;
+                if constexpr (std::is_same_v<Value, PlayScene::RumbleOutput>) {
                     digest.fields<3>(value);
+                } else if constexpr (std::is_same_v<Value, PlayScene::ShopReceiptOutput>) {
+                    digest.values(value.seat, value.leaves);
+                    const auto profile = CharacterProfilePacket::encode(value.profile);
+                    digest.flag(profile.has_value());
+                    if (profile) {
+                        digest.bytes(*profile);
+                    }
                 } else {
                     digest.fields<1>(value);
                 }

@@ -41,6 +41,7 @@ bool PauseMenu::open(RenderDevice& device, const GameServices& services,
     close();
     m_room.reset();
     m_saveAvailable = false;
+    m_shopAvailable = false;
     m_party.assign(party.begin(), party.end());
     if (std::ranges::none_of(party,
                              [player](const auto& member) { return member.player == player; })) {
@@ -55,6 +56,7 @@ bool PauseMenu::openOnline(RenderDevice& device, const GameServices& services,
     m_room =
         SettingsMenu::Room{.controlsPlayer = online.controlsPlayer, .keyboard = online.keyboard};
     m_saveAvailable = online.canSave;
+    m_shopAvailable = online.canShop;
     return begin(device, services, online.seat, settings, level);
 }
 bool PauseMenu::begin(RenderDevice& device, const GameServices& services, s32 player,
@@ -270,8 +272,8 @@ void PauseMenu::showMain(s32 selection) {
     m_page = Page::Main;
     m_menu.open(mainPage(), m_text, m_screen, selection);
 }
-/** Back on the main page from a page `code` opened, that row chosen again, as retail's menu
- * stack returns to the menu it left (end_optmenu). */
+/** The main page with row `code` chosen again: back from a page it opened, as retail's menu
+ * stack returns to the menu it left (end_optmenu), or rewritten for another level. */
 void PauseMenu::showMainFrom(s32 code) {
     m_page = Page::Main;
     const auto menu = mainPage();
@@ -286,9 +288,13 @@ MenuDefinition PauseMenu::mainPage() const {
     // The tower's menu manages the party and, through Quit Game, leaves for the main menu
     // or the desktop; a level's offers Quit Level, back to the tower, as the original does.
     // An imported game's tower has no level to quit either: it offers Quit Game as ours does,
-    // without the base tower's party and shop pages. An online game's menu leaves out all
-    // that would change what every player shares: the party, the shop, a level given up.
+    // without the base tower's party and shop pages. An online game's menu leaves out the party
+    // and a level given up, which every player shares; its base tower's takes every player of
+    // this machine to the shop.
     if (m_room) {
+        if (m_inTower && !m_inImportedTower) {
+            menu.items.push_back({text("pause.shop"), kShopCode, 0, m_shopAvailable});
+        }
         menu.items.push_back({text("netplay.saveProgress"), kSaveProgressCode, 0, m_saveAvailable});
         menu.items.push_back({text("netplay.leaveGame"), kQuitGameCode});
     } else if (m_inTower) {
@@ -435,6 +441,15 @@ void PauseMenu::setSaveAvailable(bool available) {
         showMain(m_menu.selection());
     }
 }
+void PauseMenu::setShopAvailable(bool available) {
+    if (available == m_shopAvailable) {
+        return;
+    }
+    m_shopAvailable = available;
+    if (m_room && showsMain()) {
+        showMain(m_menu.selection());
+    }
+}
 void PauseMenu::followLevel(const LevelWorld* level) {
     const bool tower = inTower(level);
     const bool importedTower = level != nullptr && level->isImportedTower();
@@ -446,7 +461,9 @@ void PauseMenu::followLevel(const LevelWorld* level) {
     m_inImportedTower = importedTower;
     m_inSecretWorld = secret;
     if (showsMain()) {
-        showMain(m_menu.selection());
+        const auto& rows = m_menu.definition().items;
+        const auto chosen = static_cast<usize>(m_menu.selection());
+        showMainFrom(chosen < rows.size() ? rows[chosen].code : kOptionsCode);
     }
 }
 bool PauseMenu::inTower(const LevelWorld* level) const {

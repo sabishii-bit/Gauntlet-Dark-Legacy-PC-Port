@@ -115,14 +115,14 @@ TEST_CASE("input packets have a fixed endian and version independent of C++ layo
     const auto encoded = InputPacket::encode(commands);
     REQUIRE(encoded);
     const std::vector<u8> expected{
-        0x47, 0x44, 0x4c, 0x49, 6,    0,    1,    0,    // header
+        0x47, 0x44, 0x4c, 0x49, 7,    0,    1,    0,    // header
         1,    0,    0,    0,    0,    0,    0,    0,    // epoch
         0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, // tick
         4,    3,    2,    1,    2,    1,    0,    0,    // grant, seat, aim, topic/revision
         0,    0,    0,    0,    0,    0,    0x80, 0x3f, 0, 0, 0, 0x3f, // direction, magnitude
         0,    0,    0x80, 0x3f, 0,    0,    0,    0,    0, 0, 0, 0,    // aim
         1,    0,    0,    0,    1,    0,    0,    0,                   // held, pressed
-        0,    0,    0,    0};                                          // flight, absent console
+        0,    0,    0,    0,    0,    0}; // flight, no shop order, absent console
     CHECK(*encoded == expected);
     const auto decoded = InputPacket::decode(expected);
     REQUIRE(decoded);
@@ -150,7 +150,7 @@ TEST_CASE("input packets keep the byte layout of console text and held flight",
     const auto encoded = InputPacket::encode(commands);
     REQUIRE(encoded);
     constexpr std::string_view kPacket = "47444c49"         // magic
-                                         "0600"             // version
+                                         "0700"             // version
                                          "02"               // commands
                                          "00"               // zero
                                          "0100000000000000" // first: epoch
@@ -161,6 +161,7 @@ TEST_CASE("input packets keep the byte layout of console text and held flight",
                                          "0000803f0000000000000000" // aim
                                          "0100000001000000"         // held, pressed
                                          "000000"                   // flight
+                                         "0000"                     // shop order, row
                                          "00"                       // console length
                                          "0807060504030201"         // second: epoch
                                          "0900000000000000"         // tick
@@ -170,6 +171,7 @@ TEST_CASE("input packets keep the byte layout of console text and held flight",
                                          "000000000000000000000000" // aim
                                          "0000000000000000"         // held, pressed
                                          "81007f"                   // flight
+                                         "0000"                     // shop order, row
                                          "03"                       // console length
                                          "03"                       // console seat
                                          "676f64";                  // "god"
@@ -276,7 +278,7 @@ TEST_CASE("potion throws use the held wire domain and reject the retired press e
     CHECK_FALSE(command.valid());
     CHECK_FALSE(InputPacket::encode(std::array{command}));
     auto legacyPress = *bytes;
-    legacyPress[InputPacket::kHeaderBytes + InputPacket::kCommandBytes - 8] = 2;
+    legacyPress[InputPacket::kHeaderBytes + InputPacket::kCommandBytes - 10] = 2;
     CHECK_FALSE(InputPacket::decode(legacyPress));
 }
 

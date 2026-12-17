@@ -15,7 +15,8 @@ bool same(const InputCommand& a, const InputCommand& b) {
         !sameReal(a.magnitude, b.magnitude) ||
         a.aimDirection.has_value() != b.aimDirection.has_value() ||
         a.heldButtons != b.heldButtons || a.pressedButtons != b.pressedButtons ||
-        a.hintTopic != b.hintTopic || a.hintRevision != b.hintRevision || a.console != b.console ||
+        a.hintTopic != b.hintTopic || a.hintRevision != b.hintRevision ||
+        a.shopOrder != b.shopOrder || a.shopRow != b.shopRow || a.console != b.console ||
         !sameReal(a.consoleFlight.x, b.consoleFlight.x) ||
         !sameReal(a.consoleFlight.y, b.consoleFlight.y) ||
         !sameReal(a.consoleFlight.z, b.consoleFlight.z)) {
@@ -373,6 +374,7 @@ InputCommand RollbackInputs::prediction(u8 seat, u64 tick) const {
     command.seat = seat;
     command.pressedButtons = 0;
     command.hintTopic = command.hintRevision = 0;
+    command.shopOrder = command.shopRow = 0;
     command.console.reset();
     return command;
 }

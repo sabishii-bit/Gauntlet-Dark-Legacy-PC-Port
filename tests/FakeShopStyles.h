@@ -30,6 +30,7 @@ struct FakeShopRecord {
     bool borrowed = false;        ///< whether a look found Dark Legacy's art by name
     std::vector<std::vector<game::ShopEvent>> eventsSeen; ///< the cues handed at each frame
     std::array<bool, 4> moving{}; ///< the seats whose rows the looks say still move
+    s32 visitsBegun = 0;
 };
 
 /** A look that fills its marker over the screen, lays out one Continue control per lane and,
@@ -91,6 +92,7 @@ public:
         return seat >= 0 && seat < static_cast<s32>(m_record.moving.size()) &&
                m_record.moving[static_cast<usize>(seat)];
     }
+    void beginVisit() override { ++m_record.visitsBegun; }
 
 private:
     std::string m_id;
@@ -109,6 +111,9 @@ struct FakeShopSoundsRecord {
 
     std::vector<std::string> worldGames; ///< the world game of each opened
     std::vector<game::ShopVisit> visits; ///< the visit of each opened
+    std::vector<std::string> levelNames;
+    std::vector<usize> partySizes;
+    s32 visitEnds = 0;
     s32 musicAsks = 0;
     s32 tallyAsks = 0;
     std::vector<game::ShopEvent> cues;
@@ -197,6 +202,11 @@ public:
             m_record.given, [&](SoundHandle h) { return output.isPlaying(h); }));
         output.stop(m_record.kept);
     }
+    void endVisit(SoundPlayer& output) override {
+        ++m_record.visitEnds;
+        output.stop(m_record.kept);
+        m_record.kept = kNoSound;
+    }
 
 private:
     std::optional<SoundHandle> answer(SoundPlayer& output, FakeSoundAnswer how,
@@ -249,6 +259,8 @@ public:
         }
         sounds.worldGames.emplace_back(setup.worldGame);
         sounds.visits.push_back(setup.visit);
+        sounds.levelNames.emplace_back(setup.levelName);
+        sounds.partySizes.push_back(setup.party.size());
         return std::make_unique<FakeShopSounds>(sounds, answers);
     }
 

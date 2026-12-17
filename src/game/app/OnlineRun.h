@@ -14,6 +14,7 @@
 #include "game/hud/PeerLinkPanel.h"
 #include "game/online/NetplayMenu.h"
 #include "game/online/OnlineLinks.h"
+#include "game/online/TowerShopVisits.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/SceneSelection.h"
 
@@ -78,6 +79,13 @@ public:
     void resume(s32 device = -1);
     /** The local devices whose controls a menu holds, a bit each. */
     u32 pausedDevices() const;
+    /** This machine's visits to the online Tower's shop (NativeOnlinePlay); none once the run
+     * has ended. */
+    bool canShop() const;
+    bool openShop();
+    std::span<const TowerShopLane> shopLanes() const;
+    void updateShops(f64 seconds, const TowerShopVisits::Inputs& menus);
+    u32 shopDevices() const;
     /** A menu covers this machine's view while the game goes on: the compass and the
      * companion arrows hide, and `line`, when there is one, takes the bottom bar while nothing
      * more pressing does. */

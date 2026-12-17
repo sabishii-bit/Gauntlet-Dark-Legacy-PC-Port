@@ -124,6 +124,10 @@ public:
      * Presentation only: what the level asks of its music is unchanged, so machines that chose
      * differently agree. */
     void chooseSoundtrack(std::string_view id);
+    /** Silences the music this machine hears while another screen plays its own, the streams
+     * and tracks running on unheard. Presentation only. */
+    void holdMusic(bool held);
+    bool musicHeld() const { return m_musicHeld; }
     /** The soundtrack heard, or nothing while the level's own streams are. */
     std::string_view soundtrackHeard() const;
     /** Desired music is native state; stream progress and output fades are not. */
@@ -417,6 +421,7 @@ private:
     s32 m_playingArea = -1;      ///< sSelectStreamState
     s32 m_followArea = -1;       ///< the area waiting for the part's end
     usize m_followsTaken = 0;    ///< the playlist's continuations seen through
+    bool m_musicHeld = false;
     struct MusicPlayback {
         MusicRequest applied;
         s32 area = 0;

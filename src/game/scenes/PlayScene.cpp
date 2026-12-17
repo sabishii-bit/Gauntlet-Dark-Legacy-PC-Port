@@ -392,6 +392,8 @@ void PlayScene::close() {
     m_previousSeatView.reset();
     m_sim.soloCameras = false;
     m_sim.liveHints = false;
+    m_sim.towerShopRows = 0;
+    m_towerShop.reset();
     m_staticTextures.releaseTextures();
     m_sim.welcome.clear();
     m_levelBeaten.reset();
@@ -1132,6 +1134,7 @@ PlayScene::RecordedStep PlayScene::advanceStep(u64 epoch, u64 tick, f64 deltaSec
         for (const auto& action : actions) {
             result.consoleReplies.push_back({action.seat, applyConsoleAction(action, play)});
         }
+        applyShopOrders(epoch, tick, inputs);
         if (m_sim.consoleTravel) {
             result.outcome = PlayOutcome::Travel;
         } else {
@@ -1269,6 +1272,12 @@ void PlayScene::emitOutput(OutputPayload payload) {
         event.id.emitter.seat = static_cast<u8>(rumble->player);
         event.id.cue = static_cast<u32>(rumble->feedback) + 1;
         event.policy = OutputLedger::Policy::OneShot;
+    } else if (const auto* receipt = std::get_if<ShopReceiptOutput>(&event.payload)) {
+        event.id.emitter.nameSpace = 3; // a seat's trades with the tower's shop
+        event.id.emitter.entity = receipt->seat;
+        event.id.emitter.seat = receipt->seat;
+        event.id.cue = receipt->leaves ? 2U : 1U; // leaving the shop, or a trade
+        event.policy = OutputLedger::Policy::Confirmed;
     } else {
         event.id.emitter.nameSpace = 2; // shared class availability
         event.id.cue = 1;
@@ -1303,6 +1312,10 @@ bool PlayScene::dispatchOutput(const OutputLedger::Action& action) const {
         if (m_links.unlocks != nullptr) {
             m_links.unlocks->unlockClasses(unlock->mask);
         }
+    } else if (std::holds_alternative<ShopReceiptOutput>(action.event.payload)) {
+        // The seat's machine keeps the record it carries; the scene has nothing to do.
+        return action.kind == OutputLedger::ActionKind::Commit &&
+               action.event.policy == OutputLedger::Policy::Confirmed;
     }
     return true;
 }

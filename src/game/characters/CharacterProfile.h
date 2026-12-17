@@ -22,6 +22,7 @@ struct CharacterProfile {
     static std::optional<CharacterProfile> capture(const CharacterSave& save);
     /** In-memory gameplay copy only; never use it to replace a local save. */
     CharacterSave gameplayCopy() const;
+    bool operator==(const CharacterProfile&) const = default;
 };
 
 class CharacterProfilePacket {

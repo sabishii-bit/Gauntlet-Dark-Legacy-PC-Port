@@ -18,7 +18,7 @@ SAMPLES = [
 ]
 MEASURED = 3
 OWNERS = 21
-SCHEMA = "PlayScene.native.11"
+SCHEMA = "PlayScene.native.12"
 HOW = ("A digest sample change alters every peer's stream: bump the schema string, and update "
        "NativeAgreementSceneTests' ordered owners and this list in the same change.")
 

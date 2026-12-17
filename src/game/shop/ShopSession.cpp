@@ -181,6 +181,13 @@ void ShopSession::abandon(s32 player) {
         found->phaseSeconds = 0;
     }
 }
+void ShopSession::follow(s32 player, const CharacterSave& save) {
+    const auto found =
+        std::ranges::find(m_lanes, player, [](const ShopLane& lane) { return lane.member.player; });
+    if (found != m_lanes.end()) {
+        found->member.save = save;
+    }
+}
 bool ShopSession::focus(s32 player, usize row) {
     const auto found =
         std::ranges::find(m_lanes, player, [](const ShopLane& lane) { return lane.member.player; });

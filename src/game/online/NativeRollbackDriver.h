@@ -1,15 +1,19 @@
 #pragma once
 
+#include <array>
 #include <memory>
 #include <vector>
 
+#include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
 
 #include "game/netplay/MatchSession.h"
+#include "game/party/PlayInput.h"
 #include "game/rollback/InputJournal.h"
 #include "game/rollback/RollbackInputs.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/PlayScene.h"
+#include "game/shop/ShopOrders.h"
 
 namespace gdl::game {
 
@@ -29,6 +33,7 @@ public:
     enum class Status : u8 { Held, Advanced, Travel, GameOver, Leave, Failed };
     enum class Failure : u8 { None, Binding, Input, Snapshot, Replay, Journal, Audio, Observation };
     static constexpr u64 kDigestPeriod = 30;
+    static constexpr usize kShopOrders = 8; ///< orders one seat may hold queued
     struct ExecutedFrame {
         u64 tick = 0;
         RollbackInputs::Frame input;
@@ -99,13 +104,28 @@ public:
     void clear();
     /** Local device order maps to owned seats in ascending order. Accumulates
      * unsampled press edges under backpressure; admitted frames never change.
-     * No sampling, semantic pointer lookup or device polling occurs on replay. */
+     * No sampling, semantic pointer lookup or device polling occurs on replay.
+     * A seat's shop order comes only from its queue, never from `local`: each
+     * capture carries the queue's front until a capture holding it is admitted. */
     bool sample(const SessionInputs::Frame& local,
                 std::optional<ConsoleAction> console = std::nullopt);
     /** Cancel only a local seat's unsampled controls when its local menu opens.
-     * Already admitted input history remains immutable. A valid owned seat with
-     * no pending capture succeeds; foreign or unbound seats are rejected. */
+     * Already admitted input history remains immutable, and a console line or shop
+     * order the capture carries stays. A valid owned seat with no pending capture
+     * succeeds; foreign or unbound seats are rejected. */
     bool clearPendingInput(u8 canonicalSeat);
+    /** Queue a local seat's shop order, which reaches the simulation past the fence that
+     * keeps the shopper's device neutral. Refuses a foreign or unbound seat, no order, an
+     * order the wire cannot carry and a seat already holding kShopOrders. */
+    bool queueShopOrder(u8 canonicalSeat, ShopOrder order);
+    /** A seat's queued orders, none of them admitted yet. */
+    usize queuedShopOrders(u8 canonicalSeat) const;
+    /** A seat's orders the simulation has not run, in tick order: those admitted for the
+     * next tick on, then each queued one at the tick its admission will give it. */
+    std::vector<TimedShopOrder> unsimulatedShopOrders(u8 canonicalSeat) const;
+    /** Empties every seat's queue, which the capture awaiting admission then no longer
+     * carries either, to queue the orders again on the driver bound in this one's place. */
+    std::array<std::vector<ShopOrder>, InputCommand::kSeats> takeQueuedShopOrders();
     Admission submit(u8 authenticatedPeer, std::span<const InputCommand> commands);
     Admission observePeerTick(u8 authenticatedPeer, u64 epoch, u64 nextTick, u8 transitTicks = 0);
     /** Reconcile all corrections, optionally advance one new tick, then publish

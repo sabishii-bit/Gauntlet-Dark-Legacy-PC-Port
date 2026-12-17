@@ -424,6 +424,12 @@ void LevelSoundscape::chooseSoundtrack(std::string_view id) {
     applyMusicVolume();
 }
 
+void LevelSoundscape::holdMusic(bool held) {
+    requirePresentation("holding the music during a native tick");
+    m_musicHeld = held;
+    applyMusicVolume();
+}
+
 std::string_view LevelSoundscape::soundtrackHeard() const {
     const Track* heard = heardTrack();
     return heard != nullptr ? std::string_view{heard->id} : std::string_view{};
@@ -663,7 +669,7 @@ void LevelSoundscape::playArea(s32 area) {
 }
 
 f32 LevelSoundscape::musicVolume() const {
-    if (heardTrack() != nullptr) {
+    if (m_musicHeld || heardTrack() != nullptr) {
         return 0.0f;
     }
     return static_cast<f32>(m_musicPlayback.level) / static_cast<f32>(kFullLevel) * m_musicVolume;
@@ -671,7 +677,7 @@ f32 LevelSoundscape::musicVolume() const {
 
 f32 LevelSoundscape::trackVolume(const Track& track) const {
     // The level's volume is its own streams': another soundtrack's track comes at its own.
-    return &track == heardTrack()
+    return !m_musicHeld && &track == heardTrack()
                ? static_cast<f32>(m_musicPlayback.trackLevel) / static_cast<f32>(kFullLevel)
                : 0.0f;
 }
@@ -782,6 +788,7 @@ void LevelSoundscape::close() {
     stopTracks();
     m_tracks.clear();
     m_chosen.clear();
+    m_musicHeld = false;
     m_streamAreas = 1;
     m_streamParts.fill(0);
     m_musicVolume = 1.0f;

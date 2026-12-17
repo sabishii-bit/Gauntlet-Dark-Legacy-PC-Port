@@ -1,8 +1,11 @@
 #include <array>
+#include <filesystem>
 #include <limits>
 #include <optional>
 #include <random>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -17,6 +20,7 @@
 #include "game/characters/LevelResults.h"
 #include "game/characters/Progression.h"
 #include "game/characters/Vitality.h"
+#include "game/shop/ShopOrders.h"
 #include "game/shop/ShopPurchase.h"
 #include "game/shop/ShopSession.h"
 
@@ -449,6 +453,49 @@ TEST_CASE("tower shop starts shopping without tallying a fictitious level", "[sh
     REQUIRE(session.lanes()[0].phase == ShopPhase::Shopping);
     REQUIRE(session.party()[0].save.gold == party[0].save.gold);
     REQUIRE(session.party()[0].save.experience() == party[0].save.experience());
+}
+
+TEST_CASE("a tower shop lane follows the save it is shown and keeps its place in the visit",
+          "[shop][tower-shop]") {
+    ShopSession session;
+    auto standing = shopper();
+    standing.progress().experience = levelExperience(3);
+    auto fallen = shopper();
+    fallen.gold = 100;
+    const std::array<PartyMember, 2> party{{{1, standing}, {2, fallen, std::nullopt, true}}};
+    session.start(party, {}, {}, classes(), catalog(), ShopVisit::Shop);
+    REQUIRE(session.lanes()[0].phase == ShopPhase::Shopping);
+    CHECK(session.lanes()[1].phase == ShopPhase::Done);
+    CHECK(session.lanes()[0].entryLevel == 3);
+    CHECK(session.lanes()[0].statsValues(true) == session.lanes()[0].statsValues(false));
+    ShopSession::Inputs inputs{};
+    inputs[1].down = true;
+    session.update(0, inputs);
+    inputs = {};
+    inputs[1].select = true;
+    session.update(0, inputs);
+    const ShopLane before = session.lanes()[0];
+    REQUIRE(before.cursor == 1);
+    REQUIRE(before.flashTicks == ShopLane::kFlashTicks);
+
+    auto shown = standing;
+    shown.gold = 1234;
+    shown.progress().inventory.addKeys(3);
+    shown.progress().experience = levelExperience(5);
+    session.follow(1, shown);
+    const ShopLane& after = session.lanes()[0];
+    CHECK(after.member.save.gold == 1234);
+    CHECK(after.member.save.progress().inventory.keys == 3);
+    CHECK(after.phase == ShopPhase::Shopping);
+    CHECK(after.cursor == before.cursor);
+    CHECK(after.flashRow == before.flashRow);
+    CHECK(after.flashTicks == before.flashTicks);
+    CHECK(after.entryLevel == before.entryLevel);
+    CHECK(after.entryStats.values == before.entryStats.values);
+    CHECK(after.statsValues(true) == before.statsValues(true));
+    CHECK(after.statsValues(false) != before.statsValues(false));
+    session.follow(3, shown);
+    CHECK(session.lanes()[1].member.save.gold == 100);
 }
 
 TEST_CASE("seeded shop visits reproduce native lane-order potion choices independently",
@@ -1195,5 +1242,189 @@ TEST_CASE("expanded shop offers exactly the five carried powerups between death 
     auto incomplete = catalog();
     CHECK_FALSE(expandShopCatalog(incomplete, strings));
     CHECK(incomplete.items().size() == 3);
+}
+
+/** A tower shop with a row of each sort: the way out, a key, a potion, a stat, food and a
+ * carried powerup. */
+ShopCatalog towerCatalog() {
+    return ShopCatalog::fromJson(R"({"items":[
+        {"texture":"","description":"EXIT","scale":1,"type":0,"price":0,"amount":0},
+        {"texture":"KEY","description":"Key","scale":1,"type":1,"price":100,"amount":1},
+        {"texture":"POT","description":"Potion","scale":1,"type":3,"price":250,"amount":1},
+        {"texture":"SPD","description":"Speed","scale":1,"type":6,"price":500,"amount":1},
+        {"texture":"FOOD","description":"Food","scale":1,"type":17,"price":50,"amount":20},
+        {"texture":"RAPID","description":"Rapid Fire","scale":1,"type":11,"price":300,"amount":1}
+    ]})");
+}
+constexpr u8 kKeyRow = 1;
+constexpr u8 kPotionRow = 2;
+constexpr u8 kSpeedRow = 3;
+constexpr u8 kFoodRow = 4;
+constexpr u8 kPowerupRow = 5;
+
+TEST_CASE("a tower shop potion's kind follows its epoch, tick and seat alone",
+          "[shop][shop-order]") {
+    CHECK(towerShopPotion(1, 1, 0) == 4);
+    CHECK(towerShopPotion(1, 1, 1) == 2);
+    CHECK(towerShopPotion(1, 1, 3) == 3);
+    CHECK(towerShopPotion(7, 100, 2) == 1);
+    CHECK(towerShopPotion(73, 5, 0) == 4);
+    CHECK(towerShopPotion(73, 6, 0) == 1);
+    std::array<bool, 4> reached{};
+    for (u64 epoch = 1; epoch <= 3; ++epoch) {
+        for (u64 tick = 1; tick <= 200; ++tick) {
+            for (u8 seat = 0; seat < 4; ++seat) {
+                const s32 kind = towerShopPotion(epoch, tick, seat);
+                REQUIRE(kind >= 1);
+                REQUIRE(kind <= 4);
+                REQUIRE(towerShopPotion(epoch, tick, seat) == kind);
+                reached[static_cast<usize>(kind - 1)] = true;
+            }
+        }
+    }
+    CHECK(reached == std::array<bool, 4>{true, true, true, true});
+}
+
+TEST_CASE("a shop order trades by the purchase rules and refuses what is no trade",
+          "[shop][shop-order]") {
+    using Kind = ShopOrder::Kind;
+    const auto shop = towerCatalog();
+    ClassStats stats;
+    stats.powerupTime = 1.25f;
+    const auto& items = shop.items();
+    for (usize index = 1; index < items.size(); ++index) {
+        const auto row = static_cast<u8>(index);
+        CAPTURE(index);
+        for (const s32 potion : {1, 4}) {
+            auto ordered = shopper();
+            auto bought = shopper();
+            const auto result =
+                applyShopOrder(ordered, stats, shop, {.kind = Kind::Buy, .row = row}, potion);
+            CHECK(result == buyShopItem(bought, stats, items[row], potion));
+            CHECK(result == ShopResult::Bought);
+            CHECK(ordered.toJson() == bought.toJson());
+        }
+        auto owner = shopper();
+        REQUIRE(buyShopItem(owner, stats, items[row], 2) == ShopResult::Bought);
+        auto ordered = owner;
+        auto sold = owner;
+        const auto result =
+            applyShopOrder(ordered, stats, shop, {.kind = Kind::Sell, .row = row}, 2);
+        if (sellableShopItem(items[row])) {
+            CHECK(result == sellShopItem(sold, items[row]));
+            CHECK(result == ShopResult::Sold);
+            CHECK(ordered.toJson() == sold.toJson());
+            // Sold again, it is gone: refused as the rule refuses it.
+            sold = ordered;
+            CHECK(applyShopOrder(ordered, stats, shop, {.kind = Kind::Sell, .row = row}, 2) ==
+                  ShopResult::NotOwned);
+            CHECK(ordered.toJson() == sold.toJson());
+        } else {
+            CHECK((row == kSpeedRow || row == kFoodRow)); // never sold back
+            CHECK(result == ShopResult::Invalid);
+            CHECK(ordered.toJson() == owner.toJson());
+        }
+    }
+    CHECK(sellableShopItem(items[kKeyRow]));
+    CHECK(sellableShopItem(items[kPotionRow]));
+    CHECK(shopPowerup(items[kPowerupRow]).has_value());
+    const auto untouched = shopper();
+    for (const ShopOrder order :
+         {ShopOrder{.kind = Kind::Buy, .row = 0}, ShopOrder{.kind = Kind::Sell, .row = 0},
+          ShopOrder{.kind = Kind::Buy, .row = static_cast<u8>(items.size())},
+          ShopOrder{.kind = Kind::Sell, .row = static_cast<u8>(items.size())},
+          ShopOrder{.kind = Kind::Buy, .row = 127}, ShopOrder{.kind = Kind::Leave}, ShopOrder{}}) {
+        CAPTURE(static_cast<s32>(order.kind), order.row);
+        auto save = untouched;
+        CHECK(applyShopOrder(save, stats, shop, order, 1) == ShopResult::Invalid);
+        CHECK(save.toJson() == untouched.toJson());
+    }
+}
+
+TEST_CASE("projected shop orders run in their order, each with its own tick's potion",
+          "[shop][shop-order]") {
+    using Kind = ShopOrder::Kind;
+    constexpr u64 kEpoch = 73;
+    constexpr u8 kSeat = 2;
+    const auto shop = towerCatalog();
+    const ClassStats stats;
+    const std::vector<TimedShopOrder> orders{
+        {10, {.kind = Kind::Buy, .row = kPotionRow}},
+        {11, {.kind = Kind::Sell, .row = kKeyRow}}, // nothing to sell yet
+        {12, {.kind = Kind::Buy, .row = kKeyRow}},
+        {13, {.kind = Kind::Buy, .row = kPotionRow}},
+        {14, {.kind = Kind::Buy, .row = kSpeedRow}},
+        {15, {.kind = Kind::Leave}},
+    };
+    const auto start = shopper();
+    const auto shown = projectShopOrders(start, stats, shop, orders, kEpoch, kSeat);
+    auto expected = start;
+    REQUIRE(buyShopItem(expected, stats, shop.items()[kPotionRow],
+                        towerShopPotion(kEpoch, 10, kSeat)) == ShopResult::Bought);
+    REQUIRE(buyShopItem(expected, stats, shop.items()[kKeyRow], 1) == ShopResult::Bought);
+    REQUIRE(buyShopItem(expected, stats, shop.items()[kPotionRow],
+                        towerShopPotion(kEpoch, 13, kSeat)) == ShopResult::Bought);
+    REQUIRE(buyShopItem(expected, stats, shop.items()[kSpeedRow], 1) == ShopResult::Bought);
+    CHECK(shown.toJson() == expected.toJson());
+    CHECK(shown.progress().inventory.keys == 1);
+    CHECK(shown.progress().inventory.potions ==
+          std::vector<s32>{towerShopPotion(kEpoch, 10, kSeat), towerShopPotion(kEpoch, 13, kSeat)});
+    CHECK(shown.gold == start.gold - 250 - 100 - 250 - 500);
+    // The sale before the purchase found nothing; after it, it takes the key back.
+    auto reordered = orders;
+    std::swap(reordered[1].order, reordered[2].order);
+    const auto sold = projectShopOrders(start, stats, shop, reordered, kEpoch, kSeat);
+    CHECK(sold.progress().inventory.keys == 0);
+    CHECK(sold.gold == shown.gold + 75);
+    // Another seat draws its own potions at those ticks, and no orders change nothing.
+    constexpr u8 kOtherSeat = 0;
+    CHECK(projectShopOrders(start, stats, shop, orders, kEpoch, kOtherSeat)
+              .progress()
+              .inventory.potions == std::vector<s32>{towerShopPotion(kEpoch, 10, kOtherSeat),
+                                                     towerShopPotion(kEpoch, 13, kOtherSeat)});
+    CHECK(projectShopOrders(start, stats, shop, {}, kEpoch, kSeat).toJson() == start.toJson());
+}
+
+TEST_CASE("the shop catalog loads with or without the expansion, which wants its names",
+          "[shop][shop-order]") {
+    const auto root = test::scratchDirectory("shop-order-catalog");
+    std::filesystem::create_directories(root / "shop");
+    writeTextFile(root / "shop/catalog.json", R"({"items":[
+        {"texture":"","description":"EXIT","scale":1,"type":0,"price":0,"amount":0},
+        {"texture":"KEY","description":"Key","scale":1,"type":1,"price":100,"amount":1},
+        {"texture":"SHP_HALO","description":"Anti-Death","scale":1,"type":35,"price":750,"amount":1},
+        {"texture":"SHP_HANDOFDEATH","description":"Hand of Death","scale":1,"type":36,"price":1000,"amount":1}
+    ]})");
+    StringTable strings;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    auto shop = towerCatalog();
+    CHECK_FALSE(loadShopCatalog(shop, root, true, nullptr));
+    CHECK(shop.items().size() == towerCatalog().items().size());
+    CHECK_FALSE(loadShopCatalog(shop, root / "missing", false, &strings));
+    CHECK(shop.items().size() == towerCatalog().items().size());
+    REQUIRE(loadShopCatalog(shop, root, false, nullptr));
+    CHECK(shop.items().size() == 4);
+    REQUIRE(loadShopCatalog(shop, root, false, &strings));
+    CHECK(shop.items().size() == 4);
+    REQUIRE(loadShopCatalog(shop, root, true, &strings));
+    REQUIRE(shop.items().size() == 9);
+    const std::array<s32, 9> types{0, 1, 35, 16, 40, 34, 29, 39, 36};
+    for (usize row = 0; row < types.size(); ++row) {
+        CHECK(shop.items()[row].type == types[row]);
+    }
+}
+
+TEST_CASE("the native shop catalog loads its retail rows and the expansion's five more",
+          "[shop][shop-order][assets]") {
+    const auto root = test::assetOrSkip("SHPDATA/SHOP.WAD").parent_path().parent_path();
+    StringTable strings;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    ShopCatalog shop;
+    REQUIRE(loadShopCatalog(shop, root, false, &strings));
+    CHECK(shop.items().size() == 34);
+    REQUIRE(loadShopCatalog(shop, root, true, &strings));
+    CHECK(shop.items().size() == 39);
+    CHECK_FALSE(loadShopCatalog(shop, root, true, nullptr));
+    CHECK(shop.items().size() == 39);
 }
 } // namespace

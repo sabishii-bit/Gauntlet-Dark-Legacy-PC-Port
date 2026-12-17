@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "engine/assets/ItemArchive.h"
+#include "engine/assets/ShopCatalog.h"
 #include "engine/assets/TextureSet.h"
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
@@ -28,6 +29,7 @@
 #include "game/camera/CameraShake.h"
 #include "game/camera/StartCamera.h"
 #include "game/camera/TowerCamera.h"
+#include "game/characters/CharacterProfile.h"
 #include "game/characters/CharacterSave.h"
 #include "game/characters/ClassData.h"
 #include "game/characters/LevelResults.h"
@@ -217,7 +219,7 @@ private:
      * and persistent save-slot identities stay in their existing owners. */
     struct Simulation {
         friend void visitNativeState(NativeStateDigest& digest, const Simulation& value) {
-            digest.fields<30>(value);
+            digest.fields<31>(value);
         }
         BossCamera bossCamera;
         GameOver gameOver;
@@ -249,6 +251,9 @@ private:
         bool soloCameras = false; ///< each seat looks through its own camera (a netplay rule)
         bool fixedRoster = false; ///< nobody leaves the party before it ends (a netplay rule)
         bool liveHints = false;   ///< an open hint scroll holds only its owner (a netplay rule)
+        /** The rows of the tower's shop its players trade in, each alone (a netplay rule);
+         * none without it. */
+        u16 towerShopRows = 0;
 
         bool operator==(const Simulation&) const = default;
     };
@@ -295,7 +300,16 @@ public:
         u16 mask = 0;
         bool operator==(const UnlockClassesOutput&) const = default;
     };
-    using OutputPayload = std::variant<RumbleOutput, UnlockClassesOutput>;
+    /** A seat's trade with the tower's shop, or its leaving the shop, as the shared game ran
+     * it, with the character's record as it then stood, for the seat's own machine to keep:
+     * committed once every seat's input has reached its tick. */
+    struct ShopReceiptOutput {
+        u8 seat = 0;
+        bool leaves = false; ///< the seat left the shop; else it bought or sold
+        CharacterProfile profile;
+        bool operator==(const ShopReceiptOutput&) const = default;
+    };
+    using OutputPayload = std::variant<RumbleOutput, UnlockClassesOutput, ShopReceiptOutput>;
     using OutputLedger = FrameEventLedger<OutputPayload>;
     struct ConsoleReply {
         u8 seat = 0;
@@ -390,6 +404,8 @@ public:
     /** The pause menu holds the level's sounds and speech where they are, and lets them go. */
     void holdSounds() { m_audio.holdSounds(); }
     void releaseSounds() { m_audio.releaseSounds(); }
+    void holdMusic(bool held) { m_audio.holdMusic(held); }
+    bool musicHeld() const { return m_audio.musicHeld(); }
     /** Application boundary for parking a live scene behind an imported level.
      * Stops only this scene's voices; never holds the shared effects category. */
     void suspendForImportedLevel(bool preserveImportedSpeech = false);
@@ -593,6 +609,17 @@ public:
      * whose presses work the scroll and nothing else, while the others play on. */
     void setLiveHints(bool live) { m_sim.liveHints = live; }
     bool liveHints() const { return m_sim.liveHints; }
+    /** An online match's rule: in Dark Legacy's tower each player trades with `catalog` alone,
+     * by the shop orders of their seat's input, each run on the seat's record at its tick. */
+    void setTowerShop(ShopCatalog catalog);
+    /** The shop the tower's players trade with under that rule, else null. */
+    const ShopCatalog* towerShop() const { return m_towerShop ? &*m_towerShop : nullptr; }
+    /** Whether a shop order of `seat`'s would run now: under the rule, in Dark Legacy's tower,
+     * for a seat still in the party. A trade also wants the seat's member standing and the game
+     * not over; leaving the shop does not. */
+    bool takesShopOrders(s32 seat) const;
+    /** The record of class `character` a shop order runs by, or null without it. */
+    const ClassStats* classStats(s32 character) const { return m_classes.stats(character); }
     /** Whether the seats look through their own cameras now: solo cameras, with neither a
      * boss camera nor an imported level's own in charge. */
     bool soloViewActive() const;
@@ -732,6 +759,9 @@ private:
     friend class ConsoleStage; // what the shared console verbs may change, within a tick
     u64 m_openGeneration = 0;
     Simulation m_sim;
+    /** The tower shop rule's catalog, whose row count the simulation holds; fixed while the
+     * rule stands, so neither rewound nor digested. */
+    std::optional<ShopCatalog> m_towerShop;
     struct OutputFrame {
         u64 epoch = 0;
         u64 tick = 0;
@@ -792,6 +822,9 @@ private:
     RecordedStep advanceStep(u64 epoch, u64 tick, f64 deltaSeconds, const Inputs& inputs,
                              std::span<const ConsoleAction> actions, ConsolePlay play);
     void advanceConsoleFlight(f64 deltaSeconds, const Inputs& inputs);
+    /** Runs the tick's shop orders, in party order, each on its seat's record by the tower
+     * shop's rule, with a receipt for each trade made and each leaving. */
+    void applyShopOrders(u64 epoch, u64 tick, const Inputs& inputs);
     bool registerNativeDigestResources();
     bool appendSceneDigest(NativeStateDigest& digest, const LocalSnapshot* saved,
                            NativeDigestProfile* profile = nullptr) const;

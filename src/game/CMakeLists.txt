@@ -46,6 +46,8 @@ add_library(game STATIC
     online/NativePlaySetup.cpp
     online/LivePresentation.cpp
     online/NativeOnlinePlay.cpp
+    online/TowerShop.cpp
+    online/TowerShopVisits.cpp
     online/PartyStore.h
     online/OnlineLinks.h
     netplay/OnlineParty.cpp
@@ -90,6 +92,8 @@ add_library(game STATIC
     menu/PauseMenu.cpp
     shop/ShopPurchase.h
     shop/ShopPurchase.cpp
+    shop/ShopOrders.h
+    shop/ShopOrders.cpp
     characters/LevelResults.h
     characters/LevelResults.cpp
     shop/InventoryPanel.h
@@ -104,6 +108,7 @@ add_library(game STATIC
     scenes/AfterLevelScene.cpp
     hud/AutoSaveIcon.cpp
     scenes/AfterLevelPresentation.cpp
+    scenes/AfterLevelLiveScreen.cpp
     scenes/FinalStatsPresentation.cpp
     shop/ShopLayout.cpp
     app/Gauntlet.h
@@ -579,6 +584,7 @@ add_library(game STATIC
     scenes/SeatCameras.cpp
     scenes/SceneSelection.cpp
     scenes/PlaySceneSwitch.cpp
+    scenes/PlaySceneShop.cpp
     level/SwitchCutscene.cpp
     level/SwitchCutscene.h)
 

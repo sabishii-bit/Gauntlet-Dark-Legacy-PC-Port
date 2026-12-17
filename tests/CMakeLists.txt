@@ -135,6 +135,7 @@ add_executable(tests
     game/online/PartyStoreTests.cpp
     game/online/OnlineLinksTests.cpp
     game/online/LivePresentationTests.cpp
+    game/online/TowerShopVisitsTests.cpp
     game/netplay/OnlineSessionTests.cpp
     game/characters/CharacterProfileTests.cpp
     game/characters/PartyCheckpointTests.cpp
@@ -212,6 +213,7 @@ add_executable(tests
     formats/ShopWadTests.cpp
     game/shop/ShopTests.cpp
     game/scenes/AfterLevelDrawPinTests.cpp
+    game/scenes/AfterLevelLiveScreenTests.cpp
     game/scenes/AfterLevelLookTests.cpp
     game/scenes/AfterLevelSceneTests.cpp
     game/hud/AutoSaveIconTests.cpp
@@ -931,9 +933,11 @@ if(GDL_ENABLE_NETPLAY)
     target_sources(netplayplaytests PRIVATE game/level/SimulationSeedTests.cpp
         game/scenes/NativePresentationReadinessTests.cpp
         game/rollback/HintInputCommandTests.cpp game/rollback/NativeHintInputTests.cpp
+        game/rollback/ShopOrderCommandTests.cpp game/rollback/NativeShopOrderTests.cpp
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
+        game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp
         game/rollback/SimulationObservationTests.cpp game/scenes/PlaySceneSimulationCameraTests.cpp
         game/rollback/LockstepInputsTests.cpp game/rollback/LockstepInputs.cpp game/rollback/MatchLockstepTests.cpp
@@ -1048,10 +1052,13 @@ if(GDL_ENABLE_NETPLAY)
         game/rollback/ConsoleActionTests.cpp game/rollback/SharedConsoleWordsTests.cpp
         game/rollback/InputCommandTests.cpp
         game/rollback/HintInputCommandTests.cpp game/rollback/NativeHintInputTests.cpp
+        game/rollback/ShopOrderCommandTests.cpp game/rollback/NativeShopOrderTests.cpp
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineSessionTests.cpp game/netplay/OnlineNativeBootstrapTests.cpp
-        game/online/NativeOnlinePlayTests.cpp game/app/OnlineRunTests.cpp
+        game/online/NativeOnlinePlayTests.cpp game/online/TowerShopTests.cpp
+        game/online/TowerShopSavePointTests.cpp
+        game/app/OnlineRunTests.cpp
         game/netplay/NativeCampaignTransportTests.cpp
         game/netplay/OnlinePartyTests.cpp
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp engine/assets/StringTableTests.cpp
@@ -1059,6 +1066,7 @@ if(GDL_ENABLE_NETPLAY)
         game/rollback/LockstepInputsTests.cpp game/rollback/LockstepInputs.cpp game/rollback/MatchLockstepTests.cpp
         game/netplay/MatchSessionTests.cpp game/netplay/ShopSyncTests.cpp game/shop/ShopTests.cpp
         game/scenes/AfterLevelDrawPinTests.cpp
+    game/scenes/AfterLevelLiveScreenTests.cpp
     game/scenes/AfterLevelLookTests.cpp
     game/scenes/AfterLevelSceneTests.cpp
         game/online/NativeRollbackLifecycleTests.cpp game/online/NativePlaySetupTests.cpp
@@ -1091,6 +1099,7 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/audio/SceneSoundEventsTests.cpp
     game/scenes/NativePresentationReadinessTests.cpp
     game/rollback/HintInputCommandTests.cpp game/rollback/NativeHintInputTests.cpp
+    game/rollback/ShopOrderCommandTests.cpp game/rollback/NativeShopOrderTests.cpp
     game/online/NetplayMenuTests.cpp
     game/level/SimulationSeedTests.cpp game/rollback/SimulationObservationTests.cpp
     game/scenes/PlaySceneSimulationCameraTests.cpp game/online/NativePlaySetupTests.cpp
@@ -1098,6 +1107,7 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/netplay/NativeAgreementSceneTests.cpp
     game/rollback/MatchLockstepTests.cpp game/netplay/NativeAgreementTests.cpp
     game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
+    game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
     game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp game/audio/SpeechTimingTests.cpp)
 target_link_libraries(tests PRIVATE Vulkan::Headers volk::volk GPUOpen::VulkanMemoryAllocator)
 target_link_libraries(tests PRIVATE gdl::expansion_formats gdl::expansion_audio)

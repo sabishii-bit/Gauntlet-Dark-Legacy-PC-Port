@@ -110,6 +110,8 @@ InputCommand SessionInputs::command(const PlayInput& input, u64 epoch, u64 tick,
     result.consoleFlight = input.consoleFlight;
     result.hintTopic = input.hintTopic;
     result.hintRevision = input.hintRevision;
+    result.shopOrder = static_cast<u8>(input.shopOrder.kind);
+    result.shopRow = input.shopOrder.row;
     result.heldButtons = pack(input, kPlayHeld) | pack(input.menu, kMenuHeld);
     result.pressedButtons = pack(input, kPlayPress) | pack(input.selector, kSelectorPress) |
                             pack(input.menu, kMenuPress);
@@ -131,6 +133,8 @@ PlayInput SessionInputs::playInput(const InputCommand& command) {
     result.consoleFlight = command.consoleFlight;
     result.hintTopic = command.hintTopic;
     result.hintRevision = command.hintRevision;
+    result.shopOrder = {.kind = static_cast<ShopOrder::Kind>(command.shopOrder),
+                        .row = command.shopRow};
     unpack(result, command.heldButtons, kPlayHeld);
     unpack(result, command.pressedButtons, kPlayPress);
     unpack(result.selector, command.pressedButtons, kSelectorPress);

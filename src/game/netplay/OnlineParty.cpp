@@ -97,31 +97,50 @@ std::optional<s32> OnlineParty::device(const OnlineSession& session, u8 seat) co
     }
     return m_local[static_cast<usize>(found - session.seats().begin())].player;
 }
+bool OnlineParty::sameCharacter(const CharacterProfile& profile, const CharacterSave& save) {
+    return profile.valid() && profile.name == save.name && profile.character == save.character &&
+           profile.color == save.color;
+}
+void OnlineParty::keep(PartyMember& member, const CharacterProfile& profile) {
+    member.save.progress() = profile.progress;
+    member.save.gold = profile.gold;
+    member.save.levelTotal = profile.levelTotal;
+    member.save.autoAttack = profile.autoAttack;
+    member.save.helpSeen = profile.helpSeen;
+    member.fallen = false;
+    member.resultsCheckpoint.reset();
+}
 bool OnlineParty::checkpoint(const OnlineSession& session, const MatchParty& profiles) {
     if (!admitted(session)) {
         return false;
     }
     for (usize local = 0; local < m_local.size(); ++local) {
         const auto& profile = profiles[session.seats()[local]];
-        const auto& save = m_local[local].save;
-        if (!profile || !profile->valid() || profile->name != save.name ||
-            profile->character != save.character || profile->color != save.color) {
+        if (!profile || !sameCharacter(*profile, m_local[local].save)) {
             return false;
         }
     }
     for (usize local = 0; local < m_local.size(); ++local) {
         // the preceding loop validates all local entries of const profiles.
         // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-        const auto& profile = *profiles[session.seats()[local]];
-        auto& member = m_local[local];
-        member.save.progress() = profile.progress;
-        member.save.gold = profile.gold;
-        member.save.levelTotal = profile.levelTotal;
-        member.save.autoAttack = profile.autoAttack;
-        member.save.helpSeen = profile.helpSeen;
-        member.fallen = false;
-        member.resultsCheckpoint.reset();
+        keep(m_local[local], *profiles[session.seats()[local]]);
     }
+    return true;
+}
+bool OnlineParty::checkpointSeat(const OnlineSession& session, u8 seat,
+                                 const CharacterProfile& profile) {
+    if (!admitted(session)) {
+        return false;
+    }
+    const auto found = std::ranges::find(session.seats(), seat);
+    if (found == session.seats().end()) {
+        return false;
+    }
+    auto& member = m_local[static_cast<usize>(found - session.seats().begin())];
+    if (!sameCharacter(profile, member.save)) {
+        return false;
+    }
+    keep(member, profile);
     return true;
 }
 } // namespace gdl::game

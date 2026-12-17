@@ -25,6 +25,8 @@ public:
      * The native adapter first checks it against its locally computed result;
      * local slot/name/history ownership is never taken from the network. */
     bool checkpoint(const OnlineSession& session, const MatchParty& profiles);
+    /** As checkpoint, for one locally owned room seat alone: a trade the room agreed. */
+    bool checkpointSeat(const OnlineSession& session, u8 seat, const CharacterProfile& profile);
     std::span<PartyMember> localMembers() { return m_local; }
     void clear() {
         m_local.clear();
@@ -34,6 +36,8 @@ public:
 private:
     bool matches(const OnlineSession& session) const;
     bool admitted(const OnlineSession& session) const;
+    static bool sameCharacter(const CharacterProfile& profile, const CharacterSave& save);
+    static void keep(PartyMember& member, const CharacterProfile& profile);
     const OnlineSession* m_session = nullptr; // identity only; never dereferenced
     std::vector<PartyMember> m_local;
 };

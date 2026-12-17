@@ -696,6 +696,13 @@ bool LegendsDreamcastShopLook::rowsMoving(s32 seat) const noexcept {
     return state.cursor >= 0 && state.scroll != 0;
 }
 
+void LegendsDreamcastShopLook::beginVisit() {
+    m_bannerTicks = 0;
+    m_drawn = false;
+    m_lastSeconds = 0;
+    m_lanes = {};
+}
+
 void LegendsDreamcastShopLook::picture(ShopLookFrame& frame, std::string_view name, s32 x, s32 y,
                                        s32 width, s32 height, Color color) const {
     if (const Texture* const pixels = art(name)) {

@@ -195,7 +195,7 @@ TEST_CASE("journal chunks keep their byte layout", "[netplay][journal]") {
     const auto bytes = JournalPacket::encode(chunk);
     REQUIRE(bytes);
     constexpr std::string_view kChunk = "47444c4a"                   // magic
-                                        "02010500"                   // version, last, seats, zero
+                                        "03010500"                   // version, last, seats, zero
                                         "8877665544332211"           // epoch
                                         "0807060504030201"           // first tick
                                         "0300"                       // count
@@ -206,6 +206,7 @@ TEST_CASE("journal chunks keep their byte layout", "[netplay][journal]") {
                                         "0100000000000000"           // held, pressed
                                         "0000"                       // hint topic, revision
                                         "000000"                     // flight
+                                        "0000"                       // shop order, row
                                         "00"                         // console length
                                         "0200"                       // run
                                         "0d0c0b0a"                   // seat 0, tick 2: grant
@@ -214,6 +215,7 @@ TEST_CASE("journal chunks keep their byte layout", "[netplay][journal]") {
                                         "0100000000000000"           // held, pressed
                                         "0000"                       // hint topic, revision
                                         "000000"                     // flight
+                                        "0000"                       // shop order, row
                                         "00"                         // console length
                                         "0100"                       // run
                                         "0f0c0b0a"                   // seat 2, tick 0: grant
@@ -222,6 +224,7 @@ TEST_CASE("journal chunks keep their byte layout", "[netplay][journal]") {
                                         "0000000000000000"           // held, pressed
                                         "0409"                       // hint topic, revision
                                         "7f8100"                     // flight
+                                        "0000"                       // shop order, row
                                         "03"                         // console length
                                         "02"                         // console seat
                                         "676f64"                     // "god"
@@ -232,6 +235,7 @@ TEST_CASE("journal chunks keep their byte layout", "[netplay][journal]") {
                                         "0000000000000000"           // held, pressed
                                         "0409"                       // hint topic, revision
                                         "7f8100"                     // flight
+                                        "0000"                       // shop order, row
                                         "00"                         // console length
                                         "0200";                      // run
     CHECK(test::hexBytes(*bytes) == kChunk);
@@ -337,7 +341,7 @@ TEST_CASE("tail chunks cut loose commands at seat and tick gaps and fit the wire
         busy.push_back(command(tick, 1, tick % 2 == 0 ? 1.0f : -1.0f));
     }
     const auto pieces = JournalPacket::tailChunks(kEpoch, busy, false);
-    CHECK(pieces.size() == 4);
+    CHECK(pieces.size() == 5); // 24 runs fill a chunk
     for (const auto& piece : pieces) {
         const auto bytes = JournalPacket::encode(piece);
         REQUIRE(bytes);

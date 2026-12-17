@@ -59,6 +59,62 @@ TEST_CASE("post-shop checkpoint updates only locally owned selected classes",
     CHECK_FALSE(guest.checkpoint(pair.guestSession, profiles));
     CHECK(kept.save.gold == 456);
 }
+TEST_CASE("a seat's agreed shop trade updates that local seat's selected class alone",
+          "[netplay][tower-shop][online-party]") {
+    test::OnlinePair pair({}, false, 2, 2);
+    OnlineParty host;
+    OnlineParty guest;
+    REQUIRE(
+        host.select(pair.hostSession, std::array{selected(3, "FOUR", 8), selected(1, "TWO", 3)}));
+    REQUIRE(guest.select(pair.guestSession,
+                         std::array{selected(2, "THREE", 9), selected(0, "ONE", 3)}));
+    const PartyMember first = host.localMembers()[0];
+    const PartyMember second = host.localMembers()[1];
+    const auto captured = CharacterProfile::capture(second.save);
+    REQUIRE(captured);
+    auto profile = *captured;
+    profile.gold = 77;
+    CHECK_FALSE(host.checkpointSeat(pair.hostSession, 1, profile));
+    pair.start();
+    REQUIRE(host.device(pair.hostSession, 1) == 3);
+    REQUIRE(host.localMembers()[1].save.name == "FOUR");
+    profile.levelTotal = 9;
+    profile.autoAttack = false;
+    profile.helpSeen = {4, 5};
+    profile.progress.inventory.keys = 6;
+    profile.progress.experience = levelExperience(61);
+    REQUIRE(host.checkpointSeat(pair.hostSession, 1, profile));
+    const auto& kept = host.localMembers()[1];
+    CHECK(kept.player == second.player);
+    CHECK(kept.slot == second.slot);
+    CHECK(kept.save.gold == 77);
+    CHECK(kept.save.levelTotal == 9);
+    CHECK_FALSE(kept.save.autoAttack);
+    CHECK(kept.save.helpSeen == std::vector<s32>{4, 5});
+    CHECK(kept.save.progress().inventory.keys == 6);
+    CHECK(kept.save.progress().experience == levelExperience(61));
+    CHECK(kept.save.classUnlock == second.save.classUnlock);
+    CHECK(kept.save.moviesSeen == second.save.moviesSeen);
+    CHECK(kept.save.classes[0].experience == second.save.classes[0].experience);
+    CHECK(host.localMembers()[0].save.toJson() == first.save.toJson());
+
+    const auto refused = [&](CharacterProfile changed) {
+        changed.gold = 1;
+        CHECK_FALSE(host.checkpointSeat(pair.hostSession, 1, changed));
+        CHECK(host.localMembers()[1].save.gold == 77);
+    };
+    auto other = profile;
+    other.name = "SPOOF";
+    refused(other);
+    other = profile;
+    other.character = 4;
+    refused(other);
+    other = profile;
+    other.color = 3;
+    refused(other);
+    CHECK_FALSE(host.checkpointSeat(pair.hostSession, 2, profile));
+    CHECK(host.localMembers()[0].save.toJson() == first.save.toJson());
+}
 TEST_CASE("online party keeps physical devices and save slots local while remapping room seats",
           "[netplay][online-party]") {
     test::OnlinePair pair({}, false);
