@@ -398,6 +398,7 @@ void AfterLevelScene::close() {
     m_live = false;
     m_visiting = false;
     m_inputSlots = kOwnInputSlots;
+    m_tradesHeld.fill(false);
     m_liveCatalog = {};
     m_liveLevelName.clear();
     m_liveMembers.clear();
@@ -538,7 +539,9 @@ bool AfterLevelScene::update(f64 seconds, const ShopSession::Inputs& inputs,
         wasScrolling[player] = listScrolling(lane);
         // A press of this peer's waits for the list it shows; one from the room for Dark
         // Legacy's, unless the look it was pressed under showed the row.
-        waiting[player] = own ? tradeWaits(lane) : wasScrolling[player] && !heard[player].rowShown;
+        waiting[player] =
+            (own ? tradeWaits(lane) : wasScrolling[player] && !heard[player].rowShown) ||
+            m_tradesHeld.at(player);
         // do_shopping reads buy/sell edges only when the prior scroll speed is zero.
         // Discard the edge rather than queueing a transaction for a different row.
         if (!committed && lane.phase == ShopPhase::Shopping && waiting[player]) {

@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -25,6 +26,7 @@
 #include "game/config/GameConfig.h"
 #include "game/online/NativeOnlinePlay.h"
 #include "game/online/NativePair.h"
+#include "game/online/NativeRollbackDriver.h"
 #include "game/online/TowerShopPair.h"
 #include "game/online/TowerShopVisits.h"
 #include "game/party/PlayInput.h"
@@ -41,6 +43,7 @@ using namespace gdl::test;
 
 constexpr f32 kFrameWidth = 1280;
 constexpr f32 kFrameHeight = 720;
+constexpr f32 kWalked = 0.5f;
 const Vec3 kSumnerSpot{3.3f, 2.1f, -49.0f}; ///< where a player stands to be greeted by Sumner
 
 /** A point of `play`'s last rendered view, 0 to 1 across and down, where the console picks
@@ -567,4 +570,132 @@ TEST_CASE("the shop look a player chooses reaches the Tower's shop between visit
     CHECK(looks.record.looksLetGo == 1);
     CHECK(pair->host.towerShopScene()->lookId().empty());
     CHECK(looks.opened.size() == 1);
+}
+
+TEST_CASE("Shop chosen from a player's menu or the recovery menu takes the menu's devices along",
+          "[native-online-play][tower-shop][online-pause][assets]") {
+    const s32 opener = GENERATE(kHostDevice, kSecondHostDevice, -1);
+    CAPTURE(opener);
+    auto pair = std::make_unique<NativePair>(immediateTower(), "", false, "L1", false, 1, true);
+    pair->settle();
+    REQUIRE(pair->host.pause(opener));
+    REQUIRE(pair->host.phase() == NativeOnlinePlay::Phase::Paused);
+    REQUIRE(pair->host.canShop());
+    REQUIRE(pair->host.openShop());
+    CHECK(pair->host.pausedDevices() == 0);
+    CHECK(pair->host.releasingDevices() == 0);
+    CHECK(pair->host.shopDevices() == kHostDevices);
+    CHECK(pair->host.phase() == NativeOnlinePlay::Phase::Playing);
+
+    std::optional<u32> handedBack;
+    for (const u8 seat : {kHostSeat, kSecondHostSeat}) {
+        if (const auto back = pressOut(*pair, pair->host, seat)) {
+            handedBack = back;
+        }
+    }
+    if (!handedBack) {
+        handedBack = untilEnded(*pair, pair->host);
+    }
+    CHECK(*handedBack == kHostDevices);
+    for (u32 at = 0; at < 3; ++at) {
+        frame(*pair);
+    }
+    CHECK(pair->host.pausedDevices() == 0);
+    CHECK(pair->host.releasingDevices() == 0);
+    CHECK(pair->host.phase() == NativeOnlinePlay::Phase::Playing);
+
+    for (const auto& [seat, device] :
+         {std::pair{kHostSeat, kHostDevice}, std::pair{kSecondHostSeat, kSecondHostDevice}}) {
+        CAPTURE(device);
+        pair->synchronize();
+        const Vec3 from = pair->host.scene()->actor(seat)->position();
+        for (u32 at = 0; at < 40; ++at) {
+            SessionInputs::Frame devices;
+            devices.at(static_cast<usize>(device)).move = {{1, 0}, 1};
+            frame(*pair, {}, {}, devices);
+        }
+        CHECK(glm::distance(pair->host.scene()->actor(seat)->position(), from) > kWalked);
+    }
+    checkAgreed(*pair);
+}
+
+TEST_CASE("a lane whose orders wait one short of full holds back its trades, however pressed",
+          "[native-online-play][tower-shop][input][assets]") {
+    const bool sideways = GENERATE(false, true);
+    CAPTURE(sideways);
+    auto pair = std::make_unique<NativePair>(immediateTower(), "", false, "L1", false, 1, false,
+                                             false, false, std::nullopt, true);
+    OrderTrace orders;
+    traceOrders(pair->hostWire, pair->hostSession, orders);
+    pair->settle();
+    if (sideways) {
+        pair->hostShopLooks.sideways = true;
+        GameConfig chosen = pair->hostConfig;
+        chosen.display.shopStyle = std::string{kHostShopLook};
+        pair->host.followSettings(chosen);
+    }
+    endow(*pair, {kHostSeat});
+    REQUIRE(pair->host.openShop());
+    REQUIRE(screenOf(pair->host).lookId() == (sideways ? kHostShopLook : std::string_view{}));
+    restOn(pair->host, kHostSeat, kKeyType);
+    const usize key = rowOf(pair->host, kKeyType);
+    const s32 keys = keysOf(laneOf(pair->host, kHostSeat).member.save);
+
+    const usize waiting = NativeRollbackDriver::kShopOrders - 1;
+    MenuInput buy;
+    buy.select = true;
+    for (usize at = 0; at < waiting; ++at) {
+        pair->host.updateShops(kFrame, pressing(kHostSeat, buy));
+        pair->host.updateShops(kFrame, {});
+    }
+    const CharacterSave queued = laneOf(pair->host, kHostSeat).member.save;
+    REQUIRE(keysOf(queued) == keys + static_cast<s32>(waiting));
+
+    const auto press = [&](PadButton button) {
+        Input raw;
+        PadSnapshot pad;
+        pad.connected = true;
+        pad.buttons[static_cast<usize>(button)] = true;
+        raw.setPad(kHostDevice, pad);
+        pair->host.updateShops(
+            kFrame, pressing(kHostSeat, readPlayerMenuInput(raw, pair->hostConfig, kHostDevice)));
+        const std::vector<std::string> heard = screenOf(pair->host).lastSounds();
+        pair->host.updateShops(kFrame, {});
+        return heard;
+    };
+    std::vector<PadButton> trades{PadButton::X};
+    if (sideways) {
+        trades.push_back(PadButton::DpadRight);
+        trades.push_back(PadButton::DpadLeft);
+    }
+    for (const PadButton button : trades) {
+        CAPTURE(static_cast<s32>(button));
+        CHECK(press(button).empty());
+        const ShopLane& lane = laneOf(pair->host, kHostSeat);
+        CHECK(lane.phase == ShopPhase::Shopping);
+        CHECK(lane.cursor == key);
+        CHECK(lane.member.save.gold == queued.gold);
+        CHECK(keysOf(lane.member.save) == keysOf(queued));
+    }
+
+    for (u32 at = 0; at < 30; ++at) {
+        frame(*pair);
+    }
+    checkAgreed(*pair);
+    CHECK(orders.ticks(kHostSeat, ShopOrder::Kind::Buy).size() == waiting);
+    CHECK(orders.ticks(kHostSeat, ShopOrder::Kind::Sell).empty());
+    CHECK(keysOf(saveOf(pair->host, kHostSeat)) == keysOf(queued));
+    CHECK(keysOf(saveOf(pair->guest, kHostSeat)) == keysOf(queued));
+    CHECK(press(PadButton::X) == std::vector<std::string>{"S_PICKUPMAGIC"});
+    CHECK(keysOf(laneOf(pair->host, kHostSeat).member.save) == keysOf(queued) - 1);
+    if (!pressOut(*pair, pair->host, kHostSeat)) {
+        untilEnded(*pair, pair->host);
+    }
+    for (u32 at = 0; at < 10; ++at) {
+        frame(*pair);
+    }
+    checkAgreed(*pair);
+    CHECK(orders.ticks(kHostSeat, ShopOrder::Kind::Sell).size() == 1);
+    CHECK(orders.ticks(kHostSeat, ShopOrder::Kind::Leave).size() == 1);
+    CHECK(keysOf(saveOf(pair->guest, kHostSeat)) == keysOf(queued) - 1);
 }

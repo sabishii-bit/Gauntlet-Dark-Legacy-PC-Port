@@ -66,6 +66,7 @@ public:
      * seat read from input slot `inputSlots[seat]`. */
     bool beginVisit(std::span<const PartyMember> members, const std::array<s32, 4>& inputSlots);
     void followLive(s32 seat, const CharacterSave& save);
+    void holdTrades(s32 seat, bool held);
     /** The purchases and sales of the visit's updates since last taken. */
     std::vector<LiveShopTrade> takeLiveTrades();
     /** Ends the visit and what it plays; the screen stays open for the next. */
@@ -238,6 +239,7 @@ private:
     std::vector<std::string> m_lastSounds;
     bool m_cuesHeard = true;
     std::array<s32, 4> m_inputSlots = kOwnInputSlots;
+    std::array<bool, 4> m_tradesHeld{};
     std::optional<u32> m_musicCue;
     bool m_live = false;
     bool m_visiting = false;

@@ -52,7 +52,7 @@ public:
     bool begin(PlayScene& scene, NativeRollbackDriver& driver, u64 epoch,
                std::vector<TowerShopLane> lanes);
     /** One frame of the visit; the devices to hand back once it has ended. */
-    u32 update(f64 seconds, TowerShopVisits::Inputs menus, bool playing, bool resyncing,
+    u32 update(f64 seconds, const TowerShopVisits::Inputs& menus, bool playing, bool resyncing,
                PlayScene& scene, NativeRollbackDriver& driver, u64 epoch);
     /** Ends the visit ordering nothing; the devices it held. */
     u32 endNow(PlayScene* scene);

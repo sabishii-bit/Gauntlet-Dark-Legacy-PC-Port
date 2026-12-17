@@ -90,8 +90,8 @@ bool TowerShop::begin(PlayScene& scene, NativeRollbackDriver& driver, u64 epoch,
     return true;
 }
 
-u32 TowerShop::update(f64 seconds, TowerShopVisits::Inputs menus, bool playing, bool resyncing,
-                      PlayScene& scene, NativeRollbackDriver& driver, u64 epoch) {
+u32 TowerShop::update(f64 seconds, const TowerShopVisits::Inputs& menus, bool playing,
+                      bool resyncing, PlayScene& scene, NativeRollbackDriver& driver, u64 epoch) {
     if (!visiting()) {
         return 0;
     }
@@ -119,11 +119,7 @@ u32 TowerShop::update(f64 seconds, TowerShopVisits::Inputs menus, bool playing, 
         }
         m_screen.followLive(lane.seat, shown(scene, driver, epoch, lane.seat));
         const usize queued = driver.queuedShopOrders(lane.seat);
-        if (queued + 1 >= NativeRollbackDriver::kShopOrders) {
-            MenuInput& input = menus.at(lane.seat);
-            input.select = input.back = input.tradeInPlace = false;
-            input.pointerPressed = input.pointerBack = false;
-        }
+        m_screen.holdTrades(lane.seat, queued + 1 >= NativeRollbackDriver::kShopOrders);
         potions.at(lane.seat) = towerShopPotion(epoch, driver.sampleTick() + queued, lane.seat);
     }
     const bool finished = m_screen.update(seconds, menus, &potions);

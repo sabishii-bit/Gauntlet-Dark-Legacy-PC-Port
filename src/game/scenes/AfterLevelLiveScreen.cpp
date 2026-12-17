@@ -77,6 +77,7 @@ bool AfterLevelScene::beginVisit(std::span<const PartyMember> members,
     m_lookEvents.clear();
     m_liveTrades.clear();
     m_inputSlots = inputSlots;
+    m_tradesHeld.fill(false);
     if (m_look != nullptr) {
         m_look->beginVisit();
     }
@@ -88,6 +89,9 @@ void AfterLevelScene::followLive(s32 seat, const CharacterSave& save) {
     if (m_visiting) {
         m_session.follow(seat, save);
     }
+}
+void AfterLevelScene::holdTrades(s32 seat, bool held) {
+    m_tradesHeld.at(static_cast<usize>(seat)) = held;
 }
 std::vector<LiveShopTrade> AfterLevelScene::takeLiveTrades() {
     return std::exchange(m_liveTrades, {});
