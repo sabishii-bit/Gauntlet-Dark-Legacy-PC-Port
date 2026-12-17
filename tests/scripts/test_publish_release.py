@@ -513,16 +513,19 @@ class PublishReleaseTests(unittest.TestCase):
 
     def test_the_publish_job_downloads_only_the_launcher_assets(self):
         _, build, publication = release_workflow_jobs()
-        uploads = {}
+        uploads, gates = {}, {}
         for step in build.split("\n      - ")[1:]:
             if "uses: actions/upload-artifact@" in step:
                 name = re.search(r"^          name: (.+)$", step, re.MULTILINE)[1]
                 uploads[name] = re.search(r"^          path: (.+)$", step, re.MULTILINE)[1]
+                gate = re.search(r"^(?:        )?if: (.+)$", step, re.MULTILINE)
+                gates[name] = gate[1] if gate else None
         pattern = re.search(r"^          pattern: (.+)$", publication, re.MULTILINE)[1]
         downloaded = [name for name in uploads if fnmatch.fnmatchcase(name, pattern)]
         self.assertEqual([uploads[name] for name in downloaded], ["out/releases/*"])
-        self.assertEqual("out/debug/*" in uploads.values(),
-                         payload.LINUX_PLATFORM in payload.RELEASE_PLATFORMS)
+        self.assertIsNone(gates[downloaded[0]])
+        linux_gates = {"runner.os == 'Linux'"} if payload.LINUX_PLATFORM in payload.RELEASE_PLATFORMS else set()
+        self.assertEqual({gates[name] for name, path in uploads.items() if path == "out/debug/*"}, linux_gates)
 
     def test_the_release_build_sets_up_the_launcher_and_installs_no_python_packages(self):
         workflow, build, _ = release_workflow_jobs()
