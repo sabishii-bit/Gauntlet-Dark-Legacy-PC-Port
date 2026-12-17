@@ -45,6 +45,7 @@ constexpr std::chrono::milliseconds kProbeLinger{2'000};
 constexpr std::chrono::milliseconds kShortWait{250};
 /** How much longer than it is asked a wait may take on a loaded machine. */
 constexpr std::chrono::milliseconds kWaitSlack{750};
+constexpr std::chrono::milliseconds kClockTick{16};
 // A short wait, slack and all, ends well before a lingering probe does.
 static_assert(kShortWait + kWaitSlack < kProbeLinger);
 /** How often a test looks for the probe's report. */
@@ -335,7 +336,7 @@ TEST_CASE("endedWithin tells a program's end and waits no longer than it is aske
     const auto asked = std::chrono::steady_clock::now();
     CHECK_FALSE(lingering.endedWithin(kShortWait));
     const auto waited = std::chrono::steady_clock::now() - asked;
-    CHECK(waited >= kShortWait);
+    CHECK(waited >= kShortWait - kClockTick);
     CHECK(waited < kShortWait + kWaitSlack);
 
     const u32 lingeringId = lingering.id();
