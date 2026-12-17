@@ -6,12 +6,16 @@ use std::io::{self, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Instant, SystemTime};
 
 use gdl_files::FilesError;
-use gdl_install::{DiscTrust, Previous, RetiredSweep, Sections, SectionsError, Unsupported};
+use gdl_install::{
+    DiscTrust, InstallFolder, Previous, RetiredSweep, Sections, SectionsError, Unsupported,
+};
+use gdl_native::{NativeAnswer, NativeMessage, Presentation, TerminalStrategy};
 use gdl_release::{FeedConfig, Platform, Version};
 use gdl_session::entry_route::EntryHandOff;
 use gdl_session::handing_over::{self, AfterUpdate};
@@ -23,6 +27,8 @@ use gdl_session::window_args::{self, WindowArgs, WindowArgsError};
 use gdl_session::window_start::{StartRefusal, WebviewVerdict, judge_webview};
 use tauri::Manager;
 
+use crate::native_message::{self, Audience, EXIT_PANICKED};
+
 const FEATURES: &[&str] = &[];
 /// An exact marker distinguishes a reusable scratch root from the player's other folders.
 const USER_FOLDERS_MARKER: &str = ".gdl-user-folders-v1";
@@ -33,6 +39,8 @@ const WEBVIEW_PROFILE_OVERRIDE: &str = "WEBVIEW2_USER_DATA_FOLDER";
 /// Bounds warnings retained before the session supplies a safe per-user log destination.
 const MAX_STARTUP_RECORDS: usize = 64;
 const LAUNCHER_FD_RULE: &str = "launcherFd";
+
+static SHOWN_START: AtomicBool = AtomicBool::new(false);
 
 type Environment = Vec<(OsString, OsString)>;
 type PanicLog = Arc<Mutex<StartupLog>>;
@@ -249,10 +257,34 @@ trait System {
     /// Starts the game of the installation at `root` without a window, as an automatic start
     /// plays, giving its process id.
     fn play(&mut self, root: &Path, environment: &Environment) -> Result<u32, String>;
+    fn mark_shown_start(&mut self);
+    fn shown_start(&mut self) -> bool;
+    fn last_panic(&mut self) -> Option<String>;
+    fn installation(&mut self) -> Option<PathBuf>;
+    fn native_message(
+        &mut self,
+        message: &NativeMessage,
+        environment: &Environment,
+    ) -> NativeAnswer;
 }
 
 pub(crate) fn run() -> ExitCode {
-    ExitCode::from(dispatch(&mut Native::new()))
+    ExitCode::from(shown_dispatch(&mut Native::new()))
+}
+
+fn shown_dispatch(system: &mut impl System) -> u8 {
+    let panic = match catch_unwind(AssertUnwindSafe(|| dispatch(system))) {
+        Ok(code) => return code,
+        Err(panic) => panic,
+    };
+    if !system.shown_start() {
+        resume_unwind(panic);
+    }
+    let environment = system.environment();
+    let text = system.last_panic().unwrap_or_default();
+    let message = native_message::panic_message(&text, &environment);
+    system.native_message(&message, &environment);
+    EXIT_PANICKED
 }
 
 fn dispatch(system: &mut impl System) -> u8 {
@@ -275,7 +307,7 @@ fn dispatch(system: &mut impl System) -> u8 {
     if predecessor.is_none() && headless::is_headless(&args) {
         system.attach_console();
         if let Some(error) = &hand_off_error {
-            return refuse(system, failed(error));
+            return refuse(system, failed(error), &Audience::quiet());
         }
         return system.headless(&args, &mut own);
     }
@@ -339,10 +371,17 @@ fn window(system: &mut impl System, start: Start) -> u8 {
         Err(error) => return misuse(system, error.rule(), error),
     };
     args.diagnostic_log = diagnostic_path(&start.args);
+    let automatic = start
+        .predecessor
+        .is_some_and(|predecessor| predecessor.automatic());
+    let mut audience = Audience::of_start(&args, automatic, start.environment.clone());
+    if audience.shown() {
+        system.mark_shown_start();
+    }
     if args.list_states {
         system.attach_console();
         if let Some(error) = &start.hand_off_error {
-            return refuse(system, failed(error));
+            return refuse(system, failed(error), &audience);
         }
         for state in gdl_session::check_states::page_states() {
             system.output(&state.id, false);
@@ -371,19 +410,26 @@ fn window(system: &mut impl System, start: Start) -> u8 {
                          launcher's own was found",
                     );
                 }
-                return refuse(system, failed(error));
+                return refuse(system, failed(error), &audience);
             }
         },
         _ => None,
     };
     if fallback.is_none() {
-        return checked_start(system, start, args, &mut fallback, &mut None);
+        return checked_start(system, start, args, &mut fallback, &mut None, &mut audience);
     }
     // From here on a panic plays the game as a refusal does, unless the run has settled the
     // start: after waiting for the process that handed it over, when that wait has not returned.
     let mut settled = None;
     let ran = catch_unwind(AssertUnwindSafe(|| {
-        checked_start(system, start, args, &mut fallback, &mut settled)
+        checked_start(
+            system,
+            start,
+            args,
+            &mut fallback,
+            &mut settled,
+            &mut audience,
+        )
     }));
     match ran {
         Ok(code) => code,
@@ -412,28 +458,38 @@ fn checked_start(
     args: WindowArgs,
     fallback: &mut Option<Fallback>,
     run: &mut Option<Arc<crate::automatic::Settled>>,
+    audience: &mut Audience,
 ) -> u8 {
     if let Some(error) = &start.hand_off_error {
-        return refuse_or_play(system, fallback.as_ref(), failed(error));
+        return refuse_or_play(system, fallback.as_ref(), failed(error), audience);
     }
     if !args.check_window && args.preview.is_none() {
         match system.privilege() {
             Ok(privilege) => {
-                if let Some(reason) =
-                    privilege::refusal(privilege, StartMode::Window, args.allow_root)
-                {
+                let refused = privilege::refusal(privilege, StartMode::Window, args.allow_root);
+                audience.unprivileged = Some(refused.is_none());
+                if let Some(reason) = refused {
                     return refuse_or_play(
                         system,
                         fallback.as_ref(),
                         StartRefusal::Privilege(reason),
+                        audience,
                     );
                 }
             }
-            Err(error) => system.log(Level::Warn, &format!("Privilege query failed: {error}")),
+            Err(error) => {
+                audience.unprivileged = Some(false);
+                system.log(Level::Warn, &format!("Privilege query failed: {error}"));
+            }
         }
     }
     if let Err(host) = system.host() {
-        return refuse_or_play(system, fallback.as_ref(), StartRefusal::Unsupported(host));
+        return refuse_or_play(
+            system,
+            fallback.as_ref(),
+            StartRefusal::Unsupported(host),
+            audience,
+        );
     }
     let (windows, answer) = system.web_engine();
     if windows {
@@ -448,6 +504,7 @@ fn checked_start(
                     StartRefusal::WebviewMissing {
                         detail: detail.into(),
                     },
+                    audience,
                 );
             }
             WebviewVerdict::TooOld(found) => {
@@ -455,6 +512,7 @@ fn checked_start(
                     system,
                     fallback.as_ref(),
                     StartRefusal::WebviewTooOld { found },
+                    audience,
                 );
             }
             WebviewVerdict::Unknown(text) => {
@@ -478,6 +536,7 @@ fn checked_start(
         return refuse(
             system,
             failed("a user-folders start cannot use WEBVIEW2_USER_DATA_FOLDER"),
+            audience,
         );
     }
     // A privilege refusal must happen before creating even the scratch folders.
@@ -499,7 +558,7 @@ fn checked_start(
             Some(fallback) => fallback.root.clone(),
             None => match system.own_folder() {
                 Ok(root) => root,
-                Err(error) => return refuse(system, failed(error)),
+                Err(error) => return refuse(system, failed(error), audience),
             },
         };
         let waited_from = Instant::now();
@@ -521,7 +580,7 @@ fn checked_start(
                 outlast_the_game(system, predecessor);
                 return play_without_window(system, fallback, &why);
             }
-            (Err(error), None) => return refuse(system, failed(error)),
+            (Err(error), None) => return refuse(system, failed(error), audience),
         };
         match predecessor {
             Predecessor::Game(_) => {
@@ -570,6 +629,7 @@ fn checked_start(
                         failed(format!(
                             "The launcher opening this installation has not exited: {previous:?}"
                         )),
+                        audience,
                     );
                 }
                 StartHint::None
@@ -608,7 +668,7 @@ fn checked_start(
     let (Some(fallback), Some(settled)) = (fallback.as_ref(), settled) else {
         return match system.window(window_start) {
             Ok(code) => code,
-            Err(error) => refuse(system, error),
+            Err(error) => refuse(system, error, audience),
         };
     };
     // Tauri's loop failing before the run played or opened its window, a refused window, and a
@@ -625,7 +685,7 @@ fn checked_start(
     }
     match opened {
         Ok(Ok(code)) => code,
-        Ok(Err(error)) => refuse(system, error),
+        Ok(Err(error)) => refuse(system, error, audience),
         Err(panic) => resume_unwind(panic),
     }
 }
@@ -635,6 +695,7 @@ fn refuse_or_play(
     system: &mut impl System,
     fallback: Option<&Fallback>,
     reason: StartRefusal,
+    audience: &Audience,
 ) -> u8 {
     match fallback {
         Some(fallback) => {
@@ -645,7 +706,7 @@ fn refuse_or_play(
             );
             play_without_window(system, fallback, &why)
         }
-        None => refuse(system, reason),
+        None => refuse(system, reason, audience),
     }
 }
 
@@ -724,7 +785,7 @@ fn failed(detail: impl std::fmt::Display) -> StartRefusal {
     }
 }
 
-fn refuse(system: &mut impl System, reason: StartRefusal) -> u8 {
+fn refuse(system: &mut impl System, reason: StartRefusal, audience: &Audience) -> u8 {
     let text = format!(
         "start refused: {} ({}): {reason}",
         gdl_session::codes::start_refusal(&reason),
@@ -732,7 +793,47 @@ fn refuse(system: &mut impl System, reason: StartRefusal) -> u8 {
     );
     system.log(Level::Error, &text);
     system.output(&text, true);
+    if audience.shown() {
+        tell_refusal(system, &reason, audience);
+    }
     headless::EXIT_REFUSED
+}
+
+fn tell_refusal(system: &mut impl System, reason: &StartRefusal, audience: &Audience) {
+    let root = playable_installation(system, reason, audience);
+    let environment = &audience.environment;
+    let message = native_message::refusal_message(reason, environment, root.is_some());
+    let answer = system.native_message(&message, environment);
+    let (true, NativeAnswer::Play, Some(root)) = (message.play, answer, root) else {
+        return;
+    };
+    match system.play(&root, environment) {
+        Ok(pid) => system.log(
+            Level::Info,
+            &format!("Played from the native message: game {pid}"),
+        ),
+        Err(error) => system.log(
+            Level::Error,
+            &format!("The native message's play failed: {error}"),
+        ),
+    }
+}
+
+fn playable_installation(
+    system: &mut impl System,
+    reason: &StartRefusal,
+    audience: &Audience,
+) -> Option<PathBuf> {
+    if matches!(reason, StartRefusal::Privilege(_)) {
+        return None;
+    }
+    let root = system.installation()?;
+    let unprivileged = audience.unprivileged.unwrap_or_else(|| {
+        system.privilege().is_ok_and(|privilege| {
+            privilege::refusal(privilege, StartMode::Window, audience.allow_root).is_none()
+        })
+    });
+    unprivileged.then_some(root)
 }
 
 /// An argument the caller got wrong is usage, under its rule, whatever the system answered.
@@ -930,6 +1031,7 @@ struct Native {
     /// When this process began its start.
     started: Instant,
     launcher_path: Option<PathBuf>,
+    panicked: Arc<Mutex<Option<String>>>,
 }
 
 impl Native {
@@ -938,6 +1040,7 @@ impl Native {
             log: Arc::new(Mutex::new(StartupLog::new())),
             started: Instant::now(),
             launcher_path: None,
+            panicked: Arc::default(),
         }
     }
 }
@@ -947,9 +1050,12 @@ impl System for Native {
         let diagnostic = diagnostic_path(&std::env::args_os().skip(1).collect::<Vec<_>>());
         self.diagnostic(diagnostic.as_deref());
         let log = self.log.clone();
+        let panicked = self.panicked.clone();
         let default = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            report_panic(&log, &info.to_string());
+            let text = info.to_string();
+            report_panic(&log, &text);
+            keep_panic(&panicked, text);
             default(info);
         }));
     }
@@ -1053,6 +1159,36 @@ impl System for Native {
     fn outlast_accept_wait(&mut self) {
         let past = self.started + handing_over::PAST_GAME_ACCEPT_WAIT;
         thread::sleep(past.saturating_duration_since(Instant::now()));
+    }
+    fn mark_shown_start(&mut self) {
+        SHOWN_START.store(true, Ordering::SeqCst);
+    }
+    fn shown_start(&mut self) -> bool {
+        SHOWN_START.load(Ordering::SeqCst)
+    }
+    fn last_panic(&mut self) -> Option<String> {
+        self.panicked
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .take()
+    }
+    fn installation(&mut self) -> Option<PathBuf> {
+        let root = self.own_folder().ok()?;
+        let folder = InstallFolder::at(&root).ok()?;
+        folder.installed(&running()).is_ok().then_some(root)
+    }
+    fn native_message(
+        &mut self,
+        message: &NativeMessage,
+        environment: &Environment,
+    ) -> NativeAnswer {
+        let shown = gdl_native::show(
+            message,
+            Presentation::Shown,
+            native_message::display(environment),
+        );
+        self.log(Level::Info, &TerminalStrategy::dialog_line(&shown));
+        shown.answer
     }
     fn window(&mut self, start: WindowStart) -> Result<u8, StartRefusal> {
         let PreparedWindow {
@@ -1212,6 +1348,12 @@ impl System for Native {
     }
 }
 
+fn keep_panic(kept: &Mutex<Option<String>>, text: String) {
+    if let Ok(mut kept) = kept.try_lock() {
+        *kept = Some(text);
+    }
+}
+
 fn report_panic(log: &PanicLog, text: &str) {
     // Do not hold the routing lock while writing the log or calling the old hook.
     let text = format!("Panic: {text}");
@@ -1255,6 +1397,10 @@ mod tests {
     use super::*;
 
     const HANDED_FILE: &str = "/opt/gdl/GauntletDarkLegacy-Launcher";
+    const INSTALLATION: &str = "synthetic-installation";
+    const RECORDED_PANIC: &str = "panicked at synthetic window panic";
+
+    type Refuse = fn(&mut Recorded);
 
     struct Recorded {
         args: Vec<OsString>,
@@ -1284,6 +1430,10 @@ mod tests {
         play_refused: bool,
         handed: Option<EntryHandOff>,
         descriptor_refused: bool,
+        installation: Option<PathBuf>,
+        answer: NativeAnswer,
+        messages: Vec<(NativeMessage, Environment)>,
+        shown_start: bool,
     }
 
     impl Recorded {
@@ -1321,6 +1471,10 @@ mod tests {
                 play_refused: false,
                 handed: None,
                 descriptor_refused: false,
+                installation: None,
+                answer: NativeAnswer::Close,
+                messages: Vec::new(),
+                shown_start: false,
             }
         }
 
@@ -1452,6 +1606,26 @@ mod tests {
             } else {
                 Ok(4242)
             }
+        }
+        fn mark_shown_start(&mut self) {
+            self.shown_start = true;
+        }
+        fn shown_start(&mut self) -> bool {
+            self.shown_start
+        }
+        fn last_panic(&mut self) -> Option<String> {
+            Some(RECORDED_PANIC.into())
+        }
+        fn installation(&mut self) -> Option<PathBuf> {
+            self.installation.clone()
+        }
+        fn native_message(
+            &mut self,
+            message: &NativeMessage,
+            environment: &Environment,
+        ) -> NativeAnswer {
+            self.messages.push((message.clone(), environment.clone()));
+            self.answer
         }
     }
 
@@ -2182,7 +2356,6 @@ mod tests {
 
     #[test]
     fn every_refusal_of_an_automatic_start_plays_once() {
-        type Refuse = fn(&mut Recorded);
         let launcher_fd: (&str, Refuse) = ("launcherFd", |system| {
             system.args.splice(0..0, hand_off_prefix());
             system.descriptor_refused = true;
@@ -2227,8 +2400,11 @@ mod tests {
         for start in automatic_starts() {
             for &(name, refuse) in &refusals {
                 let mut system = automatic(&start);
+                system.installation = Some(PathBuf::from(INSTALLATION));
+                system.answer = NativeAnswer::Play;
                 refuse(&mut system);
-                assert_eq!(dispatch(&mut system), 0, "{name} {start:?}");
+                assert_eq!(shown_dispatch(&mut system), 0, "{name} {start:?}");
+                assert!(system.messages.is_empty() && !system.shown_start, "{name}");
                 assert_eq!(
                     system.count("play"),
                     1,
@@ -2289,7 +2465,8 @@ mod tests {
             } else {
                 system.sweep_panics = true;
             }
-            assert_eq!(dispatch(&mut system), 0, "{start:?}");
+            assert_eq!(shown_dispatch(&mut system), 0, "{start:?}");
+            assert!(system.messages.is_empty(), "{start:?}");
             assert_eq!(system.count("play"), 1, "{start:?}: {:?}", system.steps);
             assert!(system.opened.is_none(), "{start:?}");
             if start[0] == gdl_install::AFTER_GAME_OPTION {
@@ -2314,10 +2491,10 @@ mod tests {
         for start in automatic_starts() {
             let mut system = automatic(&start);
             system.own_folder = Err("synthetic own folder refusal".into());
-            assert_eq!(dispatch(&mut system), headless::EXIT_REFUSED);
+            assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
             assert_eq!(system.steps.last(), Some(&"own-folder"));
             assert_eq!(system.count("play"), 0);
-            assert!(system.opened.is_none());
+            assert!(system.opened.is_none() && system.messages.is_empty());
         }
     }
 
@@ -2328,9 +2505,10 @@ mod tests {
         for start in automatic_starts() {
             let mut system = automatic(&start);
             system.window_panics = true;
-            let ran = catch_unwind(AssertUnwindSafe(|| dispatch(&mut system)));
+            let ran = catch_unwind(AssertUnwindSafe(|| shown_dispatch(&mut system)));
             assert!(ran.is_err(), "{start:?}");
             assert!(system.played.is_empty(), "{start:?}");
+            assert!(system.messages.is_empty(), "{start:?}");
         }
     }
 
@@ -2738,6 +2916,256 @@ mod tests {
         assert_eq!(dispatch(&mut system), 1);
         assert!(system.logs[0].contains("windowFailed"));
         assert!(system.logs[0].contains("synthetic build refusal"));
+    }
+
+    fn refused_plain_starts() -> [(&'static str, Refuse); 6] {
+        [
+            ("elevated.refused", |system| {
+                system.privilege = Ok(Privilege::Windows(TokenKind::Full));
+            }),
+            ("root.refused", |system| {
+                system.privilege = Ok(Privilege::Unix { effective_uid: 0 });
+            }),
+            ("system.unsupported", |system| {
+                system.host = Err(Unsupported {
+                    native_machine: 0xaa64,
+                });
+            }),
+            ("webview.missing", |system| {
+                system.engine = Err("synthetic loader error".into());
+            }),
+            ("webview.tooOld", |system| {
+                system.engine = Ok("145.0.3800.46".into());
+            }),
+            ("window.failedToStart", |system| system.window_error = true),
+        ]
+    }
+
+    fn words(key: &str) -> String {
+        gdl_native::Words::embedded().text(key).to_owned()
+    }
+
+    #[test]
+    fn each_refusal_of_a_plain_start_shows_one_message() {
+        for installed in [false, true] {
+            for (code, refuse) in refused_plain_starts() {
+                let mut system = Recorded::new(&[]);
+                system.installation = installed.then(|| PathBuf::from(INSTALLATION));
+                refuse(&mut system);
+                assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+                assert!(system.shown_start, "{code}");
+                assert_eq!(system.messages.len(), 1, "{code}");
+                let (message, environment) = &system.messages[0];
+                assert_eq!(environment, &system.environment);
+                assert_eq!(message.title, words(&format!("error.{code}.title")));
+                assert_eq!(message.body, words(&format!("error.{code}.body")));
+                let links: Vec<&str> = message.links.iter().map(|(id, _)| *id).collect();
+                let webview: &[&str] = if code.starts_with("webview.") {
+                    &["webview2", "webview2Standalone"]
+                } else {
+                    &[]
+                };
+                assert_eq!(links, webview, "{code}");
+                let privilege = code.ends_with(".refused");
+                assert_eq!(message.play, installed && !privilege, "{code}");
+                let details = message.details.as_deref().unwrap();
+                assert!(details.contains(&format!("\ncode={code}\n")), "{details}");
+                assert_eq!(system.logs.len(), 1, "{code}: {:?}", system.logs);
+                assert!(system.played.is_empty());
+                assert!(!system.steps.contains(&"window") || code == "window.failedToStart");
+            }
+        }
+    }
+
+    #[test]
+    fn a_refusal_reaches_the_native_message_without_a_display() {
+        let mut system = Recorded::new(&[]);
+        system.privilege = Ok(Privilege::Windows(TokenKind::Full));
+        assert!(!native_message::display(&system.environment));
+        assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+        assert_eq!(system.messages.len(), 1);
+        assert_eq!(system.messages[0].0.rule, "elevated");
+        assert!(!native_message::display(&system.messages[0].1));
+    }
+
+    #[test]
+    fn play_answered_plays_once_and_only_when_offered() {
+        let [(_, elevated), _, (_, unsupported), ..] = refused_plain_starts();
+        let mut system = Recorded::new(&[]);
+        unsupported(&mut system);
+        system.installation = Some(PathBuf::from(INSTALLATION));
+        system.answer = NativeAnswer::Play;
+        assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+        assert_eq!(
+            system.played,
+            [(PathBuf::from(INSTALLATION), system.environment.clone())]
+        );
+        assert_eq!(system.steps.last(), Some(&"play"));
+        assert!(system.logs[1].contains("game 4242"), "{:?}", system.logs);
+        system.played.clear();
+        system.host = Ok(());
+        system.privilege = Ok(Privilege::Windows(TokenKind::Limited));
+        system.window_error = true;
+        system.play_refused = true;
+        system.logs.clear();
+        assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+        assert_eq!(system.count("play"), 2);
+        assert!(system.logs[1].contains("synthetic launch refusal"));
+        for (refuse, installed) in [(unsupported, false), (elevated, true)] {
+            let mut system = Recorded::new(&[]);
+            refuse(&mut system);
+            system.installation = installed.then(|| PathBuf::from(INSTALLATION));
+            system.answer = NativeAnswer::Play;
+            assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+            assert_eq!(system.messages.len(), 1);
+            assert!(!system.messages[0].0.play);
+            assert!(system.played.is_empty() && !system.steps.contains(&"play"));
+        }
+    }
+
+    #[test]
+    fn a_privilege_left_unknown_offers_no_play() {
+        let mut system = Recorded::new(&[]);
+        system.privilege = Err(io::Error::other("synthetic token failure"));
+        system.window_error = true;
+        system.installation = Some(PathBuf::from(INSTALLATION));
+        system.answer = NativeAnswer::Play;
+        assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+        assert_eq!(system.count("privilege"), 1);
+        assert!(!system.messages[0].0.play && system.played.is_empty());
+    }
+
+    #[test]
+    fn check_runs_misuse_and_headless_refusals_show_no_message() {
+        for args in [&["--check-window"][..], &["--preview", "w1"][..]] {
+            for (code, refuse) in refused_plain_starts().into_iter().skip(2) {
+                let mut system = Recorded::new(args);
+                system.installation = Some(PathBuf::from(INSTALLATION));
+                refuse(&mut system);
+                assert_eq!(
+                    shown_dispatch(&mut system),
+                    headless::EXIT_REFUSED,
+                    "{code}"
+                );
+                assert!(system.messages.is_empty() && !system.shown_start, "{code}");
+            }
+        }
+        for args in [
+            &["--bogus"][..],
+            &["--check-window", "game.iso"][..],
+            &["--version", "--bad"][..],
+        ] {
+            let mut system = Recorded::new(args);
+            assert_eq!(
+                shown_dispatch(&mut system),
+                headless::EXIT_USAGE,
+                "{args:?}"
+            );
+            assert!(
+                system.messages.is_empty() && !system.shown_start,
+                "{args:?}"
+            );
+        }
+        let parent = tempfile::tempdir().unwrap();
+        let mut system = Recorded::new(&["--user-folders"]);
+        system
+            .args
+            .push(parent.path().join("absent").join("scratch").into());
+        assert_eq!(shown_dispatch(&mut system), headless::EXIT_USAGE);
+        assert!(system.messages.is_empty());
+    }
+
+    #[test]
+    fn a_hand_over_starts_refusal_is_shown() {
+        let mut system = Recorded::new(&[
+            gdl_install::AFTER_LAUNCHER_OPTION,
+            &predecessor().to_string(),
+        ]);
+        system.wait = Ok(Previous::Newer);
+        assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+        assert_eq!(system.messages.len(), 1);
+        assert_eq!(system.messages[0].0.rule, "windowFailed");
+        let mut system = Recorded::new(&["--after-update", &predecessor().to_string()]);
+        system.wait = Err(io::Error::other("synthetic wait failure"));
+        assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+        assert_eq!(system.messages.len(), 1);
+        assert!(
+            system.messages[0]
+                .0
+                .details
+                .as_deref()
+                .unwrap()
+                .contains("synthetic wait failure")
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unreadable_descriptor_is_told_and_offers_play_only_to_a_permitted_user() {
+        for (args, uid, offered) in [
+            (&[][..], 1000, true),
+            (&[][..], 0, false),
+            (&["--allow-root"][..], 0, true),
+        ] {
+            let mut system = Recorded::behind_hand_off(args);
+            system.descriptor_refused = true;
+            system.privilege = Ok(Privilege::Unix { effective_uid: uid });
+            system.installation = Some(PathBuf::from(INSTALLATION));
+            assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+            assert_eq!(system.count("privilege"), 1, "{args:?} {uid}");
+            assert_eq!(system.messages.len(), 1);
+            let message = &system.messages[0].0;
+            assert_eq!(message.rule, "windowFailed");
+            assert!(message.details.as_deref().unwrap().contains("launcherFd: "));
+            assert_eq!(message.play, offered, "{args:?} {uid}");
+        }
+        let mut system = Recorded::behind_hand_off(&["--check-window"]);
+        system.descriptor_refused = true;
+        system.installation = Some(PathBuf::from(INSTALLATION));
+        assert_eq!(shown_dispatch(&mut system), headless::EXIT_REFUSED);
+        assert!(system.messages.is_empty() && !system.steps.contains(&"privilege"));
+    }
+
+    #[test]
+    fn a_panic_in_a_shown_start_shows_the_panic_message_once() {
+        let mut system = Recorded::new(&[]);
+        system.window_panics = true;
+        system.installation = Some(PathBuf::from(INSTALLATION));
+        system.answer = NativeAnswer::Play;
+        assert_eq!(shown_dispatch(&mut system), EXIT_PANICKED);
+        assert_eq!(system.messages.len(), 1);
+        let (message, environment) = &system.messages[0];
+        assert_eq!(message.rule, "panicked");
+        assert_eq!(message.title, words("error.internal.title"));
+        assert_eq!(message.details.as_deref(), Some(RECORDED_PANIC));
+        assert_eq!(environment, &system.environment);
+        assert!(!message.play && system.played.is_empty());
+        let mut system = Recorded::new(&["--after-update", &predecessor().to_string()]);
+        system.sweep_panics = true;
+        assert_eq!(shown_dispatch(&mut system), EXIT_PANICKED);
+        assert_eq!(system.messages.len(), 1);
+        for args in [&["--check-window"][..], &["--preview", "w1"][..]] {
+            let mut system = Recorded::new(args);
+            system.window_panics = true;
+            let ran = catch_unwind(AssertUnwindSafe(|| shown_dispatch(&mut system)));
+            assert!(ran.is_err(), "{args:?}");
+            assert!(system.messages.is_empty(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn the_native_system_keeps_the_last_panic_and_the_shown_start() {
+        let mut native = Native::new();
+        assert_eq!(native.last_panic(), None);
+        keep_panic(&native.panicked, "first".into());
+        keep_panic(&native.panicked, "second".into());
+        assert_eq!(native.last_panic().as_deref(), Some("second"));
+        assert_eq!(native.last_panic(), None);
+        native.mark_shown_start();
+        assert!(native.shown_start());
+        let folder = tempfile::tempdir().unwrap();
+        native.launcher_path = Some(folder.path().join("GauntletDarkLegacy-Launcher"));
+        assert_eq!(native.installation(), None);
     }
 
     #[test]

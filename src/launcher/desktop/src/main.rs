@@ -13,6 +13,7 @@ mod dialogs;
 mod events;
 mod frame;
 mod lifecycle;
+mod native_message;
 mod opening;
 mod platform;
 mod single_instance;
