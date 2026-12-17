@@ -240,7 +240,6 @@ fn wrap_line(line: &str, columns: usize) -> String {
 
 fn variable<'a>(env: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsStr> {
     env.iter()
-        .rev()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.as_os_str())
 }
@@ -370,6 +369,14 @@ mod tests {
             chain(&env(&[
                 ("XDG_CURRENT_DESKTOP", "KDE"),
                 ("XDG_CURRENT_DESKTOP", "GNOME"),
+            ]))
+            .names(),
+            ["kdialog", "zenity", "xmessage"]
+        );
+        assert_eq!(
+            chain(&env(&[
+                ("XDG_CURRENT_DESKTOP", "GNOME"),
+                ("XDG_CURRENT_DESKTOP", "KDE"),
             ]))
             .names(),
             ["zenity", "kdialog", "xmessage"]

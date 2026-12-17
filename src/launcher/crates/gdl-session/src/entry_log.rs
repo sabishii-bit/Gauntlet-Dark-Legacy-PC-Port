@@ -205,7 +205,7 @@ mod tests {
         );
         assert_eq!(
             state_base(&env(&[("XDG_STATE_HOME", state.as_path())])),
-            Some(state)
+            Some(state.clone())
         );
         for relative in ["state", ""] {
             assert_eq!(
@@ -229,6 +229,14 @@ mod tests {
             None
         );
         assert_eq!(state_base(&[]), None);
+        let other = absolute("other");
+        assert_eq!(
+            state_base(&env(&[
+                ("XDG_STATE_HOME", state.as_path()),
+                ("XDG_STATE_HOME", other.as_path())
+            ])),
+            Some(state)
+        );
     }
 
     #[test]

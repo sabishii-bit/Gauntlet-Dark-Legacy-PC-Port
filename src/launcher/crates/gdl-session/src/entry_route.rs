@@ -101,7 +101,6 @@ pub fn display_present(
 
 pub(crate) fn variable<'a>(env: &'a [(OsString, OsString)], name: &str) -> Option<&'a OsStr> {
     env.iter()
-        .rev()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.as_os_str())
 }
@@ -547,11 +546,11 @@ mod tests {
             &env(&[("display", ":0"), ("PATH", "/usr/bin")]),
             no_socket
         ));
-        assert!(!display_present(
+        assert!(display_present(
             &env(&[("DISPLAY", ":0"), ("DISPLAY", "")]),
             no_socket
         ));
-        assert!(display_present(
+        assert!(!display_present(
             &env(&[("DISPLAY", ""), ("DISPLAY", ":1")]),
             no_socket
         ));
