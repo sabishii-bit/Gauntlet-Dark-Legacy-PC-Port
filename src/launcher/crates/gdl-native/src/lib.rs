@@ -9,6 +9,8 @@ pub mod message;
 #[allow(unsafe_code)]
 mod platform;
 pub mod privilege;
+#[cfg(windows)]
+pub mod windows_dialogs;
 pub mod words;
 
 pub use dialog::{

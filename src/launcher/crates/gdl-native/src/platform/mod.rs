@@ -9,4 +9,4 @@ mod windows;
 #[cfg(unix)]
 pub(crate) use unix::effective_uid;
 #[cfg(windows)]
-pub(crate) use windows::token_kind;
+pub(crate) use windows::{message_box, task_dialog, token_kind};

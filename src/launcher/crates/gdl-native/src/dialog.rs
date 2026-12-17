@@ -224,9 +224,9 @@ fn platform_chain() -> DialogChain {
     crate::linux_dialogs::chain(&std::env::vars_os().collect::<Vec<_>>())
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn platform_chain() -> DialogChain {
-    DialogChain::default()
+    crate::windows_dialogs::chain()
 }
 
 #[cfg(test)]
@@ -519,13 +519,13 @@ mod tests {
     }
 
     #[test]
-    fn the_platform_chain_holds_the_linux_tools_on_unix_and_nothing_elsewhere() {
+    fn the_platform_chain_holds_the_linux_tools_on_unix_and_the_windows_dialogs_in_order() {
         let mut names = platform_chain().names();
-        names.sort_unstable();
         if cfg!(unix) {
+            names.sort_unstable();
             assert_eq!(names, ["kdialog", "xmessage", "zenity"]);
         } else {
-            assert!(names.is_empty(), "{names:?}");
+            assert_eq!(names, ["taskDialog", "messageBox"]);
         }
     }
 
