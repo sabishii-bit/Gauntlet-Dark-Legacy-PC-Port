@@ -60,6 +60,10 @@ REFUSED_LAUNCHER_IMPORT = re.compile(
     r"(?:(?:vcruntime|msvcp|msvcr|concrt|vccorlib)[^/\\]*|ucrtbased|webview2loader)\.dll",
     re.IGNORECASE)
 WINDOW_CHECK_TIMEOUT = 120
+WINDOW_CHECK_XDG = "xdg"
+XDG_FOLDERS = {"XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "XDG_DATA_HOME": "data",
+               "XDG_CONFIG_HOME": "config"}
+LAUNCHER_IDENTIFIER = "io.github.sabishii-bit.gdl-launcher"
 THIRD_PARTY = (
     "Launcher: the program this game was installed with is written in Rust with Tauri; its "
     "crates' notices are in licenses/launcher/rust.txt and its fonts' in licenses/launcher/fonts. "
@@ -423,15 +427,24 @@ def require_launcher_imports(window):
 
 def check_release_window(program, staging):
     report = staging / "check-window.log"
+    xdg = staging.absolute() / WINDOW_CHECK_XDG
+    environment = dict(os.environ)
+    for variable, folder in XDG_FOLDERS.items():
+        (xdg / folder).mkdir(mode=0o700, parents=True, exist_ok=True)
+        environment[variable] = str(xdg / folder)
+    entry_log = xdg / XDG_FOLDERS["XDG_STATE_HOME"] / LAUNCHER_IDENTIFIER / "logs" / "entry.log"
     headless_display = (not devenv.WINDOWS and not os.environ.get("DISPLAY")
                         and not os.environ.get("WAYLAND_DISPLAY"))
     display = ["xvfb-run", "-a"] if headless_display else []
     try:
         subprocess.run([*display, str(program), "--check-window", "--diagnostic-log", str(report)],
-                       check=True, timeout=WINDOW_CHECK_TIMEOUT)
+                       check=True, timeout=WINDOW_CHECK_TIMEOUT, env=environment)
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         detail = (report.read_text(encoding="utf-8", errors="replace") if report.is_file()
                   else "no window report was written")
+        if entry_log.is_file():
+            detail += (f"\n{entry_log}:\n"
+                       + entry_log.read_text(encoding="utf-8", errors="replace"))
         raise RuntimeError(f"The launcher file failed its window self-check:\n{detail}") from error
 
 

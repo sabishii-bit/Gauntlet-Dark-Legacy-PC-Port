@@ -425,6 +425,52 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "the page never reported"):
                 release.check_release_window(program, self.root)
 
+    def test_the_window_check_keeps_its_xdg_folders_under_the_staging_folder(self):
+        xdg = self.root / "xdg"
+        caller = {"PATH": "kept", "DISPLAY": ":0", "XDG_STATE_HOME": "/home/builder/.local/state",
+                  "XDG_CONFIG_HOME": "/home/builder/.config"}
+        for windows in (False, True):
+            with self.subTest(windows=windows), mock.patch("release.devenv.WINDOWS", windows), \
+                    mock.patch.dict(os.environ, caller, clear=True), \
+                    mock.patch("release.subprocess.run") as run:
+                release.check_release_window(self.root / "launcher", self.root)
+                self.assertEqual(dict(os.environ), caller)
+            environment = run.call_args.kwargs["env"]
+            self.assertEqual({name: environment[name] for name in release.XDG_FOLDERS},
+                             {"XDG_CACHE_HOME": str(xdg / "cache"),
+                              "XDG_STATE_HOME": str(xdg / "state"),
+                              "XDG_DATA_HOME": str(xdg / "data"),
+                              "XDG_CONFIG_HOME": str(xdg / "config")})
+            self.assertEqual((environment["PATH"], environment["DISPLAY"]), ("kept", ":0"))
+            self.assertEqual(sorted(path.name for path in xdg.iterdir()),
+                             ["cache", "config", "data", "state"])
+
+    def test_a_failed_window_check_reports_the_entry_log_when_there_is_one(self):
+        log = (self.root / "xdg" / "state" / "io.github.sabishii-bit.gdl-launcher" / "logs"
+               / "entry.log")
+
+        def failing(written):
+            def run(command, **options):
+                if written:
+                    entry_log = (Path(options["env"]["XDG_STATE_HOME"])
+                                 / "io.github.sabishii-bit.gdl-launcher" / "logs" / "entry.log")
+                    entry_log.parent.mkdir(parents=True, exist_ok=True)
+                    entry_log.write_text("entry: the window copy was refused\n", encoding="utf-8")
+                raise subprocess.CalledProcessError(1, command)
+            return run
+        for written in (False, True):
+            with self.subTest(written=written), mock.patch("release.devenv.WINDOWS", True), \
+                    mock.patch("release.subprocess.run", side_effect=failing(written)), \
+                    self.assertRaises(RuntimeError) as caught:
+                release.check_release_window(self.root / "launcher", self.root)
+            message = str(caught.exception)
+            self.assertTrue(message.startswith("The launcher file failed its window self-check:\n"
+                                               "no window report was written"))
+            if written:
+                self.assertTrue(message.endswith(f"\n{log}:\nentry: the window copy was refused\n"))
+            else:
+                self.assertNotIn("entry.log", message)
+
     def test_check_launcher_tools_prints_how_many_notices_it_verified(self):
         notice = self.root / "notice.txt"
         notice.write_text("notice", encoding="utf-8")
@@ -520,6 +566,9 @@ class ReleaseBuildTests(unittest.TestCase):
                 command, 0, f"Verified {record['version']} ({record['platform']})\n{self.features}\n", "")
         elif "--check-window" in command:
             program = Path(command[command.index("--check-window") - 1])
+            self.assertEqual({name: options["env"][name] for name in release.XDG_FOLDERS},
+                             {name: str(program.parent / "xdg" / folder)
+                              for name, folder in release.XDG_FOLDERS.items()})
             self.assertTrue(os.access(program, os.X_OK))
             if os.name != "nt":
                 self.assertEqual(stat.S_IMODE(os.stat(program).st_mode), payload.LAUNCHER_MODE)
