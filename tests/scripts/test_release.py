@@ -525,6 +525,22 @@ class ReleaseTests(unittest.TestCase):
                 version(self.root)
 
 
+class ReleaseTestProgramTests(unittest.TestCase):
+    def test_every_ctest_program_is_built_by_the_release_targets(self):
+        root = Path(__file__).resolve().parents[2]
+        listed = set(release.BUILD_TARGETS)
+        commands = {}
+        for cmake_file in (root / "tests").rglob("CMakeLists.txt"):
+            text = cmake_file.read_text(encoding="utf-8")
+            for target, names in re.findall(r"add_dependencies\(\s*([^\s)]+)([^)]*)\)", text):
+                if target in release.BUILD_TARGETS:
+                    listed.update(names.split())
+            for name, program in re.findall(r"add_test\(\s*NAME\s+([^\s)]+)\s+COMMAND\s+([^\s)]+)", text):
+                commands[name] = program
+        self.assertIn("legends_song_timing", commands)
+        self.assertEqual({name: program for name, program in commands.items() if program not in listed}, {})
+
+
 class ReleaseBuildTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="gdl release build tests ")

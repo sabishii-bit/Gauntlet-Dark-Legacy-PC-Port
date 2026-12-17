@@ -49,6 +49,7 @@ from payload import SEMVER, temporary_directory
 
 ROOT = devenv.ROOT
 NINJA_BUILD_FILE = "build.ninja"  # the build file the release presets' Ninja generator writes
+BUILD_TARGETS = ("gauntlet", "tests")
 RUST_NOTICE_TEMPLATE = "scripts/release/rust-licenses.hbs"
 MIN_RUST_NOTICE_LEN = 1000
 MAX_NOTICE_LEN = 1 << 20
@@ -474,7 +475,7 @@ def build_release(args):
     binary = build_folder(system)
     environment = launcher_file.game_environment()
     devenv.run(configure_command(binary), env=environment)
-    devenv.run(["cmake", "--build", str(binary), "--target", "gauntlet", "tests"], env=environment)
+    devenv.run(["cmake", "--build", str(binary), "--target", *BUILD_TARGETS], env=environment)
     devenv.run(unit_test_command(binary), env=environment)
     executable = game_executable(binary)
     check_game_version(executable, release_version)
