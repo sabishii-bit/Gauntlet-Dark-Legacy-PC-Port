@@ -1,9 +1,12 @@
 use std::io;
 
 use gdl_session::links::link_url;
+use windows_sys::Win32::Foundation::{S_FALSE, S_OK};
 use windows_sys::Win32::UI::Controls::{
     TASKDIALOG_FLAGS, TDF_ALLOW_DIALOG_CANCELLATION, TDF_ENABLE_HYPERLINKS,
+    TDF_EXPANDED_BY_DEFAULT, TDN_BUTTON_CLICKED, TDN_EXPANDO_BUTTON_CLICKED, TDN_HYPERLINK_CLICKED,
 };
+use windows_sys::core::HRESULT;
 
 use crate::dialog::{DialogChain, DialogStrategy, NativeAnswer, ToolFailure};
 use crate::message::NativeMessage;
@@ -13,10 +16,17 @@ pub const PLAY_BUTTON: i32 = 1001;
 pub const COPY_DETAILS_BUTTON: i32 = 1002;
 pub const CLOSE_BUTTON: i32 = 1003;
 
+pub(crate) const BUTTON_CLICKED: u32 = TDN_BUTTON_CLICKED.cast_unsigned();
+pub(crate) const HYPERLINK_CLICKED: u32 = TDN_HYPERLINK_CLICKED.cast_unsigned();
+pub(crate) const EXPANDO_CLICKED: u32 = TDN_EXPANDO_BUTTON_CLICKED.cast_unsigned();
+const COPY_DETAILS: usize = COPY_DETAILS_BUTTON.cast_unsigned() as usize;
+const COLLAPSED: usize = 0;
+
 const TASK_DIALOG: &str = "taskDialog";
 const MESSAGE_BOX: &str = "messageBox";
 const PARAGRAPH: &str = "\n\n";
 const LINE: &str = "\n";
+const CLIPBOARD_LINE: &str = "\r\n";
 const NUL: u16 = 0;
 const NO_FLAGS: TASKDIALOG_FLAGS = 0;
 
@@ -125,6 +135,11 @@ impl TaskDialogContent {
             instruction: WideText::new(&self.instruction)?,
             content: WideText::new(&self.content)?,
             details: self.details.as_deref().map(WideText::new).transpose()?,
+            clipboard: self
+                .details
+                .as_deref()
+                .map(|details| WideText::new(&clipboard_text(details)))
+                .transpose()?,
             control_text: WideText::new(&self.control_text)?,
             copied: WideText::new(&self.copied)?,
             buttons: self
@@ -144,6 +159,7 @@ pub(crate) struct WideTaskDialog {
     pub(crate) instruction: WideText,
     pub(crate) content: WideText,
     pub(crate) details: Option<WideText>,
+    pub(crate) clipboard: Option<WideText>,
     pub(crate) control_text: WideText,
     pub(crate) copied: WideText,
     pub(crate) buttons: Vec<(i32, WideText)>,
@@ -175,6 +191,53 @@ impl WideText {
 
 pub(crate) fn link_target(href: &[u16]) -> Option<String> {
     String::from_utf16(href).ok().and_then(|id| link_url(&id))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Reply {
+    Copy,
+    Open(String),
+    Expanded(bool),
+    Proceed,
+}
+
+impl Reply {
+    pub(crate) fn of(notification: u32, wparam: usize, href: Option<&[u16]>) -> Reply {
+        match notification {
+            BUTTON_CLICKED if wparam == COPY_DETAILS => Reply::Copy,
+            HYPERLINK_CLICKED => href
+                .and_then(link_target)
+                .map_or(Reply::Proceed, Reply::Open),
+            EXPANDO_CLICKED => Reply::Expanded(wparam != COLLAPSED),
+            _ => Reply::Proceed,
+        }
+    }
+
+    pub(crate) fn code(&self) -> HRESULT {
+        if *self == Reply::Copy { S_FALSE } else { S_OK }
+    }
+}
+
+pub(crate) fn answered(shown: HRESULT, button: i32) -> Result<i32, ToolFailure> {
+    if shown < 0 {
+        Err(ToolFailure::Exited(shown))
+    } else {
+        Ok(button)
+    }
+}
+
+pub(crate) fn copied_flags(flags: TASKDIALOG_FLAGS, expanded: bool) -> TASKDIALOG_FLAGS {
+    if expanded {
+        flags | TDF_EXPANDED_BY_DEFAULT
+    } else {
+        flags
+    }
+}
+
+fn clipboard_text(details: &str) -> String {
+    details
+        .replace(CLIPBOARD_LINE, LINE)
+        .replace(LINE, CLIPBOARD_LINE)
 }
 
 fn message_box_text(message: &NativeMessage) -> String {
@@ -482,6 +545,74 @@ mod tests {
                 io::ErrorKind::InvalidInput
             );
         }
+    }
+
+    #[test]
+    fn the_clipboard_takes_the_details_with_cr_lf_line_ends() {
+        let content = TaskDialogContent {
+            details: Some("a\nb\r\nc".into()),
+            ..TaskDialogContent::from_message(&message(false, Some(DETAILS)))
+        };
+        let dialog = content.wide().unwrap();
+        assert_eq!(dialog.clipboard.unwrap().units(), wide("a\r\nb\r\nc"));
+        assert_eq!(dialog.details.unwrap().units(), wide("a\nb\r\nc"));
+        let without = TaskDialogContent::from_message(&message(false, None));
+        assert!(without.wide().unwrap().clipboard.is_none());
+    }
+
+    #[test]
+    fn only_copy_details_keeps_the_dialog_open() {
+        for button in [PLAY_BUTTON, CLOSE_BUTTON, 2, 0, -1, i32::MAX] {
+            let wparam = button.cast_unsigned() as usize;
+            let reply = Reply::of(BUTTON_CLICKED, wparam, None);
+            assert_eq!(reply, Reply::Proceed, "{button}");
+            assert_eq!(reply.code(), S_OK, "{button}");
+        }
+        let copy = Reply::of(BUTTON_CLICKED, COPY_DETAILS, None);
+        assert_eq!(copy, Reply::Copy);
+        assert_eq!(copy.code(), S_FALSE);
+    }
+
+    #[test]
+    fn a_link_opens_only_its_allowlisted_page_and_the_expander_is_followed() {
+        for (id, _) in LINKS {
+            let href: Vec<u16> = id.encode_utf16().collect();
+            let reply = Reply::of(HYPERLINK_CLICKED, 0, Some(&href));
+            assert_eq!(reply, Reply::Open(link_url(id).unwrap()), "{id}");
+            assert_eq!(reply.code(), S_OK);
+        }
+        let unknown: Vec<u16> = "https://example.com".encode_utf16().collect();
+        for href in [Some(&unknown[..]), None] {
+            assert_eq!(Reply::of(HYPERLINK_CLICKED, 0, href), Reply::Proceed);
+        }
+        assert_eq!(Reply::of(EXPANDO_CLICKED, 1, None), Reply::Expanded(true));
+        assert_eq!(Reply::of(EXPANDO_CLICKED, 0, None), Reply::Expanded(false));
+        for notification in [0, 1, 3, 7, u32::MAX] {
+            let reply = Reply::of(notification, COPY_DETAILS, None);
+            assert_eq!(reply, Reply::Proceed, "{notification}");
+            assert_eq!(reply.code(), S_OK);
+        }
+    }
+
+    #[test]
+    fn a_failed_task_dialog_falls_to_the_message_box_and_a_shown_one_gives_its_button() {
+        for failed in [-1, i32::MIN, 0x8007_0057_u32.cast_signed()] {
+            assert!(
+                matches!(answered(failed, PLAY_BUTTON), Err(ToolFailure::Exited(code)) if code == failed),
+                "{failed}"
+            );
+        }
+        for button in [PLAY_BUTTON, COPY_DETAILS_BUTTON, CLOSE_BUTTON, 2] {
+            assert!(matches!(answered(0, button), Ok(found) if found == button));
+            assert!(matches!(answered(1, button), Ok(found) if found == button));
+        }
+    }
+
+    #[test]
+    fn the_copied_page_stays_expanded_only_when_the_details_were_open() {
+        let flags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_ENABLE_HYPERLINKS;
+        assert_eq!(copied_flags(flags, false), flags);
+        assert_eq!(copied_flags(flags, true), flags | TDF_EXPANDED_BY_DEFAULT);
     }
 
     #[test]

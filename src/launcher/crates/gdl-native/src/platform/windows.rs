@@ -8,8 +8,7 @@ use std::slice;
 
 use gdl_session::privilege::TokenKind;
 use windows_sys::Win32::Foundation::{
-    CloseHandle, FreeLibrary, GlobalFree, HANDLE, HGLOBAL, HMODULE, HWND, LPARAM, S_FALSE, S_OK,
-    WPARAM,
+    CloseHandle, FreeLibrary, GlobalFree, HANDLE, HGLOBAL, HMODULE, HWND, LPARAM, S_OK, WPARAM,
 };
 use windows_sys::Win32::Security::{
     self, GetTokenInformation, TOKEN_ELEVATION_TYPE, TOKEN_QUERY, TokenElevationType,
@@ -25,9 +24,7 @@ use windows_sys::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock,
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Controls::{
-    TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_ERROR_ICON,
-    TDF_EXPANDED_BY_DEFAULT, TDM_NAVIGATE_PAGE, TDN_BUTTON_CLICKED, TDN_EXPANDO_BUTTON_CLICKED,
-    TDN_HYPERLINK_CLICKED,
+    TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_ERROR_ICON, TDM_NAVIGATE_PAGE,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -36,7 +33,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::core::{BOOL, HRESULT, PCWSTR};
 
 use crate::dialog::ToolFailure;
-use crate::windows_dialogs::{COPY_DETAILS_BUTTON, WideTaskDialog, WideText, link_target};
+use crate::windows_dialogs::{
+    HYPERLINK_CLICKED, Reply, WideTaskDialog, WideText, answered, copied_flags,
+};
 
 /// The length of the one value a token's TokenElevationType class holds.
 const ELEVATION_TYPE_LEN: u32 = size_of::<TOKEN_ELEVATION_TYPE>() as u32;
@@ -117,28 +116,16 @@ const TASK_DIALOG_INDIRECT: &CStr = c"TaskDialogIndirect";
 const OPEN: &str = "open";
 const HREF_LIMIT: usize = 2048;
 const CONFIG_SIZE: u32 = size_of::<TASKDIALOGCONFIG>() as u32;
-const BUTTON_CLICKED: u32 = TDN_BUTTON_CLICKED.cast_unsigned();
-const HYPERLINK_CLICKED: u32 = TDN_HYPERLINK_CLICKED.cast_unsigned();
-const EXPANDO_CLICKED: u32 = TDN_EXPANDO_BUTTON_CLICKED.cast_unsigned();
 const NAVIGATE_PAGE: u32 = TDM_NAVIGATE_PAGE.cast_unsigned();
-const COPY_DETAILS: WPARAM = COPY_DETAILS_BUTTON.cast_unsigned() as WPARAM;
-const COLLAPSED: WPARAM = 0;
 const APARTMENT: u32 = (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).cast_unsigned();
 
 pub(crate) fn task_dialog(dialog: &WideTaskDialog) -> Result<i32, ToolFailure> {
     let library = WideText::new(COMMON_CONTROLS).map_err(ToolFailure::Io)?;
     let library = Library::load(&library).ok_or(ToolFailure::Missing)?;
     let show = library.task_dialog_indirect().ok_or(ToolFailure::Missing)?;
-    let buttons: Vec<TASKDIALOG_BUTTON> = dialog
-        .buttons
-        .iter()
-        .map(|(id, label)| TASKDIALOG_BUTTON {
-            nButtonID: *id,
-            pszButtonText: label.as_ptr(),
-        })
-        .collect();
+    let buttons = buttons_of(dialog);
     let state = DialogState {
-        details: dialog.details.as_ref(),
+        clipboard: dialog.clipboard.as_ref(),
         copied_page: Cell::new(page(dialog, &buttons, dialog.copied.as_ptr())),
         copied: Cell::new(false),
         expanded: Cell::new(false),
@@ -149,11 +136,18 @@ pub(crate) fn task_dialog(dialog: &WideTaskDialog) -> Result<i32, ToolFailure> {
     };
     let mut pressed = 0;
     let shown = unsafe { show(&first, &mut pressed, ptr::null_mut(), ptr::null_mut()) };
-    if shown < 0 {
-        Err(ToolFailure::Exited(shown))
-    } else {
-        Ok(pressed)
-    }
+    answered(shown, pressed)
+}
+
+fn buttons_of(dialog: &WideTaskDialog) -> Vec<TASKDIALOG_BUTTON> {
+    dialog
+        .buttons
+        .iter()
+        .map(|(id, label)| TASKDIALOG_BUTTON {
+            nButtonID: *id,
+            pszButtonText: label.as_ptr(),
+        })
+        .collect()
 }
 
 pub(crate) fn message_box(caption: &WideText, text: &WideText) -> io::Result<()> {
@@ -202,32 +196,26 @@ fn page(
 }
 
 struct DialogState<'a> {
-    details: Option<&'a WideText>,
+    clipboard: Option<&'a WideText>,
     copied_page: Cell<TASKDIALOGCONFIG>,
     copied: Cell<bool>,
     expanded: Cell<bool>,
 }
 
 impl DialogState<'_> {
-    fn button_clicked(&self, window: HWND, button: WPARAM, data: isize) -> HRESULT {
-        if button != COPY_DETAILS {
-            return S_OK;
-        }
-        if let Some(details) = self.details
-            && copy_to_clipboard(window, details)
+    fn copy_details(&self, window: HWND, data: isize) {
+        if let Some(clipboard) = self.clipboard
+            && copy_to_clipboard(window, clipboard)
             && !self.copied.replace(true)
         {
             self.show_copied(window, data);
         }
-        S_FALSE
     }
 
     fn show_copied(&self, window: HWND, data: isize) {
         let mut page = self.copied_page.get();
         page.lpCallbackData = data;
-        if self.expanded.get() {
-            page.dwFlags |= TDF_EXPANDED_BY_DEFAULT;
-        }
+        page.dwFlags = copied_flags(page.dwFlags, self.expanded.get());
         self.copied_page.set(page);
         unsafe {
             SendMessageW(
@@ -250,26 +238,24 @@ unsafe extern "system" fn respond_to_task_dialog(
     let Some(state) = (unsafe { (data as *const DialogState).as_ref() }) else {
         return S_OK;
     };
-    panic::catch_unwind(AssertUnwindSafe(|| match notification {
-        BUTTON_CLICKED => state.button_clicked(window, wparam, data),
-        HYPERLINK_CLICKED => {
-            open_link(window, lparam as PCWSTR);
-            S_OK
+    panic::catch_unwind(AssertUnwindSafe(|| {
+        let href = (notification == HYPERLINK_CLICKED)
+            .then(|| href_units(lparam as PCWSTR))
+            .flatten();
+        let reply = Reply::of(notification, wparam, href.as_deref());
+        match &reply {
+            Reply::Copy => state.copy_details(window, data),
+            Reply::Open(url) => open_url(window, url),
+            Reply::Expanded(expanded) => state.expanded.set(*expanded),
+            Reply::Proceed => {}
         }
-        EXPANDO_CLICKED => {
-            state.expanded.set(wparam != COLLAPSED);
-            S_OK
-        }
-        _ => S_OK,
+        reply.code()
     }))
     .unwrap_or(S_OK)
 }
 
-fn open_link(window: HWND, href: PCWSTR) {
-    let Some(url) = href_units(href).as_deref().and_then(link_target) else {
-        return;
-    };
-    let (Ok(operation), Ok(url)) = (WideText::new(OPEN), WideText::new(&url)) else {
+fn open_url(window: HWND, url: &str) {
+    let (Ok(operation), Ok(url)) = (WideText::new(OPEN), WideText::new(url)) else {
         return;
     };
     let _apartment = ComApartment::enter();
@@ -390,10 +376,78 @@ impl Drop for ComApartment {
 #[cfg(test)]
 mod tests {
     use std::io;
+    use std::ptr;
 
     use gdl_session::privilege::TokenKind;
+    use windows_sys::Win32::UI::Controls::{TD_ERROR_ICON, TDF_ALLOW_DIALOG_CANCELLATION};
 
-    use super::kind_of;
+    use super::{CONFIG_SIZE, buttons_of, kind_of, page};
+    use crate::windows_dialogs::{
+        CLOSE_BUTTON, COPY_DETAILS_BUTTON, PLAY_BUTTON, TaskDialogContent,
+    };
+
+    fn content(details: Option<&str>) -> TaskDialogContent {
+        TaskDialogContent {
+            caption: "Caption".into(),
+            instruction: "Title.".into(),
+            content: "Body.".into(),
+            details: details.map(str::to_owned),
+            control_text: "Technical details".into(),
+            copied: "Copied.".into(),
+            buttons: vec![
+                (PLAY_BUTTON, "Play".into()),
+                (COPY_DETAILS_BUTTON, "Copy details".into()),
+                (CLOSE_BUTTON, "Close".into()),
+            ],
+            default_button: CLOSE_BUTTON,
+            flags: TDF_ALLOW_DIALOG_CANCELLATION,
+            play: true,
+        }
+    }
+
+    #[test]
+    fn each_page_holds_the_dialog_s_texts_and_buttons_and_only_the_second_a_footer() {
+        let dialog = content(Some("rule=elevated\nversion=1.0.0-beta"))
+            .wide()
+            .unwrap();
+        let buttons = buttons_of(&dialog);
+        assert_eq!(buttons.len(), dialog.buttons.len());
+        for (button, (id, label)) in buttons.iter().zip(&dialog.buttons) {
+            assert_eq!({ button.nButtonID }, *id);
+            assert_eq!({ button.pszButtonText }, label.as_ptr());
+        }
+        let first = page(&dialog, &buttons, ptr::null());
+        let copied = page(&dialog, &buttons, dialog.copied.as_ptr());
+        for (config, footer) in [(first, ptr::null()), (copied, dialog.copied.as_ptr())] {
+            assert_eq!({ config.cbSize }, CONFIG_SIZE);
+            assert_eq!({ config.dwFlags }, dialog.flags);
+            assert_eq!({ config.pszWindowTitle }, dialog.caption.as_ptr());
+            assert_eq!(unsafe { config.Anonymous1.pszMainIcon }, TD_ERROR_ICON);
+            assert_eq!({ config.pszMainInstruction }, dialog.instruction.as_ptr());
+            assert_eq!({ config.pszContent }, dialog.content.as_ptr());
+            assert_eq!({ config.cButtons }, 3);
+            assert_eq!({ config.pButtons }, buttons.as_ptr());
+            assert_eq!({ config.nDefaultButton }, CLOSE_BUTTON);
+            assert_eq!(
+                { config.pszExpandedInformation },
+                dialog.details.as_ref().unwrap().as_ptr()
+            );
+            assert_eq!(
+                { config.pszExpandedControlText },
+                dialog.control_text.as_ptr()
+            );
+            assert_eq!(
+                { config.pszCollapsedControlText },
+                dialog.control_text.as_ptr()
+            );
+            assert_eq!({ config.pszFooter }, footer);
+            assert!({ config.pfCallback }.is_some());
+            assert_eq!({ config.lpCallbackData }, 0);
+        }
+        let bare = content(None).wide().unwrap();
+        let config = page(&bare, &buttons_of(&bare), ptr::null());
+        assert!({ config.pszExpandedInformation }.is_null());
+    }
 
     #[test]
     fn each_elevation_type_names_its_kind() {
