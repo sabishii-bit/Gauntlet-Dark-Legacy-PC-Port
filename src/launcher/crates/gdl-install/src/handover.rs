@@ -28,6 +28,8 @@ use gdl_files::{
 use gdl_release::{Platform, Version, launcher_asset, linux_member};
 use serde_json::{Map, Value};
 
+#[cfg(target_os = "linux")]
+use crate::LAUNCHER_IDENTIFIER;
 use crate::compat::{JOURNAL_SCHEMA, stamp_of};
 use crate::expansions::{ExpansionJournal, journal_name};
 use crate::folder::{InstallFolder, JOURNAL_DIR, LockError, STATE_DIR, names_in};
@@ -39,6 +41,8 @@ use crate::probe::{PROCESS_EXECUTABLE, PROCESSES};
 use crate::receipt::installed_launcher_name;
 use crate::recover::{RecoverError, jobs_left};
 use crate::update::{UPDATE_JOURNAL, UpdateJournal, is_retired_launcher_name, retired_name};
+#[cfg(target_os = "linux")]
+use crate::window_copy::{COPY_FOLDER, MEMFD_NAME, is_copy_name};
 
 /// How long the new copy waits for the launcher an update replaced to exit before it ends it, and
 /// a launcher the game handed a plain start to waits for the game before it leaves it running.
@@ -77,6 +81,9 @@ const ENDED_EXIT_CODE: u32 = 1;
 /// What Linux puts after the path of the file a process runs once that file was removed.
 #[cfg(target_os = "linux")]
 const DELETED_SUFFIX: &str = " (deleted)";
+
+#[cfg(target_os = "linux")]
+const MEMFD_IMAGE_PREFIX: &str = "/memfd:";
 
 /// The folder in [`PROCESSES`] of the process that looks into it.
 #[cfg(target_os = "linux")]
@@ -127,19 +134,6 @@ pub enum Linger {
     NoRight,
 }
 
-/// Waits up to `limit` for process `pid` to exit, when it is known to have started before this one;
-/// past `limit`, ends it when it is a launcher of the installation at `root` or a launcher release
-/// file, and leaves it running otherwise. Creation times are as coarse as the system's clock tick,
-/// so a process started in this one's tick is known to have started first only when Linux names it
-/// this process's parent. A process not known to have started first may have taken the id after
-/// the launcher exited, and is never waited for or ended: it is [`Previous::Exited`] when it has
-/// already exited, since the launcher then has too, and [`Previous::Newer`] while it runs.
-///
-/// The process is opened before its identity is checked, so that a process that took
-/// its id after it ended is never waited for, nor ended, in its place: on Windows its handle keeps
-/// the id its own, and on Linux its descriptor names it alone. A process the system no longer
-/// knows is [`Previous::Gone`]. A Linux kernel without pidfd_open, before 5.3, cannot be asked
-/// safely, and the process is not waited for: [`Previous::Unknown`].
 pub fn wait_for_previous(pid: u32, limit: Duration, root: &Path) -> io::Result<Previous> {
     previous(pid, limit, OwnStart::ThisProcess, Ending::LauncherOf(root))
 }
@@ -163,8 +157,6 @@ fn wait_for_game(pid: u32, limit: Duration) -> io::Result<Previous> {
 /// What a wait does with a process that still runs at its limit.
 #[derive(Clone, Copy, Debug)]
 enum Ending<'a> {
-    /// Ends it when it may be ended and is a launcher of the installation in this folder, or a
-    /// launcher release file, as the new copy of a hand-over ends the launcher it replaced.
     LauncherOf(&'a Path),
     /// Leaves it running, whatever file it runs, as a launcher leaves the game it waits for.
     Never,
@@ -435,18 +427,15 @@ pub(crate) fn at_the_limit(is_launcher: bool, can_end: bool) -> Result<(), Linge
     }
 }
 
-/// Whether the image a process runs, as the system names it, is a launcher of the installation at
-/// `root` or a launcher release file, for a launcher built for `platform`: the installed launcher
-/// copy at `root`'s top, a retired copy an update moved aside directly in its state folder, or a
-/// file anywhere named as a release's launcher asset or the Linux archive's member for a version
-/// that parses. Paths are compared without their verbatim prefixes, and on Windows without regard
-/// to ASCII letter case, as its file systems compare names; on Linux the suffix it puts after a
-/// removed file is dropped first.
 pub(crate) fn is_launcher_image(image: &Path, root: &Path, platform: Platform) -> bool {
     let image = strip_verbatim(image);
     #[cfg(target_os = "linux")]
     let image = drop_deleted(image);
     let root = strip_verbatim(root);
+    #[cfg(target_os = "linux")]
+    if platform == Platform::LinuxX64 && is_window_copy(&image, &root) {
+        return true;
+    }
     let (Some(folder), Some(name)) = (image.parent(), image.file_name()) else {
         return false;
     };
@@ -472,6 +461,26 @@ fn drop_deleted(image: PathBuf) -> PathBuf {
         Some(kept) => PathBuf::from(OsString::from_vec(kept.to_vec())),
         None => image,
     }
+}
+
+#[cfg(target_os = "linux")]
+fn is_window_copy(image: &Path, root: &Path) -> bool {
+    let memfd = image
+        .to_str()
+        .and_then(|text| text.strip_prefix(MEMFD_IMAGE_PREFIX));
+    if memfd == Some(MEMFD_NAME) {
+        return true;
+    }
+    let (Some(folder), Some(name)) = (image.parent(), image.file_name().and_then(OsStr::to_str))
+    else {
+        return false;
+    };
+    let identifier = Some(OsStr::new(LAUNCHER_IDENTIFIER));
+    is_copy_name(name)
+        && (same_path(folder, &root.join(STATE_DIR).join(COPY_FOLDER))
+            || folder.file_name() == identifier
+            || (folder.file_name() == Some(OsStr::new(COPY_FOLDER))
+                && folder.parent().and_then(Path::file_name) == identifier))
 }
 
 /// Whether the paths `a` and `b` name the same entry by their names: the same components, each the
@@ -1040,6 +1049,7 @@ mod tests {
         is_launcher_image, start_installed_launcher, started_before, sweep_retired, wait_for_game,
         wait_for_previous, wait_game, with_handover_starter,
     };
+    use crate::LAUNCHER_IDENTIFIER;
     use crate::compat::{JOURNAL_SCHEMA, MIN_LAUNCHER};
     use crate::folder::{InstallFolder, JOURNAL_DIR, RECEIPT_FILE, STATE_DIR};
     use crate::probe::is_text_busy;
@@ -1048,6 +1058,8 @@ mod tests {
     use crate::sections::{RUNTIME_SECTION, Sections};
     use crate::test_platform::{other_platform, this_platform};
     use crate::update::{UPDATE_JOURNAL, UPDATE_STAGING_PREFIX};
+    #[cfg(target_os = "linux")]
+    use crate::window_copy::copy_places;
 
     /// The variable that makes a child of this test program print [`READY`] and then sleep for the
     /// milliseconds it holds. Unset, as in a run of the tests, [`handover_sleeper`] does nothing.
@@ -2042,6 +2054,112 @@ mod tests {
         }
     }
 
+    fn window_copy_name() -> String {
+        "0123456789abcdef".repeat(4)
+    }
+
+    #[test]
+    fn window_copies_are_launcher_images_on_linux_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Gauntlet Dark Legacy");
+        let name = window_copy_name();
+        let cache_copy = dir
+            .path()
+            .join(".cache")
+            .join(LAUNCHER_IDENTIFIER)
+            .join("bin")
+            .join(&name);
+        let copies = [
+            root.join(STATE_DIR).join("bin").join(&name),
+            cache_copy.clone(),
+            PathBuf::from(format!("{} (deleted)", cache_copy.display())),
+            dir.path().join("run").join(LAUNCHER_IDENTIFIER).join(&name),
+            PathBuf::from("/memfd:gdl-launcher"),
+            PathBuf::from("/memfd:gdl-launcher (deleted)"),
+        ];
+        for copy in &copies {
+            assert_eq!(
+                is_launcher_image(copy, &root, Platform::LinuxX64),
+                cfg!(target_os = "linux"),
+                "{}",
+                copy.display()
+            );
+            assert!(
+                !is_launcher_image(copy, &root, Platform::WindowsX64),
+                "{}",
+                copy.display()
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_window_copy_forms_are_launcher_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Gauntlet Dark Legacy");
+        let other_root = dir.path().join("Another");
+        let name = window_copy_name();
+        let cache = dir.path().join(".cache").join(LAUNCHER_IDENTIFIER);
+        let others = [
+            root.join(STATE_DIR).join("bin").join(&name[1..]),
+            cache.join("bin").join(&name[1..]),
+            cache.join("bin").join(format!("{name}0")),
+            cache.join("bin").join(name.to_uppercase()),
+            cache.join(name.to_uppercase()),
+            cache.join("bin").join(format!(".{name}.4242.partial")),
+            cache.join(format!(".{name}.4242.partial")),
+            cache.join("logs").join(&name),
+            dir.path().join("Downloads").join("bin").join(&name),
+            dir.path().join(&name),
+            root.join(STATE_DIR).join(&name),
+            root.join(&name),
+            other_root.join(STATE_DIR).join("bin").join(&name),
+            PathBuf::from("/memfd:other"),
+            PathBuf::from("/memfd:other (deleted)"),
+            PathBuf::from("/memfd:gdl-launcher-x"),
+            PathBuf::from("/memfd:gdl-launcher/"),
+            dir.path().join("memfd:gdl-launcher"),
+        ];
+        for image in &others {
+            assert!(
+                !is_launcher_image(image, &root, Platform::LinuxX64),
+                "{}",
+                image.display()
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn every_place_a_window_copy_is_written_to_holds_launcher_images() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Gauntlet Dark Legacy");
+        let name = window_copy_name();
+        let variable = |name: &str, path: PathBuf| (OsString::from(name), path.into_os_string());
+        let environments = [
+            vec![
+                variable("XDG_CACHE_HOME", dir.path().join("cache")),
+                variable("XDG_RUNTIME_DIR", dir.path().join("run")),
+            ],
+            vec![
+                variable("HOME", dir.path().join("home")),
+                variable("XDG_RUNTIME_DIR", dir.path().join("run")),
+            ],
+        ];
+        for env in &environments {
+            let places = copy_places(Some(&root), env);
+            assert_eq!(places.len(), 3, "{places:?}");
+            for place in &places {
+                let copy = place.folder().join(&name);
+                assert!(
+                    is_launcher_image(&copy, &root, Platform::LinuxX64),
+                    "{}",
+                    copy.display()
+                );
+            }
+        }
+    }
+
     /// The suffix a launcher program for `platform` carries.
     fn suffix(platform: Platform) -> &'static str {
         match platform {
@@ -2253,6 +2371,23 @@ mod tests {
         let _one = crate::one_test_child();
         let dir = installation();
         let copy = launcher_copy_in(dir.path());
+        let mut sleeper = Started::sleeper_at(&copy, LONG_SLEEP);
+        let answer = Started::wait_for(&sleeper, SHORT_LIMIT, dir.path());
+        assert_eq!(answer, "ended", "{:?}", sleeper.seen);
+        assert_ended(&mut sleeper);
+        remove_copy(&copy);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_lingering_window_copy_is_ended_at_the_limit() {
+        let _one = crate::one_test_child();
+        let dir = installation();
+        let cache = tempfile::tempdir().unwrap();
+        let folder = cache.path().join(LAUNCHER_IDENTIFIER).join("bin");
+        fs::create_dir_all(&folder).unwrap();
+        let copy = folder.join(window_copy_name());
+        fs::copy(env::current_exe().unwrap(), &copy).unwrap();
         let mut sleeper = Started::sleeper_at(&copy, LONG_SLEEP);
         let answer = Started::wait_for(&sleeper, SHORT_LIMIT, dir.path());
         assert_eq!(answer, "ended", "{:?}", sleeper.seen);

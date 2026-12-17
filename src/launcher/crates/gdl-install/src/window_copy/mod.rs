@@ -28,6 +28,7 @@ pub use places::{CopyPlace, PlaceKind, copy_places};
 pub use probe::{ProbeRun, ProbeStatus, probe_window};
 
 use places::CopyPlaceChain;
+pub(crate) use places::is_copy_name;
 
 pub const COPY_FOLDER: &str = "bin";
 pub const MEMFD_NAME: &str = "gdl-launcher";

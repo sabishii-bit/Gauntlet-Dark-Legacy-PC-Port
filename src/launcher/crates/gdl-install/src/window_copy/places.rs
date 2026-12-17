@@ -261,7 +261,7 @@ fn partial_name(window: &WindowSource, pid: u32) -> OsString {
     OsString::from(format!(".{}.{pid}{PARTIAL_SUFFIX}", window.hex()))
 }
 
-fn is_copy_name(name: &str) -> bool {
+pub(crate) fn is_copy_name(name: &str) -> bool {
     name.len() == COPY_NAME_LEN
         && name
             .bytes()
