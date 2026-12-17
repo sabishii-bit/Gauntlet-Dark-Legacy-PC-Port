@@ -1403,8 +1403,11 @@ dependencies = [
 name = "gdl-native"
 version = "0.0.0"
 dependencies = [
+ "gdl-install",
  "gdl-session",
  "libc",
+ "serde_json",
+ "tempfile",
  "windows-sys 0.61.2",
 ]
 

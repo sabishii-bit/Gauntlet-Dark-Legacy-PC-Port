@@ -4,6 +4,17 @@
 //! module may call the OS directly.
 #![deny(unsafe_code)]
 
+pub mod dialog;
+pub mod linux_dialogs;
+pub mod message;
 #[allow(unsafe_code)]
 mod platform;
 pub mod privilege;
+pub mod words;
+
+pub use dialog::{
+    ChainOutcome, DialogChain, DialogStrategy, NativeAnswer, Presentation, Shown, TerminalStrategy,
+    ToolFailure, show, show_with,
+};
+pub use message::{EntryReason, Labels, MessageBuilder, NativeMessage};
+pub use words::{NATIVE_KEYS, Words, fill};

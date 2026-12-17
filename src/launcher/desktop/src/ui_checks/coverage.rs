@@ -472,6 +472,7 @@ fn word_errors(
     let mut used = driven_keys(vocabulary);
     used.extend(literals(scripts));
     used.extend(crate::strings::RUST_KEYS.map(str::to_owned));
+    used.extend(gdl_native::NATIVE_KEYS.map(str::to_owned));
     used.extend(names(&table["meta"]["held"]).map(str::to_owned));
     let (candidates, required) = template_keys(vocabulary, shapes, states);
     let mut missing = Vec::new();

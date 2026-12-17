@@ -97,8 +97,21 @@ pub fn details(facts: &Details<'_>) -> String {
             writeln!(&mut text, "{line}").expect("writing to a string");
         }
     }
+    redacted(&text, facts.home, facts.environment, windows)
+}
+
+pub fn sanitized(text: &str, home: &Path, environment: &[(OsString, OsString)]) -> String {
+    redacted(text, home, environment, cfg!(windows))
+}
+
+fn redacted(
+    text: &str,
+    home: &Path,
+    environment: &[(OsString, OsString)],
+    windows: bool,
+) -> String {
     let user_variable = if windows { "USERNAME" } else { "USER" };
-    let user = facts.environment.iter().find_map(|(name, value)| {
+    let user = environment.iter().find_map(|(name, value)| {
         let name = name.to_string_lossy();
         let matches = if windows {
             name.eq_ignore_ascii_case(user_variable)
@@ -107,7 +120,7 @@ pub fn details(facts: &Details<'_>) -> String {
         };
         matches.then(|| value.to_string_lossy())
     });
-    sanitize(&text, &shown(facts.home), user.as_deref(), windows)
+    sanitize(text, &shown(home), user.as_deref(), windows)
 }
 
 /// The web-view environment is relevant to startup without exposing unrelated variables.
@@ -406,6 +419,34 @@ mod tests {
             assert_eq!(sanitize(text, home, Some(user), windows), expected);
         }
         assert_eq!(sanitize("unchanged", "", Some(""), false), "unchanged");
+    }
+
+    #[test]
+    fn sanitized_text_hides_this_systems_home_and_user() {
+        let (home, environment, text, expected) = if cfg!(windows) {
+            (
+                r"C:\Users\Player",
+                [
+                    (OsString::from("username"), OsString::from("Player")),
+                    (OsString::from("USER"), OsString::from("other")),
+                ],
+                "log=C:\\Users\\Player\\AppData\\entry.log\nsaves=D:\\Player\\saves other",
+                "log=~\\AppData\\entry.log\nsaves=D:\\<user>\\saves other",
+            )
+        } else {
+            (
+                "/home/player",
+                [
+                    (OsString::from("USER"), OsString::from("player")),
+                    (OsString::from("USERNAME"), OsString::from("other")),
+                ],
+                "log=/home/player/.local/state/entry.log\nsaves=/mnt/player/saves other",
+                "log=~/.local/state/entry.log\nsaves=/mnt/<user>/saves other",
+            )
+        };
+        assert_eq!(sanitized(text, Path::new(home), &environment), expected);
+        assert_eq!(sanitized(text, Path::new(home), &[]).lines().count(), 2);
+        assert!(!sanitized(text, Path::new(home), &[]).contains(home));
     }
 
     #[test]
