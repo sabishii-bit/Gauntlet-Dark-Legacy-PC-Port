@@ -9,6 +9,7 @@
 
 #include "game/app/Gauntlet.h"
 #include "game/app/OnlinePauseGate.h"
+#include "game/online/TowerShopVisits.h"
 #include "game/widgets/SceneInput.h"
 
 namespace gdl::game {
@@ -82,7 +83,8 @@ bool Gauntlet::openOnlineMenu(const SceneInput& sceneInput) {
     }
     const auto opening =
         OnlinePauseGate::open(slots, sceneInput.recoveryPressed(), m_online->hintScrollSeat());
-    // The game refuses outside play, loading and the shop.
+    // The game refuses outside play, loading and the shop, and while this machine shops in the
+    // Tower.
     if (!opening || !m_online->pause(opening->device)) {
         return false;
     }
@@ -95,7 +97,8 @@ bool Gauntlet::openOnlineMenu(const SceneInput& sceneInput) {
                             {.seat = opening->seat,
                              .canSave = m_online->hasCompletedProgress(),
                              .controlsPlayer = opening->device,
-                             .keyboard = opening->mayPoint},
+                             .keyboard = opening->mayPoint,
+                             .canShop = m_online->canShop()},
                             &m_liveSettings, m_online->consoleWorld())) {
         releaseOnlineMenu();
         return false;
@@ -140,6 +143,7 @@ bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) 
     }
     if (m_pause.isOpen()) {
         m_pause.setSaveAvailable(m_online->hasCompletedProgress());
+        m_pause.setShopAvailable(m_online->canShop());
         m_pause.followLevel(m_online->consoleWorld());
         outcome =
             m_pause.update(deltaSeconds, sceneInput.onlinePause(ui.scrollOwner, ui.scrollPoints));
@@ -154,6 +158,13 @@ bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) 
         m_online->notify(std::string(m_strings.get(m_online->saveCompletedProgress()
                                                        ? "netplay.progressSaved"
                                                        : "netplay.progressNotSaved")));
+        return false;
+    case PauseOutcome::Shop:
+        if (m_online->openShop()) {
+            ui.scrollHolds = false;
+            ui.shopDevices = m_online->shopDevices();
+            m_pause.close();
+        }
         return false;
     case PauseOutcome::Resume: m_pause.close(); return false;
     case PauseOutcome::Title:
@@ -206,7 +217,21 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         if (m_pause.isOpen() && m_pause.leaving() == PauseOutcome::Running && ui.scrollPoints) {
             OnlinePauseGate::keepPointer(frame, ui.scrollOwner);
         }
+        if (m_online->playing()) {
+            TowerShopVisits::Inputs shopMenus{};
+            for (const TowerShopLane& lane : m_online->shopLanes()) {
+                shopMenus.at(lane.seat) = blanked ? MenuInput{} : sceneInput.slot(lane.device);
+            }
+            m_online->updateShops(deltaSeconds, shopMenus);
+        }
         m_online->update(frame, {}, !blanked);
+        const u32 shopReleased = ui.shopDevices & ~m_online->shopDevices();
+        for (usize device = 0; device < kInputSlots; ++device) {
+            if ((shopReleased & (1U << device)) != 0) {
+                m_playInput.reset(static_cast<s32>(device));
+            }
+        }
+        ui.shopDevices = m_online->shopDevices();
         if (!ui.assetsForgotten && m_online->assetsRefused()) {
             // The recorded digest may vouch for files changed in place: the next room reads
             // every file again, while this one keeps the digest it opened with.

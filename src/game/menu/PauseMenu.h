@@ -56,11 +56,12 @@ public:
         bool canSave = false;    ///< completed progress waits to be saved
         s32 controlsPlayer = -1; ///< the one player whose controls Settings opens; -1 every one
         bool keyboard = true;    ///< the keyboard's own keys work that player's Controls page
+        bool canShop = false;
     };
-    /** Opens an online game's menu: Settings (as SettingsMenu::Room lists them), Save Progress
-     * and Leave Game. What would change what every player shares, the party, the shop
-     * or a level given up, is not offered. Leave Game asks first, then leaves for the main menu
-     * or the desktop. */
+    /** Opens an online game's menu: Settings (as SettingsMenu::Room lists them), in the base
+     * Tower Shop for every player of this machine, Save Progress and Leave Game. What would
+     * change what every player shares, the party or a level given up, is not offered. Leave
+     * Game asks first, then leaves for the main menu or the desktop. */
     bool openOnline(RenderDevice& device, const GameServices& services, const OnlineOpen& online,
                     LiveSettings* settings = nullptr, const LevelWorld* level = nullptr);
     bool openOnline(RenderDevice&, const GameServices&&, const OnlineOpen&, LiveSettings* = nullptr,
@@ -86,9 +87,10 @@ public:
     void resume();
     /** An online game's: whether completed progress waits to be saved, its row chosen. */
     void setSaveAvailable(bool available);
-    /** Follows the level the game has moved on to: the main page's title, and the settings'
-     * from their next opening. An online game's menu without one (the shop, a stage loading)
-     * is titled Game Menu. */
+    void setShopAvailable(bool available);
+    /** Follows the level the game has moved on to: the main page's title and rows, the chosen
+     * row kept by what it does, and the settings' from their next opening. An online game's
+     * menu without one (the shop, a stage loading) is titled Game Menu. */
     void followLevel(const LevelWorld* level);
     /** Whether an online game's menu asks whether to leave. */
     bool askingToLeave() const;
@@ -166,6 +168,7 @@ private:
     bool m_open = false;
     bool m_preloaded = false;
     bool m_saveAvailable = false;
+    bool m_shopAvailable = false;
     bool m_inTower = true;
     bool m_inImportedTower = false; ///< an imported game's own tower: quit from like ours
     bool m_inSecretWorld = false;

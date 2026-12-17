@@ -446,6 +446,7 @@ private:
         bool scrollHolds = false;
         bool scrollPoints = false; ///< the mouse and Escape reach the scroll
         bool scrollArt = false;    ///< the scroll's art has been loaded for this visit
+        u32 shopDevices = 0;
         std::string pendingInvitation;
         std::string notice;
         /** Since when Host or Connect has waited on the native tree check. */
