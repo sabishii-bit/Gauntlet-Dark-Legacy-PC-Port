@@ -535,6 +535,7 @@ class ReleaseBuildTests(unittest.TestCase):
         programs = self.root / "programs"
         programs.mkdir(exist_ok=True)
         window, headless = programs / "gdl-launcher", programs / "gdl-launcher-headless"
+        self.programs = (window, headless)
         for program in (window, headless):
             program.write_bytes(PROGRAMS[system])
         self.game = self.root / "build" / f"release-{system}" / "bin" / ("gauntlet.exe" if windows else "gauntlet")
@@ -566,6 +567,8 @@ class ReleaseBuildTests(unittest.TestCase):
                 "release.package.pe_imports", return_value=("kernel32.dll", "api-ms-win-crt-runtime-l1-1-0.dll")))
             self.check_sections = stack.enter_context(mock.patch.object(
                 launcher_file, "check_sections", wraps=launcher_file.check_sections))
+            self.assemble = stack.enter_context(mock.patch.object(
+                launcher_file, "assemble", wraps=launcher_file.assemble))
             stack.enter_context(mock.patch("release.subprocess.check_output", side_effect=self.check_output))
             stack.enter_context(mock.patch("release.subprocess.run", side_effect=self.run_program))
             stack.enter_context(mock.patch.dict(os.environ, display, clear=True))
@@ -601,6 +604,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual(staged.parent, Path(twin[0]).parent)
         self.assertEqual(staged.name, self.outputs(windows)[0].name if windows else payload.linux_member(BETA))
         self.assertEqual(rest, [BETA, self.system(windows)])
+        (assembled,) = self.assemble.call_args_list
+        self.assertEqual(assembled.args, (self.system(windows), *self.programs,
+                                          staged.parent / payload.RUNTIME_SECTION, staged))
 
     def test_a_windows_build_writes_the_launcher_its_licences_and_their_checksum_list(self):
         self.build(windows=True)

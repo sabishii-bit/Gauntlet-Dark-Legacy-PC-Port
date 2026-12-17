@@ -16,6 +16,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
+import launcher_file
 import payload
 from payload import version_order
 from publish_release import (ALPHA_TAGS, CI_LAUNCHER_JOBS, RETAINED_RELEASES, changelog,
@@ -138,11 +139,12 @@ class PublishReleaseTests(unittest.TestCase):
 
     def launcher(self, platform, program=None, **runtime):
         work = Path(tempfile.mkdtemp(prefix="launcher ", dir=self.root))
-        source = work / "program"
-        source.write_bytes(PROGRAMS[platform] if program is None else program)
+        window, headless = work / "window", work / "headless"
+        for source in (window, headless):
+            source.write_bytes(PROGRAMS[platform] if program is None else program)
         staged = work / "launcher"
-        payload.append_sections(source, staged,
-                                [(payload.RUNTIME_SECTION, self.runtime(platform, **runtime))])
+        launcher_file.assemble(platform, window, headless, self.runtime(platform, **runtime),
+                               staged)
         return staged
 
     def ship(self, platform, staged):
@@ -678,6 +680,30 @@ class PublishReleaseTests(unittest.TestCase):
                     with self.refused(f"disagrees with the {platform} release"):
                         validated_assets(self.assets, self.tag)
             self.ship(platform, self.launcher(platform))
+
+    def test_each_launcher_file_carries_the_sections_its_platforms_table_names(self):
+        entry_form = (payload.WINDOW_SECTION, payload.RUNTIME_SECTION)
+        for platform in payload.RELEASE_PLATFORMS:
+            with self.subTest(platform=platform):
+                interim = self.launcher(platform)
+                with mock.patch.dict(launcher_file.SECTIONS, {platform: entry_form}):
+                    entry = self.launcher(platform)
+                    self.assertEqual([section.name
+                                      for section in payload.read_sections(entry).sections],
+                                     list(entry_form))
+                    self.ship(platform, interim)
+                    with self.refused(f"disagrees with the {platform} release: .*"
+                                      + re.escape("not ['launcher', 'runtime.zip']")):
+                        validated_assets(self.assets, self.tag)
+                    self.ship(platform, entry)
+                    self.assertEqual(len(validated_assets(self.assets, self.tag)),
+                                     3 * len(payload.RELEASE_PLATFORMS))
+                with self.refused(f"disagrees with the {platform} release: .*"
+                                  + re.escape("not ['runtime.zip']")):
+                    validated_assets(self.assets, self.tag)
+                self.ship(platform, interim)
+        self.assertEqual(len(validated_assets(self.assets, self.tag)),
+                         3 * len(payload.RELEASE_PLATFORMS))
 
     def test_a_linux_program_as_the_windows_launcher_is_refused(self):
         self.require_platform(payload.WINDOWS_PLATFORM)

@@ -29,6 +29,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -620,6 +621,7 @@ def append_sections(program: Path, output: Path,
                     listed.append(Section(name, target.tell() - size, size, sha256))
                 target.write(section_table(program_end, listed))
                 written = target.tell()
+                shutil.copymode(program, output)
             except BaseException:
                 target.close()
                 output.unlink()

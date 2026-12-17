@@ -14,8 +14,10 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -353,6 +355,27 @@ class TableTests(Folder):
             payload.append_sections(self.file(ELF), output,
                                     [(payload.RUNTIME_SECTION, zip_file),
                                      (payload.WINDOW_SECTION, self.folder / "missing")])
+        self.assertFalse(output.exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows keeps no permission bits but read-only")
+    def test_the_written_file_takes_the_programs_mode(self):
+        zip_file = self.file(ZIP)
+        for mode in (payload.LAUNCHER_MODE, 0o700, 0o644):
+            with self.subTest(mode=oct(mode)):
+                program = self.file(ELF)
+                os.chmod(program, mode)
+                output = self.folder / f"launcher-{mode:o}"
+                payload.append_sections(program, output, [(payload.RUNTIME_SECTION, zip_file)])
+                self.assertEqual(stat.S_IMODE(os.stat(output).st_mode), mode)
+
+    def test_a_file_whose_mode_cannot_be_copied_is_not_left_behind(self):
+        output = self.folder / "launcher"
+        with mock.patch.object(payload.shutil, "copymode",
+                               side_effect=PermissionError("mode refused")) as copymode, \
+                self.assertRaisesRegex(PermissionError, "mode refused"):
+            payload.append_sections(self.file(ELF, "program"), output,
+                                    [(payload.RUNTIME_SECTION, self.file(ZIP))])
+        copymode.assert_called_once_with(self.folder / "program", output)
         self.assertFalse(output.exists())
 
     def test_bad_section_names_are_refused_before_anything_is_written(self):

@@ -485,10 +485,11 @@ def build_release(args):
         launcher_file.check_twin(headless, runtime, staging, f"Verified {release_version} ({system})")
         staged = staging / (launcher_output.name if devenv.WINDOWS
                             else payload.linux_member(release_version))
-        payload.append_sections(window, staged, [(payload.RUNTIME_SECTION, runtime)])
+        launcher_file.assemble(system, window, headless, runtime, staged)
         launcher_file.check_sections(staged, release_version, system)
-        (section,) = payload.read_sections(staged, verify=False).sections
-        if section.sha256 != digest(runtime):
+        carried = {section.name: section.sha256
+                   for section in payload.read_sections(staged, verify=False).sections}
+        if carried.get(payload.RUNTIME_SECTION) != digest(runtime):
             raise ValueError("The launcher file carries another runtime than the one checked")
         if devenv.WINDOWS:
             require_launcher_imports(staged)

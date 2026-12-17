@@ -32,6 +32,8 @@ from release_fixtures import fake_compiler, write_release_cache  # noqa: E402
 VECTORS = json.loads((ROOT / "tests" / "scripts" / "data" / "launcher" / "sections-vectors.json")
                      .read_text(encoding="utf-8"))
 TINY_PE = bytes.fromhex(VECTORS["programs"]["pe"])
+TINY_ELF = bytes.fromhex(VECTORS["programs"]["elf"])
+ENTRY_FORM = (payload.WINDOW_SECTION, payload.RUNTIME_SECTION)
 VERSION = "1.0.0-beta"
 SYSTEM = "windows-x64"
 VERIFIED = f"Verified {VERSION} ({SYSTEM})"
@@ -384,14 +386,79 @@ class LauncherFileTests(unittest.TestCase):
                 launcher_file.check_sections(packed, version, system)
 
     def test_a_program_carrying_other_sections_is_refused(self):
-        packed = self.folder / "packed.exe"
         extra = self.folder / "extra.bin"
         extra.write_bytes(b"extra")
-        payload.append_sections(self.program, packed,
-                                [(payload.RUNTIME_SECTION, fake_runtime(self.folder, "abc123")),
-                                 ("extra", extra)])
-        with self.assertRaisesRegex(ValueError, "not the runtime alone"):
+        runtime = fake_runtime(self.folder, "abc123")
+        for label, sections in (
+                ("none", []),
+                ("another after the runtime", [(payload.RUNTIME_SECTION, runtime),
+                                               ("extra", extra)]),
+                ("the window too", [(payload.WINDOW_SECTION, self.program),
+                                    (payload.RUNTIME_SECTION, runtime)])):
+            with self.subTest(label):
+                packed = self.folder / f"packed {label}.exe"
+                payload.append_sections(self.program, packed, sections)
+                with self.assertRaisesRegex(ValueError, re.escape("not ['runtime.zip']")):
+                    launcher_file.check_sections(packed, VERSION, SYSTEM)
+
+    def test_every_platform_carries_the_runtime_alone_for_now(self):
+        self.assertEqual(launcher_file.SECTIONS, {system: (payload.RUNTIME_SECTION,)
+                                                  for system in payload.RELEASE_PLATFORMS})
+
+    def test_the_runtime_alone_is_appended_to_the_window_program(self):
+        self.headless.write_bytes(TINY_ELF)
+        runtime = fake_runtime(self.folder, "abc123")
+        for system in payload.RELEASE_PLATFORMS:
+            with self.subTest(system=system):
+                packed = self.folder / f"packed-{system}"
+                launcher_file.assemble(system, self.program, self.headless, runtime, packed)
+                found = payload.read_sections(packed, verify=True)
+                self.assertEqual(packed.read_bytes()[:found.program_length], TINY_PE)
+                self.assertEqual([(section.name, section.sha256) for section in found.sections],
+                                 [(payload.RUNTIME_SECTION, sha256(runtime))])
+
+    def test_a_table_with_the_window_section_appends_the_window_to_the_headless_program(self):
+        self.headless.write_bytes(TINY_ELF)
+        runtime = fake_runtime(self.folder, "abc123")
+        packed = self.folder / "packed"
+        with mock.patch.dict(launcher_file.SECTIONS, {SYSTEM: ENTRY_FORM}):
+            launcher_file.assemble(SYSTEM, self.program, self.headless, runtime, packed)
             launcher_file.check_sections(packed, VERSION, SYSTEM)
+        found = payload.read_sections(packed, verify=True)
+        self.assertEqual(packed.read_bytes()[:found.program_length], TINY_ELF)
+        self.assertEqual([(section.name, section.sha256) for section in found.sections],
+                         [(payload.WINDOW_SECTION, sha256(self.program)),
+                          (payload.RUNTIME_SECTION, sha256(runtime))])
+
+    def test_sections_out_of_the_tables_order_or_missing_one_are_refused(self):
+        runtime = fake_runtime(self.folder, "abc123")
+        with mock.patch.dict(launcher_file.SECTIONS, {SYSTEM: ENTRY_FORM}):
+            for label, sections in (
+                    ("in the other order", [(payload.RUNTIME_SECTION, runtime),
+                                            (payload.WINDOW_SECTION, self.program)]),
+                    ("without the window", [(payload.RUNTIME_SECTION, runtime)]),
+                    ("without the runtime", [(payload.WINDOW_SECTION, self.program)])):
+                with self.subTest(label):
+                    packed = self.folder / f"packed {label}"
+                    payload.append_sections(self.headless, packed, sections)
+                    with self.assertRaisesRegex(ValueError,
+                                                re.escape("not ['launcher', 'runtime.zip']")):
+                        launcher_file.check_sections(packed, VERSION, SYSTEM)
+
+    def test_the_launcher_file_is_assembled_from_both_programs_by_the_table(self):
+        with mock.patch.object(launcher_file, "assemble", wraps=launcher_file.assemble) as assemble:
+            self.assertEqual(self.make(), VERIFIED)
+        (system, window, headless, runtime, staged), _ = assemble.call_args
+        self.assertEqual((system, window, headless), (SYSTEM, self.program, self.headless))
+        self.assertEqual((runtime.name, staged.name), (payload.RUNTIME_SECTION, self.output.name))
+        self.assertEqual(runtime.parent, staged.parent)
+        assemble.assert_called_once()
+
+    @unittest.skipIf(os.name == "nt", "Windows keeps no permission bits but read-only")
+    def test_the_launcher_file_is_as_runnable_as_its_program(self):
+        os.chmod(self.program, payload.LAUNCHER_MODE)
+        self.make()
+        self.assertEqual(stat.S_IMODE(os.stat(self.output).st_mode), payload.LAUNCHER_MODE)
 
     def test_the_headless_check_must_pass_before_anything_is_written(self):
         refusals = (

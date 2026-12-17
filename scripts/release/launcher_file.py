@@ -30,6 +30,8 @@ CHECKSUM_SUFFIX = ".sha256"  # the checksum line's file, beside the launcher fil
 CHECK_TIMEOUT = 120  # seconds the headless program may take to check the runtime
 STAGING_PREFIX = "gdl-package-"
 NO_FEATURES = "Features: none"
+SECTIONS = {payload.WINDOWS_PLATFORM: (payload.RUNTIME_SECTION,),
+            payload.LINUX_PLATFORM: (payload.RUNTIME_SECTION,)}
 
 
 def git_output(root: Path, *arguments: str) -> Optional[str]:
@@ -163,13 +165,22 @@ def claim(output: Path) -> None:
                          "changed since; move it elsewhere to make a new one")
 
 
+def assemble(system: str, window: Path, headless: Path, runtime: Path, output: Path) -> None:
+    sections = SECTIONS[system]
+    host = headless if payload.WINDOW_SECTION in sections else window
+    parts = [(name, window if name == payload.WINDOW_SECTION else runtime) for name in sections]
+    payload.append_sections(host, output, parts)
+
+
 def check_sections(path: Path, version: str, system: str) -> None:
     """Reads the launcher file at `path` back as the launcher reads it, every section's digest
-    checked, and refuses it unless it carries one section, the runtime of `version` for `system`."""
+    checked, and refuses it unless it carries the sections SECTIONS names for `system`, in that
+    order, and its runtime is of `version` for `system`."""
     found = payload.read_sections(path, verify=True)
     names = [section.name for section in found.sections]
-    if names != [payload.RUNTIME_SECTION]:
-        raise ValueError(f"{path} carries the sections {names}, not the runtime alone")
+    expected = list(SECTIONS[system])
+    if names != expected:
+        raise ValueError(f"{path} carries the sections {names}, not {expected}")
     record = payload.runtime_build_info(path)
     if (record.get("version"), record.get("platform")) != (version, system):
         raise ValueError(f"{path} carries the runtime of {record.get('version')} for "
@@ -218,7 +229,7 @@ def make_launcher_file(binary: Path, executable: Path, program: Path, headless: 
     with payload.temporary_directory(output.parent, STAGING_PREFIX) as staging:
         runtime = make_runtime(binary, executable, staging, version, system)
         staged = staging / output.name
-        payload.append_sections(program, staged, [(payload.RUNTIME_SECTION, runtime)])
+        assemble(system, program, headless, runtime, staged)
         check_sections(staged, version, system)
         verified = check_twin(headless, runtime, staging, f"Verified {version} ({system})")
         publish(staged, output)
