@@ -15,9 +15,10 @@ so one controller cannot drive both windows. Click a window to steer its player.
 With --host-players 2 the host seats a second character: the first plays on the
 first controller and the second on the keyboard.
 Start on a controller or Escape opens the Tower Menu (the Game Menu in a level) over
-a window while the game continues for everyone; its Leave Game closes that window,
-and Escape exits once the online game has ended. Settings and test characters'
-saves are isolated under build/netplay/scene-*.
+a window while the game continues for everyone; its Leave Game closes that window.
+The other window then stays open, playing on or showing that the room closed, until
+it is closed in turn: by its own Leave Game, or by Escape once its online game has
+ended. Settings and test characters' saves are isolated under build/netplay/scene-*.
 """
 
 from __future__ import annotations
@@ -92,6 +93,8 @@ HOST_PLAYER_CHOICES = (1, 2)
 COLOR_CODES = ("YEL", "BLU", "RED", "GRE")
 SECOND_HOST_CLASSES = ("WIZ", "ARC", "VAL", "WAR")
 SECOND_HOST_NAME = "HOST2"
+POLL_SECONDS = 0.1
+LEAVE_GRACE_SECONDS = 5.0
 
 
 def guest_color(color: str) -> str:
@@ -166,12 +169,53 @@ def log_text(path: pathlib.Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
 
 
+def reports_failure(text: str) -> bool:
+    return "ERROR" in text or "Connection failed" in text or "Online scene stopped" in text
+
+
+def stopped(process: subprocess.Popen, path: pathlib.Path) -> RuntimeError:
+    return RuntimeError(f"Game stopped or reported a failure (exit {process.poll()}): {path}")
+
+
 def healthy(process: subprocess.Popen, path: pathlib.Path) -> str:
     text = log_text(path)
-    if (process.poll() is not None or "ERROR" in text or
-            "Connection failed" in text or "Online scene stopped" in text):
-        raise RuntimeError(f"Game stopped or reported a failure (exit {process.poll()}): {path}")
+    if process.poll() is not None or reports_failure(text):
+        raise stopped(process, path)
     return text
+
+
+def leaving(failing: tuple, others: list) -> tuple:
+    deadline = time.monotonic() + LEAVE_GRACE_SECONDS
+    while time.monotonic() < deadline and failing[0].poll() in (None, 0):
+        closed = next((window for window in others if window[0].poll() is not None), None)
+        if closed is not None:
+            return closed
+        time.sleep(POLL_SECONDS)
+    raise stopped(*failing)
+
+
+def watch_until_closed(windows: list) -> None:
+    leaver = None
+    while leaver is None:
+        leaver = next((window for window in windows if window[0].poll() is not None), None)
+        if leaver is None:
+            failing = next((window for window in windows
+                            if reports_failure(log_text(window[1]))), None)
+            if failing is not None:
+                leaver = leaving(failing, [window for window in windows if window is not failing])
+            else:
+                time.sleep(POLL_SECONDS)
+    if leaver[0].returncode != 0:
+        raise RuntimeError(f"Game exited with {leaver[0].returncode}: {leaver[1]}")
+    survivors = [window for window in windows if window is not leaver]
+    if any(process.poll() is None for process, _ in survivors):
+        print(f"The {leaver[1].parent.name} left the game. The other window stays open until "
+              "it is closed.", flush=True)
+    while any(process.poll() is None for process, _ in survivors):
+        time.sleep(POLL_SECONDS)
+    for process, path in survivors:
+        if process.returncode != 0:
+            raise RuntimeError(f"Game exited with {process.returncode}: {path}")
 
 
 def stage(text: str) -> tuple[str, int] | None:
@@ -268,23 +312,21 @@ def run(executable: pathlib.Path, assets: pathlib.Path, directory: pathlib.Path,
                 break
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"Stage loading timed out: {directory}")
-            time.sleep(0.1)
+            time.sleep(POLL_SECONDS)
         print("Both native scenes are advancing. Start or Escape opens the Tower or Game Menu;\n"
-              "the game continues. Leave Game closes a window. Campaign travel, secret returns\n"
-              "and tally/shop use the native flow. Character saves stay in the test folder.",
-              flush=True)
-        deadline = time.monotonic() + seconds if seconds else None
-        while deadline is None or time.monotonic() < deadline:
+              "the game continues. Leave Game closes a window, and the other stays open until\n"
+              "it is closed too. Campaign travel, secret returns and tally/shop use the native\n"
+              "flow. Character saves stay in the test folder.", flush=True)
+        if not seconds:
+            watch_until_closed([host, guest])
+            return
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
             if any(child[0].poll() is not None for child in (host, guest)):
-                if seconds:
-                    raise RuntimeError(f"Game exited before the {seconds}s check completed: {directory}")
-                for process, path in (host, guest):
-                    if process.returncode not in (None, 0):
-                        raise RuntimeError(f"Game exited with {process.returncode}: {path}")
-                return
+                raise RuntimeError(f"Game exited before the {seconds}s check completed: {directory}")
             for child in (host, guest):
                 healthy(*child)
-            time.sleep(0.1)
+            time.sleep(POLL_SECONDS)
         final = [progress(healthy(*child)) for child in (host, guest)]
         if not all(advancing(first, latest) for first, latest in zip(initial, final)):
             raise RuntimeError(f"Host/guest native ticks did not advance: {initial} -> {final}")

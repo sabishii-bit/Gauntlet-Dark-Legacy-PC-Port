@@ -14,6 +14,10 @@ import netplay_scene
 TOWER_STAGE = "L1"
 WINDOW_INVITATION = "gdl1-window"
 HOST_PEER, GUEST_PEER = 1, 2
+TERMINATED = 1
+CRASHED = 3
+ROOM_CLOSED = "ERROR Online stage stopped at epoch 1: Room closed"
+DESYNCED = "ERROR Online stage stopped at epoch 1: Native simulation could not safely continue"
 
 
 class LoadedWindow:
@@ -21,24 +25,59 @@ class LoadedWindow:
         self.command = command
         self.pid = len(command)
         self.returncode = None
+        self.terminated = False
+        self.stdout = stdout
         if "--netplay-invite" in command:
             pathlib.Path(self.argument("--netplay-invite")).write_text(WINDOW_INVITATION,
                                                                        encoding="utf-8")
-            peer, role = HOST_PEER, "host"
+            peer, self.role = HOST_PEER, "host"
         else:
-            peer, role = GUEST_PEER, "guest"
-        stdout.write(f"Native online stage loaded: {TOWER_STAGE} (epoch 1, peer {peer})\n"
-                     f"Native online progress: epoch 1 tick 1 ({role})\n")
-        stdout.flush()
+            peer, self.role = GUEST_PEER, "guest"
+        self.report(f"Native online stage loaded: {TOWER_STAGE} (epoch 1, peer {peer})\n"
+                    f"Native online progress: epoch 1 tick 1 ({self.role})")
 
     def argument(self, name):
         return self.command[self.command.index(name) + 1]
 
+    def report(self, line):
+        self.stdout.write(line + "\n")
+        self.stdout.flush()
+
     def poll(self):
         return self.returncode
 
-    def close(self):
-        self.returncode = 0
+    def wait(self, timeout=None):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+        self.returncode = TERMINATED
+
+    def kill(self):
+        self.terminate()
+
+    def close(self, code=0):
+        self.returncode = code
+
+
+class WindowClock:
+    LIMIT_SECONDS = 600.0
+    DIGITS = 6
+
+    def __init__(self, windows, plan):
+        self.windows = windows
+        self.plan = sorted(plan, key=lambda step: step[0])
+        self.now = 0.0
+
+    def monotonic(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now = round(self.now + seconds, self.DIGITS)
+        if self.now > self.LIMIT_SECONDS:
+            raise AssertionError("the script never stopped watching the windows")
+        while self.plan and self.plan[0][0] <= self.now:
+            self.plan.pop(0)[1](self.windows)
 
 
 class PlayableSceneTests(unittest.TestCase):
@@ -219,6 +258,73 @@ class PlayableSceneTests(unittest.TestCase):
                     self.assertEqual([player["device"] for player in players], seated_devices)
                     self.assertEqual([member["player"] for member in party], seated_players)
                     self.assertEqual(config["save"]["directory"], (own / "saves").as_posix())
+
+    def watch_windows(self, plan):
+        windows = {}
+        clock = WindowClock(windows, plan)
+
+        def open_window(command, **options):
+            window = LoadedWindow(command, **options)
+            windows[window.role] = window
+            return window
+
+        directory = self.root / f"scene-{len(list(self.root.iterdir()))}"
+        directory.mkdir()
+        source = json.loads(
+            (netplay_scene.ROOT / "tests/scenarios/netplay-tower-shop.json").read_text())
+        printed = io.StringIO()
+        error = None
+        with mock.patch.object(netplay_scene.subprocess, "Popen", side_effect=open_window), \
+                mock.patch.object(netplay_scene.time, "monotonic", side_effect=clock.monotonic), \
+                mock.patch.object(netplay_scene.time, "sleep", side_effect=clock.sleep), \
+                contextlib.redirect_stdout(printed):
+            try:
+                netplay_scene.run(self.root / "gauntlet", self.root, directory, source, "digest",
+                                  60, 0, False, host_players=2)
+            except RuntimeError as raised:
+                error = raised
+        return windows, clock.now, printed.getvalue(), error
+
+    def test_a_window_left_by_its_player_lets_the_other_play_on_until_closed(self):
+        closes = {"guest": [(1.0, lambda windows: windows["guest"].close()),
+                            (30.0, lambda windows: windows["host"].close())],
+                  "host": [(1.0, lambda windows: windows["guest"].report(ROOM_CLOSED)),
+                           (2.0, lambda windows: windows["host"].close()),
+                           (20.0, lambda windows: windows["guest"].close())]}
+        for leaver, plan in closes.items():
+            with self.subTest(leaver=leaver):
+                windows, watched, printed, error = self.watch_windows(plan)
+                self.assertIsNone(error)
+                self.assertGreaterEqual(watched, plan[-1][0])
+                self.assertEqual({window.returncode for window in windows.values()}, {0})
+                self.assertFalse(any(window.terminated for window in windows.values()))
+                self.assertIn(f"The {leaver} left the game.", printed)
+
+    def test_a_failure_nobody_left_for_still_fails_and_closes_both_windows(self):
+        grace = netplay_scene.LEAVE_GRACE_SECONDS
+        reported = (1.0, lambda windows: windows["guest"].report(DESYNCED))
+        for plan in ([reported], [reported, (3.0, lambda windows: windows["guest"].close())]):
+            with self.subTest(steps=len(plan)):
+                windows, watched, printed, error = self.watch_windows(plan)
+                self.assertIsInstance(error, RuntimeError)
+                self.assertIn(str(pathlib.Path("guest") / "game.log"), str(error))
+                self.assertGreaterEqual(watched, 1.0 + grace)
+                self.assertTrue(windows["host"].terminated)
+                self.assertNotIn("left the game", printed)
+
+    def test_a_crashed_window_is_not_taken_for_one_that_left(self):
+        plans = {"leaver": [(1.0, lambda windows: windows["guest"].close(CRASHED))],
+                 "survivor": [(1.0, lambda windows: windows["guest"].close()),
+                              (10.0, lambda windows: windows["host"].close(CRASHED))],
+                 "during the grace": [(1.0, lambda windows: windows["guest"].report(ROOM_CLOSED)),
+                                      (2.0, lambda windows: windows["host"].close(CRASHED))]}
+        for crash, plan in plans.items():
+            with self.subTest(crash=crash):
+                windows, watched, printed, error = self.watch_windows(plan)
+                self.assertIsInstance(error, RuntimeError)
+                self.assertIn(f"Game exited with {CRASHED}", str(error))
+                self.assertEqual(sorted(window.returncode for window in windows.values()),
+                                 sorted([CRASHED, 0 if crash == "survivor" else TERMINATED]))
 
     def test_default_scenario_carries_valid_native_potion_types(self):
         source = json.loads((netplay_scene.ROOT / "tests/scenarios/netplay-g1.json").read_text())
