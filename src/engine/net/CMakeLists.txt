@@ -1,4 +1,18 @@
-find_program(GDL_CARGO cargo REQUIRED)
+if(DEFINED ENV{CARGO_HOME})
+    file(TO_CMAKE_PATH "$ENV{CARGO_HOME}/bin" GDL_CARGO_BIN)
+elseif(WIN32)
+    file(TO_CMAKE_PATH "$ENV{USERPROFILE}/.cargo/bin" GDL_CARGO_BIN)
+else()
+    file(TO_CMAKE_PATH "$ENV{HOME}/.cargo/bin" GDL_CARGO_BIN)
+endif()
+find_program(GDL_CARGO cargo HINTS "${GDL_CARGO_BIN}")
+if(NOT GDL_CARGO)
+    message(FATAL_ERROR
+        "GDL_ENABLE_NETPLAY needs Rust 1.91 or newer, but cargo is neither on PATH nor in "
+        "${GDL_CARGO_BIN}. Install Rust from https://rustup.rs or with "
+        "'python scripts/setup.py --launcher', open a new terminal and configure again, "
+        "or configure with -DGDL_ENABLE_NETPLAY=OFF to build without online play.")
+endif()
 find_package(Threads REQUIRED)
 
 # Registry, intermediates and temporaries stay in the build tree. Offline builds
