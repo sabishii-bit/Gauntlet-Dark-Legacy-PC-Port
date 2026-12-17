@@ -660,7 +660,8 @@ TEST_CASE("the developer console presses Ice Camp's runestone switch, camera sho
     CHECK(sawShot);
     CHECK(triggers.opened(248));
     // The pad is a thing the console can name and select.
-    const auto token = SceneSelection{SceneSelection::Kind::Switch, static_cast<s32>(runestone)};
+    const auto token =
+        SceneSelection{SceneSelection::Kind::Switch, static_cast<s32>(runestone), {}};
     CHECK(token.token() == std::format("switch#{}", runestone));
     CHECK(SceneSelection::parse("SWITCH#2")->kind == SceneSelection::Kind::Switch);
     CHECK(SceneSelection::parse("gate#0")->kind == SceneSelection::Kind::Gate);

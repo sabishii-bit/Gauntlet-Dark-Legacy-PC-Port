@@ -2,15 +2,12 @@
 #include <array>
 #include <optional>
 #include <span>
-#include <string>
-#include <vector>
 
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
 #include "engine/math/Math.h"
 #include "engine/world/AmbientDimmer.h"
 
-#include "game/audio/LevelSoundtracks.h"
 #include "game/camera/BossCamera.h"
 #include "game/camera/CameraShake.h"
 #include "game/characters/LevelWatch.h"
@@ -23,12 +20,9 @@
 #include "game/level/TowerAccess.h"
 #include "game/party/PartyPickups.h"
 #include "game/party/PlayerHealth.h"
-#include "game/scenes/ClassUnlocks.h"
-#include "game/scenes/Haptics.h"
 #include "game/scenes/play/PlayRecords.h"
 #include "game/tower/GameOver.h"
 #include "game/tower/LevelBeaten.h"
-#include "game/tower/TowerGateways.h"
 #include "game/tower/TowerWelcome.h"
 
 namespace gdl::game {

@@ -416,7 +416,8 @@ class SuicideVerb final : public WordlessVerb {
 public:
     std::string_view name() const override { return "suicide"; }
     std::string_view summaryTail() const override { return "fells everyone standing"; }
-    std::string apply(ConsoleStageFacade& stage, s32, Arguments arguments) const override {
+    std::string apply(ConsoleStageFacade& stage, [[maybe_unused]] s32 seat,
+                      Arguments arguments) const override {
         if (!arguments.empty()) {
             return "suicide takes no arguments.";
         }

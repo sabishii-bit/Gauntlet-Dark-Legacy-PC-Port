@@ -16,6 +16,7 @@
 namespace gdl::game {
 class PlayPickupMediator {
 public:
+    ~PlayPickupMediator() = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayPickupMediator);
     PlayPickupMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                        PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,

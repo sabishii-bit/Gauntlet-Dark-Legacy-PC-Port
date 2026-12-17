@@ -16,12 +16,12 @@ TEST_CASE("A refused scenery correction restores the body but keeps the new save
     actor.turnTo(1.0f);
     actor.save().progress().health = 177;
     const WorldCollision collision;
-    CHECK_FALSE(sceneryStep::apply(actor, before, collision, Vec3{5, 0, 4}, 1.0f / 60));
+    CHECK_FALSE(scenery_step::apply(actor, before, collision, Vec3{5, 0, 4}, 1.0f / 60));
     CHECK(actor.position() == before.position());
     CHECK(actor.yaw() == 1.0f);
     CHECK(actor.save().progress().health == 177);
-    CHECK(sceneryStep::validPosition(Vec3{100000, 0, 0}));
-    CHECK_FALSE(sceneryStep::validPosition(Vec3{0, -100001, 0}));
-    CHECK_FALSE(sceneryStep::validPosition(Vec3{0, 0, std::numeric_limits<f32>::quiet_NaN()}));
+    CHECK(scenery_step::validPosition(Vec3{100000, 0, 0}));
+    CHECK_FALSE(scenery_step::validPosition(Vec3{0, -100001, 0}));
+    CHECK_FALSE(scenery_step::validPosition(Vec3{0, 0, std::numeric_limits<f32>::quiet_NaN()}));
 }
 }

@@ -5,13 +5,13 @@
 
 #include "engine/core/Types.h"
 namespace gdl::game {
-bool sceneryStep::validPosition(const Vec3& point) {
+bool scenery_step::validPosition(const Vec3& point) {
     return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
            glm::all(glm::lessThanEqual(glm::abs(point), Vec3{kPositionLimit}));
 }
-bool sceneryStep::apply(PlayerActor& actor, const PlayerActor& before,
-                        const WorldCollision& collision, const Vec3& correctedPosition,
-                        f32 seconds) {
+bool scenery_step::apply(PlayerActor& actor, const PlayerActor& before,
+                         const WorldCollision& collision, const Vec3& correctedPosition,
+                         f32 seconds) {
     constexpr f32 kMargin = 0.001f;
     const f32 facing = actor.yaw();
     const auto refuse = [&] {

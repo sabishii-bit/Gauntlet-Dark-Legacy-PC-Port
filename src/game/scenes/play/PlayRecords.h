@@ -11,7 +11,6 @@
 #include "engine/io/NativeStateDigest.h"
 #include "engine/math/Math.h"
 
-#include "game/audio/LevelSoundscape.h"
 #include "game/audio/LevelSoundtracks.h"
 #include "game/audio/SceneSoundEvents.h"
 #include "game/config/ControlProfiles.h"
@@ -100,7 +99,7 @@ struct PlayDigestProfile {
     };
     std::vector<Sample> samples;
 };
-namespace playRecords {
+namespace play_records {
 struct RumbleCommand {
     s32 player = 0;
     s32 frames = 0;

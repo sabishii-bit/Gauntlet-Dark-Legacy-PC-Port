@@ -1,9 +1,7 @@
 #pragma once
-#include <optional>
 #include <span>
 
 #include "engine/assets/TextureSet.h"
-#include "engine/core/Types.h"
 
 #include "game/audio/LevelSoundscape.h"
 #include "game/level/TriggerCues.h"

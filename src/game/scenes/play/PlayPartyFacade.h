@@ -89,7 +89,7 @@ public:
     void saveLocal(Memento& data) const;
     bool admits(const Memento& data, const TowerCeremonies& ceremonies) const;
     void restoreLocal(const Memento& data, TowerCeremonies& ceremonies);
-    bool registerSnapshot(const Memento& saved, NativeStateResources& resources) const;
+    static bool registerSnapshot(const Memento& saved, NativeStateResources& resources);
     bool registerFigures(NativeStateResources& resources) const;
     bool presentationReady() const;
 
@@ -97,7 +97,7 @@ public:
 
     void waitInTower(usize index, PartyMotion::Level& level);
     void onFallen(usize index);
-    bool animateDeparture(s32 ticks, f32 seconds, bool imported, PartyMotion::Level& level);
+    bool animateDeparture(s32 ticks, f32 seconds, bool nativeDeparture, PartyMotion::Level& level);
     void restoreChallengeParty(std::span<const PartyMember> party);
     void holdSurfaceDamage(usize index) { m_players[index].surfaceGap = 1.0f; }
     void awardChallenge(usize index, u16 mask) {

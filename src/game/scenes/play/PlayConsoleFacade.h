@@ -38,7 +38,7 @@ public:
     const SpawnedObjects& objects() const { return m_spawned; }
     SpawnedObjects& selectableObjects() { return m_spawned; }
     bool registerArchives(const auto& archive) const {
-        for (auto& [name, items] : m_borrowedItems) {
+        for (const auto& [name, items] : m_borrowedItems) {
             usize lender = 0;
             for (const auto* source : items->scope().archives()) {
                 if (!archive(*source, std::format("console/{}/items/{}", name, lender++))) {

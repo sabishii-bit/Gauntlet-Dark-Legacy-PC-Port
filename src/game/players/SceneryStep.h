@@ -6,7 +6,7 @@
 #include "game/players/PlayerActor.h"
 
 namespace gdl::game {
-namespace sceneryStep {
+namespace scenery_step {
 inline constexpr f32 kPositionLimit = 100'000.0f;
 bool validPosition(const Vec3& point);
 bool apply(PlayerActor& actor, const PlayerActor& before, const WorldCollision& collision,
@@ -15,6 +15,6 @@ bool apply(PlayerActor& actor, const PlayerActor& before, const WorldCollision& 
 inline bool correctImportedSceneryStep(PlayerActor& actor, const PlayerActor& before,
                                        const WorldCollision& collision,
                                        const Vec3& correctedPosition, f32 seconds) {
-    return sceneryStep::apply(actor, before, collision, correctedPosition, seconds);
+    return scenery_step::apply(actor, before, collision, correctedPosition, seconds);
 }
 }

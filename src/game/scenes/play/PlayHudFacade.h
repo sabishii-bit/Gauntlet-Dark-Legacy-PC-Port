@@ -54,7 +54,7 @@ public:
                  const std::optional<ImportedDeparture>& nativeDeparture, bool hintsShown);
 
     struct Memento {
-        bool namesHeld;
+        bool namesHeld = false;
     };
     Memento saveNames() const { return {m_names.held()}; }
     void restoreNames(Memento saved) { m_names.restoreHeld(saved.namesHeld); }

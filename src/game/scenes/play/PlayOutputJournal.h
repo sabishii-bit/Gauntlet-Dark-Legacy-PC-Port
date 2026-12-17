@@ -3,14 +3,11 @@
 #include <span>
 #include <stdexcept>
 #include <string>
-#include <variant>
-#include <vector>
 
 #include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
 
 #include "game/audio/LevelSoundscape.h"
-#include "game/config/ControlProfiles.h"
 #include "game/level/TriggerCues.h"
 #include "game/rollback/FrameEventLedger.h"
 #include "game/rollback/SessionInputs.h"
@@ -31,14 +28,14 @@ public:
         : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_session(sessionRef),
           m_party(partyRef), m_combat(combatRef), m_travel(travelRef), m_cameras(camerasRef) {}
 
-    using RumbleCommand = playRecords::RumbleCommand;
-    using UnlockClassesCommand = playRecords::UnlockClassesCommand;
-    using OutputPayload = playRecords::OutputPayload;
-    using OutputLedger = playRecords::OutputLedger;
-    using ConsoleReply = playRecords::ConsoleReply;
-    using ConsolePlay = playRecords::ConsolePlay;
-    using RecordedStep = playRecords::RecordedStep;
-    using LocalStep = playRecords::LocalStep;
+    using RumbleCommand = play_records::RumbleCommand;
+    using UnlockClassesCommand = play_records::UnlockClassesCommand;
+    using OutputPayload = play_records::OutputPayload;
+    using OutputLedger = play_records::OutputLedger;
+    using ConsoleReply = play_records::ConsoleReply;
+    using ConsolePlay = play_records::ConsolePlay;
+    using RecordedStep = play_records::RecordedStep;
+    using LocalStep = play_records::LocalStep;
     u64 recordedAudioEpoch() const { return m_recordedAudio.epoch(); }
     RecordedStep record(u64 epoch, u64 tick, const SessionInputs::Frame& inputs,
                         const auto& advance) {

@@ -357,8 +357,7 @@ std::vector<CameraSubject> PlayPartyFacade::relocate(const Vec3& position) {
     return subjects;
 }
 
-bool PlayPartyFacade::registerSnapshot(const Memento& saved,
-                                       NativeStateResources& resources) const {
+bool PlayPartyFacade::registerSnapshot(const Memento& saved, NativeStateResources& resources) {
     for (const auto& player : saved.players) {
         if (player.mikey && !player.mikey->registerNativeResources(resources)) {
             return false;

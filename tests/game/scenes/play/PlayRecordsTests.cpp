@@ -11,7 +11,7 @@ TEST_CASE("Play options and output records start with no pending actions", "[pla
     for (const auto& seat : options.consoleCheats) {
         CHECK(seat == ConsoleCheats{});
     }
-    const playRecords::RecordedStep step;
+    const play_records::RecordedStep step;
     CHECK(step.outcome == PlayOutcome::Running);
     CHECK_FALSE(step.audio);
     CHECK(step.journal.events.empty());

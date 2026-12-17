@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
+#include <variant>
+#include <vector>
 
 #include "engine/core/Types.h"
 
@@ -102,13 +104,13 @@ void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
     m_combat.gatherAudio();
 }
 
-void playRecords::RumbleCommand::execute(const PlaySceneLinks& links) const {
+void play_records::RumbleCommand::execute(const PlaySceneLinks& links) const {
     if (links.haptics != nullptr) {
         links.haptics->vibrate(player, frames, feedback);
     }
 }
 
-void playRecords::UnlockClassesCommand::execute(const PlaySceneLinks& links) const {
+void play_records::UnlockClassesCommand::execute(const PlaySceneLinks& links) const {
     if (links.unlocks != nullptr) {
         links.unlocks->unlockClasses(mask);
     }

@@ -15,7 +15,7 @@
 #include "engine/world/AmbientDimmer.h"
 
 #include "game/audio/LevelSoundscape.h"
-#include "game/bosses/BossSequence.h"
+#include "game/bosses/BossVictory.h"
 #include "game/camera/BossCamera.h"
 #include "game/camera/TowerCamera.h"
 #include "game/characters/LevelResults.h"
@@ -35,7 +35,7 @@
 #include "game/level/SwitchCutscene.h"
 #include "game/party/PartyFigures.h" // IWYU pragma: export
 #include "game/party/PartyMotion.h"
-#include "game/party/PlayerAttacks.h"
+#include "game/party/PlayerAttacks.h" // IWYU pragma: export
 #include "game/party/PlayerHealth.h"
 #include "game/party/PlayerRuntime.h"
 #include "game/party/PortalDeparture.h"
@@ -90,14 +90,14 @@ public:
     u64 loadGeneration() const;
 
     PlayOutcome update(f64 deltaSeconds, const Inputs& inputs);
-    using RumbleOutput = playRecords::RumbleCommand;
-    using UnlockClassesOutput = playRecords::UnlockClassesCommand;
-    using OutputPayload = playRecords::OutputPayload;
-    using OutputLedger = playRecords::OutputLedger;
-    using ConsoleReply = playRecords::ConsoleReply;
-    using ConsolePlay = playRecords::ConsolePlay;
-    using RecordedStep = playRecords::RecordedStep;
-    using LocalStep = playRecords::LocalStep;
+    using RumbleOutput = play_records::RumbleCommand;
+    using UnlockClassesOutput = play_records::UnlockClassesCommand;
+    using OutputPayload = play_records::OutputPayload;
+    using OutputLedger = play_records::OutputLedger;
+    using ConsoleReply = play_records::ConsoleReply;
+    using ConsolePlay = play_records::ConsolePlay;
+    using RecordedStep = play_records::RecordedStep;
+    using LocalStep = play_records::LocalStep;
     RecordedStep recordStep(u64 epoch, u64 tick, f64 deltaSeconds, const Inputs& inputs,
                             std::span<const ConsoleAction> actions = {});
 

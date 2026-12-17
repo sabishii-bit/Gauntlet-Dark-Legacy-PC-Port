@@ -1,5 +1,6 @@
 #pragma once
 #include <initializer_list>
+#include <utility>
 
 #include "engine/core/Types.h"
 
@@ -119,7 +120,7 @@ public:
                      PlayTriggerMediator& triggersRef, PlayPortalMediator& passageRef)
             : m_motion(motionRef), m_encounter(encounterRef), m_loot(lootRef),
               m_imported(importedRef), m_triggers(triggersRef), m_passage(passageRef) {}
-        bool active(const PlayTickContext&) const override { return true; }
+        bool active([[maybe_unused]] const PlayTickContext& context) const override { return true; }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
 
     private:
@@ -172,7 +173,7 @@ public:
                     PlayHudFacade& hudLayerRef, Modes modesState)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef),
-          m_hudLayer(hudLayerRef), m_modes(modesState) {}
+          m_hudLayer(hudLayerRef), m_modes(std::move(modesState)) {}
     void startGameOver();
     PlayOutcome advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs);
 

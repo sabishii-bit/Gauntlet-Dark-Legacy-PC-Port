@@ -1,8 +1,9 @@
 #include "game/scenes/play/PlayRewindFacade.h"
 
-#include <algorithm>
 #include <chrono>
 #include <format>
+#include <memory>
+#include <string_view>
 
 #include "engine/core/Types.h"
 #include "engine/io/LocalRoster.h"
@@ -120,7 +121,7 @@ PlayRewindFacade::nativeLocalDigest(const LocalSnapshot& saved) {
     if (!canRestoreLocal(saved) || !registerNativeDigestResources()) {
         return std::nullopt;
     }
-    if (!m_party.registerSnapshot(saved.m_data->party, m_nativeDigestResources)) {
+    if (!PlayPartyFacade::registerSnapshot(saved.m_data->party, m_nativeDigestResources)) {
         return std::nullopt;
     }
     NativeStateDigest digest{m_nativeDigestResources.resources()};

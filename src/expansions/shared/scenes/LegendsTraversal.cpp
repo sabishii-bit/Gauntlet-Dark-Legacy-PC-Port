@@ -34,15 +34,15 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
 
     const bool n64 = std::ranges::any_of(
         map.objects, [](const auto& object) { return object.hasNativeDrawState; });
-    Vec3 low{sceneryStep::kPositionLimit};
-    Vec3 high{-sceneryStep::kPositionLimit};
+    Vec3 low{scenery_step::kPositionLimit};
+    Vec3 high{-scenery_step::kPositionLimit};
     for (const auto& source : map.collision) {
-        if (!sceneryStep::validPosition(source.normal) ||
+        if (!scenery_step::validPosition(source.normal) ||
             glm::length(source.normal) < kNormalEpsilon || source.owner < -1) {
             throw FormatError("Legends traversal: invalid collision normal or owner");
         }
         for (const auto& vertex : source.vertices) {
-            if (!sceneryStep::validPosition(vertex)) {
+            if (!scenery_step::validPosition(vertex)) {
                 throw FormatError("Legends traversal: invalid collision vertex");
             }
         }
@@ -112,7 +112,7 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
     f32 facing = 0;
     bool authored = false;
     const auto stand = [&](const formats::LegendsMapStart& marker) {
-        if (!sceneryStep::validPosition(marker.position) || !std::isfinite(marker.facingRadians)) {
+        if (!scenery_step::validPosition(marker.position) || !std::isfinite(marker.facingRadians)) {
             throw FormatError("Legends traversal: invalid start marker");
         }
         if (const auto point = standingPoint(marker.position)) {
@@ -160,7 +160,7 @@ void LegendsTraversal::step(const MoveInput& input, f32 cameraYaw, f32 seconds,
     }
     MoveInput move = input;
     const bool aiming =
-        aim && sceneryStep::validPosition(*aim) && glm::length(*aim) > kNormalEpsilon;
+        aim && scenery_step::validPosition(*aim) && glm::length(*aim) > kNormalEpsilon;
     if (aiming) {
         const Vec3 target = m_actor.position() + *aim;
         m_actor.faceToward(target);
@@ -185,7 +185,7 @@ void LegendsTraversal::step(const MoveInput& input, f32 cameraYaw, f32 seconds,
         m_actor.update({}, cameraYaw, seconds, &m_collision, 1.0f, true);
     }
     m_actor.fall(seconds, m_collision);
-    if (!sceneryStep::validPosition(m_actor.position()) ||
+    if (!scenery_step::validPosition(m_actor.position()) ||
         m_actor.position().y < m_collision.lowest() - kLostMargin) {
         m_actor.place(m_start);
         m_actor.settle(m_collision);
@@ -194,6 +194,6 @@ void LegendsTraversal::step(const MoveInput& input, f32 cameraYaw, f32 seconds,
 
 bool LegendsTraversal::correctSceneryStep(const PlayerActor& before, const Vec3& correctedPosition,
                                           f32 seconds) {
-    return sceneryStep::apply(m_actor, before, m_collision, correctedPosition, seconds);
+    return scenery_step::apply(m_actor, before, m_collision, correctedPosition, seconds);
 }
 }

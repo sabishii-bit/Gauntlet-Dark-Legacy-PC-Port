@@ -45,7 +45,7 @@ TEST_CASE("The exit sees party indices while stillness and saves follow seat num
 TEST_CASE("Party history rejects snapshots with an incompatible roster", "[play-parts]") {
     PlaySessionContext session;
     PlayPartyFacade party(session);
-    TowerCeremonies ceremonies;
+    const TowerCeremonies ceremonies{};
     PlayPartyFacade::Memento saved;
     party.saveLocal(saved);
     REQUIRE(party.admits(saved, ceremonies));
