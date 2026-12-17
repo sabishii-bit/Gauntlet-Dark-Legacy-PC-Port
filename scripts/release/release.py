@@ -399,10 +399,10 @@ def build_launcher_programs():
             launcher.RELEASE_PROGRAMS / launcher.HEADLESS_PROGRAM)
 
 
-def stripped_game(executable, staging, debug, release_version):
+def stripped_game(executable, staging, debug_name, release_version):
     stripped = staging / "stripped" / executable.name
     stripped.parent.mkdir()
-    debug.parent.mkdir(parents=True, exist_ok=True)
+    debug = staging / debug_name
     subprocess.run(["objcopy", "--only-keep-debug", "--compress-debug-sections=zlib",
                     str(executable), str(debug)], check=True)
     subprocess.run(["strip", "--strip-debug", "-o", str(stripped), str(executable)], check=True)
@@ -411,7 +411,7 @@ def stripped_game(executable, staging, debug, release_version):
     listing = subprocess.check_output(["readelf", "-S", "-W", str(stripped)], text=True)
     if ".debug_" in listing:
         raise ValueError(f"The stripped game still carries debug sections: {stripped}")
-    return stripped
+    return stripped, debug
 
 
 def require_launcher_imports(window):
@@ -474,7 +474,7 @@ def build_release(args):
             ["git", "ls-files", "data"], cwd=ROOT, text=True).splitlines())
         files = public_game_files(binary, executable, staging, tracked_data)
         if debug is not None:
-            stripped = stripped_game(executable, staging, debug, release_version)
+            stripped, staged_debug = stripped_game(executable, staging, debug.name, release_version)
             files = [(stripped if name == executable.name else source, name) for source, name in files]
         files.extend(licenses(binary, staging))
         files.extend(compiler_runtime_files())
@@ -508,6 +508,10 @@ def build_release(args):
         listed = "".join(f"{digest(path)}  {path.name}\n" for path in (launcher_output, licences_output))
         with list_output.open("xb") as stream:
             stream.write(listed.encode("ascii"))
+        if debug is not None:
+            debug.parent.mkdir(parents=True, exist_ok=True)
+            with staged_debug.open("rb") as source, debug.open("xb") as target:
+                shutil.copyfileobj(source, target)
     print(f"Ready: {launcher_output}")
 
 

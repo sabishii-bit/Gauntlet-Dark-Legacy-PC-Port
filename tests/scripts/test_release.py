@@ -453,6 +453,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.debug_output = self.root / "out" / "debug"
         self.calls = []
         self.windows_checked = []
+        self.window_check_fails = False
 
     def system(self, windows):
         return payload.WINDOWS_PLATFORM if windows else payload.LINUX_PLATFORM
@@ -487,6 +488,8 @@ class ReleaseBuildTests(unittest.TestCase):
             self.assertTrue(os.access(program, os.X_OK))
             if os.name != "nt":
                 self.assertEqual(stat.S_IMODE(os.stat(program).st_mode), payload.LAUNCHER_MODE)
+            if self.window_check_fails:
+                raise subprocess.CalledProcessError(1, command)
             self.windows_checked.append(program.name)
         else:
             raise AssertionError(f"unexpected command: {command}")
@@ -606,7 +609,10 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertLess(objcopy, strip)
         self.assertLess(strip, checked)
         self.assertEqual(stripped.name, "gauntlet")
-        self.assertEqual(self.calls[objcopy][-2:], [str(self.game), str(debug)])
+        self.assertEqual(self.calls[objcopy][-2], str(self.game))
+        staged_debug = Path(self.calls[objcopy][-1])
+        self.assertEqual(staged_debug.name, debug.name)
+        self.assertNotIn(self.debug_output, staged_debug.parents)
         window_check = next(command for command in self.calls if "--check-window" in command)
         self.assertEqual(window_check[:2], ["xvfb-run", "-a"])
 
@@ -622,6 +628,18 @@ class ReleaseBuildTests(unittest.TestCase):
                         self.build(windows)
                     self.devenv_run.assert_not_called()
                     existing.unlink()
+
+    def test_a_failed_linux_build_leaves_no_output_and_no_debug_information_behind(self):
+        self.window_check_fails = True
+        with self.assertRaisesRegex(RuntimeError, "window self-check"):
+            self.build(windows=False)
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertFalse(self.debug_output.exists() and any(self.debug_output.iterdir()))
+        self.window_check_fails = False
+        self.build(windows=False)
+        self.assert_checksum_list(False)
+        self.assertEqual((self.debug_output / f"gauntlet-{BETA}-linux-x64.debug").read_bytes(),
+                         b"debug information")
 
     def test_debug_information_never_lands_in_the_published_folder(self):
         for debug_output in (self.output, self.output / "debug"):
