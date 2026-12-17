@@ -838,7 +838,19 @@ fn only_an_inherited_regular_file_is_taken() {
     let (reader, writer) = io::pipe().unwrap();
     let error = inherited_launcher_file(reader.as_raw_fd()).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
-    drop((reader, writer));
+    let folder = tempfile::tempdir().unwrap();
+    for handed in [
+        File::from(std::os::fd::OwnedFd::from(reader)),
+        File::open(folder.path()).unwrap(),
+    ] {
+        let inherited = platform::inheritable_duplicate(&handed).unwrap();
+        assert!(!platform::is_close_on_exec(inherited.as_raw_fd()).unwrap());
+        let error = inherited_launcher_file(inherited.as_raw_fd()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+        assert_eq!(error.to_string(), "the descriptor is not a regular file's");
+        assert!(platform::is_close_on_exec(inherited.as_raw_fd()).unwrap());
+    }
+    drop(writer);
     let launcher = Launcher::new();
     let own = File::open(&launcher.path).unwrap();
     let descriptor = platform::inheritable_duplicate(&own).unwrap().into_raw_fd();

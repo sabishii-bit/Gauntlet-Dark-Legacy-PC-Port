@@ -515,12 +515,6 @@ pub(crate) fn inheritable_duplicate(file: &File) -> io::Result<OwnedFd> {
 pub(crate) fn adopt_descriptor(descriptor: c_int) -> io::Result<File> {
     let mut stat: libc::stat = unsafe { std::mem::zeroed() };
     checked(unsafe { libc::fstat(descriptor, &mut stat) })?;
-    if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "the descriptor is not a regular file's",
-        ));
-    }
     let flags = checked(unsafe { libc::fcntl(descriptor, libc::F_GETFD) })?;
     if flags & libc::FD_CLOEXEC != 0 {
         return Err(io::Error::new(
@@ -529,6 +523,12 @@ pub(crate) fn adopt_descriptor(descriptor: c_int) -> io::Result<File> {
         ));
     }
     checked(unsafe { libc::fcntl(descriptor, libc::F_SETFD, flags | libc::FD_CLOEXEC) })?;
+    if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the descriptor is not a regular file's",
+        ));
+    }
     Ok(unsafe { File::from_raw_fd(descriptor) })
 }
 
