@@ -81,11 +81,20 @@ def changelog_folder(version):
     return ROOT / "docs" / "changelog" / channel[0].lower()
 
 
+def changelog_file(version, suffix):
+    folder = changelog_folder(version)
+    name = f"{version}{suffix}"
+    for found in sorted((ROOT / "docs" / "changelog").rglob(name)):
+        if str(found.parent) != str(folder):
+            raise ValueError(f"Changelog file {found} is outside its channel folder {folder}")
+    return folder / name
+
+
 def changelog(tag):
     """Every new release must carry reviewed notes for exactly its version."""
     if not tag.startswith("v") or version_order(tag) is None:
         raise ValueError("A changelog requires a semantic version tag")
-    path = changelog_folder(tag[1:]) / f"{tag[1:]}.md"
+    path = changelog_file(tag[1:], ".md")
     try:
         notes = path.read_text(encoding="utf-8").strip()
     except FileNotFoundError as error:
@@ -168,7 +177,7 @@ def check_publication():
 
 def publication_is_prerelease(tag):
     """An optional version-bound policy separates GitHub status from the build version."""
-    path = changelog_folder(tag[1:]) / f"{tag[1:]}.release.json"
+    path = changelog_file(tag[1:], ".release.json")
     if not path.exists():
         return is_prerelease(tag)
     policy = json.loads(path.read_text(encoding="utf-8"))

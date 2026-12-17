@@ -230,6 +230,50 @@ class PublishReleaseTests(unittest.TestCase):
         with self.refused("no release channel"):
             publication_is_prerelease(tag)
 
+    def test_a_changelog_or_policy_outside_its_channel_folder_is_refused(self):
+        folders = self.root / "docs" / "changelog"
+        policy = json.dumps({"version": self.version, "prerelease": False})
+        for stray in (folders / f"{self.version}.release.json",
+                      folders / "alpha" / f"{self.version}.release.json",
+                      folders / "beta" / "old" / f"{self.version}.release.json"):
+            with self.subTest(stray=stray):
+                stray.parent.mkdir(exist_ok=True)
+                stray.write_text(policy, encoding="utf-8")
+                with self.refused("outside its channel folder"):
+                    publication_is_prerelease(self.tag)
+                stray.unlink()
+        for stray in (folders / f"{self.version}.md", folders / "alpha" / f"{self.version}.md"):
+            with self.subTest(stray=stray):
+                stray.write_text(self.notes, encoding="utf-8")
+                with self.refused("outside its channel folder"):
+                    changelog(self.tag)
+                stray.unlink()
+        self.assertEqual(changelog(self.tag), self.notes.strip())
+        self.assertTrue(publication_is_prerelease(self.tag))
+
+    def test_a_channel_folder_named_in_another_letter_case_is_refused(self):
+        self.notes_path.with_suffix(".release.json").write_text(
+            json.dumps({"version": self.version, "prerelease": False}), encoding="utf-8")
+        self.notes_path.parent.rename(self.notes_path.parent.with_name("Beta"))
+        with self.refused("outside its channel folder"):
+            changelog(self.tag)
+        with self.refused("outside its channel folder"):
+            publication_is_prerelease(self.tag)
+
+    def test_a_policy_outside_its_channel_folder_blocks_preflight_before_remote_operations(self):
+        (self.root / "docs" / "changelog" / f"{self.version}.release.json").write_text(
+            json.dumps({"version": self.version, "prerelease": False}), encoding="utf-8")
+        with mock.patch.dict(os.environ, {
+                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
+                "RELEASE_TAG": self.tag}), mock.patch(
+                "publish_release.validate_tag", return_value=self.tag), mock.patch(
+                "publish_release.subprocess.check_output") as query, mock.patch(
+                "publish_release.subprocess.run") as publish:
+            with self.refused("outside its channel folder"):
+                publish_main(["--check"])
+            query.assert_not_called()
+            publish.assert_not_called()
+
     def test_all_checked_in_changelogs_follow_the_same_structure(self):
         folders = ROOT / "docs" / "changelog"
         self.assertEqual(sorted(path.name for path in folders.iterdir() if not path.is_dir()), [])
