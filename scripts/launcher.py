@@ -13,6 +13,7 @@
     python scripts/launcher.py check-folder <folder> [--json] [--release]   # judged for an install
     python scripts/launcher.py parity <arguments for launcher_parity.py, such as --verify>
     python scripts/launcher.py package [--tests]   # a launcher file that installs this tree's game
+    python scripts/launcher.py check-entry [--noexec DIR] [--container IMAGE] [--keep]
 
 Cargo runs from src/launcher, so its rust-toolchain.toml and .cargo/config.toml apply, with its
 home in build/cargo-home (shared with the netplay crate) and its target directory in
@@ -80,6 +81,7 @@ Previews use temporary per-user folders; the list opens no window.
 """
 
 import argparse
+import errno
 import json
 import os
 import pathlib
@@ -89,8 +91,9 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
-from typing import Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import devenv  # noqa: E402  the path above makes it importable
@@ -129,6 +132,45 @@ PACKAGE_NEXT_STEP = (
     "Run it, choose a folder and your USA GameCube disc image (.iso, .gcm or .ciso), and install. "
     "The N64 (.z64, .n64 or .v64) and Dreamcast (.cue or .gdi) Legends dumps are optional, on "
     "the same page or later.")
+CHECK_ENTRY = TARGET / "check-entry"
+ENTRY_COMMIT = "check-entry"
+ENTRY_EXECUTABLE = "gauntlet"
+ENTRY_RUNTIME_FILES = {"portable.flag": b"", "data/config.json": b"{}",
+                       "data/text/en.json": b"{}", "shaders/test.spv": b"shader"}
+ENTRY_RUN_TIMEOUT = 180
+ENTRY_CASE_TIMEOUT = 120
+ENTRY_PULL_TIMEOUT = 600
+TEXT_BUSY_WINDOW = 2.0
+TEXT_BUSY_INTERVAL = 0.05
+TAMPERED_AT = 4096
+TAMPER_MASK = 0xFF
+TAIL_LINES = 40
+PRIVATE_MODE = 0o700
+PROGRAM_MODE = 0o755
+SHARED_MEMORY = pathlib.Path("/dev/shm")
+XDG_CACHE_HOME = "XDG_CACHE_HOME"
+XDG_STATE_HOME = "XDG_STATE_HOME"
+XDG_RUNTIME_DIR = "XDG_RUNTIME_DIR"
+XDG_HOMES = {XDG_CACHE_HOME: "cache", XDG_STATE_HOME: "state", "XDG_DATA_HOME": "data",
+             "XDG_CONFIG_HOME": "config"}
+DISPLAY_VARIABLES = ("DISPLAY", "WAYLAND_DISPLAY")
+VIRTUAL_DISPLAY = ["xvfb-run", "-a"]
+IDENTIFIER_FILE = WORKSPACE / "desktop" / "tauri.conf.json"
+STRINGS_FILE = WORKSPACE / "ui" / "strings" / "en.json"
+NO_DISPLAY_TITLE = "native.entry.noDisplay.title"
+INSTALLED_LAUNCHER = "GauntletDarkLegacy-Launcher"
+INSTALLATION_STATE = ".gdl-launcher"
+COPY_FOLDER = "bin"
+ENTRY_LOG = ("logs", "entry.log")
+LOG_SUFFIX = ".log"
+WEBKIT_PACKAGE = "libwebkit2gtk-4.1-0"
+WEBKIT_LIBRARY = "libwebkit2gtk-4.1.so.0"
+TERMINAL_PREFIX = "gdl-launcher: "
+MISUSE_PREFIX = "start refused: windowArgs: "
+CONTAINER_FOLDER = "/in"
+CONTAINER_DISPLAY = ":99"
+CONTAINER_USER = "ubuntu"
+CONTAINER_ROOT = "root"
 
 # A semantic version as semver.org gives it, build metadata included; ASCII digits alone.
 _NUMBER = r"(?:0|[1-9][0-9]*)"
@@ -429,6 +471,311 @@ def package_launcher(tests: bool) -> int:
     return 0
 
 
+class EntryCheckFailure(Exception):
+    def __init__(self, message: str, *files: pathlib.Path) -> None:
+        super().__init__(message)
+        self.files = files
+
+
+def entry_tools():
+    release_tools()
+    import entry_file
+    return entry_file
+
+
+def logged_events(log: pathlib.Path) -> List[Tuple[str, Dict[str, str]]]:
+    try:
+        return entry_tools().entry_events(log.read_text(encoding="utf-8")) if log.exists() else []
+    except ValueError as error:
+        raise EntryCheckFailure(str(error), log) from None
+
+
+def text_busy_retried(start: Callable[[], subprocess.CompletedProcess]
+                      ) -> subprocess.CompletedProcess:
+    deadline = time.monotonic() + TEXT_BUSY_WINDOW
+    while True:
+        try:
+            return start()
+        except OSError as error:
+            if error.errno != errno.ETXTBSY or time.monotonic() >= deadline:
+                raise
+        time.sleep(TEXT_BUSY_INTERVAL)
+
+
+def entry_output(command: List[str]) -> subprocess.CompletedProcess:
+    return text_busy_retried(lambda: subprocess.run(
+        command, capture_output=True, encoding="utf-8", errors="replace",
+        timeout=ENTRY_CASE_TIMEOUT, check=False))
+
+
+def expect_output(program: pathlib.Path, args: List[str], lines: List[str]) -> None:
+    completed = entry_output([str(program), *args])
+    if completed.returncode != 0 or completed.stdout.splitlines() != lines:
+        raise EntryCheckFailure(f"{program.name} {' '.join(args)} exited "
+                                f"{completed.returncode}, printing {completed.stdout!r} and "
+                                f"{completed.stderr!r}, not {lines}")
+
+
+def entry_pass_zero(member: pathlib.Path, version: str) -> None:
+    expect_output(member, ["--version"], [version])
+    expect_output(member, ["--check-payload"],
+                  [f"Verified {version} ({entry_tools().ENTRY_SYSTEM})", "Features: none"])
+
+
+def entry_runtime(folder: pathlib.Path, headless: pathlib.Path, version: str) -> pathlib.Path:
+    tools = release_tools()
+    files = [(headless, ENTRY_EXECUTABLE)]
+    for name, data in {"VERSION": f"{version}\n".encode(), **ENTRY_RUNTIME_FILES}.items():
+        source = folder / "runtime" / name
+        source.parent.mkdir(parents=True, exist_ok=True)
+        source.write_bytes(data)
+        files.append((source, name))
+    runtime = folder / tools.payload.RUNTIME_SECTION
+    tools.release.make_payload(runtime, files, version, ENTRY_COMMIT, entry_tools().ENTRY_SYSTEM,
+                               ENTRY_EXECUTABLE)
+    return runtime
+
+
+def mounted_noexec(folder: pathlib.Path) -> bool:
+    try:
+        return folder.is_dir() and bool(os.statvfs(folder).f_flag & os.ST_NOEXEC)
+    except OSError:
+        return False
+
+
+def entry_display(env: Dict[str, str]) -> List[str]:
+    return [] if any(env.get(name) for name in DISPLAY_VARIABLES) else list(VIRTUAL_DISPLAY)
+
+
+def entry_environment(homes: pathlib.Path, chosen: Optional[Dict[str, str]] = None
+                      ) -> Dict[str, str]:
+    env = dict(os.environ)
+    for variable, name in XDG_HOMES.items():
+        folder = homes / name
+        folder.mkdir(mode=PRIVATE_MODE, parents=True, exist_ok=True)
+        env[variable] = str(folder)
+    env.update(chosen or {})
+    return env
+
+
+def entry_log(env: Dict[str, str], identifier: str) -> pathlib.Path:
+    return pathlib.Path(env[XDG_STATE_HOME], identifier, *ENTRY_LOG)
+
+
+def entry_window_run(program: pathlib.Path, env: Dict[str, str], identifier: str, report: str,
+                     wanted: Sequence[Tuple[str, Dict[str, object]]]) -> None:
+    log = entry_log(env, identifier)
+    written = CHECK_ENTRY / "reports" / report
+    before = len(logged_events(log))
+    command = [*entry_display(os.environ), str(program), "--check-window", "--diagnostic-log",
+               str(written)]
+    code = run(command, env, timeout=ENTRY_RUN_TIMEOUT, cwd=CHECK_ENTRY)
+    if code != 0:
+        raise EntryCheckFailure(f"{' '.join(command)} exited {code}", log, written)
+    missing = entry_tools().unmatched_event(logged_events(log)[before:], wanted)
+    if missing is not None:
+        raise EntryCheckFailure(f"{' '.join(command)}: {missing}", log, written)
+
+
+def placed_copy(placement: str, copy: pathlib.Path) -> List[Tuple[str, Dict[str, object]]]:
+    return [(placement, {"path": str(copy)}), ("probe", {"exit": "0"}),
+            ("exec", {"copy": str(copy)})]
+
+
+def tamper(copy: pathlib.Path) -> None:
+    with open(copy, "r+b") as stream:
+        stream.seek(TAMPERED_AT)
+        byte = stream.read(1)
+        if not byte:
+            raise EntryCheckFailure(f"the window copy {copy} ends before byte {TAMPERED_AT}")
+        stream.seek(TAMPERED_AT)
+        stream.write(bytes([byte[0] ^ TAMPER_MASK]))
+
+
+def expect_window_copy(copy: pathlib.Path, digest: str) -> None:
+    if not copy.is_file() or entry_tools().file_digest(copy) != digest:
+        raise EntryCheckFailure(f"the window copy {copy} does not hold the release window")
+
+
+def entry_pass_a(member: pathlib.Path, digest: str, identifier: str, version: str) -> None:
+    env = entry_environment(CHECK_ENTRY / "xdg a")
+    copy = pathlib.Path(env[XDG_CACHE_HOME], identifier, COPY_FOLDER, digest)
+    runs = (("copy written", None), ("copy reused", None), ("copy replaced", tamper))
+    for number, (placement, change) in enumerate(runs, 1):
+        if change is not None:
+            change(copy)
+        entry_window_run(member, env, identifier, f"a{number}{LOG_SUFFIX}",
+                         placed_copy(placement, copy))
+        expect_window_copy(copy, digest)
+    installation = CHECK_ENTRY / "install"
+    (installation / INSTALLATION_STATE).mkdir(parents=True)
+    installed = installation / INSTALLED_LAUNCHER
+    shutil.copyfile(member, installed)
+    os.chmod(installed, PROGRAM_MODE)
+    expect_output(installed, ["--version"], [version])
+    copy = pathlib.Path(os.path.realpath(installation), INSTALLATION_STATE, COPY_FOLDER, digest)
+    entry_window_run(installed, env, identifier, f"a4{LOG_SUFFIX}",
+                     placed_copy("copy written", copy))
+    expect_window_copy(copy, digest)
+
+
+def entry_pass_b(member: pathlib.Path, shared: pathlib.Path, identifier: str) -> None:
+    scratch = pathlib.Path(tempfile.mkdtemp(prefix="gdl-check-entry-", dir=shared))
+    try:
+        cache, runtime = scratch / "cache", scratch / "run"
+        for folder in (cache, runtime):
+            folder.mkdir(mode=PRIVATE_MODE)
+        env = entry_environment(CHECK_ENTRY / "xdg-b", {XDG_CACHE_HOME: str(cache),
+                                                        XDG_RUNTIME_DIR: str(runtime)})
+        entry_window_run(member, env, identifier, f"b{LOG_SUFFIX}", [
+            ("skip", {"place": str(cache / identifier / COPY_FOLDER), "why": "noexec"}),
+            ("skip", {"place": str(runtime / identifier), "why": "noexec"}),
+            ("memfd", {"exec": ("flag", "retried")}),
+            ("probe", {"exit": "0"}),
+            ("exec", {"copy": "memfd"})])
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def docker_case(folder: pathlib.Path, member: str, image: str, user: str, display: bool,
+                args: Sequence[str]) -> List[str]:
+    return ["docker", "run", "--rm", "--init", "--network", "none", "-v",
+            f"{folder}:{CONTAINER_FOLDER}:ro", "--user", user,
+            *(["-e", f"DISPLAY={CONTAINER_DISPLAY}"] if display else []), image,
+            f"{CONTAINER_FOLDER}/{member}", *args]
+
+
+def terminal_values(stderr: str, key: str) -> Dict[str, str]:
+    for line in stderr.splitlines():
+        if line.startswith(f"{TERMINAL_PREFIX}{key}="):
+            return dict(word.split("=", 1) for word in line[len(TERMINAL_PREFIX):].split()
+                        if "=" in word)
+    return {}
+
+
+def refused_for(stderr: str, rule: str) -> bool:
+    return (terminal_values(stderr, "rule").get("rule") == rule
+            and terminal_values(stderr, "dialog").get("dialog") == "none")
+
+
+def webkit_named(stderr: str) -> bool:
+    return (refused_for(stderr, "webkitMissing")
+            and terminal_values(stderr, "rule").get("package") == WEBKIT_PACKAGE
+            and WEBKIT_LIBRARY in terminal_values(stderr, "missing").get("missing", "").split(","))
+
+
+def misused(stderr: str) -> bool:
+    return (any(line.startswith(MISUSE_PREFIX) for line in stderr.splitlines())
+            and "rule=" not in stderr)
+
+
+def entry_pass_c(folder: pathlib.Path, member: str, image: str, version: str) -> None:
+    if shutil.which("docker") is None:
+        raise EntryCheckFailure("docker not found, which --container needs")
+    pull = ["docker", "pull", image]
+    if (run(pull, dict(os.environ), timeout=ENTRY_PULL_TIMEOUT, cwd=None) != 0
+            and run(pull, dict(os.environ), timeout=ENTRY_PULL_TIMEOUT, cwd=None) != 0):
+        raise EntryCheckFailure(f"docker pull {image} failed twice")
+    title = json.loads(STRINGS_FILE.read_text(encoding="utf-8"))["strings"][NO_DISPLAY_TITLE]
+    verified = [f"Verified {version} ({entry_tools().ENTRY_SYSTEM})", "Features: none"]
+    cases = [
+        (CONTAINER_USER, False, ["--version"], 0, lambda out, err: out.splitlines() == [version]),
+        (CONTAINER_USER, False, ["--check-payload"], 0,
+         lambda out, err: out.splitlines() == verified),
+        (CONTAINER_USER, False, [], 1,
+         lambda out, err: refused_for(err, "noDisplay") and title in err),
+        (CONTAINER_USER, True, [], 1, lambda out, err: webkit_named(err)),
+        (CONTAINER_ROOT, True, [], 1,
+         lambda out, err: refused_for(err, "root") and "package=" not in err),
+        (CONTAINER_ROOT, False, ["--version"], 0, lambda out, err: out.splitlines() == [version]),
+        (CONTAINER_USER, False, ["--bogus"], 2, lambda out, err: misused(err)),
+    ]
+    for user, display, args, code, judged in cases:
+        command = docker_case(folder, member, image, user, display, args)
+        completed = entry_output(command)
+        if completed.returncode != code or not judged(completed.stdout, completed.stderr):
+            raise EntryCheckFailure(f"{' '.join(command)} exited {completed.returncode}, not "
+                                    f"{code}, printing {completed.stdout!r} and "
+                                    f"{completed.stderr!r}")
+
+
+def entry_member(version: str) -> str:
+    return f"{release_tools().NAME_PREFIX}-{version}-{entry_tools().ENTRY_SYSTEM}-launcher"
+
+
+def checked_entry(shared: Optional[pathlib.Path], container: Optional[str]) -> None:
+    tools = entry_tools()
+    version = VERSION_FILE.read_text(encoding="utf-8").strip()
+    identifier = json.loads(IDENTIFIER_FILE.read_text(encoding="utf-8"))["identifier"]
+    window = RELEASE_PROGRAMS / WINDOW_PACKAGE
+    headless = RELEASE_PROGRAMS / HEADLESS_PACKAGE
+    fresh_folder(CHECK_ENTRY)
+    (CHECK_ENTRY / "reports").mkdir()
+    runtime = entry_runtime(CHECK_ENTRY, headless, version)
+    member = CHECK_ENTRY / entry_member(version)
+    tools.assemble_entry_file(headless, window, runtime, member)
+    tools.check_entry_sections(member, version, window, runtime)
+    print(f"check-entry: {member}", flush=True)
+    entry_pass_zero(member, version)
+    entry_pass_a(member, tools.file_digest(window), identifier, version)
+    if shared is None:
+        print("pass B skipped: no noexec folder", flush=True)
+    else:
+        entry_pass_b(member, shared, identifier)
+    if container is not None:
+        entry_pass_c(CHECK_ENTRY, member.name, container, version)
+
+
+def print_tail(path: pathlib.Path) -> None:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as error:
+        print(f"{path}: {error}", file=sys.stderr)
+        return
+    print(f"{path}:", file=sys.stderr)
+    for line in lines[-TAIL_LINES:]:
+        print(f"  {line}", file=sys.stderr)
+
+
+def drop_programs(folder: pathlib.Path) -> None:
+    for top, _, names in os.walk(folder):
+        for name in names:
+            if not name.endswith(LOG_SUFFIX):
+                os.unlink(os.path.join(top, name))
+
+
+def check_entry(noexec: Optional[str], container: Optional[str], keep: bool) -> int:
+    if not sys.platform.startswith("linux"):
+        print("check-entry runs on Linux", file=sys.stderr)
+        return 2
+    shared = SHARED_MEMORY if mounted_noexec(SHARED_MEMORY) else None
+    if noexec is not None:
+        shared = pathlib.Path(absolute_as_typed(noexec))
+        if not mounted_noexec(shared):
+            print(f"check-entry: {shared} is not a folder mounted noexec", file=sys.stderr)
+            return 2
+    env = without_version_override(environment())
+    for name in (WINDOW_PACKAGE, HEADLESS_PACKAGE):
+        (command,) = plan("build", [name], release=True)
+        code = run(command, env)
+        if code != 0:
+            return code
+    try:
+        checked_entry(shared, container)
+    except EntryCheckFailure as failure:
+        print(f"check-entry: failed: {failure}", file=sys.stderr)
+        for path in failure.files:
+            print_tail(path)
+        return 1
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        print(f"check-entry: failed: {error}", file=sys.stderr)
+        return 1
+    if not keep:
+        drop_programs(CHECK_ENTRY)
+    print("check-entry: passed")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -486,6 +833,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                                                   "game into a launcher file that installs it")
     package.add_argument("--tests", action="store_true",
                          help="build the game's unit tests too, and run them")
+    entry_check = commands.add_parser("check-entry", help="assemble a Linux launcher file around "
+                                                          "the entry program and check it")
+    entry_check.add_argument("--noexec", metavar="DIR",
+                             help="a folder mounted noexec, for the memfd pass")
+    entry_check.add_argument("--container", metavar="IMAGE",
+                             help="a bare image, such as ubuntu:24.04, for the message pass")
+    entry_check.add_argument("--keep", action="store_true",
+                             help="keep the programs in the folder, not only the logs")
     # Listed for --help alone: every argument after the word goes to the gate unread, since
     # argparse would refuse the gate's options as ones it does not know.
     commands.add_parser("parity", add_help=False,
@@ -537,6 +892,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         return rehearsal_build()
     if args.command == "package":
         return package_launcher(args.tests)
+    if args.command == "check-entry":
+        return check_entry(args.noexec, args.container, args.keep)
     env = dict(os.environ) if gate else environment()
     if args.command == "check-window" and args.webview2_folder is not None:
         env = without_variable(env, WEBVIEW2_FOLDER_VARIABLE)
