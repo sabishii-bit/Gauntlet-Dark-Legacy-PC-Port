@@ -13,14 +13,15 @@ GauntletDarkLegacy-<VERSION>-<platform>-licenses.zip and the checksum list
 GauntletDarkLegacy-<VERSION>-<platform>.sha256 naming both; it writes no runtime zip. On Linux the
 game's debug information goes to --debug-output, outside the runtime.
 
-Bump VERSION, add docs/changelog/<VERSION>.md, commit, and push v<VERSION> to
-publish a GitHub release. Changelogs start with '# <VERSION>' and contain the
-reviewed changes for that release; publication uses them as its notes. A manual
+Bump VERSION, add docs/changelog/<channel>/<VERSION>.md, commit, and push v<VERSION>
+to publish a GitHub release; <channel> is the prerelease's leading letters (alpha,
+beta, rc) or stable. Changelogs start with '# <VERSION>' and contain the reviewed
+changes for that release; publication uses them as its notes. A manual
 Release workflow run builds downloadable artifacts without publishing a release.
 This also applies to manual runs on tags. Published/draft versions cannot be reused;
 new versions must increase, and release runs share one concurrency lock.
 SemVer prerelease suffixes mark GitHub prereleases by default. An optional
-docs/changelog/<VERSION>.release.json with matching "version" and boolean
+docs/changelog/<channel>/<VERSION>.release.json with matching "version" and boolean
 "prerelease" fields can override GitHub status without changing the build version.
 No disc image, native assets, extracted media, saves or personal settings are shipped.
 Linux targets x86-64 Ubuntu 24.04+ desktops; Vulkan 1.3 drivers remain prerequisites.
