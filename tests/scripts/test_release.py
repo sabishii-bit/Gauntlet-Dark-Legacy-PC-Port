@@ -383,12 +383,27 @@ class ReleaseTests(unittest.TestCase):
         allowed = ("kernel32.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "api-ms-win-crt-heap-l1-1-0.dll")
         with mock.patch("release.package.pe_imports", return_value=allowed):
             release.require_launcher_imports(self.root / "launcher.exe")
-        for refused in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "concrt140.dll",
-                        "ucrtbased.dll", "webview2loader.dll"):
+        for refused in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcr120.dll",
+                        "concrt140.dll", "vccorlib140.dll", "ucrtbased.dll", "webview2loader.dll"):
             with self.subTest(refused=refused), mock.patch(
                     "release.package.pe_imports", return_value=(*allowed, refused)):
                 with self.assertRaisesRegex(ValueError, refused):
                     release.require_launcher_imports(self.root / "launcher.exe")
+
+    def test_the_launcher_programs_come_from_the_release_profile_and_a_failed_build_stops_the_release(self):
+        import launcher
+        suffix = ".exe" if sys.platform == "win32" else ""
+        with mock.patch.object(launcher, "build_release_programs", return_value=0) as build:
+            window, headless = release.build_launcher_programs()
+        build.assert_called_once_with()
+        self.assertEqual((window, headless), (launcher.RELEASE_PROGRAMS / launcher.WINDOW_PROGRAM,
+                                              launcher.RELEASE_PROGRAMS / launcher.HEADLESS_PROGRAM))
+        self.assertEqual((window.name, headless.name),
+                         ("gdl-launcher" + suffix, "gdl-launcher-headless" + suffix))
+        self.assertEqual(window.parent, ROOT / "build/launcher/release")
+        with mock.patch.object(launcher, "build_release_programs", return_value=101):
+            with self.assertRaisesRegex(RuntimeError, "exit code 101"):
+                release.build_launcher_programs()
 
     def test_the_window_check_runs_under_xvfb_only_on_linux_without_a_display(self):
         program = self.root / "launcher"
