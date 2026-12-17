@@ -20,7 +20,7 @@ import time
 from release import ROOT, digest, validate_tag
 import launcher_file
 import payload
-from payload import is_prerelease, version_order
+from payload import SEMVER, is_prerelease, version_order
 
 RETAINED_RELEASES = 10
 ALPHA_TAGS = frozenset({
@@ -32,6 +32,7 @@ ALPHA_TAGS = frozenset({
     "v3.0.0-alpha.3", "v4.0.0-alpha.3"})
 ALPHA_ORDERS = frozenset(version_order(tag) for tag in ALPHA_TAGS)
 ALPHA_RUNTIME = re.compile(r"GauntletDarkLegacy-.*-runtime\.zip", re.IGNORECASE)
+CHANNEL = re.compile(r"[A-Za-z]+")
 MAX_LIST_LEN = 64 << 10
 LIST_LINE = re.compile(r"(?P<digest>[0-9a-f]{64})  (?P<name>[A-Za-z0-9._+-]{1,255})\r?\n")
 PROGRAM_MAGIC = {payload.WINDOWS_PLATFORM: payload.IMAGE_DOS_SIGNATURE,
@@ -67,11 +68,33 @@ def require_new_version(tag, existing_tags):
             raise ValueError(f"Release {tag} must be newer than existing release {existing}")
 
 
+def changelog_folder(version):
+    match = SEMVER.fullmatch(version)
+    if match is None:
+        raise ValueError(f"A changelog folder requires a semantic version, not {version!r}")
+    if match["prerelease"] is None:
+        return ROOT / "docs" / "changelog" / "stable"
+    channel = CHANNEL.match(match["prerelease"])
+    if channel is None:
+        raise ValueError(f"Version {version} has no release channel: its first prerelease "
+                         "identifier starts with no letter")
+    return ROOT / "docs" / "changelog" / channel[0].lower()
+
+
+def changelog_file(version, suffix):
+    folder = changelog_folder(version)
+    name = f"{version}{suffix}"
+    for found in sorted((ROOT / "docs" / "changelog").rglob(name)):
+        if str(found.parent) != str(folder):
+            raise ValueError(f"Changelog file {found} is outside its channel folder {folder}")
+    return folder / name
+
+
 def changelog(tag):
     """Every new release must carry reviewed notes for exactly its version."""
     if not tag.startswith("v") or version_order(tag) is None:
         raise ValueError("A changelog requires a semantic version tag")
-    path = ROOT / "docs" / "changelog" / f"{tag[1:]}.md"
+    path = changelog_file(tag[1:], ".md")
     try:
         notes = path.read_text(encoding="utf-8").strip()
     except FileNotFoundError as error:
@@ -154,7 +177,7 @@ def check_publication():
 
 def publication_is_prerelease(tag):
     """An optional version-bound policy separates GitHub status from the build version."""
-    path = ROOT / "docs" / "changelog" / f"{tag[1:]}.release.json"
+    path = changelog_file(tag[1:], ".release.json")
     if not path.exists():
         return is_prerelease(tag)
     policy = json.loads(path.read_text(encoding="utf-8"))

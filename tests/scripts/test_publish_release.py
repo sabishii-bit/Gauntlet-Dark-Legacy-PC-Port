@@ -20,7 +20,7 @@ import launcher_file
 import payload
 from payload import version_order
 from publish_release import (ALPHA_TAGS, CI_LAUNCHER_JOBS, RETAINED_RELEASES, changelog,
-                             check_publication, is_alpha, main as publish_main,
+                             changelog_folder, check_publication, is_alpha, main as publish_main,
                              publication_is_prerelease, prune_releases, require_green_ci,
                              require_new_version, retired_releases, validated_assets)
 import release
@@ -88,7 +88,7 @@ class PublishReleaseTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.notes = f"# {self.version}\n\n## Added\n\n## Fixed\n\n- A reviewed gameplay fix.\n"
-        self.notes_path = self.root / "docs" / "changelog" / f"{self.version}.md"
+        self.notes_path = self.root / "docs" / "changelog" / "beta" / f"{self.version}.md"
         self.notes_path.parent.mkdir(parents=True)
         self.notes_path.write_text(self.notes, encoding="utf-8")
         self.assets = self.root / "release-assets"
@@ -210,19 +210,89 @@ class PublishReleaseTests(unittest.TestCase):
         with mock.patch("publish_release.ROOT", ROOT):
             self.assertTrue(changelog(tag).startswith(f"# {tag[1:]}\n"))
 
+    def test_the_changelog_folder_is_named_by_the_versions_channel(self):
+        folders = self.root / "docs" / "changelog"
+        for version, channel in (("1.0.0-alpha.3", "alpha"), ("1.0.0-beta", "beta"),
+                                 ("1.0.0-rc.1", "rc"), ("1.0.0", "stable"),
+                                 ("1.0.0+build.2", "stable"), ("1.0.0-Beta.2", "beta"),
+                                 ("1.0.0-alpha3.x", "alpha")):
+            with self.subTest(version=version):
+                self.assertEqual(changelog_folder(version).relative_to(folders).as_posix(), channel)
+        for version in ("1.0.0-1", "1.0.0-0.alpha", "1.0.0--beta", "v1.0.0-beta", "main",
+                        "../1.0.0"):
+            with self.subTest(version=version), self.refused("changelog folder|no release channel"):
+                changelog_folder(version)
+
+    def test_a_version_without_a_channel_has_no_changelog_or_policy(self):
+        tag = "v1.0.0-1"
+        with self.refused("no release channel"):
+            changelog(tag)
+        with self.refused("no release channel"):
+            publication_is_prerelease(tag)
+
+    def test_a_changelog_or_policy_outside_its_channel_folder_is_refused(self):
+        folders = self.root / "docs" / "changelog"
+        policy = json.dumps({"version": self.version, "prerelease": False})
+        for stray in (folders / f"{self.version}.release.json",
+                      folders / "alpha" / f"{self.version}.release.json",
+                      folders / "beta" / "old" / f"{self.version}.release.json"):
+            with self.subTest(stray=stray):
+                stray.parent.mkdir(exist_ok=True)
+                stray.write_text(policy, encoding="utf-8")
+                with self.refused("outside its channel folder"):
+                    publication_is_prerelease(self.tag)
+                stray.unlink()
+        for stray in (folders / f"{self.version}.md", folders / "alpha" / f"{self.version}.md"):
+            with self.subTest(stray=stray):
+                stray.write_text(self.notes, encoding="utf-8")
+                with self.refused("outside its channel folder"):
+                    changelog(self.tag)
+                stray.unlink()
+        self.assertEqual(changelog(self.tag), self.notes.strip())
+        self.assertTrue(publication_is_prerelease(self.tag))
+
+    def test_a_channel_folder_named_in_another_letter_case_is_refused(self):
+        self.notes_path.with_suffix(".release.json").write_text(
+            json.dumps({"version": self.version, "prerelease": False}), encoding="utf-8")
+        self.notes_path.parent.rename(self.notes_path.parent.with_name("Beta"))
+        with self.refused("outside its channel folder"):
+            changelog(self.tag)
+        with self.refused("outside its channel folder"):
+            publication_is_prerelease(self.tag)
+
+    def test_a_policy_outside_its_channel_folder_blocks_preflight_before_remote_operations(self):
+        (self.root / "docs" / "changelog" / f"{self.version}.release.json").write_text(
+            json.dumps({"version": self.version, "prerelease": False}), encoding="utf-8")
+        with mock.patch.dict(os.environ, {
+                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
+                "RELEASE_TAG": self.tag}), mock.patch(
+                "publish_release.validate_tag", return_value=self.tag), mock.patch(
+                "publish_release.subprocess.check_output") as query, mock.patch(
+                "publish_release.subprocess.run") as publish:
+            with self.refused("outside its channel folder"):
+                publish_main(["--check"])
+            query.assert_not_called()
+            publish.assert_not_called()
+
     def test_all_checked_in_changelogs_follow_the_same_structure(self):
+        folders = ROOT / "docs" / "changelog"
+        self.assertEqual(sorted(path.name for path in folders.iterdir() if not path.is_dir()), [])
+        notes = sorted(folders.glob("**/*.md"))
+        self.assertTrue(notes)
         with mock.patch("publish_release.ROOT", ROOT):
-            for path in (ROOT / "docs/changelog").glob("*.md"):
+            for path in notes:
                 with self.subTest(version=path.stem):
+                    self.assertEqual(path.parent.as_posix(), changelog_folder(path.stem).as_posix())
                     self.assertTrue(changelog(f"v{path.stem}").startswith(f"# {path.stem}\n"))
 
     def test_every_checked_in_release_policy_is_valid_and_has_its_notes(self):
-        policies = sorted((ROOT / "docs/changelog").glob("*.release.json"))
+        policies = sorted((ROOT / "docs" / "changelog").glob("**/*.release.json"))
         self.assertTrue(policies)
         with mock.patch("publish_release.ROOT", ROOT):
             for path in policies:
                 version = path.name[:-len(".release.json")]
                 with self.subTest(version=version):
+                    self.assertEqual(path.parent.as_posix(), changelog_folder(version).as_posix())
                     self.assertIsInstance(publication_is_prerelease(f"v{version}"), bool)
                     self.assertTrue((path.parent / f"{version}.md").is_file())
 
@@ -445,11 +515,14 @@ class PublishReleaseTests(unittest.TestCase):
             publish.assert_not_called()
 
     def test_publication_classifies_stable_and_prerelease_from_semver(self):
-        for tag, prerelease in (("v1.0.0-alpha.1", True), ("v1.0.0-beta.1", True),
-                                ("v1.0.0-rc.1", True), ("v1.0.0", False),
-                                ("v1.0.0+build-tag", False)):
-            (self.notes_path.parent / f"{tag[1:]}.md").write_text(
-                f"# {tag[1:]}\n\n## Added\n\n## Fixed\n\n- Reviewed changes.\n", encoding="utf-8")
+        for tag, channel, prerelease in (("v1.0.0-alpha.1", "alpha", True),
+                                         ("v1.0.0-beta.1", "beta", True),
+                                         ("v1.0.0-rc.1", "rc", True), ("v1.0.0", "stable", False),
+                                         ("v1.0.0+build-tag", "stable", False)):
+            notes = self.root / "docs" / "changelog" / channel / f"{tag[1:]}.md"
+            notes.parent.mkdir(exist_ok=True)
+            notes.write_text(f"# {tag[1:]}\n\n## Added\n\n## Fixed\n\n- Reviewed changes.\n",
+                             encoding="utf-8")
             with self.subTest(tag=tag), mock.patch("publish_release.check_publication", return_value=tag), mock.patch(
                     "publish_release.validated_assets", return_value=[self.root / "launcher.exe"]), mock.patch(
                     "publish_release.subprocess.check_output", return_value=f"{tag}\tfalse\n"), mock.patch(

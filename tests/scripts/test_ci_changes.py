@@ -14,7 +14,7 @@ import ci_changes
 
 class ClassificationTests(unittest.TestCase):
     def test_documents_never_count_as_code(self):
-        for path in ("README.md", "docs/changelog/1.3.4-alpha.3.md", "docs/notes.txt", "LICENSE",
+        for path in ("README.md", "docs/changelog/alpha/1.3.3-alpha.3.md", "docs/notes.txt", "LICENSE",
                      "LICENSE-THIRD-PARTY", ".gitignore", "CONTRIBUTING.md"):
             with self.subTest(path=path):
                 self.assertTrue(ci_changes.is_document(path))
