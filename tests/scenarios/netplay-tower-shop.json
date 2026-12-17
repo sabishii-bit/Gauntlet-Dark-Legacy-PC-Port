@@ -1,0 +1,23 @@
+{
+  "screen": "tower",
+  "party": [
+    {
+      "player": 0,
+      "class": "KNI",
+      "color": "GRE",
+      "name": "HOST",
+      "level": 10,
+      "gold": 25000,
+      "keys": 3,
+      "potions": [1, 2, 3],
+      "powerups": [
+        {"kind": 5, "flags": 1, "strength": 90, "active": false},
+        {"kind": 6, "flags": 131072, "active": false},
+        {"kind": 9, "flags": 1, "strength": 60, "active": false}
+      ]
+    }
+  ],
+  "position": [3.0, 2.0, -20.0],
+  "yaw": 0.0,
+  "welcome": false
+}

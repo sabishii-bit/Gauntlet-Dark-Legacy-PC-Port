@@ -4,6 +4,7 @@
     python scripts/netplay/netplay_scene.py
     python scripts/netplay/netplay_scene.py --scenario level-g1 --build
     python scripts/netplay/netplay_scene.py --seconds 45
+    python scripts/netplay/netplay_scene.py --scenario netplay-tower-shop --host-players 2
 
 Both peers run the actual gameplay scene from the same agreed inputs at 60 Hz.
 The native campaign owns travel, secret returns and the post-level tally/shop.
@@ -11,8 +12,12 @@ Add --internet to enable public relay connectivity; a same-machine run does not
 establish Internet latency or cross-router compatibility.
 The host accepts keyboard/controller input; the guest uses keyboard/mouse only
 so one controller cannot drive both windows. Click a window to steer its player.
-Start/Enter opens a local menu; simulation continues for everyone. Escape exits.
-Settings and unsaved test characters are isolated under build/netplay/scene-*.
+With --host-players 2 the host seats a second character: the first plays on the
+first controller and the second on the keyboard.
+Start on a controller or Escape opens the Tower Menu (the Game Menu in a level) over
+a window while the game continues for everyone; its Leave Game closes that window,
+and Escape exits once the online game has ended. Settings and test characters'
+saves are isolated under build/netplay/scene-*.
 """
 
 from __future__ import annotations
@@ -83,21 +88,54 @@ def asset_digest(root: pathlib.Path) -> str:
     return digest.hexdigest()
 
 
-def test_scenario(source: dict, guest: bool) -> dict:
+HOST_PLAYER_CHOICES = (1, 2)
+COLOR_CODES = ("YEL", "BLU", "RED", "GRE")
+SECOND_HOST_CLASSES = ("WIZ", "ARC", "VAL", "WAR")
+SECOND_HOST_NAME = "HOST2"
+
+
+def guest_color(color: str) -> str:
+    return "BLU" if color != "BLU" else "RED"
+
+
+def test_scenario(source: dict, guest: bool, host_players: int = 1) -> dict:
     if source.get("screen", "tower") != "tower" or len(source.get("party", [])) != 1:
         raise ValueError("Choose a gameplay scenario containing exactly one local character")
+    if host_players not in HOST_PLAYER_CHOICES:
+        raise ValueError("The host seats one or two local characters")
     result = copy.deepcopy(source)
     result["welcome"] = False
     member = result["party"][0]
     member.pop("slot", None)
     member["player"] = 0  # physical input slot; OnlineParty maps this to the room seat
     member["name"] = "GUEST" if guest else "HOST"
+    color = str(member.get("color", COLOR_CODES[0])).upper()
     if guest:
-        member["color"] = "BLU" if member.get("color") != "BLU" else "RED"
+        member["color"] = guest_color(color)
+    elif host_players == 2:
+        second = copy.deepcopy(member)
+        second["player"] = 1
+        second["name"] = SECOND_HOST_NAME
+        taken = {color, guest_color(color)}
+        second["color"] = next(code for code in COLOR_CODES if code not in taken)
+        own_class = str(member.get("class", "WAR")).upper()
+        second["class"] = next(code for code in SECOND_HOST_CLASSES if code != own_class)
+        result["party"].append(second)
     return result
 
 
-def test_config(source: dict, guest: bool, fps: int, mixed_video: bool = False) -> dict:
+def control_players(guest: bool, host_players: int = 1) -> list:
+    if guest:
+        local = [{"device": "keyboard", "rumble": False}]
+    elif host_players == 2:
+        local = [{"device": "", "rumble": True}, {"device": "keyboard", "rumble": False}]
+    else:
+        local = [{"device": "", "rumble": True}]
+    return local + [{"device": "none"} for _ in range(len(local), 4)]
+
+
+def test_config(source: dict, guest: bool, fps: int, mixed_video: bool = False,
+                host_players: int = 1, saves: str = "") -> dict:
     result = copy.deepcopy(source)
     result["display"].update(windowWidth=800, windowHeight=560, windowMode="windowed",
                              vsync=True, maxFrameRate=fps, sampleCount=1)
@@ -108,10 +146,9 @@ def test_config(source: dict, guest: bool, fps: int, mixed_video: bool = False) 
                                  sampleCount=4)
         result["timing"]["gameplayFrameRate"] = 60
         result["camera"]["horizontalFovDegrees"] = 80
-    result["controls"]["players"] = [
-        {"device": "keyboard" if guest else "", "rumble": not guest},
-        *[{"device": "none"} for _ in range(3)],
-    ]
+    result["controls"]["players"] = control_players(guest, host_players)
+    if saves:
+        result["save"]["directory"] = saves
     return result
 
 
@@ -178,7 +215,8 @@ def advancing(first: tuple[int, int] | None, latest: tuple[int, int] | None) -> 
 
 def run(executable: pathlib.Path, assets: pathlib.Path, directory: pathlib.Path,
         source: dict, content: str, fps: int, seconds: int, validation: bool,
-        expected_level: str = "", mixed_video: bool = False, internet: bool = False) -> None:
+        expected_level: str = "", mixed_video: bool = False, internet: bool = False,
+        host_players: int = 1) -> None:
     defaults = json.loads((ROOT / "data/config.json").read_text(encoding="utf-8"))
     with contextlib.ExitStack() as stack:
         endpoint = "internet" if internet else "local"
@@ -192,10 +230,13 @@ def run(executable: pathlib.Path, assets: pathlib.Path, directory: pathlib.Path,
             data = local / "data"
             data.mkdir()
             shutil.copytree(ROOT / "data/text", data / "text")
+            saves = (local / "saves").as_posix()
             (data / "config.json").write_text(
-                json.dumps(test_config(defaults, guest, fps, mixed_video)), encoding="utf-8")
+                json.dumps(test_config(defaults, guest, fps, mixed_video, host_players, saves)),
+                encoding="utf-8")
             selection = local / "scenario.json"
-            selection.write_text(json.dumps(test_scenario(source, guest)), encoding="utf-8")
+            selection.write_text(json.dumps(test_scenario(source, guest, host_players)),
+                                 encoding="utf-8")
             path = local / "game.log"
             stream = stack.enter_context(path.open("w", encoding="utf-8"))
             command = [str(executable), "--assets", str(assets), "--data", str(data),
@@ -228,9 +269,10 @@ def run(executable: pathlib.Path, assets: pathlib.Path, directory: pathlib.Path,
             if time.monotonic() >= deadline:
                 raise RuntimeError(f"Stage loading timed out: {directory}")
             time.sleep(0.1)
-        print("Both native scenes are advancing. Enter opens a local menu; the game continues.\n"
-              "Escape exits. Campaign travel, secret returns and tally/shop use the native flow.\n"
-              "No character saves are written.", flush=True)
+        print("Both native scenes are advancing. Start or Escape opens the Tower or Game Menu;\n"
+              "the game continues. Leave Game closes a window. Campaign travel, secret returns\n"
+              "and tally/shop use the native flow. Character saves stay in the test folder.",
+              flush=True)
         deadline = time.monotonic() + seconds if seconds else None
         while deadline is None or time.monotonic() < deadline:
             if any(child[0].poll() is not None for child in (host, guest)):
@@ -265,6 +307,9 @@ def main(argv=None) -> int:
     parser.add_argument("--internet", action="store_true", help="enable iroh's public relays")
     parser.add_argument("--expect-level", default="",
                         help="require both windows to enter this level before timing the test")
+    parser.add_argument("--host-players", type=int, choices=HOST_PLAYER_CHOICES, default=1,
+                        help="2 seats a second host character on the keyboard, the first "
+                             "on the first controller")
     args = parser.parse_args(argv)
     try:
         if args.seconds != 0 and args.seconds < 10:
@@ -279,14 +324,14 @@ def main(argv=None) -> int:
         if not executable.is_file():
             raise ValueError(f"{executable} is missing; add --build")
         source = json.loads(scenario.resolve_scenario(args.scenario).read_text(encoding="utf-8"))
-        test_scenario(source, False)
+        test_scenario(source, False, args.host_players)
         assets = args.assets.resolve()
         print(f"Checking native asset identity: {assets}", flush=True)
         content = asset_digest(assets)
         logs = pathlib.Path(tempfile.mkdtemp(prefix="scene-", dir=directory))
         print(f"Test files: {logs}", flush=True)
         run(executable, assets, logs, source, content, args.fps, args.seconds, args.validation,
-            expected_level, args.mixed_video, args.internet)
+            expected_level, args.mixed_video, args.internet, args.host_players)
         return 0
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Netplay scene test failed: {error}", file=sys.stderr)

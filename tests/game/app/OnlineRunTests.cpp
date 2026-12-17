@@ -23,9 +23,11 @@
 #include "TestSupport.h"
 #include "game/app/NativeOnlineIdentity.h"
 #include "game/app/OnlineRun.h"
+#include "game/app/Scenario.h"
 #include "game/characters/ClassData.h"
 #include "game/characters/Party.h"
 #include "game/context/GameServices.h"
+#include "game/online/TowerShopVisits.h"
 #include "game/rollback/RollbackInputs.h"
 #include "game/scenes/PlayScene.h"
 
@@ -618,6 +620,95 @@ TEST_CASE("development iroh launcher retains explicit native setup and automatic
     CHECK(guest.playing());
     CHECK(host.status().empty());
     CHECK(guest.status().empty());
+    host.close();
+    guest.close();
+}
+
+TEST_CASE("the iroh test launcher seats a two-player host's characters and takes both into the "
+          "Tower's shop while the guest plays on",
+          "[netplay][online-native-launch][tower-shop][assets][serial]") {
+    REQUIRE(NativeOnlineIdentity::prepareProcessNumeric());
+    const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
+    const auto directory = test::scratchDirectory("online-native-launch-shop");
+    const auto invitation = directory / "invitation.txt";
+    const GameConfig config;
+    StringTable strings;
+    LevelCatalog levels;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    REQUIRE(levels.load(root));
+    GameServices context;
+    context.config = &config;
+    context.strings = &strings;
+    context.levels = &levels;
+    context.unpackedRoot = root;
+    const Scenario scenario = Scenario::load(test::dataDirectory().parent_path() /
+                                             "tests/scenarios/netplay-tower-shop.json");
+    const PartyMember shopper = scenario.partyMembers().at(0);
+    auto second = shopper;
+    second.player = 1;
+    second.save.name = "HOST2";
+    second.save.character = classIndexOf("WIZ").value();
+    second.save.color = colorIndexOf("YEL").value();
+    second.save.progress() = shopper.save.progress();
+    auto visitor = shopper;
+    visitor.save.name = "GUEST";
+    visitor.save.color = colorIndexOf("BLU").value();
+    auto hostDevice = std::make_unique<test::FakeRenderDevice>();
+    auto guestDevice = std::make_unique<test::FakeRenderDevice>();
+    hostDevice->recordDraws = guestDevice->recordDraws = false;
+    OnlineRun host;
+    OnlineRun guest;
+    REQUIRE(host.open(*hostDevice, context, OnlineRun::Links{}, "local", {}, "test",
+                      std::string(64, 'a'), std::array{shopper, second}, LevelRef::tower(),
+                      scenario.tower, true, invitation));
+    bool joined = false;
+    const auto step = [&] {
+        host.update({}, {});
+        if (!joined && std::filesystem::exists(invitation)) {
+            REQUIRE(guest.open(*guestDevice, context, OnlineRun::Links{}, "local",
+                               invitation.string(), "test", std::string(64, 'a'),
+                               std::array{visitor}, LevelRef::tower(), scenario.tower, true));
+            joined = true;
+        }
+        guest.update({}, {});
+        REQUIRE(host.lobby().page != NetplayMenu::Page::Finished);
+        REQUIRE(guest.lobby().page != NetplayMenu::Page::Finished);
+        host.render(*hostDevice, Mat4{1}, 640, 448, 1.0 / 60, 1);
+        guest.render(*guestDevice, Mat4{1}, 640, 448, 1.0 / 60, 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+    const auto pump = [&](const auto& finished) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
+        while (!finished() && std::chrono::steady_clock::now() < deadline) {
+            step();
+        }
+        REQUIRE(finished());
+    };
+    pump([&] { return joined && host.playing() && guest.playing() && host.canShop(); });
+    const auto first = host.consoleSeat(0);
+    const auto other = host.consoleSeat(1);
+    REQUIRE(first.has_value());
+    REQUIRE(other.has_value());
+    CHECK(*first != *other);
+    const auto guestSeat = guest.consoleSeat(0);
+    REQUIRE(guestSeat.has_value());
+    CHECK(*guestSeat != *first);
+    CHECK(*guestSeat != *other);
+    CHECK_FALSE(guest.consoleSeat(1).has_value());
+    REQUIRE(host.openShop());
+    const auto lanes = host.shopLanes();
+    REQUIRE(lanes.size() == 2);
+    for (const TowerShopLane& lane : lanes) {
+        CHECK(host.consoleSeat(lane.device) == std::optional<u8>{lane.seat});
+        CHECK(lane.shops);
+    }
+    CHECK(host.shopDevices() == 0b11U);
+    CHECK(guest.shopLanes().empty());
+    CHECK(guest.shopDevices() == 0U);
+    const u64 guestTick = guest.simulatedTick();
+    pump([&] { return guest.simulatedTick() >= guestTick + 60; });
+    CHECK(host.shopLanes().size() == 2);
+    CHECK(guest.playing());
     host.close();
     guest.close();
 }

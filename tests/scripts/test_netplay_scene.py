@@ -1,4 +1,6 @@
+import contextlib
 import copy
+import io
 import json
 import pathlib
 import sys
@@ -60,6 +62,89 @@ class PlayableSceneTests(unittest.TestCase):
                         {"screen": "ending", "party": [{}]}):
             with self.assertRaises(ValueError):
                 netplay_scene.test_scenario(invalid, False)
+
+    def test_a_second_host_character_is_distinct_while_the_guest_stays_single(self):
+        original = {"party": [{"player": 2, "slot": 4, "class": "KNI", "color": "GRE",
+                               "gold": 900, "keys": 3, "potions": [1, 2]}]}
+        saved = copy.deepcopy(original)
+        host = netplay_scene.test_scenario(original, False, 2)
+        guest = netplay_scene.test_scenario(original, True, 2)
+        self.assertEqual(original, saved)
+        self.assertEqual(len(guest["party"]), 1)
+        self.assertEqual(guest["party"][0]["player"], 0)
+        first, second = host["party"]
+        self.assertEqual((first["player"], second["player"]), (0, 1))
+        self.assertEqual((first["name"], second["name"]), ("HOST", "HOST2"))
+        self.assertNotEqual(first["class"], second["class"])
+        colors = {first["color"], second["color"], guest["party"][0]["color"]}
+        self.assertEqual(len(colors), 3)
+        for member in (first, second):
+            self.assertNotIn("slot", member)
+            self.assertEqual((member["gold"], member["keys"], member["potions"]), (900, 3, [1, 2]))
+        self.assertEqual(netplay_scene.test_scenario(original, False, 1)["party"], [first])
+        for blue in ({"party": [{"color": "blu", "class": "wiz"}]}, {"party": [{}]}):
+            pair = netplay_scene.test_scenario(blue, False, 2)["party"]
+            invited = netplay_scene.test_scenario(blue, True, 2)["party"][0]
+            self.assertEqual(len({pair[0].get("color", "YEL").upper(), pair[1]["color"],
+                                  invited["color"]}), 3)
+            self.assertNotEqual(pair[0].get("class", "WAR").upper(), pair[1]["class"])
+        for players in (0, 3):
+            with self.assertRaises(ValueError):
+                netplay_scene.test_scenario(original, False, players)
+
+    def test_two_host_players_split_the_first_controller_and_the_keyboard(self):
+        defaults = json.loads((netplay_scene.ROOT / "data/config.json").read_text(encoding="utf-8"))
+        host = netplay_scene.test_config(defaults, False, 60, host_players=2)["controls"]["players"]
+        self.assertEqual([player["device"] for player in host], ["", "keyboard", "none", "none"])
+        self.assertTrue(host[0]["rumble"])
+        self.assertFalse(host[1]["rumble"])
+        guest = netplay_scene.test_config(defaults, True, 60, host_players=2)["controls"]["players"]
+        self.assertEqual([player["device"] for player in guest],
+                         ["keyboard", "none", "none", "none"])
+
+    def test_test_characters_save_only_inside_the_test_folder(self):
+        defaults = json.loads((netplay_scene.ROOT / "data/config.json").read_text(encoding="utf-8"))
+        saves = (self.root / "host" / "saves").as_posix()
+        config = netplay_scene.test_config(defaults, False, 60, saves=saves)
+        self.assertEqual(config["save"]["directory"], saves)
+        self.assertEqual(defaults["save"]["directory"], "")
+        self.assertEqual(netplay_scene.test_config(defaults, False, 60)["save"],
+                         defaults["save"])
+
+    def test_tower_shop_scenario_brings_shoppers_with_gold_and_goods_into_the_base_tower(self):
+        source = json.loads(
+            (netplay_scene.ROOT / "tests/scenarios/netplay-tower-shop.json").read_text())
+        host = netplay_scene.test_scenario(source, False, 2)
+        guest = netplay_scene.test_scenario(source, True, 2)
+        for selection in (host, guest):
+            self.assertEqual(selection.get("screen", "tower"), "tower")
+            self.assertNotIn("level", selection)
+            self.assertFalse(selection["welcome"])
+            for member in selection["party"]:
+                self.assertGreaterEqual(member["gold"], 5 * 1000)
+                self.assertGreater(member["keys"], 0)
+                self.assertTrue(all(1 <= kind <= 4 for kind in member["potions"]))
+                self.assertTrue(member["powerups"])
+                self.assertTrue(all(not powerup["active"] for powerup in member["powerups"]))
+        self.assertEqual(len(host["party"]), 2)
+        self.assertEqual(len(guest["party"]), 1)
+
+    def test_host_players_reach_both_windows_and_are_bounded(self):
+        build = self.root / "build"
+        (build / "bin").mkdir(parents=True)
+        executable = "gauntlet.exe" if sys.platform == "win32" else "gauntlet"
+        (build / "bin" / executable).write_bytes(b"")
+        arguments = ["--scenario", "netplay-tower-shop", "--build-dir", str(build),
+                     "--assets", str(self.root)]
+        with mock.patch.object(netplay_scene, "asset_digest", return_value="digest"), \
+                mock.patch.object(netplay_scene, "run") as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(netplay_scene.main(arguments + ["--host-players", "2"]), 0)
+            self.assertEqual(run.call_args.args[-1], 2)
+            self.assertEqual(netplay_scene.main(arguments), 0)
+            self.assertEqual(run.call_args.args[-1], 1)
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                netplay_scene.main(arguments + ["--host-players", "3"])
 
     def test_default_scenario_carries_valid_native_potion_types(self):
         source = json.loads((netplay_scene.ROOT / "tests/scenarios/netplay-g1.json").read_text())

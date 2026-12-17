@@ -15,6 +15,7 @@
 #include "engine/audio/SoundPlayer.h"
 #include "engine/core/Types.h"
 #include "engine/io/AssetLocator.h"
+#include "engine/math/Math.h"
 #include "engine/platform/DisplayMode.h"
 #include "engine/render/RenderDevice.h"
 #include "engine/render/RenderTypes.h"
@@ -72,6 +73,7 @@
 #include "game/shop/ShopLook.h"
 #include "game/tower/LevelExitSpeech.h"
 #include "game/tower/TowerGateways.h"
+#include "game/widgets/MenuInput.h"
 #include "game/widgets/SceneInput.h"
 
 namespace gdl::game {
@@ -263,6 +265,10 @@ private:
     bool updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput);
     /** Hands back the controls the online scroll holds. */
     void releaseOnlineMenu();
+    bool stepOnlineGame(f64 deltaSeconds, const SceneInput& sceneInput, bool menuAllowed,
+                        bool blanked, const MenuInput& roomMenu);
+    bool settleOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput, bool opened);
+    void updateOnlineTest(f64 deltaSeconds, const SceneInput& sceneInput);
     void updateTower(f64 deltaSeconds, const SceneInput& sceneInput);
     /** Every input slot's play controls through m_playInput, each cursor aimed in the scene
      * its slot plays; online each slot's noclip flight too. */
@@ -392,6 +398,8 @@ private:
     OnlineRun::Links onlineLinks();
     void applyWindowIcon();
     void renderScene(RenderDevice& device);
+    void renderOnlineGame(RenderDevice& device, const Mat4& projection, f32 frameWidth,
+                          f32 frameHeight);
 
     GameOptions m_options;
     GameConfig m_config;
@@ -440,13 +448,6 @@ private:
         NetplayMenu::View view;
         NetplayMenu::Page previous = NetplayMenu::Page::Choose;
         bool overlay = true;
-        /** The input slot the online scroll reads and holds the controls of, -1 every local
-         * one; it holds them until it starts burning away. */
-        s32 scrollOwner = -1;
-        bool scrollHolds = false;
-        bool scrollPoints = false; ///< the mouse and Escape reach the scroll
-        bool scrollArt = false;    ///< the scroll's art has been loaded for this visit
-        u32 shopDevices = 0;
         std::string pendingInvitation;
         std::string notice;
         /** Since when Host or Connect has waited on the native tree check. */
@@ -454,6 +455,14 @@ private:
         bool assetsForgotten = false; ///< the room's asset refusal has dropped the record
     };
     std::unique_ptr<NetplayNavigation> m_netplay;
+    struct OnlineMenuHold {
+        s32 scrollOwner = -1;
+        bool scrollHolds = false;
+        bool scrollPoints = false;
+        bool scrollArt = false;
+        u32 shopDevices = 0;
+    };
+    OnlineMenuHold m_onlineMenu;
     /** The native tree's digest for online rooms, kept from one Netplay visit to the next. */
     NativeTreeCheck m_nativeTree;
     PlayInputReader m_playInput;

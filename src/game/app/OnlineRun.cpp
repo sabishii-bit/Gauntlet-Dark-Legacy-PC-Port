@@ -709,13 +709,6 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
             }
         }
     } else {
-        if (!run.interactive && menu.start) {
-            if (run.nativePlay.phase() == NativeOnlinePlay::Phase::Paused) {
-                run.nativePlay.resume();
-            } else {
-                run.nativePlay.pause();
-            }
-        }
         // Silence is judged as of the frame's start: while a frame loads or rebuilds, this
         // machine hears nobody, and that is not the others' silence.
         const auto now = std::chrono::steady_clock::now();

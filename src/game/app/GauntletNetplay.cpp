@@ -65,6 +65,7 @@ void Gauntlet::leaveNetplay() {
     m_online.reset();
     m_nativeTree.stop(); // an unfinished check would read the whole tree under offline play
     m_netplay.reset();
+    m_onlineMenu = {};
     resetPlayInput();
     setUpdateRate(m_config.timing.tickRate);
     setMaxFrameRate(m_config.display.maxFrameRate);
@@ -73,7 +74,7 @@ void Gauntlet::leaveNetplay() {
     }
 }
 bool Gauntlet::openOnlineMenu(const SceneInput& sceneInput) {
-    auto& ui = *m_netplay;
+    auto& ui = m_onlineMenu;
     std::array<OnlinePauseGate::Slot, kInputSlots> slots{};
     for (s32 slot = 0; slot < static_cast<s32>(kInputSlots); ++slot) {
         const auto menu = sceneInput.slot(slot);
@@ -107,7 +108,7 @@ bool Gauntlet::openOnlineMenu(const SceneInput& sceneInput) {
     return true;
 }
 void Gauntlet::releaseOnlineMenu() {
-    auto& ui = *m_netplay;
+    auto& ui = m_onlineMenu;
     if (!ui.scrollHolds) {
         return;
     }
@@ -122,7 +123,7 @@ void Gauntlet::releaseOnlineMenu() {
     }
 }
 bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) {
-    auto& ui = *m_netplay;
+    auto& ui = m_onlineMenu;
     u32 heldSeats = 0;
     for (s32 slot = 0; slot < static_cast<s32>(kInputSlots) && ui.scrollHolds; ++slot) {
         const auto seat = m_online->consoleSeat(slot);
@@ -169,7 +170,11 @@ bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) 
     case PauseOutcome::Resume: m_pause.close(); return false;
     case PauseOutcome::Title:
         m_pause.close();
-        leaveNetplay();
+        if (m_netplay) {
+            leaveNetplay();
+        } else {
+            requestQuit();
+        }
         return true;
     case PauseOutcome::Desktop:
         m_pause.close();
@@ -177,6 +182,75 @@ bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) 
         return true;
     default: return false;
     }
+}
+bool Gauntlet::stepOnlineGame(f64 deltaSeconds, const SceneInput& sceneInput, bool menuAllowed,
+                              bool blanked, const MenuInput& roomMenu) {
+    auto& hold = m_onlineMenu;
+    const bool opened = menuAllowed && !m_pause.isOpen() && openOnlineMenu(sceneInput);
+    if (blanked) {
+        resetConsoleFlights();
+    }
+    auto frame = blanked ? SessionInputs::Frame{} : readPlayInputs(deltaSeconds, sceneInput);
+    if (m_pause.isOpen() && m_pause.leaving() == PauseOutcome::Running && hold.scrollPoints) {
+        OnlinePauseGate::keepPointer(frame, hold.scrollOwner);
+    }
+    if (m_online->playing()) {
+        TowerShopVisits::Inputs shopMenus{};
+        for (const TowerShopLane& lane : m_online->shopLanes()) {
+            shopMenus.at(lane.seat) = blanked ? MenuInput{} : sceneInput.slot(lane.device);
+        }
+        m_online->updateShops(deltaSeconds, shopMenus);
+    }
+    m_online->update(frame, roomMenu, !blanked);
+    const u32 shopReleased = hold.shopDevices & ~m_online->shopDevices();
+    for (usize device = 0; device < kInputSlots; ++device) {
+        if ((shopReleased & (1U << device)) != 0) {
+            m_playInput.reset(static_cast<s32>(device));
+        }
+    }
+    hold.shopDevices = m_online->shopDevices();
+    if (!m_online->consoleAllowed()) {
+        consoleSelect(std::nullopt);
+        m_console.close();
+        m_freeCamera.stop();
+        m_online->consoleCapture(false);
+        m_online->consoleView(m_hudHidden, std::nullopt);
+        window().holdCursor(false);
+    }
+    return opened;
+}
+bool Gauntlet::settleOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput, bool opened) {
+    if (m_pause.isOpen() && !opened && updateOnlineMenu(deltaSeconds, sceneInput)) {
+        return true;
+    }
+    m_online->menuOver(m_pause.isOpen(), m_pause.askingToLeave() && m_online->consoleHost()
+                                             ? std::string(m_strings.get("netplay.leaveClosesRoom"))
+                                             : std::string{});
+    if (m_online->playing() && !m_onlineMenu.scrollArt && !m_pause.isOpen()) {
+        m_onlineMenu.scrollArt = true;
+        m_pause.preload(renderDevice(), services());
+    }
+    return false;
+}
+void Gauntlet::updateOnlineTest(f64 deltaSeconds, const SceneInput& sceneInput) {
+    const bool consoleOpen = updateOnlineConsole(deltaSeconds, m_pause.isOpen());
+    const auto menu = consoleOpen ? MenuInput{} : sceneInput.shared();
+    if (menu.escape && !m_online->playing()) {
+        requestQuit();
+        return;
+    }
+    const bool opened = stepOnlineGame(deltaSeconds, sceneInput, !consoleOpen, consoleOpen, menu);
+    settleOnlineMenu(deltaSeconds, sceneInput, opened);
+}
+void Gauntlet::renderOnlineGame(RenderDevice& device, const Mat4& projection, f32 frameWidth,
+                                f32 frameHeight) {
+    m_pause.prepare(device);
+    m_online->renderScene(device, projection, frameWidth, frameHeight, renderDeltaSeconds(),
+                          presentationAlpha());
+    if (m_pause.isOpen()) {
+        m_pause.render(device, projection, frameWidth, frameHeight);
+    }
+    m_online->renderNotices(device, projection, frameWidth, frameHeight);
 }
 void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
     using Page = NetplayMenu::Page;
@@ -207,65 +281,21 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
     }
     const auto menu = consoleOpen ? MenuInput{} : sceneInput.shared();
     if (m_online) {
-        const bool opened =
-            !consoleOpen && !ui.overlay && !m_pause.isOpen() && openOnlineMenu(sceneInput);
-        const bool blanked = m_select.isOpen() || consoleOpen;
-        if (blanked) {
-            resetConsoleFlights(); // a frame that reads no controls flies nobody
-        }
-        auto frame = blanked ? SessionInputs::Frame{} : readPlayInputs(deltaSeconds, sceneInput);
-        if (m_pause.isOpen() && m_pause.leaving() == PauseOutcome::Running && ui.scrollPoints) {
-            OnlinePauseGate::keepPointer(frame, ui.scrollOwner);
-        }
-        if (m_online->playing()) {
-            TowerShopVisits::Inputs shopMenus{};
-            for (const TowerShopLane& lane : m_online->shopLanes()) {
-                shopMenus.at(lane.seat) = blanked ? MenuInput{} : sceneInput.slot(lane.device);
-            }
-            m_online->updateShops(deltaSeconds, shopMenus);
-        }
-        m_online->update(frame, {}, !blanked);
-        const u32 shopReleased = ui.shopDevices & ~m_online->shopDevices();
-        for (usize device = 0; device < kInputSlots; ++device) {
-            if ((shopReleased & (1U << device)) != 0) {
-                m_playInput.reset(static_cast<s32>(device));
-            }
-        }
-        ui.shopDevices = m_online->shopDevices();
+        const bool opened = stepOnlineGame(deltaSeconds, sceneInput, !consoleOpen && !ui.overlay,
+                                           m_select.isOpen() || consoleOpen, {});
         if (!ui.assetsForgotten && m_online->assetsRefused()) {
             // The recorded digest may vouch for files changed in place: the next room reads
             // every file again, while this one keeps the digest it opened with.
             ui.assetsForgotten = true;
             m_nativeTree.forget();
         }
-        // A permission revocation can arrive during this update. Do not keep a guest
-        // console (or its input capture) open for an additional rendered frame.
-        if (!m_online->consoleAllowed()) {
-            consoleSelect(std::nullopt);
-            m_console.close();
-            m_freeCamera.stop();
-            m_online->consoleCapture(false);
-            m_online->consoleView(m_hudHidden, std::nullopt);
-            window().holdCursor(false);
-        }
         ui.view.canSaveCompletedProgress = m_online->hasCompletedProgress();
         if (m_select.isOpen()) {
             updateSelect(deltaSeconds);
             return;
         }
-        if (m_pause.isOpen() && !opened && updateOnlineMenu(deltaSeconds, sceneInput)) {
+        if (settleOnlineMenu(deltaSeconds, sceneInput, opened)) {
             return;
-        }
-        // The host's question to leave warns that its room closes for everyone.
-        m_online->menuOver(m_pause.isOpen(),
-                           m_pause.askingToLeave() && m_online->consoleHost()
-                               ? std::string(m_strings.get("netplay.leaveClosesRoom"))
-                               : std::string{});
-        if (m_online->playing() && !ui.scrollArt && !m_pause.isOpen()) {
-            // Behind the first loading screen, where every player waits anyway: an opening
-            // during play then only lays the scroll out.
-            ui.scrollArt = true;
-            m_pause.preload(renderDevice(), services());
         }
         if (!m_online->playing() && ui.view.page != Page::Leave) {
             // The lobby is read afresh each time; the rules page stays up over it.

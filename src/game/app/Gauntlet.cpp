@@ -388,26 +388,7 @@ void Gauntlet::onUpdate(f64 deltaSeconds) {
         return;
     }
     if (m_online) {
-        const bool consoleOpen = updateOnlineConsole(deltaSeconds);
-        const auto menu = consoleOpen ? MenuInput{} : sceneInput.shared();
-        if (menu.escape) {
-            requestQuit();
-            return;
-        }
-        if (consoleOpen) {
-            resetConsoleFlights(); // a frame that reads no controls flies nobody
-        }
-        m_online->update(consoleOpen ? SessionInputs::Frame{}
-                                     : readPlayInputs(deltaSeconds, sceneInput),
-                         menu, !consoleOpen);
-        if (!m_online->consoleAllowed()) {
-            consoleSelect(std::nullopt);
-            m_console.close();
-            m_freeCamera.stop();
-            m_online->consoleCapture(false);
-            m_online->consoleView(m_hudHidden, std::nullopt);
-            window().holdCursor(false);
-        }
+        updateOnlineTest(deltaSeconds, sceneInput);
         m_sounds->update();
         return;
     }
@@ -1005,7 +986,7 @@ bool Gauntlet::applySettings(const GameConfig& config, bool persist) {
             }
         }
         try {
-            if (persist) {
+            if (persist && m_options.netplayTest.empty()) {
                 config.saveFile(GameConfig::userSettingsPath());
             }
         } catch (...) {
@@ -1523,15 +1504,7 @@ void Gauntlet::renderScene(RenderDevice& device) {
             m_select.render(device, projection, frameWidth, frameHeight);
         } else {
             if (m_online && m_online->playing()) {
-                // Texture transfers precede all drawing: the scroll's burn changes its parchment
-                // each frame. Its notices stay readable over it.
-                m_pause.prepare(device);
-                m_online->renderScene(device, projection, frameWidth, frameHeight,
-                                      renderDeltaSeconds(), presentationAlpha());
-                if (m_pause.isOpen()) {
-                    m_pause.render(device, projection, frameWidth, frameHeight);
-                }
-                m_online->renderNotices(device, projection, frameWidth, frameHeight);
+                renderOnlineGame(device, projection, frameWidth, frameHeight);
             } else {
                 m_title.render(device, projection, frameWidth, frameHeight);
             }
@@ -1542,8 +1515,7 @@ void Gauntlet::renderScene(RenderDevice& device) {
         return;
     }
     if (m_online) {
-        m_online->render(device, projection, frameWidth, frameHeight, renderDeltaSeconds(),
-                         presentationAlpha());
+        renderOnlineGame(device, projection, frameWidth, frameHeight);
         return;
     }
     if (m_idleScreen.isOpen()) {

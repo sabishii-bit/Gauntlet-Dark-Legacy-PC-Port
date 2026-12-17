@@ -3,10 +3,12 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/assets/ShopCatalog.h"
 #include "engine/core/Error.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
@@ -16,13 +18,16 @@
 #include "TestSupport.h"
 #include "game/app/Scenario.h"
 #include "game/bosses/LegendItems.h"
+#include "game/characters/Inventory.h"
 #include "game/characters/LevelRecord.h"
 #include "game/characters/Progression.h"
 #include "game/characters/Vitality.h"
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/PowerupFlags.h"
+#include "game/level/LevelCatalog.h"
 #include "game/level/LevelWorld.h"
 #include "game/level/TowerAccess.h"
+#include "game/shop/ShopPurchase.h"
 #include "game/tower/TowerGateways.h"
 #include "game/tower/TowerWelcome.h"
 
@@ -588,6 +593,83 @@ TEST_CASE("a scenario loads from a file", "[game][scenario]") {
     const Scenario scenario = Scenario::load(dir / "start.json");
     REQUIRE(scenario.party[0].classCode == "ARC");
     REQUIRE_THROWS(Scenario::load(dir / "missing.json"));
+}
+
+TEST_CASE("every shipped scenario loads with a party", "[game][scenario]") {
+    const auto root = test::dataDirectory().parent_path() / "tests/scenarios";
+    usize found = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(root)) {
+        if (entry.path().extension() != ".json") {
+            continue;
+        }
+        CAPTURE(entry.path().filename().string());
+        ++found;
+        const Scenario scenario = Scenario::load(entry.path());
+        CHECK_FALSE(scenario.partyMembers().empty());
+    }
+    CHECK(found > 100);
+}
+
+constexpr std::string_view kTowerShopScenario = "tests/scenarios/netplay-tower-shop.json";
+constexpr s32 kFirstStatRow = 5;
+constexpr s32 kLastStatRow = 8;
+constexpr s32 kStatRowVisits = 2;
+
+TEST_CASE("the online Tower shop scenario stands a shopper with goods to sell in the base Tower",
+          "[game][scenario][tower-shop]") {
+    const Scenario scenario =
+        Scenario::load(test::dataDirectory().parent_path() / kTowerShopScenario);
+    CHECK(scenario.level.empty());
+    CHECK_FALSE(scenario.afterLevel);
+    CHECK_FALSE(scenario.visit.has_value());
+    CHECK(scenario.tower.welcome == false);
+    REQUIRE(scenario.tower.position.has_value());
+    const auto party = scenario.partyMembers();
+    REQUIRE(party.size() == 1);
+    CHECK(party[0].player == 0);
+    CHECK_FALSE(party[0].slot.has_value());
+    const Inventory& inventory = party[0].save.progress().inventory;
+    CHECK(inventory.keys > 0);
+    CHECK_FALSE(inventory.potions.empty());
+    CHECK(inventory.powerupCount() == 3);
+    for (const PowerupSlot& slot : inventory.powerups) {
+        if (slot.held()) {
+            CHECK_FALSE(slot.on);
+        }
+    }
+}
+
+TEST_CASE("the online Tower shop scenario's shopper can buy stats twice over and sell each item",
+          "[game][scenario][tower-shop][assets]") {
+    const auto root =
+        test::assetOrSkip("LEVELS/LEVELL1/WORLDS.PS2").parent_path().parent_path().parent_path();
+    ShopCatalog catalog;
+    REQUIRE(catalog.loadRoot(root));
+    const Scenario scenario =
+        Scenario::load(test::dataDirectory().parent_path() / kTowerShopScenario);
+    const CharacterSave save = scenario.partyMembers().at(0).save;
+    s32 statPrices = 0;
+    s32 powerupsSold = 0;
+    for (const ShopItem& item : catalog.items()) {
+        if (item.type >= kFirstStatRow && item.type <= kLastStatRow) {
+            statPrices += item.price;
+        } else if (item.type != ShopItem::kKey && item.type != ShopItem::kPotion &&
+                   sellableShopItem(item) && ownsShopItem(save, item)) {
+            ++powerupsSold;
+        }
+    }
+    CHECK(statPrices > 0);
+    CHECK(save.gold >= kStatRowVisits * statPrices);
+    CHECK(powerupsSold == save.progress().inventory.powerupCount());
+    test::FakeRenderDevice device;
+    LevelWorld tower;
+    REQUIRE(tower.load(device, root, LevelRef::tower()));
+    const Vec3 position = *scenario.tower.position;
+    const auto floor = tower.collision().floorAt(position, 2, 6);
+    REQUIRE(floor.has_value());
+    const auto resolved =
+        tower.collision().resolveWalls(position, 1.5f, floor->y + 0.1f, floor->y + 6);
+    CHECK(glm::length(resolved - position) < 0.01f);
 }
 
 } // namespace
