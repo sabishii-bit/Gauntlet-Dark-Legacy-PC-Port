@@ -681,6 +681,7 @@ mod tests {
                 features: &["test-hooks"],
                 platform: Some(platform()),
                 web_engine: None,
+                web_engine_defaults: Vec::new(),
                 own: Ok(None),
                 own_path: None,
                 home: root.join("home"),

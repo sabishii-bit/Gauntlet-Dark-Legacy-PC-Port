@@ -851,6 +851,7 @@ pub(crate) mod tests {
                     features: &[],
                     platform: Some(platform()),
                     web_engine: None,
+                    web_engine_defaults: Vec::new(),
                     own: Ok(None),
                     own_path: Some(folder.join(installed_launcher_name(platform()))),
                     home: root.path().join("home"),

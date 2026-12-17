@@ -1446,6 +1446,7 @@ mod tests {
                     // With no target platform, an update request refuses before reaching a feed.
                     platform,
                     web_engine: None,
+                    web_engine_defaults: Vec::new(),
                     own: Ok(None),
                     own_path: None,
                     home: root.path().join("home"),

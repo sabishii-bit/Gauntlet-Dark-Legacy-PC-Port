@@ -10,6 +10,7 @@ use serde_json::Value;
 use crate::headless::shown;
 use crate::log::DIAGNOSTIC_TAIL_LINES;
 use crate::session::LauncherView;
+use crate::web_engine_env::{Assignment, applied_line};
 
 /// Facts already gathered by the session; formatting them performs no filesystem or system read.
 pub struct Details<'a> {
@@ -19,6 +20,7 @@ pub struct Details<'a> {
     pub windows_build: Option<u32>,
     pub home: &'a Path,
     pub environment: &'a [(OsString, OsString)],
+    pub web_engine_defaults: &'a [Assignment],
     pub inspection: Option<&'a Inspection>,
     pub last_error: Option<&'a Value>,
     pub log_tail: &'a [String],
@@ -48,6 +50,9 @@ pub fn details(facts: &Details<'_>) -> String {
         "Web engine",
         facts.launcher.web_engine.as_deref().unwrap_or("unknown"),
     );
+    if let Some(applied) = applied_line(facts.web_engine_defaults) {
+        writeln!(&mut text, "{applied}").expect("writing to a string");
+    }
     if let Some(inspection) = facts.inspection {
         field(&mut text, "Folder", &inspection.path);
         field(&mut text, "Folder state", inspection.state.as_str());
@@ -66,13 +71,15 @@ pub fn details(facts: &Details<'_>) -> String {
         .iter()
         .filter_map(|(name, value)| {
             let name = name.to_string_lossy();
-            let webview = if windows {
-                name.get(..WEBVIEW_PREFIX.len())
-                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(WEBVIEW_PREFIX))
-            } else {
-                name.starts_with(WEBVIEW_PREFIX)
-            };
-            webview.then(|| (name, value.to_string_lossy()))
+            let web_engine = WEB_ENGINE_PREFIXES.iter().any(|wanted| {
+                if windows {
+                    name.get(..wanted.len())
+                        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(wanted))
+                } else {
+                    name.starts_with(wanted)
+                }
+            });
+            web_engine.then(|| (name, value.to_string_lossy()))
         })
         .collect();
     variables.sort();
@@ -124,7 +131,7 @@ fn redacted(
 }
 
 /// The web-view environment is relevant to startup without exposing unrelated variables.
-const WEBVIEW_PREFIX: &str = "WEBVIEW2_";
+const WEB_ENGINE_PREFIXES: [&str; 3] = ["WEBVIEW2_", "WEBKIT_", "__NV_"];
 
 fn field(text: &mut String, label: &str, value: &str) {
     writeln!(text, "{label}: {value}").expect("writing to a string");
@@ -261,6 +268,7 @@ mod tests {
             windows_build: Some(19045),
             home: Path::new(r"C:\Users\Player"),
             environment: &[],
+            web_engine_defaults: &[],
             inspection: None,
             last_error: None,
             log_tail: &[],
@@ -553,6 +561,48 @@ mod tests {
         assert!(!text.contains("UNRELATED_SECRET"));
         assert!(!text.contains("not copied"));
         assert!(!text.contains("not prefixed"));
+    }
+
+    #[test]
+    fn diagnostics_list_the_webkit_and_nvidia_variables_and_the_applied_defaults() {
+        let mut launcher = launcher();
+        launcher.platform = Some("linux-x64");
+        launcher.web_engine = Some("2.50.4".into());
+        let environment = [
+            ("USER".into(), "player".into()),
+            ("WEBKIT_DISABLE_COMPOSITING_MODE".into(), "1".into()),
+            (
+                "WEBKIT_INSPECTOR_SERVER".into(),
+                "/home/player/inspector".into(),
+            ),
+            ("__NV_PRIME_RENDER_OFFLOAD".into(), "1".into()),
+            ("webkit_disable_dmabuf_renderer".into(), "1".into()),
+            ("XDG_SESSION_TYPE".into(), "wayland".into()),
+            ("NV_UNRELATED".into(), "not copied".into()),
+        ];
+        let applied = [("__NV_DISABLE_EXPLICIT_SYNC", "1")];
+        let mut facts = facts(&launcher);
+        facts.os = "linux";
+        facts.windows_build = None;
+        facts.home = Path::new("/home/player");
+        facts.environment = &environment;
+        facts.web_engine_defaults = &applied;
+        assert_eq!(
+            details(&facts),
+            concat!(
+                "Launcher version: 1.0.1\n",
+                "Launcher commit: 0123456789abcdef\n",
+                "Launcher platform: linux-x64\n",
+                "OS: linux\nArchitecture: x86_64\n",
+                "Web engine: 2.50.4\n",
+                "Web engine defaults: __NV_DISABLE_EXPLICIT_SYNC=1\n",
+                "WEBKIT_DISABLE_COMPOSITING_MODE: 1\n",
+                "WEBKIT_INSPECTOR_SERVER: ~/inspector\n",
+                "__NV_PRIME_RENDER_OFFLOAD: 1\n",
+            )
+        );
+        facts.web_engine_defaults = &[];
+        assert!(!details(&facts).contains("Web engine defaults"));
     }
 
     #[test]

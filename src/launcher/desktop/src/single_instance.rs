@@ -320,6 +320,7 @@ mod tests {
                 features: &[],
                 platform: Platform::of_this_build(),
                 web_engine: None,
+                web_engine_defaults: Vec::new(),
                 own: Ok(None),
                 own_path: None,
                 home: root.join("home"),

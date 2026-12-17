@@ -23,6 +23,7 @@ use gdl_session::headless::{self, OwnFile};
 use gdl_session::log::{LauncherLog, Level, MAX_LOG_LINE_BYTES};
 use gdl_session::privilege::{self, Privilege, StartMode};
 use gdl_session::session::{Session, SessionEnv, StartHint};
+use gdl_session::web_engine_env::{self, Assignment};
 use gdl_session::window_args::{self, WindowArgs, WindowArgsError};
 use gdl_session::window_start::{StartRefusal, WebviewVerdict, judge_webview};
 use tauri::Manager;
@@ -136,6 +137,7 @@ struct WindowStart {
     environment: Environment,
     hint: StartHint,
     web_engine: Option<String>,
+    web_engine_defaults: Vec<Assignment>,
     folders: Option<UserFolders>,
     own_path: Option<PathBuf>,
     /// An automatic start's course so far, shared with its run.
@@ -211,6 +213,7 @@ impl WindowStart {
                 features: FEATURES,
                 platform: Platform::of_this_build(),
                 web_engine: self.web_engine,
+                web_engine_defaults: self.web_engine_defaults,
                 own: self.own,
                 own_path: self.own_path,
                 home: folders.home,
@@ -244,6 +247,7 @@ trait System {
     fn privilege(&mut self) -> io::Result<Privilege>;
     fn host(&mut self) -> Result<(), Unsupported>;
     fn web_engine(&mut self) -> (bool, Result<String, String>);
+    fn web_engine_defaults(&mut self, environment: &Environment) -> Vec<Assignment>;
     fn own_folder(&mut self) -> Result<PathBuf, String>;
     fn own_path(&mut self) -> Option<PathBuf>;
     fn wait_previous(&mut self, pid: u32, root: &Path) -> io::Result<Previous>;
@@ -655,12 +659,17 @@ fn checked_start(
         .as_ref()
         .map(|_| Arc::new(crate::automatic::Settled::default()));
     let settled = run.clone();
+    let web_engine_defaults = system.web_engine_defaults(&start.environment);
+    if let Some(applied) = web_engine_env::applied_line(&web_engine_defaults) {
+        system.log(Level::Info, &applied);
+    }
     let window_start = WindowStart {
         args,
         own: start.own,
         environment: start.environment,
         hint,
         web_engine: answer.ok(),
+        web_engine_defaults,
         folders,
         own_path,
         settled: settled.clone(),
@@ -1122,6 +1131,15 @@ impl System for Native {
             tauri::webview_version().map_err(|error| error.to_string()),
         )
     }
+    fn web_engine_defaults(&mut self, environment: &Environment) -> Vec<Assignment> {
+        crate::platform::apply_web_engine_defaults(environment).unwrap_or_else(|error| {
+            self.log(
+                Level::Warn,
+                &format!("Web engine defaults not set: {error}"),
+            );
+            Vec::new()
+        })
+    }
     fn own_folder(&mut self) -> Result<PathBuf, String> {
         match &self.launcher_path {
             Some(path) => path
@@ -1397,6 +1415,7 @@ mod tests {
     use super::*;
 
     mod refusals;
+    mod web_engine;
 
     const HANDED_FILE: &str = "/opt/gdl/GauntletDarkLegacy-Launcher";
     const INSTALLATION: &str = "synthetic-installation";
@@ -1412,6 +1431,8 @@ mod tests {
         host: Result<(), Unsupported>,
         windows: bool,
         engine: Result<String, String>,
+        defaults: Vec<Assignment>,
+        defaults_at: Option<usize>,
         wait: io::Result<Previous>,
         game_wait: io::Result<Previous>,
         own_folder: Result<PathBuf, String>,
@@ -1449,6 +1470,8 @@ mod tests {
                 host: Ok(()),
                 windows: true,
                 engine: Ok("145.0.3800.47".into()),
+                defaults: Vec::new(),
+                defaults_at: None,
                 wait: Ok(Previous::Gone),
                 game_wait: Ok(Previous::Exited {
                     waited: std::time::Duration::ZERO,
@@ -1545,6 +1568,16 @@ mod tests {
         fn web_engine(&mut self) -> (bool, Result<String, String>) {
             self.steps.push("webview");
             (self.windows, self.engine.clone())
+        }
+        fn web_engine_defaults(&mut self, environment: &Environment) -> Vec<Assignment> {
+            assert_eq!(environment, &self.environment);
+            self.defaults_at = Some(self.steps.len());
+            let applied = self
+                .defaults
+                .iter()
+                .map(|&(name, value)| (name.into(), value.into()));
+            self.environment.extend(applied);
+            self.defaults.clone()
         }
         fn own_folder(&mut self) -> Result<PathBuf, String> {
             self.steps.push("own-folder");

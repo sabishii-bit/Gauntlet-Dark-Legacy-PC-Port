@@ -52,6 +52,7 @@ use crate::view::install::{
 };
 use crate::view::recovery::{RecoverPlanView, RecoveredView};
 use crate::view::update::{ReleaseNotes, UpdateOffer, UpdatePlanView, UpdateStatus};
+use crate::web_engine_env::Assignment;
 use crate::window_args::WindowArgs;
 
 /// What starts an installation's launcher copy for a hand-over: given its folder, its platform
@@ -65,6 +66,7 @@ pub struct SessionEnv {
     pub features: &'static [&'static str],
     pub platform: Option<Platform>,
     pub web_engine: Option<String>,
+    pub web_engine_defaults: Vec<Assignment>,
     pub own: OwnFile,
     pub own_path: Option<PathBuf>,
     pub home: PathBuf,
@@ -150,6 +152,7 @@ pub struct Session {
     jobs: JobSlot,
     offered: Mutex<Option<(PathBuf, Version)>>,
     environment: Vec<(OsString, OsString)>,
+    web_engine_defaults: Vec<Assignment>,
     game: Mutex<GameWatch>,
 }
 
@@ -206,6 +209,7 @@ impl Session {
             jobs: JobSlot::default(),
             offered: Mutex::new(None),
             environment: env.environment,
+            web_engine_defaults: env.web_engine_defaults,
             game: Mutex::new(GameWatch::default()),
         }
     }
@@ -589,6 +593,7 @@ impl Session {
             windows_build: windows_build(),
             home: &self.home,
             environment: &self.environment,
+            web_engine_defaults: &self.web_engine_defaults,
             inspection: inspection.as_ref(),
             last_error,
             log_tail: &tail,
@@ -2321,6 +2326,7 @@ pub(crate) mod tests {
             features: &[],
             platform: Some(platform()),
             web_engine: None,
+            web_engine_defaults: Vec::new(),
             own: Ok(None),
             own_path: None,
             home: root.join("home"),
@@ -3240,6 +3246,10 @@ pub(crate) mod tests {
                 "WEBVIEW2_USER_DATA_FOLDER".into(),
                 environment.home.join("profile").into_os_string(),
             ));
+            environment
+                .environment
+                .push(("WEBKIT_DISABLE_COMPOSITING_MODE".into(), "0".into()));
+            environment.web_engine_defaults = vec![("__NV_DISABLE_EXPLICIT_SYNC", "1")];
             let session = Session::new(environment, &WindowArgs::default(), StartHint::None);
             session
                 .shared
@@ -3254,6 +3264,14 @@ pub(crate) mod tests {
             assert!(text.contains("Launcher version:") && text.contains("Folder state: absent"));
             assert!(text.contains("Windows build: 19045"));
             assert!(text.contains("WEBVIEW2_USER_DATA_FOLDER: ~"));
+            assert!(text.contains("WEBKIT_DISABLE_COMPOSITING_MODE: 0\n"));
+            assert!(text.contains("Web engine defaults: __NV_DISABLE_EXPLICIT_SYNC=1\n"));
+            assert!(
+                !session
+                    .environment
+                    .iter()
+                    .any(|(name, _)| name == "__NV_DISABLE_EXPLICIT_SYNC")
+            );
             assert!(text.contains("Last error code: io.failed"));
             assert!(!text.contains(&shown(&session.home)));
             assert_eq!(

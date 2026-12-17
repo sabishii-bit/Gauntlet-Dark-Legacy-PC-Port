@@ -4,6 +4,12 @@ use std::fs::{self, File};
 use std::io;
 use std::path::Path;
 
+#[cfg(target_os = "linux")]
+mod web_engine;
+
+#[cfg(target_os = "linux")]
+pub(crate) use web_engine::apply_web_engine_defaults;
+
 /// Deletes Maximize and Size from a window's system menu: the scroll is never maximised or sized by
 /// the system. Restore, Move, Minimize and Close stay.
 #[cfg(windows)]
@@ -512,6 +518,13 @@ mod windows {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn apply_web_engine_defaults(
+    _: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> io::Result<Vec<gdl_session::web_engine_env::Assignment>> {
+    Ok(Vec::new())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
@@ -916,5 +929,19 @@ mod profile_tests {
             fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o750
         );
+    }
+}
+
+#[cfg(all(test, not(target_os = "linux")))]
+mod web_engine_tests {
+    #[test]
+    fn other_systems_apply_no_default() {
+        let wayland = [("WAYLAND_DISPLAY".into(), "wayland-0".into())];
+        assert!(
+            super::apply_web_engine_defaults(&wayland)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(super::apply_web_engine_defaults(&[]).unwrap().is_empty());
     }
 }

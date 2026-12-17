@@ -34,6 +34,7 @@ pub mod session;
 pub mod startup;
 pub mod updating;
 pub mod view;
+pub mod web_engine_env;
 pub mod window_args;
 pub mod window_start;
 
