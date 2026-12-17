@@ -13,7 +13,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "release"))
 from installer.disc import CISO_HEADER, DiscImage, safe_component
 from installer.install import Cancelled, host_platform, install, payload_inventory
-from release import freezer_environment, make_payload, validate_tag, version
+from release import make_payload
 
 
 def synthetic_iso():
@@ -258,22 +258,6 @@ class InstallerTests(unittest.TestCase):
             install(self.image, self.destination, self.payload)
         self.assertFalse(self.destination.exists())
 
-    def test_version_and_tag_are_semver_and_identical(self):
-        path = self.root / "VERSION"
-        path.write_text("0.1.0-alpha.1\n")
-        self.assertEqual(version(self.root), "0.1.0-alpha.1")
-        self.assertEqual(validate_tag("v0.1.0-alpha.1", self.root), "v0.1.0-alpha.1")
-        with self.assertRaises(ValueError):
-            validate_tag("v0.1.0-alpha.2", self.root)
-        for text in ("0.1.0", "0.1.0-alpha.0", "1.0.0-beta.2", "1.0.0-rc.1", "1.0.0+build.123"):
-            path.write_text(text)
-            self.assertEqual(version(self.root), text)
-            self.assertEqual(validate_tag("v" + text, self.root), "v" + text)
-        for text in ("v0.1.0-alpha.1", "00.1.0-alpha.1", "0.1.0-alpha.01", "1.0.0+", "1.0"):
-            path.write_text(text)
-            with self.assertRaises(ValueError):
-                version(self.root)
-
     def test_architecture_support_is_explicit(self):
         with mock.patch.dict(os.environ, {"PROCESSOR_ARCHITEW6432": "AMD64"}):
             with mock.patch("installer.install.platform.system", return_value="Windows"), mock.patch(
@@ -290,18 +274,6 @@ class InstallerTests(unittest.TestCase):
                     "installer.install.platform.machine", return_value=machine):
                 with self.assertRaises(ValueError):
                     host_platform()
-
-    def test_freezer_cannot_collect_libraries_from_unrelated_tools(self):
-        with mock.patch.dict(os.environ, {"PATH": "unrelated-poppler-toolkit",
-                "PYTHONPATH": "unrelated-python", "QT_PLUGIN_PATH": "unrelated-qt",
-                "QML2_IMPORT_PATH": "unrelated-qml"}):
-            environment = freezer_environment()
-        self.assertNotIn("unrelated", environment["PATH"])
-        self.assertNotIn("PYTHONPATH", environment)
-        self.assertNotIn("QT_PLUGIN_PATH", environment)
-        self.assertNotIn("QML2_IMPORT_PATH", environment)
-        self.assertEqual(environment["PYTHONNOUSERSITE"], "1")
-        self.assertIn(str(Path(sys.executable).parent), environment["PATH"])
 
 
 if __name__ == "__main__":

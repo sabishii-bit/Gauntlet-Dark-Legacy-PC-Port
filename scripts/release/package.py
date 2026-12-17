@@ -10,7 +10,6 @@ alongside the executable, compiled shaders, shipped data and runtime libraries.
 Windows release game builds link the CRT statically; ordinary and delay-load PE
 imports are checked before packaging. Dynamic-CRT development presets retain
 their redistributable runtime. Extra dependencies may be supplied with --runtime-dir.
-The installer has its own independent runtime dependencies.
 The Vulkan driver remains a system prerequisite.
 """
 
@@ -79,7 +78,7 @@ def pe_imports(path: pathlib.Path) -> tuple[str, ...]:
     """Read bounded PE32+ import names, including delay-load imports, without loading code.
 
     This checks the game's direct imports, not the transitive dependencies of
-    system graphics/audio DLLs or the separate frozen installer executable.
+    system graphics/audio DLLs.
     """
     size = path.stat().st_size
     with path.open("rb") as stream:

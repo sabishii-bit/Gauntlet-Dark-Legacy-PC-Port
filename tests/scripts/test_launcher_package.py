@@ -7,9 +7,11 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -251,8 +253,6 @@ class RuntimeTests(unittest.TestCase):
                                                  "licenses/rust.txt")]) as networking, \
                 mock.patch.object(release, "compiler_runtime_files", return_value=[]), \
                 mock.patch.object(release, "licenses", side_effect=AssertionError("installer")), \
-                mock.patch.object(release, "installer_notices",
-                                  side_effect=AssertionError("installer")), \
                 mock.patch.object(launcher_file.shutil, "which",
                                   side_effect=lambda name, *rest, **options: found
                                   if name == "cargo-about" else which(name, *rest, **options)), \
@@ -420,6 +420,41 @@ class LauncherFileTests(unittest.TestCase):
         self.assertEqual(checked, [(self.headless.name, ["--check-payload"],
                                     launcher_file.CHECK_TIMEOUT, TINY_PE)])
         self.assert_only_the_launcher_file()
+
+    def test_a_headless_program_with_a_feature_or_without_its_features_line_is_refused(self):
+        for report in (f"{VERIFIED}\nFeatures: test-hooks\n", f"{VERIFIED}\n"):
+            def check(command, report=report, **_):
+                return subprocess.CompletedProcess(command, 0, report, "")
+            with self.subTest(report=report), \
+                    self.assertRaisesRegex(ValueError, "not 'Features: none'"):
+                self.make(check=check)
+            self.assertFalse(self.output.exists())
+
+    def test_the_twin_is_runnable_when_it_is_run(self):
+        def check(command, **options):
+            self.assertTrue(os.access(command[0], os.X_OK))
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(os.stat(command[0]).st_mode), payload.LAUNCHER_MODE)
+            return headless_stand_in(command, **options)
+        self.assertEqual(self.make(check=check), VERIFIED)
+
+    @unittest.skipIf(os.name == "nt" or not os.path.exists("/bin/sh"), "runs a POSIX shell script")
+    def test_a_real_twin_runs_once_written(self):
+        stand_in = self.folder / "stand-in"
+        stand_in.write_text(f"#!/bin/sh\nprintf '%s\\n' '{VERIFIED}' 'Features: none'\n",
+                            encoding="ascii")
+
+        staging = self.folder / "staging"
+        staging.mkdir()
+
+        def copy(_program, output, _sections):
+            output.write_bytes(stand_in.read_bytes())
+        runtime = fake_runtime(self.folder, "abc123")
+        with mock.patch.object(launcher_file.payload, "append_sections", side_effect=copy):
+            reported = launcher_file.check_twin(self.headless, runtime, staging, VERIFIED)
+        self.assertEqual(reported, VERIFIED)
+        self.assertEqual(stat.S_IMODE(os.stat(staging / self.headless.name).st_mode),
+                         payload.LAUNCHER_MODE)
 
 
 class CommandTests(unittest.TestCase):

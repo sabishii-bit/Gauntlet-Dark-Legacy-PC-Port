@@ -29,6 +29,7 @@ NAME_PREFIX = "GauntletDarkLegacy"  # the first word of a launcher file's name
 CHECKSUM_SUFFIX = ".sha256"  # the checksum line's file, beside the launcher file it names
 CHECK_TIMEOUT = 120  # seconds the headless program may take to check the runtime
 STAGING_PREFIX = "gdl-package-"
+NO_FEATURES = "Features: none"
 
 
 def git_output(root: Path, *arguments: str) -> Optional[str]:
@@ -178,17 +179,23 @@ def check_sections(path: Path, version: str, system: str) -> None:
 def check_twin(headless: Path, runtime: Path, staging: Path, expected: str) -> str:
     """Packs `runtime` into a copy of the headless program in `staging`, which its --check-payload
     checks as the window program checks its own, and gives the line the check reports, refusing any
-    other than `expected`. The copy goes with `staging`."""
+    other than `expected`, and a program that reports an optional feature. The copy goes with
+    `staging`."""
     twin = staging / headless.name
     payload.append_sections(headless, twin, [(payload.RUNTIME_SECTION, runtime)])
+    if os.name != "nt":
+        os.chmod(twin, payload.LAUNCHER_MODE)
     completed = subprocess.run([str(twin), "--check-payload"], capture_output=True,
                                encoding="utf-8", errors="replace", timeout=CHECK_TIMEOUT,
                                check=False)
-    reported = completed.stdout.splitlines()[:1]
-    if completed.returncode != 0 or reported != [expected]:
+    reported = completed.stdout.splitlines()[:2]
+    if completed.returncode != 0 or reported[:1] != [expected]:
         detail = (completed.stderr or completed.stdout).strip()
         raise ValueError(f"the headless program refuses the runtime (exit code "
                          f"{completed.returncode}): {detail}")
+    if reported[1:] != [NO_FEATURES]:
+        raise ValueError(f"the headless program reports {reported[1:] or 'no features line'}, "
+                         f"not {NO_FEATURES!r}")
     return expected
 
 
