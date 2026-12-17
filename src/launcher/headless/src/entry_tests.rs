@@ -1,7 +1,9 @@
 mod recorded;
 
 use std::ffi::OsStr;
+use std::fs;
 use std::io;
+use std::panic;
 use std::path::{Path, PathBuf};
 
 use gdl_install::Linger;
@@ -10,10 +12,11 @@ use gdl_install::window_copy::{
     CopyError, CopyEvent, PlaceKind, Placement, ProbeStatus, SkipReason,
 };
 use gdl_native::{NativeAnswer, Presentation};
-use gdl_session::headless::OwnFile;
+use gdl_session::entry_log::parse;
+use gdl_session::headless::{Build, OwnFile};
 
-use crate::entry::{EXIT_PANICKED, error_text, window_argv};
-use crate::entry_native::without_deleted_suffix;
+use crate::entry::{EXIT_PANICKED, EntrySystem, error_text, window_argv};
+use crate::entry_native::{Native, without_deleted_suffix};
 
 use recorded::{
     COPY_HEX, FOLDER, HOME, KERNEL, LAUNCHER, PANIC_TEXT, PLACE_MS, PLAYED, PROBE_MS, Placed,
@@ -587,6 +590,8 @@ fn an_automatic_refusal_plays_after_the_game_or_the_old_launcher() {
         change(&mut system);
         start(system, args)
     };
+    let waited = format!("wait game {GAME}");
+    let play = "play".to_owned();
     let (code, system) = refused(&["--after-game", "4242"], |_| {});
     assert_eq!(code, 0);
     assert_eq!(
@@ -594,16 +599,23 @@ fn an_automatic_refusal_plays_after_the_game_or_the_old_launcher() {
         (vec![format!("game {GAME}")], 0)
     );
     assert_eq!(system.plays, [PathBuf::from(FOLDER)]);
+    assert_eq!(system.calls, [waited.clone(), play.clone()]);
     let (code, system) = refused(&["--after-game", "4242"], |system| system.game = None);
     assert_eq!((code, system.outlasted, system.plays.len()), (0, 1, 1));
+    assert_eq!(
+        system.calls,
+        [waited.clone(), "outlast".to_owned(), play.clone()]
+    );
     let (code, system) = refused(&["--after-game", "4242"], |system| {
         system.game = Some(Previous::Lingering(Linger::NotALauncher));
     });
     assert_eq!((code, system.plays.len()), (0, 0));
+    assert_eq!(system.calls, [waited]);
     let (code, system) = refused(&["--play-after-update", "77"], |_| {});
     assert_eq!(code, 0);
     assert_eq!(system.waits, [format!("previous 77 {FOLDER}")]);
     assert_eq!(system.plays.len(), 1);
+    assert_eq!(system.calls, [format!("previous 77 {FOLDER}"), play]);
     let (code, system) = refused(&["--after-game", "4242"], |system| {
         system.played = Err("refused".to_owned());
     });
@@ -622,7 +634,11 @@ fn a_panic_in_a_plain_start_shows_one_panic_message() {
         assert_eq!(panic_messages(&system), 1, "{point:?}");
         let (message, presentation, display) = system.shown.last().unwrap();
         assert_eq!((*presentation, *display), (Presentation::Shown, true));
-        assert_eq!(message.details.as_deref(), Some(PANIC_TEXT));
+        assert!(PANIC_TEXT.contains(HOME));
+        assert_eq!(
+            message.details.as_deref(),
+            Some("panicked at ~/src: scripted")
+        );
         assert!(
             system.execs.is_empty() && system.plays.is_empty(),
             "{point:?}"
@@ -656,6 +672,16 @@ fn a_panic_in_an_automatic_start_plays_exactly_once() {
         assert_eq!(code, exit, "{args:?} {point:?}");
         assert_eq!(system.plays, [PathBuf::from(FOLDER)], "{args:?} {point:?}");
         assert!(system.shown.is_empty(), "{args:?} {point:?}");
+        let waited = if args[0] == "--after-game" {
+            format!("wait game {GAME}")
+        } else {
+            format!("previous 77 {FOLDER}")
+        };
+        assert_eq!(
+            system.calls,
+            [waited, "play".to_owned()],
+            "{args:?} {point:?}"
+        );
     }
 }
 
@@ -671,6 +697,84 @@ fn a_root_refusal_answered_with_play_starts_nothing() {
         "dialog tool=zenity answer=play"
     );
     assert!(system.plays.is_empty());
+}
+
+#[test]
+fn root_is_offered_play_only_with_allow_root() {
+    let as_root = |probe: Option<ProbeStatus>| {
+        let mut system = Recorded::new();
+        if let Some(status) = probe {
+            system = system.probing(status, "");
+        }
+        system.euid = ROOT;
+        system.readable = true;
+        system.answer = Some(NativeAnswer::Play);
+        system
+    };
+    let (code, system) = run(as_root(None), unreadable(), &[]);
+    assert_eq!(code, 1);
+    assert_eq!(refused_rule(&system).as_deref(), Some("launcherUnreadable"));
+    assert!(!system.refused().unwrap().play);
+    assert!(system.plays.is_empty() && system.readable_asked == 0);
+    let (_, system) = run(as_root(None), unreadable(), &["--allow-root"]);
+    assert!(!system.refused().unwrap().play && system.plays.is_empty());
+    let (_, system) = start(as_root(Some(ProbeStatus::TimedOut)), &["--allow-root"]);
+    assert_eq!(refused_rule(&system).as_deref(), Some("probeTimedOut"));
+    assert!(system.refused().unwrap().play);
+    assert_eq!(system.plays, [PathBuf::from(FOLDER)]);
+}
+
+#[test]
+fn the_file_is_checked_before_root_and_root_before_the_display() {
+    let mut system = Recorded::new();
+    system.euid = ROOT;
+    system.env.retain(|(name, _)| name != "DISPLAY");
+    system.wayland = false;
+    let (code, system) = start(system, &[]);
+    assert_eq!(code, 1);
+    assert_eq!(refused_rule(&system).as_deref(), Some("root"));
+    assert!(!system.shown[0].2 && system.places.is_empty());
+    let mut system = Recorded::new();
+    system.euid = ROOT;
+    let (_, system) = run(system, unreadable(), &[]);
+    assert_eq!(refused_rule(&system).as_deref(), Some("launcherUnreadable"));
+    let mut system = Recorded::new();
+    system.env.retain(|(name, _)| name != "DISPLAY");
+    let (_, system) = run(system, unreadable(), &[]);
+    assert_eq!(refused_rule(&system).as_deref(), Some("launcherUnreadable"));
+    assert!(system.places.is_empty());
+}
+
+#[test]
+fn the_panic_hook_logs_the_panic_and_keeps_its_text_for_the_message() {
+    let state = tempfile::tempdir().unwrap();
+    let mut native = Native::new(Build {
+        version: VERSION,
+        features: &[],
+    });
+    let euid = native.euid();
+    let log = native.open_log(state.path(), euid).unwrap();
+    let previous = panic::take_hook();
+    native.panic_hook();
+    let caught = panic::catch_unwind(|| panic!("scripted at /home/player/src"));
+    drop(panic::take_hook());
+    panic::set_hook(previous);
+    assert!(caught.is_err());
+    let text = native.last_panic().unwrap();
+    assert!(text.contains("scripted at /home/player/src"), "{text}");
+    assert_eq!(native.last_panic(), None);
+    let written = fs::read_to_string(&log).unwrap();
+    let logged: Vec<String> = written
+        .lines()
+        .filter_map(parse)
+        .filter(|(_, name, _)| name == "panic")
+        .filter_map(|(_, _, fields)| {
+            fields
+                .into_iter()
+                .find_map(|(key, value)| (key == "text").then_some(value))
+        })
+        .collect();
+    assert_eq!(logged, [text], "{written}");
 }
 
 #[test]

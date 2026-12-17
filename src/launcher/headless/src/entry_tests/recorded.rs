@@ -32,7 +32,7 @@ pub(super) const PROBE_MS: u64 = 40;
 pub(super) const COPY_HEX: &str =
     "5bf8ea6d5bf8ea6d5bf8ea6d5bf8ea6d5bf8ea6d5bf8ea6d5bf8ea6d5bf8ea6d";
 pub(super) const UBUNTU: &str = "NAME=\"Ubuntu\"\nID=ubuntu\nID_LIKE=debian\n";
-pub(super) const PANIC_TEXT: &str = "panicked at entry_tests.rs: scripted";
+pub(super) const PANIC_TEXT: &str = "panicked at /home/player/src: scripted";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Point {
@@ -79,6 +79,7 @@ pub(super) struct Recorded {
     pub(super) plays: Vec<PathBuf>,
     pub(super) waits: Vec<String>,
     pub(super) outlasted: usize,
+    pub(super) calls: Vec<String>,
     pub(super) execs: Vec<(Vec<OsString>, Environment)>,
     pub(super) headless: Vec<Vec<OsString>>,
     pub(super) usage: usize,
@@ -124,6 +125,7 @@ impl Recorded {
             plays: Vec::new(),
             waits: Vec::new(),
             outlasted: 0,
+            calls: Vec::new(),
             execs: Vec::new(),
             headless: Vec::new(),
             usage: 0,
@@ -293,20 +295,25 @@ impl EntrySystem for Recorded {
     }
     fn play(&mut self, root: &Path, _env: &[(OsString, OsString)]) -> Result<u32, String> {
         self.plays.push(root.to_path_buf());
+        self.calls.push("play".to_owned());
         self.reach(Point::Play);
         self.played.clone()
     }
     fn wait_game(&mut self, pid: u32) -> io::Result<Previous> {
         self.waits.push(format!("game {pid}"));
+        self.calls.push(format!("wait game {pid}"));
         self.game.ok_or_else(|| io::Error::other("no pidfd"))
     }
     fn wait_previous(&mut self, pid: u32, root: &Path) -> io::Result<Previous> {
         self.waits
             .push(format!("previous {pid} {}", root.display()));
+        self.calls
+            .push(format!("previous {pid} {}", root.display()));
         Ok(Previous::Gone)
     }
     fn outlast_accept_wait(&mut self) {
         self.outlasted += 1;
+        self.calls.push("outlast".to_owned());
     }
     fn exec(
         &mut self,

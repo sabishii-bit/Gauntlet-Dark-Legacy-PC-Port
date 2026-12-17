@@ -445,8 +445,10 @@ impl<S: EntrySystem> EntryFacade<S> {
 
     fn refuse(&mut self, start: &WindowStart, refusal: Refusal, attempt: &Attempt) -> u8 {
         let folder = attempt.folder();
+        let privileged = attempt.euid == ROOT_UID && !start.allow_root;
         let offered = start.presentation == Presentation::Shown
             && attempt.display
+            && !privileged
             && refusal.reason != EntryReason::Root
             && folder
                 .as_deref()
