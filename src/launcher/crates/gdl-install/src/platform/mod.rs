@@ -4,6 +4,8 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
+mod standard_streams;
+#[cfg(windows)]
 mod windows;
 
 #[cfg(target_os = "linux")]
@@ -17,6 +19,8 @@ pub(crate) use linux::{
 pub(crate) use linux::{
     SEALS, exec_directly_marking_each, is_close_on_exec, leak_descriptor, make_fifo, seals,
 };
+#[cfg(windows)]
+pub(crate) use standard_streams::keep_standard_streams_from_children;
 #[cfg(all(windows, test))]
 pub(crate) use windows::{
     MEDIUM_INTEGRITY, ProcessHandle, error_mode, execution_state, map_image, refuse_fault_dialogs,

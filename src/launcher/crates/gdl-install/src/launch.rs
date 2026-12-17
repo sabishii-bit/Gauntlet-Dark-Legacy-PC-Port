@@ -309,6 +309,7 @@ fn names_the_marker(name: &OsStr) -> bool {
 fn start_game(command: &mut Command, capture: bool) -> io::Result<(Child, bool)> {
     #[cfg(windows)]
     {
+        platform::keep_standard_streams_from_children();
         start_out_of_job(command, capture)
     }
     #[cfg(not(windows))]

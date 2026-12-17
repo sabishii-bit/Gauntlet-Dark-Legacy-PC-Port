@@ -1,6 +1,6 @@
 mod common;
 
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -77,32 +77,39 @@ fn play_starts_the_installed_game_and_exits_while_it_runs() {
     let record = dir.path().join("record.json");
     let mut hold = StandInHold::new(&dir.path().join("held")).unwrap();
     let ask = StandInAsk::recording(&record);
-    let (printed, refused) = (dir.path().join("out.txt"), dir.path().join("err.txt"));
     let mut command = Command::new(PROGRAM);
     command
         .arg("--play")
         .arg(&fixture.root)
         .env(STARTED_BY_LAUNCHER, PLANTED_MARK)
         .envs(hold.environment(&ask, Vec::new()))
-        .stdout(File::create(&printed).unwrap())
-        .stderr(File::create(&refused).unwrap());
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let begun = Instant::now();
-    let status = spawned(command).wait().unwrap();
+    let program = spawned(command);
+    let headless = program.id();
+    let output = program.wait_with_output().unwrap();
     assert!(
         begun.elapsed() < STAND_IN_HOLD_LIMIT,
         "{:?}",
         begun.elapsed()
     );
-    assert_eq!(status.code(), Some(0), "{status:?}");
-    assert_eq!(fs::read_to_string(&refused).unwrap(), "");
-    let printed = fs::read_to_string(&printed).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(output.stderr, b"", "{output:?}");
+    let printed = String::from_utf8(output.stdout).unwrap();
     let pid = printed
         .strip_prefix("game ")
         .and_then(|rest| rest.strip_suffix('\n'))
         .and_then(|pid| pid.parse::<u32>().ok())
         .unwrap_or_else(|| panic!("{printed:?}"));
     assert_ne!(pid, 0);
+    assert_ne!(pid, headless);
     let found = recorded(&record);
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        fs::read_link(format!("/proc/{pid}/cwd")).unwrap(),
+        fixture.root
+    );
     hold.release().unwrap();
     assert_eq!(found.folder, fixture.root);
     assert_eq!(found.args.len(), 1, "{:?}", found.args);
