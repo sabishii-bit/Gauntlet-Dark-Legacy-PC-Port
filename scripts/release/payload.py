@@ -20,7 +20,7 @@ launcher names it; the writer refuses what the reader would refuse.
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 import hashlib
 import io
@@ -621,9 +621,11 @@ def append_sections(program: Path, output: Path,
                     listed.append(Section(name, target.tell() - size, size, sha256))
                 target.write(section_table(program_end, listed))
                 written = target.tell()
+                target.close()
                 shutil.copymode(program, output)
             except BaseException:
-                target.close()
+                with suppress(OSError):
+                    target.close()
                 output.unlink()
                 raise
     return LauncherFile(written, program_end, None, tuple(listed))

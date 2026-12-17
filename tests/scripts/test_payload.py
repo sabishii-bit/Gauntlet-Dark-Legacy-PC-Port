@@ -11,6 +11,7 @@ they end; nothing here is ever run.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -105,6 +106,23 @@ NAMES_HEADER = 0x240
 
 # What a section of the tests holds: a runtime zip's stand-in, and a window program's.
 ZIP, WINDOW = b"zip", b"elf"
+
+SIZE_LIMITED_WRITE = """
+import json, resource, signal, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import payload
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE,
+                   (int(sys.argv[4]), resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+try:
+    payload.append_sections(Path(sys.argv[2]), Path(sys.argv[3]),
+                            [(name, Path(path)) for name, path in json.loads(sys.argv[5])])
+except OSError as error:
+    print(json.dumps([type(error).__name__, error.errno]))
+else:
+    print(json.dumps(["written", None]))
+"""
 
 
 def sha256(data: bytes) -> str:
@@ -377,6 +395,24 @@ class TableTests(Folder):
                                     [(payload.RUNTIME_SECTION, self.file(ZIP))])
         copymode.assert_called_once_with(self.folder / "program", output)
         self.assertFalse(output.exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows has no file size limit to run into")
+    def test_a_write_the_file_size_limit_cuts_short_is_not_left_behind(self):
+        program = self.file(ELF, "program")
+        runtime = [(payload.RUNTIME_SECTION, str(self.file(ZIP)))]
+        missing = [(payload.WINDOW_SECTION, str(self.folder / "missing"))]
+        for sections, raised in ((runtime, ["OSError", errno.EFBIG]),
+                                 (runtime + missing, ["FileNotFoundError", errno.ENOENT])):
+            with self.subTest(raised=raised[0]):
+                output = self.folder / f"launcher-{raised[0]}"
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", SIZE_LIMITED_WRITE,
+                     str(ROOT / "scripts" / "release"), str(program), str(output),
+                     str(len(ELF) // 2), json.dumps(sections)],
+                    capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), raised, result.stderr)
+                self.assertFalse(output.exists())
 
     def test_bad_section_names_are_refused_before_anything_is_written(self):
         zip_file = self.file(ZIP)
