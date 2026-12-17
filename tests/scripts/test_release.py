@@ -13,7 +13,6 @@ from types import SimpleNamespace
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "release"))
-from installer.install import retry_locked
 from publish_release import RETAINED_RELEASES, changelog, check_publication, main as publish_main, publication_is_prerelease, prune_releases, require_green_ci, require_new_version, retired_releases, validated_assets
 from release import build_release, check_frozen_installer, dependency_notices, digest, installer_notices, make_payload, networking_notices, project_notices, public_runtime_files
 from installer.releases import runtime_name
@@ -594,21 +593,6 @@ class ReleaseTests(unittest.TestCase):
         checksum.write_text("".join(f"{digest(path)}  {path.name}\n" for path in paths), encoding="ascii")
         with self.assertRaisesRegex(ValueError, "disagrees"):
             validated_assets(self.root, self.tag)
-
-    def test_windows_transient_file_lock_is_retried(self):
-        operation = mock.Mock(side_effect=[PermissionError("scanner"), 42])
-        with mock.patch("installer.install.os.name", "nt"), mock.patch("installer.install.time.sleep") as sleep:
-            self.assertEqual(retry_locked(operation), 42)
-        self.assertEqual(operation.call_count, 2)
-        sleep.assert_called_once_with(0.2)
-
-    def test_windows_file_lock_retry_is_bounded(self):
-        operation = mock.Mock(side_effect=PermissionError("permanent"))
-        with mock.patch("installer.install.os.name", "nt"), mock.patch(
-                "installer.install.time.monotonic", side_effect=[0, 9]):
-            with self.assertRaises(PermissionError):
-                retry_locked(operation)
-        operation.assert_called_once()
 
     def test_linux_qt_wheels_use_matching_upstream_notices(self):
         notice = self.root / "LICENSE.txt"

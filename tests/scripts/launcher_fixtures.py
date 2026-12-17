@@ -19,7 +19,6 @@ import signal
 import struct
 import subprocess
 import sys
-import tarfile
 import threading
 import time
 from typing import Callable, Mapping, Sequence
@@ -54,9 +53,8 @@ END_GRACE = 10
 # The line a launcher writes when it has started the installed copy to carry on after it.
 HANDED_OVER = re.compile(r"handedOver: (?P<pid>[1-9][0-9]*)")
 
-# The GitHub repository whose releases the launcher reads, and the first word of every asset name.
+# The GitHub repository whose releases the launcher reads.
 REPOSITORY = "sabishii-bit/Gauntlet-Dark-Legacy-PC-Port"
-ASSET_STEM = "GauntletDarkLegacy"
 
 # Where GitHub serves an alpha release's downloads.
 GITHUB_BASE = "https://github.com/"
@@ -83,9 +81,6 @@ PAGE_LEN = 100
 # What the feed answers its list with, and a download with.
 JSON_TYPE = "application/json; charset=utf-8"
 OCTET_TYPE = "application/octet-stream"
-
-# The mode of the one file the Linux launcher archive holds: a program anyone may run.
-LAUNCHER_MODE = 0o755
 
 # The runtime's files beside the game: its version file, the flag that keeps it portable, the
 # settings' defaults, the English text table and the shader a first release ships; the commit the
@@ -239,47 +234,31 @@ def launcher_file(program: Path, runtime_zip: Path, output: Path) -> Path:
 
 
 def asset_stem(version: str, platform: str = PLATFORM) -> str:
-    """What the name of every asset of the release of `version` for `platform` begins with."""
-    return f"{ASSET_STEM}-{version}-{platform}"
+    return payload.asset_stem(version, platform)
 
 
 def launcher_asset(version: str, platform: str = PLATFORM) -> str:
-    """The asset that carries the launcher of `version` for `platform`: the program on Windows, an
-    archive of it elsewhere."""
-    return asset_stem(version, platform) + ("-launcher.exe" if platform == "windows-x64"
-                                            else "-launcher.tar.gz")
+    return payload.launcher_asset(version, platform)
 
 
 def linux_member(version: str) -> str:
-    """The one file the Linux launcher asset of `version` holds: the launcher program."""
-    return asset_stem(version, "linux-x64") + "-launcher"
+    return payload.linux_member(version)
 
 
 def checksums_asset(version: str, platform: str = PLATFORM) -> str:
-    """The checksum list of the assets of the release of `version` for `platform`."""
-    return asset_stem(version, platform) + ".sha256"
+    return payload.checksums_asset(version, platform)
 
 
 def signature_asset(version: str, platform: str = PLATFORM) -> str:
-    """The signature of the checksum list of the release of `version` for `platform`."""
-    return checksums_asset(version, platform) + ".sig"
+    return payload.signature_asset(version, platform)
 
 
 def licences_asset(version: str, platform: str = PLATFORM) -> str:
-    """The licences of the launcher of `version` for `platform`."""
-    return asset_stem(version, platform) + "-licenses.zip"
+    return payload.licences_asset(version, platform)
 
 
 def linux_asset(launcher: Path, version: str, output: Path) -> Path:
-    """The Linux launcher asset of `version`, written to the new file `output`: a gzip-compressed
-    tar archive whose one entry is the launcher file at `launcher`, named as the launcher takes it,
-    a regular file anyone may run."""
-    member = tarfile.TarInfo(linux_member(version))
-    member.size = Path(launcher).stat().st_size
-    member.mode = LAUNCHER_MODE
-    with open(launcher, "rb") as data, tarfile.open(output, "x:gz") as archive:
-        archive.addfile(member, data)
-    return Path(output)
+    return payload.linux_asset(launcher, version, output)
 
 
 def has_prerelease(version: str) -> bool:

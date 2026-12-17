@@ -20,7 +20,6 @@ from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the top-level helpers
 import devenv  # noqa: E402
-from installer.install import temporary_directory  # noqa: E402
 import payload  # noqa: E402
 import release  # noqa: E402
 import setup  # noqa: E402
@@ -209,7 +208,7 @@ def make_launcher_file(binary: Path, executable: Path, program: Path, headless: 
     `binary`, once the file reads back as the launcher reads it and `headless` passes the same
     runtime. Gives the line the headless program's check reported."""
     output.parent.mkdir(parents=True, exist_ok=True)
-    with temporary_directory(output.parent, STAGING_PREFIX) as staging:
+    with payload.temporary_directory(output.parent, STAGING_PREFIX) as staging:
         runtime = make_runtime(binary, executable, staging, version, system)
         staged = staging / output.name
         payload.append_sections(program, staged, [(payload.RUNTIME_SECTION, runtime)])

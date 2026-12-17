@@ -20,6 +20,7 @@ launcher names it; the writer refuses what the reader would refuse.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 import io
@@ -27,8 +28,12 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
-from typing import BinaryIO, Sequence
+import tarfile
+import tempfile
+import time
+from typing import BinaryIO, Callable, Iterator, Sequence, TypeVar
 import zipfile
 import zlib
 
@@ -117,6 +122,30 @@ SHT_NOBITS = 8
 
 DIGEST_CHARACTERS = frozenset("0123456789abcdef")
 SHA256_HEX_LEN = 64
+
+NUMBER = r"(?:0|[1-9][0-9]*)"
+IDENTIFIER = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
+SEMVER = re.compile(
+    rf"(?P<major>{NUMBER})\.(?P<minor>{NUMBER})\.(?P<patch>{NUMBER})"
+    rf"(?:-(?P<prerelease>{IDENTIFIER}(?:\.{IDENTIFIER})*))?"
+    r"(?:\+(?P<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?")
+TAG_PREFIX = "v"
+
+LOCK_RETRY_SECONDS = 8
+LOCK_RETRY_PAUSE = 0.2
+
+ASSET_STEM = "GauntletDarkLegacy"
+WINDOWS_PLATFORM = "windows-x64"
+LINUX_PLATFORM = "linux-x64"
+RELEASE_PLATFORMS = (WINDOWS_PLATFORM, LINUX_PLATFORM)
+LAUNCHER = "-launcher"
+LAUNCHER_SUFFIXES = {WINDOWS_PLATFORM: ".exe", LINUX_PLATFORM: ".tar.gz"}
+CHECKSUMS_SUFFIX = ".sha256"
+SIGNATURE_SUFFIX = ".sig"
+LICENCES_SUFFIX = "-licenses.zip"
+LAUNCHER_MODE = 0o755
+
+Result = TypeVar("Result")
 
 
 class SectionsError(ValueError):
@@ -682,6 +711,80 @@ def _runtime_record(path: Path, found: LauncherFile) -> dict:
     if not isinstance(record, dict):
         raise SectionsError("buildInfo", f"{BUILD_INFO} is not a JSON object")
     return record
+
+
+def version_order(value: object) -> tuple | None:
+    if not isinstance(value, str):
+        return None
+    value = value.removeprefix(TAG_PREFIX)
+    match = SEMVER.fullmatch(value)
+    if not match:
+        return None
+    prerelease = match["prerelease"]
+    identifiers = tuple((0, int(part)) if part.isdigit() else (1, part)
+                        for part in prerelease.split(".")) if prerelease is not None else ()
+    return (*(int(match[key]) for key in ("major", "minor", "patch")),
+            prerelease is None, identifiers)
+
+
+def is_prerelease(value: str) -> bool:
+    order = version_order(value)
+    if order is None:
+        raise ValueError("Invalid semantic version")
+    return not order[3]
+
+
+def retry_locked(operation: Callable[[], Result]) -> Result:
+    deadline = time.monotonic() + LOCK_RETRY_SECONDS
+    while True:
+        try:
+            return operation()
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+            time.sleep(LOCK_RETRY_PAUSE)
+
+
+@contextmanager
+def temporary_directory(parent: Path, prefix: str) -> Iterator[Path]:
+    temporary = tempfile.TemporaryDirectory(prefix=prefix, dir=parent)
+    try:
+        yield Path(temporary.name)
+    finally:
+        retry_locked(temporary.cleanup)
+
+
+def asset_stem(version: str, platform: str) -> str:
+    return f"{ASSET_STEM}-{version}-{platform}"
+
+
+def launcher_asset(version: str, platform: str) -> str:
+    return asset_stem(version, platform) + LAUNCHER + LAUNCHER_SUFFIXES[platform]
+
+
+def linux_member(version: str) -> str:
+    return asset_stem(version, LINUX_PLATFORM) + LAUNCHER
+
+
+def checksums_asset(version: str, platform: str) -> str:
+    return asset_stem(version, platform) + CHECKSUMS_SUFFIX
+
+
+def signature_asset(version: str, platform: str) -> str:
+    return checksums_asset(version, platform) + SIGNATURE_SUFFIX
+
+
+def licences_asset(version: str, platform: str) -> str:
+    return asset_stem(version, platform) + LICENCES_SUFFIX
+
+
+def linux_asset(launcher: Path, version: str, output: Path) -> Path:
+    member = tarfile.TarInfo(linux_member(version))
+    member.size = Path(launcher).stat().st_size
+    member.mode = LAUNCHER_MODE
+    with open(launcher, "rb") as data, tarfile.open(output, "x:gz") as archive:
+        archive.addfile(member, data)
+    return Path(output)
 
 
 def _section_line(section: Section) -> str:

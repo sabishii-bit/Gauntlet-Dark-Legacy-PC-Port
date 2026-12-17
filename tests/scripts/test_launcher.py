@@ -20,7 +20,7 @@ import launcher  # noqa: E402
 import process_tree  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS / "release"))
-from installer.versions import version_order  # noqa: E402
+from payload import version_order  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 WORKSPACE = ROOT / "src" / "launcher"
