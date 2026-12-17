@@ -182,6 +182,12 @@ fn gone_process() -> String {
     pid
 }
 
+fn rule_lines(err: &str) -> usize {
+    err.lines()
+        .filter(|line| line.starts_with("gdl-launcher: rule="))
+        .count()
+}
+
 fn names(events: &[Event]) -> Vec<&str> {
     events.iter().map(|(name, _)| name.as_str()).collect()
 }
@@ -330,6 +336,7 @@ fn a_window_the_loader_refuses_is_named_on_the_terminal_and_in_the_log() {
             rule_line.starts_with(&format!("gdl-launcher: rule={rule}")),
             "{err}"
         );
+        assert_eq!(rule_lines(err), 1, "{err}");
         if let Some(value) = value {
             assert!(rule_line.ends_with(value), "{err}");
         }
@@ -357,6 +364,7 @@ fn without_a_display_the_start_is_refused_as_no_display() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let err = text(&output.stderr);
     assert!(err.contains("gdl-launcher: rule=noDisplay\n"), "{err}");
+    assert_eq!(rule_lines(err), 1, "{err}");
     assert!(err.contains("gdl-launcher: dialog=none\n"), "{err}");
     assert_eq!(fixture.event("refused")["rule"], "noDisplay");
     assert!(!names(&fixture.events()).contains(&"copy written"));
@@ -424,6 +432,7 @@ fn a_launcher_file_whose_table_is_damaged_is_refused_as_unreadable() {
         "{err}"
     );
     assert!(!err.contains("usage:"), "{err}");
+    assert_eq!(rule_lines(err), 1, "{err}");
     assert_eq!(fixture.event("refused")["rule"], "launcherUnreadable");
     assert!(names(&fixture.events()).contains(&"file unreadable"));
 }
@@ -464,6 +473,7 @@ fn root_is_refused_unless_allowed_or_checking() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let err = text(&output.stderr);
     assert!(err.contains("gdl-launcher: rule=root\n"), "{err}");
+    assert_eq!(rule_lines(err), 1, "{err}");
     assert!(!fixture.record().exists());
     for args in [&["--allow-root"][..], &["--check-window"][..]] {
         let output = fixture.run(args);

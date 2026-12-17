@@ -117,13 +117,19 @@ impl TerminalStrategy {
     }
 
     pub fn block(message: &NativeMessage) -> Vec<String> {
-        let mut rule = format!("{PREFIX} {RULE}={}", message.rule);
+        let bare_rule = format!("{RULE}={}", message.rule);
+        let mut rule = format!("{PREFIX} {bare_rule}");
         for (name, value) in &message.values {
             rule.push_str(&format!(" {name}={value}"));
         }
         let mut lines = vec![format!("{PREFIX} {} {}", message.title, message.body), rule];
         if let Some(details) = &message.details {
-            lines.extend(details.lines().map(prefixed));
+            lines.extend(
+                details
+                    .lines()
+                    .filter(|line| *line != bare_rule)
+                    .map(prefixed),
+            );
         }
         lines
     }
@@ -348,9 +354,19 @@ mod tests {
             [
                 "gdl-launcher: Title. Body.",
                 "gdl-launcher: rule=webkitMissing package=libwebkit2gtk-4.1-0",
-                "gdl-launcher: rule=webkitMissing",
                 "gdl-launcher:",
                 "gdl-launcher: missing=libwebkit2gtk-4.1.so.0",
+            ]
+        );
+        let other_rule = NativeMessage {
+            details: Some("rule=webkitMissingX\nrule=libraryMissing".into()),
+            ..message(false)
+        };
+        assert_eq!(
+            TerminalStrategy::block(&other_rule)[2..],
+            [
+                "gdl-launcher: rule=webkitMissingX",
+                "gdl-launcher: rule=libraryMissing"
             ]
         );
         let bare = NativeMessage {
