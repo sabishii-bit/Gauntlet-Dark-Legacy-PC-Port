@@ -28,9 +28,9 @@ void PlayHudFacade::drawMechanicsHud() {
                            .running = runtime.streak.running(),
                            .record = runtime.actor.save().progress().lifetime.bestStreak};
     }
-    m_combat.mechanics.drawHud({.canvas = canvas,
-                                .text = m_dialogue.messages.text(),
-                                .glow = glowSheet,
+    m_combat.mechanics.drawHud({.canvas = m_canvas,
+                                .text = m_dialogue.text(),
+                                .glow = m_glowSheet,
                                 .strings = m_session.services().strings,
                                 .runs = std::span(runs).first(watched)});
 }
@@ -40,7 +40,7 @@ bool PlayHudFacade::postHelp(s32 id, usize index, s32 number) {
         HelpMessages::gameplayTip(id)) {
         return false;
     }
-    return hud.postHelp(id, index, m_party.simulation(), m_audio, number);
+    return m_hud.postHelp(id, index, m_party.simulation(), m_audio, number);
 }
 
 void PlayHudFacade::advanceRuneMeter() {
@@ -60,51 +60,51 @@ void PlayHudFacade::advanceRuneMeter() {
 }
 
 std::optional<ChallengeHud::Look> PlayHudFacade::hourglassLook() const {
-    if (const auto stopTime = hud.hourglassLook(m_party.simulation())) {
+    if (const auto stopTime = m_hud.hourglassLook(m_party.simulation())) {
         return stopTime;
     }
     if (m_session.challenge().state() == SecretChallenge::State::Inactive) {
         return std::nullopt;
     }
-    return challengeHud.look(m_session.challenge().remaining(), m_session.challenge().duration(),
-                             !m_travel.spawning() && !m_dialogue.messages.active());
+    return m_challengeHud.look(m_session.challenge().remaining(), m_session.challenge().duration(),
+                               !m_travel.spawning() && !m_dialogue.messageActive());
 }
 
 HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f32 width,
                                f32 height, bool otherLook) const {
     HudView view;
     view.players = m_party.simulation();
-    view.relicsShown = hud.relicsShown();
+    view.relicsShown = m_hud.relicsShown();
     view.quitOffered = !m_session.fixedRoster();
     view.seconds = m_session.playSeconds();
-    view.pickups = &hud.pickups();
+    view.pickups = &m_hud.pickups();
     for (usize seat = 0; seat < view.seats.size(); ++seat) {
         const auto index = static_cast<s32>(seat);
         const HudSeatRules rules{.keysShown = view.relicsShown,
                                  .quitOffered = view.quitOffered,
                                  .local = ((m_session.localSeats() >> seat) & 1U) != 0};
         view.seats[seat] =
-            hudSeatOf(index, m_party.simulation(), hud.selector(index), m_party.classes(), rules);
+            hudSeatOf(index, m_party.simulation(), m_hud.selector(index), m_party.classes(), rules);
         if (view.seats[seat].runtime != nullptr && !view.seats[seat].departed) {
             ++view.joined;
         }
     }
-    view.help = hudHelpOf(hud.help(), hud.helpAnchor(m_party.simulation()), m_party.simulation(),
-                          clip, canvasProjection, width, height);
+    view.help = hudHelpOf(m_hud.help(), m_hud.helpAnchor(m_party.simulation()),
+                          m_party.simulation(), clip, canvasProjection, width, height);
 
-    if (const auto stopTime = hud.hourglassLook(m_party.simulation())) {
+    if (const auto stopTime = m_hud.hourglassLook(m_party.simulation())) {
         view.hourglass = stopTime;
-        view.hourglassArt = &hud.hourglass();
+        view.hourglassArt = &m_hud.hourglass();
     } else if (m_session.challenge().state() != SecretChallenge::State::Inactive) {
         view.hourglass =
-            challengeHud.look(m_session.challenge().remaining(), m_session.challenge().duration(),
-                              !m_travel.spawning() && !m_dialogue.messages.active());
-        view.hourglassArt = &challengeHud;
+            m_challengeHud.look(m_session.challenge().remaining(), m_session.challenge().duration(),
+                                !m_travel.spawning() && !m_dialogue.messageActive());
+        view.hourglassArt = &m_challengeHud;
     }
     view.runeFill = m_session.runeMeter().shownFill();
     view.bossMeters = &m_combat.opponents.meter();
     view.strings = m_session.services().strings;
-    view.largeText = &m_dialogue.messages.text();
+    view.largeText = &m_dialogue.text();
     if (otherLook) {
         view.bossCount =
             hudBossReadingsOf(m_combat.opponents.bosses().healthMeters(), view.bossReadings);
@@ -154,14 +154,12 @@ bool PlayHudFacade::hudBrowsable(s32 seat) const {
 
     const s32 reader = m_dialogue.liveHintReader();
     if (m_session.consoleTravel().has_value() || m_session.gameOver().active() ||
-        m_session.switchCutscene().active() || m_dialogue.messages.active() ||
-        m_session.leaving() ||
-        (m_dialogue.sumnerVisit.active() && (reader < 0 || reader == seat)) ||
-        m_travel.spawning() ||
+        m_session.switchCutscene().active() || m_dialogue.messageActive() || m_session.leaving() ||
+        (m_dialogue.visiting() && (reader < 0 || reader == seat)) || m_travel.spawning() ||
         (m_travel.ceremonies.promotion().active() && !m_session.welcome().cutting() &&
          !m_travel.relicsLead()) ||
         m_travel.relicCeremonyOn() || m_session.welcome().holds() || m_travel.importedOpening() ||
-        m_dialogue.gatewayDeparture.holding()) {
+        m_dialogue.gateway().holding()) {
         return false;
     }
 
@@ -179,12 +177,12 @@ void PlayHudFacade::browseHud(s32 seat, const SelectorInput& presses) {
         return;
     }
 
-    const PowerupSelector::State state = hud.selector(seat).state();
+    const PowerupSelector::State state = m_hud.selector(seat).state();
     if (state == PowerupSelector::State::Closed) {
-        hudStyle.run(darkLegacyHud, [&](HudPainter& look) { look.browse(seat, presses); });
+        m_hudStyle.run(m_darkLegacyHud, [&](HudPainter& look) { look.browse(seat, presses); });
     } else if (state == PowerupSelector::State::Open && (presses.left || presses.right)) {
         const SelectorInput moves{.left = presses.left, .right = presses.right};
-        hudStyle.run(darkLegacyHud, [&](HudPainter& look) { look.steer(seat, moves); });
+        m_hudStyle.run(m_darkLegacyHud, [&](HudPainter& look) { look.steer(seat, moves); });
     }
 }
 
@@ -199,10 +197,10 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
     const Mat4 canvasProjection =
         makeVirtualScreenTransform(frameProjection, width, height, frameWidth, frameHeight);
     m_session.presentCanvas(canvasProjection);
-    canvas.begin(device, canvasProjection);
+    m_canvas.begin(device, canvasProjection);
     if (m_session.gameOver().active()) {
-        m_session.gameOver().draw(canvas, m_dialogue.messages.text(), width);
-        canvas.end();
+        m_session.gameOver().draw(m_canvas, m_dialogue.text(), width);
+        m_canvas.end();
         return;
     }
 
@@ -215,22 +213,22 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
                                 ? std::clamp(*nativeDeparture->whiteFade, 0.0f, 1.0f)
                                 : 0;
         const auto alpha = static_cast<u8>(opacity * 255);
-        canvas.fillScreen(Color::white().withAlpha(alpha));
+        m_canvas.fillScreen(Color::white().withAlpha(alpha));
     };
     if (!nativeDeparture || !nativeDeparture->whiteFade) {
-        m_travel.transition.draw(canvas, width, height);
+        m_travel.transition.draw(m_canvas, width, height);
     }
-    if (hudHidden) {
+    if (m_hudHidden) {
         drawNativeCover();
-        canvas.end();
+        m_canvas.end();
         return;
     }
 
-    const bool otherLook = hudStyle.shown() != kDarkLegacyHudStyle;
+    const bool otherLook = m_hudStyle.shown() != kDarkLegacyHudStyle;
     const HudView view = hudView(clip, canvasProjection, width, height, otherLook);
-    HudFrame frame{.canvas = canvas, .device = device, .darkLegacy = darkLegacyHud};
+    HudFrame frame{.canvas = m_canvas, .device = device, .darkLegacy = m_darkLegacyHud};
     const auto drawHud = [&](void (HudPainter::*part)(HudFrame&, const HudView&)) {
-        hudStyle.run(darkLegacyHud, [&](HudPainter& look) { (look.*part)(frame, view); });
+        m_hudStyle.run(m_darkLegacyHud, [&](HudPainter& look) { (look.*part)(frame, view); });
     };
     drawHud(&HudPainter::prepare);
 
@@ -238,46 +236,157 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
                                 m_session.world()->imported()->cutscenePlaying());
 
     if (!m_travel.spawning() && (cut || !hudOff)) {
-        names.draw(canvas, m_party.simulation(), clip, canvasProjection, frameBlend);
+        m_names.draw(m_canvas, m_party.simulation(), clip, canvasProjection, frameBlend);
     }
-    if (!hudOff && !optionsOpen && !menuOver && !m_cameras.overridden()) {
-        arrows.draw(canvas, m_party.simulation(), m_cameras.arrowOwnSeats(), camera, clip,
-                    canvasProjection, width, height, hudStyle.painter(darkLegacyHud).statusTop(),
-                    frameBlend);
+    if (!hudOff && !optionsOpen && !m_menuOver && !m_cameras.overridden()) {
+        m_arrows.draw(m_canvas, m_party.simulation(), m_cameras.arrowOwnSeats(), camera, clip,
+                      canvasProjection, width, height,
+                      m_hudStyle.painter(m_darkLegacyHud).statusTop(), frameBlend);
     }
     if (!hudOff) {
         drawHud(&HudPainter::drawStatus);
         drawHud(&HudPainter::drawRuneMeter);
         drawHud(&HudPainter::drawHourglass);
         drawHud(&HudPainter::drawBossMeters);
-        m_combat.bossSequence.victory().drawCaption(canvas, m_dialogue.messages.text(),
-                                                    hud.strings(), width, height);
+        m_combat.bossSequence.victory().drawCaption(m_canvas, m_dialogue.text(), m_hud.strings(),
+                                                    width, height);
         drawMechanicsHud();
     }
     if (const auto* imported = m_session.world()->imported()) {
-        imported->drawEntranceTitle(canvas, width);
+        imported->drawEntranceTitle(m_canvas, width);
     } else if (const LevelInfo* level = m_session.world()->level(); level != nullptr) {
-        m_travel.arrival.drawTitle(canvas, m_dialogue.messages.text(), level->title, width);
+        m_travel.arrival.drawTitle(m_canvas, m_dialogue.text(), level->title, width);
     }
     if (cut) {
-        drawCinematicBars(canvas, height);
+        drawCinematicBars(m_canvas, height);
     }
     if (!hudOff) {
         drawHud(&HudPainter::drawSelectors);
         drawHud(&HudPainter::drawHelp);
     }
-    m_dialogue.messages.draw(canvas);
+    m_dialogue.drawMessages(m_canvas);
     if (!m_travel.ceremoniesWaiting() && !m_travel.relicsLead()) {
-        m_travel.ceremonies.promotion().drawCaption(canvas, m_dialogue.messages.text(), width,
-                                                    height);
+        m_travel.ceremonies.promotion().drawCaption(m_canvas, m_dialogue.text(), width, height);
     }
     if (m_travel.relicCeremonyOn()) {
-        m_travel.ceremonies.relics().drawCaption(canvas, m_dialogue.messages.text(), width, height);
+        m_travel.ceremonies.relics().drawCaption(m_canvas, m_dialogue.text(), width, height);
     }
     if (hintsShown) {
-        m_dialogue.sumnerVisit.draw(canvas, m_dialogue.messages.text());
+        m_dialogue.drawHints(m_canvas);
     }
     drawNativeCover();
-    canvas.end();
+    m_canvas.end();
+}
+
+void PlayHudFacade::addCard(s32 seat, std::string_view texture) {
+    m_hud.pickups().addCard(seat, texture);
+}
+
+void PlayHudFacade::showCount(s32 seat, std::string_view icon, s32 count, s32 total) {
+    m_hud.pickups().showCount(seat, icon, count, total);
+}
+
+void PlayHudFacade::focusPickup(const PlayerActor& actor, s32 kind, u32 flags) {
+    m_hud.focusPickup(actor, kind, flags);
+}
+
+void PlayHudFacade::showRelics() {
+    m_hud.showRelics();
+}
+
+void PlayHudFacade::bindChallenge() {
+    m_challengeHud.bind(*m_session.device(), m_session.world()->powerups());
+    m_darkLegacyHud.setCountTextures(&m_session.world()->items().textures);
+}
+
+void PlayHudFacade::settleStyle() {
+    const std::string_view look = configuredHudStyle();
+    if (m_hudStyle.unsettled(look)) {
+        m_session.device()->waitIdle();
+        m_hudStyle.settle(look, *m_session.device(), m_darkLegacyHud, hudMembers());
+    }
+}
+
+bool PlayHudFacade::load(RenderDevice& device, const GameServices& services) {
+    if (!m_darkLegacyHud.load(device, services.unpackedRoot, services.strings)) {
+        return false;
+    }
+    m_hud.load(services.unpackedRoot, services.strings);
+    return true;
+}
+
+void PlayHudFacade::bindArt(RenderDevice& device, TextureSet& textures) {
+    if (const auto glow = textures.find("FONT32_GLOW")) {
+        m_glowSheet = &textures.texture(device, *glow);
+        m_darkLegacyHud.setGlow(m_glowSheet);
+    }
+    m_darkLegacyHud.setHelpScroll(&textures);
+}
+
+void PlayHudFacade::greetParty(bool secret) {
+    m_hud.stepHourglass(0, m_party.simulation());
+    PartyNames::show(m_party.simulation());
+
+    if (!secret) {
+        m_hud.showRelics();
+    }
+}
+
+void PlayHudFacade::openStyle() {
+    auto& device = *m_session.device();
+    const auto& links = m_session.links();
+    m_hudStyle.open(links.hudStyles, configuredHudStyle(), device, m_darkLegacyHud, hudMembers());
+}
+
+void PlayHudFacade::close() {
+    m_hudStyle.close();
+    m_darkLegacyHud.clear();
+    m_hud.clear();
+    m_names.clear();
+    m_glowSheet = nullptr;
+}
+
+void PlayHudFacade::beginRunes(RenderDevice& device, LevelWorld& world, s32 partySize,
+                               std::span<const PartyMember> party, TextureSet& textures) {
+    if (!world.isTower()) {
+        const PlacedItems& items = world.placedItems();
+        for (usize i = 0; i < items.size(); ++i) {
+            const auto& item = items.item(i);
+            if (item.subtype == ItemInfo::kRunestone && !item.taken && item.shownTo(partySize)) {
+                m_session.trackRune(i);
+                m_session.runeMeter().begin(item.value, item.position,
+                                            world.layout().maxBounds() - world.layout().minBounds(),
+                                            world.ref().realmId, party);
+            }
+        }
+        if (m_session.runeMeter().visible()) {
+            const Texture* frame = nullptr;
+            const Texture* column = nullptr;
+            if (const auto found = textures.find("THERMBASE")) {
+                frame = &textures.texture(device, *found);
+            }
+            if (const auto found = textures.find("THERMCOL")) {
+                column = &textures.texture(device, *found);
+            }
+            m_darkLegacyHud.setRuneMeter(frame, column);
+        }
+    }
+}
+
+void PlayHudFacade::stepClocks(s32 ticks, f32 seconds) {
+    m_hud.stepRelics(ticks);
+    m_hud.stepHourglass(seconds, m_party.simulation());
+}
+
+void PlayHudFacade::stepSelector(usize i, const SelectorInput& input, s32 elapsed) {
+    m_hud.stepSelector(m_party.simulation()[i].actor, input, elapsed, m_audio,
+                       m_session.world()->ref().isSecret());
+}
+
+void PlayHudFacade::drawCompass(RenderDevice& device, const Mat4& clip, const WorldCamera& camera,
+                                f32 horizontalFov, f32 aspect) {
+    if (!m_menuOver && !m_session.gameOver().active() && !m_hudHidden) {
+        m_compass.draw(device, clip, camera, horizontalFov, aspect, m_session.world()->lighting());
+    }
 }
 }

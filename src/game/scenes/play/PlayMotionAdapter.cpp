@@ -94,7 +94,7 @@ bool PlayMotionAdapter::waitInTower(s32 player) {
             perform(i, PartyMotion::Action::Fallen);
         }
         runtime.towerPrompt = false;
-        m_dialogue.sumnerVisit.release(player);
+        m_dialogue.releaseReader(player);
         return true;
     }
     return false;
@@ -238,8 +238,7 @@ void PlayMotionAdapter::updateTransporters(s32 ticks, f32 seconds, bool held) {
 void PlayMotionAdapter::stepSelector(usize i, const SelectorInput& input, s32 elapsed) {
     const auto audioScope =
         m_audio.soundScope({32, 0, 1, static_cast<u8>(m_party.member(i).actor.player())}, 1);
-    m_hudLayer.hud.stepSelector(m_party.simulation()[i].actor, input, elapsed, m_audio,
-                                m_session.world()->ref().isSecret());
+    m_hudLayer.stepSelector(i, input, elapsed);
 }
 
 void PlayMotionAdapter::advanceTurbo(usize i, s32 elapsed, f32 duration) {

@@ -138,11 +138,9 @@ void ImportedPlayAdapter::presentImportedPickups(ImportedLevel& imported) {
                     for (const auto& key : receipt.scrollPages) {
                         pages.emplace_back(m_session.services().strings->get(key));
                     }
-                    m_dialogue.messages.openImported(*m_session.device(), pages,
-                                                     m_session.services().strings);
+                    m_dialogue.openPages(pages);
                 } else if (!receipt.scrollKeys) {
-                    m_dialogue.messages.openImported(*m_session.device(), receipt.scrollPages,
-                                                     m_session.services().strings);
+                    m_dialogue.openPages(receipt.scrollPages);
                 }
             }
 

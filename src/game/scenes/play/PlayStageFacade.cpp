@@ -31,55 +31,32 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
     if ((!world.built() || world.isTower()) && !world.load(device, services.unpackedRoot)) {
         return false;
     }
-    if (!m_hudLayer.darkLegacyHud.load(device, services.unpackedRoot, services.strings)) {
+    if (!m_hudLayer.load(device, services)) {
         return false;
     }
-    m_hudLayer.hud.load(services.unpackedRoot, services.strings);
     m_party.loadClasses(services.unpackedRoot / kClassDataDirectory);
     m_audio.open(services.unpackedRoot, services.sounds, world.audio(),
                  world.ref().name.empty() ? 'L' : world.ref().name.front(),
                  world.level() != nullptr && world.level()->bossType >= 0);
-    m_dialogue.messages.load(device, m_staticTextures, m_session.services().unpackedRoot,
-                             m_session.services().strings);
+    m_dialogue.loadMessages(device, m_staticTextures);
     if (auto* imported = world.imported()) {
-        imported->bindStrings(services.strings);
-        m_dialogue.messages.setPresentation(imported->messagePresentation());
         m_audio.bindAnnouncements([imported](auto lines, auto subject) {
             return imported->gameplayAnnouncement(lines, subject);
         });
     }
-    m_hudLayer.names.load(device, m_session.services().unpackedRoot, m_staticTextures);
+    m_hudLayer.loadNames(device, m_staticTextures);
     m_combat.weapons.load(services.unpackedRoot / kWeaponsArchive);
-    m_rendering.figures.loadSkins(device, world.powerups(), m_combat.weapons);
-    m_hudLayer.compass.bind(device, world.powerups());
-    m_hudLayer.hud.bindHourglass(device, world.powerups(), links.stopTimeTotal);
+    m_rendering.loadSkins(device, world.powerups(), m_combat.weapons);
+    m_hudLayer.bindIndicators(device, world);
     const std::array<TextureSet*, 5> effectTextures{
         &m_combat.weapons.textures, &world.items().textures, &world.realmItems().textures,
         &world.powerups().textures, &m_staticTextures};
     m_combat.effects.setTextureLenders(effectTextures);
-    if (const auto glow = m_staticTextures.find("FONT32_GLOW")) {
-        m_hudLayer.glowSheet = &m_staticTextures.texture(device, *glow);
-        m_hudLayer.darkLegacyHud.setGlow(m_hudLayer.glowSheet);
-    }
-    m_hudLayer.darkLegacyHud.setHelpScroll(&m_staticTextures);
-
-    if (world.isTower() || world.imported()) {
-        m_dialogue.sumnerVisit.load(device, m_staticTextures, m_session.world()->powerups(),
-                                    m_session.services().unpackedRoot,
-                                    m_session.services().strings);
-    }
-    if (world.isTower()) {
-        m_dialogue.sumner.load(device, world.items(), world.layout());
-    }
-
+    m_hudLayer.bindArt(device, m_staticTextures);
+    m_dialogue.loadGuide(device, m_staticTextures, world);
     bindLevel(device, world, services, party);
     m_party.spawnParty(party, options);
-    m_hudLayer.hud.stepHourglass(0, m_party.simulation());
-    PartyNames::show(m_party.simulation());
-
-    if (!world.ref().isSecret()) {
-        m_hudLayer.hud.showRelics();
-    }
+    m_hudLayer.greetParty(world.ref().isSecret());
     const s32 partySize = m_session.partyCount(static_cast<s32>(m_party.size()));
     m_travel.transporters.bind(device, world.layout(), world.itemScope(), partySize,
                                &world.collision());
@@ -87,7 +64,7 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
         world.placeItem(device, item.name, item.position);
     }
     world.setPlayerCount(partySize);
-    beginRunes(device, world, partySize, party);
+    m_hudLayer.beginRunes(device, world, partySize, party, m_staticTextures);
     m_loot.beginChallenge();
     if (world.ref().isSecret() &&
         m_session.challenge().state() == SecretChallenge::State::Inactive) {
@@ -126,40 +103,38 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
         m_combat.setCheats(seat, options.consoleCheats[static_cast<usize>(seat)]);
     }
 
-    m_hudLayer.hudStyle.open(links.hudStyles, m_hudLayer.configuredHudStyle(), device,
-                             m_hudLayer.darkLegacyHud, m_hudLayer.hudMembers());
+    m_hudLayer.openStyle();
     return true;
 }
 
 void PlayStageFacade::close() {
     m_session.invalidateSnapshots();
-    m_rendering.picking.select(std::nullopt);
+    m_rendering.select(std::nullopt);
     m_rewind.clear();
     m_session.disconnect();
     m_cameras.clearPresentation();
     m_session.clearChallenge();
-    m_hudLayer.challengeHud.clear();
+    m_hudLayer.clearChallenge();
     m_output.endRecordedAudio();
     m_audio.stopCues();
-    m_dialogue.sumnerVisit.clear();
-    m_dialogue.clearGateways();
-    m_console.spawned.clear();
+    m_dialogue.clearVisit();
+    m_console.clearObjects();
     m_session.clearConsole();
-    m_console.borrowedItems.clear();
+    m_console.releaseArchives();
     m_travel.ceremonies.clearCeremonies();
-    m_dialogue.messages.clear();
+    m_dialogue.clearMessages();
     if (m_session.world() != nullptr) {
         m_session.world()->setPlayerCount(0);
     }
-    m_dialogue.sumner.clear();
+    m_dialogue.clearFigure();
     m_travel.portals.clear();
     m_travel.transporters.clear();
     m_session.switchCutscene().clear();
     m_combat.fixtures.clear();
     m_travel.transition.release();
     m_travel.departure.clear();
-    m_rendering.figures.clear();
-    m_hudLayer.compass.clear();
+    m_rendering.clearFigures();
+    m_hudLayer.clearCompass();
     m_session.resetDeparture();
     m_combat.attacks.clear();
     m_combat.arsenal.clear();
@@ -168,11 +143,7 @@ void PlayStageFacade::close() {
     m_combat.mechanics.close();
     m_combat.opponents.close();
     m_session.clearClocks();
-    m_hudLayer.hudStyle.close();
-    m_hudLayer.darkLegacyHud.clear();
-    m_hudLayer.hud.clear();
-    m_hudLayer.names.clear();
-    m_hudLayer.glowSheet = nullptr;
+    m_hudLayer.close();
     m_session.resetSeats();
     m_staticTextures.releaseTextures();
     m_session.clearWelcome();
@@ -215,33 +186,6 @@ void PlayStageFacade::beginSpawn(RenderDevice& device, const std::optional<World
     }
 }
 
-void PlayStageFacade::beginRunes(RenderDevice& device, LevelWorld& world, s32 partySize,
-                                 std::span<const PartyMember> party) {
-    if (!world.isTower()) {
-        const PlacedItems& items = world.placedItems();
-        for (usize i = 0; i < items.size(); ++i) {
-            const auto& item = items.item(i);
-            if (item.subtype == ItemInfo::kRunestone && !item.taken && item.shownTo(partySize)) {
-                m_session.trackRune(i);
-                m_session.runeMeter().begin(item.value, item.position,
-                                            world.layout().maxBounds() - world.layout().minBounds(),
-                                            world.ref().realmId, party);
-            }
-        }
-        if (m_session.runeMeter().visible()) {
-            const Texture* frame = nullptr;
-            const Texture* column = nullptr;
-            if (const auto found = m_staticTextures.find("THERMBASE")) {
-                frame = &m_staticTextures.texture(device, *found);
-            }
-            if (const auto found = m_staticTextures.find("THERMCOL")) {
-                column = &m_staticTextures.texture(device, *found);
-            }
-            m_hudLayer.darkLegacyHud.setRuneMeter(frame, column);
-        }
-    }
-}
-
 void PlayStageFacade::loadFigures(RenderDevice& device, LevelWorld& world) {
     const auto subjects = m_party.loadFigures(device, world, m_combat.weapons);
     m_cameras.frameParty(subjects, world);
@@ -249,9 +193,8 @@ void PlayStageFacade::loadFigures(RenderDevice& device, LevelWorld& world) {
 
 void PlayStageFacade::openCeremonies(LevelWorld& world) {
     if (world.isTower()) {
-        m_travel.ceremonies.open(m_travel.ceremonyScene(), m_hudLayer.hud.strings(),
-                                 m_dialogue.messages.strings(), m_travel.portals,
-                                 m_session.levelBeaten());
+        m_travel.ceremonies.open(m_travel.ceremonyScene(), m_hudLayer.hud().strings(),
+                                 m_dialogue.strings(), m_travel.portals, m_session.levelBeaten());
     } else if (const auto* imported = world.imported(); imported != nullptr && !m_party.empty()) {
         Vec3 centre{0};
         for (const auto& runtime : m_party.members()) {
@@ -259,7 +202,7 @@ void PlayStageFacade::openCeremonies(LevelWorld& world) {
         }
         centre /= static_cast<f32>(m_party.size());
         if (const auto stage = imported->promotionStage(centre, world.collision())) {
-            m_travel.ceremonies.openImported(m_travel.ceremonyScene(), m_hudLayer.hud.strings(),
+            m_travel.ceremonies.openImported(m_travel.ceremonyScene(), m_hudLayer.hud().strings(),
                                              *stage);
         }
     }

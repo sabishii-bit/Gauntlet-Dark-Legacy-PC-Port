@@ -14,10 +14,10 @@ bool PlayTravelState::cinematicBars() const {
 }
 
 bool PlayTravelState::canPause(s32 player) const {
-    return m_session.isOpen() && !m_session.leaving() && !m_dialogue.gatewayDeparture.active() &&
+    return m_session.isOpen() && !m_session.leaving() && !m_dialogue.gateway().active() &&
            !m_session.gameOver().active() && !m_session.switchCutscene().active() &&
-           (m_session.world()->imported() == nullptr || !m_dialogue.sumnerVisit.active()) &&
-           !m_dialogue.messages.active() && !ceremonies.promotion().active() &&
+           (m_session.world()->imported() == nullptr || !m_dialogue.visiting()) &&
+           !m_dialogue.messageActive() && !ceremonies.promotion().active() &&
            !ceremonies.relics().active() && m_party.actor(player) != nullptr &&
            !m_party.fallen(player);
 }
@@ -26,14 +26,14 @@ bool PlayTravelState::canJoin(s32 player) const {
     return m_session.isOpen() && m_session.world() != nullptr && m_session.world()->isTower() &&
            m_party.actor(player) == nullptr &&
            m_party.size() < static_cast<usize>(PlaySessionContext::kPlayerCount) &&
-           !m_session.leaving() && !m_dialogue.gatewayDeparture.active() &&
+           !m_session.leaving() && !m_dialogue.gateway().active() &&
            !m_session.gameOver().active() && !m_session.switchCutscene().active() && !spawning() &&
-           !m_dialogue.messages.active() && !m_dialogue.sumnerVisit.active() &&
+           !m_dialogue.messageActive() && !m_dialogue.visiting() &&
            !m_session.welcome().cutting() && !ceremonies.promotion().active() && !relicCeremonyOn();
 }
 
 bool PlayTravelState::ceremoniesWaiting() const {
-    return spawning() || m_dialogue.messages.active();
+    return spawning() || m_dialogue.messageActive();
 }
 
 bool PlayTravelState::importedScriptHolds() const {
@@ -62,10 +62,10 @@ TowerCeremonies::Scene PlayTravelState::ceremonyScene() {
 }
 
 bool PlayTravelState::advanceGatewayDeparture(s32 ticks) {
-    if (!m_dialogue.gatewayDeparture.holding()) {
+    if (!m_dialogue.gateway().holding()) {
         return false;
     }
-    const GatewayDeparture::Step step = m_dialogue.gatewayDeparture.update(ticks);
+    const GatewayDeparture::Step step = m_dialogue.stepGateway(ticks);
     if (step.sparkle && m_session.device() != nullptr) {
         PartyTeleport::sparkle(*m_session.device(), m_combat.effects, m_combat.weapons,
                                m_party.simulation());
@@ -79,14 +79,14 @@ bool PlayTravelState::advanceGatewayDeparture(s32 ticks) {
 }
 
 bool PlayTravelState::cancelGatewayDeparture() {
-    if (!m_session.isOpen() || !m_dialogue.gatewayDeparture.active()) {
+    if (!m_session.isOpen() || !m_dialogue.gateway().active()) {
         return false;
     }
-    if (m_dialogue.gatewayDeparture.departed()) {
+    if (m_dialogue.gateway().departed()) {
         m_session.cancelDeparture();
         transition.clearAway();
     }
-    m_dialogue.gatewayDeparture.cancel();
+    m_dialogue.cancelGateway();
     return true;
 }
 

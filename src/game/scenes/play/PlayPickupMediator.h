@@ -6,7 +6,6 @@
 
 #include "game/audio/LevelSoundscape.h"
 #include "game/party/PartyPickups.h"
-#include "game/party/PickupPresentation.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
@@ -15,9 +14,8 @@
 #include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
-class PlayPickupMediator final : public PickupPresentation {
+class PlayPickupMediator {
 public:
-    ~PlayPickupMediator() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayPickupMediator);
     PlayPickupMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                        PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
@@ -41,9 +39,5 @@ private:
     PlayHudFacade& m_hudLayer;
 
     void collectChallengeCoin(usize item);
-    void addCard(s32 seat, std::string_view texture) override;
-    void showCount(s32 seat, std::string_view icon, s32 count, s32 total) override;
-    void focusPickup(const PlayerActor& actor, s32 kind, u32 flags) override;
-    void showRelics() override;
 };
 }

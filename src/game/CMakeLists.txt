@@ -547,6 +547,7 @@ add_library(game STATIC
     party/PowerupCompanion.cpp
     effects/WeaponTrail.cpp
     party/PlayerHealth.cpp
+    scenes/play/PlayHistoryProxy.h
     scenes/play/PlayRecords.h
     scenes/play/PlaySessionContext.h
     scenes/play/PlaySessionContext.cpp

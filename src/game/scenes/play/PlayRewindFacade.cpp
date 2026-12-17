@@ -41,7 +41,7 @@ struct PlayMemento::Data {
     SpeechTiming promotionSpeech;
     SoundCueToken relicCue;
     SoundCueToken promotionCue;
-    bool namesHeld = false;
+    PlayHudFacade::Memento names;
 };
 
 PlayMemento::PlayMemento() = default;
@@ -60,7 +60,7 @@ const auto& PlayRewindFacade::sceneOwners() {
                       local::child([](auto& scene) -> auto& { return scene.m_combat.fixtures; },
                                    &Data::fixtures)),
         local::sample("console-objects",
-                      local::child([](auto& scene) -> auto& { return scene.m_console.spawned; },
+                      local::child([](auto& scene) { return scene.m_console.spawnedHistory(); },
                                    &Data::spawned)),
         local::sample("opponents",
                       local::child([](auto& scene) -> auto& { return scene.m_combat.opponents; },
@@ -87,16 +87,16 @@ const auto& PlayRewindFacade::sceneOwners() {
                       local::child([](auto& scene) -> auto& { return scene.m_travel.arrival; },
                                    &Data::arrival)),
         local::sample("sumner",
-                      local::child([](auto& scene) -> auto& { return scene.m_dialogue.sumner; },
+                      local::child([](auto& scene) { return scene.m_dialogue.sumnerHistory(); },
                                    &Data::sumner)),
-        local::sample("hud", local::child([](auto& scene) -> auto& { return scene.m_hudLayer.hud; },
+        local::sample("hud", local::child([](auto& scene) { return scene.m_hudLayer.hudHistory(); },
                                           &Data::hud)),
         local::sample("messages",
-                      local::child([](auto& scene) -> auto& { return scene.m_dialogue.messages; },
+                      local::child([](auto& scene) { return scene.m_dialogue.messagesHistory(); },
                                    &Data::messages)),
         local::sample(
             "sumner-visit",
-            local::child([](auto& scene) -> auto& { return scene.m_dialogue.sumnerVisit; },
+            local::child([](auto& scene) { return scene.m_dialogue.sumnerVisitHistory(); },
                          &Data::sumnerVisit)),
         local::sample(
             "promotion",
@@ -113,7 +113,7 @@ const auto& PlayRewindFacade::sceneOwners() {
                                             &Data::audio)),
         local::sample(
             "challenge-hud",
-            local::child([](auto& scene) -> auto& { return scene.m_hudLayer.challengeHud; },
+            local::child([](auto& scene) { return scene.m_hudLayer.challengeHudHistory(); },
                          &Data::challengeHud)),
         local::sample("mechanics",
                       local::child([](auto& scene) -> auto& { return scene.m_combat.mechanics; },
@@ -189,7 +189,7 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
                       data ? data->relicCue : m_travel.ceremonies.relicVoice().cue,
                       data ? data->promotionCue : m_travel.ceremonies.promotionVoice().cue,
                       view.previous, view.seats, view.boss,
-                      data ? data->namesHeld : m_hudLayer.names.held());
+                      (data ? data->names : m_hudLayer.saveNames()).namesHeld);
         return digest.good();
     });
     return digest.good();
@@ -217,7 +217,7 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
                                    data.promotionCue);
     data.camera = m_cameras.saveView();
     data.transition = m_travel.transition.state();
-    data.namesHeld = m_hudLayer.names.held();
+    data.names = m_hudLayer.saveNames();
     data.owner = this;
     return true;
 }
@@ -254,14 +254,12 @@ bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
     m_party.restoreLocal(data.party, m_travel.ceremonies);
     m_cameras.restoreView(data.camera);
     m_travel.transition.restoreLocal(data.transition);
-    m_hudLayer.names.restoreHeld(data.namesHeld);
+    m_hudLayer.restoreNames(data.names);
     return true;
 }
 
 bool PlayRewindFacade::nativePresentationReady() const {
-    if (!m_session.isOpen() || m_session.world() == nullptr || !m_dialogue.messages.nativeReady() ||
-        (m_session.world()->isTower() &&
-         !m_dialogue.sumnerVisit.nativeReady(m_dialogue.messages.text()))) {
+    if (!m_session.isOpen() || m_session.world() == nullptr || !m_dialogue.nativeReady()) {
         return false;
     }
 
@@ -299,13 +297,8 @@ bool PlayRewindFacade::registerNativeDigestResources() {
     if (!m_combat.opponents.enemies().registerNativeResources(resources, stage + "/swarm")) {
         return false;
     }
-    for (auto& [name, items] : m_console.borrowedItems) {
-        usize lender = 0;
-        for (const auto* source : items->scope().archives()) {
-            if (!archive(*source, std::format("console/{}/items/{}", name, lender++))) {
-                return false;
-            }
-        }
+    if (!m_console.registerArchives(archive)) {
+        return false;
     }
     if (!m_party.registerFigures(resources)) {
         return false;

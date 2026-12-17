@@ -1,4 +1,5 @@
 #pragma once
+#include <format>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -11,6 +12,7 @@
 #include "game/level/SpawnedObjects.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayHistoryProxy.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionContext.h"
 
@@ -31,10 +33,28 @@ public:
     bool setChestLocked(usize index, bool locked);
     bool noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw);
 
-    SpawnedObjects spawned;
-    std::vector<std::pair<std::string, std::unique_ptr<LevelItemArchives>>> borrowedItems;
+    void clearObjects() { m_spawned.clear(); }
+    void releaseArchives() { m_borrowedItems.clear(); }
+    const SpawnedObjects& objects() const { return m_spawned; }
+    SpawnedObjects& selectableObjects() { return m_spawned; }
+    bool registerArchives(const auto& archive) const {
+        for (auto& [name, items] : m_borrowedItems) {
+            usize lender = 0;
+            for (const auto* source : items->scope().archives()) {
+                if (!archive(*source, std::format("console/{}/items/{}", name, lender++))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    auto spawnedHistory() { return PlayHistoryProxy{m_spawned}; }
 
 private:
+    SpawnedObjects m_spawned;
+    std::vector<std::pair<std::string, std::unique_ptr<LevelItemArchives>>> m_borrowedItems;
+
     LevelSoundscape& m_audio;
     PlaySessionContext& m_session;
     PlayPartyFacade& m_party;

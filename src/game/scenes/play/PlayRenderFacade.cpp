@@ -10,16 +10,16 @@
 
 namespace gdl::game {
 void PlayRenderFacade::gatherLights() {
-    PartyLighting::gather(lights, m_combat.effects, m_combat.opponents, m_party.simulation(),
+    PartyLighting::gather(m_lights, m_combat.effects, m_combat.opponents, m_party.simulation(),
                           m_session.world()->level());
     if (const auto* imported = m_session.world()->imported()) {
         const auto native = imported->pointLights();
-        lights.insert(lights.begin(), native.begin(), native.end());
-        if (lights.size() > WorldLighting::kMostPoints) {
-            lights.resize(WorldLighting::kMostPoints);
+        m_lights.insert(m_lights.begin(), native.begin(), native.end());
+        if (m_lights.size() > WorldLighting::kMostPoints) {
+            m_lights.resize(WorldLighting::kMostPoints);
         }
     }
-    m_session.world()->setPointLights(lights);
+    m_session.world()->setPointLights(m_lights);
 }
 
 PartyFigures::Scene PlayRenderFacade::figureScene(f32 frameBlend) {
@@ -48,11 +48,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
         return;
     }
     const GameConfig& config = *m_session.services().config;
-    m_dialogue.messages.prepare(device);
-    const bool hintsShown = m_dialogue.hintScrollShown();
-    if (hintsShown) {
-        m_dialogue.sumnerVisit.prepare(device);
-    }
+    const bool hintsShown = m_dialogue.prepare(device);
     gatherLights();
     const f32 effectBlend = optionsOpen ? -1.0f : frameBlend;
     const f32 opponentBlend = m_session.opponentsAdvanced() ? effectBlend : -1.0f;
@@ -89,11 +85,11 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
                                                                : SceneFog{});
     markSelection(&highlight);
     m_session.world()->drawOpaque(device, clip, camera, effectBlend);
-    m_console.spawned.draw(device, clip, m_session.world()->lighting());
+    m_console.selectableObjects().draw(device, clip, m_session.world()->lighting());
     m_travel.ceremonies.relics().draw(device, clip, m_session.world()->lighting(), camera,
                                       effectBlend);
-    m_dialogue.sumner.draw(device, clip, m_session.world()->lighting(), effectBlend);
-    figures.draw(device, m_party.simulation(), figureScene(frameBlend), clip, companionCamera);
+    m_dialogue.drawFigure(device, clip, effectBlend);
+    m_figures.draw(device, m_party.simulation(), figureScene(frameBlend), clip, companionCamera);
     m_travel.portals.draw(device, clip, m_session.world()->lighting(), &companionCamera,
                           TreeModel::Pass::DepthWriting);
     m_travel.transporters.draw(device, clip, m_session.world()->lighting(), effectBlend);
@@ -109,7 +105,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     m_combat.opponents.generators().draw(device, clip, m_session.world()->lighting(), opponentBlend,
                                          TreeModel::Pass::Opaque);
     m_combat.opponents.enemies().draw(device, clip, m_session.world()->lighting(),
-                                      figures.hitFlash(), &m_combat.weapons, &effectCamera,
+                                      m_figures.hitFlash(), &m_combat.weapons, &effectCamera,
                                       opponentBlend, TreeModel::Pass::DepthWriting);
     m_combat.opponents.critters().draw(device, clip, m_session.world()->lighting(), nullptr,
                                        &effectCamera, opponentBlend,
@@ -124,8 +120,8 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     m_combat.opponents.generators().draw(device, clip, m_session.world()->lighting(), opponentBlend,
                                          TreeModel::Pass::Blended);
 
-    figures.draw(device, m_party.simulation(), figureScene(frameBlend), clip, companionCamera,
-                 PartyFigures::Bodies::Translucent);
+    m_figures.draw(device, m_party.simulation(), figureScene(frameBlend), clip, companionCamera,
+                   PartyFigures::Bodies::Translucent);
     if (config.display.ambientOcclusion) {
         AmbientOcclusion occlusion;
         occlusion.clipToView = camera.view() * glm::inverse(clip);
@@ -141,7 +137,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     }
 
     m_combat.opponents.enemies().draw(device, clip, m_session.world()->lighting(),
-                                      figures.hitFlash(), &m_combat.weapons, &effectCamera,
+                                      m_figures.hitFlash(), &m_combat.weapons, &effectCamera,
                                       opponentBlend, TreeModel::Pass::Effects);
     if (!m_combat.mechanics.empty()) {
         const std::vector<SwarmBodyView> swarm = m_combat.opponents.swarmBodies();
@@ -190,7 +186,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
         drawVictoryWizard();
     }
     m_travel.arrival.drawEffects(device, clip, m_session.world()->lighting(), effectBlend);
-    if (const auto& selection = picking.selection();
+    if (const auto& selection = m_picking.selection();
         selection.has_value() && selection->kind == SceneSelection::Kind::Object) {
         if (const auto* imported = m_session.world()->imported()) {
             imported->highlightObject(device, clip, camera, effectBlend, selection->id, highlight);
@@ -222,10 +218,8 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
         blur.transition = std::max(20.0f, blur.focusEnd);
         device.applyDepthOfField(blur);
     }
-    if (config.camera.compass && !optionsOpen && !m_hudLayer.menuOver &&
-        !m_session.gameOver().active() && !m_hudLayer.hudHidden) {
-        m_hudLayer.compass.draw(device, clip, camera, horizontalFov, frameWidth / frameHeight,
-                                m_session.world()->lighting());
+    if (config.camera.compass && !optionsOpen) {
+        m_hudLayer.drawCompass(device, clip, camera, horizontalFov, frameWidth / frameHeight);
     }
     m_hudLayer.overlay(device, frameProjection, frameWidth, frameHeight, optionsOpen, frameBlend,
                        clip, camera, nativeDeparture, hintsShown);
@@ -233,7 +227,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
 
 ScenePicking::Scene PlayRenderFacade::pickingScene() {
     return {m_session.world(), m_combat.opponents, m_combat.fixtures, m_party.simulation(),
-            m_console.spawned};
+            m_console.selectableObjects()};
 }
 
 std::optional<SceneSelection> PlayRenderFacade::pick(Vec2 cursor) {
@@ -246,6 +240,6 @@ std::optional<SceneSelection> PlayRenderFacade::pick(Vec2 cursor) {
 }
 
 void PlayRenderFacade::markSelection(const SelectionHighlight* highlight) {
-    picking.markSelection(pickingScene(), highlight);
+    m_picking.markSelection(pickingScene(), highlight);
 }
 }

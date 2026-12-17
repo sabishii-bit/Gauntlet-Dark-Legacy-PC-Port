@@ -73,8 +73,6 @@ private:
                               m_dialogue, m_travel,         m_cameras, m_hudLayer, m_console};
 
     void beginSpawn(RenderDevice& device, const std::optional<WorldCamera>& marker);
-    void beginRunes(RenderDevice& device, LevelWorld& world, s32 partySize,
-                    std::span<const PartyMember> party);
     void loadFigures(RenderDevice& device, LevelWorld& world);
     void openCeremonies(LevelWorld& world);
     void bindAttacks(RenderDevice& device, LevelWorld& world, const GameServices& services,

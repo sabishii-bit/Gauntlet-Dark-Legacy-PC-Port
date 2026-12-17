@@ -27,13 +27,7 @@ void PlayScene::settlePresentation() {
     }
     m_stage->m_output.settleSoundtrack(false);
 
-    const std::string_view look = m_stage->m_hudLayer.configuredHudStyle();
-    if (m_stage->m_hudLayer.hudStyle.unsettled(look)) {
-        m_stage->m_session.device()->waitIdle();
-        m_stage->m_hudLayer.hudStyle.settle(look, *m_stage->m_session.device(),
-                                            m_stage->m_hudLayer.darkLegacyHud,
-                                            m_stage->m_hudLayer.hudMembers());
-    }
+    m_stage->m_hudLayer.settleStyle();
 }
 
 PlayScene::LocalStep PlayScene::step(f64 deltaSeconds, const Inputs& inputs,
@@ -321,19 +315,19 @@ const std::optional<LevelBeaten>& PlayScene::levelBeaten() const {
 }
 
 const ScrollBox& PlayScene::scroll() const {
-    return m_stage->m_dialogue.messages.scroll();
+    return m_stage->m_dialogue.scroll();
 }
 
 std::optional<LevelMessages::Look> PlayScene::scrollLook() const {
-    return m_stage->m_dialogue.messages.look();
+    return m_stage->m_dialogue.look();
 }
 
 const HintMenu& PlayScene::hints() const {
-    return m_stage->m_dialogue.sumnerVisit.menu();
+    return m_stage->m_dialogue.hintMenu();
 }
 
 s32 PlayScene::hintScrollOwner() const {
-    return m_stage->m_dialogue.sumnerVisit.active() ? m_stage->m_dialogue.sumnerVisit.owner() : -1;
+    return m_stage->m_dialogue.hintOwner();
 }
 
 bool PlayScene::hintScrollShown() const {
@@ -341,11 +335,11 @@ bool PlayScene::hintScrollShown() const {
 }
 
 const std::optional<GatewayDestination>& PlayScene::gatewayRequest() const {
-    return m_stage->m_dialogue.gatewayDeparture.destination();
+    return m_stage->m_dialogue.gateway().destination();
 }
 
 std::optional<GatewayDestination> PlayScene::gatewayDeparture() const {
-    return m_stage->m_dialogue.gatewayDeparture.departed();
+    return m_stage->m_dialogue.gateway().departed();
 }
 
 bool PlayScene::cancelGatewayDeparture() {
@@ -463,11 +457,11 @@ std::optional<std::filesystem::path> PlayScene::memberFigureDirectory(usize part
 }
 
 const HelpMessages& PlayScene::help() const {
-    return m_stage->m_hudLayer.hud.help();
+    return m_stage->m_hudLayer.hud().help();
 }
 
 const PartyHud& PlayScene::hud() const {
-    return m_stage->m_hudLayer.hud;
+    return m_stage->m_hudLayer.hud();
 }
 
 bool PlayScene::cinematicBars() const {
@@ -527,19 +521,19 @@ const std::optional<ConsoleTravelRequest>& PlayScene::consoleTravelRequest() con
 }
 
 void PlayScene::setHudHidden(bool hidden) {
-    m_stage->m_hudLayer.hudHidden = hidden;
+    m_stage->m_hudLayer.setHidden(hidden);
 }
 
 bool PlayScene::hudHidden() const {
-    return m_stage->m_hudLayer.hudHidden;
+    return m_stage->m_hudLayer.hidden();
 }
 
 void PlayScene::setMenuOver(bool over) {
-    m_stage->m_hudLayer.menuOver = over;
+    m_stage->m_hudLayer.setMenuOver(over);
 }
 
 bool PlayScene::menuOver() const {
-    return m_stage->m_hudLayer.menuOver;
+    return m_stage->m_hudLayer.menuOver();
 }
 
 void PlayScene::setLocalSeats(u8 mask) {
@@ -571,7 +565,7 @@ s32 PlayScene::viewSeat() const {
 }
 
 const CompanionArrows& PlayScene::companionArrows() const {
-    return m_stage->m_hudLayer.arrows;
+    return m_stage->m_hudLayer.arrows();
 }
 
 void PlayScene::setViewOverride(const std::optional<WorldCamera>& camera) {
@@ -595,11 +589,11 @@ std::optional<SceneSelection> PlayScene::pick(Vec2 cursor) {
 }
 
 void PlayScene::select(const std::optional<SceneSelection>& selection) {
-    m_stage->m_rendering.picking.select(selection);
+    m_stage->m_rendering.select(selection);
 }
 
 const std::optional<SceneSelection>& PlayScene::selection() const {
-    return m_stage->m_rendering.picking.selection();
+    return m_stage->m_rendering.selection();
 }
 
 bool PlayScene::spawnObject(const LevelRef& level, std::string_view name, const Vec3& position,
@@ -608,11 +602,11 @@ bool PlayScene::spawnObject(const LevelRef& level, std::string_view name, const 
 }
 
 usize PlayScene::spawnedObjectCount() const {
-    return m_stage->m_console.spawned.count();
+    return m_stage->m_console.objects().count();
 }
 
 const SpawnedObjects& PlayScene::spawnedObjects() const {
-    return m_stage->m_console.spawned;
+    return m_stage->m_console.objects();
 }
 
 ItemArchive* PlayScene::borrowItems(const LevelRef& level) {
@@ -716,7 +710,7 @@ const EffectTrees& PlayScene::effects() const {
 }
 
 const PowerupSelector& PlayScene::selector(s32 player) const {
-    return m_stage->m_hudLayer.hud.selector(player);
+    return m_stage->m_hudLayer.hud().selector(player);
 }
 
 void PlayScene::browseHud(s32 seat, const SelectorInput& presses) {
@@ -724,7 +718,7 @@ void PlayScene::browseHud(s32 seat, const SelectorInput& presses) {
 }
 
 const PickupHud& PlayScene::pickups() const {
-    return m_stage->m_hudLayer.hud.pickups();
+    return m_stage->m_hudLayer.hud().pickups();
 }
 
 const RuneMeter& PlayScene::runeMeter() const {
@@ -752,7 +746,7 @@ bool PlayScene::weaponHeld(s32 player) const {
 }
 
 const SumnerFigure& PlayScene::sumner() const {
-    return m_stage->m_dialogue.sumner;
+    return m_stage->m_dialogue.sumner();
 }
 
 const TowerPromotion& PlayScene::promotion() const {

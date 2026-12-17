@@ -44,7 +44,7 @@ bool PlayPassageMediator::anyButton(const SessionInputs::Frame& inputs) const {
 
 PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
                                                   const SessionInputs::Frame& inputs) {
-    m_hudLayer.hud.help().clear();
+    m_hudLayer.clearHelp();
     auto* imported = m_session.world()->imported();
     const bool nativeDeparture = imported != nullptr && imported->departure().has_value();
     bool dying = false;
@@ -163,9 +163,7 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
                 }
             }
         }
-        m_dialogue.arrivalScrollOpened(m_session.welcome().arrived(
-            *m_session.device(), m_dialogue.messages, m_session.services().strings,
-            m_session.world()->layout(), m_dialogue.sumner));
+        m_dialogue.arrive();
     }
 }
 

@@ -17,7 +17,7 @@ constexpr s32 kMaxTicks = 4;
 
 void PlayTickMediator::startGameOver() {
     m_session.gameOver().begin(
-        GameOver::captionFor(m_hudLayer.hud.strings(), m_session.services().strings));
+        GameOver::captionFor(m_hudLayer.hud().strings(), m_session.services().strings));
     m_audio.stopCues();
     log::info("The game is being quit; game over");
 }
@@ -37,7 +37,7 @@ PlayOutcome PlayTickMediator::advanceNative(f64 deltaSeconds, const SessionInput
         return PlayOutcome::Running;
     }
 
-    if (m_dialogue.messages.active()) {
+    if (m_dialogue.messageActive()) {
         m_dialogue.advanceScroll(ticks, inputs);
         return PlayOutcome::Running;
     }
@@ -49,7 +49,7 @@ PlayOutcome PlayTickMediator::advanceNative(f64 deltaSeconds, const SessionInput
     }
 
     std::optional<SessionInputs::Frame> othersPlay;
-    if (m_dialogue.sumnerVisit.active()) {
+    if (m_dialogue.visiting()) {
         const s32 reader = m_dialogue.liveHintReader();
         if (reader < 0) {
             advanceHintScroll(ticks, seconds, inputs);
@@ -86,7 +86,7 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     m_travel.ceremonies.relics().capturePresentation();
     m_travel.arrival.capturePresentation();
     m_travel.transporters.capturePresentation();
-    m_dialogue.sumner.capturePresentation();
+    m_dialogue.capture();
     m_travel.ceremonies.promotion().capturePresentation();
     m_combat.bossSequence.capturePresentation();
     m_session.beginFrame();
@@ -111,17 +111,15 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     const BossVictory::Stage victory = m_combat.bossSequence.victory().state().stage();
     m_audio.holdNarration(victory != BossVictory::Stage::None &&
                           victory != BossVictory::Stage::Waiting);
-    m_hudLayer.hud.stepRelics(ticks);
-    m_hudLayer.hud.stepHourglass(seconds, m_party.simulation());
-
+    m_hudLayer.stepClocks(ticks, seconds);
     const s32 reader = m_dialogue.liveHintReader();
-    m_hudLayer.names.step(
-        m_party.simulation(), ticks,
-        m_travel.spawning() || m_session.gameOver().active() ||
-            m_session.switchCutscene().active() || m_dialogue.messages.active() ||
-            m_session.welcome().cutting() || (m_dialogue.sumnerVisit.active() && reader < 0) ||
-            m_travel.ceremonies.promotion().active() || m_travel.relicCeremonyOn(),
-        reader);
+    m_hudLayer.stepNames(ticks,
+                         m_travel.spawning() || m_session.gameOver().active() ||
+                             m_session.switchCutscene().active() || m_dialogue.messageActive() ||
+                             m_session.welcome().cutting() ||
+                             (m_dialogue.visiting() && reader < 0) ||
+                             m_travel.ceremonies.promotion().active() || m_travel.relicCeremonyOn(),
+                         reader);
     return {ticks, seconds};
 }
 
@@ -139,7 +137,7 @@ PlayOutcome PlayTickMediator::advanceGameOver(s32 ticks, f32 seconds) {
 void PlayTickMediator::advanceHintScroll(s32 ticks, f32 seconds,
                                          const SessionInputs::Frame& inputs) {
     m_dialogue.updateHints(inputs, ticks);
-    m_dialogue.sumner.update(seconds);
+    m_dialogue.animate(seconds);
     if (m_session.world()->imported()) {
         m_session.world()->update(seconds, false);
         m_output.updateAmbience();
@@ -181,8 +179,8 @@ PlayOutcome PlayTickMediator::advancePlay(s32 ticks, f32 seconds,
         return PlayOutcome::Running;
     }
 
-    if (!held && !m_dialogue.messages.active() && m_session.world()->isTower() &&
-        !m_dialogue.sumnerVisit.active()) {
+    if (!held && !m_dialogue.messageActive() && m_session.world()->isTower() &&
+        !m_dialogue.visiting()) {
         m_dialogue.updateSumnerVisit(seconds);
     }
     m_encounter.answerTowerPrompts(inputs);
@@ -224,8 +222,8 @@ void PlayTickMediator::advancePowerupsAndWorld(s32 ticks, f32 seconds, bool held
     m_combat.opponents.syncFloors();
     m_travel.transporters.syncFloors(m_session.world()->collision());
     m_session.world()->revealCrystals(seconds);
-    m_hudLayer.hud.pickups().step(ticks, seconds);
-    m_dialogue.sumner.update(seconds);
+    m_hudLayer.stepPickups(ticks, seconds);
+    m_dialogue.animate(seconds);
     for (auto& player : m_party.simulation()) {
         if (player.figure != nullptr) {
             const auto* stats = m_party.classes().stats(player.actor.save().character);
@@ -243,7 +241,7 @@ void PlayTickMediator::updatePromotion(s32 ticks, f32 seconds) {
     const bool entering = m_party.animateEntrance(ticks, seconds);
     m_travel.ceremonies.promotion().animate(seconds);
     m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
-    m_dialogue.sumner.update(seconds);
+    m_dialogue.animate(seconds);
     m_combat.effects.update(seconds);
     m_output.updateAmbience();
     if (entering) {
@@ -264,7 +262,7 @@ void PlayTickMediator::updateTowerRelics(s32 ticks, f32 seconds) {
     }
 
     m_session.world()->takeTriggerCameraCues();
-    m_dialogue.sumner.update(seconds);
+    m_dialogue.animate(seconds);
     m_combat.effects.update(seconds);
     m_output.updateAmbience();
     if (entering) {

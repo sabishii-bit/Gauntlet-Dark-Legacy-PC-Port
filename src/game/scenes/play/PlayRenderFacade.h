@@ -32,11 +32,18 @@ public:
     std::optional<SceneSelection> pick(Vec2 cursor);
     void markSelection(const SelectionHighlight* highlight);
 
-    PartyFigures figures;
-    std::vector<PointLight> lights;
-    ScenePicking picking;
+    void loadSkins(RenderDevice& device, ItemArchive& items, ItemArchive& weapons) {
+        m_figures.loadSkins(device, items, weapons);
+    }
+    void clearFigures() { m_figures.clear(); }
+    void select(const std::optional<SceneSelection>& target) { m_picking.select(target); }
+    const auto& selection() const { return m_picking.selection(); }
 
 private:
+    PartyFigures m_figures;
+    std::vector<PointLight> m_lights;
+    ScenePicking m_picking;
+
     PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;

@@ -18,12 +18,12 @@ bool PlayConsoleFacade::spawnObject(const LevelRef& level, std::string_view name
     }
     const Mat4 transform =
         portable::rotate(glm::translate(Mat4{1.0f}, position), yaw, Vec3{0.0f, 1.0f, 0.0f});
-    return spawned.spawn(*m_session.device(), m_session.services().unpackedRoot, level, name,
-                         transform);
+    return m_spawned.spawn(*m_session.device(), m_session.services().unpackedRoot, level, name,
+                           transform);
 }
 
 ItemArchive* PlayConsoleFacade::borrowItems(const LevelRef& level) {
-    for (auto& [name, archives] : borrowedItems) {
+    for (auto& [name, archives] : m_borrowedItems) {
         if (name == level.name) {
             return &archives->primary();
         }
@@ -32,8 +32,8 @@ ItemArchive* PlayConsoleFacade::borrowItems(const LevelRef& level) {
     if (!archives->load(m_session.services().unpackedRoot, level)) {
         return nullptr;
     }
-    borrowedItems.emplace_back(level.name, std::move(archives));
-    return &borrowedItems.back().second->primary();
+    m_borrowedItems.emplace_back(level.name, std::move(archives));
+    return &m_borrowedItems.back().second->primary();
 }
 
 bool PlayConsoleFacade::borrowOpponentSounds(const LevelInfo& source, const LevelAudioInfo* audio) {

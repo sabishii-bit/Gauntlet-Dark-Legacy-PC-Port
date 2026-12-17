@@ -86,10 +86,8 @@ void PlayTriggerMediator::handleTriggerEvents() {
                                usize page) { return m_dialogue.openMessage(name, page); },
          .shake =
              [this] { m_session.shake().start(CameraShake::Target::Attention, 0, 180, 0.1f, 100); },
-         .helpAt =
-             [this](s32 id, const Vec3& position) {
-                 return m_hudLayer.hud.postHelp(id, 0, m_party.simulation(), m_audio, -1, position);
-             }});
+         .helpAt = [this](s32 id,
+                          const Vec3& position) { return m_hudLayer.postAt(id, position); }});
 }
 
 void PlayTriggerMediator::updateSwitchCutscene(s32 ticks, f32 seconds) {

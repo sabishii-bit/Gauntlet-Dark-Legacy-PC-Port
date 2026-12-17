@@ -2,6 +2,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
 #include "engine/ui/Canvas.h"
 
@@ -14,16 +15,25 @@
 #include "game/hud/HudView.h"
 #include "game/hud/PartyHud.h"
 #include "game/party/PartyNames.h"
+#include "game/party/PickupPresentation.h"
 #include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
+#include "game/scenes/play/PlayHistoryProxy.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
-class PlayHudFacade {
+class PlayHudFacade final : public PickupPresentation {
 public:
+    ~PlayHudFacade() override = default;
+    GDL_NON_COPYABLE_NON_MOVABLE(PlayHudFacade);
+    void addCard(s32 seat, std::string_view texture) override;
+    void showCount(s32 seat, std::string_view icon, s32 count, s32 total) override;
+    void focusPickup(const PlayerActor& actor, s32 kind, u32 flags) override;
+    void showRelics() override;
+
     PlayHudFacade(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                   PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                   PlayDialogueMediator& dialogueRef, PlayTravelState& travelRef,
@@ -43,19 +53,68 @@ public:
                  bool optionsOpen, f32 frameBlend, const Mat4& clip, const WorldCamera& camera,
                  const std::optional<ImportedDeparture>& nativeDeparture, bool hintsShown);
 
-    PartyHud hud;
-    DarkLegacyHudPainter darkLegacyHud;
-    HudStyleSlot hudStyle;
-    CompanionArrows arrows;
-    PartyNames names;
-    const Texture* glowSheet = nullptr;
-    bool hudHidden = false;
-    bool menuOver = false;
-    Canvas canvas;
-    ChallengeHud challengeHud;
-    CompassHud compass;
+    struct Memento {
+        bool namesHeld;
+    };
+    Memento saveNames() const { return {m_names.held()}; }
+    void restoreNames(Memento saved) { m_names.restoreHeld(saved.namesHeld); }
+    const PartyHud& hud() const { return m_hud; }
+    const auto& arrows() const { return m_arrows; }
+    bool hidden() const { return m_hudHidden; }
+    bool menuOver() const { return m_menuOver; }
+    void setHidden(bool hidden) { m_hudHidden = hidden; }
+    void setMenuOver(bool over) { m_menuOver = over; }
+    void clearChallenge() { m_challengeHud.clear(); }
+    void clearCompass() { m_compass.clear(); }
+    void close();
+    void openStyle();
+    void settleStyle();
+    bool load(RenderDevice& device, const GameServices& services);
+    void loadNames(RenderDevice& device, TextureSet& textures) {
+        m_names.load(device, m_session.services().unpackedRoot, textures);
+    }
+    void bindIndicators(RenderDevice& device, LevelWorld& world) {
+        m_compass.bind(device, world.powerups());
+        m_hud.bindHourglass(device, world.powerups(), m_session.links().stopTimeTotal);
+    }
+    void bindArt(RenderDevice& device, TextureSet& textures);
+    void greetParty(bool secret);
+    void stepClocks(s32 ticks, f32 seconds);
+    void stepNames(s32 ticks, bool held, s32 reader) {
+        m_names.step(m_party.simulation(), ticks, held, reader);
+    }
+    void stepPickups(s32 ticks, f32 seconds) { m_hud.pickups().step(ticks, seconds); }
+    void stepSelector(usize index, const SelectorInput& input, s32 elapsed);
+    void clearHelp() { m_hud.help().clear(); }
+    void updateHelp(s32 ticks) { m_hud.help().update(ticks); }
+    bool postAt(s32 id, const Vec3& position) {
+        return m_hud.postHelp(id, 0, m_party.simulation(), m_audio, -1, position);
+    }
+    void drawCompass(RenderDevice& device, const Mat4& clip, const WorldCamera& camera,
+                     f32 horizontalFov, f32 aspect);
+    void bindChallenge();
+    void stepChallenge(f32 seconds) { m_challengeHud.step(seconds); }
+
+    auto hudHistory() { return PlayHistoryProxy{m_hud}; }
+
+    auto challengeHudHistory() { return PlayHistoryProxy{m_challengeHud}; }
+
+    void beginRunes(RenderDevice& device, LevelWorld& world, s32 partySize,
+                    std::span<const PartyMember> party, TextureSet& textures);
 
 private:
+    PartyHud m_hud;
+    DarkLegacyHudPainter m_darkLegacyHud;
+    HudStyleSlot m_hudStyle;
+    CompanionArrows m_arrows;
+    PartyNames m_names;
+    const Texture* m_glowSheet = nullptr;
+    bool m_hudHidden = false;
+    bool m_menuOver = false;
+    Canvas m_canvas;
+    ChallengeHud m_challengeHud;
+    CompassHud m_compass;
+
     LevelSoundscape& m_audio;
     PlaySessionContext& m_session;
     PlayPartyFacade& m_party;

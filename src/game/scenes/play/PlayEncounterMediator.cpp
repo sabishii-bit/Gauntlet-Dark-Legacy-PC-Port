@@ -129,7 +129,7 @@ void PlayEncounterMediator::holdHealthToLimit() {
 
 void PlayEncounterMediator::updateVictory(s32 ticks, f32 seconds) {
     if (m_combat.bossSequence.advanceVictory(ticks, seconds, m_party.simulation(),
-                                             m_hudLayer.hud.strings()) &&
+                                             m_hudLayer.hud().strings()) &&
         !m_session.leaving()) {
         m_session.planDestination(LevelRef::tower());
         m_session.depart();
@@ -173,7 +173,7 @@ void PlayEncounterMediator::advanceCombat(s32 ticks, f32 seconds, bool held) {
         PartyRecords::advanceTime(m_party.simulation(), seconds);
     }
     m_session.shake().update(ticks);
-    m_hudLayer.hud.help().update(ticks);
+    m_hudLayer.updateHelp(ticks);
     updateFixtures(ticks, seconds);
     if (!held) {
         updateHazardSurfaces(seconds);
@@ -359,7 +359,7 @@ bool PlayEncounterMediator::lesson(s32 id, usize member) {
 }
 
 void PlayEncounterMediator::card(s32 seat, std::string_view name) {
-    m_hudLayer.hud.pickups().addCard(seat, name);
+    m_hudLayer.addCard(seat, name);
 }
 
 void PlayEncounterMediator::blastOpponents(const Vec3& position, f32 radius, f32 damage,

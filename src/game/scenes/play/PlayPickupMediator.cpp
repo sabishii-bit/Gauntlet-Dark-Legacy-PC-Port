@@ -14,7 +14,7 @@ namespace gdl::game {
 PartyPickups::Services PlayPickupMediator::pickupServices() {
     return {.world = *m_session.world(),
             .fixtures = m_combat.fixtures,
-            .presentation = *this,
+            .presentation = m_hudLayer,
             .audio = m_audio,
             .classes = m_party.classes(),
             .sounds = m_session.services().sounds,
@@ -60,8 +60,7 @@ void PlayPickupMediator::beginChallenge() {
     }
 
     m_audio.borrowBank(m_session.services().unpackedRoot / "audio/SELECT");
-    m_hudLayer.challengeHud.bind(*m_session.device(), m_session.world()->powerups());
-    m_hudLayer.darkLegacyHud.setCountTextures(&m_session.world()->items().textures);
+    m_hudLayer.bindChallenge();
 }
 
 void PlayPickupMediator::collectChallengeCoin(usize item) {
@@ -73,11 +72,10 @@ void PlayPickupMediator::collectChallengeCoin(usize item) {
     const std::string icon = PickupHud::challengeCoinIcon(m_session.challenge().rewardClass());
     for (auto& player : m_party.simulation()) {
         if (player.life == PlayerLife::Standing) {
-            m_hudLayer.hud.pickups().showCount(
-                player.actor.player(), icon,
-                static_cast<s32>(m_session.challenge().totalCoins() -
-                                 m_session.challenge().coinsLeft()),
-                static_cast<s32>(m_session.challenge().totalCoins()));
+            m_hudLayer.showCount(player.actor.player(), icon,
+                                 static_cast<s32>(m_session.challenge().totalCoins() -
+                                                  m_session.challenge().coinsLeft()),
+                                 static_cast<s32>(m_session.challenge().totalCoins()));
             if (won) {
                 player.actor.save().classUnlock |= m_session.challenge().rewardMask();
             }
@@ -110,7 +108,7 @@ bool PlayPickupMediator::updateChallenge(f32 seconds) {
             m_audio.narrate(std::format("S_COUNT{}", second));
         }
     }
-    m_hudLayer.challengeHud.step(seconds);
+    m_hudLayer.stepChallenge(seconds);
     return m_session.challenge().state() == SecretChallenge::State::Returning;
 }
 
@@ -142,19 +140,4 @@ void PlayPickupMediator::resumeFromChallenge(std::span<const PartyMember> party)
     m_session.resumeLevel();
 }
 
-void PlayPickupMediator::addCard(s32 seat, std::string_view texture) {
-    m_hudLayer.hud.pickups().addCard(seat, texture);
-}
-
-void PlayPickupMediator::showCount(s32 seat, std::string_view icon, s32 count, s32 total) {
-    m_hudLayer.hud.pickups().showCount(seat, icon, count, total);
-}
-
-void PlayPickupMediator::focusPickup(const PlayerActor& actor, s32 kind, u32 flags) {
-    m_hudLayer.hud.focusPickup(actor, kind, flags);
-}
-
-void PlayPickupMediator::showRelics() {
-    m_hudLayer.hud.showRelics();
-}
 }
