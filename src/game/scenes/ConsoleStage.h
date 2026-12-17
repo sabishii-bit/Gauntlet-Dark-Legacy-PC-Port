@@ -27,7 +27,7 @@
 #include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
-class ConsoleStage {
+class ConsoleStageFacade {
 public:
     static constexpr u32 kMaximumConsoleSpawns = 256;
 
@@ -84,9 +84,10 @@ public:
 
 private:
     friend class PlayScene;
-    ConsoleStage(PlaySessionContext& session, PlayPartyFacade& party, PlayCombatFacade& combat,
-                 PlayConsoleFacade& console, PlayCameraChain& cameras,
-                 PlayEncounterMediator& encounter, PlayOutputJournal::ConsolePlay play)
+    ConsoleStageFacade(PlaySessionContext& session, PlayPartyFacade& party,
+                       PlayCombatFacade& combat, PlayConsoleFacade& console,
+                       PlayCameraChain& cameras, PlayEncounterMediator& encounter,
+                       PlayOutputJournal::ConsolePlay play)
         : m_session(session), m_party(party), m_combat(combat), m_console(console),
           m_cameras(cameras), m_encounter(encounter), m_play(play) {}
     std::string apply(const ConsoleAction& action);
@@ -99,4 +100,6 @@ private:
     PlayEncounterMediator& m_encounter;
     PlayOutputJournal::ConsolePlay m_play;
 };
+
+using ConsoleStage = ConsoleStageFacade;
 }

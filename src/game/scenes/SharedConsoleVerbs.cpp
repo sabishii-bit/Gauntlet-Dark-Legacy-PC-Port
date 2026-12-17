@@ -82,7 +82,7 @@ public:
 
     std::string_view name() const override { return m_name; }
     std::string_view summaryTail() const override { return m_summary; }
-    std::string apply(ConsoleStage& stage, s32 seat, Arguments arguments) const override {
+    std::string apply(ConsoleStageFacade& stage, s32 seat, Arguments arguments) const override {
         if (!arguments.empty()) {
             return "This command toggles without arguments.";
         }
@@ -119,7 +119,7 @@ public:
         }
         return gift->kind == GiftRequest::Kind::Info ? ConsoleReach::Local : ConsoleReach::Shared;
     }
-    std::string apply(ConsoleStage& stage, s32 seat, Arguments arguments) const override {
+    std::string apply(ConsoleStageFacade& stage, s32 seat, Arguments arguments) const override {
         const auto gift = parseGift(arguments);
         if (!gift) {
             return gift.error();
@@ -211,7 +211,7 @@ public:
         }
         return destination->offlineOnly() ? ConsoleReach::OfflineOnly : ConsoleReach::Shared;
     }
-    std::string apply(ConsoleStage& stage, s32 seat, Arguments arguments) const override {
+    std::string apply(ConsoleStageFacade& stage, s32 seat, Arguments arguments) const override {
         const auto destination = parseGoto(arguments);
         if (!destination) {
             return destination.error();
@@ -261,7 +261,7 @@ public:
         }
         return ConsoleReach::Shared;
     }
-    std::string apply(ConsoleStage& stage, s32 seat, Arguments arguments) const override {
+    std::string apply(ConsoleStageFacade& stage, s32 seat, Arguments arguments) const override {
         const ConsolePlay play = stage.play();
         const PlayerActor* owner = stage.actor(seat);
         if (owner == nullptr) {
@@ -416,7 +416,7 @@ class SuicideVerb final : public WordlessVerb {
 public:
     std::string_view name() const override { return "suicide"; }
     std::string_view summaryTail() const override { return "fells everyone standing"; }
-    std::string apply(ConsoleStage& stage, s32 /*seat*/, Arguments arguments) const override {
+    std::string apply(ConsoleStageFacade& stage, s32, Arguments arguments) const override {
         if (!arguments.empty()) {
             return "suicide takes no arguments.";
         }
@@ -435,7 +435,7 @@ public:
     std::string_view summaryTail() const override {
         return "opens every wing and portal of the tower";
     }
-    std::string apply(ConsoleStage& stage, s32 seat, Arguments arguments) const override {
+    std::string apply(ConsoleStageFacade& stage, s32 seat, Arguments arguments) const override {
         if (!arguments.empty()) {
             return "unlock_tower takes no arguments.";
         }

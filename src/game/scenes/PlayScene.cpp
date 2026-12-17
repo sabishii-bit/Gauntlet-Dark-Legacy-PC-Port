@@ -75,8 +75,9 @@ PlayScene::RecordedStep PlayScene::advanceStep(u64 epoch, u64 tick, f64 deltaSec
                                                ConsolePlay play) {
     return m_stage->m_output.record(epoch, tick, inputs, [&](RecordedStep& result) {
         for (const auto& action : actions) {
-            ConsoleStage stage(m_stage->m_session, m_stage->m_party, m_stage->m_combat,
-                               m_stage->m_console, m_stage->m_cameras, m_stage->m_encounter, play);
+            ConsoleStageFacade stage(m_stage->m_session, m_stage->m_party, m_stage->m_combat,
+                                     m_stage->m_console, m_stage->m_cameras, m_stage->m_encounter,
+                                     play);
             result.consoleReplies.push_back({action.seat, stage.apply(action)});
         }
         if (m_stage->m_session.consoleTravel()) {

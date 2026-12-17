@@ -16,7 +16,7 @@
 
 namespace gdl::game {
 
-class ConsoleStage;
+class ConsoleStageFacade;
 
 /** Why a shared console line is refused before it is sent: words its command cannot read. */
 struct ConsoleRefusal {
@@ -66,7 +66,7 @@ public:
     check(Arguments arguments, PlayScene::ConsolePlay play) const = 0;
     /** Runs the words for `seat` at the start of a tick and says what came of it in the words of
      * `stage`'s game; what that game cannot do, it refuses in its own words. */
-    virtual std::string apply(ConsoleStage& stage, s32 seat, Arguments arguments) const = 0;
+    virtual std::string apply(ConsoleStageFacade& stage, s32 seat, Arguments arguments) const = 0;
     /** What the console says of this command's words that run only offline. */
     virtual std::string_view offlineOnlyRefusal() const { return {}; }
 };
