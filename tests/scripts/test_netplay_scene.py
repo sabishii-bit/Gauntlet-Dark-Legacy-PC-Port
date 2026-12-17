@@ -11,6 +11,35 @@ from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "scripts" / "netplay"))
 import netplay_scene
 
+TOWER_STAGE = "L1"
+WINDOW_INVITATION = "gdl1-window"
+HOST_PEER, GUEST_PEER = 1, 2
+
+
+class LoadedWindow:
+    def __init__(self, command, stdout, **options):
+        self.command = command
+        self.pid = len(command)
+        self.returncode = None
+        if "--netplay-invite" in command:
+            pathlib.Path(self.argument("--netplay-invite")).write_text(WINDOW_INVITATION,
+                                                                       encoding="utf-8")
+            peer, role = HOST_PEER, "host"
+        else:
+            peer, role = GUEST_PEER, "guest"
+        stdout.write(f"Native online stage loaded: {TOWER_STAGE} (epoch 1, peer {peer})\n"
+                     f"Native online progress: epoch 1 tick 1 ({role})\n")
+        stdout.flush()
+
+    def argument(self, name):
+        return self.command[self.command.index(name) + 1]
+
+    def poll(self):
+        return self.returncode
+
+    def close(self):
+        self.returncode = 0
+
 
 class PlayableSceneTests(unittest.TestCase):
     def setUp(self):
@@ -129,7 +158,7 @@ class PlayableSceneTests(unittest.TestCase):
         self.assertEqual(len(host["party"]), 2)
         self.assertEqual(len(guest["party"]), 1)
 
-    def test_host_players_reach_both_windows_and_are_bounded(self):
+    def test_host_players_option_reaches_the_run_and_is_bounded(self):
         build = self.root / "build"
         (build / "bin").mkdir(parents=True)
         executable = "gauntlet.exe" if sys.platform == "win32" else "gauntlet"
@@ -145,6 +174,51 @@ class PlayableSceneTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[-1], 1)
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 netplay_scene.main(arguments + ["--host-players", "3"])
+
+    def play_until_both_windows_close(self, directory, source, host_players):
+        windows = []
+
+        def open_window(command, **options):
+            windows.append(LoadedWindow(command, **options))
+            return windows[-1]
+
+        def close_windows(seconds):
+            for window in windows:
+                window.close()
+
+        with mock.patch.object(netplay_scene.subprocess, "Popen", side_effect=open_window), \
+                mock.patch.object(netplay_scene.time, "sleep", side_effect=close_windows), \
+                contextlib.redirect_stdout(io.StringIO()):
+            netplay_scene.run(self.root / "gauntlet", self.root, directory, source, "digest",
+                              60, 0, False, host_players=host_players)
+        return windows
+
+    def test_each_window_is_given_its_own_seats_devices_and_saves(self):
+        source = json.loads(
+            (netplay_scene.ROOT / "tests/scenarios/netplay-tower-shop.json").read_text())
+        guest_devices = ["keyboard", "none", "none", "none"]
+        host_devices = {1: ["", "none", "none", "none"], 2: ["", "keyboard", "none", "none"]}
+        for host_players, devices in host_devices.items():
+            with self.subTest(host_players=host_players):
+                directory = self.root / f"scene-{host_players}"
+                directory.mkdir()
+                host, guest = self.play_until_both_windows_close(directory, source, host_players)
+                self.assertEqual(guest.argument("--netplay-room"),
+                                 host.argument("--netplay-invite"))
+                self.assertFalse(pathlib.Path(host.argument("--netplay-invite")).exists())
+                expected = {"host": (host, devices, list(range(host_players))),
+                            "guest": (guest, guest_devices, [0])}
+                for role, (window, seated_devices, seated_players) in expected.items():
+                    own = directory / role
+                    data = pathlib.Path(window.argument("--data"))
+                    selection = pathlib.Path(window.argument("--scenario"))
+                    self.assertEqual((data.parent, selection.parent), (own, own))
+                    config = json.loads((data / "config.json").read_text(encoding="utf-8"))
+                    party = json.loads(selection.read_text(encoding="utf-8"))["party"]
+                    players = config["controls"]["players"]
+                    self.assertEqual([player["device"] for player in players], seated_devices)
+                    self.assertEqual([member["player"] for member in party], seated_players)
+                    self.assertEqual(config["save"]["directory"], (own / "saves").as_posix())
 
     def test_default_scenario_carries_valid_native_potion_types(self):
         source = json.loads((netplay_scene.ROOT / "tests/scenarios/netplay-g1.json").read_text())
