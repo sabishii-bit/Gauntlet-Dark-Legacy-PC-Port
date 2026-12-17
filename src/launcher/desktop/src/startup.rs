@@ -274,6 +274,9 @@ fn dispatch(system: &mut impl System) -> u8 {
         .or_else(|| handing_over::play_after_update_args(&args).map(Predecessor::PlayAfterUpdate));
     if predecessor.is_none() && headless::is_headless(&args) {
         system.attach_console();
+        if let Some(error) = &hand_off_error {
+            return refuse(system, failed(error));
+        }
         return system.headless(&args, &mut own);
     }
     window(
@@ -338,6 +341,9 @@ fn window(system: &mut impl System, start: Start) -> u8 {
     args.diagnostic_log = diagnostic_path(&start.args);
     if args.list_states {
         system.attach_console();
+        if let Some(error) = &start.hand_off_error {
+            return refuse(system, failed(error));
+        }
         for state in gdl_session::check_states::page_states() {
             system.output(&state.id, false);
         }
@@ -938,7 +944,6 @@ impl Native {
 
 impl System for Native {
     fn panic_hook(&mut self) {
-        // The section reader runs before ordinary argument dispatch and can fail there too.
         let diagnostic = diagnostic_path(&std::env::args_os().skip(1).collect::<Vec<_>>());
         self.diagnostic(diagnostic.as_deref());
         let log = self.log.clone();
@@ -1576,6 +1581,34 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn an_unreadable_descriptor_refuses_a_headless_mode_and_the_state_list() {
+        for args in [
+            &["--check-payload"][..],
+            &["--version"][..],
+            &["--list-states"][..],
+        ] {
+            let mut system = Recorded::behind_hand_off(args);
+            system.descriptor_refused = true;
+            assert_eq!(dispatch(&mut system), headless::EXIT_REFUSED, "{args:?}");
+            assert!(!system.steps.contains(&"headless"), "{:?}", system.steps);
+            assert!(system.out.is_empty() && system.opened.is_none(), "{args:?}");
+            assert_eq!(system.logs.len(), 1, "{args:?}");
+            assert!(
+                system.logs[0].starts_with(
+                    "start refused: window.failedToStart (windowFailed): The window could not be \
+                     built: launcherFd: "
+                ) && system.logs[0].contains("synthetic descriptor refusal"),
+                "{}",
+                system.logs[0]
+            );
+        }
+        let mut system = Recorded::behind_hand_off(&["--version"]);
+        assert_eq!(dispatch(&mut system), headless::EXIT_OK);
+        assert_eq!(system.steps.last(), Some(&"headless"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn after_update_behind_the_hand_off_waits_for_the_updated_launcher() {
         let mut system = Recorded::behind_hand_off(&["--after-update", &predecessor().to_string()]);
         assert_eq!(dispatch(&mut system), 0);
@@ -1623,6 +1656,77 @@ mod tests {
         let mut native = Native::new();
         assert!(native.launcher_path.is_none());
         assert_eq!(native.own_path(), std::env::current_exe().ok());
+    }
+
+    #[cfg(target_os = "linux")]
+    const INHERITED_LAUNCHER: &str = "GDL_TEST_INHERITED_LAUNCHER";
+    #[cfg(target_os = "linux")]
+    const INHERITED_FD: i32 = 4;
+    #[cfg(target_os = "linux")]
+    const OPEN_CLOSE_ON_EXEC: u32 = 0o2_000_000;
+    #[cfg(target_os = "linux")]
+    const INHERITED_TEST: &str = "the_window_reads_its_launcher_file_from_the_inherited_descriptor";
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_window_reads_its_launcher_file_from_the_inherited_descriptor() {
+        use gdl_install::{RUNTIME_SECTION, WINDOW_SECTION};
+
+        if let Some(named) = std::env::var_os(INHERITED_LAUNCHER) {
+            let launcher_file = PathBuf::from(named);
+            let mut native = Native::new();
+            let (own, error) = native.open_own_file(Some(EntryHandOff {
+                launcher_file: launcher_file.clone(),
+                fd: INHERITED_FD,
+            }));
+            assert_eq!(error, None);
+            let sections = own.unwrap().unwrap();
+            let names: Vec<&str> = sections
+                .sections()
+                .iter()
+                .map(|section| section.name.as_str())
+                .collect();
+            assert_eq!(names, [WINDOW_SECTION, RUNTIME_SECTION]);
+            assert_eq!(
+                native.own_folder(),
+                Ok(launcher_file.parent().unwrap().to_path_buf())
+            );
+            let info = fs::read_to_string(format!("/proc/self/fdinfo/{INHERITED_FD}")).unwrap();
+            let flags = info
+                .lines()
+                .find_map(|line| line.strip_prefix("flags:"))
+                .unwrap();
+            let flags = u32::from_str_radix(flags.trim(), 8).unwrap();
+            assert_ne!(flags & OPEN_CLOSE_ON_EXEC, 0, "{info}");
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let assembled = dir.path().join("assembled");
+        let mut bytes = gdl_fixtures::tiny_elf();
+        gdl_fixtures::append_sections(
+            &mut bytes,
+            &[(WINDOW_SECTION, b"window"), (RUNTIME_SECTION, b"runtime")],
+            0,
+        );
+        fs::write(&assembled, &bytes).unwrap();
+        let module = module_path!().split_once("::").unwrap().1;
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!(
+                "exec \"$0\" --exact {module}::{INHERITED_TEST} --nocapture {INHERITED_FD}<\"$1\""
+            ))
+            .arg(std::env::current_exe().unwrap())
+            .arg(&assembled)
+            .env(
+                INHERITED_LAUNCHER,
+                dir.path().join("GauntletDarkLegacy-Launcher"),
+            )
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{output:?}");
+        assert!(shown.contains("1 passed"), "{shown}");
     }
 
     #[test]
