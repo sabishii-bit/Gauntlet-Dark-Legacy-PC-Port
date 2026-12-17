@@ -92,26 +92,45 @@ def translation_units(filters: list[str]) -> list[pathlib.Path]:
 
 INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 SOURCE_SUFFIXES = (".cpp", ".cc", ".cxx", ".h", ".hpp", ".inl")
-PLAY_SOURCE_LIMIT = 1000
+SOURCE_LIMIT = 1000
+SIZE_BASELINE = pathlib.Path("scripts/checks/source_sizes.json")
+CHECKED_SUFFIXES = SOURCE_SUFFIXES + (
+    ".c", ".hh", ".hxx", ".ipp", ".ixx", ".cppm", ".inc", ".rs", ".py", ".js",
+    ".mjs", ".ts", ".css", ".html", ".vert", ".frag", ".comp", ".glsl", ".cmake",
+)
 
 
-def play_size_findings(root: pathlib.Path) -> list[str]:
-    scenes = root / "src/game/scenes"
-    files = set(scenes.glob("PlayScene*"))
+def source_sizes(root: pathlib.Path) -> dict[str, int]:
+    sizes = {}
     for tree in ("src", "tests"):
-        game = root / tree / "game"
-        files.update((game / "scenes").glob("ConsoleStage*"))
-        files.update((game / "scenes/play").rglob("*"))
-        files.update((game / "players").glob("SceneryStepAdapter*"))
+        for path in (root / tree).rglob("*"):
+            if (path.suffix.lower() not in CHECKED_SUFFIXES and
+                    path.name != "CMakeLists.txt" and not path.name.endswith(".rc.in")):
+                continue
+            if not path.is_file():
+                continue
+            with path.open(encoding="utf-8") as source:
+                lines = sum(1 for _ in source)
+            if lines > SOURCE_LIMIT:
+                sizes[path.relative_to(root).as_posix()] = lines
+    return sizes
+
+
+def source_size_findings(root: pathlib.Path) -> list[str]:
+    path = root / SIZE_BASELINE
+    baseline = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    current = source_sizes(root)
     findings = []
-    for path in sorted(files):
-        if path.suffix not in SOURCE_SUFFIXES or not path.is_file():
+    for name in sorted(current.keys() | baseline.keys()):
+        if name not in current:
+            findings.append(f"Remove {name} from {SIZE_BASELINE} (deleted or within limit)")
             continue
-        with path.open(encoding="utf-8") as source:
-            lines = sum(1 for _ in source)
-        if lines > PLAY_SOURCE_LIMIT:
-            findings.append(f"{path.relative_to(root)} has {lines} lines "
-                            f"(play scene limit {PLAY_SOURCE_LIMIT})")
+        lines = current[name]
+        limit = baseline.get(name, SOURCE_LIMIT)
+        if lines > limit:
+            findings.append(f"{name} has {lines} lines (limit {limit})")
+        elif lines < limit:
+            findings.append(f"Lower {name} in {SIZE_BASELINE} from {limit} to {lines}")
     return findings
 
 
@@ -369,7 +388,7 @@ def main(argv=None) -> int:
         select_shard([], args.shard_index, args.shard_count)
     except ValueError as error:
         parser.error(str(error))
-    oversized = play_size_findings(ROOT)
+    oversized = source_size_findings(ROOT)
     if oversized:
         print("\n".join(oversized), file=sys.stderr)
         return 1
