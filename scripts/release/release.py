@@ -5,9 +5,9 @@ Maintainer workflow (from a clean, committed checkout):
   cargo install cargo-about --version 0.9.2 --locked --features cli
   python scripts/release/release.py build
 
-build configures, builds and tests the release game, builds the launcher's window and headless
-programs in their release profile and appends the game's runtime to the window program. It writes
-to --output the launcher file (GauntletDarkLegacy-<VERSION>-windows-x64-launcher.exe, or
+build configures, builds and tests the release game and builds the launcher's window and headless
+programs in their release profile. It writes to --output the launcher file
+(GauntletDarkLegacy-<VERSION>-windows-x64-launcher.exe, or
 GauntletDarkLegacy-<VERSION>-linux-x64-launcher.tar.gz holding it), its licences zip
 GauntletDarkLegacy-<VERSION>-<platform>-licenses.zip and the checksum list
 GauntletDarkLegacy-<VERSION>-<platform>.sha256 naming both; it writes no runtime zip. On Linux the
@@ -435,6 +435,19 @@ def linux_runtime_programs(files, executable_name):
             if name == executable_name or fnmatch.fnmatchcase(name, RUNTIME_LIBRARIES)]
 
 
+def check_member(member, release_version, system):
+    import launcher_file
+    expected = [f"Verified {release_version} ({system})", launcher_file.NO_FEATURES]
+    completed = subprocess.run([str(member), "--check-payload"], capture_output=True,
+                               encoding="utf-8", errors="replace",
+                               timeout=launcher_file.CHECK_TIMEOUT, check=False)
+    reported = completed.stdout.splitlines()
+    if completed.returncode != 0 or reported != expected:
+        detail = completed.stderr.strip()
+        raise ValueError(f"The launcher file's own check exits {completed.returncode} reporting "
+                         f"{reported}, not {expected}" + (f": {detail}" if detail else ""))
+
+
 def check_release_window(program, staging):
     report = staging / "check-window.log"
     xdg = staging.absolute() / WINDOW_CHECK_XDG
@@ -514,6 +527,8 @@ def build_release(args):
                    for section in payload.read_sections(staged, verify=False).sections}
         if carried.get(payload.RUNTIME_SECTION) != digest(runtime):
             raise ValueError("The launcher file carries another runtime than the one checked")
+        if payload.WINDOW_SECTION in carried and carried[payload.WINDOW_SECTION] != digest(window):
+            raise ValueError("The launcher file carries another window program than the one built")
         if devenv.WINDOWS:
             require_launcher_imports(staged)
         else:
@@ -521,6 +536,8 @@ def build_release(args):
                                               linux_runtime_programs(files, executable.name))
         if os.name != "nt":
             os.chmod(staged, payload.LAUNCHER_MODE)
+        if payload.WINDOW_SECTION in carried:
+            check_member(staged, release_version, system)
         check_release_window(staged, staging)
         if devenv.WINDOWS:
             with staged.open("rb") as source, launcher_output.open("xb") as target:

@@ -1,5 +1,4 @@
-"""Make a launcher file from this source tree: the game built as release.py builds it, its runtime
-appended to the launcher program built in its release profile, as payload.py appends a release's.
+"""Make a launcher file from this source tree: the game built as release.py builds it.
 scripts/launcher.py package drives it.
 
 A checkout's commit names the runtime, with -dirty when git sees changes; a tree without git, such
@@ -20,6 +19,7 @@ from typing import Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the top-level helpers
 import devenv  # noqa: E402
+import entry_file  # noqa: E402
 import payload  # noqa: E402
 import release  # noqa: E402
 import setup  # noqa: E402
@@ -31,7 +31,7 @@ CHECK_TIMEOUT = 120  # seconds the headless program may take to check the runtim
 STAGING_PREFIX = "gdl-package-"
 NO_FEATURES = "Features: none"
 SECTIONS = {payload.WINDOWS_PLATFORM: (payload.RUNTIME_SECTION,),
-            payload.LINUX_PLATFORM: (payload.RUNTIME_SECTION,)}
+            payload.LINUX_PLATFORM: entry_file.ENTRY_SECTIONS}
 
 
 def git_output(root: Path, *arguments: str) -> Optional[str]:
@@ -167,6 +167,9 @@ def claim(output: Path) -> None:
 
 def assemble(system: str, window: Path, headless: Path, runtime: Path, output: Path) -> None:
     sections = SECTIONS[system]
+    if sections == entry_file.ENTRY_SECTIONS:
+        entry_file.assemble_entry_file(headless, window, runtime, output)
+        return
     host = headless if payload.WINDOW_SECTION in sections else window
     parts = [(name, window if name == payload.WINDOW_SECTION else runtime) for name in sections]
     payload.append_sections(host, output, parts)
@@ -222,9 +225,6 @@ def publish(staged: Path, output: Path) -> None:
 
 def make_launcher_file(binary: Path, executable: Path, program: Path, headless: Path,
                        output: Path, version: str, system: str) -> str:
-    """Writes `output`, the launcher program `program` carrying the runtime of the game built in
-    `binary`, once the file reads back as the launcher reads it and `headless` passes the same
-    runtime. Gives the line the headless program's check reported."""
     output.parent.mkdir(parents=True, exist_ok=True)
     with payload.temporary_directory(output.parent, STAGING_PREFIX) as staging:
         runtime = make_runtime(binary, executable, staging, version, system)

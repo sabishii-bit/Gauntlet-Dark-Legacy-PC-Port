@@ -28,6 +28,11 @@ SECTIONS_VECTORS = json.loads((ROOT / "tests" / "scripts" / "data" / "launcher" 
                               .read_text(encoding="utf-8"))
 PROGRAMS = {payload.WINDOWS_PLATFORM: bytes.fromhex(SECTIONS_VECTORS["programs"]["pe"]),
             payload.LINUX_PLATFORM: bytes.fromhex(SECTIONS_VECTORS["programs"]["elf"])}
+ELF_PADDING = 15
+LINUX_WINDOW = (PROGRAMS[payload.LINUX_PLATFORM][:ELF_PADDING] + b"\x01"
+                + PROGRAMS[payload.LINUX_PLATFORM][ELF_PADDING + 1:])
+WINDOW_PROGRAMS = {payload.WINDOWS_PLATFORM: PROGRAMS[payload.WINDOWS_PLATFORM],
+                   payload.LINUX_PLATFORM: LINUX_WINDOW}
 BETA = "1.0.0-beta"
 FONT_NOTICES = ("OFL-AlmendraSC-Regular.txt", "OFL-MedievalSharp.txt", "NOTICE-AuntJudy.txt")
 
@@ -559,6 +564,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.sections = "  [ 1] .text PROGBITS 0000000000001000 001000 000010 00 AX 0 0 16\n"
         self.libraries = []
         self.imports_refused = None
+        self.member_report = None
 
     def system(self, windows):
         return payload.WINDOWS_PLATFORM if windows else payload.LINUX_PLATFORM
@@ -585,6 +591,11 @@ class ReleaseBuildTests(unittest.TestCase):
             Path(command[command.index("-o") + 1]).write_bytes(b"stripped game")
         elif "--check-payload" in command:
             self.assertTrue(os.access(command[0], os.X_OK))
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(os.stat(command[0]).st_mode), payload.LAUNCHER_MODE)
+            member = Path(command[0]).name == payload.linux_member(BETA)
+            if member and self.member_report is not None:
+                return subprocess.CompletedProcess(command, *self.member_report)
             record = payload.runtime_build_info(Path(command[0]))
             return subprocess.CompletedProcess(
                 command, 0, f"Verified {record['version']} ({record['platform']})\n{self.features}\n", "")
@@ -609,8 +620,8 @@ class ReleaseBuildTests(unittest.TestCase):
         programs.mkdir(exist_ok=True)
         window, headless = programs / "gdl-launcher", programs / "gdl-launcher-headless"
         self.programs = (window, headless)
-        for program in (window, headless):
-            program.write_bytes(PROGRAMS[system])
+        window.write_bytes(WINDOW_PROGRAMS[system])
+        headless.write_bytes(PROGRAMS[system])
         self.game = self.root / "build" / f"release-{system}" / "bin" / ("gauntlet.exe" if windows else "gauntlet")
         self.game.parent.mkdir(parents=True, exist_ok=True)
         self.game.write_bytes(b"game with debug information")
@@ -668,16 +679,18 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def runtime_record(self, launcher_file_path):
         found = payload.read_sections(launcher_file_path, verify=True)
-        (section,) = found.sections
+        (section,) = [section for section in found.sections
+                      if section.name == payload.RUNTIME_SECTION]
         data = launcher_file_path.read_bytes()[section.offset:section.offset + section.size]
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return json.loads(archive.read("build-info.json")), archive.read(self.game.name)
 
     def assert_runtime_checked(self, windows):
-        (twin,) = [command for command in self.calls if command[1:] == ["--check-payload"]]
+        twin, *members = [command for command in self.calls if command[1:] == ["--check-payload"]]
         self.assertEqual(Path(twin[0]).name, "gdl-launcher-headless")
         (call,) = self.check_sections.call_args_list
         staged, *rest = call.args
+        self.assertEqual(members, [] if windows else [[str(staged), "--check-payload"]])
         self.assertEqual(staged.parent, Path(twin[0]).parent)
         self.assertEqual(staged.name, self.outputs(windows)[0].name if windows else payload.linux_member(BETA))
         self.assertEqual(rest, [BETA, self.system(windows)])
@@ -731,6 +744,16 @@ class ReleaseBuildTests(unittest.TestCase):
             unpacked.write_bytes(archive.extractfile(member).read())
         self.assertTrue(unpacked.read_bytes().startswith(payload.ELFMAG))
         launcher_file.check_sections(unpacked, BETA, payload.LINUX_PLATFORM)
+        found = payload.read_sections(unpacked, verify=True)
+        window, headless = self.programs
+        self.assertEqual(unpacked.read_bytes()[:found.program_length], headless.read_bytes())
+        self.assertEqual([(section.name, section.sha256) for section in found.sections][:1],
+                         [(payload.WINDOW_SECTION, hashlib.sha256(LINUX_WINDOW).hexdigest())])
+        member_check = self.calls.index([str(self.staged_member()), "--check-payload"])
+        window_check = next(index for index, command in enumerate(self.calls)
+                            if "--check-window" in command)
+        self.assertLess(member_check, window_check)
+        self.assertEqual(self.calls[window_check][2], str(self.staged_member()))
         record, game = self.runtime_record(unpacked)
         self.assertEqual(game, b"stripped game")
         self.assertEqual(record["files"]["gauntlet"], hashlib.sha256(b"stripped game").hexdigest())
@@ -755,6 +778,42 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertNotIn(self.debug_output, staged_debug.parents)
         window_check = next(command for command in self.calls if "--check-window" in command)
         self.assertEqual(window_check[:2], ["xvfb-run", "-a"])
+
+    def staged_member(self):
+        (call,) = self.assemble.call_args_list
+        return call.args[-1]
+
+    def test_a_linux_member_whose_own_check_fails_is_refused_before_its_window_check(self):
+        verified = f"Verified {BETA} ({payload.LINUX_PLATFORM})\n"
+        for label, report in (
+                ("a refusal", (3, "", "error: E_PAYLOAD (incomplete): no build-info.json")),
+                ("another version", (0, f"Verified 0.9.0 ({payload.LINUX_PLATFORM})\n"
+                                        "Features: none\n", "")),
+                ("a feature", (0, f"{verified}Features: test-hooks\n", "")),
+                ("a line more", (0, f"{verified}Features: none\nmore\n", ""))):
+            with self.subTest(label):
+                self.member_report = report
+                self.calls = []
+                with self.assertRaisesRegex(ValueError, "The launcher file's own check"):
+                    self.build(windows=False)
+                self.assert_nothing_written()
+                self.assertFalse(any("--check-window" in command for command in self.calls))
+        self.member_report = None
+        self.build(windows=False)
+        self.assert_checksum_list(False)
+
+    def test_a_launcher_file_that_carries_another_window_than_the_one_built_is_refused(self):
+        def digest(path):
+            if path.name == "gdl-launcher":
+                return "0" * 64
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        with mock.patch("release.digest", side_effect=digest):
+            with self.assertRaisesRegex(ValueError, "another window program"):
+                self.build(windows=False)
+            self.assert_nothing_written()
+            self.linux_imports.assert_not_called()
+            self.build(windows=True)
+        self.assert_checksum_list(True)
 
     def test_an_existing_output_is_refused_before_anything_is_built(self):
         for windows in (True, False):

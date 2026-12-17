@@ -755,26 +755,36 @@ class PublishReleaseTests(unittest.TestCase):
             self.ship(platform, self.launcher(platform))
 
     def test_each_launcher_file_carries_the_sections_its_platforms_table_names(self):
-        entry_form = (payload.WINDOW_SECTION, payload.RUNTIME_SECTION)
-        for platform in payload.RELEASE_PLATFORMS:
+        forms = {payload.WINDOWS_PLATFORM: [payload.RUNTIME_SECTION],
+                 payload.LINUX_PLATFORM: [payload.WINDOW_SECTION, payload.RUNTIME_SECTION]}
+        for platform, own in forms.items():
             with self.subTest(platform=platform):
-                interim = self.launcher(platform)
-                with mock.patch.dict(launcher_file.SECTIONS, {platform: entry_form}):
-                    entry = self.launcher(platform)
-                    self.assertEqual([section.name
-                                      for section in payload.read_sections(entry).sections],
-                                     list(entry_form))
-                    self.ship(platform, interim)
-                    with self.refused(f"disagrees with the {platform} release: .*"
-                                      + re.escape("not ['launcher', 'runtime.zip']")):
-                        validated_assets(self.assets, self.tag)
-                    self.ship(platform, entry)
-                    self.assertEqual(len(validated_assets(self.assets, self.tag)),
-                                     3 * len(payload.RELEASE_PLATFORMS))
+                staged = self.launcher(platform)
+                found = payload.read_sections(staged)
+                self.assertEqual([section.name for section in found.sections], own)
+                with mock.patch.dict(launcher_file.SECTIONS,
+                                     {platform: tuple(forms[OTHER_PLATFORM[platform]])}):
+                    other = self.launcher(platform)
+                self.ship(platform, other)
                 with self.refused(f"disagrees with the {platform} release: .*"
-                                  + re.escape("not ['runtime.zip']")):
+                                  + re.escape(f"not {own}")):
                     validated_assets(self.assets, self.tag)
-                self.ship(platform, interim)
+                self.ship(platform, staged)
+        self.assertEqual(len(validated_assets(self.assets, self.tag)),
+                         3 * len(payload.RELEASE_PLATFORMS))
+
+    def test_the_interim_linux_form_no_longer_publishes(self):
+        work = Path(tempfile.mkdtemp(prefix="interim ", dir=self.root))
+        window = work / "window"
+        window.write_bytes(PROGRAMS[payload.LINUX_PLATFORM])
+        interim = work / "launcher"
+        payload.append_sections(window, interim, [(payload.RUNTIME_SECTION,
+                                                   self.runtime(payload.LINUX_PLATFORM))])
+        self.ship(payload.LINUX_PLATFORM, interim)
+        with self.refused("disagrees with the linux-x64 release: .*"
+                          + re.escape("['runtime.zip'], not ['launcher', 'runtime.zip']")):
+            validated_assets(self.assets, self.tag)
+        self.ship(payload.LINUX_PLATFORM, self.launcher(payload.LINUX_PLATFORM))
         self.assertEqual(len(validated_assets(self.assets, self.tag)),
                          3 * len(payload.RELEASE_PLATFORMS))
 

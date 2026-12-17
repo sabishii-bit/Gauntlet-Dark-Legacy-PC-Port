@@ -23,6 +23,7 @@ import zipfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
+import entry_file  # noqa: E402
 import launcher  # noqa: E402
 import launcher_file  # noqa: E402
 import payload  # noqa: E402
@@ -36,6 +37,7 @@ TINY_ELF = bytes.fromhex(VECTORS["programs"]["elf"])
 ENTRY_FORM = (payload.WINDOW_SECTION, payload.RUNTIME_SECTION)
 VERSION = "1.0.0-beta"
 SYSTEM = "windows-x64"
+LINUX = payload.LINUX_PLATFORM
 VERIFIED = f"Verified {VERSION} ({SYSTEM})"
 DATA_FILES = ("data/config.json", "data/text/en.json", "data/licenses/lz4.txt")
 PINNED_TOOLCHAIN = re.search(r'^channel\s*=\s*"([^"]+)"', (ROOT / "src" / "launcher" /
@@ -309,7 +311,8 @@ class LauncherFileTests(unittest.TestCase):
             program.write_bytes(TINY_PE)
         self.output = self.folder / "package" / launcher_file.output_name(VERSION, SYSTEM)
 
-    def make(self, commit: str = "abc123", check=headless_stand_in, version: str = VERSION):
+    def make(self, commit: str = "abc123", check=headless_stand_in, version: str = VERSION,
+             system: str = SYSTEM):
         """Makes the launcher file of a small runtime that names `commit`, the headless program's
         check answered by `check`."""
         def runtime(_binary, _executable, staging, runtime_version, system):
@@ -318,7 +321,7 @@ class LauncherFileTests(unittest.TestCase):
                 mock.patch.object(launcher_file.subprocess, "run", side_effect=check):
             return launcher_file.make_launcher_file(self.folder, self.folder / "gauntlet.exe",
                                                     self.program, self.headless, self.output,
-                                                    version, SYSTEM)
+                                                    version, system)
 
     def assert_only_the_launcher_file(self):
         self.assertEqual(sorted(path.name for path in self.output.parent.iterdir()),
@@ -380,10 +383,13 @@ class LauncherFileTests(unittest.TestCase):
         payload.append_sections(self.program, packed,
                                 [(payload.RUNTIME_SECTION, fake_runtime(self.folder, "abc123"))])
         launcher_file.check_sections(packed, VERSION, SYSTEM)
-        for version, system in ((VERSION, "linux-x64"), ("1.0.1", SYSTEM)):
-            with self.subTest(version=version, system=system), \
+        linux_runtime = self.folder / "linux.exe"
+        runtime = fake_runtime(self.folder / "linux", "abc123", VERSION, LINUX)
+        payload.append_sections(self.program, linux_runtime, [(payload.RUNTIME_SECTION, runtime)])
+        for path, version in ((packed, "1.0.1"), (linux_runtime, VERSION)):
+            with self.subTest(path=path.name, version=version), \
                     self.assertRaisesRegex(ValueError, "not of"):
-                launcher_file.check_sections(packed, version, system)
+                launcher_file.check_sections(path, version, SYSTEM)
 
     def test_a_program_carrying_other_sections_is_refused(self):
         extra = self.folder / "extra.bin"
@@ -401,49 +407,89 @@ class LauncherFileTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, re.escape("not ['runtime.zip']")):
                     launcher_file.check_sections(packed, VERSION, SYSTEM)
 
-    def test_every_platform_carries_the_runtime_alone_for_now(self):
-        self.assertEqual(launcher_file.SECTIONS, {system: (payload.RUNTIME_SECTION,)
-                                                  for system in payload.RELEASE_PLATFORMS})
+    def test_windows_carries_the_runtime_alone_and_linux_the_window_then_the_runtime(self):
+        self.assertEqual(launcher_file.SECTIONS, {SYSTEM: (payload.RUNTIME_SECTION,),
+                                                  LINUX: ENTRY_FORM})
+        self.assertIs(launcher_file.SECTIONS[LINUX], entry_file.ENTRY_SECTIONS)
 
-    def test_the_runtime_alone_is_appended_to_the_window_program(self):
+    def test_the_windows_runtime_alone_is_appended_to_the_window_program(self):
         self.headless.write_bytes(TINY_ELF)
         runtime = fake_runtime(self.folder, "abc123")
-        for system in payload.RELEASE_PLATFORMS:
-            with self.subTest(system=system):
-                packed = self.folder / f"packed-{system}"
-                launcher_file.assemble(system, self.program, self.headless, runtime, packed)
-                found = payload.read_sections(packed, verify=True)
-                self.assertEqual(packed.read_bytes()[:found.program_length], TINY_PE)
-                self.assertEqual([(section.name, section.sha256) for section in found.sections],
-                                 [(payload.RUNTIME_SECTION, sha256(runtime))])
+        packed = self.folder / "packed.exe"
+        launcher_file.assemble(SYSTEM, self.program, self.headless, runtime, packed)
+        launcher_file.check_sections(packed, VERSION, SYSTEM)
+        expected = self.folder / "expected.exe"
+        payload.append_sections(self.program, expected, [(payload.RUNTIME_SECTION, runtime)])
+        self.assertEqual(packed.read_bytes(), expected.read_bytes())
 
-    def test_a_table_with_the_window_section_appends_the_window_to_the_headless_program(self):
+    def test_the_linux_file_is_the_headless_program_carrying_the_window_then_the_runtime(self):
         self.headless.write_bytes(TINY_ELF)
-        runtime = fake_runtime(self.folder, "abc123")
+        runtime = fake_runtime(self.folder, "abc123", VERSION, LINUX)
         packed = self.folder / "packed"
-        with mock.patch.dict(launcher_file.SECTIONS, {SYSTEM: ENTRY_FORM}):
-            launcher_file.assemble(SYSTEM, self.program, self.headless, runtime, packed)
-            launcher_file.check_sections(packed, VERSION, SYSTEM)
+        launcher_file.assemble(LINUX, self.program, self.headless, runtime, packed)
+        launcher_file.check_sections(packed, VERSION, LINUX)
+        entry_file.check_entry_sections(packed, VERSION, self.program, runtime)
         found = payload.read_sections(packed, verify=True)
         self.assertEqual(packed.read_bytes()[:found.program_length], TINY_ELF)
         self.assertEqual([(section.name, section.sha256) for section in found.sections],
                          [(payload.WINDOW_SECTION, sha256(self.program)),
                           (payload.RUNTIME_SECTION, sha256(runtime))])
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(packed).st_mode), entry_file.PROGRAM_MODE)
 
-    def test_sections_out_of_the_tables_order_or_missing_one_are_refused(self):
-        runtime = fake_runtime(self.folder, "abc123")
-        with mock.patch.dict(launcher_file.SECTIONS, {SYSTEM: ENTRY_FORM}):
-            for label, sections in (
-                    ("in the other order", [(payload.RUNTIME_SECTION, runtime),
-                                            (payload.WINDOW_SECTION, self.program)]),
-                    ("without the window", [(payload.RUNTIME_SECTION, runtime)]),
-                    ("without the runtime", [(payload.WINDOW_SECTION, self.program)])):
-                with self.subTest(label):
-                    packed = self.folder / f"packed {label}"
-                    payload.append_sections(self.headless, packed, sections)
-                    with self.assertRaisesRegex(ValueError,
-                                                re.escape("not ['launcher', 'runtime.zip']")):
-                        launcher_file.check_sections(packed, VERSION, SYSTEM)
+    def test_a_linux_window_that_carries_sections_is_refused_and_nothing_is_written(self):
+        self.headless.write_bytes(TINY_ELF)
+        runtime = fake_runtime(self.folder, "abc123", VERSION, LINUX)
+        carrier = self.folder / "carrier"
+        payload.append_sections(self.headless, carrier, [(payload.RUNTIME_SECTION, runtime)])
+        packed = self.folder / "packed"
+        with self.assertRaises(payload.SectionsError) as caught:
+            launcher_file.assemble(LINUX, carrier, self.headless, runtime, packed)
+        self.assertEqual(caught.exception.rule, "carriesSections")
+        self.assertFalse(packed.exists())
+
+    def test_sections_out_of_the_linux_tables_order_or_missing_one_are_refused(self):
+        self.headless.write_bytes(TINY_ELF)
+        runtime = fake_runtime(self.folder, "abc123", VERSION, LINUX)
+        for label, sections in (
+                ("the interim form", [(payload.RUNTIME_SECTION, runtime)]),
+                ("in the other order", [(payload.RUNTIME_SECTION, runtime),
+                                        (payload.WINDOW_SECTION, self.program)]),
+                ("without the runtime", [(payload.WINDOW_SECTION, self.program)])):
+            with self.subTest(label):
+                packed = self.folder / f"packed {label}"
+                payload.append_sections(self.headless, packed, sections)
+                with self.assertRaisesRegex(ValueError,
+                                            re.escape("not ['launcher', 'runtime.zip']")):
+                    launcher_file.check_sections(packed, VERSION, LINUX)
+
+    def test_a_linux_file_carrying_a_windows_runtime_is_refused(self):
+        self.headless.write_bytes(TINY_ELF)
+        packed = self.folder / "packed"
+        launcher_file.assemble(LINUX, self.program, self.headless,
+                               fake_runtime(self.folder, "abc123"), packed)
+        with self.assertRaisesRegex(ValueError, "not of"):
+            launcher_file.check_sections(packed, VERSION, LINUX)
+
+    def test_a_linux_package_is_the_headless_program_carrying_the_window_then_the_runtime(self):
+        self.headless.write_bytes(TINY_ELF)
+        self.output = self.folder / "package" / launcher_file.output_name(VERSION, LINUX)
+        checked = []
+
+        def check(command, **options):
+            checked.append(pathlib.Path(command[0]).read_bytes()[:len(TINY_ELF)])
+            return headless_stand_in(command, **options)
+        self.assertEqual(self.make(check=check, system=LINUX), f"Verified {VERSION} ({LINUX})")
+        self.assertEqual(checked, [TINY_ELF])
+        found = payload.read_sections(self.output, verify=True)
+        self.assertEqual(self.output.read_bytes()[:found.program_length], TINY_ELF)
+        self.assertEqual([(section.name, section.sha256) for section in found.sections][:1],
+                         [(payload.WINDOW_SECTION, sha256(self.program))])
+        self.assertEqual(payload.runtime_build_info(self.output)["platform"], LINUX)
+        self.assertTrue(launcher_file.made_here(self.output))
+        self.assert_only_the_launcher_file()
+        if os.name != "nt":
+            self.assertEqual(stat.S_IMODE(os.stat(self.output).st_mode), entry_file.PROGRAM_MODE)
 
     def test_the_launcher_file_is_assembled_from_both_programs_by_the_table(self):
         with mock.patch.object(launcher_file, "assemble", wraps=launcher_file.assemble) as assemble:
