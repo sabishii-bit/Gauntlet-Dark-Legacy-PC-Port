@@ -11,14 +11,15 @@ use std::thread;
 use std::time::{Instant, SystemTime};
 
 use gdl_files::FilesError;
-use gdl_install::{DiscTrust, Previous, RetiredSweep, Unsupported};
+use gdl_install::{DiscTrust, Previous, RetiredSweep, Sections, SectionsError, Unsupported};
 use gdl_release::{FeedConfig, Platform, Version};
+use gdl_session::entry_route::EntryHandOff;
 use gdl_session::handing_over::{self, AfterUpdate};
 use gdl_session::headless::{self, OwnFile};
 use gdl_session::log::{LauncherLog, Level, MAX_LOG_LINE_BYTES};
 use gdl_session::privilege::{self, Privilege, StartMode};
 use gdl_session::session::{Session, SessionEnv, StartHint};
-use gdl_session::window_args::{self, WindowArgs};
+use gdl_session::window_args::{self, WindowArgs, WindowArgsError};
 use gdl_session::window_start::{StartRefusal, WebviewVerdict, judge_webview};
 use tauri::Manager;
 
@@ -31,6 +32,7 @@ const USER_FOLDERS_RULE: &str = "userFolders";
 const WEBVIEW_PROFILE_OVERRIDE: &str = "WEBVIEW2_USER_DATA_FOLDER";
 /// Bounds warnings retained before the session supplies a safe per-user log destination.
 const MAX_STARTUP_RECORDS: usize = 64;
+const LAUNCHER_FD_RULE: &str = "launcherFd";
 
 type Environment = Vec<(OsString, OsString)>;
 type PanicLog = Arc<Mutex<StartupLog>>;
@@ -82,6 +84,7 @@ struct Start {
     own: OwnFile,
     environment: Environment,
     predecessor: Option<Predecessor>,
+    hand_off_error: Option<String>,
 }
 
 /// A successful spawn releases ownership only after the new copy is waiting for its caller.
@@ -222,7 +225,7 @@ impl WindowStart {
 /// refusals stay the same when tests supply answers without touching the desktop.
 trait System {
     fn panic_hook(&mut self);
-    fn open_own_file(&mut self) -> OwnFile;
+    fn open_own_file(&mut self, hand_off: Option<EntryHandOff>) -> (OwnFile, Option<String>);
     fn environment(&mut self) -> Environment;
     fn args(&mut self) -> Vec<OsString>;
     fn diagnostic(&mut self, path: Option<&Path>);
@@ -249,21 +252,21 @@ trait System {
 }
 
 pub(crate) fn run() -> ExitCode {
-    let mut system = Native {
-        log: Arc::new(Mutex::new(StartupLog::new())),
-        started: Instant::now(),
-    };
-    ExitCode::from(dispatch(&mut system))
+    ExitCode::from(dispatch(&mut Native::new()))
 }
 
 fn dispatch(system: &mut impl System) -> u8 {
     system.panic_hook();
-    let mut own = system.open_own_file();
-    let environment = system.environment();
     let args = system.args();
     // Even a malformed window invocation can name the file that should explain its failure.
     let diagnostic = diagnostic_path(&args);
     system.diagnostic(diagnostic.as_deref());
+    let (hand_off, args) = match split_hand_off(args) {
+        Ok(split) => split,
+        Err(error) => return misuse(system, error.rule(), error),
+    };
+    let (mut own, hand_off_error) = system.open_own_file(hand_off);
+    let environment = system.environment();
     let predecessor = handing_over::after_update_args(&args)
         .map(Predecessor::Updated)
         .or_else(|| handing_over::after_launcher_args(&args).map(Predecessor::Installed))
@@ -284,8 +287,40 @@ fn dispatch(system: &mut impl System) -> u8 {
             own,
             environment,
             predecessor,
+            hand_off_error,
         },
     )
+}
+
+#[cfg(target_os = "linux")]
+fn split_hand_off(
+    args: Vec<OsString>,
+) -> Result<(Option<EntryHandOff>, Vec<OsString>), WindowArgsError> {
+    gdl_session::entry_route::split_hand_off(&args)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn split_hand_off(
+    args: Vec<OsString>,
+) -> Result<(Option<EntryHandOff>, Vec<OsString>), WindowArgsError> {
+    Ok((None, args))
+}
+
+#[cfg(target_os = "linux")]
+fn inherited_sections(fd: i32) -> Result<Sections<fs::File>, SectionsError> {
+    Sections::of_file(gdl_install::inherited_launcher_file(fd)?)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn inherited_sections(_: i32) -> Result<Sections<fs::File>, SectionsError> {
+    Err(io::Error::from(io::ErrorKind::Unsupported).into())
+}
+
+fn handed_own_file(opened: Result<Sections<fs::File>, SectionsError>) -> (OwnFile, Option<String>) {
+    match opened {
+        Ok(sections) => (Ok(Some(sections)), None),
+        Err(error) => (Ok(None), Some(format!("{LAUNCHER_FD_RULE}: {error}"))),
+    }
 }
 
 fn diagnostic_path(args: &[OsString]) -> Option<PathBuf> {
@@ -372,6 +407,9 @@ fn checked_start(
     fallback: &mut Option<Fallback>,
     run: &mut Option<Arc<crate::automatic::Settled>>,
 ) -> u8 {
+    if let Some(error) = &start.hand_off_error {
+        return refuse_or_play(system, fallback.as_ref(), failed(error));
+    }
     if !args.check_window && args.preview.is_none() {
         match system.privilege() {
             Ok(privilege) => {
@@ -885,6 +923,17 @@ struct Native {
     log: PanicLog,
     /// When this process began its start.
     started: Instant,
+    launcher_path: Option<PathBuf>,
+}
+
+impl Native {
+    fn new() -> Self {
+        Self {
+            log: Arc::new(Mutex::new(StartupLog::new())),
+            started: Instant::now(),
+            launcher_path: None,
+        }
+    }
 }
 
 impl System for Native {
@@ -900,8 +949,12 @@ impl System for Native {
         }));
     }
 
-    fn open_own_file(&mut self) -> OwnFile {
-        headless::open_own_file()
+    fn open_own_file(&mut self, hand_off: Option<EntryHandOff>) -> (OwnFile, Option<String>) {
+        let Some(hand_off) = hand_off else {
+            return (headless::open_own_file(), None);
+        };
+        self.launcher_path = Some(hand_off.launcher_file);
+        handed_own_file(inherited_sections(hand_off.fd))
     }
     fn environment(&mut self) -> Environment {
         std::env::vars_os().collect()
@@ -959,10 +1012,18 @@ impl System for Native {
         )
     }
     fn own_folder(&mut self) -> Result<PathBuf, String> {
-        handing_over::own_folder().map_err(|error| error.to_string())
+        match &self.launcher_path {
+            Some(path) => path
+                .parent()
+                .map(Path::to_path_buf)
+                .ok_or_else(|| format!("the launcher file {} has no folder", path.display())),
+            None => handing_over::own_folder().map_err(|error| error.to_string()),
+        }
     }
     fn own_path(&mut self) -> Option<PathBuf> {
-        std::env::current_exe().ok()
+        self.launcher_path
+            .clone()
+            .or_else(|| std::env::current_exe().ok())
     }
     fn wait_previous(&mut self, pid: u32, root: &Path) -> io::Result<Previous> {
         handing_over::wait_previous(pid, root)
@@ -1183,9 +1244,12 @@ fn running() -> Version {
 
 #[cfg(test)]
 mod tests {
+    use gdl_session::entry_route::{LAUNCHER_FD_OPTION, LAUNCHER_FILE_OPTION};
     use gdl_session::privilege::TokenKind;
 
     use super::*;
+
+    const HANDED_FILE: &str = "/opt/gdl/GauntletDarkLegacy-Launcher";
 
     struct Recorded {
         args: Vec<OsString>,
@@ -1213,6 +1277,8 @@ mod tests {
         sweep_panics: bool,
         played: Vec<(PathBuf, Environment)>,
         play_refused: bool,
+        handed: Option<EntryHandOff>,
+        descriptor_refused: bool,
     }
 
     impl Recorded {
@@ -1248,7 +1314,15 @@ mod tests {
                 sweep_panics: false,
                 played: Vec::new(),
                 play_refused: false,
+                handed: None,
+                descriptor_refused: false,
             }
+        }
+
+        fn behind_hand_off(args: &[&str]) -> Self {
+            let mut system = Self::new(args);
+            system.args.splice(0..0, hand_off_prefix());
+            system
         }
 
         fn count(&self, step: &str) -> usize {
@@ -1260,9 +1334,15 @@ mod tests {
         fn panic_hook(&mut self) {
             self.steps.push("panic");
         }
-        fn open_own_file(&mut self) -> OwnFile {
+        fn open_own_file(&mut self, hand_off: Option<EntryHandOff>) -> (OwnFile, Option<String>) {
             self.steps.push("own");
-            Ok(None)
+            let refused = hand_off.is_some() && self.descriptor_refused;
+            self.handed = hand_off;
+            if refused {
+                handed_own_file(Err(io::Error::other("synthetic descriptor refusal").into()))
+            } else {
+                (Ok(None), None)
+            }
         }
         fn environment(&mut self) -> Environment {
             self.steps.push("environment");
@@ -1374,6 +1454,10 @@ mod tests {
         std::process::id().checked_add(1).unwrap_or(1)
     }
 
+    fn hand_off_prefix() -> [OsString; 4] {
+        [LAUNCHER_FILE_OPTION, HANDED_FILE, LAUNCHER_FD_OPTION, "4"].map(OsString::from)
+    }
+
     #[test]
     fn the_start_order_is_kept() {
         let mut system = Recorded::new(&[]);
@@ -1382,9 +1466,9 @@ mod tests {
             system.steps,
             [
                 "panic",
+                "args",
                 "own",
                 "environment",
-                "args",
                 "privilege",
                 "host",
                 "webview",
@@ -1396,6 +1480,149 @@ mod tests {
         assert!(matches!(start.own, Ok(None)));
         assert_eq!(start.environment, system.environment);
         assert_eq!(start.web_engine.as_deref(), Some("145.0.3800.47"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_hand_off_start_reads_the_rest_as_the_windows_arguments() {
+        let mut system = Recorded::behind_hand_off(&["--allow-root", "game.iso"]);
+        system.privilege = Ok(Privilege::Unix { effective_uid: 0 });
+        assert_eq!(dispatch(&mut system), 0);
+        assert_eq!(system.steps[..4], ["panic", "args", "own", "environment"]);
+        assert_eq!(
+            system.handed,
+            Some(EntryHandOff {
+                launcher_file: HANDED_FILE.into(),
+                fd: 4
+            })
+        );
+        let start = system.opened.unwrap();
+        assert!(start.args.allow_root);
+        assert_eq!(start.args.paths, [PathBuf::from("game.iso")]);
+        let mut system = Recorded::behind_hand_off(&["--check-window"]);
+        assert_eq!(dispatch(&mut system), 0);
+        assert!(!system.steps.contains(&"privilege"));
+        assert!(system.opened.unwrap().args.check_window);
+    }
+
+    #[test]
+    fn a_malformed_hand_off_is_misuse() {
+        let (file, fd) = (LAUNCHER_FILE_OPTION, LAUNCHER_FD_OPTION);
+        let forms = [
+            &[file, "relative/launcher", fd, "4"][..],
+            &[file, HANDED_FILE, fd, "2"][..],
+            &[file, HANDED_FILE, fd, "four"][..],
+            &[file, HANDED_FILE][..],
+            &[fd, "4"][..],
+            &["--check-window", file, HANDED_FILE, fd, "4"][..],
+            &[file, HANDED_FILE, fd, "4", fd, "5"][..],
+        ];
+        let split = cfg!(target_os = "linux");
+        for form in forms {
+            let mut system = Recorded::new(form);
+            assert_eq!(dispatch(&mut system), headless::EXIT_USAGE, "{form:?}");
+            let steps: &[&str] = if split {
+                &["panic", "args"]
+            } else {
+                &["panic", "args", "own", "environment"]
+            };
+            assert_eq!(system.steps, steps, "{form:?}");
+            assert!(system.handed.is_none() && system.opened.is_none());
+            assert_eq!(system.logs.len(), 1, "{form:?}");
+            assert!(system.logs[0].starts_with("start refused: windowArgs: "));
+            assert_eq!(
+                String::from_utf8(system.err).unwrap(),
+                format!("{}\n", system.logs[0])
+            );
+        }
+    }
+
+    #[test]
+    fn only_linux_takes_the_entry_programs_hand_off() {
+        let mut system = Recorded::behind_hand_off(&[]);
+        let code = dispatch(&mut system);
+        if cfg!(target_os = "linux") {
+            assert_eq!(code, 0);
+            assert!(system.handed.is_some() && system.opened.is_some());
+        } else {
+            assert_eq!(code, headless::EXIT_USAGE);
+            assert!(system.handed.is_none() && system.opened.is_none());
+            assert!(system.logs[0].starts_with("start refused: windowArgs: "));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unreadable_descriptor_refuses_the_start_before_any_window() {
+        for args in [&[][..], &["--check-window"][..], &["--allow-root"][..]] {
+            let mut system = Recorded::behind_hand_off(args);
+            system.descriptor_refused = true;
+            system.privilege = Ok(Privilege::Unix { effective_uid: 0 });
+            assert_eq!(dispatch(&mut system), headless::EXIT_REFUSED, "{args:?}");
+            assert!(!system.steps.contains(&"privilege"), "{:?}", system.steps);
+            assert!(system.opened.is_none() && system.played.is_empty());
+            assert_eq!(system.logs.len(), 1);
+            assert!(
+                system.logs[0].starts_with(
+                    "start refused: window.failedToStart (windowFailed): The window could not be \
+                     built: launcherFd: "
+                ),
+                "{}",
+                system.logs[0]
+            );
+            assert!(system.logs[0].contains("synthetic descriptor refusal"));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn after_update_behind_the_hand_off_waits_for_the_updated_launcher() {
+        let mut system = Recorded::behind_hand_off(&["--after-update", &predecessor().to_string()]);
+        assert_eq!(dispatch(&mut system), 0);
+        assert_eq!(
+            system.steps,
+            [
+                "panic",
+                "args",
+                "own",
+                "environment",
+                "privilege",
+                "host",
+                "webview",
+                "own-path",
+                "own-folder",
+                "wait",
+                "sweep",
+                "window"
+            ]
+        );
+        let start = system.opened.unwrap();
+        assert_eq!(start.args, WindowArgs::default());
+        assert!(
+            matches!(start.hint, StartHint::AfterUpdate(after) if after.previous == Previous::Gone)
+        );
+    }
+
+    #[test]
+    fn a_hand_off_names_the_own_path_and_folder() {
+        let launcher = std::path::absolute("handed").unwrap().join("Launcher");
+        let mut native = Native::new();
+        let (own, error) = native.open_own_file(Some(EntryHandOff {
+            launcher_file: launcher.clone(),
+            fd: i32::MAX,
+        }));
+        assert!(matches!(own, Ok(None)));
+        assert!(error.unwrap().starts_with("launcherFd: "));
+        assert_eq!(native.own_path(), Some(launcher.clone()));
+        assert_eq!(
+            native.own_folder(),
+            Ok(launcher.parent().unwrap().to_path_buf())
+        );
+        native.launcher_path = Some(launcher.ancestors().last().unwrap().to_path_buf());
+        assert!(native.own_folder().is_err());
+        let mut native = Native::new();
+        assert!(native.launcher_path.is_none());
+        assert_eq!(native.own_path(), std::env::current_exe().ok());
     }
 
     #[test]
@@ -1578,7 +1805,7 @@ mod tests {
         let mut system = Recorded::new(&["--unknown", "--diagnostic-log"]);
         system.args.push(diagnostic.clone().into());
         assert_eq!(dispatch(&mut system), 2);
-        assert_eq!(system.steps, ["panic", "own", "environment", "args"]);
+        assert_eq!(system.steps, ["panic", "args", "own", "environment"]);
         assert_eq!(system.diagnostic, Some(diagnostic));
         assert!(system.logs[0].contains("windowArgs"));
     }
@@ -1595,7 +1822,7 @@ mod tests {
             assert_eq!(dispatch(&mut system), expected);
             assert_eq!(
                 system.steps,
-                ["panic", "own", "environment", "args", "console", "headless"]
+                ["panic", "args", "own", "environment", "console", "headless"]
             );
             assert!(system.opened.is_none());
             if expected == 0 {
@@ -1627,9 +1854,9 @@ mod tests {
                 system.steps,
                 [
                     "panic",
+                    "args",
                     "own",
                     "environment",
-                    "args",
                     "privilege",
                     "host",
                     "webview",
@@ -1682,7 +1909,7 @@ mod tests {
             "--bad",
         ]);
         assert_eq!(dispatch(&mut system), headless::EXIT_USAGE);
-        assert_eq!(system.steps, ["panic", "own", "environment", "args"]);
+        assert_eq!(system.steps, ["panic", "args", "own", "environment"]);
         assert!(system.opened.is_none());
     }
 
@@ -1694,9 +1921,9 @@ mod tests {
             system.steps,
             [
                 "panic",
+                "args",
                 "own",
                 "environment",
-                "args",
                 "privilege",
                 "host",
                 "webview",
@@ -1804,9 +2031,9 @@ mod tests {
             system.steps,
             [
                 "panic",
+                "args",
                 "own",
                 "environment",
-                "args",
                 "own-folder",
                 "privilege",
                 "host",
@@ -1852,7 +2079,11 @@ mod tests {
     #[test]
     fn every_refusal_of_an_automatic_start_plays_once() {
         type Refuse = fn(&mut Recorded);
-        let refusals: [(&str, Refuse); 9] = [
+        let launcher_fd: (&str, Refuse) = ("launcherFd", |system| {
+            system.args.splice(0..0, hand_off_prefix());
+            system.descriptor_refused = true;
+        });
+        let mut refusals: Vec<(&str, Refuse)> = vec![
             ("privilege", |system| {
                 system.privilege = Ok(Privilege::Windows(TokenKind::Full));
             }),
@@ -1888,8 +2119,9 @@ mod tests {
                 system.window_panics = true;
             }),
         ];
+        refusals.extend(cfg!(target_os = "linux").then_some(launcher_fd));
         for start in automatic_starts() {
-            for (name, refuse) in refusals {
+            for &(name, refuse) in &refusals {
                 let mut system = automatic(&start);
                 refuse(&mut system);
                 assert_eq!(dispatch(&mut system), 0, "{name} {start:?}");
@@ -1923,6 +2155,12 @@ mod tests {
                     system.logs
                 );
                 assert!(system.err.is_empty(), "{name} {start:?}");
+                assert_eq!(
+                    system.logs.iter().any(|line| line.contains("launcherFd: ")),
+                    name == "launcherFd",
+                    "{name} {start:?}: {:?}",
+                    system.logs
+                );
                 // A failed wait for the game outlasts the game's own wait before playing, so
                 // that the game goes rather than playing too; a launcher's wait waits for nobody.
                 let outlasted = name == "wait" && start[0] == gdl_install::AFTER_GAME_OPTION;
@@ -2000,9 +2238,9 @@ mod tests {
             system.steps,
             [
                 "panic",
+                "args",
                 "own",
                 "environment",
-                "args",
                 "own-folder",
                 "privilege",
                 "host",
@@ -2037,7 +2275,7 @@ mod tests {
             // before asking the system anything.
             let mut system = Recorded::new(&[start[0].as_str(), start[1].as_str(), "--bad"]);
             assert_eq!(dispatch(&mut system), headless::EXIT_USAGE);
-            assert_eq!(system.steps, ["panic", "own", "environment", "args"]);
+            assert_eq!(system.steps, ["panic", "args", "own", "environment"]);
             assert!(system.opened.is_none() && system.played.is_empty());
         }
     }
@@ -2048,7 +2286,7 @@ mod tests {
         assert_eq!(dispatch(&mut system), 0);
         assert_eq!(
             system.steps,
-            ["panic", "own", "environment", "args", "console"]
+            ["panic", "args", "own", "environment", "console"]
         );
         let expected: Vec<_> = gdl_session::check_states::page_states()
             .into_iter()
@@ -2119,10 +2357,7 @@ mod tests {
         }
         fs::write(folders.home.join("kept.txt"), "keep").unwrap();
 
-        let mut native = Native {
-            log: Arc::new(Mutex::new(StartupLog::new())),
-            started: Instant::now(),
-        };
+        let mut native = Native::new();
         native.log(Level::Warn, "before isolated session");
         let used_fallback = Cell::new(false);
         let session = session
@@ -2405,10 +2640,7 @@ mod tests {
     fn early_diagnostics_and_panics_follow_the_session_log() {
         let root = tempfile::tempdir().unwrap();
         let diagnostic = root.path().join("diagnostic.log");
-        let mut native = Native {
-            log: Arc::new(Mutex::new(StartupLog::new())),
-            started: Instant::now(),
-        };
+        let mut native = Native::new();
         native.diagnostic(Some(&diagnostic));
         native.log(Level::Warn, "before session");
         report_panic(&native.log, "early panic");
@@ -2438,10 +2670,7 @@ mod tests {
     #[test]
     fn early_warnings_without_a_diagnostic_file_reach_the_session_log() {
         let root = tempfile::tempdir().unwrap();
-        let mut native = Native {
-            log: Arc::new(Mutex::new(StartupLog::new())),
-            started: Instant::now(),
-        };
+        let mut native = Native::new();
         native.diagnostic(None);
         native.log(Level::Warn, "Unknown WebView2 version: synthetic");
         report_panic(&native.log, "before session");

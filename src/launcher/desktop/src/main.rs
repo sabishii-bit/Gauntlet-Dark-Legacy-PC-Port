@@ -24,6 +24,10 @@ mod window;
 mod ui_checks;
 
 fn main() -> std::process::ExitCode {
+    #[cfg(target_os = "linux")]
+    if gdl_session::entry_route::is_probe(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
+        return std::process::ExitCode::SUCCESS;
+    }
     startup::run()
 }
 
@@ -96,5 +100,31 @@ mod tests {
             let file = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../VERSION"));
             assert_eq!(version, file.trim());
         }
+    }
+
+    #[test]
+    fn the_entry_programs_identifier_is_the_windows_own() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(config["identifier"], gdl_install::LAUNCHER_IDENTIFIER);
+    }
+
+    #[test]
+    fn mains_first_statement_answers_the_probe() {
+        let source = include_str!("main.rs");
+        let body = source
+            .split_once("fn main() -> std::process::ExitCode {")
+            .unwrap()
+            .1;
+        let statements: Vec<_> = body.lines().skip(1).map(str::trim).take(4).collect();
+        assert_eq!(
+            statements,
+            [
+                "#[cfg(target_os = \"linux\")]",
+                "if gdl_session::entry_route::is_probe(&std::env::args_os().skip(1).collect::<Vec<_>>()) {",
+                "return std::process::ExitCode::SUCCESS;",
+                "}",
+            ]
+        );
     }
 }

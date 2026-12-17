@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::{self, JoinHandle};
 
 use gdl_install::Previous;
+use gdl_session::entry_route::{LAUNCHER_FD_OPTION, LAUNCHER_FILE_OPTION};
 use gdl_session::log::Level;
 use gdl_session::path_arg::PathArg;
 use gdl_session::session::{Session, StartHint};
@@ -180,7 +181,7 @@ fn forwarded_paths(args: &[String], cwd: &Path) -> Vec<PathBuf> {
     let mut paths = Vec::new();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
-        if arg == "--launcher-fd" {
+        if arg == LAUNCHER_FILE_OPTION || arg == LAUNCHER_FD_OPTION {
             args.next();
         } else if !arg.starts_with("--")
             && let Some(path) = resolved(arg, cwd)
@@ -374,6 +375,13 @@ mod tests {
         assert_eq!(
             forwarded_paths(&args, &cwd),
             [cwd.join("first.iso"), cwd.join("../second.iso"), absolute,]
+        );
+        assert_eq!(
+            forwarded_paths(
+                &strings(&["--launcher-file", "/x", "--launcher-fd", "4", "game.iso"]),
+                &cwd
+            ),
+            [cwd.join("game.iso")]
         );
         assert!(forwarded_paths(&strings(&["bad\0path", ""]), &cwd).is_empty());
         assert!(forwarded_paths(&strings(&["relative.iso"]), Path::new("relative-cwd")).is_empty());
