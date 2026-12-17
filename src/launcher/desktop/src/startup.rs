@@ -1436,6 +1436,7 @@ mod tests {
         answer: NativeAnswer,
         messages: Vec<(NativeMessage, Environment)>,
         shown_start: bool,
+        panic_text: String,
     }
 
     impl Recorded {
@@ -1477,6 +1478,7 @@ mod tests {
                 answer: NativeAnswer::Close,
                 messages: Vec::new(),
                 shown_start: false,
+                panic_text: RECORDED_PANIC.into(),
             }
         }
 
@@ -1616,7 +1618,7 @@ mod tests {
             self.shown_start
         }
         fn last_panic(&mut self) -> Option<String> {
-            Some(RECORDED_PANIC.into())
+            Some(self.panic_text.clone())
         }
         fn installation(&mut self) -> Option<PathBuf> {
             self.installation.clone()
@@ -1765,7 +1767,17 @@ mod tests {
         ] {
             let mut system = Recorded::behind_hand_off(args);
             system.descriptor_refused = true;
-            assert_eq!(dispatch(&mut system), headless::EXIT_REFUSED, "{args:?}");
+            system.installation = Some(PathBuf::from(INSTALLATION));
+            system.answer = NativeAnswer::Play;
+            assert_eq!(
+                shown_dispatch(&mut system),
+                headless::EXIT_REFUSED,
+                "{args:?}"
+            );
+            assert!(
+                system.messages.is_empty() && !system.shown_start && system.played.is_empty(),
+                "{args:?}"
+            );
             assert!(!system.steps.contains(&"headless"), "{:?}", system.steps);
             assert!(system.out.is_empty() && system.opened.is_none(), "{args:?}");
             assert_eq!(system.logs.len(), 1, "{args:?}");

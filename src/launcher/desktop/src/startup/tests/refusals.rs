@@ -1,4 +1,11 @@
+use gdl_fixtures::{InstallFixture, RuntimeFiles};
+
 use super::*;
+
+const HOOK_CHILD: &str = "GDL_TEST_WINDOW_PANIC_HOOK";
+const HOOK_TEST: &str = "the_native_panic_hook_keeps_the_panic_text_for_the_message";
+const HOOK_PANIC: &str = "synthetic window hook panic";
+const PLAYER: &str = "player";
 
 fn refused_plain_starts() -> [(&'static str, Refuse); 6] {
     [
@@ -118,7 +125,7 @@ fn a_privilege_left_unknown_offers_no_play() {
 }
 
 #[test]
-fn check_runs_misuse_and_headless_refusals_show_no_message() {
+fn check_runs_and_misuse_show_no_message() {
     for args in [&["--check-window"][..], &["--preview", "w1"][..]] {
         for (code, refuse) in refused_plain_starts().into_iter().skip(2) {
             let mut system = Recorded::new(args);
@@ -248,4 +255,86 @@ fn the_native_system_keeps_the_last_panic_and_the_shown_start() {
     let folder = tempfile::tempdir().unwrap();
     native.launcher_path = Some(folder.path().join("GauntletDarkLegacy-Launcher"));
     assert_eq!(native.installation(), None);
+    let platform = Platform::of_this_build().unwrap();
+    InstallFixture::write(
+        folder.path(),
+        RuntimeFiles::standard(platform.as_str(), env!("GDL_VERSION")),
+    )
+    .unwrap();
+    assert_eq!(native.installation(), Some(folder.path().to_path_buf()));
+}
+
+#[test]
+fn the_native_panic_hook_keeps_the_panic_text_for_the_message() {
+    if std::env::var_os(HOOK_CHILD).is_none() {
+        let module = module_path!().split_once("::").unwrap().1;
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(format!("{module}::{HOOK_TEST}"))
+            .arg("--nocapture")
+            .env(HOOK_CHILD, "1")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let shown = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{output:?}");
+        assert!(shown.contains("1 passed"), "{shown}");
+        return;
+    }
+    let mut native = Native::new();
+    let previous = std::panic::take_hook();
+    native.panic_hook();
+    let caught = catch_unwind(|| panic!("{HOOK_PANIC}"));
+    drop(std::panic::take_hook());
+    std::panic::set_hook(previous);
+    assert!(caught.is_err());
+    let text = native.last_panic().unwrap();
+    assert!(text.contains(HOOK_PANIC), "{text}");
+    assert_eq!(native.last_panic(), None);
+}
+
+#[test]
+fn the_shown_details_hide_the_players_home_and_name() {
+    let (home_variable, home, user_variable, elsewhere) = if cfg!(windows) {
+        (
+            "USERPROFILE",
+            r"C:\Users\player",
+            "USERNAME",
+            r"D:\player\games",
+        )
+    } else {
+        ("HOME", "/home/player", "USER", "/mnt/player/games")
+    };
+    let home = PathBuf::from(home);
+    let environment: Environment = vec![
+        (home_variable.into(), home.clone().into()),
+        (user_variable.into(), PLAYER.into()),
+    ];
+    let named = format!("{} and {elsewhere}", home.join("saves").display());
+    let hidden = format!(
+        "{} and {}",
+        PathBuf::from("~").join("saves").display(),
+        elsewhere.replace(PLAYER, "<user>")
+    );
+    let mut refused = Recorded::new(&["--after-update", &predecessor().to_string()]);
+    refused.environment = environment.clone();
+    refused.wait = Err(io::Error::other(format!(
+        "synthetic wait failure in {named}"
+    )));
+    assert_eq!(shown_dispatch(&mut refused), headless::EXIT_REFUSED);
+    let mut panicked = Recorded::new(&[]);
+    panicked.environment = environment;
+    panicked.window_panics = true;
+    panicked.panic_text = format!("panicked at {named}");
+    assert_eq!(shown_dispatch(&mut panicked), EXIT_PANICKED);
+    for (rule, shown) in [
+        ("windowFailed", &refused.messages),
+        ("panicked", &panicked.messages),
+    ] {
+        assert_eq!(shown.len(), 1, "{rule}");
+        assert_eq!(shown[0].0.rule, rule);
+        let details = shown[0].0.details.as_deref().unwrap();
+        assert!(details.contains(&hidden), "{details}");
+        assert!(!details.contains(PLAYER), "{details}");
+    }
 }
