@@ -249,6 +249,7 @@ mod tests {
         name: &'static str,
         script: Script,
         calls: Rc<Cell<usize>>,
+        log: Rc<RefCell<Vec<String>>>,
     }
 
     impl DialogStrategy for ScriptedStrategy {
@@ -258,6 +259,7 @@ mod tests {
 
         fn show(&mut self, _: &NativeMessage) -> Result<NativeAnswer, ToolFailure> {
             self.calls.set(self.calls.get() + 1);
+            self.log.borrow_mut().push(ran(self.name));
             match self.script {
                 Script::Answer(answer) => Ok(answer),
                 Script::Exit(code) => Err(ToolFailure::Exited(code)),
@@ -267,7 +269,14 @@ mod tests {
         }
     }
 
-    fn scripted(scripts: &[(&'static str, Script)]) -> (DialogChain, Rc<Cell<usize>>) {
+    fn ran(name: &str) -> String {
+        format!("ran {name}")
+    }
+
+    fn scripted(
+        scripts: &[(&'static str, Script)],
+        log: &Rc<RefCell<Vec<String>>>,
+    ) -> (DialogChain, Rc<Cell<usize>>) {
         let calls = Rc::new(Cell::new(0));
         let strategies = scripts
             .iter()
@@ -276,10 +285,18 @@ mod tests {
                     name,
                     script,
                     calls: Rc::clone(&calls),
+                    log: Rc::clone(log),
                 }) as Box<dyn DialogStrategy>
             })
             .collect();
         (DialogChain::new(strategies), calls)
+    }
+
+    fn in_order(message: &NativeMessage, tools: &[&str], dialog: &str) -> Vec<String> {
+        let mut lines = TerminalStrategy::block(message);
+        lines.extend(tools.iter().map(|tool| ran(tool)));
+        lines.push(dialog.to_owned());
+        lines
     }
 
     fn message(play: bool) -> NativeMessage {
@@ -317,8 +334,8 @@ mod tests {
         display: bool,
         scripts: &[(&'static str, Script)],
     ) -> (Shown, usize, Vec<String>) {
-        let (mut chain, calls) = scripted(scripts);
         let (mut terminal, lines) = capture();
+        let (mut chain, calls) = scripted(scripts, &lines);
         let shown = present(message, presentation, display, &mut chain, &mut terminal);
         let lines = lines.borrow().clone();
         (shown, calls.get(), lines)
@@ -370,8 +387,12 @@ mod tests {
         );
         assert_eq!(calls, 2);
         assert_eq!(
-            lines.last().unwrap(),
-            "gdl-launcher: dialog=kdialog failed=zenity:255"
+            lines,
+            in_order(
+                &message(false),
+                &["zenity", "kdialog"],
+                "gdl-launcher: dialog=kdialog failed=zenity:255"
+            )
         );
     }
 
@@ -421,8 +442,12 @@ mod tests {
         );
         assert_eq!(calls, 3);
         assert_eq!(
-            lines.last().unwrap(),
-            "gdl-launcher: dialog=none failed=zenity:255,kdialog:signal:15,xmessage:missing"
+            lines,
+            in_order(
+                &message(true),
+                &["zenity", "kdialog", "xmessage"],
+                "gdl-launcher: dialog=none failed=zenity:255,kdialog:signal:15,xmessage:missing"
+            )
         );
     }
 
@@ -469,11 +494,17 @@ mod tests {
         if cfg!(unix) {
             assert_eq!(calls, 0);
             assert_eq!(shown.tool, "none");
-            assert_eq!(lines.last().unwrap(), "gdl-launcher: dialog=none");
+            assert_eq!(
+                lines,
+                in_order(&message(false), &[], "gdl-launcher: dialog=none")
+            );
         } else {
             assert_eq!(calls, 1);
             assert_eq!(shown.tool, "dialog");
-            assert_eq!(lines.last().unwrap(), "gdl-launcher: dialog=dialog");
+            assert_eq!(
+                lines,
+                in_order(&message(false), &["dialog"], "gdl-launcher: dialog=dialog")
+            );
         }
     }
 
@@ -488,11 +519,14 @@ mod tests {
     }
 
     #[test]
-    fn a_quiet_show_needs_no_tool() {
-        let shown = show(&message(true), Presentation::Quiet, true);
-        assert_eq!(shown.answer, NativeAnswer::Close);
-        assert_eq!(shown.tool, "none");
-        assert!(shown.failed.is_empty());
+    fn the_platform_chain_holds_the_linux_tools_on_unix_and_nothing_elsewhere() {
+        let mut names = platform_chain().names();
+        names.sort_unstable();
+        if cfg!(unix) {
+            assert_eq!(names, ["kdialog", "xmessage", "zenity"]);
+        } else {
+            assert!(names.is_empty(), "{names:?}");
+        }
     }
 
     #[test]

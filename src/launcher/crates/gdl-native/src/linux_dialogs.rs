@@ -27,6 +27,13 @@ enum ToolExit {
     Signal(i32),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ToolInvocation {
+    tool: &'static str,
+    argv: Vec<String>,
+    input: Option<String>,
+}
+
 pub fn chain(env: &[(OsString, OsString)]) -> DialogChain {
     let search = variable(env, SEARCH_VARIABLE).map(OsStr::to_os_string);
     let kde = variable(env, DESKTOP_VARIABLE).is_some_and(|desktop| {
@@ -53,6 +60,18 @@ impl ZenityStrategy {
     pub fn new(search: Option<OsString>) -> ZenityStrategy {
         ZenityStrategy { search }
     }
+
+    fn invocation(&self, message: &NativeMessage) -> ToolInvocation {
+        ToolInvocation {
+            tool: ZENITY,
+            argv: zenity_argv(message),
+            input: None,
+        }
+    }
+
+    fn answer(&self, exit: ToolExit, play: bool) -> Result<NativeAnswer, ToolFailure> {
+        question_answer(exit, play)
+    }
 }
 
 impl DialogStrategy for ZenityStrategy {
@@ -61,8 +80,8 @@ impl DialogStrategy for ZenityStrategy {
     }
 
     fn show(&mut self, message: &NativeMessage) -> Result<NativeAnswer, ToolFailure> {
-        let exit = run(ZENITY, self.search.as_deref(), &zenity_argv(message), None)?;
-        question_answer(exit, message.play)
+        let exit = run(&self.invocation(message), self.search.as_deref())?;
+        self.answer(exit, message.play)
     }
 }
 
@@ -74,6 +93,18 @@ impl KdialogStrategy {
     pub fn new(search: Option<OsString>) -> KdialogStrategy {
         KdialogStrategy { search }
     }
+
+    fn invocation(&self, message: &NativeMessage) -> ToolInvocation {
+        ToolInvocation {
+            tool: KDIALOG,
+            argv: kdialog_argv(message),
+            input: None,
+        }
+    }
+
+    fn answer(&self, exit: ToolExit, play: bool) -> Result<NativeAnswer, ToolFailure> {
+        question_answer(exit, play)
+    }
 }
 
 impl DialogStrategy for KdialogStrategy {
@@ -82,13 +113,8 @@ impl DialogStrategy for KdialogStrategy {
     }
 
     fn show(&mut self, message: &NativeMessage) -> Result<NativeAnswer, ToolFailure> {
-        let exit = run(
-            KDIALOG,
-            self.search.as_deref(),
-            &kdialog_argv(message),
-            None,
-        )?;
-        question_answer(exit, message.play)
+        let exit = run(&self.invocation(message), self.search.as_deref())?;
+        self.answer(exit, message.play)
     }
 }
 
@@ -100,6 +126,18 @@ impl XmessageStrategy {
     pub fn new(search: Option<OsString>) -> XmessageStrategy {
         XmessageStrategy { search }
     }
+
+    fn invocation(&self, message: &NativeMessage) -> ToolInvocation {
+        ToolInvocation {
+            tool: XMESSAGE,
+            argv: xmessage_argv(message),
+            input: Some(wrap(&text(message), WRAP_COLUMNS)),
+        }
+    }
+
+    fn answer(&self, exit: ToolExit, play: bool) -> Result<NativeAnswer, ToolFailure> {
+        xmessage_answer(exit, play)
+    }
 }
 
 impl DialogStrategy for XmessageStrategy {
@@ -108,14 +146,8 @@ impl DialogStrategy for XmessageStrategy {
     }
 
     fn show(&mut self, message: &NativeMessage) -> Result<NativeAnswer, ToolFailure> {
-        let input = wrap(&text(message), WRAP_COLUMNS);
-        let exit = run(
-            XMESSAGE,
-            self.search.as_deref(),
-            &xmessage_argv(message),
-            Some(&input),
-        )?;
-        xmessage_answer(exit, message.play)
+        let exit = run(&self.invocation(message), self.search.as_deref())?;
+        self.answer(exit, message.play)
     }
 }
 
@@ -256,16 +288,11 @@ fn find_tool(name: &str, search: Option<&OsStr>) -> Option<PathBuf> {
     candidates(name, search).find(|candidate| runnable(candidate))
 }
 
-fn run(
-    name: &str,
-    search: Option<&OsStr>,
-    argv: &[String],
-    input: Option<&str>,
-) -> Result<ToolExit, ToolFailure> {
-    let program = find_tool(name, search).ok_or(ToolFailure::Missing)?;
+fn run(invocation: &ToolInvocation, search: Option<&OsStr>) -> Result<ToolExit, ToolFailure> {
+    let program = find_tool(invocation.tool, search).ok_or(ToolFailure::Missing)?;
     let mut child = Command::new(program)
-        .args(argv)
-        .stdin(if input.is_some() {
+        .args(&invocation.argv)
+        .stdin(if invocation.input.is_some() {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -274,7 +301,7 @@ fn run(
         .stderr(Stdio::null())
         .spawn()
         .map_err(ToolFailure::Io)?;
-    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+    if let (Some(input), Some(mut stdin)) = (&invocation.input, child.stdin.take()) {
         let _ = stdin.write_all(input.as_bytes());
     }
     tool_exit(child.wait().map_err(ToolFailure::Io)?)
@@ -496,6 +523,85 @@ mod tests {
                 assert!(!argument.contains("yesno"), "{argument}");
             }
         }
+    }
+
+    #[test]
+    fn each_strategy_invokes_its_own_tool_with_its_own_argv_and_input() {
+        let long = "loader=gdl-launcher: error while loading shared libraries: \
+                    libwebkit2gtk-4.1.so.0: cannot open shared object file: No such file or \
+                    directory";
+        for play in [false, true] {
+            let message = message(play, Some(long));
+            let zenity = ZenityStrategy::new(None);
+            let kdialog = KdialogStrategy::new(None);
+            let xmessage = XmessageStrategy::new(None);
+            assert_eq!(
+                zenity.invocation(&message),
+                ToolInvocation {
+                    tool: zenity.name(),
+                    argv: zenity_argv(&message),
+                    input: None,
+                }
+            );
+            assert_eq!(
+                kdialog.invocation(&message),
+                ToolInvocation {
+                    tool: kdialog.name(),
+                    argv: kdialog_argv(&message),
+                    input: None,
+                }
+            );
+            let wrapped = wrap(&text(&message), WRAP_COLUMNS);
+            assert_ne!(wrapped, text(&message));
+            assert_eq!(
+                xmessage.invocation(&message),
+                ToolInvocation {
+                    tool: xmessage.name(),
+                    argv: xmessage_argv(&message),
+                    input: Some(wrapped),
+                }
+            );
+            assert_eq!(
+                [zenity.name(), kdialog.name(), xmessage.name()],
+                ["zenity", "kdialog", "xmessage"]
+            );
+        }
+    }
+
+    #[test]
+    fn each_strategy_reads_its_own_tools_answers() {
+        let zenity = ZenityStrategy::new(None);
+        let kdialog = KdialogStrategy::new(None);
+        let xmessage = XmessageStrategy::new(None);
+        for answer in [
+            zenity.answer(ToolExit::Code(XMESSAGE_PLAY), true),
+            kdialog.answer(ToolExit::Code(XMESSAGE_PLAY), true),
+        ] {
+            assert!(
+                matches!(answer, Err(ToolFailure::Exited(XMESSAGE_PLAY))),
+                "{answer:?}"
+            );
+        }
+        assert_eq!(
+            xmessage
+                .answer(ToolExit::Code(XMESSAGE_PLAY), true)
+                .unwrap(),
+            NativeAnswer::Play
+        );
+        assert_eq!(
+            zenity.answer(ToolExit::Code(ACCEPTED), true).unwrap(),
+            NativeAnswer::Play
+        );
+        assert_eq!(
+            kdialog.answer(ToolExit::Code(ACCEPTED), true).unwrap(),
+            NativeAnswer::Play
+        );
+        assert_eq!(
+            xmessage
+                .answer(ToolExit::Code(XMESSAGE_CLOSE), true)
+                .unwrap(),
+            NativeAnswer::Close
+        );
     }
 
     #[test]
