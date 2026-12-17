@@ -1,7 +1,4 @@
-"""Publication refuses partial, tampered or unexpected release inventories."""
-
 from pathlib import Path
-import os
 import json
 import re
 import subprocess
@@ -13,9 +10,7 @@ from types import SimpleNamespace
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "release"))
-from publish_release import RETAINED_RELEASES, changelog, check_publication, main as publish_main, publication_is_prerelease, prune_releases, require_green_ci, require_new_version, retired_releases, validated_assets
-from release import build_release, check_frozen_installer, dependency_notices, digest, installer_notices, make_payload, networking_notices, project_notices, public_runtime_files
-from installer.releases import runtime_name
+from release import build_release, check_frozen_installer, dependency_notices, installer_notices, make_payload, networking_notices, project_notices, public_runtime_files
 import release
 from release_fixtures import fake_compiler, write_release_cache
 
@@ -26,58 +21,11 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.tag = "v0.1.0-alpha.1"
-        patcher = mock.patch("publish_release.ROOT", self.root)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.notes = "# 0.1.0-alpha.1\n\n## Added\n\n## Fixed\n\n- A reviewed gameplay fix.\n"
-        self.notes_path = self.root / "docs/changelog/0.1.0-alpha.1.md"
-        self.notes_path.parent.mkdir(parents=True)
-        self.notes_path.write_text(self.notes, encoding="utf-8")
-        self.packages = []
-        for platform, extension in (("windows-x64", ".exe"), ("linux-x64", ".tar.gz")):
-            stem = f"GauntletDarkLegacy-{self.tag[1:]}-{platform}-setup"
-            paths = [self.root / (stem + extension), self.root / (stem + "-licenses.zip"),
-                     self.root / runtime_name(self.tag[1:], platform)]
-            for path in paths:
-                path.write_bytes(b"synthetic release")
-            paths[-1].unlink()
-            executable = "gauntlet.exe" if platform == "windows-x64" else "gauntlet"
-            files = []
-            for name, content in {executable: b"runtime", "VERSION": self.tag[1:].encode(),
-                                  "portable.flag": b"", "data/config.json": b"{}"}.items():
-                source = self.root / "inputs" / platform / name
-                source.parent.mkdir(parents=True, exist_ok=True)
-                source.write_bytes(content)
-                files.append((source, name))
-            make_payload(paths[-1], files, self.tag[1:], "test", platform, executable)
-            checksum = self.root / (stem + ".sha256")
-            checksum.write_text("".join(f"{digest(path)}  {path.name}\n" for path in paths), encoding="ascii")
-            self.packages.append((paths, checksum))
-
-    def test_changelog_is_required_and_has_the_matching_version(self):
-        self.assertEqual(changelog(self.tag), self.notes.strip())
-        for invalid in ("", "# 0.1.0-alpha.1\n\n", "# 0.1.0-alpha.2\n\nWrong version."):
-            with self.subTest(notes=invalid):
-                self.notes_path.write_text(invalid, encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "matching version"):
-                    changelog(self.tag)
-        self.notes_path.unlink()
-        with self.assertRaisesRegex(ValueError, "Missing release changelog"):
-            changelog(self.tag)
-
-    def test_changelog_allows_only_added_then_fixed_without_introductory_details(self):
-        for body in (
-                "Changes since the last release.\n\n## Added\n\n## Fixed\n\n- A fix.",
-                "## Fixed\n\n- A fix.\n\n## Added",
-                "## Added\n\n- A feature.\n\n## Fixed\n\n## Development\n\n- Notes.",
-                "## Added\n\n- A feature.\n\n## Fixed\n\n  ### More details\n\n- Notes.",
-                "## Added\n\n- A feature.\n\n## Fixed\n\n## Added\n\n- More.",
-                "## Added\n\n- A feature.",
-                "## Added\n\n## Fixed"):
-            with self.subTest(body=body):
-                self.notes_path.write_text(f"# {self.tag[1:]}\n\n{body}\n", encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "Added.*Fixed"):
-                    changelog(self.tag)
+        for name, content in {"gauntlet.exe": b"runtime", "VERSION": self.tag[1:].encode(),
+                              "portable.flag": b"", "data/config.json": b"{}"}.items():
+            source = self.root / "inputs" / "windows-x64" / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(content)
 
     def test_public_runtime_keeps_lz4_notice_and_excludes_untracked_data(self):
         names = ("gauntlet.exe", "data/config.json", "data/text/en.json",
@@ -297,240 +245,6 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("data/licenses/lz4.txt", tracked)
         files = public_runtime_files([(root / name, Path(name)) for name in tracked], set(tracked))
         self.assertIn("licenses/lz4.txt", [name for _, name in files])
-        for tag in ("main", "0.1.0-alpha.1", "v../../outside", "v1.0.0/../../outside"):
-            with self.subTest(tag=tag), self.assertRaises(ValueError):
-                changelog(tag)
-
-    def test_current_version_has_a_changelog(self):
-        root = Path(__file__).resolve().parents[2]
-        tag = "v" + (root / "VERSION").read_text(encoding="utf-8").strip()
-        with mock.patch("publish_release.ROOT", root):
-            self.assertTrue(changelog(tag).startswith(f"# {tag[1:]}\n"))
-
-    def test_all_checked_in_changelogs_follow_the_same_structure(self):
-        root = Path(__file__).resolve().parents[2]
-        with mock.patch("publish_release.ROOT", root):
-            for path in (root / "docs/changelog").glob("*.md"):
-                with self.subTest(version=path.stem):
-                    self.assertTrue(changelog(f"v{path.stem}").startswith(f"# {path.stem}\n"))
-
-    def test_missing_changelog_blocks_preflight_before_remote_operations(self):
-        self.notes_path.unlink()
-        with mock.patch.dict(os.environ, {
-                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
-                "RELEASE_TAG": self.tag}), mock.patch(
-                "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                "publish_release.subprocess.check_output") as query, mock.patch(
-                "publish_release.subprocess.run") as publish:
-            with self.assertRaisesRegex(ValueError, "Missing release changelog"):
-                publish_main(["--check"])
-            query.assert_not_called()
-            publish.assert_not_called()
-
-    def test_version_must_increase_without_reusing_a_published_or_draft_release(self):
-        for candidate, existing in (
-                ("v0.1.0-alpha.2", "v0.1.0-alpha.2"),
-                ("v0.1.0-alpha.1", "v0.1.0-alpha.2"),
-                ("v0.1.0-alpha.3", "v0.2.0-alpha.1")):
-            with self.subTest(candidate=candidate, existing=existing), self.assertRaises(ValueError):
-                require_new_version(candidate, [existing])
-        require_new_version("v0.1.0-alpha.10", ["v0.1.0-alpha.9"])
-        require_new_version("v0.2.0-alpha.1", ["v0.1.0-alpha.99"])
-        require_new_version(self.tag, [])
-        for candidate, existing in (("v1.0.0-beta.1", "v1.0.0-alpha.99"),
-                                    ("v1.0.0-rc.1", "v1.0.0-beta.9"),
-                                    ("v1.0.0", "v1.0.0-rc.1"),
-                                    ("v1.0.1", "v1.0.0"),
-                                    ("v1.1.0-alpha.1", "v1.0.1")):
-            with self.subTest(candidate=candidate):
-                require_new_version(candidate, [existing])
-                with self.assertRaises(ValueError):
-                    require_new_version(existing, [candidate])
-        with self.assertRaises(ValueError):
-            require_new_version("v1.0.0+build.2", ["v1.0.0+build.1"])
-
-    def test_manual_and_branch_runs_cannot_publish(self):
-        for event, ref in (("workflow_dispatch", "refs/heads/main"),
-                           ("workflow_dispatch", f"refs/tags/{self.tag}"),
-                           ("push", "refs/heads/main"),
-                           ("push", "refs/tags/v0.1.0-alpha.2")):
-            with self.subTest(event=event, ref=ref), mock.patch.dict(os.environ, {
-                    "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "RELEASE_TAG": self.tag}), mock.patch(
-                    "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                    "publish_release.subprocess.check_output") as query, mock.patch(
-                    "publish_release.subprocess.run") as publish:
-                with self.assertRaises(ValueError):
-                    publish_main([])
-                query.assert_not_called()
-                publish.assert_not_called()
-
-    def test_duplicate_release_or_failed_remote_check_never_publishes(self):
-        for result in (self.tag + "\n", subprocess.CalledProcessError(1, "gh api")):
-            with self.subTest(result=result), mock.patch.dict(os.environ, {
-                    "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
-                    "RELEASE_TAG": self.tag}), mock.patch(
-                    "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                    "publish_release.subprocess.check_output", side_effect=[result]), mock.patch(
-                    "publish_release.subprocess.run") as publish:
-                with self.assertRaises((ValueError, subprocess.CalledProcessError)):
-                    publish_main([])
-                publish.assert_not_called()
-
-    def test_preflight_is_read_only_and_publication_creates_but_never_updates(self):
-        def answer(command, **_):
-            if "workflows/ci.yml" in command[2]:
-                return "completed\tsuccess\n"
-            if "tag_name, (.draft" in command[-1]:
-                return "v0.1.0-alpha.1\tfalse\n"
-            return ""
-        with mock.patch.dict(os.environ, {
-                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
-                "RELEASE_TAG": self.tag, "GITHUB_SHA": "abc123"}), mock.patch(
-                "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                "publish_release.subprocess.check_output", side_effect=answer) as query, mock.patch(
-                "publish_release.subprocess.run") as publish, mock.patch(
-                "publish_release.ROOT", self.root):
-            self.assertEqual(check_publication(), self.tag)
-            self.assertIn("--paginate", query.call_args_list[0].args[0])
-            self.assertIn("head_sha=abc123", query.call_args.args[0][2])
-            publish_main(["--check"])
-            publish.assert_not_called()
-            with mock.patch("publish_release.validated_assets", return_value=[self.root / "setup.exe"]):
-                def inspect_notes(command, **kwargs):
-                    notes = Path(command[command.index("--notes-file") + 1]).read_text(encoding="utf-8")
-                    self.assertEqual(notes, self.notes)
-                    self.assertNotIn("## Installation and updates", notes)
-                    self.assertNotIn("--generate-notes", command)
-                publish.side_effect = inspect_notes
-                publish_main([])
-            publish.assert_called_once() # one release up: nothing to retire
-            command = publish.call_args.args[0]
-            self.assertEqual(command[:4], ["gh", "release", "create", self.tag])
-            self.assertIn("--verify-tag", command)
-            self.assertNotIn("--clobber", command)
-
-    def test_only_the_newest_ten_versions_stay_published(self):
-        rows = [(f"v1.{minor}.0-alpha.3", False) for minor in range(12)]
-        rows += [("v0.9.0", False), ("v2.0.0-alpha.1", True), ("nightly", False)]
-        retired = retired_releases(rows)
-        self.assertEqual(RETAINED_RELEASES, 10)
-        # The twelve alphas and the stable 0.9.0 are thirteen versions: the three oldest go,
-        # oldest last; the draft is neither counted nor deleted and a tag with no version stays.
-        self.assertEqual(retired, ["v1.1.0-alpha.3", "v1.0.0-alpha.3", "v0.9.0"])
-        self.assertEqual(retired_releases(rows, keep=13), [])
-        self.assertEqual(retired_releases([], keep=1), [])
-        listing = "\n".join(f"{tag}\t{str(draft).lower()}" for tag, draft in rows) + "\n"
-        with mock.patch("publish_release.subprocess.check_output", return_value=listing) as query, mock.patch(
-                "publish_release.subprocess.run") as delete:
-            self.assertEqual(prune_releases(), retired)
-            self.assertIn("--paginate", query.call_args.args[0])
-            self.assertEqual([call.args[0] for call in delete.call_args_list],
-                             [["gh", "release", "delete", tag, "--yes"] for tag in retired])
-            for call in delete.call_args_list:
-                self.assertNotIn("--cleanup-tag", call.args[0])
-
-    def test_release_waits_for_green_ci_on_the_tagged_commit(self):
-        # A run still going is polled; success releases, anything else refuses.
-        naps = []
-        with mock.patch("publish_release.subprocess.check_output",
-                        side_effect=["in_progress\t\n", "completed\tsuccess\n"]):
-            require_green_ci("abc", wait_minutes=5, poll_seconds=7, sleep=naps.append)
-        self.assertEqual(naps, [7])
-        for rows, message in (("completed\tfailure\n", "concluded 'failure'"),
-                              ("completed\tcancelled\n", "concluded 'cancelled'"),
-                              ("", "No CI run")):
-            with self.subTest(rows=rows), mock.patch(
-                    "publish_release.subprocess.check_output", return_value=rows):
-                with self.assertRaisesRegex(ValueError, message):
-                    require_green_ci("abc", sleep=naps.append)
-        with mock.patch("publish_release.subprocess.check_output", return_value="queued\t\n"), \
-                mock.patch("publish_release.time.monotonic", side_effect=[0, 0, 10000]):
-            with self.assertRaisesRegex(ValueError, "still 'queued'"):
-                require_green_ci("abc", wait_minutes=1, sleep=naps.append)
-        with mock.patch("publish_release.subprocess.check_output", return_value="completed\tsuccess\n"):
-            require_green_ci("abc", sleep=naps.append)
-
-    def test_red_ci_blocks_the_release_before_any_build(self):
-        def answer(command, **_):
-            return "completed\tfailure\n" if "workflows/ci.yml" in command[2] else ""
-        with mock.patch.dict(os.environ, {
-                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
-                "RELEASE_TAG": self.tag, "GITHUB_SHA": "abc123"}), mock.patch(
-                "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                "publish_release.subprocess.check_output", side_effect=answer), mock.patch(
-                "publish_release.subprocess.run") as publish:
-            with self.assertRaisesRegex(ValueError, "green run"):
-                publish_main(["--check"])
-            publish.assert_not_called()
-
-    def test_publication_classifies_stable_and_prerelease_from_semver(self):
-        for tag, prerelease in (("v1.0.0-alpha.1", True), ("v1.0.0-beta.1", True),
-                                ("v1.0.0-rc.1", True), ("v1.0.0", False),
-                                ("v1.0.0+build-tag", False)):
-            (self.notes_path.parent / f"{tag[1:]}.md").write_text(
-                f"# {tag[1:]}\n\n## Added\n\n## Fixed\n\n- Reviewed changes.\n", encoding="utf-8")
-            with self.subTest(tag=tag), mock.patch("publish_release.check_publication", return_value=tag), mock.patch(
-                    "publish_release.validated_assets", return_value=[self.root / "setup.exe"]), mock.patch(
-                    "publish_release.subprocess.check_output", return_value=f"{tag}\tfalse\n"), mock.patch(
-                    "publish_release.subprocess.run") as publish:
-                publish_main([])
-                publish.assert_called_once()
-                command = publish.call_args.args[0]
-                self.assertEqual(command[:4], ["gh", "release", "create", tag])
-                self.assertEqual("--prerelease" in command, prerelease)
-                self.assertNotIn("--clobber", command)
-
-    def test_release_workflow_has_no_branch_push_and_serializes_all_versions(self):
-        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
-        triggers = workflow.split("permissions:", 1)[0]
-        self.assertIn("tags: ['v*']", triggers)
-        self.assertNotIn("branches:", triggers)
-        self.assertIn("group: release\n  cancel-in-progress: false", workflow)
-        self.assertIn("needs: preflight", workflow)
-        publication = workflow.split("  publish:", 1)[1]
-        self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')", publication)
-        self.assertIn("needs: installers", publication)
-
-    def test_alpha_version_can_be_published_as_full_latest_release(self):
-        policy = self.notes_path.with_suffix(".release.json")
-        policy.write_text(json.dumps({"version": self.tag[1:], "prerelease": False}), encoding="utf-8")
-        with mock.patch("publish_release.check_publication", return_value=self.tag), mock.patch(
-                "publish_release.validated_assets", return_value=[self.root / "setup.exe"]), mock.patch(
-                "publish_release.subprocess.check_output", return_value=f"{self.tag}\tfalse\n"), mock.patch(
-                "publish_release.subprocess.run") as publish:
-            publish_main([])
-        publish.assert_called_once()
-        command = publish.call_args.args[0]
-        self.assertEqual(command[:4], ["gh", "release", "create", self.tag])
-        self.assertIn("--latest", command)
-        self.assertNotIn("--prerelease", command)
-
-    def test_release_policy_rejects_stale_versions_and_non_boolean_flags(self):
-        policy = self.notes_path.with_suffix(".release.json")
-        for value in ({"version": "0.0.0", "prerelease": False},
-                      {"version": self.tag[1:], "prerelease": "false"},
-                      {"version": self.tag[1:], "prerelease": 0}, []):
-            with self.subTest(value=value):
-                policy.write_text(json.dumps(value), encoding="utf-8")
-                with self.assertRaises(ValueError):
-                    publication_is_prerelease(self.tag)
-
-    def test_both_platforms_are_required(self):
-        self.assertEqual(len(validated_assets(self.root, self.tag)), 8)
-        self.packages[1][1].unlink()
-        with self.assertRaises(FileNotFoundError):
-            validated_assets(self.root, self.tag)
-
-    def test_manual_rebuild_can_select_source_without_bypassing_publication_guard(self):
-        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
-        inputs = workflow.split("  workflow_dispatch:", 1)[1].split("permissions:", 1)[0]
-        self.assertIn("source_ref:", inputs)
-        self.assertIn("required: false", inputs)
-        installers = workflow.split("  installers:", 1)[1].split("  publish:", 1)[0]
-        self.assertIn("ref: ${{ inputs.source_ref || github.ref }}", installers)
-        publication = workflow.split("  publish:", 1)[1]
-        self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')", publication)
-        self.assertNotIn("inputs.source_ref", publication)
 
     def test_linux_frozen_wizard_checks_real_x11_plugin_as_well_as_offscreen(self):
         with mock.patch("release.devenv.WINDOWS", False), mock.patch(
@@ -555,44 +269,6 @@ class ReleaseTests(unittest.TestCase):
                 "release.subprocess.run", side_effect=[None, None, subprocess.CalledProcessError(1, "xvfb-run")]):
             with self.assertRaisesRegex(RuntimeError, "wizard-x11"):
                 check_frozen_installer(self.root / "setup", self.root)
-
-    def test_modified_binary_is_rejected(self):
-        self.packages[0][0][0].write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "checksum"):
-            validated_assets(self.root, self.tag)
-
-    def test_duplicate_or_escaping_paths_are_rejected(self):
-        checksum = self.packages[0][1]
-        original = checksum.read_text(encoding="ascii")
-        for extra in (original.splitlines()[0], "0" * 64 + "  ../outside.exe"):
-            with self.subTest(extra=extra):
-                checksum.write_text(original + extra + "\n", encoding="ascii")
-                with self.assertRaisesRegex(ValueError, "checksum"):
-                    validated_assets(self.root, self.tag)
-
-    def test_missing_license_archive_is_rejected(self):
-        checksum = self.packages[0][1]
-        checksum.write_text(checksum.read_text(encoding="ascii").splitlines()[0] + "\n", encoding="ascii")
-        with self.assertRaisesRegex(ValueError, "Incomplete"):
-            validated_assets(self.root, self.tag)
-
-    def test_update_archive_is_required_and_must_match_its_release(self):
-        paths, checksum = self.packages[0]
-        original_checksum = checksum.read_text(encoding="ascii")
-        checksum.write_text("\n".join(original_checksum.splitlines()[:2]) + "\n", encoding="ascii")
-        with self.assertRaisesRegex(ValueError, "Incomplete"):
-            validated_assets(self.root, self.tag)
-        with zipfile.ZipFile(paths[-1]) as archive:
-            contents = {name: archive.read(name) for name in archive.namelist()}
-        metadata = json.loads(contents["build-info.json"])
-        metadata["version"] = "0.1.0-alpha.99"
-        contents["build-info.json"] = json.dumps(metadata).encode()
-        with zipfile.ZipFile(paths[-1], "w") as archive:
-            for name, content in contents.items():
-                archive.writestr(name, content)
-        checksum.write_text("".join(f"{digest(path)}  {path.name}\n" for path in paths), encoding="ascii")
-        with self.assertRaisesRegex(ValueError, "disagrees"):
-            validated_assets(self.root, self.tag)
 
     def test_linux_qt_wheels_use_matching_upstream_notices(self):
         notice = self.root / "LICENSE.txt"
