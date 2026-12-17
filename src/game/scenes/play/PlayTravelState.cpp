@@ -8,29 +8,28 @@
 
 namespace gdl::game {
 bool PlayTravelState::cinematicBars() const {
-    return m_session.sim.welcome.cutting() ||
+    return m_session.welcome().cutting() ||
            (ceremonies.promotion().active() && !ceremoniesWaiting()) || relicCeremonyOn() ||
-           m_session.sim.switchCutscene.showing();
+           m_session.switchCutscene().showing();
 }
 
 bool PlayTravelState::canPause(s32 player) const {
-    return m_session.open && !m_session.sim.leaving && !m_dialogue.gatewayDeparture.active() &&
-           !m_session.sim.gameOver.active() && !m_session.sim.switchCutscene.active() &&
-           (m_session.world->imported() == nullptr || !m_dialogue.sumnerVisit.active()) &&
+    return m_session.isOpen() && !m_session.leaving() && !m_dialogue.gatewayDeparture.active() &&
+           !m_session.gameOver().active() && !m_session.switchCutscene().active() &&
+           (m_session.world()->imported() == nullptr || !m_dialogue.sumnerVisit.active()) &&
            !m_dialogue.messages.active() && !ceremonies.promotion().active() &&
            !ceremonies.relics().active() && m_party.actor(player) != nullptr &&
            !m_party.fallen(player);
 }
 
 bool PlayTravelState::canJoin(s32 player) const {
-    return m_session.open && m_session.world != nullptr && m_session.world->isTower() &&
+    return m_session.isOpen() && m_session.world() != nullptr && m_session.world()->isTower() &&
            m_party.actor(player) == nullptr &&
-           m_party.players.size() < static_cast<usize>(PlaySessionState::kPlayerCount) &&
-           !m_session.sim.leaving && !m_dialogue.gatewayDeparture.active() &&
-           !m_session.sim.gameOver.active() && !m_session.sim.switchCutscene.active() &&
-           !spawning() && !m_dialogue.messages.active() && !m_dialogue.sumnerVisit.active() &&
-           !m_session.sim.welcome.cutting() && !ceremonies.promotion().active() &&
-           !relicCeremonyOn();
+           m_party.players.size() < static_cast<usize>(PlaySessionContext::kPlayerCount) &&
+           !m_session.leaving() && !m_dialogue.gatewayDeparture.active() &&
+           !m_session.gameOver().active() && !m_session.switchCutscene().active() && !spawning() &&
+           !m_dialogue.messages.active() && !m_dialogue.sumnerVisit.active() &&
+           !m_session.welcome().cutting() && !ceremonies.promotion().active() && !relicCeremonyOn();
 }
 
 bool PlayTravelState::ceremoniesWaiting() const {
@@ -38,14 +37,14 @@ bool PlayTravelState::ceremoniesWaiting() const {
 }
 
 bool PlayTravelState::importedScriptHolds() const {
-    const auto* imported = m_session.world != nullptr ? m_session.world->imported() : nullptr;
+    const auto* imported = m_session.world() != nullptr ? m_session.world()->imported() : nullptr;
     return imported != nullptr && !imported->opponentsReady();
 }
 
 bool PlayTravelState::relicCeremonyOn() const {
     return ceremonies.relics().active() && !ceremoniesWaiting() &&
            (!ceremonies.promotion().active() || relicsLead()) &&
-           m_session.sim.welcome.intro() != TowerWelcome::Intro::Crystal;
+           m_session.welcome().intro() != TowerWelcome::Intro::Crystal;
 }
 
 bool PlayTravelState::relicsLead() const {
@@ -53,13 +52,13 @@ bool PlayTravelState::relicsLead() const {
 }
 
 TowerCeremonies::Scene PlayTravelState::ceremonyScene() {
-    return {*m_session.device,
-            *m_session.world,
+    return {*m_session.device(),
+            *m_session.world(),
             m_party.players,
             m_audio,
             m_combat.effects,
             m_combat.weapons,
-            m_session.services->unpackedRoot};
+            m_session.services().unpackedRoot};
 }
 
 bool PlayTravelState::advanceGatewayDeparture(s32 ticks) {
@@ -67,25 +66,24 @@ bool PlayTravelState::advanceGatewayDeparture(s32 ticks) {
         return false;
     }
     const GatewayDeparture::Step step = m_dialogue.gatewayDeparture.update(ticks);
-    if (step.sparkle && m_session.device != nullptr) {
-        PartyTeleport::sparkle(*m_session.device, m_combat.effects, m_combat.weapons,
+    if (step.sparkle && m_session.device() != nullptr) {
+        PartyTeleport::sparkle(*m_session.device(), m_combat.effects, m_combat.weapons,
                                m_party.players);
     }
     if (step.leave) {
-        m_session.sim.destination = {};
-        m_session.sim.leaving = true;
+        m_session.planDestination({});
+        m_session.depart();
         transition.comeUp();
     }
     return true;
 }
 
 bool PlayTravelState::cancelGatewayDeparture() {
-    if (!m_session.open || !m_dialogue.gatewayDeparture.active()) {
+    if (!m_session.isOpen() || !m_dialogue.gatewayDeparture.active()) {
         return false;
     }
     if (m_dialogue.gatewayDeparture.departed()) {
-        m_session.sim.leaving = false;
-        m_session.sim.destination = {};
+        m_session.cancelDeparture();
         transition.clearAway();
     }
     m_dialogue.gatewayDeparture.cancel();
@@ -93,7 +91,7 @@ bool PlayTravelState::cancelGatewayDeparture() {
 }
 
 bool PlayTravelState::importedOpening() const {
-    const auto* imported = m_session.world ? m_session.world->imported() : nullptr;
+    const auto* imported = m_session.world() ? m_session.world()->imported() : nullptr;
     return imported != nullptr &&
            (spawning() || !imported->opponentsReady() ||
             std::ranges::any_of(m_party.players, [](const PlayerRuntime& player) {

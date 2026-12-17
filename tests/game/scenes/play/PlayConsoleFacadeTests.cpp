@@ -19,7 +19,7 @@ TEST_CASE(
     test::PlayFixture stage;
     PlayConsoleFacade subject{stage.audio, stage.session, stage.party, stage.combat};
 
-    stage.session.open = true;
+    stage.session.markOpen();
     stage.add(2);
     stage.add(0);
     stage.combat.setCheats(2, {.noclip = true});

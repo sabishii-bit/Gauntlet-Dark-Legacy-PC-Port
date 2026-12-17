@@ -10,13 +10,13 @@
 #include "game/scenes/SeatCameras.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
 class PlayCameraChain {
 public:
-    PlayCameraChain(PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
+    PlayCameraChain(PlaySessionContext& sessionRef, PlayPartyFacade& partyRef,
                     PlayCombatFacade& combatRef, PlayTravelState& travelRef)
         : m_session(sessionRef), m_party(partyRef), m_combat(combatRef), m_travel(travelRef) {}
 
@@ -90,7 +90,7 @@ private:
     std::optional<WorldCamera> m_viewOverride;
     bool m_previousBossCamera = false;
 
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelState& m_travel;

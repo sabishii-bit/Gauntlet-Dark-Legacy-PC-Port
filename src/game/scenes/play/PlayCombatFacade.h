@@ -13,12 +13,12 @@
 #include "game/party/PlayerArsenal.h"
 #include "game/party/PlayerAttacks.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class PlayCombatFacade {
 public:
-    PlayCombatFacade(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
+    PlayCombatFacade(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                      PlayPartyFacade& partyRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef) {}
 
@@ -39,7 +39,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
 };
 }

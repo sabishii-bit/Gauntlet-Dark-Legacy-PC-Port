@@ -21,7 +21,7 @@
 #include "game/scenes/play/PlayPickupMediator.h"
 #include "game/scenes/play/PlayRenderFacade.h"
 #include "game/scenes/play/PlayRewindFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTickMediator.h"
 #include "game/scenes/play/PlayTravelState.h"
 #include "game/scenes/play/PlayTriggerMediator.h"
@@ -39,7 +39,7 @@ private:
     TextureSet m_staticTextures;
     LevelSoundscape m_audio;
     TriggerCues m_triggerCues;
-    PlaySessionState m_session;
+    PlaySessionContext m_session;
     PlayPartyFacade m_party{m_session};
     PlayCombatFacade m_combat{m_audio, m_session, m_party};
     PlayDialogueMediator m_dialogue{m_audio, m_session, m_party};

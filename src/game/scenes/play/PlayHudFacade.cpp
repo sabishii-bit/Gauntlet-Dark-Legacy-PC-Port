@@ -13,12 +13,12 @@
 
 namespace gdl::game {
 void PlayHudFacade::drawMechanicsHud() {
-    std::array<SeatRunView, PlaySessionState::kPlayerCount> runs{};
+    std::array<SeatRunView, PlaySessionContext::kPlayerCount> runs{};
     usize watched = 0;
     for (const PlayerRuntime& runtime : m_party.players) {
         const s32 seat = runtime.actor.player();
-        if (seat < 0 || seat >= PlaySessionState::kPlayerCount ||
-            ((static_cast<u32>(m_session.localSeats) >> static_cast<u32>(seat)) & 1U) == 0 ||
+        if (seat < 0 || seat >= PlaySessionContext::kPlayerCount ||
+            ((static_cast<u32>(m_session.localSeats()) >> static_cast<u32>(seat)) & 1U) == 0 ||
             runtime.departed) {
             continue;
         }
@@ -31,24 +31,25 @@ void PlayHudFacade::drawMechanicsHud() {
     m_combat.mechanics.drawHud({.canvas = canvas,
                                 .text = m_dialogue.messages.text(),
                                 .glow = glowSheet,
-                                .strings = m_session.services->strings,
+                                .strings = m_session.services().strings,
                                 .runs = std::span(runs).first(watched)});
 }
 
 bool PlayHudFacade::postHelp(s32 id, usize index, s32 number) {
-    if (m_session.world != nullptr && m_session.world->isTower() && HelpMessages::gameplayTip(id)) {
+    if (m_session.world() != nullptr && m_session.world()->isTower() &&
+        HelpMessages::gameplayTip(id)) {
         return false;
     }
     return hud.postHelp(id, index, m_party.players, m_audio, number);
 }
 
 void PlayHudFacade::advanceRuneMeter() {
-    if (m_session.sim.runeItem) {
-        const auto& items = m_session.world->placedItems();
+    if (m_session.runeItem()) {
+        const auto& items = m_session.world()->placedItems();
         const bool available =
-            *m_session.sim.runeItem < items.size() && !items.item(*m_session.sim.runeItem).taken;
+            *m_session.runeItem() < items.size() && !items.item(*m_session.runeItem()).taken;
         const auto cue =
-            m_session.sim.runeMeter.update(m_cameras.sharedCamera().attention(), available);
+            m_session.runeMeter().update(m_cameras.sharedCamera().attention(), available);
         if (cue != RuneMeter::Cue::None) {
             const auto frame = CameraFrame::of(m_cameras.presentedCamera());
             m_audio.announceRune(cue == RuneMeter::Cue::Nearby,
@@ -62,11 +63,10 @@ std::optional<ChallengeHud::Look> PlayHudFacade::hourglassLook() const {
     if (const auto stopTime = hud.hourglassLook(m_party.players)) {
         return stopTime;
     }
-    if (m_session.sim.challenge.state() == SecretChallenge::State::Inactive) {
+    if (m_session.challenge().state() == SecretChallenge::State::Inactive) {
         return std::nullopt;
     }
-    return challengeHud.look(m_session.sim.challenge.remaining(),
-                             m_session.sim.challenge.duration(),
+    return challengeHud.look(m_session.challenge().remaining(), m_session.challenge().duration(),
                              !m_travel.spawning() && !m_dialogue.messages.active());
 }
 
@@ -75,14 +75,14 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
     HudView view;
     view.players = m_party.players;
     view.relicsShown = hud.relicsShown();
-    view.quitOffered = !m_session.sim.fixedRoster;
-    view.seconds = m_session.sim.playSeconds;
+    view.quitOffered = !m_session.fixedRoster();
+    view.seconds = m_session.playSeconds();
     view.pickups = &hud.pickups();
     for (usize seat = 0; seat < view.seats.size(); ++seat) {
         const auto index = static_cast<s32>(seat);
         const HudSeatRules rules{.keysShown = view.relicsShown,
                                  .quitOffered = view.quitOffered,
-                                 .local = ((m_session.localSeats >> seat) & 1U) != 0};
+                                 .local = ((m_session.localSeats() >> seat) & 1U) != 0};
         view.seats[seat] =
             hudSeatOf(index, m_party.players, hud.selector(index), m_party.classes, rules);
         if (view.seats[seat].runtime != nullptr && !view.seats[seat].departed) {
@@ -95,21 +95,21 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
     if (const auto stopTime = hud.hourglassLook(m_party.players)) {
         view.hourglass = stopTime;
         view.hourglassArt = &hud.hourglass();
-    } else if (m_session.sim.challenge.state() != SecretChallenge::State::Inactive) {
-        view.hourglass = challengeHud.look(m_session.sim.challenge.remaining(),
-                                           m_session.sim.challenge.duration(),
-                                           !m_travel.spawning() && !m_dialogue.messages.active());
+    } else if (m_session.challenge().state() != SecretChallenge::State::Inactive) {
+        view.hourglass =
+            challengeHud.look(m_session.challenge().remaining(), m_session.challenge().duration(),
+                              !m_travel.spawning() && !m_dialogue.messages.active());
         view.hourglassArt = &challengeHud;
     }
-    view.runeFill = m_session.sim.runeMeter.shownFill();
+    view.runeFill = m_session.runeMeter().shownFill();
     view.bossMeters = &m_combat.opponents.meter();
-    view.strings = m_session.services->strings;
+    view.strings = m_session.services().strings;
     view.largeText = &m_dialogue.messages.text();
     if (otherLook) {
         view.bossCount =
             hudBossReadingsOf(m_combat.opponents.bosses().healthMeters(), view.bossReadings);
         if (const ImportedLevel* imported =
-                m_session.world != nullptr ? m_session.world->imported() : nullptr) {
+                m_session.world() != nullptr ? m_session.world()->imported() : nullptr) {
             const auto exits = importedExitsOf(*imported);
             for (usize seat = 0; seat < view.seats.size(); ++seat) {
                 const std::optional<ImportedExit>& exit = exits.at(seat);
@@ -117,8 +117,8 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
                 view.seats[seat].pad = exit ? importedPadOf(*exit) : std::nullopt;
             }
             view.levelHud = imported->hudStyleId();
-        } else if (m_session.world != nullptr) {
-            const auto pads = darkLegacyPadsOf(m_travel.portals, m_session.world->ref(),
+        } else if (m_session.world() != nullptr) {
+            const auto pads = darkLegacyPadsOf(m_travel.portals, m_session.world()->ref(),
                                                m_party.portalVisitors(), m_party.players);
             for (usize seat = 0; seat < view.seats.size(); ++seat) {
                 view.seats[seat].pad = pads.at(seat);
@@ -129,8 +129,8 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
 }
 
 std::string_view PlayHudFacade::configuredHudStyle() const {
-    return m_session.services->config != nullptr
-               ? std::string_view{m_session.services->config->display.hudStyle}
+    return m_session.services().config != nullptr
+               ? std::string_view{m_session.services().config->display.hudStyle}
                : kDarkLegacyHudStyle;
 }
 
@@ -139,7 +139,7 @@ std::vector<HudMember> PlayHudFacade::hudMembers() const {
     members.reserve(m_party.players.size());
     for (const PlayerRuntime& runtime : m_party.players) {
         const s32 seat = runtime.actor.player();
-        if (seat >= 0 && seat < PlaySessionState::kPlayerCount) {
+        if (seat >= 0 && seat < PlaySessionContext::kPlayerCount) {
             const CharacterSave& save = runtime.actor.save();
             members.push_back({.seat = seat, .classIndex = save.character, .color = save.color});
         }
@@ -148,19 +148,19 @@ std::vector<HudMember> PlayHudFacade::hudMembers() const {
 }
 
 bool PlayHudFacade::hudBrowsable(s32 seat) const {
-    if (!m_session.open || m_session.world == nullptr) {
+    if (!m_session.isOpen() || m_session.world() == nullptr) {
         return false;
     }
 
     const s32 reader = m_dialogue.liveHintReader();
-    if (m_session.sim.consoleTravel.has_value() || m_session.sim.gameOver.active() ||
-        m_session.sim.switchCutscene.active() || m_dialogue.messages.active() ||
-        m_session.sim.leaving ||
+    if (m_session.consoleTravel().has_value() || m_session.gameOver().active() ||
+        m_session.switchCutscene().active() || m_dialogue.messages.active() ||
+        m_session.leaving() ||
         (m_dialogue.sumnerVisit.active() && (reader < 0 || reader == seat)) ||
         m_travel.spawning() ||
-        (m_travel.ceremonies.promotion().active() && !m_session.sim.welcome.cutting() &&
+        (m_travel.ceremonies.promotion().active() && !m_session.welcome().cutting() &&
          !m_travel.relicsLead()) ||
-        m_travel.relicCeremonyOn() || m_session.sim.welcome.holds() || m_travel.importedOpening() ||
+        m_travel.relicCeremonyOn() || m_session.welcome().holds() || m_travel.importedOpening() ||
         m_dialogue.gatewayDeparture.holding()) {
         return false;
     }
@@ -173,8 +173,8 @@ bool PlayHudFacade::hudBrowsable(s32 seat) const {
 }
 
 void PlayHudFacade::browseHud(s32 seat, const SelectorInput& presses) {
-    if (seat < 0 || seat >= PlaySessionState::kPlayerCount ||
-        ((m_session.localSeats >> seat) & 1U) == 0 ||
+    if (seat < 0 || seat >= PlaySessionContext::kPlayerCount ||
+        ((m_session.localSeats() >> seat) & 1U) == 0 ||
         !(presses.down || presses.left || presses.right) || !hudBrowsable(seat)) {
         return;
     }
@@ -193,15 +193,15 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
                             const WorldCamera& camera,
                             const std::optional<ImportedDeparture>& nativeDeparture,
                             bool hintsShown) {
-    const GameConfig& config = *m_session.services->config;
+    const GameConfig& config = *m_session.services().config;
     const auto width = static_cast<f32>(config.display.virtualWidth);
     const auto height = static_cast<f32>(config.display.virtualHeight);
     const Mat4 canvasProjection =
         makeVirtualScreenTransform(frameProjection, width, height, frameWidth, frameHeight);
-    m_session.presentedCanvas = canvasProjection;
+    m_session.presentCanvas(canvasProjection);
     canvas.begin(device, canvasProjection);
-    if (m_session.sim.gameOver.active()) {
-        m_session.sim.gameOver.draw(canvas, m_dialogue.messages.text(), width);
+    if (m_session.gameOver().active()) {
+        m_session.gameOver().draw(canvas, m_dialogue.messages.text(), width);
         canvas.end();
         return;
     }
@@ -234,8 +234,8 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
     };
     drawHud(&HudPainter::prepare);
 
-    const bool hudOff = cut || (m_session.world->imported() != nullptr &&
-                                m_session.world->imported()->cutscenePlaying());
+    const bool hudOff = cut || (m_session.world()->imported() != nullptr &&
+                                m_session.world()->imported()->cutscenePlaying());
 
     if (!m_travel.spawning() && (cut || !hudOff)) {
         names.draw(canvas, m_party.players, clip, canvasProjection, frameBlend);
@@ -254,9 +254,9 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
                                                     hud.strings(), width, height);
         drawMechanicsHud();
     }
-    if (const auto* imported = m_session.world->imported()) {
+    if (const auto* imported = m_session.world()->imported()) {
         imported->drawEntranceTitle(canvas, width);
-    } else if (const LevelInfo* level = m_session.world->level(); level != nullptr) {
+    } else if (const LevelInfo* level = m_session.world()->level(); level != nullptr) {
         m_travel.arrival.drawTitle(canvas, m_dialogue.messages.text(), level->title, width);
     }
     if (cut) {

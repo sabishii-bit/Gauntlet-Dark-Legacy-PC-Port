@@ -12,12 +12,12 @@
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class PlayConsoleFacade {
 public:
-    PlayConsoleFacade(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
+    PlayConsoleFacade(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                       PlayPartyFacade& partyRef, PlayCombatFacade& combatRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef) {}
 
@@ -36,7 +36,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
 };

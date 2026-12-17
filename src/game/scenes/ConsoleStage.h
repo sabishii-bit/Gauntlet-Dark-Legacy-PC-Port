@@ -24,7 +24,7 @@
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class ConsoleStage {
@@ -84,14 +84,14 @@ public:
 
 private:
     friend class PlayScene;
-    ConsoleStage(PlaySessionState& session, PlayPartyFacade& party, PlayCombatFacade& combat,
+    ConsoleStage(PlaySessionContext& session, PlayPartyFacade& party, PlayCombatFacade& combat,
                  PlayConsoleFacade& console, PlayCameraChain& cameras,
                  PlayEncounterMediator& encounter, PlayOutputJournal::ConsolePlay play)
         : m_session(session), m_party(party), m_combat(combat), m_console(console),
           m_cameras(cameras), m_encounter(encounter), m_play(play) {}
     std::string apply(const ConsoleAction& action);
 
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayConsoleFacade& m_console;

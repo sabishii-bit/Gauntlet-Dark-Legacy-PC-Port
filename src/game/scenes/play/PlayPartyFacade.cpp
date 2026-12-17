@@ -14,7 +14,7 @@
 namespace gdl::game {
 void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayOptions& options) {
     const WorldLocator* start =
-        m_session.world->arrivalPoint(options.arrivalWorld, &m_session.sim.towerAccess);
+        m_session.world()->arrivalPoint(options.arrivalWorld, &m_session.towerAccess());
     Vec3 origin{0.0f, 0.0f, 0.0f};
     f32 yaw = 0.0f;
     if (start != nullptr) {
@@ -38,14 +38,14 @@ void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayO
         runtime.actor.spawn(member.player, save, classes.stats(save.character), position, yaw);
         auto& progress = runtime.actor.save().progress();
         progress.promotedLevel = progress.appearanceLevel();
-        runtime.actor.settle(m_session.world->collision());
+        runtime.actor.settle(m_session.world()->collision());
         runtime.slot = member.slot;
 
-        runtime.life = member.fallen && !m_session.world->isTower() ? PlayerLife::InTower
-                                                                    : PlayerLife::Standing;
+        runtime.life = member.fallen && !m_session.world()->isTower() ? PlayerLife::InTower
+                                                                      : PlayerLife::Standing;
         runtime.entrySave = save;
 
-        if (!m_session.world->isTower()) {
+        if (!m_session.world()->isTower()) {
             runtime.resultsCheckpoint = member.resultsCheckpoint;
         }
         runtime.turbo.add(member.turbo);
@@ -85,7 +85,7 @@ const TurboMeter* PlayPartyFacade::turboMeter(s32 player) const {
 }
 
 void PlayPartyFacade::awardExperience(s32 player, s32 amount, bool kill) {
-    PartyRecords::award(players, player, amount, kill, m_session.world->level());
+    PartyRecords::award(players, player, amount, kill, m_session.world()->level());
 }
 
 CharacterSave* PlayPartyFacade::liveSave(s32 player) {
@@ -111,7 +111,7 @@ std::vector<LevelResults> PlayPartyFacade::levelResults() const {
 
 std::vector<PartyMember> PlayPartyFacade::party() const {
     auto party = PartyRecords::members(players);
-    if (m_session.world != nullptr && m_session.world->isTower()) {
+    if (m_session.world() != nullptr && m_session.world()->isTower()) {
         for (auto& member : party) {
             member.resultsCheckpoint.reset();
         }
@@ -149,7 +149,7 @@ void PlayPartyFacade::setSaveSlot(s32 player, std::optional<usize> slot) {
 
 PlayOptions PlayPartyFacade::reentry() const {
     PlayOptions options;
-    if (!m_session.open || m_session.world == nullptr || !m_session.world->isTower()) {
+    if (!m_session.isOpen() || m_session.world() == nullptr || !m_session.world()->isTower()) {
         return options;
     }
 
@@ -166,7 +166,7 @@ PlayOptions PlayPartyFacade::reentry() const {
     }
     if (standing > 0) {
         const u32 marker = LevelWorld::closestTowerMarker(
-            m_session.world->layout(), total / static_cast<f32>(standing), TowerAccess{party()});
+            m_session.world()->layout(), total / static_cast<f32>(standing), TowerAccess{party()});
 
         options.arrivalWorld = static_cast<u32>(TowerAccess::kMarkerWorlds[marker]);
     }

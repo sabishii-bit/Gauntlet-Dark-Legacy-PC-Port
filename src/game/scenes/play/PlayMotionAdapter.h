@@ -15,7 +15,7 @@
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
@@ -23,7 +23,7 @@ class PlayMotionAdapter final : public PartyMotion::Level {
 public:
     ~PlayMotionAdapter() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayMotionAdapter);
-    PlayMotionAdapter(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
+    PlayMotionAdapter(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                       PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                       PlayDialogueMediator& dialogueRef, PlayTravelState& travelRef,
                       PlayCameraChain& camerasRef, PlayHudFacade& hudLayerRef,
@@ -42,7 +42,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

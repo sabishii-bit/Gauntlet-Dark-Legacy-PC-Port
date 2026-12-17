@@ -22,14 +22,14 @@ TEST_CASE(
     stage.add(0);
     stage.party.players[1].life = PlayerLife::InTower;
     const std::array<usize, 2> coins{1, 5};
-    REQUIRE(stage.session.sim.challenge.begin(0, 30, coins));
-    const auto mask = stage.session.sim.challenge.rewardMask();
+    REQUIRE(stage.session.challenge().begin(0, 30, coins));
+    const auto mask = stage.session.challenge().rewardMask();
     REQUIRE(mask != 0);
     auto services = subject.pickupServices();
     const auto frame = stage.output.record(1, 2, {}, [&](auto&) {
         services.challengeCoin(5);
         services.challengeCoin(5);
-        CHECK_FALSE(stage.session.sim.challenge.won());
+        CHECK_FALSE(stage.session.challenge().won());
         services.challengeCoin(1);
         services.challengeCoin(1);
     });

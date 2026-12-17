@@ -18,14 +18,14 @@
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayRecords.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
 class PlayOutputJournal {
 public:
     PlayOutputJournal(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
-                      PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
+                      PlaySessionContext& sessionRef, PlayPartyFacade& partyRef,
                       PlayCombatFacade& combatRef, PlayTravelState& travelRef,
                       PlayCameraChain& camerasRef)
         : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_session(sessionRef),
@@ -92,7 +92,7 @@ public:
 private:
     LevelSoundscape& m_audio;
     TriggerCues& m_triggerCues;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelState& m_travel;

@@ -16,23 +16,23 @@ constexpr s32 kMaxTicks = 4;
 }
 
 void PlayTickMediator::startGameOver() {
-    m_session.sim.gameOver.begin(
-        GameOver::captionFor(m_hudLayer.hud.strings(), m_session.services->strings));
+    m_session.gameOver().begin(
+        GameOver::captionFor(m_hudLayer.hud.strings(), m_session.services().strings));
     m_audio.stopCues();
     log::info("The game is being quit; game over");
 }
 
 PlayOutcome PlayTickMediator::advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs) {
-    m_session.sim.movementUpdated = false;
-    if (!m_session.open) {
+    m_session.recordMotion(false);
+    if (!m_session.isOpen()) {
         return PlayOutcome::Running;
     }
     const auto [ticks, seconds] = beginTick(deltaSeconds);
 
-    if (m_session.sim.gameOver.active()) {
+    if (m_session.gameOver().active()) {
         return advanceGameOver(ticks, seconds);
     }
-    if (m_session.sim.switchCutscene.active()) {
+    if (m_session.switchCutscene().active()) {
         m_triggers.updateSwitchCutscene(ticks, seconds);
         return PlayOutcome::Running;
     }
@@ -44,7 +44,7 @@ PlayOutcome PlayTickMediator::advanceNative(f64 deltaSeconds, const SessionInput
 
     m_travel.transition.update(seconds);
     m_travel.ceremonies.relics().animate(seconds);
-    if (m_session.sim.leaving) {
+    if (m_session.leaving()) {
         return m_passage.advanceDeparture(ticks, seconds, inputs);
     }
 
@@ -65,7 +65,7 @@ PlayOutcome PlayTickMediator::advanceNative(f64 deltaSeconds, const SessionInput
         m_passage.advanceEntrance(ticks, seconds, playing);
         return PlayOutcome::Running;
     }
-    if (m_travel.ceremonies.promotion().active() && !m_session.sim.welcome.cutting() &&
+    if (m_travel.ceremonies.promotion().active() && !m_session.welcome().cutting() &&
         !m_travel.relicsLead() && !m_travel.importedScriptHolds()) {
         updatePromotion(ticks, seconds);
         return PlayOutcome::Running;
@@ -81,7 +81,7 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     m_combat.syncMechanics();
     PartyFigures::snapshot(m_party.players);
     m_combat.effects.capturePresentation();
-    m_session.world->capturePresentation();
+    m_session.world()->capturePresentation();
     m_combat.fixtures.capturePresentation();
     m_travel.ceremonies.relics().capturePresentation();
     m_travel.arrival.capturePresentation();
@@ -89,11 +89,10 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     m_dialogue.sumner.capturePresentation();
     m_travel.ceremonies.promotion().capturePresentation();
     m_combat.bossSequence.capturePresentation();
-    m_session.sim.opponentsAdvanced = false;
-    m_session.sim.projectilesAdvanced = false;
+    m_session.beginFrame();
     m_cameras.capture();
-    const f32 tickRate = m_session.services->config != nullptr
-                             ? static_cast<f32>(m_session.services->config->timing.tickRate)
+    const f32 tickRate = m_session.services().config != nullptr
+                             ? static_cast<f32>(m_session.services().config->timing.tickRate)
                              : 60.0f;
     const auto ticks =
         std::clamp(static_cast<s32>(std::lround(deltaSeconds * tickRate)), kMinTicks, kMaxTicks);
@@ -101,7 +100,7 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
 
     const s32 joinedPlayers = m_session.partyCount(static_cast<s32>(std::ranges::count_if(
         m_party.players, [](const PlayerRuntime& player) { return !player.departed; })));
-    m_session.world->setPlayerCount(joinedPlayers);
+    m_session.world()->setPlayerCount(joinedPlayers);
     m_audio.setPlayerCount(joinedPlayers);
     m_audio.updateNarration(seconds);
     m_travel.ceremonies.advanceSpeech(seconds);
@@ -119,59 +118,57 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     const s32 reader = m_dialogue.liveHintReader();
     m_hudLayer.names.step(
         m_party.players, ticks,
-        m_travel.spawning() || m_session.sim.gameOver.active() ||
-            m_session.sim.switchCutscene.active() || m_dialogue.messages.active() ||
-            m_session.sim.welcome.cutting() || (m_dialogue.sumnerVisit.active() && reader < 0) ||
+        m_travel.spawning() || m_session.gameOver().active() ||
+            m_session.switchCutscene().active() || m_dialogue.messages.active() ||
+            m_session.welcome().cutting() || (m_dialogue.sumnerVisit.active() && reader < 0) ||
             m_travel.ceremonies.promotion().active() || m_travel.relicCeremonyOn(),
         reader);
     return {ticks, seconds};
 }
 
 PlayOutcome PlayTickMediator::advanceGameOver(s32 ticks, f32 seconds) {
-    m_session.world->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
     m_travel.portals.animate(seconds);
     m_combat.effects.update(seconds);
     m_output.updateAmbience();
-    if (m_session.sim.gameOver.step(ticks)) {
+    if (m_session.gameOver().step(ticks)) {
         m_audio.narrate(GameOver::kVoice, LevelSoundscape::Narrator::Primary);
     }
-    return m_session.sim.gameOver.finished() ? PlayOutcome::GameOver : PlayOutcome::Running;
+    return m_session.gameOver().finished() ? PlayOutcome::GameOver : PlayOutcome::Running;
 }
 
 void PlayTickMediator::advanceHintScroll(s32 ticks, f32 seconds,
                                          const SessionInputs::Frame& inputs) {
     m_dialogue.updateHints(inputs, ticks);
     m_dialogue.sumner.update(seconds);
-    if (m_session.world->imported()) {
-        m_session.world->update(seconds, false);
+    if (m_session.world()->imported()) {
+        m_session.world()->update(seconds, false);
         m_output.updateAmbience();
     }
 }
 
 PlayOutcome PlayTickMediator::advancePlay(s32 ticks, f32 seconds,
                                           const SessionInputs::Frame& inputs) {
-    const bool welcomeHeld = m_session.sim.welcome.hold(ticks);
+    const bool welcomeHeld = m_session.welcome().hold(ticks);
 
     const bool departing = m_travel.advanceGatewayDeparture(ticks);
     const bool held = welcomeHeld || m_travel.importedOpening() || departing;
-    if (!held && m_session.world->isTower()) {
-        m_session.sim.towerNoticeSeconds += seconds;
-        if (m_session.sim.towerNoticeSeconds >= 3.0f &&
+    if (!held && m_session.world()->isTower()) {
+        if (m_session.towerNoticeDue(seconds) &&
             PartyPickups::announceTowerUnlock(m_party.players, m_loot.pickupServices())) {
-            m_session.sim.towerNoticeSeconds = 0;
+            m_session.restartTowerNotice();
             return PlayOutcome::Running;
         }
     }
     if (!held && m_loot.updateChallenge(seconds)) {
-        m_session.sim.destination = LevelRef::tower();
-        m_session.sim.secretTravel = true;
+        m_session.finishChallenge();
         return PlayOutcome::Travel;
     }
     advancePowerupsAndWorld(ticks, seconds, held);
     std::vector<CameraSubject> subjects = m_motion.advancePartyMotion(ticks, seconds, inputs, held);
     m_encounter.advanceCombat(ticks, seconds, held);
-    if (m_session.device != nullptr) {
-        m_session.sim.pickups.collect(*m_session.device, m_party.players, m_loot.pickupServices());
+    if (m_session.device() != nullptr) {
+        m_session.pickups().collect(*m_session.device(), m_party.players, m_loot.pickupServices());
     }
     if (!held) {
         m_imported.advanceImportedLevel(seconds, subjects, inputs);
@@ -179,12 +176,12 @@ PlayOutcome PlayTickMediator::advancePlay(s32 ticks, f32 seconds,
         m_imported.holdImportedParty();
     }
     m_triggers.advanceTriggers(seconds);
-    if (m_session.sim.switchCutscene.active()) {
+    if (m_session.switchCutscene().active()) {
         m_output.updateAmbience();
         return PlayOutcome::Running;
     }
 
-    if (!held && !m_dialogue.messages.active() && m_session.world->isTower() &&
+    if (!held && !m_dialogue.messages.active() && m_session.world()->isTower() &&
         !m_dialogue.sumnerVisit.active()) {
         m_dialogue.updateSumnerVisit(seconds);
     }
@@ -195,7 +192,7 @@ PlayOutcome PlayTickMediator::advancePlay(s32 ticks, f32 seconds,
         startGameOver();
         return PlayOutcome::Running;
     }
-    if (!held && !m_session.sim.leaving) {
+    if (!held && !m_session.leaving()) {
         if (const auto outcome = m_passage.advancePortals(ticks, seconds, inputs)) {
             return *outcome;
         }
@@ -218,16 +215,16 @@ void PlayTickMediator::advancePowerupsAndWorld(s32 ticks, f32 seconds, bool held
         m_audio.playNamed(ending.sound);
     }
     m_encounter.praiseStreaks(seconds);
-    if (m_session.device != nullptr) {
-        PartyFigures::greetGems(*m_session.device, m_party.players, m_session.world->powerups(),
+    if (m_session.device() != nullptr) {
+        PartyFigures::greetGems(*m_session.device(), m_party.players, m_session.world()->powerups(),
                                 m_combat.effects);
-        PartyFigures::updateDecoys(*m_session.device, m_party.players, m_session.world->powerups(),
-                                   seconds, m_combat.effects);
+        PartyFigures::updateDecoys(*m_session.device(), m_party.players,
+                                   m_session.world()->powerups(), seconds, m_combat.effects);
     }
-    m_session.world->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
     m_combat.opponents.syncFloors();
-    m_travel.transporters.syncFloors(m_session.world->collision());
-    m_session.world->revealCrystals(seconds);
+    m_travel.transporters.syncFloors(m_session.world()->collision());
+    m_session.world()->revealCrystals(seconds);
     m_hudLayer.hud.pickups().step(ticks, seconds);
     m_dialogue.sumner.update(seconds);
     for (auto& player : m_party.players) {
@@ -235,7 +232,7 @@ void PlayTickMediator::advancePowerupsAndWorld(s32 ticks, f32 seconds, bool held
             const auto* stats = m_party.classes.stats(player.actor.save().character);
             player.figure->setGuardArmor(
                 stats != nullptr ? armorDefense(*stats, player.actor.save()) : 0.0f);
-            player.figure->setCompanionPowerups(*m_session.device, m_session.world->powerups(),
+            player.figure->setCompanionPowerups(*m_session.device(), m_session.world()->powerups(),
                                                 player.actor.save().progress().inventory,
                                                 &m_combat.weapons);
         }
@@ -253,7 +250,7 @@ void PlayTickMediator::updatePromotion(s32 ticks, f32 seconds) {
         }
     }
     m_travel.ceremonies.promotion().animate(seconds);
-    m_session.world->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
     m_dialogue.sumner.update(seconds);
     m_combat.effects.update(seconds);
     m_output.updateAmbience();
@@ -272,16 +269,16 @@ void PlayTickMediator::updateTowerRelics(s32 ticks, f32 seconds) {
             runtime.figure->animate(0, ticks, seconds);
         }
     }
-    m_session.world->update(seconds, PlayerPowerups::timeStopped(m_party.players));
-    m_session.world->updateTriggers(seconds, {}, false, m_triggers.occupiedFloors());
-    for (const auto& opening : m_session.world->takeTriggerOpenings()) {
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->updateTriggers(seconds, {}, false, m_triggers.occupiedFloors());
+    for (const auto& opening : m_session.world()->takeTriggerOpenings()) {
         m_audio.opening(opening);
     }
-    for (const auto& settled : m_session.world->takeTriggerSettled()) {
+    for (const auto& settled : m_session.world()->takeTriggerSettled()) {
         m_audio.settled(settled);
     }
 
-    m_session.world->takeTriggerCameraCues();
+    m_session.world()->takeTriggerCameraCues();
     m_dialogue.sumner.update(seconds);
     m_combat.effects.update(seconds);
     m_output.updateAmbience();

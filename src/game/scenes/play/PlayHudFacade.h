@@ -18,13 +18,13 @@
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
 class PlayHudFacade {
 public:
-    PlayHudFacade(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
+    PlayHudFacade(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                   PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                   PlayDialogueMediator& dialogueRef, PlayTravelState& travelRef,
                   PlayCameraChain& camerasRef)
@@ -57,7 +57,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

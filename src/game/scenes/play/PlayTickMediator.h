@@ -14,14 +14,14 @@
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayPassageMediator.h"
 #include "game/scenes/play/PlayPickupMediator.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelState.h"
 #include "game/scenes/play/PlayTriggerMediator.h"
 
 namespace gdl::game {
 class PlayTickMediator {
 public:
-    PlayTickMediator(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
+    PlayTickMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                      PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                      PlayDialogueMediator& dialogueRef, PlayTravelState& travelRef,
                      PlayCameraChain& camerasRef, PlayOutputJournal& outputRef,
@@ -39,7 +39,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

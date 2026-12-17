@@ -14,7 +14,7 @@
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayPickupMediator.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::test {
@@ -23,7 +23,7 @@ struct PlayFixture {
     game::LevelWorld world;
     game::LevelSoundscape audio;
     game::TriggerCues triggerCues;
-    game::PlaySessionState session;
+    game::PlaySessionContext session;
     game::PlayPartyFacade party{session};
     game::PlayCombatFacade combat{audio, session, party};
     game::PlayDialogueMediator dialogue{audio, session, party};
@@ -38,7 +38,7 @@ struct PlayFixture {
                                    travel, cameras, hudLayer, encounter};
     game::PlayPickupMediator loot{audio, session, party, combat, dialogue, output, hudLayer};
 
-    PlayFixture() { session.world = &world; }
+    PlayFixture() { session.bindWorld(world); }
     void add(s32 seat, Vec3 position = {0, 0, 0}) {
         party.players.emplace_back().actor.spawn(seat, game::CharacterSave{}, nullptr, position, 0);
     }

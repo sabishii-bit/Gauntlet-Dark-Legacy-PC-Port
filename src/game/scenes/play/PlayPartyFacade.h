@@ -14,12 +14,12 @@
 #include "game/players/PlayerAnimator.h"
 #include "game/players/TurboMeter.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class PlayPartyFacade {
 public:
-    explicit PlayPartyFacade(PlaySessionState& sessionRef) : m_session(sessionRef) {}
+    explicit PlayPartyFacade(PlaySessionContext& sessionRef) : m_session(sessionRef) {}
 
     bool isDown(usize index) const {
         return index < players.size() && players[index].life != PlayerLife::Standing;
@@ -55,6 +55,6 @@ public:
     std::vector<PlayerRuntime> players;
 
 private:
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
 };
 }

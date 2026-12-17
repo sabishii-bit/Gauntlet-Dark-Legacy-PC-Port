@@ -10,13 +10,13 @@
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/tower/LevelArrivalPresentation.h"
 
 namespace gdl::game {
 class PlayTravelState {
 public:
-    PlayTravelState(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
+    PlayTravelState(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                     PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                     PlayDialogueMediator& dialogueRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
@@ -44,7 +44,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

@@ -12,7 +12,7 @@
 namespace gdl::game {
 bool PlayCameraChain::relocate(const Vec3& position) {
     constexpr f32 kLift = 1.0f;
-    if (m_session.world == nullptr) {
+    if (m_session.world() == nullptr) {
         return false;
     }
     std::vector<CameraSubject> subjects;
@@ -23,7 +23,7 @@ bool PlayCameraChain::relocate(const Vec3& position) {
 
         const auto apart = static_cast<f32>(subjects.size()) * PartyMotion::kStartSpacing;
         runtime.actor.place(position + Vec3{apart, kLift, 0.0f});
-        runtime.actor.settle(m_session.world->collision());
+        runtime.actor.settle(m_session.world()->collision());
         runtime.fixtureSpot.reset();
         subjects.push_back(CameraSubject{runtime.actor.position(), runtime.actor.followPoint(),
                                          runtime.actor.height() * 0.5f});
@@ -31,10 +31,11 @@ bool PlayCameraChain::relocate(const Vec3& position) {
     if (subjects.empty()) {
         return false;
     }
-    m_follow.reset(subjects, m_session.world->cameraMarkers(), m_session.world->cameraRange(),
+    m_follow.reset(subjects, m_session.world()->cameraMarkers(), m_session.world()->cameraRange(),
                    cameraView());
-    resetSeatCameras(subjects, m_session.world->cameraMarkers(), m_session.world->cameraRange());
-    if (auto* imported = m_session.world->imported()) {
+    resetSeatCameras(subjects, m_session.world()->cameraMarkers(),
+                     m_session.world()->cameraRange());
+    if (auto* imported = m_session.world()->imported()) {
         imported->resetCamera(subjects);
     }
     return true;
@@ -47,23 +48,23 @@ void PlayCameraChain::setViewOverride(const std::optional<WorldCamera>& camera) 
 void PlayCameraChain::watchOpponents(bool standPlaced) {
     CameraView view = cameraView();
     const WorldCamera camera = simulationCamera();
-    Vec3 attention = bossCameraOn() ? m_session.sim.bossCamera.attention() : m_follow.attention();
-    if (const auto* imported = m_session.world->imported()) {
+    Vec3 attention = bossCameraOn() ? m_session.bossCamera().attention() : m_follow.attention();
+    if (const auto* imported = m_session.world()->imported()) {
         attention = imported->cameraAttention().value_or(attention);
         view.horizontalFov = imported->horizontalFov(view.horizontalFov);
     }
-    if (m_session.sim.switchCutscene.showing()) {
+    if (m_session.switchCutscene().showing()) {
         attention = camera.position;
     }
     const auto volume = ViewVolume::of(camera, view.horizontalFov, view.aspect);
-    if (auto* imported = m_session.world->imported()) {
+    if (auto* imported = m_session.world()->imported()) {
         imported->watch(volume);
     }
     if (soloViewActive() && !scriptedCamera()) {
         ViewSet views;
         for (usize i = 0; i < m_party.players.size(); ++i) {
             const s32 seat = m_party.players[i].actor.player();
-            if (m_party.isDown(i) || seat < 0 || seat >= PlaySessionState::kPlayerCount) {
+            if (m_party.isDown(i) || seat < 0 || seat >= PlaySessionContext::kPlayerCount) {
                 continue;
             }
             views.add(ViewVolume::of(cameraOfSeat(seat), view.horizontalFov, view.aspect),
@@ -84,19 +85,19 @@ void PlayCameraChain::advanceCameras(f32 seconds, const std::vector<CameraSubjec
             followed.push_back(subjects[i]);
         }
     }
-    if (const LevelInfo* level = m_session.world->level();
+    if (const LevelInfo* level = m_session.world()->level();
         level != nullptr && level->bossCamera.has_value() && bossCameraOn()) {
-        m_session.sim.bossCamera.update(bossSubject(), followed.empty() ? subjects : followed,
-                                        *level->bossCamera, cameraView(), seconds,
-                                        m_session.world->cameraMarkers());
+        m_session.bossCamera().update(bossSubject(), followed.empty() ? subjects : followed,
+                                      *level->bossCamera, cameraView(), seconds,
+                                      m_session.world()->cameraMarkers());
     } else {
-        m_follow.update(followed.empty() ? subjects : followed, m_session.world->cameraMarkers(),
-                        m_session.world->cameraRange(), cameraView(), seconds);
+        m_follow.update(followed.empty() ? subjects : followed, m_session.world()->cameraMarkers(),
+                        m_session.world()->cameraRange(), cameraView(), seconds);
     }
-    if (m_session.sim.soloCameras) {
+    if (m_session.soloCameras()) {
         followSeatCameras(subjects, seconds);
     }
-    if (auto* imported = m_session.world->imported()) {
+    if (auto* imported = m_session.world()->imported()) {
         const auto& boss = m_combat.opponents.bosses();
         const auto view = boss.view();
         if (view.alive && boss.position()) {
@@ -109,14 +110,14 @@ void PlayCameraChain::advanceCameras(f32 seconds, const std::vector<CameraSubjec
 }
 
 std::optional<Vec3> PlayCameraChain::cursorAim(Vec2 cursor, const Vec3& position) const {
-    return m_session.world != nullptr && m_presentedClip
+    return m_session.world() != nullptr && m_presentedClip
                ? cursorAimDirection(cursor, *m_presentedClip, position)
                : std::nullopt;
 }
 
 bool PlayCameraChain::scriptedCamera() const {
-    return m_session.sim.switchCutscene.showing() || m_travel.arrival.camera().active() ||
-           m_session.sim.welcome.camera().has_value() ||
+    return m_session.switchCutscene().showing() || m_travel.arrival.camera().active() ||
+           m_session.welcome().camera().has_value() ||
            (m_travel.ceremonies.promotion().active() && !m_travel.importedScriptHolds()) ||
            m_travel.relicCeremonyOn();
 }
@@ -135,8 +136,8 @@ WorldCamera PlayCameraChain::viewCamera() const {
 }
 
 bool PlayCameraChain::soloViewActive() const {
-    return m_session.sim.soloCameras && m_session.world != nullptr &&
-           m_session.world->imported() == nullptr && !bossCameraOn();
+    return m_session.soloCameras() && m_session.world() != nullptr &&
+           m_session.world()->imported() == nullptr && !bossCameraOn();
 }
 
 const TowerCamera& PlayCameraChain::seatCamera(s32 seat) const {
@@ -145,7 +146,7 @@ const TowerCamera& PlayCameraChain::seatCamera(s32 seat) const {
 
 WorldCamera PlayCameraChain::cameraOfSeat(s32 seat) const {
     const TowerCamera& own = seatCamera(seat);
-    return m_session.sim.shake.apply(own.camera(), own.attention());
+    return m_session.shake().apply(own.camera(), own.attention());
 }
 
 WorldCamera PlayCameraChain::presentedCamera() const {
@@ -160,7 +161,7 @@ WorldCamera PlayCameraChain::presentedCamera() const {
 WorldCamera PlayCameraChain::cameraFor(const PlayerActor& actor) const {
     const s32 seat = actor.player();
     if (soloViewActive() && !scriptedCamera() && seat >= 0 &&
-        seat < PlaySessionState::kPlayerCount) {
+        seat < PlaySessionContext::kPlayerCount) {
         return cameraOfSeat(seat);
     }
     return simulationCamera();
@@ -173,7 +174,7 @@ std::vector<f32> PlayCameraChain::movementYaws(f32 shared) const {
     }
     for (usize i = 0; i < m_party.players.size(); ++i) {
         const s32 seat = m_party.players[i].actor.player();
-        if (seat >= 0 && seat < PlaySessionState::kPlayerCount) {
+        if (seat >= 0 && seat < PlaySessionContext::kPlayerCount) {
             yaws[i] = seatCamera(seat).yaw();
         }
     }
@@ -186,7 +187,7 @@ u8 PlayCameraChain::arrowOwnSeats() const {
             return static_cast<u8>(1U << static_cast<u32>(seat));
         }
     }
-    return m_session.localSeats;
+    return m_session.localSeats();
 }
 
 PlayCameraChain::SeatCameraStates PlayCameraChain::seatCameraStates() const {
@@ -211,12 +212,12 @@ void PlayCameraChain::resetSeatCameras(std::span<const CameraSubject> subjects,
 }
 
 void PlayCameraChain::followSeatCameras(std::span<const CameraSubject> subjects, f32 seconds) {
-    m_seats.follow(m_party.players, subjects, m_session.world->cameraMarkers(),
-                   m_session.world->cameraRange(), cameraView(), seconds);
+    m_seats.follow(m_party.players, subjects, m_session.world()->cameraMarkers(),
+                   m_session.world()->cameraRange(), cameraView(), seconds);
 }
 
 void PlayCameraChain::snapSeatCameras(std::span<const CameraSubject> subjects) {
-    m_seats.snap(m_party.players, subjects, m_session.world->cameraRange());
+    m_seats.snap(m_party.players, subjects, m_session.world()->cameraRange());
 }
 
 WorldCamera PlayCameraChain::simulationCamera() const {
@@ -230,12 +231,12 @@ WorldCamera PlayCameraChain::simulationCamera() const {
             return *view;
         }
     }
-    return m_session.sim.shake.apply(m_follow.camera(), m_follow.attention());
+    return m_session.shake().apply(m_follow.camera(), m_follow.attention());
 }
 
 std::optional<WorldCamera> PlayCameraChain::switchView() const {
-    if (const auto& camera = m_session.sim.switchCutscene.camera();
-        m_session.sim.switchCutscene.showing() && camera.has_value()) {
+    if (const auto& camera = m_session.switchCutscene().camera();
+        m_session.switchCutscene().showing() && camera.has_value()) {
         return *camera;
     }
     return std::nullopt;
@@ -249,7 +250,7 @@ std::optional<WorldCamera> PlayCameraChain::arrivalView() const {
 }
 
 std::optional<WorldCamera> PlayCameraChain::welcomeView() const {
-    if (const auto cut = m_session.sim.welcome.camera()) {
+    if (const auto cut = m_session.welcome().camera()) {
         return *cut;
     }
     return std::nullopt;
@@ -274,13 +275,13 @@ std::optional<WorldCamera> PlayCameraChain::ceremonyView() const {
 }
 
 std::optional<WorldCamera> PlayCameraChain::importedView() const {
-    if (m_session.world != nullptr) {
-        if (const auto* imported = m_session.world->imported()) {
+    if (m_session.world() != nullptr) {
+        if (const auto* imported = m_session.world()->imported()) {
             if (const auto camera = imported->camera()) {
                 const f32 distance =
                     std::max(1.0f, glm::distance(camera->position, m_follow.attention()));
-                return m_session.sim.shake.apply(*camera,
-                                                 camera->position + camera->forward() * distance);
+                return m_session.shake().apply(*camera,
+                                               camera->position + camera->forward() * distance);
             }
         }
     }
@@ -289,14 +290,14 @@ std::optional<WorldCamera> PlayCameraChain::importedView() const {
 
 std::optional<WorldCamera> PlayCameraChain::bossView() const {
     if (bossCameraOn()) {
-        return m_session.sim.shake.apply(m_session.sim.bossCamera.camera(),
-                                         m_session.sim.bossCamera.attention());
+        return m_session.shake().apply(m_session.bossCamera().camera(),
+                                       m_session.bossCamera().attention());
     }
     return std::nullopt;
 }
 
 bool PlayCameraChain::bossCameraOn() const {
-    const LevelInfo* level = m_session.world != nullptr ? m_session.world->level() : nullptr;
+    const LevelInfo* level = m_session.world() != nullptr ? m_session.world()->level() : nullptr;
     return level != nullptr && level->bossCamera.has_value() &&
            (m_combat.opponents.bosses().present() || m_combat.bossSequence.fallen());
 }
@@ -336,12 +337,12 @@ Vec3 PlayCameraChain::limitStep(usize index, const Vec3& before, const Vec3& aft
         return after;
     }
 
-    auto camera = bossCameraOn() ? m_session.sim.bossCamera.camera()
-                                 : m_follow.heldView(standing, m_session.world->cameraMarkers(),
-                                                     m_session.world->cameraRange());
-    auto attention = bossCameraOn() ? m_session.sim.bossCamera.attention() : m_follow.attention();
+    auto camera = bossCameraOn() ? m_session.bossCamera().camera()
+                                 : m_follow.heldView(standing, m_session.world()->cameraMarkers(),
+                                                     m_session.world()->cameraRange());
+    auto attention = bossCameraOn() ? m_session.bossCamera().attention() : m_follow.attention();
     auto projection = cameraView();
-    if (const auto* imported = m_session.world->imported()) {
+    if (const auto* imported = m_session.world()->imported()) {
         projection.horizontalFov = imported->horizontalFov(projection.horizontalFov);
         if (const auto native = imported->camera()) {
             camera = *native;
@@ -370,17 +371,17 @@ void PlayCameraChain::frameParty(std::span<const CameraSubject> subjects, LevelW
     }
     if (const LevelInfo* level = world.level();
         level != nullptr && level->bossCamera.has_value() && bossCameraOn()) {
-        m_session.sim.bossCamera.reset(bossSubject(), subjects, *level->bossCamera,
-                                       PlayCameraChain::cameraView(), world.cameraMarkers());
+        m_session.bossCamera().reset(bossSubject(), subjects, *level->bossCamera,
+                                     PlayCameraChain::cameraView(), world.cameraMarkers());
     }
 }
 
 void PlayCameraChain::followParty(std::span<const CameraSubject> subjects, f32 seconds) {
-    m_follow.update(subjects, m_session.world->cameraMarkers(), m_session.world->cameraRange(),
+    m_follow.update(subjects, m_session.world()->cameraMarkers(), m_session.world()->cameraRange(),
                     cameraView(), seconds);
 }
 void PlayCameraChain::snapAttention(std::span<const CameraSubject> subjects) {
-    m_follow.snapAttention(subjects, m_session.world->cameraRange());
+    m_follow.snapAttention(subjects, m_session.world()->cameraRange());
 }
 void PlayCameraChain::present(const Mat4& clip, const WorldCamera& view, f32 blend) {
     m_presentedClip = clip;

@@ -10,22 +10,22 @@
 namespace gdl::game {
 bool PlayPassageMediator::leaveBy(usize portal) {
     const ExitPortals::Portal& exit = m_travel.portals.portal(portal);
-    if (ExitPortals::returnsToTower(m_session.world->ref(), exit)) {
-        m_session.sim.destination = LevelRef::tower();
+    if (ExitPortals::returnsToTower(m_session.world()->ref(), exit)) {
+        m_session.planDestination(LevelRef::tower());
         log::info("Portal {}: back to the tower", exit.tag);
         return true;
     }
     const bool reachable =
         exit.destination.has_value() &&
-        LevelCatalog::unpacked(m_session.services->unpackedRoot, *exit.destination);
+        LevelCatalog::unpacked(m_session.services().unpackedRoot, *exit.destination);
     if (reachable) {
-        m_session.sim.destination = *exit.destination;
-        log::info("Portal {}: on to {} ({})", exit.tag, m_session.sim.destination.name,
-                  m_session.sim.destination.title);
+        m_session.planDestination(*exit.destination);
+        log::info("Portal {}: on to {} ({})", exit.tag, m_session.destination().name,
+                  m_session.destination().title);
         return true;
     }
-    if (m_session.sim.refusedPortal != static_cast<s32>(portal)) {
-        m_session.sim.refusedPortal = static_cast<s32>(portal);
+    if (m_session.refusedPortal() != static_cast<s32>(portal)) {
+        m_session.refusePortal(static_cast<s32>(portal));
         log::warn("Portal {}: its level is not unpacked; unpack it with gdlunpack --only "
                   "<level> (and its realm's items)",
                   exit.tag);
@@ -45,7 +45,7 @@ bool PlayPassageMediator::anyButton(const SessionInputs::Frame& inputs) const {
 PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
                                                   const SessionInputs::Frame& inputs) {
     m_hudLayer.hud.help().clear();
-    auto* imported = m_session.world->imported();
+    auto* imported = m_session.world()->imported();
     const bool nativeDeparture = imported != nullptr && imported->departure().has_value();
     bool dying = false;
     for (usize i = 0; i < m_party.players.size(); ++i) {
@@ -82,7 +82,7 @@ PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
             }
         }
         m_cameras.followParty(subjects, seconds);
-        if (m_session.sim.soloCameras) {
+        if (m_session.soloCameras()) {
             m_cameras.followSeatCameras(m_cameras.partySubjects(m_travel.departure.displacement()),
                                         seconds);
         }
@@ -94,7 +94,7 @@ PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
     if (!nativeDeparture && m_travel.departure.started()) {
         m_travel.transition.comeUp();
     }
-    m_session.world->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
     bool nativeCovered = false;
     if (nativeDeparture) {
         if (const auto native = imported->departure(); native && native->finished) {
@@ -113,7 +113,7 @@ PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
 
 void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
                                           const SessionInputs::Frame& inputs) {
-    const LevelInfo* entrance = m_session.world->level();
+    const LevelInfo* entrance = m_session.world()->level();
     m_cameras.watchOpponents(entrance != nullptr && entrance->earlyEnemies);
     m_travel.arrival.animate(seconds);
     for (const PlayerRuntime& runtime : m_party.players) {
@@ -123,10 +123,10 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
         }
     }
     m_combat.bossSequence.advanceLegend(0, m_combat.opponents.bosses(), m_party.players);
-    m_session.world->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
     m_combat.opponents.armBoss(seconds);
 
-    if (auto* imported = m_session.world->imported()) {
+    if (auto* imported = m_session.world()->imported()) {
         const auto subjects = m_cameras.partySubjects(Vec3{0});
         imported->followCamera(subjects, seconds);
     }
@@ -136,13 +136,13 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
 
     const bool bossView = m_cameras.bossCameraOn();
     m_travel.arrival.advance(ticks, anyButton(inputs),
-                             bossView ? m_session.sim.bossCamera.camera().position
+                             bossView ? m_session.bossCamera().camera().position
                                       : m_cameras.sharedCamera().camera().position,
-                             bossView ? m_session.sim.bossCamera.attention()
+                             bossView ? m_session.bossCamera().attention()
                                       : m_cameras.sharedCamera().attention());
     if (m_travel.arrival.takeTitleLanded()) {
-        if (const LevelInfo* level = m_session.world->level();
-            level != nullptr && !m_session.world->isTower()) {
+        if (const LevelInfo* level = m_session.world()->level();
+            level != nullptr && !m_session.world()->isTower()) {
             m_audio.announceTitle(level->flags);
         }
     }
@@ -158,14 +158,14 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
             const auto everyone = m_cameras.partySubjects(Vec3{0.0f});
             for (s32 i = 0; i < StartCamera::kWarmSteps; ++i) {
                 m_cameras.followParty(subjects, 1.0f / TowerCamera::kStepRate);
-                if (m_session.sim.soloCameras) {
+                if (m_session.soloCameras()) {
                     m_cameras.followSeatCameras(everyone, 1.0f / TowerCamera::kStepRate);
                 }
             }
         }
-        m_dialogue.arrivalScrollOpened(m_session.sim.welcome.arrived(
-            *m_session.device, m_dialogue.messages, m_session.services->strings,
-            m_session.world->layout(), m_dialogue.sumner));
+        m_dialogue.arrivalScrollOpened(m_session.welcome().arrived(
+            *m_session.device(), m_dialogue.messages, m_session.services().strings,
+            m_session.world()->layout(), m_dialogue.sumner));
     }
 }
 
@@ -174,7 +174,7 @@ std::optional<PlayOutcome> PlayPassageMediator::advancePortals(s32 ticks, f32 se
     const std::vector<PortalVisitor> standing = m_party.portalVisitors(&inputs);
 
     if (GameOver::ready(m_party.players) && m_audio.narrationBacklog() <= 0.0) {
-        m_session.sim.destination = LevelRef::tower();
+        m_session.planDestination(LevelRef::tower());
         m_audio.stopCues();
         log::info("All players have fallen; back to the tower");
         return PlayOutcome::Travel;
@@ -182,7 +182,7 @@ std::optional<PlayOutcome> PlayPassageMediator::advancePortals(s32 ticks, f32 se
     const std::optional<usize> reached = m_travel.portals.update(ticks, seconds, standing);
     const CameraFrame ear = CameraFrame::of(m_cameras.presentedCamera());
     m_audio.updateExitFlame(m_travel.portals.flamePosition(standing), {ear.position, ear.right});
-    const LevelInfo* level = m_session.world->level();
+    const LevelInfo* level = m_session.world()->level();
     const std::vector<s32> waiting = m_travel.portals.takeWaiting();
     for (const s32 index : waiting) {
         if (level == nullptr || level->bossType < 0) {
@@ -194,7 +194,7 @@ std::optional<PlayOutcome> PlayPassageMediator::advancePortals(s32 ticks, f32 se
         const bool still = std::ranges::find(waiting, static_cast<s32>(i)) != waiting.end();
         if (m_party.players[i].exitWait.step(still, ticks)) {
             m_encounter.sayWithName(
-                i, m_session.world->isTower() ? ExitWait::kTowerVoice : ExitWait::kVoice,
+                i, m_session.world()->isTower() ? ExitWait::kTowerVoice : ExitWait::kVoice,
                 ExitWait::kWait);
         }
     }
@@ -202,15 +202,13 @@ std::optional<PlayOutcome> PlayPassageMediator::advancePortals(s32 ticks, f32 se
         m_audio.updateExitFlame(std::nullopt, {});
         m_encounter.settleOpponentRewards();
         if (m_travel.portals.portal(*portal).secret) {
-            m_session.sim.secretTravel = true;
-            m_session.sim.secretReturnPosition =
-                m_travel.portals.portal(*portal).departurePosition.value_or(
-                    m_travel.portals.portal(*portal).position);
+            m_session.enterSecret(m_travel.portals.portal(*portal).departurePosition.value_or(
+                m_travel.portals.portal(*portal).position));
             m_travel.portals.consume(*portal);
             return PlayOutcome::Travel;
         }
-        m_session.sim.leaving = true;
-        m_travel.departure.begin(*m_session.device, m_combat.weapons.textures);
+        m_session.depart();
+        m_travel.departure.begin(*m_session.device(), m_combat.weapons.textures);
         m_audio.playNamed(PortalDeparture::kSound, PortalDeparture::kVolume);
     }
     return std::nullopt;
@@ -220,7 +218,7 @@ void PlayPassageMediator::suspendForChallenge() {
     m_output.endRecordedAudio();
     m_audio.suspend();
 
-    if (m_session.sim.secretTravel) {
+    if (m_session.secretTravel()) {
         m_audio.playNamed(PortalDeparture::kSound, PortalDeparture::kVolume);
     }
 }

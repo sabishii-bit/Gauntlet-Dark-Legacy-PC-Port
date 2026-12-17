@@ -11,28 +11,29 @@
 
 namespace gdl::game {
 void PlayOutputJournal::pauseGameplaySounds() {
-    if (m_session.links.haptics != nullptr) {
-        m_session.links.haptics->stopRumble();
+    if (m_session.links().haptics != nullptr) {
+        m_session.links().haptics->stopRumble();
     }
     m_audio.pauseAmbience();
     m_triggerCues.pause(m_audio);
     m_combat.attacks.stopDeathSounds(m_party.players);
     m_combat.opponents.stopDeathSound();
-    if (m_session.world && m_session.world->imported()) {
-        m_session.world->imported()->pauseSounds();
+    if (m_session.world() && m_session.world()->imported()) {
+        m_session.world()->imported()->pauseSounds();
     }
 }
 
 bool PlayOutputJournal::beginRecordedAudio(u64 epoch) {
-    if (!m_session.open || epoch == 0 || m_outputFrame != nullptr || m_audio.recordingSounds() ||
-        !m_audio.canAttachRecorder() || m_combat.bossSequence.hasLegacyAudio() ||
-        m_combat.opponents.hasLegacyAudio() || m_triggerCues.turningSound() != kNoSound ||
+    if (!m_session.isOpen() || epoch == 0 || m_outputFrame != nullptr ||
+        m_audio.recordingSounds() || !m_audio.canAttachRecorder() ||
+        m_combat.bossSequence.hasLegacyAudio() || m_combat.opponents.hasLegacyAudio() ||
+        m_triggerCues.turningSound() != kNoSound ||
         std::ranges::any_of(m_party.players, [](const PlayerRuntime& player) {
             return player.deathHeldCry != kNoSound || player.deathHeldSuck != kNoSound;
         })) {
         return false;
     }
-    m_recordedAudio.open(epoch, m_session.services->sounds);
+    m_recordedAudio.open(epoch, m_session.services().sounds);
     m_audio.recordTo(&m_recordedAudio);
     return true;
 }
@@ -70,7 +71,7 @@ void PlayOutputJournal::serviceRecordedAudio(f32 seconds) {
 
 void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
                                             PlayOutcome outcome) {
-    if (!m_session.open || m_session.world == nullptr || outcome != PlayOutcome::Running) {
+    if (!m_session.isOpen() || m_session.world() == nullptr || outcome != PlayOutcome::Running) {
         return;
     }
     std::vector<Vec3> listeners;
@@ -92,14 +93,14 @@ void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
         }
     }
     const auto frame = CameraFrame::of(m_cameras.presentedCamera());
-    const auto* level = m_session.world->level();
+    const auto* level = m_session.world()->level();
     m_audio.gatherLoops(
         listeners, {frame.position, frame.right}, level != nullptr ? level->soundVolume : 1.0f,
-        m_session.sim.switchCutscene.active() || m_travel.ceremonies.promotion().active() ||
+        m_session.switchCutscene().active() || m_travel.ceremonies.promotion().active() ||
             m_travel.relicCeremonyOn(),
-        &m_session.world->scene(),
-        m_session.sim.leaving ? std::nullopt : m_travel.portals.flamePosition(visitors), hourglass);
-    TriggerCues::gatherAudio(*m_session.world, m_audio);
+        &m_session.world()->scene(),
+        m_session.leaving() ? std::nullopt : m_travel.portals.flamePosition(visitors), hourglass);
+    TriggerCues::gatherAudio(*m_session.world(), m_audio);
     m_combat.bossSequence.gatherAudio();
     m_combat.attacks.gatherLoops();
     m_combat.opponents.gatherLoops();
@@ -119,7 +120,7 @@ void playRecords::UnlockClassesCommand::execute(const PlaySceneLinks& links) con
 
 void PlayOutputJournal::emitOutput(OutputPayload payload) {
     if (m_outputFrame == nullptr) {
-        std::visit([this](const auto& command) { command.execute(m_session.links); }, payload);
+        std::visit([this](const auto& command) { command.execute(m_session.links()); }, payload);
         return;
     }
     OutputLedger::Event event{{}, OutputLedger::Policy::OneShot, payload, {}};
@@ -147,22 +148,22 @@ void PlayOutputJournal::emitOutput(OutputPayload payload) {
 }
 
 bool PlayOutputJournal::dispatchOutput(const OutputLedger::Action& action) const {
-    if (!m_session.open || !action.event.id.valid() || action.event.loop) {
+    if (!m_session.isOpen() || !action.event.id.valid() || action.event.loop) {
         return false;
     }
     if (const auto* rumble = std::get_if<RumbleCommand>(&action.event.payload)) {
         if (action.kind != OutputLedger::ActionKind::Present ||
             action.event.policy != OutputLedger::Policy::OneShot || rumble->player < 0 ||
-            rumble->player >= PlaySessionState::kPlayerCount) {
+            rumble->player >= PlaySessionContext::kPlayerCount) {
             return false;
         }
-        rumble->execute(m_session.links);
+        rumble->execute(m_session.links());
     } else if (const auto* unlock = std::get_if<UnlockClassesCommand>(&action.event.payload)) {
         if (action.kind != OutputLedger::ActionKind::Commit ||
             action.event.policy != OutputLedger::Policy::Confirmed) {
             return false;
         }
-        unlock->execute(m_session.links);
+        unlock->execute(m_session.links());
     }
     return true;
 }
@@ -176,13 +177,13 @@ void PlayOutputJournal::updateAmbience() {
         }
     }
     const CameraFrame frame = CameraFrame::of(m_cameras.presentedCamera());
-    const LevelInfo* level = m_session.world->level();
+    const LevelInfo* level = m_session.world()->level();
     m_audio.updateAmbience(listeners, AmbientEar{frame.position, frame.right},
                            level != nullptr ? level->soundVolume : 1.0f,
-                           m_session.sim.switchCutscene.active() ||
+                           m_session.switchCutscene().active() ||
                                m_travel.ceremonies.promotion().active() ||
                                m_travel.relicCeremonyOn(),
-                           &m_session.world->scene());
+                           &m_session.world()->scene());
     std::optional<Vec3> hourglass;
     for (const auto& runtime : m_party.players) {
         if (!runtime.departed && runtime.life == PlayerLife::Standing &&
@@ -193,16 +194,16 @@ void PlayOutputJournal::updateAmbience() {
         }
     }
     m_audio.updateHourglass(hourglass, {frame.position, frame.right});
-    m_audio.updateMusicAreas(listeners, &m_session.world->scene());
+    m_audio.updateMusicAreas(listeners, &m_session.world()->scene());
 }
 
 void PlayOutputJournal::offerSoundtracks() {
     std::vector<LevelSoundscape::Soundtrack> tracks;
-    LevelSoundtracks* offered = m_session.links.soundtracks;
+    LevelSoundtracks* offered = m_session.links().soundtracks;
 
-    if (offered != nullptr && m_session.world != nullptr &&
-        m_session.world->imported() == nullptr && !m_session.world->ref().name.empty()) {
-        const std::string& level = m_session.world->ref().name;
+    if (offered != nullptr && m_session.world() != nullptr &&
+        m_session.world()->imported() == nullptr && !m_session.world()->ref().name.empty()) {
+        const std::string& level = m_session.world()->ref().name;
         for (SoundtrackOffer& offer : offered->offers(level)) {
             if (!offer.usable()) {
                 continue;
@@ -217,8 +218,8 @@ void PlayOutputJournal::offerSoundtracks() {
 
 void PlayOutputJournal::settleSoundtrack(bool force) {
     const std::string_view asked =
-        m_session.services->config != nullptr
-            ? m_session.services->config->audio.soundtrackFor(kDarkLegacySoundtrack)
+        m_session.services().config != nullptr
+            ? m_session.services().config->audio.soundtrackFor(kDarkLegacySoundtrack)
             : kDarkLegacySoundtrack;
     if (!force && asked == m_soundtrack) {
         return;

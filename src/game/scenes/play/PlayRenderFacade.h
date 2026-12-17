@@ -12,13 +12,13 @@
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
 class PlayRenderFacade {
 public:
-    PlayRenderFacade(PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
+    PlayRenderFacade(PlaySessionContext& sessionRef, PlayPartyFacade& partyRef,
                      PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
                      PlayTravelState& travelRef, PlayCameraChain& camerasRef,
                      PlayHudFacade& hudLayerRef, PlayConsoleFacade& consoleRef)
@@ -37,7 +37,7 @@ public:
     ScenePicking picking;
 
 private:
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

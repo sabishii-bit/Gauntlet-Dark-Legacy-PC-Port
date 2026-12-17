@@ -28,7 +28,7 @@ void PlayMotionAdapter::launchWeapon(usize index, const Vec3& direction, f32 sca
 }
 
 std::optional<Vec3> PlayMotionAdapter::assistedAim(usize index, const Vec3& direction) const {
-    if (m_session.services->config != nullptr && !m_session.services->config->combat.autoAim) {
+    if (m_session.services().config != nullptr && !m_session.services().config->combat.autoAim) {
         return std::nullopt;
     }
 
@@ -39,10 +39,10 @@ std::optional<Vec3> PlayMotionAdapter::assistedAim(usize index, const Vec3& dire
 std::vector<CameraSubject> PlayMotionAdapter::advancePartyMotion(s32 ticks, f32 seconds,
                                                                  const SessionInputs::Frame& inputs,
                                                                  bool held) {
-    m_session.sim.movementUpdated = !held;
+    m_session.recordMotion(!held);
     std::vector<PlayerActor> importedBefore;
     std::vector<bool> importedCaptured;
-    if (m_session.world->imported()) {
+    if (m_session.world()->imported()) {
         importedBefore.reserve(m_party.players.size());
         importedCaptured.reserve(m_party.players.size());
         for (const auto& player : m_party.players) {
@@ -50,12 +50,12 @@ std::vector<CameraSubject> PlayMotionAdapter::advancePartyMotion(s32 ticks, f32 
             importedCaptured.push_back(player.capture.active());
         }
     }
-    const f32 sharedYaw = m_session.world->imported() ? m_cameras.simulationCamera().yaw
-                          : m_cameras.bossCameraOn()  ? m_session.sim.bossCamera.yaw()
-                                                      : m_cameras.sharedCamera().yaw();
+    const f32 sharedYaw = m_session.world()->imported() ? m_cameras.simulationCamera().yaw
+                          : m_cameras.bossCameraOn()    ? m_session.bossCamera().yaw()
+                                                        : m_cameras.sharedCamera().yaw();
     const std::vector<f32> yaws = m_cameras.movementYaws(sharedYaw);
     std::vector<CameraSubject> subjects = stepParty(inputs, held, yaws, ticks, seconds);
-    if (auto* imported = m_session.world->imported()) {
+    if (auto* imported = m_session.world()->imported()) {
         for (usize i = 0; i < m_party.players.size(); ++i) {
             auto& player = m_party.players[i];
             if (player.departed || player.life != PlayerLife::Standing || player.ghost ||
@@ -73,7 +73,7 @@ std::vector<CameraSubject> PlayMotionAdapter::advancePartyMotion(s32 ticks, f32 
             if (glm::distance(corrected, actor.position()) > .00001f ||
                 !std::isfinite(corrected.x) || !std::isfinite(corrected.y) ||
                 !std::isfinite(corrected.z)) {
-                SceneryStepAdapter::apply(actor, importedBefore[i], m_session.world->collision(),
+                SceneryStepAdapter::apply(actor, importedBefore[i], m_session.world()->collision(),
                                           corrected, seconds);
             }
             subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
@@ -103,7 +103,7 @@ std::vector<CameraSubject> PlayMotionAdapter::stepParty(std::span<const PlayInpu
                                                         bool held, std::span<const f32> yaws,
                                                         s32 ticks, f32 seconds) {
     return PartyMotion::step(m_party.players, inputs, held, yaws, ticks, seconds,
-                             m_session.world->collision(), *this);
+                             m_session.world()->collision(), *this);
 }
 
 void PlayMotionAdapter::perform(usize i, PartyMotion::Action action) {
@@ -151,7 +151,7 @@ void PlayMotionAdapter::perform(usize i, PartyMotion::Action action) {
     case PartyMotion::Action::SecondFoot: {
         const auto& actor = m_party.players[i].actor;
         const auto water =
-            m_session.world->collision().liquidAt(actor.position(), actor.height(), 0);
+            m_session.world()->collision().liquidAt(actor.position(), actor.height(), 0);
         m_audio.playFootstep(
             action == PartyMotion::Action::SecondFoot,
             LevelSoundscape::footingOf(m_party.players[i].floor.flags,
@@ -171,11 +171,11 @@ void PlayMotionAdapter::perform(usize i, PartyMotion::Action action) {
 
         m_party.players[i].mikey.clear();
         m_party.players[i].mikeyFigure.reset();
-        if (m_session.device != nullptr) {
-            PartyPickups::dropKeys(*m_session.device, *m_session.world, m_party.players[i]);
+        if (m_session.device() != nullptr) {
+            PartyPickups::dropKeys(*m_session.device(), *m_session.world(), m_party.players[i]);
         }
 
-        m_party.players[i].towerPrompt = !m_session.world->isTower();
+        m_party.players[i].towerPrompt = !m_session.world()->isTower();
         break;
     }
 }
@@ -196,7 +196,7 @@ void PlayMotionAdapter::updateTransporters(s32 ticks, f32 seconds, bool held) {
         if (transport.active()) {
             if (auto destination = transport.update(ticks)) {
                 if (const auto floor =
-                        m_session.world->collision().floorAt(*destination, 4.0f, 10.0f)) {
+                        m_session.world()->collision().floorAt(*destination, 4.0f, 10.0f)) {
                     destination->y = floor->y + PlayerActor::kFootClearance;
                     actor.place(*destination);
                     m_hudLayer.postHelp(HelpMessages::kTransporter, i);
@@ -214,10 +214,10 @@ void PlayMotionAdapter::updateTransporters(s32 ticks, f32 seconds, bool held) {
             continue;
         }
         if (const auto destination = m_travel.transporters.landing(
-                *source, actor.radius(), m_session.world->collision(), m_cameras.cameraFor(actor),
+                *source, actor.radius(), m_session.world()->collision(), m_cameras.cameraFor(actor),
                 PlayCameraChain::cameraView());
             destination && transport.begin(*destination)) {
-            const auto sound = LevelTransporters::soundForRealm(m_session.world->ref().realmId);
+            const auto sound = LevelTransporters::soundForRealm(m_session.world()->ref().realmId);
             if (!sound.empty()) {
                 const auto audioScope =
                     m_audio.soundScope({43, 0, 1, static_cast<u8>(actor.player())}, 1);
@@ -231,7 +231,7 @@ void PlayMotionAdapter::stepSelector(usize i, const SelectorInput& input, s32 el
     const auto audioScope =
         m_audio.soundScope({32, 0, 1, static_cast<u8>(m_party.players[i].actor.player())}, 1);
     m_hudLayer.hud.stepSelector(m_party.players[i].actor, input, elapsed, m_audio,
-                                m_session.world->ref().isSecret());
+                                m_session.world()->ref().isSecret());
 }
 
 void PlayMotionAdapter::advanceTurbo(usize i, s32 elapsed, f32 duration) {
@@ -272,7 +272,7 @@ PlayerDeed PlayMotionAdapter::attackDeed(usize i, bool strong, bool moved,
 }
 
 PlayerDeed PlayMotionAdapter::automaticMeleeDeed(usize i, const Vec3& facing) const {
-    if (m_session.services->config == nullptr || !m_session.services->config->combat.autoMelee) {
+    if (m_session.services().config == nullptr || !m_session.services().config->combat.autoMelee) {
         return PlayerDeed::None;
     }
     return m_combat.attacks.automaticMeleeDeed(m_party.players[i].actor,
@@ -295,7 +295,7 @@ std::optional<Vec3> PlayMotionAdapter::grabDeath(usize i, s32 ticks, bool allowe
 }
 
 bool PlayMotionAdapter::chainsHeldMelee() const {
-    return m_session.services->config != nullptr && m_session.services->config->combat.autoMelee;
+    return m_session.services().config != nullptr && m_session.services().config->combat.autoMelee;
 }
 
 Vec3 PlayMotionAdapter::itemStep(usize i, const Vec3& from, const Vec3& to) const {
@@ -314,7 +314,7 @@ CreatureStep PlayMotionAdapter::resolveMovement(usize i, const Vec3& from, const
 }
 
 std::optional<Vec3> PlayMotionAdapter::startPoint() const {
-    if (const WorldLocator* start = m_session.world->startPoint(0)) {
+    if (const WorldLocator* start = m_session.world()->startPoint(0)) {
         return start->position;
     }
     return std::nullopt;
@@ -356,12 +356,13 @@ PartyMotion::Restraint PlayMotionAdapter::restraint(usize i) const {
 }
 
 bool PlayMotionAdapter::autoAttacks(usize i) const {
-    return m_session.services->config != nullptr && m_session.services->config->combat.autoMelee &&
+    return m_session.services().config != nullptr &&
+           m_session.services().config->combat.autoMelee &&
            m_party.players[i].actor.save().autoAttack;
 }
 
 bool PlayMotionAdapter::riteRestrains() const {
-    const ImportedLevel* imported = m_session.world->imported();
+    const ImportedLevel* imported = m_session.world()->imported();
     return imported == nullptr || imported->legendRiteRestrainsParty();
 }
 }

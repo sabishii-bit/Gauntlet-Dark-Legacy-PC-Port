@@ -20,8 +20,8 @@ TEST_CASE("Only a confirmed unlock command reaches the receiver", "[play-parts]"
     };
     Unlocks unlocks;
     test::PlayFixture stage;
-    stage.session.links.unlocks = &unlocks;
-    stage.session.open = true;
+    stage.session.bindServices(GameServices::none(), {.unlocks = &unlocks});
+    stage.session.markOpen();
     using Ledger = PlayOutputJournal::OutputLedger;
     const auto recorded = stage.output.record(1, 1, {}, [&](auto&) {
         stage.output.emitOutput(PlayOutputJournal::UnlockClassesCommand{8});

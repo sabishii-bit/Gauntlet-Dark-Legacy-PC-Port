@@ -64,7 +64,7 @@ const auto& PlayRewindFacade::sceneOwners() {
 
     static constexpr auto kOwners = local::parts(
         local::sample("world",
-                      local::child([](auto& scene) -> auto& { return *scene.m_session.world; },
+                      local::child([](auto& scene) -> auto& { return *scene.m_session.world(); },
                                    &Data::world)),
         local::sample("fixtures",
                       local::child([](auto& scene) -> auto& { return scene.m_combat.fixtures; },
@@ -174,9 +174,9 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
     }
     measured("control", [&] {
         digest.string("PlayScene.native.11");
-        digest.value(m_session.world->ref());
+        digest.value(m_session.world()->ref());
         digest.value(m_session.simulationTickRate());
-        digest.value(data ? data->state : m_session.sim);
+        m_session.appendDigest(digest, data ? &data->state : nullptr);
         return digest.good();
     });
     if (!measured("players", [&] {
@@ -234,7 +234,7 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
 }
 
 bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
-    if (!m_session.open || m_session.world == nullptr) {
+    if (!m_session.isOpen() || m_session.world() == nullptr) {
         saved.m_data.reset();
         return false;
     }
@@ -243,9 +243,9 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
     }
     auto& data = *saved.m_data;
     data.owner = nullptr;
-    data.worldOwner = m_session.world;
-    data.generation = m_session.openGeneration;
-    data.state = m_session.sim;
+    data.worldOwner = m_session.world();
+    data.generation = m_session.generation();
+    m_session.saveControl(data.state);
     data.players.resize(m_party.players.size());
     for (usize i = 0; i < m_party.players.size(); ++i) {
         const auto& live = m_party.players[i];
@@ -280,9 +280,9 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
 }
 
 bool PlayRewindFacade::canRestoreLocal(const LocalSnapshot& saved) const {
-    if (!m_session.open || !saved.m_data || saved.m_data->owner != this ||
-        saved.m_data->worldOwner != m_session.world ||
-        saved.m_data->generation != m_session.openGeneration ||
+    if (!m_session.isOpen() || !saved.m_data || saved.m_data->owner != this ||
+        saved.m_data->worldOwner != m_session.world() ||
+        saved.m_data->generation != m_session.generation() ||
         saved.m_data->players.size() != m_party.players.size()) {
         return false;
     }
@@ -300,10 +300,10 @@ bool PlayRewindFacade::canRestoreLocal(const LocalSnapshot& saved) const {
 }
 
 bool PlayRewindFacade::matchesLocalControl(const LocalSnapshot& saved) const {
-    return m_session.open && m_session.world != nullptr && saved.m_data &&
-           saved.m_data->owner == this && saved.m_data->worldOwner == m_session.world &&
-           saved.m_data->generation == m_session.openGeneration &&
-           m_session.sim == saved.m_data->state;
+    return m_session.isOpen() && m_session.world() != nullptr && saved.m_data &&
+           saved.m_data->owner == this && saved.m_data->worldOwner == m_session.world() &&
+           saved.m_data->generation == m_session.generation() &&
+           m_session.matches(saved.m_data->state);
 }
 
 bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
@@ -314,7 +314,7 @@ bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
     local::restore(*this, sceneOwners(), data, local::noValues());
     m_travel.ceremonies.restoreVoices(data.relicSpeech, data.promotionSpeech, data.relicCue,
                                       data.promotionCue);
-    m_session.sim = data.state;
+    m_session.restoreControl(data.state);
     for (usize i = 0; i < m_party.players.size(); ++i) {
         const auto& player = data.players[i];
         auto& live = m_party.players[i];
@@ -346,8 +346,8 @@ bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
 }
 
 bool PlayRewindFacade::nativePresentationReady() const {
-    if (!m_session.open || m_session.world == nullptr || !m_dialogue.messages.nativeReady() ||
-        (m_session.world->isTower() &&
+    if (!m_session.isOpen() || m_session.world() == nullptr || !m_dialogue.messages.nativeReady() ||
+        (m_session.world()->isTower() &&
          !m_dialogue.sumnerVisit.nativeReady(m_dialogue.messages.text()))) {
         return false;
     }
@@ -359,30 +359,30 @@ bool PlayRewindFacade::nativePresentationReady() const {
 
 bool PlayRewindFacade::registerNativeDigestResources() {
     auto& resources = m_nativeDigestResources;
-    if (!resources.good() || m_session.world == nullptr || m_session.device == nullptr ||
-        !resources.registerBuiltinTexture(m_session.device->whiteTexture(), "opaque-white")) {
+    if (!resources.good() || m_session.world() == nullptr || m_session.device() == nullptr ||
+        !resources.registerBuiltinTexture(m_session.device()->whiteTexture(), "opaque-white")) {
         return false;
     }
     const auto archive = [&](const ItemArchive& source, std::string_view key) {
         return !source.loaded() || resources.registerArchive(source, key);
     };
-    const auto stage = std::format("stage/{}", m_session.world->ref().name);
+    const auto stage = std::format("stage/{}", m_session.world()->ref().name);
     usize slot = 0;
-    for (const auto* source : m_session.world->itemScope().archives()) {
+    for (const auto* source : m_session.world()->itemScope().archives()) {
         if (!archive(*source, std::format("{}/items/{}", stage, slot++))) {
             return false;
         }
     }
-    if (!archive(m_session.world->powerups(), "powerups") ||
+    if (!archive(m_session.world()->powerups(), "powerups") ||
         !archive(m_combat.weapons, "weapons") ||
         !resources.registerTextures(m_staticTextures, "static") ||
-        (!m_session.world->realmItems().loaded() &&
-         !resources.registerTextures(m_session.world->realmItems().textures,
+        (!m_session.world()->realmItems().loaded() &&
+         !resources.registerTextures(m_session.world()->realmItems().textures,
                                      stage + "/empty-realm")) ||
-        !resources.registerTextures(m_session.world->textures(), stage + "/textures") ||
-        !resources.registerCollision(m_session.world->collision(), stage) ||
-        !resources.registerLayout(m_session.world->layout(), stage) ||
-        !resources.registerHazards(m_session.world->hazards(), stage)) {
+        !resources.registerTextures(m_session.world()->textures(), stage + "/textures") ||
+        !resources.registerCollision(m_session.world()->collision(), stage) ||
+        !resources.registerLayout(m_session.world()->layout(), stage) ||
+        !resources.registerHazards(m_session.world()->hazards(), stage)) {
         return false;
     }
     if (!m_combat.opponents.enemies().registerNativeResources(resources, stage + "/swarm")) {
@@ -411,7 +411,7 @@ bool PlayRewindFacade::registerNativeDigestResources() {
            m_combat.opponents.bosses().registerNativeResources(resources, stage + "/bosses") &&
            m_combat.opponents.generators().registerNativeResources(resources) &&
            m_combat.opponents.statues().registerNativeResources(resources) &&
-           m_session.world->registerNativeResources(resources) &&
+           m_session.world()->registerNativeResources(resources) &&
            m_combat.fixtures.registerNativeResources(resources) &&
            m_combat.arsenal.registerNativeResources(resources) &&
            m_travel.portals.registerNativeResources(resources) &&
@@ -424,7 +424,7 @@ PlayRewindFacade::nativeAgreementDigest(NativeDigestProfile* profile) {
     if (profile) {
         profile->samples.clear();
     }
-    if (!m_session.open || m_session.world == nullptr) {
+    if (!m_session.isOpen() || m_session.world() == nullptr) {
         return std::nullopt;
     }
     bool registered = false;

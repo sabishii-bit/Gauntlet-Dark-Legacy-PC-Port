@@ -12,74 +12,74 @@
 
 namespace gdl::game {
 PartyPickups::Services PlayPickupMediator::pickupServices() {
-    return {.world = *m_session.world,
+    return {.world = *m_session.world(),
             .fixtures = m_combat.fixtures,
             .presentation = *this,
             .audio = m_audio,
             .classes = m_party.classes,
-            .sounds = m_session.services->sounds,
+            .sounds = m_session.services().sounds,
             .help = [this](s32 id, usize index) { return m_hudLayer.postHelp(id, index); },
             .openMessage = [this](std::string_view name,
                                   usize page) { return m_dialogue.openMessage(name, page); },
             .challengeCoin = [this](usize item) { collectChallengeCoin(item); },
-            .autoActivateItems = m_session.services->config == nullptr ||
-                                 m_session.services->config->combat.autoActivateItems};
+            .autoActivateItems = m_session.services().config == nullptr ||
+                                 m_session.services().config->combat.autoActivateItems};
 }
 
 void PlayPickupMediator::beginChallenge() {
-    if (!m_session.world->ref().isSecret()) {
+    if (!m_session.world()->ref().isSecret()) {
         return;
     }
     PlayerPowerups::restrictToChallenge(m_party.players);
-    if (m_session.services->levels == nullptr) {
+    if (m_session.services().levels == nullptr) {
         return;
     }
     s32 index = -1;
-    for (const auto& realm : m_session.services->levels->realms()) {
+    for (const auto& realm : m_session.services().levels->realms()) {
         if (realm.id == LevelRef::kSecretRealm) {
-            const auto found = std::ranges::find(realm.levels, m_session.world->ref().name);
+            const auto found = std::ranges::find(realm.levels, m_session.world()->ref().name);
             if (found != realm.levels.end()) {
                 index = static_cast<s32>(found - realm.levels.begin());
             }
         }
     }
     std::vector<usize> coins;
-    const auto& items = m_session.world->placedItems();
+    const auto& items = m_session.world()->placedItems();
     for (usize i = 0; i < items.size(); ++i) {
         const auto& item = items.item(i);
         if (item.visible && !item.taken && item.subtype == static_cast<s32>(ItemKind::Gold)) {
             coins.push_back(i);
         }
     }
-    const auto* level = m_session.world->level();
+    const auto* level = m_session.world()->level();
     if (level == nullptr || (level->flags & LevelInfo::kTimed) == 0 ||
-        !m_session.sim.challenge.begin(index, level->timeLimit, coins)) {
+        !m_session.challenge().begin(index, level->timeLimit, coins)) {
         log::warn("Secret challenge {} has no time limit; refresh WDATA with gdlunpack",
-                  m_session.world->ref().name);
+                  m_session.world()->ref().name);
         return;
     }
 
-    m_audio.borrowBank(m_session.services->unpackedRoot / "audio/SELECT");
-    m_hudLayer.challengeHud.bind(*m_session.device, m_session.world->powerups());
-    m_hudLayer.darkLegacyHud.setCountTextures(&m_session.world->items().textures);
+    m_audio.borrowBank(m_session.services().unpackedRoot / "audio/SELECT");
+    m_hudLayer.challengeHud.bind(*m_session.device(), m_session.world()->powerups());
+    m_hudLayer.darkLegacyHud.setCountTextures(&m_session.world()->items().textures);
 }
 
 void PlayPickupMediator::collectChallengeCoin(usize item) {
-    const usize before = m_session.sim.challenge.coinsLeft();
-    const bool won = m_session.sim.challenge.collect(item);
-    if (before == m_session.sim.challenge.coinsLeft()) {
+    const usize before = m_session.challenge().coinsLeft();
+    const bool won = m_session.challenge().collect(item);
+    if (before == m_session.challenge().coinsLeft()) {
         return;
     }
-    const std::string icon = PickupHud::challengeCoinIcon(m_session.sim.challenge.rewardClass());
+    const std::string icon = PickupHud::challengeCoinIcon(m_session.challenge().rewardClass());
     for (auto& player : m_party.players) {
         if (player.life == PlayerLife::Standing) {
             m_hudLayer.hud.pickups().showCount(
                 player.actor.player(), icon,
-                static_cast<s32>(m_session.sim.challenge.totalCoins() -
-                                 m_session.sim.challenge.coinsLeft()),
-                static_cast<s32>(m_session.sim.challenge.totalCoins()));
+                static_cast<s32>(m_session.challenge().totalCoins() -
+                                 m_session.challenge().coinsLeft()),
+                static_cast<s32>(m_session.challenge().totalCoins()));
             if (won) {
-                player.actor.save().classUnlock |= m_session.sim.challenge.rewardMask();
+                player.actor.save().classUnlock |= m_session.challenge().rewardMask();
             }
         }
     }
@@ -87,16 +87,16 @@ void PlayPickupMediator::collectChallengeCoin(usize item) {
         return;
     }
     m_output.emitOutput(
-        PlayOutputJournal::UnlockClassesCommand{m_session.sim.challenge.rewardMask()});
+        PlayOutputJournal::UnlockClassesCommand{m_session.challenge().rewardMask()});
     m_dialogue.openMessage("ALLCOINS", 0);
     m_audio.speakOverScroll("S_SECRETCHAR");
 }
 
 bool PlayPickupMediator::updateChallenge(f32 seconds) {
-    if (m_session.world->ref().isSecret()) {
+    if (m_session.world()->ref().isSecret()) {
         PlayerPowerups::restrictToChallenge(m_party.players);
     }
-    for (const s32 second : m_session.sim.challenge.step(seconds)) {
+    for (const s32 second : m_session.challenge().step(seconds)) {
         if (second == 0) {
             m_audio.playNamed("S_SECRETCLOCKEN");
         } else {
@@ -111,11 +111,11 @@ bool PlayPickupMediator::updateChallenge(f32 seconds) {
         }
     }
     m_hudLayer.challengeHud.step(seconds);
-    return m_session.sim.challenge.state() == SecretChallenge::State::Returning;
+    return m_session.challenge().state() == SecretChallenge::State::Returning;
 }
 
 void PlayPickupMediator::resumeFromChallenge(std::span<const PartyMember> party) {
-    m_session.sim.consoleTravel.reset();
+    m_session.clearRequest();
     usize standing = 0;
     for (auto& runtime : m_party.players) {
         const auto member = std::ranges::find(party, runtime.actor.player(), &PartyMember::player);
@@ -131,15 +131,15 @@ void PlayPickupMediator::resumeFromChallenge(std::span<const PartyMember> party)
         }
         if (runtime.life == PlayerLife::Standing) {
             runtime.actor.place(
-                m_session.sim.secretReturnPosition +
+                m_session.secretReturnPosition() +
                 Vec3{static_cast<f32>(standing++) * PartyMotion::kStartSpacing, 0, 0});
-            runtime.actor.settle(m_session.world->collision());
+            runtime.actor.settle(m_session.world()->collision());
         }
     }
-    m_audio.startMusic(m_session.services->assets, m_session.world->level() != nullptr
-                                                       ? m_session.world->level()->musicVolume
-                                                       : 1.0f);
-    m_session.sim.secretTravel = false;
+    m_audio.startMusic(m_session.services().assets, m_session.world()->level() != nullptr
+                                                        ? m_session.world()->level()->musicVolume
+                                                        : 1.0f);
+    m_session.resumeLevel();
 }
 
 void PlayPickupMediator::addCard(s32 seat, std::string_view texture) {

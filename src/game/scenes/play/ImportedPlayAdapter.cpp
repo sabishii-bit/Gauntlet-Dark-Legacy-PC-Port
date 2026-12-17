@@ -7,8 +7,8 @@
 
 namespace gdl::game {
 void ImportedPlayAdapter::suspendForImportedLevel(bool preserveImportedSpeech) {
-    if (!preserveImportedSpeech && m_session.world && m_session.world->imported()) {
-        m_session.world->imported()->stopSounds();
+    if (!preserveImportedSpeech && m_session.world() && m_session.world()->imported()) {
+        m_session.world()->imported()->stopSounds();
     }
 
     m_output.endRecordedAudio();
@@ -18,23 +18,22 @@ void ImportedPlayAdapter::suspendForImportedLevel(bool preserveImportedSpeech) {
 }
 
 void ImportedPlayAdapter::resumeAfterImportedLevel() {
-    if (!m_session.open || m_session.world == nullptr) {
+    if (!m_session.isOpen() || m_session.world() == nullptr) {
         return;
     }
-    m_audio.startMusic(m_session.services->assets, m_session.world->level() != nullptr
-                                                       ? m_session.world->level()->musicVolume
-                                                       : 1.0f);
+    m_audio.startMusic(m_session.services().assets, m_session.world()->level() != nullptr
+                                                        ? m_session.world()->level()->musicVolume
+                                                        : 1.0f);
     m_audio.releaseSounds();
 }
 
 bool ImportedPlayAdapter::recoverImportedDeparture() {
-    auto* imported = m_session.world ? m_session.world->imported() : nullptr;
-    if (!m_session.open || !m_session.sim.leaving || !imported || !imported->cancelDeparture()) {
+    auto* imported = m_session.world() ? m_session.world()->imported() : nullptr;
+    if (!m_session.isOpen() || !m_session.leaving() || !imported || !imported->cancelDeparture()) {
         return false;
     }
 
-    m_session.sim.leaving = false;
-    m_session.sim.destination = {};
+    m_session.cancelDeparture();
     m_travel.transition.clearAway();
     resumeAfterImportedLevel();
     return true;
@@ -42,7 +41,7 @@ bool ImportedPlayAdapter::recoverImportedDeparture() {
 
 void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSubject>& subjects,
                                                const SessionInputs::Frame& inputs) {
-    auto* imported = m_session.world->imported();
+    auto* imported = m_session.world()->imported();
     if (imported == nullptr) {
         return;
     }
@@ -70,8 +69,8 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
     }
     imported->interactionButtons(interactionButtons);
     imported->updateParty(standing, seconds,
-                          m_session.services->config == nullptr ||
-                              m_session.services->config->combat.autoActivateItems);
+                          m_session.services().config == nullptr ||
+                              m_session.services().config->combat.autoActivateItems);
     m_dialogue.openImportedDialogue();
     imported->affectArea(
         [&](const Vec3& position, f32 radius, f32 damage, u32 flags, std::vector<s32>& opponents) {
@@ -84,11 +83,11 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
         const auto& actor = m_party.players[i].actor;
         subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
     }
-    if (imported->travelRequested() && !m_session.sim.leaving) {
-        m_session.sim.destination = {};
-        m_session.sim.leaving = true;
+    if (imported->travelRequested() && !m_session.leaving()) {
+        m_session.planDestination({});
+        m_session.depart();
         if (!imported->departure()) {
-            m_travel.departure.begin(*m_session.device, m_combat.weapons.textures);
+            m_travel.departure.begin(*m_session.device(), m_combat.weapons.textures);
         }
         const auto native = imported->departure();
         if (!native || native->transportSound) {
@@ -98,7 +97,7 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
 }
 
 void ImportedPlayAdapter::holdImportedParty() {
-    auto* imported = m_session.world->imported();
+    auto* imported = m_session.world()->imported();
     if (imported == nullptr) {
         return;
     }
@@ -133,21 +132,21 @@ void ImportedPlayAdapter::presentImportedPickups(ImportedLevel& imported) {
         });
         if (recipient != m_party.players.end()) {
             if (!receipt.scrollPages.empty()) {
-                if (receipt.scrollKeys && m_session.services->strings) {
+                if (receipt.scrollKeys && m_session.services().strings) {
                     std::vector<std::string> pages;
                     pages.reserve(receipt.scrollPages.size());
                     for (const auto& key : receipt.scrollPages) {
-                        pages.emplace_back(m_session.services->strings->get(key));
+                        pages.emplace_back(m_session.services().strings->get(key));
                     }
-                    m_dialogue.messages.openImported(*m_session.device, pages,
-                                                     m_session.services->strings);
+                    m_dialogue.messages.openImported(*m_session.device(), pages,
+                                                     m_session.services().strings);
                 } else if (!receipt.scrollKeys) {
-                    m_dialogue.messages.openImported(*m_session.device, receipt.scrollPages,
-                                                     m_session.services->strings);
+                    m_dialogue.messages.openImported(*m_session.device(), receipt.scrollPages,
+                                                     m_session.services().strings);
                 }
             }
 
-            m_session.sim.pickups.presentTaken(
+            m_session.pickups().presentTaken(
                 receipt.offer, receipt.taking, receipt.name,
                 static_cast<usize>(recipient - m_party.players.begin()), m_party.players,
                 m_loot.pickupServices());

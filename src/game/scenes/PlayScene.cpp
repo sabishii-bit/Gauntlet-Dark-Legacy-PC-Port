@@ -22,15 +22,15 @@ PlayOutcome PlayScene::update(f64 deltaSeconds, const Inputs& inputs) {
 }
 
 void PlayScene::settlePresentation() {
-    if (!m_stage->m_session.open) {
+    if (!m_stage->m_session.isOpen()) {
         return;
     }
     m_stage->m_output.settleSoundtrack(false);
 
     const std::string_view look = m_stage->m_hudLayer.configuredHudStyle();
     if (m_stage->m_hudLayer.hudStyle.unsettled(look)) {
-        m_stage->m_session.device->waitIdle();
-        m_stage->m_hudLayer.hudStyle.settle(look, *m_stage->m_session.device,
+        m_stage->m_session.device()->waitIdle();
+        m_stage->m_hudLayer.hudStyle.settle(look, *m_stage->m_session.device(),
                                             m_stage->m_hudLayer.darkLegacyHud,
                                             m_stage->m_hudLayer.hudMembers());
     }
@@ -41,7 +41,7 @@ PlayScene::LocalStep PlayScene::step(f64 deltaSeconds, const Inputs& inputs,
     if (m_stage->m_audio.recordingSounds()) {
         throw std::logic_error("Recorded scene audio requires explicit tick and output ownership");
     }
-    if (m_stage->m_session.open) {
+    if (m_stage->m_session.isOpen()) {
         settlePresentation();
         for (s32 seat = 0; seat < kPlayerCount; ++seat) {
             m_stage->m_hudLayer.browseHud(seat, inputs[static_cast<usize>(seat)].selector);
@@ -49,14 +49,14 @@ PlayScene::LocalStep PlayScene::step(f64 deltaSeconds, const Inputs& inputs,
     }
 
     auto recorded = advanceStep(1, 1, deltaSeconds, inputs, actions, ConsolePlay::Offline);
-    if (m_stage->m_session.world && m_stage->m_session.services->sounds &&
-        m_stage->m_session.world->imported()) {
+    if (m_stage->m_session.world() && m_stage->m_session.services().sounds &&
+        m_stage->m_session.world()->imported()) {
         const Vec3 listener = m_stage->m_party.players.empty()
                                   ? m_stage->m_cameras.simulationCamera().position
                                   : m_stage->m_party.players.front().actor.position();
-        m_stage->m_session.world->imported()->playSounds(*m_stage->m_session.services->sounds,
-                                                         listener);
-        if (const auto duck = m_stage->m_session.world->imported()->ambientMusicDuck()) {
+        m_stage->m_session.world()->imported()->playSounds(*m_stage->m_session.services().sounds,
+                                                           listener);
+        if (const auto duck = m_stage->m_session.world()->imported()->ambientMusicDuck()) {
             m_stage->m_audio.duckAmbientMusic(duck->seconds, duck->scale);
         }
     }
@@ -85,7 +85,7 @@ PlayScene::RecordedStep PlayScene::advanceStep(u64 epoch, u64 tick, f64 deltaSec
                                m_stage->m_console, m_stage->m_cameras, m_stage->m_encounter, play);
             result.consoleReplies.push_back({action.seat, stage.apply(action)});
         }
-        if (m_stage->m_session.sim.consoleTravel) {
+        if (m_stage->m_session.consoleTravel()) {
             result.outcome = PlayOutcome::Travel;
         } else {
             m_stage->m_console.advanceConsoleFlight(deltaSeconds, inputs);
@@ -97,7 +97,7 @@ PlayScene::RecordedStep PlayScene::advanceStep(u64 epoch, u64 tick, f64 deltaSec
             }
             result.outcome = m_stage->m_tick.advanceNative(deltaSeconds, gameplayInputs);
         }
-        if (m_stage->m_session.open) {
+        if (m_stage->m_session.isOpen()) {
             m_stage->m_encounter.holdHealthToLimit();
 
             m_stage->m_rendering.gatherLights();
@@ -116,11 +116,11 @@ void PlayScene::close() {
 }
 
 bool PlayScene::isOpen() const {
-    return m_stage->m_session.open;
+    return m_stage->m_session.isOpen();
 }
 
 u64 PlayScene::loadGeneration() const {
-    return m_stage->m_session.openGeneration;
+    return m_stage->m_session.generation();
 }
 
 bool PlayScene::beginRecordedAudio(u64 epoch) {
@@ -241,7 +241,7 @@ bool PlayScene::nativePresentationReady() const {
 }
 
 const LevelWorld* PlayScene::world() const {
-    return m_stage->m_session.world;
+    return m_stage->m_session.world();
 }
 
 CameraView PlayScene::cameraView() {
@@ -277,7 +277,7 @@ std::optional<Vec3> PlayScene::cursorAim(Vec2 cursor, const Vec3& position) cons
 }
 
 const BossCamera& PlayScene::bossCamera() const {
-    return m_stage->m_session.sim.bossCamera;
+    return m_stage->m_session.bossCamera();
 }
 
 bool PlayScene::bossCameraOn() const {
@@ -313,11 +313,11 @@ bool PlayScene::exitFlameOn() const {
 }
 
 PlayScene::Intro PlayScene::intro() const {
-    return m_stage->m_session.sim.welcome.intro();
+    return m_stage->m_session.welcome().intro();
 }
 
 const std::optional<LevelBeaten>& PlayScene::levelBeaten() const {
-    return m_stage->m_session.levelBeaten;
+    return m_stage->m_session.levelBeaten();
 }
 
 const ScrollBox& PlayScene::scroll() const {
@@ -369,7 +369,7 @@ const PortalDeparture& PlayScene::departure() const {
 }
 
 const SwitchCutscene& PlayScene::switchCutscene() const {
-    return m_stage->m_session.sim.switchCutscene;
+    return m_stage->m_session.switchCutscene();
 }
 
 const LevelFixtures& PlayScene::fixtures() const {
@@ -475,7 +475,7 @@ bool PlayScene::cinematicBars() const {
 }
 
 bool PlayScene::hudVisible() const {
-    return !m_stage->m_session.sim.gameOver.active() && !cinematicBars();
+    return !m_stage->m_session.gameOver().active() && !cinematicBars();
 }
 
 const MoveStrikes& PlayScene::strikes() const {
@@ -483,7 +483,7 @@ const MoveStrikes& PlayScene::strikes() const {
 }
 
 const AmbientDimmer& PlayScene::dimmer() const {
-    return m_stage->m_session.sim.dimmer;
+    return m_stage->m_session.dimmer();
 }
 
 void PlayScene::awardExperience(s32 player, s32 amount, bool kill) {
@@ -515,7 +515,7 @@ void PlayScene::setPartyCountOverride(std::optional<s32> count) {
 }
 
 std::optional<s32> PlayScene::partyCountOverride() const {
-    return m_stage->m_session.sim.partyCountOverride;
+    return m_stage->m_session.partyCountOverride();
 }
 
 s32 PlayScene::partyCount(s32 present) const {
@@ -523,7 +523,7 @@ s32 PlayScene::partyCount(s32 present) const {
 }
 
 const std::optional<ConsoleTravelRequest>& PlayScene::consoleTravelRequest() const {
-    return m_stage->m_session.sim.consoleTravel;
+    return m_stage->m_session.consoleTravel();
 }
 
 void PlayScene::setHudHidden(bool hidden) {
@@ -543,23 +543,23 @@ bool PlayScene::menuOver() const {
 }
 
 void PlayScene::setLocalSeats(u8 mask) {
-    m_stage->m_session.localSeats = mask;
+    m_stage->m_session.setLocalSeats(mask);
 }
 
 void PlayScene::setSoloCameras(bool solo) {
-    m_stage->m_session.sim.soloCameras = solo;
+    m_stage->m_session.setSoloCameras(solo);
 }
 
 bool PlayScene::soloCameras() const {
-    return m_stage->m_session.sim.soloCameras;
+    return m_stage->m_session.soloCameras();
 }
 
 void PlayScene::setFixedRoster(bool fixed) {
-    m_stage->m_session.sim.fixedRoster = fixed;
+    m_stage->m_session.setFixedRoster(fixed);
 }
 
 void PlayScene::setLiveHints(bool live) {
-    m_stage->m_session.sim.liveHints = live;
+    m_stage->m_session.setLiveHints(live);
 }
 
 void PlayScene::setViewSeat(s32 seat) {
@@ -652,7 +652,7 @@ const TransitionScreen& PlayScene::transition() const {
 }
 
 bool PlayScene::leaving() const {
-    return m_stage->m_session.sim.leaving;
+    return m_stage->m_session.leaving();
 }
 
 bool PlayScene::canPause(s32 player) const {
@@ -668,19 +668,19 @@ PlayOptions PlayScene::reentry() const {
 }
 
 const GameOver& PlayScene::gameOver() const {
-    return m_stage->m_session.sim.gameOver;
+    return m_stage->m_session.gameOver();
 }
 
 const LevelRef& PlayScene::destination() const {
-    return m_stage->m_session.sim.destination;
+    return m_stage->m_session.destination();
 }
 
 bool PlayScene::secretTravel() const {
-    return m_stage->m_session.sim.secretTravel;
+    return m_stage->m_session.secretTravel();
 }
 
 const SecretChallenge& PlayScene::challenge() const {
-    return m_stage->m_session.sim.challenge;
+    return m_stage->m_session.challenge();
 }
 
 void PlayScene::suspendForChallenge() {
@@ -728,7 +728,7 @@ const PickupHud& PlayScene::pickups() const {
 }
 
 const RuneMeter& PlayScene::runeMeter() const {
-    return m_stage->m_session.sim.runeMeter;
+    return m_stage->m_session.runeMeter();
 }
 
 const AmbientSounds& PlayScene::ambience() const {

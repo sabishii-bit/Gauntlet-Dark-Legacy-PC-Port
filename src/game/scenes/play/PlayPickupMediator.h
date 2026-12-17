@@ -12,14 +12,14 @@
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class PlayPickupMediator final : public PickupPresentation {
 public:
     ~PlayPickupMediator() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayPickupMediator);
-    PlayPickupMediator(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
+    PlayPickupMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                        PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                        PlayDialogueMediator& dialogueRef, PlayOutputJournal& outputRef,
                        PlayHudFacade& hudLayerRef)
@@ -33,7 +33,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

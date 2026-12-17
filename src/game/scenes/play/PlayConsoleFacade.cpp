@@ -13,12 +13,12 @@
 namespace gdl::game {
 bool PlayConsoleFacade::spawnObject(const LevelRef& level, std::string_view name,
                                     const Vec3& position, f32 yaw) {
-    if (m_session.device == nullptr) {
+    if (m_session.device() == nullptr) {
         return false;
     }
     const Mat4 transform =
         portable::rotate(glm::translate(Mat4{1.0f}, position), yaw, Vec3{0.0f, 1.0f, 0.0f});
-    return spawned.spawn(*m_session.device, m_session.services->unpackedRoot, level, name,
+    return spawned.spawn(*m_session.device(), m_session.services().unpackedRoot, level, name,
                          transform);
 }
 
@@ -29,7 +29,7 @@ ItemArchive* PlayConsoleFacade::borrowItems(const LevelRef& level) {
         }
     }
     auto archives = std::make_unique<LevelItemArchives>();
-    if (!archives->load(m_session.services->unpackedRoot, level)) {
+    if (!archives->load(m_session.services().unpackedRoot, level)) {
         return nullptr;
     }
     borrowedItems.emplace_back(level.name, std::move(archives));
@@ -37,19 +37,19 @@ ItemArchive* PlayConsoleFacade::borrowItems(const LevelRef& level) {
 }
 
 bool PlayConsoleFacade::borrowOpponentSounds(const LevelInfo& source, const LevelAudioInfo* audio) {
-    if (m_session.world == nullptr) {
+    if (m_session.world() == nullptr) {
         return false;
     }
     m_combat.opponents.borrowRoster(source.enemies);
     return audio != nullptr && !audio->bank.empty() &&
-           m_audio.borrowBank(m_session.services->unpackedRoot / "audio" / audio->bank);
+           m_audio.borrowBank(m_session.services().unpackedRoot / "audio" / audio->bank);
 }
 
 void PlayConsoleFacade::advanceConsoleFlight(f64 deltaSeconds, const SessionInputs::Frame& inputs) {
-    if (!m_session.open || !std::isfinite(deltaSeconds) || deltaSeconds <= 0) {
+    if (!m_session.isOpen() || !std::isfinite(deltaSeconds) || deltaSeconds <= 0) {
         return;
     }
-    for (s32 player = 0; player < PlaySessionState::kPlayerCount; ++player) {
+    for (s32 player = 0; player < PlaySessionContext::kPlayerCount; ++player) {
         if (!m_session.cheats(player).noclip) {
             continue;
         }
@@ -74,19 +74,20 @@ void PlayConsoleFacade::advanceConsoleFlight(f64 deltaSeconds, const SessionInpu
 }
 
 bool PlayConsoleFacade::pressSwitch(usize index) {
-    return m_session.open && m_session.world != nullptr && m_session.world->pressTrigger(index);
+    return m_session.isOpen() && m_session.world() != nullptr &&
+           m_session.world()->pressTrigger(index);
 }
 
 bool PlayConsoleFacade::unlockGate(usize index) {
-    return m_session.open && m_combat.fixtures.unlockGate(index);
+    return m_session.isOpen() && m_combat.fixtures.unlockGate(index);
 }
 
 bool PlayConsoleFacade::lockGate(usize index) {
-    return m_session.open && m_combat.fixtures.lockGate(index);
+    return m_session.isOpen() && m_combat.fixtures.lockGate(index);
 }
 
 bool PlayConsoleFacade::setChestLocked(usize index, bool locked) {
-    return m_session.open && m_combat.fixtures.setChestLocked(index, locked);
+    return m_session.isOpen() && m_combat.fixtures.setChestLocked(index, locked);
 }
 
 bool PlayConsoleFacade::noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw) {

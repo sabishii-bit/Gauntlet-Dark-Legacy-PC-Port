@@ -16,7 +16,7 @@
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
@@ -27,7 +27,7 @@ class PlayEncounterMediator final : public FixtureHost,
 public:
     ~PlayEncounterMediator() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayEncounterMediator);
-    PlayEncounterMediator(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
+    PlayEncounterMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                           PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                           PlayTravelState& travelRef, PlayCameraChain& camerasRef,
                           PlayOutputJournal& outputRef, PlayHudFacade& hudLayerRef)
@@ -51,7 +51,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelState& m_travel;

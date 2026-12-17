@@ -12,7 +12,7 @@ using namespace gdl::game;
 TEST_CASE("The exit sees party indices while stillness and saves follow seat numbers",
           "[play-parts]") {
 
-    PlaySessionState session;
+    PlaySessionContext session;
     PlayPartyFacade party(session);
     for (const s32 seat : {3, 0, 2}) {
         party.players.emplace_back().actor.spawn(seat, CharacterSave{}, nullptr, {0, 0, 0}, 0);

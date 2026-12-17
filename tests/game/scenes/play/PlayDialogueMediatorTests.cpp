@@ -10,8 +10,8 @@ TEST_CASE("An inactive hint scroll strips stale topic and revision even from a v
           "[play-parts]") {
 
     test::PlayFixture stage;
-    stage.session.open = true;
-    stage.session.sim.liveHints = true;
+    stage.session.markOpen();
+    stage.session.setLiveHints(true);
     PlayInput input;
     input.hintTopic = 2;
     input.hintRevision = 17;

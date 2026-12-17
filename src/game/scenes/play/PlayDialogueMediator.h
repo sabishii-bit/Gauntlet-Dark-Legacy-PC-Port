@@ -8,7 +8,7 @@
 #include "game/hud/LevelMessages.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionState.h"
+#include "game/scenes/play/PlaySessionContext.h"
 #include "game/tower/GatewayDeparture.h"
 #include "game/tower/SumnerFigure.h"
 #include "game/tower/SumnerVisit.h"
@@ -16,7 +16,7 @@
 namespace gdl::game {
 class PlayDialogueMediator {
 public:
-    PlayDialogueMediator(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
+    PlayDialogueMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                          PlayPartyFacade& partyRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef) {}
 
@@ -42,7 +42,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionState& m_session;
+    PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     GatewayDestination m_gatewayHere;
     std::vector<GatewayChoice> m_gatewayChoices;

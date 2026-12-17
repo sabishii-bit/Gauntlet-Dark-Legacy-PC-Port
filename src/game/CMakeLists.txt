@@ -548,8 +548,8 @@ add_library(game STATIC
     effects/WeaponTrail.cpp
     party/PlayerHealth.cpp
     scenes/play/PlayRecords.h
-    scenes/play/PlaySessionState.h
-    scenes/play/PlaySessionState.cpp
+    scenes/play/PlaySessionContext.h
+    scenes/play/PlaySessionContext.cpp
     scenes/play/PlayPartyFacade.h
     scenes/play/PlayPartyFacade.cpp
     scenes/play/PlayCombatFacade.h

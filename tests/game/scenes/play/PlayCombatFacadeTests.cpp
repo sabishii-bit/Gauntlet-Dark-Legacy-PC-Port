@@ -11,7 +11,7 @@ using namespace gdl::game;
 TEST_CASE("A seat changing its flight rules only affects its own body and party override",
           "[play-parts]") {
 
-    PlaySessionState session;
+    PlaySessionContext session;
     PlayPartyFacade party(session);
     LevelSoundscape audio;
     PlayCombatFacade combat(audio, session, party);
@@ -26,8 +26,8 @@ TEST_CASE("A seat changing its flight rules only affects its own body and party 
     combat.setCheats(3, {});
     CHECK_FALSE(party.players[0].ghost);
     combat.setPartyCountOverride(8);
-    CHECK(session.sim.partyCountOverride == 4);
+    CHECK(session.partyCountOverride() == 4);
     combat.setPartyCountOverride(std::nullopt);
-    CHECK_FALSE(session.sim.partyCountOverride);
+    CHECK_FALSE(session.partyCountOverride());
 }
 }
