@@ -143,19 +143,19 @@ void ConsoleStage::countSpawn() {
 }
 
 Enemies& ConsoleStage::enemies() {
-    return m_combat.opponents.enemies();
+    return m_combat.opponents().enemies();
 }
 
 Critters& ConsoleStage::critters() {
-    return m_combat.opponents.critters();
+    return m_combat.opponents().critters();
 }
 
 Generators& ConsoleStage::generators() {
-    return m_combat.opponents.generators();
+    return m_combat.opponents().generators();
 }
 
 std::vector<EnemyView> ConsoleStage::opponentViews() const {
-    return m_combat.opponents.views(m_party.simulation());
+    return m_combat.opponents().views(m_party.simulation());
 }
 
 std::string ConsoleStage::apply(const ConsoleAction& action) {

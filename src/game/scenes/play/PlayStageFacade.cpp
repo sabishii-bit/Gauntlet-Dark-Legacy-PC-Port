@@ -1,18 +1,14 @@
 #include "game/scenes/play/PlayStageFacade.h"
 
 #include <array>
-#include <functional>
-#include <utility>
 
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
 #include "game/characters/Progression.h"
-#include "game/party/TargetAssist.h"
 
 namespace gdl::game {
 namespace {
-constexpr std::string_view kWeaponsArchive = "WEAPONS";
 constexpr std::string_view kTempleLight = "L1XPLIGHTRAY01";
 constexpr std::string_view kClassDataDirectory = "pdata";
 }
@@ -22,8 +18,7 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
                            const PlaySceneLinks& links) {
     close();
     m_session.bindServices(services, links);
-    m_combat.mechanics.open(services.mechanics, {.tower = world.isTower()});
-    m_combat.syncMechanics();
+    m_combat.openMechanics(services, world.isTower());
     m_session.overridePartyCount(options.partyCount);
     m_session.bindDevice(device);
     m_session.bindWorld(world);
@@ -45,13 +40,10 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
         });
     }
     m_hudLayer.loadNames(device, m_staticTextures);
-    m_combat.weapons.load(services.unpackedRoot / kWeaponsArchive);
-    m_rendering.loadSkins(device, world.powerups(), m_combat.weapons);
+    m_combat.loadWeapons();
+    m_rendering.loadSkins(device, world.powerups(), m_combat.weapons());
     m_hudLayer.bindIndicators(device, world);
-    const std::array<TextureSet*, 5> effectTextures{
-        &m_combat.weapons.textures, &world.items().textures, &world.realmItems().textures,
-        &world.powerups().textures, &m_staticTextures};
-    m_combat.effects.setTextureLenders(effectTextures);
+    const auto effectTextures = m_combat.bindTextures(world, m_staticTextures);
     m_hudLayer.bindArt(device, m_staticTextures);
     m_dialogue.loadGuide(device, m_staticTextures, world);
     bindLevel(device, world, services, party);
@@ -91,7 +83,7 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
     beginSpawn(device, options.position.has_value()
                            ? std::nullopt
                            : world.entranceCamera(arrival != nullptr ? arrival->next : 0));
-    bindAttacks(device, world, services, effectTextures);
+    m_combat.bindAttacks(device, world, services, effectTextures, m_staticTextures, m_output);
     m_session.markOpen();
     openCeremonies(world);
     log::info("Tower: {} in the party", m_party.size());
@@ -130,18 +122,13 @@ void PlayStageFacade::close() {
     m_travel.portals.clear();
     m_travel.transporters.clear();
     m_session.switchCutscene().clear();
-    m_combat.fixtures.clear();
+    m_combat.clearFixtures();
     m_travel.transition.release();
     m_travel.departure.clear();
     m_rendering.clearFigures();
     m_hudLayer.clearCompass();
     m_session.resetDeparture();
-    m_combat.attacks.clear();
-    m_combat.arsenal.clear();
-    m_combat.bossSequence.clear();
-    m_combat.effects.clear();
-    m_combat.mechanics.close();
-    m_combat.opponents.close();
+    m_combat.close();
     m_session.clearClocks();
     m_hudLayer.close();
     m_session.resetSeats();
@@ -151,13 +138,13 @@ void PlayStageFacade::close() {
     m_travel.ceremonies.releaseFigures();
     m_party.clear();
     m_travel.arrival.clear();
-    m_combat.weapons.release();
+    m_combat.releaseWeapons();
     m_session.close();
 }
 
 void PlayStageFacade::beginSpawn(RenderDevice& device, const std::optional<WorldCamera>& marker) {
-    if (!m_combat.weapons.loaded()) {
-        m_combat.weapons.load(m_session.services().unpackedRoot / kWeaponsArchive);
+    if (!m_combat.weapons().loaded()) {
+        m_combat.loadWeapons();
     }
     std::vector<Vec3> positions;
     positions.reserve(m_party.size());
@@ -177,7 +164,7 @@ void PlayStageFacade::beginSpawn(RenderDevice& device, const std::optional<World
     const bool placed = imported != nullptr && imported->placeOpeningParty(standing);
     const std::span<const Vec3> materialising =
         placed ? std::span<const Vec3>{} : std::span<const Vec3>{positions};
-    m_travel.arrival.begin(device, m_combat.weapons, materialising, marker,
+    m_travel.arrival.begin(device, m_combat.weapons(), materialising, marker,
                            m_cameras.bossCameraOn() ? StartCamera::Mode::Legacy
                                                     : StartCamera::Mode::Standard,
                            low ? std::optional<Vec3>{(*low + high) * 0.5f} : std::nullopt);
@@ -187,7 +174,7 @@ void PlayStageFacade::beginSpawn(RenderDevice& device, const std::optional<World
 }
 
 void PlayStageFacade::loadFigures(RenderDevice& device, LevelWorld& world) {
-    const auto subjects = m_party.loadFigures(device, world, m_combat.weapons);
+    const auto subjects = m_party.loadFigures(device, world, m_combat.weapons());
     m_cameras.frameParty(subjects, world);
 }
 
@@ -208,40 +195,6 @@ void PlayStageFacade::openCeremonies(LevelWorld& world) {
     }
 }
 
-void PlayStageFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
-                                  const GameServices& services,
-                                  const std::array<TextureSet*, 5>& effectTextures) {
-    std::function<bool(s32, f32, u32, s32)> strikeMuzzleObject;
-    if (auto* imported = world.imported()) {
-        strikeMuzzleObject = [imported](s32 object, f32 power, u32 flags, s32 player) {
-            return imported->strikeWorldObject(object, power, flags, player);
-        };
-    }
-    m_combat.arsenal.bind(
-        {device, m_party.classes(), m_combat.weapons, world.collision(), m_combat.effects, m_audio,
-         services.sounds, world.wallHitSound(), world.isTower(),
-         (world.level() != nullptr && world.level()->bossType >= 0) ||
-             (world.imported() != nullptr && world.imported()->importedBoss() != nullptr),
-         &world.powerups(),
-         services.config != nullptr ? &services.config->multiplayer.mode : nullptr,
-         std::move(strikeMuzzleObject)},
-        effectTextures);
-    m_combat.attacks.bind(
-        {device, m_party.classes(), world, m_combat.weapons, m_combat.effects, m_audio,
-         services.sounds, m_combat.arsenal, m_session.dimmer(), &m_session.shake(),
-         services.config != nullptr ? &services.config->multiplayer.mode : nullptr,
-         services.config != nullptr && services.config->difficulty.level == "easy"
-             ? TargetAssist::kEasyFacingDot
-             : TargetAssist::kFacingDot,
-         [this](s32 player) {
-             m_output.emitOutput(
-                 PlayOutputJournal::RumbleCommand{player, 0, ControlFeedback::ThunderHammer});
-         }});
-    m_combat.bossSequence.bind({device, world, m_combat.weapons, m_staticTextures, m_combat.effects,
-                                m_audio, services.levels});
-    m_combat.bossSequence.advanceLegend(0, m_combat.opponents.bosses(), m_party.simulation());
-}
-
 void PlayStageFacade::bindLevel(RenderDevice& device, LevelWorld& world,
                                 const GameServices& services, std::span<const PartyMember> party) {
     m_session.openAccess(party);
@@ -253,9 +206,7 @@ void PlayStageFacade::bindLevel(RenderDevice& device, LevelWorld& world,
             world.shutPortalGlow(gate.world, gate.gate);
         }
     }
-    m_combat.fixtures.bind(
-        {device, world, m_combat.weapons, m_combat.effects, m_audio,
-         services.config != nullptr ? services.config->difficulty.gain() : 1.0f});
+    m_combat.bindFixtures(device, world, services);
     m_session.refusePortal(-1);
     m_session.resetDeparture();
 

@@ -75,8 +75,6 @@ private:
     void beginSpawn(RenderDevice& device, const std::optional<WorldCamera>& marker);
     void loadFigures(RenderDevice& device, LevelWorld& world);
     void openCeremonies(LevelWorld& world);
-    void bindAttacks(RenderDevice& device, LevelWorld& world, const GameServices& services,
-                     const std::array<TextureSet*, 5>& effectTextures);
     void bindLevel(RenderDevice& device, LevelWorld& world, const GameServices& services,
                    std::span<const PartyMember> party);
 };

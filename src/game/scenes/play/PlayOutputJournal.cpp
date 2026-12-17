@@ -16,8 +16,7 @@ void PlayOutputJournal::pauseGameplaySounds() {
     }
     m_audio.pauseAmbience();
     m_triggerCues.pause(m_audio);
-    m_combat.attacks.stopDeathSounds(m_party.simulation());
-    m_combat.opponents.stopDeathSound();
+    m_combat.stopDeathSounds();
     if (m_session.world() && m_session.world()->imported()) {
         m_session.world()->imported()->pauseSounds();
     }
@@ -25,8 +24,7 @@ void PlayOutputJournal::pauseGameplaySounds() {
 
 bool PlayOutputJournal::beginRecordedAudio(u64 epoch) {
     if (!m_session.isOpen() || epoch == 0 || m_outputFrame != nullptr ||
-        m_audio.recordingSounds() || !m_audio.canAttachRecorder() ||
-        m_combat.bossSequence.hasLegacyAudio() || m_combat.opponents.hasLegacyAudio() ||
+        m_audio.recordingSounds() || !m_audio.canAttachRecorder() || m_combat.hasLegacyAudio() ||
         m_triggerCues.turningSound() != kNoSound ||
         std::ranges::any_of(m_party.members(), [](const PlayerRuntime& player) {
             return player.deathHeldCry != kNoSound || player.deathHeldSuck != kNoSound;
@@ -101,9 +99,7 @@ void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
         &m_session.world()->scene(),
         m_session.leaving() ? std::nullopt : m_travel.portals.flamePosition(visitors), hourglass);
     TriggerCues::gatherAudio(*m_session.world(), m_audio);
-    m_combat.bossSequence.gatherAudio();
-    m_combat.attacks.gatherLoops();
-    m_combat.opponents.gatherLoops();
+    m_combat.gatherAudio();
 }
 
 void playRecords::RumbleCommand::execute(const PlaySceneLinks& links) const {

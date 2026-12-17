@@ -46,7 +46,7 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
         return;
     }
     std::vector<s32> opponentFloors;
-    const auto& enemies = m_combat.opponents.enemies();
+    const auto& enemies = m_combat.opponents().enemies();
     for (s32 slot = 0; slot < enemies.most(); ++slot) {
         if (const s32 floor = enemies.floorOf(slot); floor >= 0) {
             opponentFloors.push_back(floor);
@@ -72,10 +72,11 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
                           m_session.services().config == nullptr ||
                               m_session.services().config->combat.autoActivateItems);
     m_dialogue.openImportedDialogue();
-    imported->affectArea([&](const Vec3& position, f32 radius, f32 damage, u32 flags,
-                             std::vector<s32>& opponents) {
-        m_combat.opponents.blast(position, radius, damage, opponents, m_party.simulation(), flags);
-    });
+    imported->affectArea(
+        [&](const Vec3& position, f32 radius, f32 damage, u32 flags, std::vector<s32>& opponents) {
+            m_combat.opponents().blast(position, radius, damage, opponents, m_party.simulation(),
+                                       flags);
+        });
     applyImportedHazards(*imported);
     presentImportedPickups(*imported);
 
@@ -87,7 +88,7 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
         m_session.planDestination({});
         m_session.depart();
         if (!imported->departure()) {
-            m_travel.departure.begin(*m_session.device(), m_combat.weapons.textures);
+            m_travel.departure.begin(*m_session.device(), m_combat.weapons().textures);
         }
         const auto native = imported->departure();
         if (!native || native->transportSound) {

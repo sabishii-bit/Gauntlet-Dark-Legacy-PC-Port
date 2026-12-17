@@ -40,7 +40,7 @@ bool PlayConsoleFacade::borrowOpponentSounds(const LevelInfo& source, const Leve
     if (m_session.world() == nullptr) {
         return false;
     }
-    m_combat.opponents.borrowRoster(source.enemies);
+    m_combat.opponents().borrowRoster(source.enemies);
     return audio != nullptr && !audio->bank.empty() &&
            m_audio.borrowBank(m_session.services().unpackedRoot / "audio" / audio->bank);
 }
@@ -79,15 +79,15 @@ bool PlayConsoleFacade::pressSwitch(usize index) {
 }
 
 bool PlayConsoleFacade::unlockGate(usize index) {
-    return m_session.isOpen() && m_combat.fixtures.unlockGate(index);
+    return m_session.isOpen() && m_combat.fixtures().unlockGate(index);
 }
 
 bool PlayConsoleFacade::lockGate(usize index) {
-    return m_session.isOpen() && m_combat.fixtures.lockGate(index);
+    return m_session.isOpen() && m_combat.fixtures().lockGate(index);
 }
 
 bool PlayConsoleFacade::setChestLocked(usize index, bool locked) {
-    return m_session.isOpen() && m_combat.fixtures.setChestLocked(index, locked);
+    return m_session.isOpen() && m_combat.fixtures().setChestLocked(index, locked);
 }
 
 bool PlayConsoleFacade::noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw) {

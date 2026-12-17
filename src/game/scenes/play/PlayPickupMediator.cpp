@@ -13,7 +13,7 @@
 namespace gdl::game {
 PartyPickups::Services PlayPickupMediator::pickupServices() {
     return {.world = *m_session.world(),
-            .fixtures = m_combat.fixtures,
+            .fixtures = m_combat.fixtures(),
             .presentation = m_hudLayer,
             .audio = m_audio,
             .classes = m_party.classes(),

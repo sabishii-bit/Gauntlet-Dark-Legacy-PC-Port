@@ -28,11 +28,11 @@ void PlayHudFacade::drawMechanicsHud() {
                            .running = runtime.streak.running(),
                            .record = runtime.actor.save().progress().lifetime.bestStreak};
     }
-    m_combat.mechanics.drawHud({.canvas = m_canvas,
-                                .text = m_dialogue.text(),
-                                .glow = m_glowSheet,
-                                .strings = m_session.services().strings,
-                                .runs = std::span(runs).first(watched)});
+    m_combat.mechanics().drawHud({.canvas = m_canvas,
+                                  .text = m_dialogue.text(),
+                                  .glow = m_glowSheet,
+                                  .strings = m_session.services().strings,
+                                  .runs = std::span(runs).first(watched)});
 }
 
 bool PlayHudFacade::postHelp(s32 id, usize index, s32 number) {
@@ -102,12 +102,11 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
         view.hourglassArt = &m_challengeHud;
     }
     view.runeFill = m_session.runeMeter().shownFill();
-    view.bossMeters = &m_combat.opponents.meter();
+    view.bossMeters = &m_combat.opponents().meter();
     view.strings = m_session.services().strings;
     view.largeText = &m_dialogue.text();
     if (otherLook) {
-        view.bossCount =
-            hudBossReadingsOf(m_combat.opponents.bosses().healthMeters(), view.bossReadings);
+        view.bossCount = hudBossReadingsOf(m_combat.bosses().healthMeters(), view.bossReadings);
         if (const ImportedLevel* imported =
                 m_session.world() != nullptr ? m_session.world()->imported() : nullptr) {
             const auto exits = importedExitsOf(*imported);
@@ -248,8 +247,8 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
         drawHud(&HudPainter::drawRuneMeter);
         drawHud(&HudPainter::drawHourglass);
         drawHud(&HudPainter::drawBossMeters);
-        m_combat.bossSequence.victory().drawCaption(m_canvas, m_dialogue.text(), m_hud.strings(),
-                                                    width, height);
+        m_combat.bossSequence().victory().drawCaption(m_canvas, m_dialogue.text(), m_hud.strings(),
+                                                      width, height);
         drawMechanicsHud();
     }
     if (const auto* imported = m_session.world()->imported()) {

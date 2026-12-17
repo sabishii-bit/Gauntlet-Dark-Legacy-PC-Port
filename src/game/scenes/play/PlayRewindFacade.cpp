@@ -57,22 +57,22 @@ const auto& PlayRewindFacade::sceneOwners() {
                       local::child([](auto& scene) -> auto& { return *scene.m_session.world(); },
                                    &Data::world)),
         local::sample("fixtures",
-                      local::child([](auto& scene) -> auto& { return scene.m_combat.fixtures; },
+                      local::child([](auto& scene) { return scene.m_combat.fixturesHistory(); },
                                    &Data::fixtures)),
         local::sample("console-objects",
                       local::child([](auto& scene) { return scene.m_console.spawnedHistory(); },
                                    &Data::spawned)),
         local::sample("opponents",
-                      local::child([](auto& scene) -> auto& { return scene.m_combat.opponents; },
+                      local::child([](auto& scene) { return scene.m_combat.opponentsHistory(); },
                                    &Data::opponents)),
         local::sample("attacks",
-                      local::child([](auto& scene) -> auto& { return scene.m_combat.attacks; },
+                      local::child([](auto& scene) { return scene.m_combat.attacksHistory(); },
                                    &Data::attacks)),
         local::sample("arsenal",
-                      local::child([](auto& scene) -> auto& { return scene.m_combat.arsenal; },
+                      local::child([](auto& scene) { return scene.m_combat.arsenalHistory(); },
                                    &Data::arsenal)),
         local::sample("effects",
-                      local::child([](auto& scene) -> auto& { return scene.m_combat.effects; },
+                      local::child([](auto& scene) { return scene.m_combat.effectsHistory(); },
                                    &Data::effects)),
         local::sample("portals",
                       local::child([](auto& scene) -> auto& { return scene.m_travel.portals; },
@@ -107,7 +107,7 @@ const auto& PlayRewindFacade::sceneOwners() {
             local::child([](auto& scene) -> auto& { return scene.m_travel.ceremonies.relics(); },
                          &Data::relics)),
         local::sample("boss-sequence",
-                      local::child([](auto& scene) -> auto& { return scene.m_combat.bossSequence; },
+                      local::child([](auto& scene) { return scene.m_combat.bossSequenceHistory(); },
                                    &Data::bossSequence)),
         local::sample("audio", local::child([](auto& scene) -> auto& { return scene.m_audio; },
                                             &Data::audio)),
@@ -116,7 +116,7 @@ const auto& PlayRewindFacade::sceneOwners() {
             local::child([](auto& scene) { return scene.m_hudLayer.challengeHudHistory(); },
                          &Data::challengeHud)),
         local::sample("mechanics",
-                      local::child([](auto& scene) -> auto& { return scene.m_combat.mechanics; },
+                      local::child([](auto& scene) { return scene.m_combat.mechanicsHistory(); },
                                    &Data::mechanics)));
     return kOwners;
 }
@@ -283,7 +283,7 @@ bool PlayRewindFacade::registerNativeDigestResources() {
         }
     }
     if (!archive(m_session.world()->powerups(), "powerups") ||
-        !archive(m_combat.weapons, "weapons") ||
+        !archive(m_combat.weapons(), "weapons") ||
         !resources.registerTextures(m_staticTextures, "static") ||
         (!m_session.world()->realmItems().loaded() &&
          !resources.registerTextures(m_session.world()->realmItems().textures,
@@ -294,7 +294,7 @@ bool PlayRewindFacade::registerNativeDigestResources() {
         !resources.registerHazards(m_session.world()->hazards(), stage)) {
         return false;
     }
-    if (!m_combat.opponents.enemies().registerNativeResources(resources, stage + "/swarm")) {
+    if (!m_combat.opponents().enemies().registerNativeResources(resources, stage + "/swarm")) {
         return false;
     }
     if (!m_console.registerArchives(archive)) {
@@ -306,16 +306,12 @@ bool PlayRewindFacade::registerNativeDigestResources() {
     if (!m_travel.ceremonies.registerRetainedFigures(resources)) {
         return false;
     }
-    return m_combat.opponents.critters().registerNativeResources(resources, stage + "/critters") &&
-           m_combat.opponents.bosses().registerNativeResources(resources, stage + "/bosses") &&
-           m_combat.opponents.generators().registerNativeResources(resources) &&
-           m_combat.opponents.statues().registerNativeResources(resources) &&
+    return m_combat.registerOpponents(resources, stage) &&
            m_session.world()->registerNativeResources(resources) &&
-           m_combat.fixtures.registerNativeResources(resources) &&
-           m_combat.arsenal.registerNativeResources(resources) &&
+           m_combat.registerArsenal(resources) &&
            m_travel.portals.registerNativeResources(resources) &&
            m_travel.ceremonies.relics().registerNativeResources(resources) &&
-           m_combat.effects.registerNativeResources(resources) && resources.good();
+           m_combat.effects().registerNativeResources(resources) && resources.good();
 }
 
 std::optional<NativeStateDigest::Digest>

@@ -20,10 +20,10 @@ constexpr f32 kTaggedVolume = 180.0f / 255.0f;
 
 void PlayMotionAdapter::launchWeapon(usize index, const Vec3& direction, f32 scale, bool spreads) {
     if (index < m_party.size()) {
-        m_combat.arsenal.launchWeapon(m_party.simulation()[index].actor,
-                                      m_party.simulation()[index].figure.get(), direction, scale,
-                                      spreads, assistedAim(index, direction), std::nullopt,
-                                      m_party.simulation()[index].cursorAiming);
+        m_combat.arsenal().launchWeapon(m_party.simulation()[index].actor,
+                                        m_party.simulation()[index].figure.get(), direction, scale,
+                                        spreads, assistedAim(index, direction), std::nullopt,
+                                        m_party.simulation()[index].cursorAiming);
     }
 }
 
@@ -32,9 +32,9 @@ std::optional<Vec3> PlayMotionAdapter::assistedAim(usize index, const Vec3& dire
         return std::nullopt;
     }
 
-    return m_combat.attacks.aim(m_party.simulation()[index].actor, direction,
-                                m_encounter.attackTargets(),
-                                m_party.simulation()[index].cursorAiming);
+    return m_combat.attacks().aim(m_party.simulation()[index].actor, direction,
+                                  m_encounter.attackTargets(),
+                                  m_party.simulation()[index].cursorAiming);
 }
 
 std::vector<CameraSubject> PlayMotionAdapter::advancePartyMotion(s32 ticks, f32 seconds,
@@ -114,36 +114,38 @@ void PlayMotionAdapter::perform(usize i, PartyMotion::Action action) {
     switch (action) {
     case PartyMotion::Action::NoPotion: m_hudLayer.postHelp(HelpMessages::kNoPotion, i); break;
     case PartyMotion::Action::Ram:
-        m_combat.attacks.ramBarrels(i, m_party.simulation(), m_encounter.attackTargets());
+        m_combat.attacks().ramBarrels(i, m_party.simulation(), m_encounter.attackTargets());
         break;
     case PartyMotion::Action::ThrowWeapon:
         launchWeapon(i, m_party.simulation()[i].actor.facing(), 1.0f, true);
         break;
     case PartyMotion::Action::FamiliarShot:
-        m_combat.arsenal.launchFamiliar(m_party.simulation()[i].actor,
-                                        m_party.simulation()[i].figure.get(),
-                                        assistedAim(i, m_party.simulation()[i].actor.facing()),
-                                        m_party.simulation()[i].cursorAiming);
+        m_combat.arsenal().launchFamiliar(m_party.simulation()[i].actor,
+                                          m_party.simulation()[i].figure.get(),
+                                          assistedAim(i, m_party.simulation()[i].actor.facing()),
+                                          m_party.simulation()[i].cursorAiming);
         break;
     case PartyMotion::Action::StrongThrow:
         launchWeapon(i, m_party.simulation()[i].actor.facing(), kStrongThrowScale, true);
         break;
     case PartyMotion::Action::SuperShot:
-        m_combat.arsenal.launchSuperShot(
+        m_combat.arsenal().launchSuperShot(
             m_party.simulation()[i].actor, m_party.simulation()[i].figure.get(),
             m_party.simulation()[i].cursorAiming
                 ? std::nullopt
                 : assistedAim(i, m_party.simulation()[i].actor.facing()));
         break;
     case PartyMotion::Action::ShieldPotion:
-        m_combat.attacks.shieldPotion(i, m_party.simulation());
+        m_combat.attacks().shieldPotion(i, m_party.simulation());
         break;
     case PartyMotion::Action::ItemAttack:
-        m_combat.attacks.useItemAttack(i, m_party.simulation());
+        m_combat.attacks().useItemAttack(i, m_party.simulation());
         break;
-    case PartyMotion::Action::UsePotion: m_combat.attacks.usePotion(i, m_party.simulation()); break;
+    case PartyMotion::Action::UsePotion:
+        m_combat.attacks().usePotion(i, m_party.simulation());
+        break;
     case PartyMotion::Action::ThrowPotion:
-        m_combat.arsenal.throwPotion(
+        m_combat.arsenal().throwPotion(
             m_party.simulation()[i].actor,
             m_party.simulation()[i].figure != nullptr
                 ? m_party.simulation()[i].figure->animator().potionThrowTicks()
@@ -165,14 +167,14 @@ void PlayMotionAdapter::perform(usize i, PartyMotion::Action action) {
         break;
     }
     case PartyMotion::Action::Melee:
-        m_combat.attacks.melee(i, m_party.simulation(), m_encounter.attackTargets());
+        m_combat.attacks().melee(i, m_party.simulation(), m_encounter.attackTargets());
         break;
     case PartyMotion::Action::Tagged:
         m_hudLayer.postHelp(HelpMessages::kNowIt, i);
         m_audio.playNamed(kTaggedSound, kTaggedVolume);
         break;
     case PartyMotion::Action::ComboStart:
-        m_combat.attacks.comboStart(i, m_party.simulation());
+        m_combat.attacks().comboStart(i, m_party.simulation());
         break;
     case PartyMotion::Action::Fallen:
 
@@ -244,9 +246,9 @@ void PlayMotionAdapter::stepSelector(usize i, const SelectorInput& input, s32 el
 void PlayMotionAdapter::advanceTurbo(usize i, s32 elapsed, f32 duration) {
     const auto audioScope =
         m_audio.soundScope({32, 0, 1, static_cast<u8>(m_party.member(i).actor.player())}, 2);
-    m_combat.attacks.updateTurbo(
+    m_combat.attacks().updateTurbo(
         i, elapsed, duration, m_party.simulation(), [this](s32 id, usize index) {
-            const bool crowd = m_combat.opponents.enemies().inView() >= kTurboCrowd;
+            const bool crowd = m_combat.opponents().enemies().inView() >= kTurboCrowd;
             if (id == HelpMessages::kUseCombo) {
                 if (crowd && m_party.standingCount() > 1) {
                     m_hudLayer.postHelp(id, index);
@@ -274,32 +276,32 @@ PlayerDeed PlayMotionAdapter::attackDeed(usize i, bool strong, bool moved,
     const s32 chain = m_party.simulation()[i].figure != nullptr
                           ? m_party.simulation()[i].figure->animator().meleeChain()
                           : 0;
-    return m_combat.attacks.attackDeed(m_party.simulation()[i].actor, strong,
-                                       m_encounter.attackTargets(), moved, chain, facing);
+    return m_combat.attacks().attackDeed(m_party.simulation()[i].actor, strong,
+                                         m_encounter.attackTargets(), moved, chain, facing);
 }
 
 PlayerDeed PlayMotionAdapter::automaticMeleeDeed(usize i, const Vec3& facing) const {
     if (m_session.services().config == nullptr || !m_session.services().config->combat.autoMelee) {
         return PlayerDeed::None;
     }
-    return m_combat.attacks.automaticMeleeDeed(m_party.simulation()[i].actor,
-                                               m_encounter.attackTargets(), facing);
+    return m_combat.attacks().automaticMeleeDeed(m_party.simulation()[i].actor,
+                                                 m_encounter.attackTargets(), facing);
 }
 
 std::optional<MeleeSense> PlayMotionAdapter::meleeSense(usize i, bool held,
                                                         const Vec3& facing) const {
-    return m_combat.attacks.meleeSense(m_party.simulation()[i].actor, held,
-                                       m_encounter.attackTargets(), facing);
+    return m_combat.attacks().meleeSense(m_party.simulation()[i].actor, held,
+                                         m_encounter.attackTargets(), facing);
 }
 
 std::optional<Vec3> PlayMotionAdapter::deathContact(usize i, f32 startYaw) const {
-    return m_combat.attacks.deathContact(i, startYaw, m_party.simulation(),
-                                         m_encounter.attackTargets());
+    return m_combat.attacks().deathContact(i, startYaw, m_party.simulation(),
+                                           m_encounter.attackTargets());
 }
 
 std::optional<Vec3> PlayMotionAdapter::grabDeath(usize i, s32 ticks, bool allowed, f32 startYaw) {
-    return m_combat.attacks.grabDeath(i, ticks, allowed, startYaw, m_party.simulation(),
-                                      m_encounter.attackTargets());
+    return m_combat.attacks().grabDeath(i, ticks, allowed, startYaw, m_party.simulation(),
+                                        m_encounter.attackTargets());
 }
 
 bool PlayMotionAdapter::chainsHeldMelee() const {
@@ -308,13 +310,13 @@ bool PlayMotionAdapter::chainsHeldMelee() const {
 
 Vec3 PlayMotionAdapter::itemStep(usize i, const Vec3& from, const Vec3& to) const {
     const PlayerActor& actor = m_party.simulation()[i].actor;
-    return m_combat.fixtures.pushOut(actor, m_combat.opponents.itemStep(actor, from, to));
+    return m_combat.fixtures().pushOut(actor, m_combat.opponents().itemStep(actor, from, to));
 }
 
 CreatureStep PlayMotionAdapter::resolveMovement(usize i, const Vec3& from, const Vec3& to,
                                                 bool walled) const {
     const auto& player = m_party.members()[i];
-    return m_combat.opponents.resolveMovement(
+    return m_combat.opponents().resolveMovement(
         player.actor, from, to,
         {.autoAttack = autoAttacks(i),
          .charging = player.figure != nullptr && player.figure->animator().shoving(),
@@ -330,8 +332,8 @@ std::optional<Vec3> PlayMotionAdapter::startPoint() const {
 
 ComboImpact PlayMotionAdapter::comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
                                            const Vec3& to) {
-    return m_combat.attacks.comboImpact(flier, thrower, blow, from, to, autoAttacks(flier),
-                                        m_party.simulation(), m_encounter.attackTargets());
+    return m_combat.attacks().comboImpact(flier, thrower, blow, from, to, autoAttacks(flier),
+                                          m_party.simulation(), m_encounter.attackTargets());
 }
 
 bool PlayMotionAdapter::flying(usize i) const {
@@ -340,14 +342,14 @@ bool PlayMotionAdapter::flying(usize i) const {
 
 bool PlayMotionAdapter::bearsLegend(usize i) const {
     return riteRestrains() &&
-           m_combat.opponents.bosses().legend().carriedBy(m_party.member(i).actor.player());
+           m_combat.bosses().legend().carriedBy(m_party.member(i).actor.player());
 }
 
 PartyMotion::Restraint PlayMotionAdapter::restraint(usize i) const {
     if (!riteRestrains()) {
         return {};
     }
-    const Bosses& bosses = m_combat.opponents.bosses();
+    const Bosses& bosses = m_combat.bosses();
     const LegendRite& rite = bosses.legend();
     PartyMotion::Restraint held;
     if (const Vec3* boss = bosses.position(); boss != nullptr && rite.holdsParty()) {

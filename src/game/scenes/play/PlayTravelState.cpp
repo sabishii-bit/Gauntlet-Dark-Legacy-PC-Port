@@ -56,8 +56,8 @@ TowerCeremonies::Scene PlayTravelState::ceremonyScene() {
             *m_session.world(),
             m_party.simulation(),
             m_audio,
-            m_combat.effects,
-            m_combat.weapons,
+            m_combat.effects(),
+            m_combat.weapons(),
             m_session.services().unpackedRoot};
 }
 
@@ -67,7 +67,7 @@ bool PlayTravelState::advanceGatewayDeparture(s32 ticks) {
     }
     const GatewayDeparture::Step step = m_dialogue.stepGateway(ticks);
     if (step.sparkle && m_session.device() != nullptr) {
-        PartyTeleport::sparkle(*m_session.device(), m_combat.effects, m_combat.weapons,
+        PartyTeleport::sparkle(*m_session.device(), m_combat.effects(), m_combat.weapons(),
                                m_party.simulation());
     }
     if (step.leave) {

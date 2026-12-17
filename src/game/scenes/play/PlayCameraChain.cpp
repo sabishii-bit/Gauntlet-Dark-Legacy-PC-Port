@@ -57,11 +57,11 @@ void PlayCameraChain::watchOpponents(bool standPlaced) {
                       seatCamera(seat).attention());
         }
         if (views.count > 0) {
-            m_combat.opponents.watch(views, standPlaced);
+            m_combat.opponents().watch(views, standPlaced);
             return;
         }
     }
-    m_combat.opponents.watch(volume, attention, standPlaced);
+    m_combat.opponents().watch(volume, attention, standPlaced);
 }
 
 void PlayCameraChain::advanceCameras(f32 seconds, const std::vector<CameraSubject>& subjects) {
@@ -84,7 +84,7 @@ void PlayCameraChain::advanceCameras(f32 seconds, const std::vector<CameraSubjec
         followSeatCameras(subjects, seconds);
     }
     if (auto* imported = m_session.world()->imported()) {
-        const auto& boss = m_combat.opponents.bosses();
+        const auto& boss = m_combat.bosses();
         const auto view = boss.view();
         if (view.alive && boss.position()) {
             imported->trackBoss(bossSubject());
@@ -285,27 +285,27 @@ std::optional<WorldCamera> PlayCameraChain::bossView() const {
 bool PlayCameraChain::bossCameraOn() const {
     const LevelInfo* level = m_session.world() != nullptr ? m_session.world()->level() : nullptr;
     return level != nullptr && level->bossCamera.has_value() &&
-           (m_combat.opponents.bosses().present() || m_combat.bossSequence.fallen());
+           (m_combat.bosses().present() || m_combat.bossSequence().fallen());
 }
 
 BossCameraSubject PlayCameraChain::bossSubject() const {
     BossCameraSubject subject;
-    if (m_combat.bossSequence.victory().state().running()) {
-        return m_combat.bossSequence.victorySubject();
+    if (m_combat.bossSequence().victory().state().running()) {
+        return m_combat.bossSequence().victorySubject();
     }
-    if (!m_combat.opponents.bosses().present() && m_combat.bossSequence.fallen()) {
-        return m_combat.bossSequence.restSubject();
+    if (!m_combat.bosses().present() && m_combat.bossSequence().fallen()) {
+        return m_combat.bossSequence().restSubject();
     }
-    if (const Vec3* at = m_combat.opponents.bosses().position(); at != nullptr) {
+    if (const Vec3* at = m_combat.bosses().position(); at != nullptr) {
         subject.position = *at;
     }
-    subject.facing = m_combat.opponents.bosses().facing();
-    subject.radius = m_combat.opponents.bosses().radius();
-    subject.height = m_combat.opponents.bosses().height();
-    subject.attentionOffset = m_combat.opponents.bosses().cameraOffset();
-    subject.baseAttention = m_combat.opponents.bosses().spawnRoot();
+    subject.facing = m_combat.bosses().facing();
+    subject.radius = m_combat.bosses().radius();
+    subject.height = m_combat.bosses().height();
+    subject.attentionOffset = m_combat.bosses().cameraOffset();
+    subject.baseAttention = m_combat.bosses().spawnRoot();
 
-    subject.engaged = m_combat.opponents.bosses().view().engaged;
+    subject.engaged = m_combat.bosses().view().engaged;
     return subject;
 }
 

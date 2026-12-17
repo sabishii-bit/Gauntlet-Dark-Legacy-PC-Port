@@ -2,23 +2,29 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
+#include <utility>
 
 #include "engine/core/Types.h"
+
+#include "game/party/PartyFigures.h"
+#include "game/party/TargetAssist.h"
+#include "game/scenes/play/PlayOutputJournal.h"
 
 namespace gdl::game {
 void PlayCombatFacade::setPartyCountOverride(std::optional<s32> count) {
     m_session.overridePartyCount(
         count.has_value() ? std::optional{std::clamp(*count, 1, PlaySessionContext::kPlayerCount)}
                           : std::nullopt);
-    opponents.setPartyCount(m_session.partyCountOverride());
+    m_opponents.setPartyCount(m_session.partyCountOverride());
     if (m_session.isOpen()) {
-        fixtures.setPlayerCount(m_session.partyCount(static_cast<s32>(m_party.size())));
+        m_fixtures.setPlayerCount(m_session.partyCount(static_cast<s32>(m_party.size())));
     }
 }
 
 void PlayCombatFacade::syncMechanics() {
-    mechanics.configure(m_session.services().config != nullptr ? m_session.services().config->game
-                                                               : GameOptionsConfig{});
+    m_mechanics.configure(m_session.services().config != nullptr ? m_session.services().config->game
+                                                                 : GameOptionsConfig{});
 }
 
 void PlayCombatFacade::setCheats(s32 player, const ConsoleCheats& cheats) {
@@ -26,29 +32,118 @@ void PlayCombatFacade::setCheats(s32 player, const ConsoleCheats& cheats) {
         return;
     }
     m_session.setCheats(player, cheats);
-    opponents.setUnseen(player, cheats.noTarget);
+    m_opponents.setUnseen(player, cheats.noTarget);
     m_party.setGhost(player, cheats.noclip);
 }
 
 void PlayCombatFacade::prepareArena(RenderDevice& device, LevelWorld& world,
                                     const GameServices& services, s32 partySize) {
-    fixtures.setPlayerCount(partySize);
+    m_fixtures.setPlayerCount(partySize);
 
-    opponents.setPartyCount(m_session.partyCountOverride());
-    opponents.open({device, world, weapons, effects, m_audio, services.unpackedRoot,
-                    services.config != nullptr ? services.config->difficulty.gain() : 1.0f, true},
-                   m_party.simulation());
-    opponents.setMechanics(&mechanics);
+    m_opponents.setPartyCount(m_session.partyCountOverride());
+    m_opponents.open({device, world, m_weapons, m_effects, m_audio, services.unpackedRoot,
+                      services.config != nullptr ? services.config->difficulty.gain() : 1.0f, true},
+                     m_party.simulation());
+    m_opponents.setMechanics(&m_mechanics);
     if (auto* imported = world.imported()) {
-        imported->updateGenerators(opponents.importedGeneratorStates());
+        imported->updateGenerators(m_opponents.importedGeneratorStates());
     }
-    ItemArchive* bossArchive = opponents.bosses().archive();
+    ItemArchive* bossArchive = m_opponents.bosses().archive();
     const std::array<TextureSet*, 3> arenaTextures{&world.textures(), &world.realmItems().textures,
                                                    bossArchive != nullptr ? &bossArchive->textures
                                                                           : nullptr};
-    fixtures.safeRocks().bindAnimations(device, world.items(), arenaTextures);
-    if (opponents.bosses().raisesArenaRocks()) {
-        fixtures.safeRocks().hideForEruptions();
+    m_fixtures.safeRocks().bindAnimations(device, world.items(), arenaTextures);
+    if (m_opponents.bosses().raisesArenaRocks()) {
+        m_fixtures.safeRocks().hideForEruptions();
     }
+}
+
+void PlayCombatFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
+                                   const GameServices& services,
+                                   const std::array<TextureSet*, 5>& effectTextures,
+                                   TextureSet& textures, PlayOutputJournal& output) {
+    std::function<bool(s32, f32, u32, s32)> strikeMuzzleObject;
+    if (auto* imported = world.imported()) {
+        strikeMuzzleObject = [imported](s32 object, f32 power, u32 flags, s32 player) {
+            return imported->strikeWorldObject(object, power, flags, player);
+        };
+    }
+    m_arsenal.bind(
+        {device, m_party.classes(), m_weapons, world.collision(), m_effects, m_audio,
+         services.sounds, world.wallHitSound(), world.isTower(),
+         (world.level() != nullptr && world.level()->bossType >= 0) ||
+             (world.imported() != nullptr && world.imported()->importedBoss() != nullptr),
+         &world.powerups(),
+         services.config != nullptr ? &services.config->multiplayer.mode : nullptr,
+         std::move(strikeMuzzleObject)},
+        effectTextures);
+    m_attacks.bind({device, m_party.classes(), world, m_weapons, m_effects, m_audio,
+                    services.sounds, m_arsenal, m_session.dimmer(), &m_session.shake(),
+                    services.config != nullptr ? &services.config->multiplayer.mode : nullptr,
+                    services.config != nullptr && services.config->difficulty.level == "easy"
+                        ? TargetAssist::kEasyFacingDot
+                        : TargetAssist::kFacingDot,
+                    [&output](s32 player) {
+                        output.emitOutput(PlayOutputJournal::RumbleCommand{
+                            player, 0, ControlFeedback::ThunderHammer});
+                    }});
+    m_bossSequence.bind({device, world, m_weapons, textures, m_effects, m_audio, services.levels});
+    m_bossSequence.advanceLegend(0, m_opponents.bosses(), m_party.simulation());
+}
+
+void PlayCombatFacade::bindFixtures(RenderDevice& device, LevelWorld& world,
+                                    const GameServices& services) {
+    m_fixtures.bind({device, world, m_weapons, m_effects, m_audio,
+                     services.config != nullptr ? services.config->difficulty.gain() : 1.0f});
+}
+
+void PlayCombatFacade::close() {
+    m_attacks.clear();
+    m_arsenal.clear();
+    m_bossSequence.clear();
+    m_effects.clear();
+    m_mechanics.close();
+    m_opponents.close();
+}
+
+void PlayCombatFacade::advanceMusic(f32 seconds) {
+    m_bossSequence.advanceAudio(seconds);
+
+    m_audio.bossAwake(m_opponents.bosses().view().awake);
+    m_audio.updateMusic(seconds);
+
+    const BossVictory::Stage victory = m_bossSequence.victory().state().stage();
+    m_audio.holdNarration(victory != BossVictory::Stage::None &&
+                          victory != BossVictory::Stage::Waiting);
+}
+
+void PlayCombatFacade::updateFigures(f32 seconds) {
+    if (m_session.device() != nullptr) {
+        PartyFigures::greetGems(*m_session.device(), m_party.simulation(),
+                                m_session.world()->powerups(), m_effects);
+        PartyFigures::updateDecoys(*m_session.device(), m_party.simulation(),
+                                   m_session.world()->powerups(), seconds, m_effects);
+    }
+}
+
+void PlayCombatFacade::equipFigures() {
+    for (auto& player : m_party.simulation()) {
+        if (player.figure != nullptr) {
+            const auto* stats = m_party.classes().stats(player.actor.save().character);
+            player.figure->setGuardArmor(
+                stats != nullptr ? armorDefense(*stats, player.actor.save()) : 0.0f);
+            player.figure->setCompanionPowerups(*m_session.device(), m_session.world()->powerups(),
+                                                player.actor.save().progress().inventory,
+                                                &m_weapons);
+        }
+    }
+}
+
+bool PlayCombatFacade::registerOpponents(NativeStateResources& resources,
+                                         const std::string& stage) {
+    return m_opponents.critters().registerNativeResources(resources, stage + "/critters") &&
+           m_opponents.bosses().registerNativeResources(resources, stage + "/bosses") &&
+           m_opponents.generators().registerNativeResources(resources) &&
+           m_opponents.statues().registerNativeResources(resources);
 }
 }

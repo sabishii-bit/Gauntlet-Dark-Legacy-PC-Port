@@ -10,7 +10,7 @@
 
 namespace gdl::game {
 void PlayRenderFacade::gatherLights() {
-    PartyLighting::gather(m_lights, m_combat.effects, m_combat.opponents, m_party.simulation(),
+    PartyLighting::gather(m_lights, m_combat.effects(), m_combat.opponents(), m_party.simulation(),
                           m_session.world()->level());
     if (const auto* imported = m_session.world()->imported()) {
         const auto native = imported->pointLights();
@@ -24,21 +24,20 @@ void PlayRenderFacade::gatherLights() {
 
 PartyFigures::Scene PlayRenderFacade::figureScene(f32 frameBlend) {
     return {.world = *m_session.world(),
-            .weapons = m_combat.weapons,
+            .weapons = m_combat.weapons(),
             .departure = m_travel.departure,
             .frameBlend = frameBlend,
-            .occupiedHand = m_combat.bossSequence.occupiedHand()};
+            .occupiedHand = m_combat.bossSequence().occupiedHand()};
 }
 
 void PlayRenderFacade::drawShadows(RenderDevice& device, const Mat4& clip, const Vec3& eye,
                                    f32 frameBlend, f32 opponentBlend) {
     PartyFigures::drawShadows(device, m_party.simulation(), figureScene(frameBlend), clip, eye);
-    m_combat.opponents.enemies().drawShadows(device, clip, eye, m_session.world()->lighting(),
-                                             opponentBlend);
-    m_combat.opponents.critters().drawShadows(device, clip, eye, m_session.world()->lighting(),
-                                              opponentBlend);
-    m_combat.opponents.bosses().drawShadow(device, clip, eye, m_session.world()->lighting(),
-                                           opponentBlend);
+    m_combat.opponents().enemies().drawShadows(device, clip, eye, m_session.world()->lighting(),
+                                               opponentBlend);
+    m_combat.opponents().critters().drawShadows(device, clip, eye, m_session.world()->lighting(),
+                                                opponentBlend);
+    m_combat.bosses().drawShadow(device, clip, eye, m_session.world()->lighting(), opponentBlend);
 }
 
 void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection, f32 frameWidth,
@@ -94,31 +93,31 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
                           TreeModel::Pass::DepthWriting);
     m_travel.transporters.draw(device, clip, m_session.world()->lighting(), effectBlend);
     const CameraFrame effectCamera = companionCamera;
-    m_combat.fixtures.draw(device, clip, m_session.world()->lighting(), &effectCamera, effectBlend);
-    m_combat.opponents.statues().draw(device, clip, m_session.world()->lighting(), &effectCamera);
+    m_combat.fixtures().draw(device, clip, m_session.world()->lighting(), &effectCamera,
+                             effectBlend);
+    m_combat.opponents().statues().draw(device, clip, m_session.world()->lighting(), &effectCamera);
     const bool importedOpponentsReady = !m_travel.importedOpening();
     if (importedOpponentsReady) {
-        m_combat.opponents.importedActors().draw(device, clip, m_session.world()->lighting(),
-                                                 &effectCamera, TreeModel::Pass::DepthWriting,
-                                                 opponentBlend);
+        m_combat.opponents().importedActors().draw(device, clip, m_session.world()->lighting(),
+                                                   &effectCamera, TreeModel::Pass::DepthWriting,
+                                                   opponentBlend);
     }
-    m_combat.opponents.generators().draw(device, clip, m_session.world()->lighting(), opponentBlend,
-                                         TreeModel::Pass::Opaque);
-    m_combat.opponents.enemies().draw(device, clip, m_session.world()->lighting(),
-                                      m_figures.hitFlash(), &m_combat.weapons, &effectCamera,
-                                      opponentBlend, TreeModel::Pass::DepthWriting);
-    m_combat.opponents.critters().draw(device, clip, m_session.world()->lighting(), nullptr,
-                                       &effectCamera, opponentBlend,
-                                       m_session.services().config->combat.enemyHealthBars);
+    m_combat.opponents().generators().draw(device, clip, m_session.world()->lighting(),
+                                           opponentBlend, TreeModel::Pass::Opaque);
+    m_combat.opponents().enemies().draw(device, clip, m_session.world()->lighting(),
+                                        m_figures.hitFlash(), &m_combat.weapons(), &effectCamera,
+                                        opponentBlend, TreeModel::Pass::DepthWriting);
+    m_combat.opponents().critters().draw(device, clip, m_session.world()->lighting(), nullptr,
+                                         &effectCamera, opponentBlend,
+                                         m_session.services().config->combat.enemyHealthBars);
 
-    m_combat.opponents.bosses().draw(device, clip,
-                                     m_combat.opponents.bosses().legend().darkens()
-                                         ? m_session.world()->fullLighting()
-                                         : m_session.world()->lighting(),
-                                     m_combat.bossSequence.frozenTexture(), opponentBlend);
+    m_combat.bosses().draw(device, clip,
+                           m_combat.bosses().legend().darkens() ? m_session.world()->fullLighting()
+                                                                : m_session.world()->lighting(),
+                           m_combat.bossSequence().frozenTexture(), opponentBlend);
 
-    m_combat.opponents.generators().draw(device, clip, m_session.world()->lighting(), opponentBlend,
-                                         TreeModel::Pass::Blended);
+    m_combat.opponents().generators().draw(device, clip, m_session.world()->lighting(),
+                                           opponentBlend, TreeModel::Pass::Blended);
 
     m_figures.draw(device, m_party.simulation(), figureScene(frameBlend), clip, companionCamera,
                    PartyFigures::Bodies::Translucent);
@@ -131,27 +130,27 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     drawShadows(device, clip, camera.position, frameBlend, opponentBlend);
     m_session.world()->drawDeferred(device, clip, camera, effectBlend);
     if (importedOpponentsReady) {
-        m_combat.opponents.importedActors().draw(device, clip, m_session.world()->lighting(),
-                                                 &effectCamera, TreeModel::Pass::Effects,
-                                                 opponentBlend);
+        m_combat.opponents().importedActors().draw(device, clip, m_session.world()->lighting(),
+                                                   &effectCamera, TreeModel::Pass::Effects,
+                                                   opponentBlend);
     }
 
-    m_combat.opponents.enemies().draw(device, clip, m_session.world()->lighting(),
-                                      m_figures.hitFlash(), &m_combat.weapons, &effectCamera,
-                                      opponentBlend, TreeModel::Pass::Effects);
-    if (!m_combat.mechanics.empty()) {
-        const std::vector<SwarmBodyView> swarm = m_combat.opponents.swarmBodies();
-        m_combat.mechanics.drawWorld({.device = device,
-                                      .clip = clip,
-                                      .camera = effectCamera,
-                                      .paused = optionsOpen,
-                                      .bodies = swarm,
-                                      .weapons = &m_combat.weapons});
+    m_combat.opponents().enemies().draw(device, clip, m_session.world()->lighting(),
+                                        m_figures.hitFlash(), &m_combat.weapons(), &effectCamera,
+                                        opponentBlend, TreeModel::Pass::Effects);
+    if (!m_combat.mechanics().empty()) {
+        const std::vector<SwarmBodyView> swarm = m_combat.opponents().swarmBodies();
+        m_combat.mechanics().drawWorld({.device = device,
+                                        .clip = clip,
+                                        .camera = effectCamera,
+                                        .paused = optionsOpen,
+                                        .bodies = swarm,
+                                        .weapons = &m_combat.weapons()});
     }
     m_travel.portals.draw(device, clip, m_session.world()->lighting(), &effectCamera,
                           TreeModel::Pass::Effects);
-    m_combat.fixtures.drawEffects(device, clip, m_session.world()->lighting(), &effectCamera,
-                                  effectBlend);
+    m_combat.fixtures().drawEffects(device, clip, m_session.world()->lighting(), &effectCamera,
+                                    effectBlend);
     PartyFigures::drawEffects(device, m_party.simulation(), figureScene(frameBlend), clip,
                               effectCamera);
 
@@ -166,22 +165,23 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     }
 
     const auto drawVictoryWizard = [&] {
-        m_combat.bossSequence.victory().drawWizard(device, clip, m_session.world()->lighting(),
-                                                   &effectCamera, effectBlend);
+        m_combat.bossSequence().victory().drawWizard(device, clip, m_session.world()->lighting(),
+                                                     &effectCamera, effectBlend);
     };
     const bool wizardNearer =
-        m_combat.bossSequence.victory().state().wizardShown() &&
-        glm::distance(camera.position, m_combat.bossSequence.victorySubject().position) <
-            glm::distance(camera.position, m_combat.bossSequence.shardPosition());
+        m_combat.bossSequence().victory().state().wizardShown() &&
+        glm::distance(camera.position, m_combat.bossSequence().victorySubject().position) <
+            glm::distance(camera.position, m_combat.bossSequence().shardPosition());
     if (!wizardNearer) {
         drawVictoryWizard();
     }
-    m_combat.opponents.missiles().draw(device, clip, m_session.world()->lighting(), &effectCamera);
-    m_combat.arsenal.missiles().draw(device, clip, m_session.world()->lighting(), &effectCamera,
-                                     projectileBlend);
-    const auto bossAttachments = m_combat.opponents.presentedBossEffects(opponentBlend);
-    m_combat.effects.draw(device, clip, m_session.world()->fullLighting(), &effectCamera,
-                          effectBlend, bossAttachments);
+    m_combat.opponents().missiles().draw(device, clip, m_session.world()->lighting(),
+                                         &effectCamera);
+    m_combat.arsenal().missiles().draw(device, clip, m_session.world()->lighting(), &effectCamera,
+                                       projectileBlend);
+    const auto bossAttachments = m_combat.opponents().presentedBossEffects(opponentBlend);
+    m_combat.effects().draw(device, clip, m_session.world()->fullLighting(), &effectCamera,
+                            effectBlend, bossAttachments);
     if (wizardNearer) {
         drawVictoryWizard();
     }
@@ -226,7 +226,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
 }
 
 ScenePicking::Scene PlayRenderFacade::pickingScene() {
-    return {m_session.world(), m_combat.opponents, m_combat.fixtures, m_party.simulation(),
+    return {m_session.world(), m_combat.opponents(), m_combat.fixtures(), m_party.simulation(),
             m_console.selectableObjects()};
 }
 

@@ -7,8 +7,7 @@
 namespace gdl::game {
 void PlayTriggerMediator::advanceTriggers(f32 seconds) {
     m_session.world()->updateTriggers(seconds, visitors(), false, occupiedFloors());
-    m_combat.fixtures.syncFloors();
-    m_combat.opponents.syncFloors();
+    m_combat.syncFloors();
     m_travel.transporters.syncFloors(m_session.world()->collision());
     handleTriggerEvents();
 }
@@ -50,7 +49,7 @@ std::vector<s32> PlayTriggerMediator::occupiedFloors() const {
             out.push_back(visitor.floorObject);
         }
     }
-    const auto& enemies = m_combat.opponents.enemies();
+    const auto& enemies = m_combat.opponents().enemies();
     for (s32 enemy = 0; enemy < enemies.most(); ++enemy) {
         if (enemies.alive(enemy)) {
             const auto state = enemies.observe(enemy);
@@ -65,7 +64,7 @@ std::vector<s32> PlayTriggerMediator::occupiedFloors() const {
         }
     }
 
-    const auto& critters = m_combat.opponents.critters();
+    const auto& critters = m_combat.opponents().critters();
     for (s32 critter = 0; static_cast<usize>(critter) < critters.count(); ++critter) {
         if (!critters.alive(critter)) {
             continue;
@@ -95,20 +94,20 @@ void PlayTriggerMediator::updateSwitchCutscene(s32 ticks, f32 seconds) {
     m_session.world()->updateTriggers(seconds, visitors(), true, occupiedFloors());
 
     m_cameras.watchOpponents();
-    m_combat.fixtures.syncFloors();
-    m_combat.opponents.syncFloors();
+    m_combat.syncFloors();
     const auto subjects = m_motion.stepParty(
         {}, true,
         m_cameras.movementYaws(m_cameras.bossCameraOn() ? m_session.bossCamera().yaw()
                                                         : m_cameras.sharedCamera().yaw()),
         ticks, seconds);
     m_session.shake().update(ticks);
-    m_combat.attacks.updateProjectiles(seconds, m_party.simulation(), m_encounter.attackTargets());
+    m_combat.attacks().updateProjectiles(seconds, m_party.simulation(),
+                                         m_encounter.attackTargets());
     m_session.recordProjectiles(seconds);
-    m_combat.attacks.updateStrikes(seconds, m_party.simulation(), m_encounter.attackTargets());
+    m_combat.attacks().updateStrikes(seconds, m_party.simulation(), m_encounter.attackTargets());
     m_session.dimmer().update(seconds);
     m_session.world()->setAmbientOffset(m_session.dimmer().offset());
-    m_combat.effects.update(seconds);
+    m_combat.updateEffects(seconds);
     m_travel.portals.animate(seconds);
     m_travel.transporters.animate(seconds);
     handleTriggerEvents();

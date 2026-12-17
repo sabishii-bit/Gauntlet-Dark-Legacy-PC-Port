@@ -80,15 +80,15 @@ PlayOutcome PlayTickMediator::advanceNative(f64 deltaSeconds, const SessionInput
 PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     m_combat.syncMechanics();
     PartyFigures::snapshot(m_party.simulation());
-    m_combat.effects.capturePresentation();
+    m_combat.captureEffects();
     m_session.world()->capturePresentation();
-    m_combat.fixtures.capturePresentation();
+    m_combat.captureFixtures();
     m_travel.ceremonies.relics().capturePresentation();
     m_travel.arrival.capturePresentation();
     m_travel.transporters.capturePresentation();
     m_dialogue.capture();
     m_travel.ceremonies.promotion().capturePresentation();
-    m_combat.bossSequence.capturePresentation();
+    m_combat.captureBoss();
     m_session.beginFrame();
     m_cameras.capture();
     const f32 tickRate = m_session.services().config != nullptr
@@ -103,14 +103,7 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     m_audio.setPlayerCount(joinedPlayers);
     m_audio.updateNarration(seconds);
     m_travel.ceremonies.advanceSpeech(seconds);
-    m_combat.bossSequence.advanceAudio(seconds);
-
-    m_audio.bossAwake(m_combat.opponents.bosses().view().awake);
-    m_audio.updateMusic(seconds);
-
-    const BossVictory::Stage victory = m_combat.bossSequence.victory().state().stage();
-    m_audio.holdNarration(victory != BossVictory::Stage::None &&
-                          victory != BossVictory::Stage::Waiting);
+    m_combat.advanceMusic(seconds);
     m_hudLayer.stepClocks(ticks, seconds);
     const s32 reader = m_dialogue.liveHintReader();
     m_hudLayer.stepNames(ticks,
@@ -126,7 +119,7 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
 PlayOutcome PlayTickMediator::advanceGameOver(s32 ticks, f32 seconds) {
     m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_travel.portals.animate(seconds);
-    m_combat.effects.update(seconds);
+    m_combat.updateEffects(seconds);
     m_output.updateAmbience();
     if (m_session.gameOver().step(ticks)) {
         m_audio.narrate(GameOver::kVoice, LevelSoundscape::Narrator::Primary);
@@ -212,28 +205,14 @@ void PlayTickMediator::advancePowerupsAndWorld(s32 ticks, f32 seconds, bool held
         m_audio.playNamed(ending.sound);
     }
     m_encounter.praiseStreaks(seconds);
-    if (m_session.device() != nullptr) {
-        PartyFigures::greetGems(*m_session.device(), m_party.simulation(),
-                                m_session.world()->powerups(), m_combat.effects);
-        PartyFigures::updateDecoys(*m_session.device(), m_party.simulation(),
-                                   m_session.world()->powerups(), seconds, m_combat.effects);
-    }
+    m_combat.updateFigures(seconds);
     m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
-    m_combat.opponents.syncFloors();
+    m_combat.opponents().syncFloors();
     m_travel.transporters.syncFloors(m_session.world()->collision());
     m_session.world()->revealCrystals(seconds);
     m_hudLayer.stepPickups(ticks, seconds);
     m_dialogue.animate(seconds);
-    for (auto& player : m_party.simulation()) {
-        if (player.figure != nullptr) {
-            const auto* stats = m_party.classes().stats(player.actor.save().character);
-            player.figure->setGuardArmor(
-                stats != nullptr ? armorDefense(*stats, player.actor.save()) : 0.0f);
-            player.figure->setCompanionPowerups(*m_session.device(), m_session.world()->powerups(),
-                                                player.actor.save().progress().inventory,
-                                                &m_combat.weapons);
-        }
-    }
+    m_combat.equipFigures();
     m_motion.updateTransporters(ticks, seconds, held);
 }
 
@@ -242,7 +221,7 @@ void PlayTickMediator::updatePromotion(s32 ticks, f32 seconds) {
     m_travel.ceremonies.promotion().animate(seconds);
     m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_dialogue.animate(seconds);
-    m_combat.effects.update(seconds);
+    m_combat.updateEffects(seconds);
     m_output.updateAmbience();
     if (entering) {
         return;
@@ -263,7 +242,7 @@ void PlayTickMediator::updateTowerRelics(s32 ticks, f32 seconds) {
 
     m_session.world()->takeTriggerCameraCues();
     m_dialogue.animate(seconds);
-    m_combat.effects.update(seconds);
+    m_combat.updateEffects(seconds);
     m_output.updateAmbience();
     if (entering) {
         return;

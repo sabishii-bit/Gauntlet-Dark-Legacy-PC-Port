@@ -104,7 +104,7 @@ PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
             nativeCovered = native->covered(m_travel.transition.covering());
         }
     }
-    m_combat.effects.update(seconds);
+    m_combat.updateEffects(seconds);
     m_output.updateAmbience();
     return (nativeDeparture ? nativeCovered : m_travel.transition.covering()) && !dying
                ? PlayOutcome::Travel
@@ -122,9 +122,9 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
             figure->animate(0.0f, ticks, seconds);
         }
     }
-    m_combat.bossSequence.advanceLegend(0, m_combat.opponents.bosses(), m_party.simulation());
+    m_combat.advanceLegend(0);
     m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
-    m_combat.opponents.armBoss(seconds);
+    m_combat.opponents().armBoss(seconds);
 
     if (auto* imported = m_session.world()->imported()) {
         const auto subjects = m_cameras.partySubjects(Vec3{0});
@@ -206,7 +206,7 @@ std::optional<PlayOutcome> PlayPassageMediator::advancePortals(s32 ticks, f32 se
             return PlayOutcome::Travel;
         }
         m_session.depart();
-        m_travel.departure.begin(*m_session.device(), m_combat.weapons.textures);
+        m_travel.departure.begin(*m_session.device(), m_combat.weapons().textures);
         m_audio.playNamed(PortalDeparture::kSound, PortalDeparture::kVolume);
     }
     return std::nullopt;

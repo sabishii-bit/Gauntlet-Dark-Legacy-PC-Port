@@ -347,7 +347,7 @@ bool PlayScene::cancelGatewayDeparture() {
 }
 
 const PlayerMissiles& PlayScene::missiles() const {
-    return m_stage->m_combat.arsenal.missiles();
+    return m_stage->m_combat.arsenal().missiles();
 }
 
 const ExitPortals& PlayScene::portals() const {
@@ -367,85 +367,85 @@ const SwitchCutscene& PlayScene::switchCutscene() const {
 }
 
 const LevelFixtures& PlayScene::fixtures() const {
-    return m_stage->m_combat.fixtures;
+    return m_stage->m_combat.fixtures();
 }
 
 const Chests& PlayScene::chests() const {
-    return m_stage->m_combat.fixtures.chests();
+    return m_stage->m_combat.fixtures().chests();
 }
 
 const LockedGates& PlayScene::gates() const {
-    return m_stage->m_combat.fixtures.gates();
+    return m_stage->m_combat.fixtures().gates();
 }
 
 const Traps& PlayScene::traps() const {
-    return m_stage->m_combat.fixtures.traps();
+    return m_stage->m_combat.fixtures().traps();
 }
 
 const Breakables& PlayScene::barrels() const {
-    return m_stage->m_combat.fixtures.barrels();
+    return m_stage->m_combat.fixtures().barrels();
 }
 
 const SafeRocks& PlayScene::safeRocks() const {
-    return m_stage->m_combat.fixtures.safeRocks();
+    return m_stage->m_combat.fixtures().safeRocks();
 }
 
 const LevelOpponents& PlayScene::opponents() const {
-    return m_stage->m_combat.opponents;
+    return m_stage->m_combat.opponents();
 }
 
 const Enemies& PlayScene::enemies() const {
-    return m_stage->m_combat.opponents.enemies();
+    return m_stage->m_combat.opponents().enemies();
 }
 
 Enemies& PlayScene::enemies() {
-    return m_stage->m_combat.opponents.enemies();
+    return m_stage->m_combat.opponents().enemies();
 }
 
 const Generators& PlayScene::generators() const {
-    return m_stage->m_combat.opponents.generators();
+    return m_stage->m_combat.opponents().generators();
 }
 
 Generators& PlayScene::generators() {
-    return m_stage->m_combat.opponents.generators();
+    return m_stage->m_combat.opponents().generators();
 }
 
 const PlacedEnemies& PlayScene::placedEnemies() const {
-    return m_stage->m_combat.opponents.placements();
+    return m_stage->m_combat.opponents().placements();
 }
 
 const Critters& PlayScene::critters() const {
-    return m_stage->m_combat.opponents.critters();
+    return m_stage->m_combat.opponents().critters();
 }
 
 Critters& PlayScene::critters() {
-    return m_stage->m_combat.opponents.critters();
+    return m_stage->m_combat.opponents().critters();
 }
 
 const EnemyMissiles& PlayScene::enemyMissiles() const {
-    return m_stage->m_combat.opponents.missiles();
+    return m_stage->m_combat.opponents().missiles();
 }
 
 const Bosses& PlayScene::bosses() const {
-    return m_stage->m_combat.opponents.bosses();
+    return m_stage->m_combat.bosses();
 }
 
 Bosses& PlayScene::bosses() {
-    return m_stage->m_combat.opponents.bosses();
+    return m_stage->m_combat.bosses();
 }
 
 std::optional<BossView> PlayScene::bossView() const {
-    return m_stage->m_combat.opponents.bosses().present()
-               ? std::optional<BossView>(m_stage->m_combat.opponents.bosses().view())
+    return m_stage->m_combat.bosses().present()
+               ? std::optional<BossView>(m_stage->m_combat.bosses().view())
                : std::nullopt;
 }
 
 const BossMeters& PlayScene::bossMeter() const {
-    return m_stage->m_combat.opponents.meter();
+    return m_stage->m_combat.opponents().meter();
 }
 
 const BossVictory& PlayScene::victory() const {
-    return m_stage->m_combat.bossSequence.victory().state();
+    return m_stage->m_combat.bossSequence().victory().state();
 }
 
 std::optional<std::filesystem::path> PlayScene::memberFigureDirectory(usize partyIndex) const {
@@ -473,7 +473,7 @@ bool PlayScene::hudVisible() const {
 }
 
 const MoveStrikes& PlayScene::strikes() const {
-    return m_stage->m_combat.attacks.strikes();
+    return m_stage->m_combat.attacks().strikes();
 }
 
 const AmbientDimmer& PlayScene::dimmer() const {
@@ -706,7 +706,7 @@ std::vector<LevelResults> PlayScene::levelResults() const {
 }
 
 const EffectTrees& PlayScene::effects() const {
-    return m_stage->m_combat.effects;
+    return m_stage->m_combat.effects();
 }
 
 const PowerupSelector& PlayScene::selector(s32 player) const {
