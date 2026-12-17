@@ -471,6 +471,11 @@ class ReleaseTests(unittest.TestCase):
             else:
                 self.assertNotIn("entry.log", message)
 
+    def test_the_entry_logs_folder_is_named_by_the_windows_identifier(self):
+        config = json.loads((ROOT / "src" / "launcher" / "desktop" / "tauri.conf.json")
+                            .read_text(encoding="utf-8"))
+        self.assertEqual(release.LAUNCHER_IDENTIFIER, config["identifier"])
+
     def test_check_launcher_tools_prints_how_many_notices_it_verified(self):
         notice = self.root / "notice.txt"
         notice.write_text("notice", encoding="utf-8")
