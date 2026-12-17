@@ -522,6 +522,12 @@ pub(crate) fn adopt_descriptor(descriptor: c_int) -> io::Result<File> {
         ));
     }
     let flags = checked(unsafe { libc::fcntl(descriptor, libc::F_GETFD) })?;
+    if flags & libc::FD_CLOEXEC != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the descriptor is this process's own, not one an exec handed it",
+        ));
+    }
     checked(unsafe { libc::fcntl(descriptor, libc::F_SETFD, flags | libc::FD_CLOEXEC) })?;
     Ok(unsafe { File::from_raw_fd(descriptor) })
 }

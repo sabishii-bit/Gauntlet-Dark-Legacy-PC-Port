@@ -429,6 +429,10 @@ fn make_group_writable(path: &Path) {
     set_mode(path, 0o770);
 }
 
+fn change_a_byte(path: &Path) {
+    flip_byte(path, FLIPPED_AT);
+}
+
 fn give_away(path: &Path) {
     chown(path, Some(OTHER_USER), None).unwrap();
 }
@@ -438,7 +442,7 @@ fn a_copy_changed_after_writing_is_not_used() {
     let launcher = Launcher::new();
     let home = tempfile::tempdir().unwrap();
     let place = cache_place(home.path());
-    let mut changes: Vec<fn(&Path)> = vec![make_group_writable];
+    let mut changes: Vec<fn(&Path)> = vec![make_group_writable, change_a_byte];
     if euid() == 0 {
         changes.push(give_away);
     }
@@ -566,21 +570,31 @@ fn no_places_go_straight_to_the_memfd() {
     assert!(matches!(run.status, ProbeStatus::Exited(0)), "{run:?}");
 }
 
+fn two_places(home: &Path) -> [CopyPlace; 2] {
+    [
+        cache_place(&home.join("first")),
+        cache_place(&home.join("second")),
+    ]
+}
+
 #[test]
 fn a_window_unlike_its_table_is_damaged_and_leaves_nothing() {
     let launcher = Launcher::new();
     flip_byte(&launcher.path, launcher.offset + FLIPPED_AT);
     let home = tempfile::tempdir().unwrap();
-    for places in [vec![cache_place(home.path())], Vec::new()] {
-        match launcher.place(&places).0 {
+    for places in [two_places(home.path()).to_vec(), Vec::new()] {
+        let (placed, events) = launcher.place(&places);
+        match placed {
             Err(CopyError::WindowDamaged { expected, found }) => {
                 assert_eq!(expected, launcher.sha256);
                 assert_ne!(found, expected);
             }
             other => panic!("{other:?}"),
         }
+        assert!(events.is_empty(), "{events:?}");
     }
-    assert!(names(&leaf(home.path())).is_empty());
+    assert!(names(&leaf(&home.path().join("first"))).is_empty());
+    assert!(!home.path().join("second").exists());
 }
 
 #[test]
@@ -595,16 +609,19 @@ fn a_launcher_file_that_ends_early_is_unreadable_and_leaves_nothing() {
         .unwrap()
         .set_len(launcher.offset + FLIPPED_AT)
         .unwrap();
-    let places = [cache_place(home.path())];
+    let places = two_places(home.path());
     for (sections, places) in [(&mut on_disk, &places[..]), (&mut for_memfd, &[][..])] {
-        match place_window(sections, places, euid(), &mut |_| {}) {
+        let mut events = Vec::new();
+        match place_window(sections, places, euid(), &mut |event| events.push(event)) {
             Err(CopyError::LauncherUnreadable(error)) => {
                 assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
             }
             other => panic!("{other:?}"),
         }
+        assert!(events.is_empty(), "{events:?}");
     }
-    assert!(names(&leaf(home.path())).is_empty());
+    assert!(names(&leaf(&home.path().join("first"))).is_empty());
+    assert!(!home.path().join("second").exists());
 }
 
 #[test]
@@ -827,6 +844,10 @@ fn only_an_inherited_regular_file_is_taken() {
     let descriptor = platform::inheritable_duplicate(&own).unwrap().into_raw_fd();
     let taken = inherited_launcher_file(descriptor).unwrap();
     assert!(platform::is_close_on_exec(descriptor).unwrap());
+    for owned in [descriptor, own.as_raw_fd()] {
+        let error = inherited_launcher_file(owned).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+    }
     let (taken, own) = (taken.metadata().unwrap(), own.metadata().unwrap());
     assert_eq!((taken.dev(), taken.ino()), (own.dev(), own.ino()));
 }
