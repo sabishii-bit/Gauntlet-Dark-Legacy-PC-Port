@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 import zipfile
@@ -733,21 +734,32 @@ class VersionTests(unittest.TestCase):
                         self.assertIn("Core=" + core, result.stdout)
 
 
+def on_system(name: str) -> contextlib.AbstractContextManager[object]:
+    return mock.patch.object(payload, "os", SimpleNamespace(name=name))
+
+
 class RetryTests(Folder):
     def test_windows_transient_file_lock_is_retried(self):
         operation = mock.Mock(side_effect=[PermissionError("scanner"), 42])
-        with mock.patch("payload.os.name", "nt"), mock.patch("payload.time.sleep") as sleep:
+        with on_system("nt"), mock.patch("payload.time.sleep") as sleep:
             self.assertEqual(payload.retry_locked(operation), 42)
         self.assertEqual(operation.call_count, 2)
         sleep.assert_called_once_with(0.2)
 
     def test_windows_file_lock_retry_is_bounded(self):
         operation = mock.Mock(side_effect=PermissionError("permanent"))
-        with mock.patch("payload.os.name", "nt"), mock.patch(
-                "payload.time.monotonic", side_effect=[0, 9]):
+        with on_system("nt"), mock.patch("payload.time.monotonic", side_effect=[0, 9]):
             with self.assertRaises(PermissionError):
                 payload.retry_locked(operation)
         operation.assert_called_once()
+
+    def test_a_permission_error_off_windows_fails_at_once(self):
+        operation = mock.Mock(side_effect=PermissionError("denied"))
+        with on_system("posix"), mock.patch("payload.time.sleep") as sleep:
+            with self.assertRaises(PermissionError):
+                payload.retry_locked(operation)
+        operation.assert_called_once()
+        sleep.assert_not_called()
 
     def test_a_locked_clean_up_of_a_temporary_directory_is_retried(self):
         attempts = []
@@ -759,7 +771,7 @@ class RetryTests(Folder):
                     raise PermissionError("scanner")
                 super().cleanup()
 
-        with mock.patch("payload.os.name", "nt"), mock.patch("payload.time.sleep") as sleep, \
+        with on_system("nt"), mock.patch("payload.time.sleep") as sleep, \
                 mock.patch("payload.tempfile.TemporaryDirectory", Locked):
             with payload.temporary_directory(self.folder, "locked-") as folder:
                 (folder / "held").write_bytes(b"held")
