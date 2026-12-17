@@ -185,9 +185,7 @@ void PlayEncounterMediator::advanceCombat(s32 ticks, f32 seconds, bool held) {
     if (m_session.world()->imported() == nullptr || !held) {
         updateEnemies(ticks, seconds);
     }
-    m_combat.attacks().updateProjectiles(seconds, m_party.simulation(), attackTargets());
-    m_session.recordProjectiles(seconds);
-    m_combat.attacks().updateStrikes(seconds, m_party.simulation(), attackTargets());
+    advanceProjectiles(seconds);
     m_combat.attacks().updateShields(seconds, m_party.simulation(), attackTargets());
     m_combat.attacks().strikeFrameTargets(seconds, m_party.simulation(), attackTargets());
 
@@ -462,5 +460,11 @@ std::vector<s32> PlayEncounterMediator::opponentFloors() const {
         }
     }
     return opponentFloors;
+}
+
+void PlayEncounterMediator::advanceProjectiles(f32 seconds) {
+    m_combat.attacks().updateProjectiles(seconds, m_party.simulation(), attackTargets());
+    m_session.recordProjectiles(seconds);
+    m_combat.attacks().updateStrikes(seconds, m_party.simulation(), attackTargets());
 }
 }

@@ -53,6 +53,8 @@ public:
     void blastOpponents(const Vec3& position, f32 radius, f32 damage, std::vector<s32>& reached,
                         u32 flags) override;
 
+    void advanceProjectiles(f32 seconds);
+
 private:
     LevelSoundscape& m_audio;
     PlaySessionContext& m_session;

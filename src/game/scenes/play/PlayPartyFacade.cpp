@@ -380,4 +380,13 @@ bool PlayPartyFacade::presentationReady() const {
         return player.departed || (player.figure != nullptr && player.figure->animator().bound());
     });
 }
+
+bool PlayPartyFacade::anyButton(const SessionInputs::Frame& inputs) const {
+    return std::ranges::any_of(m_players, [&inputs](const PlayerRuntime& runtime) {
+        const PlayerActor& actor = runtime.actor;
+        const auto player = static_cast<usize>(actor.player());
+        return player < inputs.size() && (inputs[player].menu.select || inputs[player].menu.back ||
+                                          inputs[player].menu.start);
+    });
+}
 }

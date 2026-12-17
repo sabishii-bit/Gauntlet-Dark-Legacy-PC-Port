@@ -17,12 +17,12 @@
 #include "game/scenes/play/PlayMotionMediator.h"
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlayPassageMediator.h"
 #include "game/scenes/play/PlayPickupMediator.h"
+#include "game/scenes/play/PlayPortalMediator.h"
 #include "game/scenes/play/PlayRenderFacade.h"
 #include "game/scenes/play/PlayRewindFacade.h"
 #include "game/scenes/play/PlaySessionContext.h"
-#include "game/scenes/play/PlayTickMediator.h"
+#include "game/scenes/play/PlayTickContext.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 #include "game/scenes/play/PlayTriggerMediator.h"
 
@@ -60,15 +60,21 @@ private:
                               m_dialogue, m_output,  m_hudLayer};
     ImportedPlayMediator m_imported{m_session, m_party,     m_dialogue, m_travel,
                                     m_output,  m_encounter, m_loot};
-    PlayTriggerMediator m_triggers{m_audio,  m_triggerCues, m_session,   m_party,
-                                   m_combat, m_dialogue,    m_travel,    m_cameras,
-                                   m_output, m_hudLayer,    m_encounter, m_motion};
-    PlayPassageMediator m_passage{m_audio,    m_session,   m_party,   m_combat,
-                                  m_dialogue, m_travel,    m_cameras, m_output,
-                                  m_hudLayer, m_encounter, m_motion,  m_imported};
-    PlayTickMediator m_tick{m_audio,  m_session, m_party,    m_combat,   m_dialogue,
-                            m_travel, m_cameras, m_output,   m_hudLayer, m_encounter,
-                            m_motion, m_loot,    m_imported, m_triggers, m_passage};
+    PlayTriggerMediator m_triggers{m_audio,  m_triggerCues, m_session, m_party,
+                                   m_combat, m_dialogue,    m_travel,  m_hudLayer};
+    PlayPortalMediator m_passage{m_audio,   m_session, m_party,    m_travel,
+                                 m_cameras, m_output,  m_hudLayer, m_encounter};
+    PlayTickContext m_tick{
+        m_audio,
+        m_session,
+        m_party,
+        m_combat,
+        m_dialogue,
+        m_travel,
+        m_cameras,
+        m_output,
+        m_hudLayer,
+        PlayTickContext::Modes{m_motion, m_encounter, m_triggers, m_imported, m_loot, m_passage}};
     PlayRewindFacade m_rewind{m_audio,    m_staticTextures, m_session, m_party,    m_combat,
                               m_dialogue, m_travel,         m_cameras, m_hudLayer, m_console};
 

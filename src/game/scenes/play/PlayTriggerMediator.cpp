@@ -2,8 +2,6 @@
 
 #include "engine/core/Types.h"
 
-#include "game/party/PlayerPowerups.h"
-
 namespace gdl::game {
 void PlayTriggerMediator::advanceTriggers(f32 seconds) {
     m_session.world()->updateTriggers(seconds, visitors(), false, occupiedFloors());
@@ -89,42 +87,4 @@ void PlayTriggerMediator::handleTriggerEvents() {
                           const Vec3& position) { return m_hudLayer.postAt(id, position); }});
 }
 
-void PlayTriggerMediator::updateSwitchCutscene(s32 ticks, f32 seconds) {
-    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
-    m_session.world()->updateTriggers(seconds, visitors(), true, occupiedFloors());
-
-    m_cameras.watchOpponents();
-    m_combat.syncFloors();
-    const auto subjects = m_motion.stepParty(
-        {}, true,
-        m_cameras.movementYaws(m_cameras.bossCameraOn() ? m_session.bossCamera().yaw()
-                                                        : m_cameras.sharedCamera().yaw()),
-        ticks, seconds);
-    m_session.shake().update(ticks);
-    m_combat.attacks().updateProjectiles(seconds, m_party.simulation(),
-                                         m_encounter.attackTargets());
-    m_session.recordProjectiles(seconds);
-    m_combat.attacks().updateStrikes(seconds, m_party.simulation(), m_encounter.attackTargets());
-    m_session.dimmer().update(seconds);
-    m_session.world()->setAmbientOffset(m_session.dimmer().offset());
-    m_combat.updateEffects(seconds);
-    m_travel.animatePortals(seconds);
-    m_travel.animateTransporters(seconds);
-    handleTriggerEvents();
-    m_session.switchCutscene().update(
-        ticks, m_session.world()->triggers().settled(m_session.switchCutscene().target()));
-    if (!m_session.switchCutscene().active()) {
-        std::vector<CameraSubject> standing;
-        for (usize i = 0; i < m_party.size(); ++i) {
-            if (m_party.simulation()[i].life == PlayerLife::Standing) {
-                standing.push_back(subjects[i]);
-            }
-        }
-        m_cameras.snapAttention(standing);
-        if (m_session.soloCameras()) {
-            m_cameras.snapSeatCameras(subjects);
-        }
-    }
-    m_output.updateAmbience();
-}
 }

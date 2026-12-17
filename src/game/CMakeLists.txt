@@ -579,10 +579,10 @@ add_library(game STATIC
     scenes/play/PlayTriggerMediator.cpp
     scenes/play/PlayRenderFacade.h
     scenes/play/PlayRenderFacade.cpp
-    scenes/play/PlayPassageMediator.h
-    scenes/play/PlayPassageMediator.cpp
-    scenes/play/PlayTickMediator.h
-    scenes/play/PlayTickMediator.cpp
+    scenes/play/PlayPortalMediator.h
+    scenes/play/PlayPortalMediator.cpp
+    scenes/play/PlayTickContext.h
+    scenes/play/PlayTickContext.cpp
     scenes/play/PlayRewindFacade.h
     scenes/play/PlayRewindFacade.cpp
     scenes/play/PlayStageFacade.h

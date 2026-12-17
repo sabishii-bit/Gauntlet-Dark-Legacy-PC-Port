@@ -92,6 +92,8 @@ public:
     bool registerFigures(NativeStateResources& resources) const;
     bool presentationReady() const;
 
+    bool anyButton(const SessionInputs::Frame& inputs) const;
+
 private:
     ClassDataSet m_classes;
     std::vector<PlayerRuntime> m_players;
