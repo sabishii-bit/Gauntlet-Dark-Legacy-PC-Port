@@ -50,7 +50,8 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --check-feed | --update <dir> [--yes] [--offline] | --recover <dir> | \
                      --after-update <pid> | --expansions <dir> [--json] | \
                      --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|\
-                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | --version\n";
+                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | --play <dir> | \
+                     --version\n";
 
 /// The line that answers arguments the program does not take, in a build with the test hooks,
 /// whose feed modes also read a loopback feed and which also installs and signs with the tests'
@@ -63,7 +64,7 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --update <dir> [--yes] [--offline | --feed <url>] | --recover <dir> | \
                      --after-update <pid> | --expansions <dir> [--json] | \
                      --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|\
-                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | \
+                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | --play <dir> | \
                      --install <image> <dir> | --sign-test <file> <version> | --version\n";
 
 /// The features `--check-payload` lists for this build: none, as a release is built.
@@ -351,6 +352,8 @@ fn usage_errors_exit_2() {
             "--expansions",
             "folder",
         ],
+        &["--play"],
+        &["--play", "a", "b"],
     ];
     for &args in cases {
         let output = run_program(args);

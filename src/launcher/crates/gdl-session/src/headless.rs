@@ -77,6 +77,7 @@ use crate::handing_over::{
     hands_over, own_folder, process_id, process_refusal, sweep_retired, wait_previous,
     was_installed_copy,
 };
+use crate::playing::play_mode;
 use crate::updating::{SourceChoice, choose_source, system_proxies};
 
 /// The exit code of a mode that did what it was asked.
@@ -97,7 +98,7 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --check-feed | --update <dir> [--yes] [--offline] | --recover <dir> | \
                      --after-update <pid> | --expansions <dir> [--json] | \
                      --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|\
-                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | --version";
+                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | --play <dir> | --version";
 
 /// The line that answers arguments the program does not take, in a build with the test hooks,
 /// whose feed modes also read a loopback feed and which also installs and signs with the tests'
@@ -110,7 +111,7 @@ const USAGE: &str = "usage: gdl-launcher-headless --check-payload [--payload <zi
                      --update <dir> [--yes] [--offline | --feed <url>] | --recover <dir> | \
                      --after-update <pid> | --expansions <dir> [--json] | \
                      --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|\
-                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | \
+                     on|off|keep <on|off>|remove|adopt|forget> [--yes] | --play <dir> | \
                      --install <image> <dir> | --sign-test <file> <version> | --version";
 
 /// Whether this build carries the test hooks, whose feed modes take [`FEED_OPTION`].
@@ -173,6 +174,8 @@ const EXPANSIONS_OPTION: &str = "--expansions";
 /// the installation's folder and the change follow it.
 const EXPANSION_OPTION: &str = "--expansion";
 
+const PLAY_OPTION: &str = "--play";
+
 /// The option of `--check-feed` and `--update` that, in a build with the test hooks, reads the
 /// loopback feed at the URL after it in place of GitHub's.
 const FEED_OPTION: &str = "--feed";
@@ -190,7 +193,7 @@ const SIGN_TEST_OPTION: &str = "--sign-test";
 /// The options that choose a mode: arguments with none of them are no headless run. The last is
 /// the mode a hand-over starts the launcher copy an update put in place with, the id of the
 /// process that ran the update after it.
-const MODE_OPTIONS: [&str; 11] = [
+const MODE_OPTIONS: [&str; 12] = [
     VERSION_OPTION,
     CHECK_PAYLOAD_OPTION,
     INSPECT_OPTION,
@@ -201,6 +204,7 @@ const MODE_OPTIONS: [&str; 11] = [
     RECOVER_OPTION,
     EXPANSIONS_OPTION,
     EXPANSION_OPTION,
+    PLAY_OPTION,
     AFTER_UPDATE_OPTION,
 ];
 
@@ -279,10 +283,7 @@ pub fn is_headless(args: &[OsString]) -> bool {
 }
 
 /// Runs the headless mode that `args`, the program's arguments after its own name, ask for, and
-/// gives back its exit code; or `None` when no argument is `--check-payload`, `--inspect`,
-/// `--check-folder`, `--extract`, `--check-feed`, `--update`, `--recover`, `--after-update`,
-/// `--expansions`, `--expansion` or `--version`, nor in a build with the test hooks `--install` or
-/// `--sign-test`, which is no headless run. A mode writes its report to `out` and a refusal to
+/// gives back its exit code. A mode writes its report to `out` and a refusal to
 /// `err`. Arguments that ask for a mode in a form it does not take get the usage line on `err` and
 /// [`EXIT_USAGE`]. An option's value is the argument after it, which must not be empty or begin
 /// with `--`; options may come in any order, each at most once, but for the change `--expansion`
@@ -548,6 +549,7 @@ pub fn run(
             };
             expansion_mode(asked, build, out, err)
         }
+        Mode::Play { folder } => play_mode(Path::new(folder), build, out, err),
         #[cfg(feature = "test-hooks")]
         Mode::Install { image, folder } => {
             install_mode(Path::new(image), Path::new(folder), build, own, out, err)
@@ -623,11 +625,19 @@ enum Mode<'a> {
     Version,
     /// `--check-payload`, of the runtime zip at `zip` when `--payload` names one, else of the
     /// launcher file's own runtime.
-    CheckPayload { zip: Option<&'a OsStr> },
+    CheckPayload {
+        zip: Option<&'a OsStr>,
+    },
     /// `--inspect`, of `folder`, reported as JSON when `json` says so, else as text.
-    Inspect { folder: &'a OsStr, json: bool },
+    Inspect {
+        folder: &'a OsStr,
+        json: bool,
+    },
     /// `--check-folder`, of `folder`, reported as JSON when `json` says so, else as text.
-    CheckFolder { folder: &'a OsStr, json: bool },
+    CheckFolder {
+        folder: &'a OsStr,
+        json: bool,
+    },
     /// `--extract`, of the expansion the word `expansion` names, from the dump at `dump` into the
     /// new folder `output`, the dump held as the extraction scripts hold one when `script` says
     /// so, else as an installation holds one.
@@ -638,7 +648,9 @@ enum Mode<'a> {
         script: bool,
     },
     /// `--check-feed`, of the loopback feed at `feed` when `--feed` names one, else of GitHub's.
-    CheckFeed { feed: Option<&'a OsStr> },
+    CheckFeed {
+        feed: Option<&'a OsStr>,
+    },
     /// `--update`, of the installation in `folder`: made when `yes` says so, else planned; from
     /// the program's own file alone when `offline` says so, else beside the loopback feed at
     /// `feed` when `--feed` names one, or GitHub's.
@@ -649,12 +661,19 @@ enum Mode<'a> {
         feed: Option<&'a OsStr>,
     },
     /// `--recover`, of `folder`.
-    Recover { folder: &'a OsStr },
+    Recover {
+        folder: &'a OsStr,
+    },
     /// `--after-update`, for the launcher process whose id is `pid`.
-    AfterUpdate { pid: u32 },
+    AfterUpdate {
+        pid: u32,
+    },
     /// `--expansions`, of the installation in `folder`, reported as JSON when `json` says so,
     /// else as text.
-    Expansions { folder: &'a OsStr, json: bool },
+    Expansions {
+        folder: &'a OsStr,
+        json: bool,
+    },
     /// `--expansion`, of `expansion` in the installation in `folder`: the change `action` asks
     /// for, made when `yes` says so, else planned.
     Expansion {
@@ -663,12 +682,21 @@ enum Mode<'a> {
         action: ExpansionAction<'a>,
         yes: bool,
     },
+    Play {
+        folder: &'a OsStr,
+    },
     /// `--install`, from the GameCube disc image at `image` into `folder`.
     #[cfg(feature = "test-hooks")]
-    Install { image: &'a OsStr, folder: &'a OsStr },
+    Install {
+        image: &'a OsStr,
+        folder: &'a OsStr,
+    },
     /// `--sign-test`, of the checksum list at `file` for the release `version`, as it was given.
     #[cfg(feature = "test-hooks")]
-    SignTest { file: &'a OsStr, version: &'a OsStr },
+    SignTest {
+        file: &'a OsStr,
+        version: &'a OsStr,
+    },
 }
 
 /// The mode option the arguments give, before the other options are held to it.
@@ -695,6 +723,7 @@ enum Chosen<'a> {
     Expansions(&'a OsStr),
     /// `--expansion`, with the expansion, the folder and the change after it.
     Expansion(Expansion, &'a OsStr, ExpansionAction<'a>),
+    Play(&'a OsStr),
     /// `--install`, with the image and the folder after it.
     #[cfg(feature = "test-hooks")]
     Install(&'a OsStr, &'a OsStr),
@@ -760,6 +789,7 @@ fn parse(args: &[OsString]) -> Result<Mode<'_>, Misused> {
                 value(&mut rest)?,
                 expansion_action(&mut rest)?,
             ),
+            Some(PLAY_OPTION) => Chosen::Play(value(&mut rest)?),
             #[cfg(feature = "test-hooks")]
             Some(INSTALL_OPTION) => Chosen::Install(value(&mut rest)?, value(&mut rest)?),
             #[cfg(feature = "test-hooks")]
@@ -866,6 +896,9 @@ fn parse(args: &[OsString]) -> Result<Mode<'_>, Misused> {
             action,
             yes,
         }),
+        (Some(Chosen::Play(folder)), None, false, (None, false), (false, false, None)) => {
+            Ok(Mode::Play { folder })
+        }
         #[cfg(feature = "test-hooks")]
         (
             Some(Chosen::Install(image, folder)),
@@ -1007,7 +1040,12 @@ fn features(build: &Build<'_>) -> String {
 /// and its `detail`, written as [`text_value`] writes a value, since a path in it may name a folder
 /// or a file whose name holds a line end or a terminal's escape; or, for a job asked to stop, only
 /// that it was cancelled. Gives back [`EXIT_REFUSED`], written or not.
-fn refuse(err: &mut dyn Write, report: Report, rule: &str, detail: &dyn fmt::Display) -> u8 {
+pub(crate) fn refuse(
+    err: &mut dyn Write,
+    report: Report,
+    rule: &str,
+    detail: &dyn fmt::Display,
+) -> u8 {
     let line = text_value(&refusal_text(report, rule, detail));
     let _ = written(err, &format!("error: {line}\n"));
     EXIT_REFUSED
@@ -1138,7 +1176,7 @@ fn extracted(summary: &ExtractSummary) -> String {
 
 /// The version of the launcher `build` is, which a mode that judges or changes an installation
 /// acts as.
-fn running_version(build: &Build<'_>) -> Version {
+pub(crate) fn running_version(build: &Build<'_>) -> Version {
     Version::parse(build.version).expect("the build's version is a semantic version")
 }
 
@@ -2599,7 +2637,7 @@ fn share_done(done: u64, total: u64) -> Option<u64> {
 /// Writes `report`, all that a mode tells whoever runs it, to `out`, and gives back the exit code
 /// of a mode that did what it was asked: [`EXIT_OK`] once the report is out, and [`EXIT_REFUSED`]
 /// when it cannot be written.
-fn reported(out: &mut dyn Write, report: &str) -> u8 {
+pub(crate) fn reported(out: &mut dyn Write, report: &str) -> u8 {
     match written(out, report) {
         Ok(()) => EXIT_OK,
         Err(_) => EXIT_REFUSED,
@@ -3700,7 +3738,7 @@ mod tests {
              --output <dir> [--strict script] | --check-feed | --update <dir> [--yes] \
              [--offline] | --recover <dir> | --after-update <pid> | --expansions <dir> [--json] | \
              --expansion <n64|dreamcast> <dir> <add <dump>|repair <dump>|check [on|off]|on|off|\
-             keep <on|off>|remove|adopt|forget> [--yes] | --version"
+             keep <on|off>|remove|adopt|forget> [--yes] | --play <dir> | --version"
         );
         // A build with the test hooks reads a loopback feed too, installs, and signs with the
         // tests' own key.
@@ -3713,7 +3751,7 @@ mod tests {
              [--yes] [--offline | --feed <url>] | --recover <dir> | --after-update <pid> | \
              --expansions <dir> [--json] | --expansion <n64|dreamcast> <dir> <add <dump>|\
              repair <dump>|check [on|off]|on|off|keep <on|off>|remove|adopt|forget> [--yes] | \
-             --install <image> <dir> | --sign-test <file> <version> | --version"
+             --play <dir> | --install <image> <dir> | --sign-test <file> <version> | --version"
         );
     }
 

@@ -26,6 +26,7 @@ pub mod log;
 pub mod mode;
 pub mod path_arg;
 pub mod plans;
+mod playing;
 pub mod prefs;
 pub mod privilege;
 mod release_notes;
