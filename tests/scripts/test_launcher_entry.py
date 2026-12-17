@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import fnmatch
 import hashlib
 import io
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import shlex
 import stat
 import subprocess
 import sys
@@ -652,6 +654,192 @@ class BuiltEntryTests(unittest.TestCase):
             entry_file.assemble_entry_file(headless, window, runtime, member)
             entry_file.check_entry_sections(member, VERSION, window, runtime)
             launcher.entry_pass_zero(member, VERSION)
+
+
+WORKFLOWS = ROOT / ".github" / "workflows"
+LAUNCHER_JOB = "launcher"
+LINUX_ONLY = "runner.os == 'Linux'"
+HEADLESS_STEP = "The headless program, optimised"
+WINDOW_STEP = "The window program, optimised"
+MOUNT_STEP = "A folder where no program may run"
+ENTRY_STEP = "The entry program, its window copy, its memfd and a bare system"
+LOGS_STEP = "Retain the entry program's logs"
+ENTRY_STEPS = (WINDOW_STEP, MOUNT_STEP, ENTRY_STEP, LOGS_STEP)
+ENTRY_ARTIFACT = "entry-check-${{ runner.os }}"
+RUNNER_SYSTEMS = ("Linux", "Windows")
+RELEASE_ARTIFACTS = ("installer-*", "launcher-*")
+UPLOAD = "actions/upload-artifact@"
+DOWNLOAD = "actions/download-artifact@"
+LAUNCHER_SCRIPT = ["python", "scripts/launcher.py"]
+ENTRY_WORDS = ("check-entry", "noexec", "entry-check")
+WINDOW_BUILD = re.compile(r"--package\s+gdl-launcher(?![\w-])")
+
+Node = Dict[str, object]
+
+
+def indentation(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def yaml_blocks(lines: List[str]) -> List[Tuple[str, List[str]]]:
+    depth = indentation(lines[0])
+    blocks: List[Tuple[str, List[str]]] = []
+    for line in lines:
+        if indentation(line) == depth:
+            blocks.append((line.strip(), []))
+        else:
+            blocks[-1][1].append(line)
+    return blocks
+
+
+def yaml_value(value: str, body: List[str]) -> object:
+    if value == "|":
+        return "\n".join(line.strip() for line in body)
+    if value or not body:
+        return value
+    if body[0].lstrip().startswith("- "):
+        return [yaml_mapping([" " * (indentation(body[0]) + 2) + head[2:], *lines])
+                for head, lines in yaml_blocks(body)]
+    return yaml_mapping(body)
+
+
+def yaml_mapping(lines: List[str]) -> Node:
+    found: Node = {}
+    for head, body in yaml_blocks(lines):
+        key, _, value = head.partition(":")
+        found[key] = yaml_value(value.strip(), body)
+    return found
+
+
+def workflow_jobs(name: str) -> Dict[str, Node]:
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
+    lines = [line for line in text.splitlines()
+             if line.strip() and not line.lstrip().startswith("#")]
+    return yaml_mapping(lines)["jobs"]
+
+
+def release_downloads() -> List[Node]:
+    return [step for job in workflow_jobs("release.yml").values()
+            for step in job.get("steps", []) if str(step.get("uses", "")).startswith(DOWNLOAD)]
+
+
+def launched(argv: List[str]) -> Tuple[int, List[List[str]]]:
+    commands: List[List[str]] = []
+
+    def recorded(command, env, timeout=None, cwd=None) -> int:
+        commands.append(list(command))
+        return 0
+
+    with mock.patch.object(launcher, "stop_on_signals"), \
+            mock.patch.object(launcher, "environment", return_value={}), \
+            mock.patch.object(launcher, "run", recorded):
+        code = launcher.main(argv)
+    return code, commands
+
+
+class EntryWorkflowTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.jobs = workflow_jobs("ci.yml")
+        self.steps = self.jobs[LAUNCHER_JOB]["steps"]
+        self.named = {step.get("name"): step for step in self.steps}
+
+    def script(self, name: str) -> List[str]:
+        argv = shlex.split(self.named[name]["run"])
+        self.assertEqual(argv[:2], LAUNCHER_SCRIPT)
+        return argv[2:]
+
+    def test_the_reader_takes_mappings_sequences_and_block_text(self):
+        found = yaml_mapping(["a:", "  b: c:d", "  s:", "    - n: one", "      run: |",
+                              "        x", "        y", "    - uses: u", "      with:",
+                              "        k: v"])
+        self.assertEqual(found, {"a": {"b": "c:d", "s": [{"n": "one", "run": "x\ny"},
+                                                         {"uses": "u", "with": {"k": "v"}}]}})
+
+    def test_the_entry_steps_follow_the_optimised_headless_program_in_order(self):
+        names = [step.get("name") for step in self.steps]
+        start = names.index(HEADLESS_STEP) + 1
+        self.assertEqual(names[start:start + len(ENTRY_STEPS)], list(ENTRY_STEPS))
+        self.assertEqual([names.count(name) for name in (HEADLESS_STEP, *ENTRY_STEPS)],
+                         [1] * (1 + len(ENTRY_STEPS)))
+
+    def test_the_entry_steps_run_on_linux_alone(self):
+        self.assertEqual({name: self.named[name]["if"] for name in ENTRY_STEPS}, {
+            WINDOW_STEP: LINUX_ONLY, MOUNT_STEP: LINUX_ONLY, ENTRY_STEP: LINUX_ONLY,
+            LOGS_STEP: f"always() && {LINUX_ONLY}"})
+        self.assertIn("ubuntu-24.04", self.jobs[LAUNCHER_JOB]["strategy"]["matrix"]["os"])
+
+    def test_the_launcher_job_keeps_its_timeout(self):
+        self.assertEqual(self.jobs[LAUNCHER_JOB]["timeout-minutes"], "60")
+
+    def test_the_optimised_steps_build_the_programs_check_entry_starts_from(self):
+        built = [launched(self.script(name)) for name in (HEADLESS_STEP, WINDOW_STEP)]
+        self.assertEqual(built, [
+            (0, [["cargo", "build", "--locked", "--package", "gdl-launcher-headless",
+                  "--release"]]),
+            (0, [["cargo", "build", "--locked", "--package", "gdl-launcher", "--release"]])])
+
+    def test_check_entry_takes_the_mounted_noexec_folder_and_the_bare_image(self):
+        made, mounted = (shlex.split(line) for line in self.named[MOUNT_STEP]["run"].splitlines())
+        self.assertEqual(made[:2], ["mkdir", "-p"])
+        self.assertEqual(mounted[:4], ["sudo", "mount", "-t", "tmpfs"])
+        options = mounted[mounted.index("-o") + 1].split(",")
+        for option in ("noexec", "nosuid", "nodev", "mode=0700"):
+            self.assertIn(option, options)
+        folder = mounted[-1]
+        self.assertEqual(made[2:], [folder])
+        with mock.patch.object(launcher, "stop_on_signals"), \
+                mock.patch.object(launcher, "check_entry", return_value=0) as check:
+            self.assertEqual(launcher.main(self.script(ENTRY_STEP)), 0)
+        check.assert_called_once_with(folder, IMAGE, False)
+
+    def test_the_logs_artifact_keeps_the_reports_and_both_entry_logs(self):
+        step = self.named[LOGS_STEP]
+        self.assertTrue(step["uses"].startswith(UPLOAD))
+        settings = step["with"]
+        self.assertEqual((settings["name"], settings["if-no-files-found"]),
+                         (ENTRY_ARTIFACT, "warn"))
+        folder = launcher.CHECK_ENTRY.relative_to(ROOT).as_posix()
+        patterns = settings["path"].splitlines()
+        self.assertTrue(patterns)
+        for pattern in patterns:
+            self.assertTrue(pattern.startswith(f"{folder}/"), pattern)
+        state = launcher.XDG_HOMES[launcher.XDG_STATE_HOME]
+        for kept in (f"{folder}/reports/a1{launcher.LOG_SUFFIX}",
+                     "/".join([folder, "xdg a", state, IDENTIFIER, *launcher.ENTRY_LOG]),
+                     "/".join([folder, "xdg-b", state, IDENTIFIER, *launcher.ENTRY_LOG])):
+            with self.subTest(kept=kept):
+                self.assertTrue(any(fnmatch.fnmatchcase(kept, pattern) for pattern in patterns))
+
+    def test_no_other_job_runs_the_entry_checks(self):
+        others = {name: job for name, job in self.jobs.items() if name != LAUNCHER_JOB}
+        self.assertTrue(others)
+        for name, job in others.items():
+            with self.subTest(job=name):
+                self.assertTrue(job["steps"])
+                text = repr(job)
+                for word in ENTRY_WORDS:
+                    self.assertNotIn(word, text)
+                self.assertIsNone(WINDOW_BUILD.search(text))
+
+    def test_the_entry_artifact_is_apart_from_every_release_download(self):
+        patterns = [*RELEASE_ARTIFACTS]
+        for step in release_downloads():
+            settings = step.get("with") or {}
+            patterns += [settings[key] for key in ("pattern", "name") if key in settings]
+        for system in RUNNER_SYSTEMS:
+            artifact = ENTRY_ARTIFACT.replace("${{ runner.os }}", system)
+            for pattern in patterns:
+                with self.subTest(artifact=artifact, pattern=pattern):
+                    self.assertFalse(fnmatch.fnmatchcase(artifact, pattern))
+
+    def test_release_downloads_read_their_own_runs_artifacts_alone(self):
+        downloads = release_downloads()
+        self.assertTrue(downloads)
+        for step in downloads:
+            settings = step.get("with") or {}
+            with self.subTest(step=settings):
+                self.assertNotIn("run-id", settings)
+                self.assertNotIn("github-token", settings)
 
 
 if __name__ == "__main__":
