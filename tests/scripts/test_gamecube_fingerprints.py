@@ -16,8 +16,9 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
+import struct
 import sys
 import tempfile
 import unittest
@@ -25,11 +26,9 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "assets"))
-sys.path.insert(0, str(ROOT / "scripts" / "release"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import gamecube_fingerprints
-from installer.disc import DiscImage
-from launcher_fixtures import icon_iso
+from launcher_fixtures import FOLDER_KIND, FST_EXTENT_AT, FST_ROW_LEN, icon_iso
 
 # The disc the launcher's install tests install, whose extraction the golden is taken from.
 ICON_ISO = icon_iso()
@@ -57,15 +56,31 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def disc_entries(image: bytes) -> list[tuple[PurePosixPath, bool, int, int]]:
+    table_at, table_len = struct.unpack_from(">II", image, FST_EXTENT_AT)
+    table = image[table_at:table_at + table_len]
+    count = struct.unpack_from(">III", table)[2]
+    names_at = count * FST_ROW_LEN
+    folders = [(count, PurePosixPath())]
+    entries = []
+    for index in range(1, count):
+        while index >= folders[-1][0]:
+            folders.pop()
+        field, offset, size = struct.unpack_from(">III", table, index * FST_ROW_LEN)
+        kind, name_offset = divmod(field, FOLDER_KIND)
+        name_at = names_at + name_offset
+        path = folders[-1][1] / table[name_at:table.index(b"\0", name_at)].decode("ascii")
+        if kind:
+            folders.append((size, path))
+        entries.append((path, bool(kind), offset, size))
+    return entries
+
+
 def disc_files(image: bytes) -> dict[str, bytes]:
-    """The bytes of every file of a disc's Gauntlet and carddemo trees, by disc path, as the
-    installer's disc reader reads them."""
-    with tempfile.TemporaryDirectory() as scratch:
-        path = Path(scratch) / "disc.iso"
-        path.write_bytes(image)
-        with DiscImage(path) as disc:
-            return {entry.path.as_posix(): disc.read(entry.offset, entry.size)
-                    for entry in disc.entries if not entry.directory}
+    """The bytes of every file of a disc's Gauntlet and carddemo trees, by disc path, where the
+    disc's file table places them."""
+    return {path.as_posix(): image[offset:offset + size]
+            for path, folder, offset, size in disc_entries(image) if not folder}
 
 
 def extracted_tree(folder: Path, image: bytes = ICON_ISO) -> Path:
@@ -73,18 +88,14 @@ def extracted_tree(folder: Path, image: bytes = ICON_ISO) -> Path:
     HEADER_LEN bytes of the disc as sys/boot.bin, and every folder and file of its Gauntlet and
     carddemo trees where its disc path puts it."""
     tree = Path(tempfile.mkdtemp(prefix="tree", dir=folder))
-    with tempfile.TemporaryDirectory(dir=folder) as scratch:
-        path = Path(scratch) / "disc.iso"
-        path.write_bytes(image)
-        with DiscImage(path) as disc:
-            (tree / "sys").mkdir()
-            (tree / "sys" / "boot.bin").write_bytes(disc.read(0, HEADER_LEN))
-            for entry in disc.entries:
-                target = tree.joinpath(*entry.path.parts)
-                if entry.directory:
-                    target.mkdir()
-                else:
-                    target.write_bytes(disc.read(entry.offset, entry.size))
+    (tree / "sys").mkdir()
+    (tree / "sys" / "boot.bin").write_bytes(image[:HEADER_LEN])
+    for path, is_folder, offset, size in disc_entries(image):
+        target = tree.joinpath(*path.parts)
+        if is_folder:
+            target.mkdir()
+        else:
+            target.write_bytes(image[offset:offset + size])
     return tree
 
 

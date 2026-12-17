@@ -1,23 +1,54 @@
-"""CI-only publication of both verified installers; never overwrite an existing release.
+"""CI-only publication of each platform's verified launcher file, licences and checksum list;
+never overwrite an existing release.
 
-Once a version is published, only the newest RETAINED_RELEASES stay on GitHub: every older
-release is deleted, its tag kept, so the releases page holds the versions worth downloading.
+Once a version is published, only the RETAINED_RELEASES highest-ranked releases stay on GitHub,
+every new-line release ranking above the closed alpha line: every other release is deleted, its
+tag kept, so the releases page holds the versions worth downloading.
 """
 
 import argparse
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import subprocess
+import tarfile
 import tempfile
 import time
 
 from release import ROOT, digest, validate_tag
-from installer.install import payload_inventory
-from installer.releases import runtime_name
-from installer.versions import is_prerelease, version_order
+import launcher_file
+import payload
+from payload import SEMVER, is_prerelease, version_order
 
 RETAINED_RELEASES = 10
+ALPHA_TAGS = frozenset({
+    "v0.1.0-alpha.1", "v0.1.0-alpha.2", "v0.1.0-alpha.3", "v0.1.1-alpha.3", "v0.1.2-alpha.3",
+    "v0.1.3-alpha.3", "v0.1.4-alpha.3", "v0.1.6-alpha.3", "v1.0.0-alpha.3", "v1.1.0-alpha.3",
+    "v1.1.1-alpha.3", "v1.2.0-alpha.3", "v1.3.0-alpha.3", "v1.3.1-alpha.3", "v1.3.2-alpha.3",
+    "v1.3.3-alpha.3", "v1.4.0-alpha.3", "v1.4.1-alpha.3", "v1.4.2-alpha.3", "v1.4.3-alpha.3",
+    "v2.0.0-alpha.3", "v2.0.1-alpha.3", "v2.1.0-alpha.3", "v2.1.1-alpha.3", "v2.2.0-alpha.3",
+    "v3.0.0-alpha.3", "v4.0.0-alpha.3"})
+ALPHA_ORDERS = frozenset(version_order(tag) for tag in ALPHA_TAGS)
+ALPHA_RUNTIME = re.compile(r"GauntletDarkLegacy-.*-runtime\.zip", re.IGNORECASE)
+CHANNEL = re.compile(r"[A-Za-z]+")
+MAX_LIST_LEN = 64 << 10
+LIST_LINE = re.compile(r"(?P<digest>[0-9a-f]{64})  (?P<name>[A-Za-z0-9._+-]{1,255})\r?\n")
+PROGRAM_MAGIC = {payload.WINDOWS_PLATFORM: payload.IMAGE_DOS_SIGNATURE,
+                 payload.LINUX_PLATFORM: payload.ELFMAG}
+GAME_EXECUTABLES = {payload.WINDOWS_PLATFORM: "gauntlet.exe", payload.LINUX_PLATFORM: "gauntlet"}
+CI_LAUNCHER_JOBS = ("Launcher (windows-latest)", "Launcher (ubuntu-24.04)")
+STAGING_PREFIX = "gdl-publish-"
+
+
+def is_alpha(tag):
+    order = version_order(tag)
+    return order is not None and order in ALPHA_ORDERS
+
+
+def release_rank(tag):
+    return not is_alpha(tag), version_order(tag)
 
 
 def require_new_version(tag, existing_tags):
@@ -25,19 +56,45 @@ def require_new_version(tag, existing_tags):
     candidate = version_order(tag)
     if candidate is None:
         raise ValueError("A release requires a semantic version")
+    if is_alpha(tag):
+        raise ValueError(f"Release {tag} belongs to the closed alpha line")
     for existing in existing_tags:
         if existing == tag:
             raise ValueError(f"Release {tag} already exists; increment VERSION instead")
+        if is_alpha(existing):
+            continue
         previous = version_order(existing)
         if previous is not None and candidate <= previous:
             raise ValueError(f"Release {tag} must be newer than existing release {existing}")
+
+
+def changelog_folder(version):
+    match = SEMVER.fullmatch(version)
+    if match is None:
+        raise ValueError(f"A changelog folder requires a semantic version, not {version!r}")
+    if match["prerelease"] is None:
+        return ROOT / "docs" / "changelog" / "stable"
+    channel = CHANNEL.match(match["prerelease"])
+    if channel is None:
+        raise ValueError(f"Version {version} has no release channel: its first prerelease "
+                         "identifier starts with no letter")
+    return ROOT / "docs" / "changelog" / channel[0].lower()
+
+
+def changelog_file(version, suffix):
+    folder = changelog_folder(version)
+    name = f"{version}{suffix}"
+    for found in sorted((ROOT / "docs" / "changelog").rglob(name)):
+        if str(found.parent) != str(folder):
+            raise ValueError(f"Changelog file {found} is outside its channel folder {folder}")
+    return folder / name
 
 
 def changelog(tag):
     """Every new release must carry reviewed notes for exactly its version."""
     if not tag.startswith("v") or version_order(tag) is None:
         raise ValueError("A changelog requires a semantic version tag")
-    path = ROOT / "docs" / "changelog" / f"{tag[1:]}.md"
+    path = changelog_file(tag[1:], ".md")
     try:
         notes = path.read_text(encoding="utf-8").strip()
     except FileNotFoundError as error:
@@ -69,18 +126,34 @@ def require_green_ci(sha, wait_minutes=90, poll_seconds=60, sleep=time.sleep):
     while True:
         rows = subprocess.check_output(
             ["gh", "api", f"repos/{{owner}}/{{repo}}/actions/workflows/ci.yml/runs?head_sha={sha}&per_page=20",
-             "--jq", ".workflow_runs[] | [.status, (.conclusion // \"\")] | @tsv"],
+             "--jq", ".workflow_runs[] | [.id, .status, (.conclusion // \"\")] | @tsv"],
             cwd=ROOT, text=True).splitlines()
         if not rows:
             raise ValueError(f"No CI run exists for {sha}; push the commit to main and let CI pass first")
-        status, conclusion = rows[0].split("\t")
+        run, status, conclusion = rows[0].split("\t")
         if status == "completed":
             if conclusion == "success":
+                require_launcher_jobs(run, sha)
                 return
             raise ValueError(f"CI concluded '{conclusion}' for {sha}; a release needs a green run")
         if time.monotonic() >= deadline:
             raise ValueError(f"CI is still '{status}' for {sha} after {wait_minutes} minutes")
         sleep(poll_seconds)
+
+
+def require_launcher_jobs(run, sha):
+    rows = subprocess.check_output(
+        ["gh", "api", "--paginate", f"repos/{{owner}}/{{repo}}/actions/runs/{run}/jobs?per_page=100",
+         "--jq", ".jobs[] | [.name, (.conclusion // \"\")] | @tsv"],
+        cwd=ROOT, text=True).splitlines()
+    concluded = {}
+    for row in rows:
+        name, _, conclusion = row.partition("\t")
+        concluded[name] = conclusion
+    for job in CI_LAUNCHER_JOBS:
+        if concluded.get(job) != "success":
+            raise ValueError(f"CI's job '{job}' concluded '{concluded.get(job, 'nothing')}' for {sha}; "
+                             "a release needs the launcher's tests to have run on it")
 
 
 def check_publication():
@@ -104,7 +177,7 @@ def check_publication():
 
 def publication_is_prerelease(tag):
     """An optional version-bound policy separates GitHub status from the build version."""
-    path = ROOT / "docs" / "changelog" / f"{tag[1:]}.release.json"
+    path = changelog_file(tag[1:], ".release.json")
     if not path.exists():
         return is_prerelease(tag)
     policy = json.loads(path.read_text(encoding="utf-8"))
@@ -115,16 +188,16 @@ def publication_is_prerelease(tag):
 
 
 def retired_releases(rows, keep=RETAINED_RELEASES):
-    """The tags of the published releases past the `keep` newest versions, oldest last.
+    """The tags of the published releases past the `keep` highest by `release_rank`, lowest last.
     `rows` pair each release's tag with whether it is a draft; drafts are never counted
     nor deleted, and a tag that is not a version is left alone."""
     published = sorted((tag for tag, draft in rows if not draft and version_order(tag) is not None),
-                       key=version_order, reverse=True)
+                       key=release_rank, reverse=True)
     return published[keep:]
 
 
 def prune_releases(keep=RETAINED_RELEASES):
-    """Deletes every published release past the `keep` newest, keeping its tag."""
+    """Deletes every published release past the `keep` highest-ranked, keeping its tag."""
     listed = subprocess.check_output(
         ["gh", "api", "--paginate", "repos/{owner}/{repo}/releases", "--jq",
          ".[] | [.tag_name, (.draft | tostring)] | @tsv"],
@@ -139,28 +212,119 @@ def prune_releases(keep=RETAINED_RELEASES):
     return retired
 
 
+def refuse_alpha_runtime(names):
+    for name in names:
+        if ALPHA_RUNTIME.fullmatch(name):
+            raise ValueError(f"Release assets must never include an alpha runtime archive: {name}")
+
+
+def platform_assets(version, platform):
+    return (payload.launcher_asset(version, platform), payload.licences_asset(version, platform),
+            payload.checksums_asset(version, platform))
+
+
+def require_regular_asset(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"Release asset {path.name} is not a regular file")
+    size = path.stat().st_size
+    if not 0 < size <= payload.MAX_SECTION_LEN:
+        raise ValueError(f"Release asset {path.name} holds {size} bytes, not 1 byte to 2 GiB")
+
+
+def checksum_list(path):
+    with open(path, "rb") as stream:
+        data = stream.read(MAX_LIST_LEN + 1)
+    if len(data) > MAX_LIST_LEN:
+        raise ValueError(f"Invalid release checksum list {path.name}: more than {MAX_LIST_LEN} bytes")
+    try:
+        text = data.decode("ascii")
+    except UnicodeDecodeError:
+        raise ValueError(f"Invalid release checksum list {path.name}: not ASCII") from None
+    if not text.endswith("\n"):
+        raise ValueError(f"Invalid release checksum list {path.name}: its last line has no line feed")
+    entries = {}
+    for number, line in enumerate(text[:-1].split("\n"), 1):
+        match = LIST_LINE.fullmatch(line + "\n")
+        if match is None:
+            raise ValueError(f"Invalid release checksum list {path.name}: line {number} is not a "
+                             "lowercase SHA-256 digest, two spaces and an asset name")
+        if match["name"] in entries:
+            raise ValueError(f"Invalid release checksum list {path.name}: line {number} names "
+                             f"{match['name']} a second time")
+        entries[match["name"]] = match["digest"]
+    return entries
+
+
+def linux_program(path, version, staging):
+    member_name = payload.linux_member(version)
+    with tarfile.open(path, "r:gz") as archive:
+        members = archive.getmembers()
+        if (len(members) != 1 or not members[0].isreg() or members[0].name != member_name
+                or members[0].mode != payload.LAUNCHER_MODE
+                or not 0 < members[0].size <= payload.MAX_SECTION_LEN):
+            raise ValueError(f"{path.name} must hold one regular file, {member_name}, "
+                             "of mode 0755 and 1 byte to 2 GiB")
+        program = staging / member_name
+        with archive.extractfile(members[0]) as source, open(program, "xb") as target:
+            shutil.copyfileobj(source, target)
+    return program
+
+
+def check_program(program, version, platform):
+    magic = PROGRAM_MAGIC[platform]
+    with open(program, "rb") as stream:
+        if stream.read(len(magic)) != magic:
+            raise ValueError(f"{program.name} is not a {platform} program")
+    try:
+        launcher_file.check_sections(program, version, platform)
+    except payload.SectionsError:
+        raise
+    except ValueError as error:
+        raise ValueError(f"The runtime disagrees with the {platform} release: {error}") from None
+    executable = payload.runtime_build_info(program).get("executable")
+    if executable != GAME_EXECUTABLES[platform]:
+        raise ValueError(f"The runtime disagrees with the {platform} release: it starts "
+                         f"{executable}, not {GAME_EXECUTABLES[platform]}")
+
+
+def check_launcher(path, version, platform):
+    if platform != payload.LINUX_PLATFORM:
+        check_program(path, version, platform)
+        return
+    with payload.temporary_directory(Path(tempfile.gettempdir()), STAGING_PREFIX) as staging:
+        check_program(linux_program(path, version, staging), version, platform)
+
+
 def validated_assets(folder, tag):
     """Require both platform packages and their exact checksum inventories before publishing."""
+    version = tag[1:]
+    present = sorted(path.name for path in folder.iterdir())
+    refuse_alpha_runtime(present)
+    expected = {name for platform in payload.RELEASE_PLATFORMS
+                for name in platform_assets(version, platform)}
+    unexpected = sorted(set(present) - expected)
+    if unexpected:
+        raise ValueError(f"Unexpected release assets: {', '.join(unexpected)}")
+    missing = sorted(expected - set(present))
+    if missing:
+        raise ValueError(f"Missing release assets: {', '.join(missing)}")
     assets = []
-    for system, suffix in (("windows-x64", ".exe"), ("linux-x64", ".tar.gz")):
-        stem = f"GauntletDarkLegacy-{tag[1:]}-{system}-setup"
-        checksum = folder / f"{stem}.sha256"
-        expected = {f"{stem}{suffix}", f"{stem}-licenses.zip", runtime_name(tag[1:], system)}
-        seen = set()
-        for line in checksum.read_text(encoding="ascii").splitlines():
-            sha, name = line.split("  ", 1)
-            if name not in expected or name in seen or digest(folder / name) != sha:
+    for platform in payload.RELEASE_PLATFORMS:
+        launcher, licences, checksums = (folder / name for name in platform_assets(version, platform))
+        for path in (launcher, licences, checksums):
+            require_regular_asset(path)
+        listed = checksum_list(checksums)
+        refuse_alpha_runtime(listed)
+        unknown = sorted(set(listed) - {launcher.name, licences.name})
+        if unknown:
+            raise ValueError(f"Invalid release checksum: {unknown[0]}")
+        if set(listed) != {launcher.name, licences.name}:
+            raise ValueError(f"Incomplete {platform} release")
+        for name, sha in listed.items():
+            if digest(folder / name) != sha:
                 raise ValueError(f"Invalid release checksum: {name}")
-            seen.add(name)
-            assets.append(folder / name)
-        if seen != expected:
-            raise ValueError(f"Incomplete {system} release")
-        metadata, _ = payload_inventory(folder / runtime_name(tag[1:], system))
-        executable = "gauntlet.exe" if system == "windows-x64" else "gauntlet"
-        if (metadata["version"] != tag[1:] or metadata["platform"] != system or
-                metadata["executable"] != executable):
-            raise ValueError(f"Runtime inventory disagrees with the {system} release")
-        assets.append(checksum)
+        check_launcher(launcher, version, platform)
+        assets.extend((launcher, licences, checksums))
     return assets
 
 

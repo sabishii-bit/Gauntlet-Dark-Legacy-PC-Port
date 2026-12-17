@@ -164,13 +164,22 @@ mod tests {
 
     #[test]
     fn every_published_changelog_parses() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/changelog");
-        let files: Vec<_> = fs::read_dir(&folder)
-            .unwrap_or_else(|error| panic!("read {}: {error}", folder.display()))
-            .map(|entry| entry.unwrap().path())
-            .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
-            .collect();
-        assert!(!files.is_empty(), "no changelogs in {}", folder.display());
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../docs/changelog");
+        let mut folders = vec![root.clone()];
+        let mut files = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(&folder)
+                .unwrap_or_else(|error| panic!("read {}: {error}", folder.display()))
+            {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|extension| extension == "md") {
+                    files.push(path);
+                }
+            }
+        }
+        assert!(!files.is_empty(), "no changelogs in {}", root.display());
         for file in files {
             let body = fs::read_to_string(&file).unwrap();
             let notes = parse(&body);
