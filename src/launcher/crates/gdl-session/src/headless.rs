@@ -1,28 +1,3 @@
-//! The launcher's modes without a window, for the release scripts, CI and developers at a console:
-//! `--version`, `--check-payload`, which checks the runtime the launcher file carries or a runtime
-//! zip it is given, `--inspect`, which reports what a folder is to the launcher, `--check-folder`,
-//! which reports what a folder is to an install, `--extract`, which extracts a Legends
-//! expansion's tree from a dump into a new folder outside every installation, `--check-feed`,
-//! which reads the release feed once and reports its newest release for this system without
-//! downloading anything, `--update`, which plans an installation's update, or makes it, from the
-//! feed's newest release or the runtime the program's own file carries, `--recover`, which
-//! recovers whatever jobs a crash or a kill left unfinished in an installation's folder,
-//! `--after-update`, which a launcher copy that an update put in place runs first, to wait for
-//! the launcher that ran the update to exit and to remove the copy it ran from, `--expansions`,
-//! which reports the state of each Legends expansion in an installation's folder and the copy of
-//! it the game would use, and `--expansion`, which plans a change to one of them, or makes it:
-//! installing it from the player's dump, repairing, removing, switching, checking or adopting its
-//! tree, keeping one of two, or forgetting its dump's path. A build with the test hooks also
-//! reads a loopback feed in place of GitHub's, holds the variable that names the fault point it
-//! kills itself at to naming one, and has `--install`, which installs the game from a GameCube
-//! disc's image as the window installs it, so that a rehearsal of an update makes its installation
-//! without one, and `--sign-test`, which signs a checksum list with the tests' own key as the
-//! release signing signs one, so that the rehearsal's release is checked as a signed release is.
-//! They run before anything builds a window, and what they print is technical text for whoever
-//! runs them, never words for players. A run is handed its arguments, its build, its own file's
-//! sections and the streams to write to, so that every mode runs inside a test as it runs in the
-//! program.
-
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::fs::File;
@@ -478,10 +453,6 @@ pub fn is_headless(args: &[OsString]) -> bool {
 /// escape, so that the refusal stays one line whatever the names in its paths, or the text it
 /// quotes from a dump, hold. A report that cannot be written to its stream gives
 /// [`EXIT_REFUSED`], since nobody saw it.
-///
-/// Panics when `--inspect`, `--check-feed`, `--update`, `--recover`, `--after-update`,
-/// `--expansions` or `--expansion` runs as a build whose version is not a semantic version, which
-/// no build script lets a build be.
 pub fn run(
     args: &[OsString],
     build: &Build<'_>,

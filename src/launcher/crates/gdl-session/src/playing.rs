@@ -112,6 +112,7 @@ mod tests {
             &["--play", "a", "--payload", "runtime.zip"],
             &["--play", "a", "--output", "out"],
             &["--play", "a", "--strict", "script"],
+            &["--play", "a", "--feed", "http://127.0.0.1:1/"],
             &["--play", "a", "--version"],
             &["--recover", "a", "--play", "b"],
             &["--play", "a", "--after-update", "1"],
