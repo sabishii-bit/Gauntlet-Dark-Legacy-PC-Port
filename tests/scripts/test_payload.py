@@ -11,14 +11,22 @@ they end; nothing here is ever run.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import shutil
+import stat
 import struct
+import subprocess
 import sys
+import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest import mock
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,6 +37,41 @@ VECTORS = json.loads((ROOT / "tests" / "scripts" / "data" / "launcher" / "sectio
                      .read_text(encoding="utf-8"))
 PROGRAMS = {kind: bytes.fromhex(text) for kind, text in VECTORS["programs"].items()}
 PE, ELF = PROGRAMS["pe"], PROGRAMS["elf"]
+
+SEMVER_VECTORS = json.loads((ROOT / "tests" / "scripts" / "data" / "semver-vectors.json")
+                            .read_text(encoding="utf-8"))
+VALID_VERSIONS = tuple(SEMVER_VECTORS["strict"]["valid"])
+INVALID_VERSIONS = tuple(SEMVER_VECTORS["strict"]["invalid"])
+ALPHA_TAGS = (*SEMVER_VECTORS["betaBoundary"]["below"], *SEMVER_VECTORS["betaBoundary"]["above"])
+
+FIRST_BETA = "1.0.0-beta"
+NEW_LINE_NAMES = {
+    FIRST_BETA: (
+        "GauntletDarkLegacy-1.0.0-beta-windows-x64-launcher.exe",
+        "GauntletDarkLegacy-1.0.0-beta-windows-x64.sha256",
+        "GauntletDarkLegacy-1.0.0-beta-windows-x64.sha256.sig",
+        "GauntletDarkLegacy-1.0.0-beta-windows-x64-licenses.zip",
+        "GauntletDarkLegacy-1.0.0-beta-linux-x64-launcher.tar.gz",
+        "GauntletDarkLegacy-1.0.0-beta-linux-x64.sha256",
+        "GauntletDarkLegacy-1.0.0-beta-linux-x64.sha256.sig",
+        "GauntletDarkLegacy-1.0.0-beta-linux-x64-licenses.zip",
+        "GauntletDarkLegacy-1.0.0-beta-linux-x64-launcher",
+    ),
+    "1.0.0+build.1": (
+        "GauntletDarkLegacy-1.0.0+build.1-windows-x64-launcher.exe",
+        "GauntletDarkLegacy-1.0.0+build.1-windows-x64.sha256",
+        "GauntletDarkLegacy-1.0.0+build.1-windows-x64.sha256.sig",
+        "GauntletDarkLegacy-1.0.0+build.1-windows-x64-licenses.zip",
+        "GauntletDarkLegacy-1.0.0+build.1-linux-x64-launcher.tar.gz",
+        "GauntletDarkLegacy-1.0.0+build.1-linux-x64.sha256",
+        "GauntletDarkLegacy-1.0.0+build.1-linux-x64.sha256.sig",
+        "GauntletDarkLegacy-1.0.0+build.1-linux-x64-licenses.zip",
+        "GauntletDarkLegacy-1.0.0+build.1-linux-x64-launcher",
+    ),
+}
+PLATFORMS = ("windows-x64", "linux-x64")
+ALPHA_SUFFIXES = ("-runtime.zip", "-setup.exe", "-setup.tar.gz", "-setup.sha256",
+                  "-setup-licenses.zip")
 
 # Where the tiny PE and the tiny ELF program end.
 PE_END, ELF_END = 0x400, 0x280
@@ -63,6 +106,23 @@ NAMES_HEADER = 0x240
 
 # What a section of the tests holds: a runtime zip's stand-in, and a window program's.
 ZIP, WINDOW = b"zip", b"elf"
+
+SIZE_LIMITED_WRITE = """
+import json, resource, signal, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import payload
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE,
+                   (int(sys.argv[4]), resource.getrlimit(resource.RLIMIT_FSIZE)[1]))
+try:
+    payload.append_sections(Path(sys.argv[2]), Path(sys.argv[3]),
+                            [(name, Path(path)) for name, path in json.loads(sys.argv[5])])
+except OSError as error:
+    print(json.dumps([type(error).__name__, error.errno]))
+else:
+    print(json.dumps(["written", None]))
+"""
 
 
 def sha256(data: bytes) -> str:
@@ -314,6 +374,45 @@ class TableTests(Folder):
                                     [(payload.RUNTIME_SECTION, zip_file),
                                      (payload.WINDOW_SECTION, self.folder / "missing")])
         self.assertFalse(output.exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows keeps no permission bits but read-only")
+    def test_the_written_file_takes_the_programs_mode(self):
+        zip_file = self.file(ZIP)
+        for mode in (payload.LAUNCHER_MODE, 0o700, 0o644):
+            with self.subTest(mode=oct(mode)):
+                program = self.file(ELF)
+                os.chmod(program, mode)
+                output = self.folder / f"launcher-{mode:o}"
+                payload.append_sections(program, output, [(payload.RUNTIME_SECTION, zip_file)])
+                self.assertEqual(stat.S_IMODE(os.stat(output).st_mode), mode)
+
+    def test_a_file_whose_mode_cannot_be_copied_is_not_left_behind(self):
+        output = self.folder / "launcher"
+        with mock.patch.object(payload.shutil, "copymode",
+                               side_effect=PermissionError("mode refused")) as copymode, \
+                self.assertRaisesRegex(PermissionError, "mode refused"):
+            payload.append_sections(self.file(ELF, "program"), output,
+                                    [(payload.RUNTIME_SECTION, self.file(ZIP))])
+        copymode.assert_called_once_with(self.folder / "program", output)
+        self.assertFalse(output.exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows has no file size limit to run into")
+    def test_a_write_the_file_size_limit_cuts_short_is_not_left_behind(self):
+        program = self.file(ELF, "program")
+        runtime = [(payload.RUNTIME_SECTION, str(self.file(ZIP)))]
+        missing = [(payload.WINDOW_SECTION, str(self.folder / "missing"))]
+        for sections, raised in ((runtime, ["OSError", errno.EFBIG]),
+                                 (runtime + missing, ["FileNotFoundError", errno.ENOENT])):
+            with self.subTest(raised=raised[0]):
+                output = self.folder / f"launcher-{raised[0]}"
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", SIZE_LIMITED_WRITE,
+                     str(ROOT / "scripts" / "release"), str(program), str(output),
+                     str(len(ELF) // 2), json.dumps(sections)],
+                    capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), raised, result.stderr)
+                self.assertFalse(output.exists())
 
     def test_bad_section_names_are_refused_before_anything_is_written(self):
         zip_file = self.file(ZIP)
@@ -622,6 +721,165 @@ class LayoutTests(Folder):
                  self.changed(ELF, ("H", 56, 0), ("Q", 32, 0x281)), ranges)):
             with self.subTest(what):
                 self.assertEqual(self.refused(elf), ("elfHeaders", detail))
+
+
+class VersionTests(unittest.TestCase):
+    def test_valid_and_invalid_versions(self):
+        for version in VALID_VERSIONS:
+            with self.subTest(version=version):
+                self.assertIsNotNone(payload.SEMVER.fullmatch(version))
+                self.assertIsNotNone(payload.version_order(version))
+                self.assertEqual(payload.version_order("v" + version),
+                                 payload.version_order(version))
+        for version in INVALID_VERSIONS:
+            with self.subTest(version=version):
+                self.assertIsNone(payload.SEMVER.fullmatch(version))
+                if not version.startswith("v"):
+                    self.assertIsNone(payload.version_order(version))
+        for tag in SEMVER_VECTORS["tag"]["invalid"]:
+            with self.subTest(tag=tag):
+                self.assertIsNone(payload.version_order(tag))
+        self.assertIsNone(payload.version_order(None))
+        self.assertIsNone(payload.version_order("vv1.2.3"))
+
+    def test_semver_precedence_including_numeric_identifiers_and_stable(self):
+        for chain in SEMVER_VECTORS["ascending"]:
+            for older, newer in zip(chain, chain[1:]):
+                with self.subTest(older=older, newer=newer):
+                    self.assertLess(payload.version_order(older), payload.version_order(newer))
+
+    def test_build_metadata_is_not_an_upgrade_or_a_prerelease_label(self):
+        for first, second in SEMVER_VECTORS["equal"]:
+            with self.subTest(first=first, second=second):
+                self.assertIsNotNone(payload.version_order(first))
+                self.assertEqual(payload.version_order(first), payload.version_order(second))
+        for tag in SEMVER_VECTORS["prerelease"]["yes"]:
+            with self.subTest(tag=tag):
+                self.assertTrue(payload.is_prerelease(tag))
+        for tag in SEMVER_VECTORS["prerelease"]["no"]:
+            with self.subTest(tag=tag):
+                self.assertFalse(payload.is_prerelease(tag))
+        with self.assertRaises(ValueError):
+            payload.is_prerelease("main")
+
+    def test_alpha_line_sorts_around_the_new_line(self):
+        first_beta = payload.version_order(FIRST_BETA)
+        for tag in SEMVER_VECTORS["betaBoundary"]["below"]:
+            with self.subTest(tag=tag):
+                self.assertLess(payload.version_order(tag), first_beta)
+        for tag in SEMVER_VECTORS["betaBoundary"]["above"]:
+            with self.subTest(tag=tag):
+                self.assertGreater(payload.version_order(tag), first_beta)
+
+    @unittest.skipUnless(shutil.which("cmake"), "CMake is not installed")
+    def test_cmake_and_python_accept_the_same_version_grammar(self):
+        with tempfile.TemporaryDirectory(prefix="gdl version ") as directory:
+            path = Path(directory) / "version.cmake"
+            path.write_text(
+                'cmake_minimum_required(VERSION 3.20)\n'
+                f'include("{(ROOT / "cmake/GdlVersion.cmake").as_posix()}")\n'
+                'file(READ "${CMAKE_CURRENT_LIST_DIR}/VERSION-input" TEST_VERSION)\n'
+                'gdl_version_core("${TEST_VERSION}" core)\nmessage(STATUS "Core=${core}")\n',
+                encoding="utf-8")
+            for version in (*VALID_VERSIONS, *INVALID_VERSIONS):
+                with self.subTest(version=version):
+                    (path.parent / "VERSION-input").write_text(version, encoding="utf-8")
+                    result = subprocess.run(["cmake", "-P", str(path)],
+                                            capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode == 0, version in VALID_VERSIONS,
+                                     result.stdout + result.stderr)
+                    if version in VALID_VERSIONS:
+                        core = version.split("+", 1)[0].split("-", 1)[0]
+                        self.assertIn("Core=" + core, result.stdout)
+
+
+def on_system(name: str) -> contextlib.AbstractContextManager[object]:
+    return mock.patch.object(payload, "os", SimpleNamespace(name=name))
+
+
+class RetryTests(Folder):
+    def test_windows_transient_file_lock_is_retried(self):
+        operation = mock.Mock(side_effect=[PermissionError("scanner"), 42])
+        with on_system("nt"), mock.patch("payload.time.sleep") as sleep:
+            self.assertEqual(payload.retry_locked(operation), 42)
+        self.assertEqual(operation.call_count, 2)
+        sleep.assert_called_once_with(0.2)
+
+    def test_windows_file_lock_retry_is_bounded(self):
+        operation = mock.Mock(side_effect=PermissionError("permanent"))
+        with on_system("nt"), mock.patch("payload.time.monotonic", side_effect=[0, 9]):
+            with self.assertRaises(PermissionError):
+                payload.retry_locked(operation)
+        operation.assert_called_once()
+
+    def test_a_permission_error_off_windows_fails_at_once(self):
+        operation = mock.Mock(side_effect=PermissionError("denied"))
+        with on_system("posix"), mock.patch("payload.time.sleep") as sleep:
+            with self.assertRaises(PermissionError):
+                payload.retry_locked(operation)
+        operation.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_a_locked_clean_up_of_a_temporary_directory_is_retried(self):
+        attempts = []
+
+        class Locked(tempfile.TemporaryDirectory):
+            def cleanup(self) -> None:
+                attempts.append(self.name)
+                if len(attempts) == 1:
+                    raise PermissionError("scanner")
+                super().cleanup()
+
+        with on_system("nt"), mock.patch("payload.time.sleep") as sleep, \
+                mock.patch("payload.tempfile.TemporaryDirectory", Locked):
+            with payload.temporary_directory(self.folder, "locked-") as folder:
+                (folder / "held").write_bytes(b"held")
+                self.assertEqual(folder.parent, self.folder)
+                self.assertTrue(folder.name.startswith("locked-"))
+        self.assertEqual(attempts, [str(folder)] * 2)
+        self.assertFalse(folder.exists())
+        sleep.assert_called_once_with(0.2)
+
+
+class AssetNameTests(Folder):
+    def names(self, version: str) -> list[str]:
+        return [*(name for platform in PLATFORMS
+                  for name in (payload.launcher_asset(version, platform),
+                               payload.checksums_asset(version, platform),
+                               payload.signature_asset(version, platform),
+                               payload.licences_asset(version, platform))),
+                payload.linux_member(version)]
+
+    def test_the_new_line_names_its_assets_as_the_launcher_does(self):
+        for version, expected in NEW_LINE_NAMES.items():
+            with self.subTest(version=version):
+                self.assertEqual(self.names(version), list(expected))
+        with self.assertRaises(KeyError):
+            payload.launcher_asset(FIRST_BETA, "macos-arm64")
+
+    def test_no_new_line_name_is_an_alpha_release_name(self):
+        for tag in ALPHA_TAGS:
+            version = tag.removeprefix("v")
+            for name in self.names(version):
+                with self.subTest(name=name):
+                    self.assertTrue(name.startswith(f"GauntletDarkLegacy-{version}-"))
+                    self.assertFalse(name.endswith(ALPHA_SUFFIXES))
+
+    def test_the_linux_asset_holds_the_launcher_alone(self):
+        data = ELF + b"runtime"
+        launcher = self.file(data)
+        output = self.folder / payload.launcher_asset(FIRST_BETA, "linux-x64")
+        self.assertEqual(payload.linux_asset(launcher, FIRST_BETA, output), output)
+        with tarfile.open(output, "r:gz") as archive:
+            members = archive.getmembers()
+            self.assertEqual([(member.name, member.isreg(), member.mode, member.size)
+                              for member in members],
+                             [(payload.linux_member(FIRST_BETA), True, 0o755, len(data))])
+            self.assertEqual(archive.extractfile(members[0]).read(), data)
+        written = output.read_bytes()
+        with self.assertRaises(FileExistsError):
+            payload.linux_asset(launcher, FIRST_BETA, output)
+        self.assertEqual(output.read_bytes(), written)
 
 
 if __name__ == "__main__":

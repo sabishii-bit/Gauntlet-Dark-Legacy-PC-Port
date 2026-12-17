@@ -1,10 +1,17 @@
-"""Build asset-free installers on the target OS, or verify a release tag.
+"""Build this platform's launcher release on the target OS, or verify a release tag.
 
 Maintainer workflow (from a clean, committed checkout):
-  python scripts/setup.py --yes --no-build
-  python -m venv build/installer-venv
-  <venv-python> -m pip install -r scripts/release/installer/requirements.txt
-  <venv-python> scripts/release/release.py build
+  python scripts/setup.py --yes --no-build --launcher
+  cargo install cargo-about --version 0.9.2 --locked --features cli
+  python scripts/release/release.py build
+
+build configures, builds and tests the release game, builds the launcher's window and headless
+programs in their release profile and appends the game's runtime to the window program. It writes
+to --output the launcher file (GauntletDarkLegacy-<VERSION>-windows-x64-launcher.exe, or
+GauntletDarkLegacy-<VERSION>-linux-x64-launcher.tar.gz holding it), its licences zip
+GauntletDarkLegacy-<VERSION>-<platform>-licenses.zip and the checksum list
+GauntletDarkLegacy-<VERSION>-<platform>.sha256 naming both; it writes no runtime zip. On Linux the
+game's debug information goes to --debug-output, outside the runtime.
 
 Bump VERSION, add docs/changelog/<VERSION>.md, commit, and push v<VERSION> to
 publish a GitHub release. Changelogs start with '# <VERSION>' and contain the
@@ -17,14 +24,13 @@ docs/changelog/<VERSION>.release.json with matching "version" and boolean
 "prerelease" fields can override GitHub status without changing the build version.
 No disc image, native assets, extracted media, saves or personal settings are shipped.
 Linux targets x86-64 Ubuntu 24.04+ desktops; Vulkan 1.3 drivers remain prerequisites.
-Windows targets x64 Windows 10/11. Installers are unsigned until signing is configured.
-The wizard installs a fresh game or updates a receipt-bearing installation in place.
-Updates replace only inventoried runtime files, preserving disc data, saves and config.
+Windows targets x64 Windows 10/11.
+The launcher file installs the game from the player's own disc image and updates the
+installations it made in place.
 """
 
 import argparse
 import hashlib
-import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -33,19 +39,47 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
-import urllib.request
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # the top-level helpers
 import devenv
 import package
-from installer.install import payload_inventory, temporary_directory
-from installer.releases import runtime_name
-from installer.versions import SEMVER
+import payload
+from payload import SEMVER, temporary_directory
 
 ROOT = devenv.ROOT
 NINJA_BUILD_FILE = "build.ninja"  # the build file the release presets' Ninja generator writes
+BUILD_TARGETS = ("gauntlet", "tests")
+RUST_NOTICE_TEMPLATE = "scripts/release/rust-licenses.hbs"
+MIN_RUST_NOTICE_LEN = 1000
+MAX_NOTICE_LEN = 1 << 20
+LAUNCHER_SOURCE = "src/launcher"
+LAUNCHER_FONT_NOTICES = ("OFL-AlmendraSC-Regular.txt", "OFL-MedievalSharp.txt",
+                         "NOTICE-AuntJudy.txt")
+GENERATED_LAUNCHER_SOURCE = "!! src/launcher/desktop/gen/"
+REFUSED_LAUNCHER_IMPORT = re.compile(
+    r"(?:(?:vcruntime|msvcp|msvcr|concrt|vccorlib)[^/\\]*|ucrtbased|webview2loader)\.dll",
+    re.IGNORECASE)
+WINDOW_CHECK_TIMEOUT = 120
+WINDOW_CHECK_XDG = "xdg"
+XDG_FOLDERS = {"XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "XDG_DATA_HOME": "data",
+               "XDG_CONFIG_HOME": "config"}
+LAUNCHER_IDENTIFIER = "io.github.sabishii-bit.gdl-launcher"
+THIRD_PARTY = (
+    "Launcher: the program this game was installed with is written in Rust with Tauri; its "
+    "crates' notices are in licenses/launcher/rust.txt and its fonts' in licenses/launcher/fonts. "
+    "On Windows it links the Microsoft C runtime and Microsoft's WebView2 loader statically "
+    "(licenses/launcher/webview2.txt) and uses the WebView2 Runtime installed on the system, "
+    "which it does not include. On Linux it uses the system's WebKitGTK and GTK libraries, which "
+    "it does not include.\n"
+    "Game dependencies: see licenses/vcpkg and licenses/rust.txt. Windows release games link the "
+    "Microsoft Visual C++ runtime statically. No Microsoft development tools or harvested system "
+    "DLLs are included.\n"
+    "Linux includes libstdc++/libgcc under GPLv3 plus the GCC Runtime Library Exception; see "
+    "licenses/gcc. System graphics, audio and windowing libraries are not bundled.\n"
+    "Game assets are supplied solely by the player and remain unchanged.\n"
+    "Source: https://github.com/sabishii-bit/Gauntlet-Dark-Legacy-PC-Port at the commit "
+    "build-info.json names.\n")
 
 
 def version(root=ROOT):
@@ -90,31 +124,7 @@ def public_runtime_files(planned_files, tracked_data):
     return files
 
 
-def freezer_environment():
-    """Do not harvest unrelated Qt/ICU/SSL DLLs from a developer's tool PATH.
-
-    Qt on Windows uses the OS ICU API; a Poppler/Conda icuuc.dll with versioned
-    exports has the same filename but cannot satisfy that ABI. PyInstaller's
-    dependency search must see the OS libraries, not those unrelated tool kits.
-    """
-    environment = dict(os.environ)
-    for key in ("PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH"):
-        environment.pop(key, None)
-    environment["PYTHONNOUSERSITE"] = "1"
-    paths = [str(Path(sys.executable).parent), sys.base_prefix]
-    if devenv.WINDOWS:
-        windows = Path(os.environ["SystemRoot"])
-        paths.extend((str(windows / "System32"), str(windows)))
-    else:
-        paths.extend(("/usr/bin", "/bin"))
-        # setup-python's interpreter itself can depend on libpython in this folder.
-        environment["LD_LIBRARY_PATH"] = str(Path(sys.base_prefix) / "lib")
-    environment["PATH"] = os.pathsep.join(paths)
-    return environment
-
-
 def make_payload(output, files, release_version, commit, system, executable):
-    """Archive only explicit runtime files, then validate with the installer's own policy."""
     names = [name for _, name in files]
     if len(set(name.casefold() for name in names)) != len(names):
         raise ValueError("Duplicate release destination")
@@ -127,47 +137,7 @@ def make_payload(output, files, release_version, commit, system, executable):
         for source, name in sorted(files, key=lambda entry: entry[1]):
             archive.write(source, name)
         archive.writestr("build-info.json", json.dumps(metadata, indent=2) + "\n")
-    payload_inventory(output)
     return metadata
-
-
-def upstream_license(staging, project, release_version, name):
-    """Obtain a verbatim notice from the dependency's exact source release."""
-    repository = {"Qt": "qt/qtbase", "QtForPython": "pyside/pyside-setup"}[project]
-    url = f"https://raw.githubusercontent.com/{repository}/v{release_version}/LICENSES/{name}"
-    with urllib.request.urlopen(url, timeout=60) as response:
-        content = response.read(128 * 1024)
-    if len(content) < 80 or len(content) == 128 * 1024 or b"<html" in content.lower():
-        raise ValueError(f"Invalid license download: {url}")
-    target = staging / f"{project}-{name}"
-    target.write_bytes(content)
-    return target, f"licenses/installer/{project}/{name}"
-
-
-def installer_notices(staging):
-    files = []
-    for name in ("PySide6-Essentials", "shiboken6", "PyInstaller"):
-        distribution = importlib.metadata.distribution(name)
-        found = [path for path in distribution.files or ()
-                 if any(word in str(path).lower() for word in ("license", "copying"))
-                 and distribution.locate_file(path).is_file()]
-        # Qt for Python's Linux wheels omit these records altogether. Its exact
-        # source-release notices below are mandatory on every platform instead.
-        if not found and name == "PyInstaller":
-            raise ValueError(f"Missing license files for {name}")
-        for index, path in enumerate(found):
-            files.append((Path(distribution.locate_file(path)),
-                          f"licenses/installer/{name}/{index}-{path.name}"))
-    qt_version = importlib.metadata.version("PySide6-Essentials")
-    if importlib.metadata.version("shiboken6") != qt_version:
-        raise ValueError("PySide and Shiboken versions differ")
-    for name in ("Apache-2.0.txt", "BSD-3-Clause.txt", "GFDL-1.3-no-invariants-only.txt",
-                 "GPL-2.0-only.txt", "GPL-3.0-only.txt", "LGPL-3.0-only.txt",
-                 "LicenseRef-Qt-Commercial.txt", "Qt-GPL-exception-1.0.txt"):
-        files.append(upstream_license(staging, "QtForPython", qt_version, name))
-    for name in ("LGPL-3.0-only.txt", "GPL-3.0-only.txt"):
-        files.append(upstream_license(staging, "Qt", qt_version, name))
-    return files
 
 
 def project_notices(root):
@@ -199,51 +169,54 @@ def licenses(binary, staging):
     files = project_notices(ROOT)
     files.extend(dependency_notices(binary))
     files.extend(networking_notices(staging))
-    files.extend(installer_notices(staging))
-    python_notices = [Path(sys.base_prefix) / "LICENSE.txt",
-                      Path(f"/usr/share/doc/python{sys.version_info.major}.{sys.version_info.minor}/copyright")]
-    python_notice = next((path for path in python_notices if path.is_file()), None)
-    if python_notice is None:
-        # setup-python's Linux distributions keep the license under the standard library.
-        import sysconfig
-        python_notice = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
-    if not python_notice.is_file():
-        raise ValueError("Missing Python runtime license")
-    files.append((python_notice, "licenses/installer/Python.txt"))
+    files.extend(launcher_program_notices(staging))
     notice = staging / "THIRD-PARTY.txt"
-    notice.write_text(
-        "Installer: Qt/PySide6 and Shiboken are used under LGPLv3; PyInstaller uses its "
-        "GPL exception for frozen applications. Corresponding notices accompany this build.\n"
-        "The installer source and build recipe are scripts/release/installer, "
-        "scripts/release/install_game.py and scripts/release/release.py in this release's "
-        "source archive. They permit rebuilding "
-        "with modified Qt/PySide libraries; no signature or activation check restricts this.\n"
-        "Qt sources: https://download.qt.io/official_releases/qt/\n"
-        "PySide/Shiboken sources: https://download.qt.io/official_releases/QtForPython/\n"
-        "PyInstaller sources: https://github.com/pyinstaller/pyinstaller\n"
-        "Game dependencies: see licenses/vcpkg and licenses/rust.txt. Windows release games link the Microsoft "
-        "Visual C++ runtime statically; the installer carries its own Python/Qt runtime dependencies. "
-        "No Microsoft development tools or harvested system DLLs are included.\n"
-        "Linux includes libstdc++/libgcc under GPLv3 plus the GCC Runtime Library Exception; "
-        "see licenses/gcc. System graphics, audio and windowing libraries are not bundled.\n"
-        "Game assets are supplied solely by the player and remain unchanged.\n", encoding="utf-8")
+    notice.write_text(THIRD_PARTY, encoding="utf-8")
     files.append((notice, "licenses/THIRD-PARTY.txt"))
     return files
 
 
-def networking_notices(staging):
-    """Generate the linked Rust dependency notices from the locked native-target graph."""
-    environment = dict(devenv.environment())
+def require_readable_notices(files):
+    for source, name in files:
+        if name.startswith("licenses/") and source.stat().st_size > MAX_NOTICE_LEN:
+            raise ValueError(f"{name} holds more than the {MAX_NOTICE_LEN} bytes the launcher's "
+                             "licence page shows")
+
+
+def crate_notices(manifest, config, staging, staged_name, destination):
+    import launcher_file
+    environment = launcher_file.game_environment()
     environment["CARGO_HOME"] = str(ROOT / "build/cargo-home")
     target = "x86_64-pc-windows-msvc" if devenv.WINDOWS else "x86_64-unknown-linux-gnu"
-    notice = staging / "rust.txt"
+    notice = staging / staged_name
     subprocess.run(["cargo-about", "generate", "--locked", "--fail", "--target", target,
-                    "--manifest-path", str(ROOT / "src/engine/net/iroh/Cargo.toml"),
-                    str(ROOT / "scripts/release/installer/rust-licenses.hbs"),
+                    "--manifest-path", str(manifest),
+                    *(["--config", str(config)] if config is not None else []),
+                    str(ROOT / RUST_NOTICE_TEMPLATE),
                     "--output-file", str(notice)], env=environment, cwd=ROOT, check=True)
-    if not notice.is_file() or notice.stat().st_size < 1000:
-        raise ValueError("Missing networking dependency notices")
-    return [(notice, "licenses/rust.txt")]
+    if not notice.is_file() or notice.stat().st_size < MIN_RUST_NOTICE_LEN:
+        raise ValueError(f"Missing Rust crate notices: {manifest}")
+    return [(notice, destination)]
+
+
+def networking_notices(staging):
+    """Generate the linked Rust dependency notices from the locked native-target graph."""
+    return crate_notices(ROOT / "src/engine/net/iroh/Cargo.toml", None, staging, "rust.txt",
+                         "licenses/rust.txt")
+
+
+def launcher_program_notices(staging):
+    launcher = ROOT / LAUNCHER_SOURCE
+    files = crate_notices(launcher / "desktop/Cargo.toml", launcher / "about.toml", staging,
+                          "launcher-rust.txt", "licenses/launcher/rust.txt")
+    given = [(launcher / "ui/fonts" / name, f"licenses/launcher/fonts/{name}")
+             for name in LAUNCHER_FONT_NOTICES]
+    if devenv.WINDOWS:
+        given.append((launcher / "desktop/licenses/webview2.txt", "licenses/launcher/webview2.txt"))
+    for source, _ in given:
+        if not source.is_file() or source.stat().st_size == 0:
+            raise ValueError(f"Missing launcher notice: {source}")
+    return files + given
 
 
 def system_name() -> str:
@@ -412,7 +385,72 @@ def release_markers(staging: Path) -> list:
     return [(ROOT / "VERSION", "VERSION"), (portable, "portable.flag")]
 
 
+def require_clean_launcher_source():
+    listed = subprocess.check_output(["git", "status", "--porcelain", "--ignored=traditional",
+                                      "--untracked-files=normal", "--", LAUNCHER_SOURCE],
+                                     cwd=ROOT, text=True).splitlines()
+    unexpected = [line for line in listed if line != GENERATED_LAUNCHER_SOURCE]
+    if unexpected:
+        raise ValueError("Release builds require the launcher's source as committed, without "
+                         f"other files: {', '.join(unexpected)}")
+
+
+def build_launcher_programs():
+    import launcher
+    code = launcher.build_release_programs()
+    if code != 0:
+        raise RuntimeError(f"The launcher's release build failed with exit code {code}")
+    return (launcher.RELEASE_PROGRAMS / launcher.WINDOW_PROGRAM,
+            launcher.RELEASE_PROGRAMS / launcher.HEADLESS_PROGRAM)
+
+
+def stripped_game(executable, staging, debug_name, release_version):
+    stripped = staging / "stripped" / executable.name
+    stripped.parent.mkdir()
+    debug = staging / debug_name
+    subprocess.run(["objcopy", "--only-keep-debug", "--compress-debug-sections=zlib",
+                    str(executable), str(debug)], check=True)
+    subprocess.run(["strip", "--strip-debug", "-o", str(stripped), str(executable)], check=True)
+    shutil.copymode(executable, stripped)
+    check_game_version(stripped, release_version)
+    listing = subprocess.check_output(["readelf", "-S", "-W", str(stripped)], text=True)
+    if ".debug_" in listing:
+        raise ValueError(f"The stripped game still carries debug sections: {stripped}")
+    return stripped, debug
+
+
+def require_launcher_imports(window):
+    refused = [name for name in package.pe_imports(window) if REFUSED_LAUNCHER_IMPORT.fullmatch(name)]
+    if refused:
+        raise ValueError("The launcher must link the C runtime and the WebView2 loader statically; "
+                         f"it imports {', '.join(refused)}")
+
+
+def check_release_window(program, staging):
+    report = staging / "check-window.log"
+    xdg = staging.absolute() / WINDOW_CHECK_XDG
+    environment = dict(os.environ)
+    for variable, folder in XDG_FOLDERS.items():
+        (xdg / folder).mkdir(mode=0o700, parents=True, exist_ok=True)
+        environment[variable] = str(xdg / folder)
+    entry_log = xdg / XDG_FOLDERS["XDG_STATE_HOME"] / LAUNCHER_IDENTIFIER / "logs" / "entry.log"
+    headless_display = (not devenv.WINDOWS and not os.environ.get("DISPLAY")
+                        and not os.environ.get("WAYLAND_DISPLAY"))
+    display = ["xvfb-run", "-a"] if headless_display else []
+    try:
+        subprocess.run([*display, str(program), "--check-window", "--diagnostic-log", str(report)],
+                       check=True, timeout=WINDOW_CHECK_TIMEOUT, env=environment)
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+        detail = (report.read_text(encoding="utf-8", errors="replace") if report.is_file()
+                  else "no window report was written")
+        if entry_log.is_file():
+            detail += (f"\n{entry_log}:\n"
+                       + entry_log.read_text(encoding="utf-8", errors="replace"))
+        raise RuntimeError(f"The launcher file failed its window self-check:\n{detail}") from error
+
+
 def build_release(args):
+    import launcher_file
     system = system_name()
     release_version = version()
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -421,75 +459,75 @@ def build_release(args):
         raise ValueError("Release builds require a clean checkout (local testing: --allow-dirty)")
     if dirty:
         commit += "-dirty"
-    name = f"GauntletDarkLegacy-{release_version}-{system}-setup"
+    require_clean_launcher_source()
     output = args.output.resolve()
+    debug_folder = args.debug_output.resolve()
+    if debug_folder == output or output in debug_folder.parents:
+        raise ValueError(f"--debug-output must lie outside --output: {debug_folder}")
+    launcher_output = output / payload.launcher_asset(release_version, system)
+    licences_output = output / payload.licences_asset(release_version, system)
+    list_output = output / payload.checksums_asset(release_version, system)
+    debug = None if devenv.WINDOWS else debug_folder / f"gauntlet-{release_version}-{system}.debug"
+    for artifact in (launcher_output, licences_output, list_output, debug):
+        if artifact is not None and os.path.lexists(artifact):
+            raise ValueError(f"Release artifact already exists: {artifact}")
     output.mkdir(parents=True, exist_ok=True)
-    final_name = name + (".exe" if devenv.WINDOWS else ".tar.gz")
-    for artifact in (final_name, runtime_name(release_version, system), f"{name}-licenses.zip", f"{name}.sha256"):
-        if (output / artifact).exists():
-            raise ValueError(f"Release artifact already exists: {output / artifact}")
     binary = build_folder(system)
-    devenv.run(configure_command(binary))
-    devenv.run(["cmake", "--build", str(binary), "--target", "gauntlet", "tests"])
-    devenv.run(unit_test_command(binary))
+    environment = launcher_file.game_environment()
+    devenv.run(configure_command(binary), env=environment)
+    devenv.run(["cmake", "--build", str(binary), "--target", *BUILD_TARGETS], env=environment)
+    devenv.run(unit_test_command(binary), env=environment)
     executable = game_executable(binary)
     check_game_version(executable, release_version)
+    window, headless = build_launcher_programs()
+    (ROOT / "build").mkdir(exist_ok=True)
     with temporary_directory(ROOT / "build", "gdl-release-") as temporary:
         staging = Path(temporary)
         # Public packages use the checked-in defaults only, never local debug/test data.
         tracked_data = set(subprocess.check_output(
             ["git", "ls-files", "data"], cwd=ROOT, text=True).splitlines())
         files = public_game_files(binary, executable, staging, tracked_data)
+        if debug is not None:
+            stripped, staged_debug = stripped_game(executable, staging, debug.name, release_version)
+            files = [(stripped if name == executable.name else source, name) for source, name in files]
         files.extend(licenses(binary, staging))
         files.extend(compiler_runtime_files())
         files.extend(release_markers(staging))
-        payload = staging / "runtime.zip"
-        make_payload(payload, files, release_version, commit, system, executable.name)
-        freezer = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--noupx",
-                   "--windowed", "--name", name, "--distpath", str(staging / "dist"),
-                   "--workpath", str(staging / "work"), "--specpath", str(staging),
-                   "--paths", str(ROOT / "scripts/release"),
-                   "--add-data", f"{payload}{os.pathsep}.",
-                   "--add-data", f"{ROOT / 'scripts/release/installer/strings.json'}{os.pathsep}installer",
-                   str(ROOT / "scripts/release/install_game.py")]
-        subprocess.run(freezer, cwd=ROOT, env=freezer_environment(), check=True)
-        frozen = staging / "dist" / (name + (".exe" if devenv.WINDOWS else ""))
-        check_frozen_installer(frozen, staging)
-        runtime = output / runtime_name(release_version, system)
-        shutil.copyfile(payload, runtime)
+        require_readable_notices(files)
+        runtime = staging / payload.RUNTIME_SECTION
+        make_payload(runtime, files, release_version, commit, system, executable.name)
+        launcher_file.check_twin(headless, runtime, staging, f"Verified {release_version} ({system})")
+        staged = staging / (launcher_output.name if devenv.WINDOWS
+                            else payload.linux_member(release_version))
+        launcher_file.assemble(system, window, headless, runtime, staged)
+        launcher_file.check_sections(staged, release_version, system)
+        carried = {section.name: section.sha256
+                   for section in payload.read_sections(staged, verify=False).sections}
+        if carried.get(payload.RUNTIME_SECTION) != digest(runtime):
+            raise ValueError("The launcher file carries another runtime than the one checked")
         if devenv.WINDOWS:
-            shutil.copyfile(frozen, output / final_name)
+            require_launcher_imports(staged)
+        if os.name != "nt":
+            os.chmod(staged, payload.LAUNCHER_MODE)
+        check_release_window(staged, staging)
+        if devenv.WINDOWS:
+            with staged.open("rb") as source, launcher_output.open("xb") as target:
+                shutil.copyfileobj(source, target)
         else:
-            with tarfile.open(output / final_name, "w:gz") as archive:
-                archive.add(frozen, arcname=name)
+            payload.linux_asset(staged, release_version, launcher_output)
         # Notices can also be read before installing (and without extracting the executable).
-        with zipfile.ZipFile(output / f"{name}-licenses.zip", "x", zipfile.ZIP_DEFLATED) as archive:
+        with zipfile.ZipFile(licences_output, "x", zipfile.ZIP_DEFLATED) as archive:
             for source, relative in files:
                 if relative.startswith("licenses/"):
                     archive.write(source, relative)
-        artifacts = (output / final_name, output / f"{name}-licenses.zip", runtime)
-        (output / f"{name}.sha256").write_text(
-            "".join(f"{digest(path)}  {path.name}\n" for path in artifacts), encoding="ascii")
-    print(f"Ready: {output / final_name}")
-
-
-def check_frozen_installer(frozen, staging):
-    """Check embedded bytes and native GUI startup, including Linux's desktop plugin."""
-    checks = [("payload", [str(frozen), "--check-payload"], None),
-              ("wizard", [str(frozen), "--check-wizard"], "offscreen")]
-    if not devenv.WINDOWS:
-        checks.append(("wizard-x11", ["xvfb-run", "-a", str(frozen), "--check-wizard"], "xcb"))
-    for name, command, platform_plugin in checks:
-        diagnostic = staging / f"check-{name}.log"
-        environment = freezer_environment()
-        if platform_plugin:
-            environment["QT_QPA_PLATFORM"] = platform_plugin
-        try:
-            subprocess.run([*command, "--diagnostic-log", str(diagnostic)],
-                           env=environment, check=True, timeout=120)
-        except subprocess.CalledProcessError as error:
-            detail = diagnostic.read_text(encoding="utf-8") if diagnostic.exists() else "No Python traceback"
-            raise RuntimeError(f"Frozen installer failed {name}:\n{detail}") from error
+        listed = "".join(f"{digest(path)}  {path.name}\n" for path in (launcher_output, licences_output))
+        with list_output.open("xb") as stream:
+            stream.write(listed.encode("ascii"))
+        if debug is not None:
+            debug.parent.mkdir(parents=True, exist_ok=True)
+            with staged_debug.open("rb") as source, debug.open("xb") as target:
+                shutil.copyfileobj(source, target)
+    print(f"Ready: {launcher_output}")
 
 
 def main():
@@ -497,17 +535,22 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     validate = commands.add_parser("check-tag")
     validate.add_argument("tag")
-    commands.add_parser("check-installer-tools", help="validate dependency notices before compiling the game")
+    commands.add_parser("check-launcher-tools",
+                        help="validate the Rust crates' notices before compiling the game")
     build = commands.add_parser("build")
     build.add_argument("--allow-dirty", action="store_true", help="local QA only; marks receipt dirty")
     build.add_argument("--output", type=Path, default=ROOT / "out/releases")
+    build.add_argument("--debug-output", type=Path, default=ROOT / "out/debug",
+                       help="where a Linux build puts the game's debug information")
     args = parser.parse_args()
     if args.command == "check-tag":
         print(validate_tag(args.tag))
-    elif args.command == "check-installer-tools":
+    elif args.command == "check-launcher-tools":
         (ROOT / "build").mkdir(exist_ok=True)
-        with temporary_directory(ROOT / "build", "installer-tools-") as staging:
-            print(f"Verified {len(installer_notices(staging))} installer dependency notices")
+        with temporary_directory(ROOT / "build", "launcher-tools-") as staging:
+            notices = networking_notices(staging) + launcher_program_notices(staging)
+            require_readable_notices(notices)
+            print(f"Verified {len(notices)} launcher dependency notices")
     else:
         build_release(args)
 

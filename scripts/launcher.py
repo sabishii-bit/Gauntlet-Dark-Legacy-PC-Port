@@ -400,6 +400,16 @@ def release_tools():
     return launcher_file
 
 
+def build_release_programs() -> int:
+    env = without_version_override(environment())
+    for name in (WINDOW_PACKAGE, HEADLESS_PACKAGE):
+        (command,) = plan("build", [name], release=True)
+        code = run(command, env)
+        if code != 0:
+            return code
+    return 0
+
+
 def package_launcher(tests: bool) -> int:
     """Builds the release game and the launcher's programs, then writes the launcher file that
     carries the game's runtime, and prints the check's line, the file and what to do with it. A
@@ -411,12 +421,9 @@ def package_launcher(tests: bool) -> int:
         output = PACKAGE_FOLDER / tools.output_name(version, system)
         tools.claim(output)
         binary, executable = tools.build_game(system, version, tests)
-        env = without_version_override(environment())
-        for name in (WINDOW_PACKAGE, HEADLESS_PACKAGE):
-            (command,) = plan("build", [name], release=True)
-            code = run(command, env)
-            if code != 0:
-                return code
+        code = build_release_programs()
+        if code != 0:
+            return code
         verified = tools.make_launcher_file(binary, executable, RELEASE_PROGRAMS / WINDOW_PROGRAM,
                                             RELEASE_PROGRAMS / HEADLESS_PROGRAM, output, version,
                                             system)

@@ -9,10 +9,11 @@ use minisign_verify::{Error as MinisignError, PublicKey, Signature};
 
 use crate::{MAX_LIST_LEN, ReleaseError, Version};
 
-/// The public keys of the release signing keys, each a minisign public key's base64 line. Empty
-/// until the keys are made and put here.
 #[cfg(any(test, not(feature = "test-hooks")))]
-const RELEASE_KEYS: &[&str] = &[];
+const RELEASE_KEYS: &[&str] = &[
+    "RWSXz6UV9M1cv1c/mVKobYYntKz5O63/WZGLuPfMtcwV+WAKBOLNRdva",
+    "RWSl0aTv3RE7uoP1Re8tJo4YsXK/97oDDuDq2KGF4zIGPBe+lAgcIhdG",
+];
 
 /// The public half of the tests' own key, whose secret half is a fixed seed that no release
 /// trusts: only a build with the test hooks trusts it.
@@ -214,6 +215,8 @@ fn refused(detail: impl Into<Box<str>>) -> ReleaseError {
 mod tests {
     use gdl_fixtures::{TEST_KEY_ID, sign_with_test_key, test_public_key};
     use gdl_media::Sha256Digest;
+    use std::collections::BTreeSet;
+
     use minisign_verify::PublicKey;
 
     use super::{
@@ -277,6 +280,20 @@ mod tests {
         o8KLzZwo=\n\
         trusted comment: timestamp:1556193335\tfile:test\n\
         y/rUw2y8/hOUYjZU71eHp/Wo1KZ40fGy2VJEDl34XMJM+TX48Ss/17u3IvIfbVR1FkZZSNCisQbuQY+bHwhEBg==";
+
+    const MINISIGN_CLI_KEY: &str = "RWTX9DMUr8gOpeHeSa1MOcxmF3oEWwiCKnnEYlyifCqm5Kr6hZJCXNpu";
+
+    const MINISIGN_CLI_LIST: &str = "0123456789abcdef0123456789abcdef0123456789abcdef\
+        0123456789abcdef  GauntletDarkLegacy-9.9.9-beta-windows-x64-launcher.exe\n";
+
+    const MINISIGN_CLI_LIST_NAME: &str = "GauntletDarkLegacy-9.9.9-beta-windows-x64.sha256";
+
+    const MINISIGN_CLI_SIGNATURE: &str = "untrusted comment: signature from minisign secret key\r\n\
+        RUTX9DMUr8gOpTLXmhpOuC91FzFD5Pp6AJ+TOgo7bIzx5eK7UL922pNt2sdYVmeu9WeNl8ZA+9Ag8sm/thPMeYE8E\
+        fFJCOsNAgY=\r\n\
+        trusted comment: timestamp:1765000000\tfile:GauntletDarkLegacy-9.9.9-beta-windows-x64.sha256\
+        \tversion:9.9.9-beta\r\n\
+        f4Qvu8O0THpkD/716m/EyeO5g6mUQVegB9WMwxSMZXGyglnkAluqccUmU/aon+S8jquhBQ/k18aHfhpt+Z/uDg==\r\n";
 
     /// A release's checksum list, its name and its version, as the tests sign it.
     struct ReleaseList {
@@ -401,8 +418,22 @@ mod tests {
     }
 
     #[test]
-    fn the_production_keyring_is_empty_and_never_holds_the_test_key() {
-        assert!(RELEASE_KEYS.is_empty(), "{RELEASE_KEYS:?}");
+    fn the_production_keyring_holds_two_release_keys_and_never_the_test_key() {
+        assert_eq!(RELEASE_KEYS.len(), 2, "{RELEASE_KEYS:?}");
+        let ids: BTreeSet<Vec<u8>> = RELEASE_KEYS
+            .iter()
+            .map(|line| public_key_bytes(line)[PUBLIC_KEY_TAG.len()..KEY_START].to_vec())
+            .collect();
+        assert_eq!(
+            ids.len(),
+            RELEASE_KEYS.len(),
+            "two release keys share an id"
+        );
+        assert!(
+            RELEASE_KEYS
+                .iter()
+                .all(|line| public_key_bytes(line)[..PUBLIC_KEY_TAG.len()] == PUBLIC_KEY_TAG[..])
+        );
         assert!(!holds_the_test_key(RELEASE_KEYS), "{RELEASE_KEYS:?}");
         // Nor do the release keys verify a list the test key signed.
         let release = ReleaseList::of(RELEASE, Platform::WindowsX64);
@@ -704,6 +735,30 @@ mod tests {
                 "{comment:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_signature_the_minisign_program_made_on_windows_verifies() {
+        let signed = version("9.9.9-beta");
+        let verify = |keys: &[&str]| {
+            keyring(keys).verify_list(
+                MINISIGN_CLI_LIST.as_bytes(),
+                MINISIGN_CLI_LIST_NAME,
+                &signed,
+                MINISIGN_CLI_SIGNATURE.as_bytes(),
+            )
+        };
+        verify(&[MINISIGN_CLI_KEY]).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(refusal(verify(RELEASE_KEYS)), NO_TRUSTED_KEY);
+        let lf = MINISIGN_CLI_SIGNATURE.replace("\r\n", "\n");
+        keyring(&[MINISIGN_CLI_KEY])
+            .verify_list(
+                MINISIGN_CLI_LIST.as_bytes(),
+                MINISIGN_CLI_LIST_NAME,
+                &signed,
+                lf.as_bytes(),
+            )
+            .unwrap_or_else(|error| panic!("{error}"));
     }
 
     #[test]

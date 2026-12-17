@@ -1,11 +1,14 @@
-"""Publication refuses partial, tampered or unexpected release inventories."""
-
 from pathlib import Path
-import os
+import contextlib
+import hashlib
+import io
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -13,12 +16,19 @@ from types import SimpleNamespace
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "release"))
-from installer.install import retry_locked
-from publish_release import RETAINED_RELEASES, changelog, check_publication, main as publish_main, publication_is_prerelease, prune_releases, require_green_ci, require_new_version, retired_releases, validated_assets
-from release import build_release, check_frozen_installer, dependency_notices, digest, installer_notices, make_payload, networking_notices, project_notices, public_runtime_files
-from installer.releases import runtime_name
+from release import build_release, dependency_notices, make_payload, networking_notices, project_notices, public_runtime_files, validate_tag, version
 import release
+import launcher_file
+import payload
 from release_fixtures import fake_compiler, write_release_cache
+
+ROOT = Path(__file__).resolve().parents[2]
+SECTIONS_VECTORS = json.loads((ROOT / "tests" / "scripts" / "data" / "launcher" / "sections-vectors.json")
+                              .read_text(encoding="utf-8"))
+PROGRAMS = {payload.WINDOWS_PLATFORM: bytes.fromhex(SECTIONS_VECTORS["programs"]["pe"]),
+            payload.LINUX_PLATFORM: bytes.fromhex(SECTIONS_VECTORS["programs"]["elf"])}
+BETA = "1.0.0-beta"
+FONT_NOTICES = ("OFL-AlmendraSC-Regular.txt", "OFL-MedievalSharp.txt", "NOTICE-AuntJudy.txt")
 
 
 class ReleaseTests(unittest.TestCase):
@@ -27,58 +37,11 @@ class ReleaseTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.tag = "v0.1.0-alpha.1"
-        patcher = mock.patch("publish_release.ROOT", self.root)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        self.notes = "# 0.1.0-alpha.1\n\n## Added\n\n## Fixed\n\n- A reviewed gameplay fix.\n"
-        self.notes_path = self.root / "docs/changelog/0.1.0-alpha.1.md"
-        self.notes_path.parent.mkdir(parents=True)
-        self.notes_path.write_text(self.notes, encoding="utf-8")
-        self.packages = []
-        for platform, extension in (("windows-x64", ".exe"), ("linux-x64", ".tar.gz")):
-            stem = f"GauntletDarkLegacy-{self.tag[1:]}-{platform}-setup"
-            paths = [self.root / (stem + extension), self.root / (stem + "-licenses.zip"),
-                     self.root / runtime_name(self.tag[1:], platform)]
-            for path in paths:
-                path.write_bytes(b"synthetic release")
-            paths[-1].unlink()
-            executable = "gauntlet.exe" if platform == "windows-x64" else "gauntlet"
-            files = []
-            for name, content in {executable: b"runtime", "VERSION": self.tag[1:].encode(),
-                                  "portable.flag": b"", "data/config.json": b"{}"}.items():
-                source = self.root / "inputs" / platform / name
-                source.parent.mkdir(parents=True, exist_ok=True)
-                source.write_bytes(content)
-                files.append((source, name))
-            make_payload(paths[-1], files, self.tag[1:], "test", platform, executable)
-            checksum = self.root / (stem + ".sha256")
-            checksum.write_text("".join(f"{digest(path)}  {path.name}\n" for path in paths), encoding="ascii")
-            self.packages.append((paths, checksum))
-
-    def test_changelog_is_required_and_has_the_matching_version(self):
-        self.assertEqual(changelog(self.tag), self.notes.strip())
-        for invalid in ("", "# 0.1.0-alpha.1\n\n", "# 0.1.0-alpha.2\n\nWrong version."):
-            with self.subTest(notes=invalid):
-                self.notes_path.write_text(invalid, encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "matching version"):
-                    changelog(self.tag)
-        self.notes_path.unlink()
-        with self.assertRaisesRegex(ValueError, "Missing release changelog"):
-            changelog(self.tag)
-
-    def test_changelog_allows_only_added_then_fixed_without_introductory_details(self):
-        for body in (
-                "Changes since the last release.\n\n## Added\n\n## Fixed\n\n- A fix.",
-                "## Fixed\n\n- A fix.\n\n## Added",
-                "## Added\n\n- A feature.\n\n## Fixed\n\n## Development\n\n- Notes.",
-                "## Added\n\n- A feature.\n\n## Fixed\n\n  ### More details\n\n- Notes.",
-                "## Added\n\n- A feature.\n\n## Fixed\n\n## Added\n\n- More.",
-                "## Added\n\n- A feature.",
-                "## Added\n\n## Fixed"):
-            with self.subTest(body=body):
-                self.notes_path.write_text(f"# {self.tag[1:]}\n\n{body}\n", encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, "Added.*Fixed"):
-                    changelog(self.tag)
+        for name, content in {"gauntlet.exe": b"runtime", "VERSION": self.tag[1:].encode(),
+                              "portable.flag": b"", "data/config.json": b"{}"}.items():
+            source = self.root / "inputs" / "windows-x64" / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_bytes(content)
 
     def test_public_runtime_keeps_lz4_notice_and_excludes_untracked_data(self):
         names = ("gauntlet.exe", "data/config.json", "data/text/en.json",
@@ -145,11 +108,14 @@ class ReleaseTests(unittest.TestCase):
             dependency_notices(binary)
 
     def test_release_reconfigures_dedicated_cache_fresh_before_building(self):
-        args = SimpleNamespace(output=self.root / "publication", allow_dirty=False)
+        args = SimpleNamespace(output=self.root / "publication", allow_dirty=False,
+                               debug_output=self.root / "debug")
         with mock.patch("release.ROOT", self.root), mock.patch("release.platform.machine", return_value="AMD64"), mock.patch(
                 "release.sys.platform", "win32"), mock.patch("release.devenv.WINDOWS", True), mock.patch(
                 "release.version", return_value=self.tag[1:]), mock.patch(
                 "release.subprocess.check_output", side_effect=["commit\n", ""]), mock.patch(
+                "release.require_clean_launcher_source"), mock.patch(
+                "release.devenv.environment", return_value={}), mock.patch(
                 "release.devenv.release_preset", return_value="windows-ninja-release"), mock.patch(
                 "release.devenv.run", side_effect=RuntimeError("stop before configure")) as run:
             with self.assertRaisesRegex(RuntimeError, "stop before configure"):
@@ -167,12 +133,15 @@ class ReleaseTests(unittest.TestCase):
         for windows, preset, system, extra in (
                 (True, "windows-ninja-release", "win32", []),
                 (False, "linux-ninja-release", "linux", ["-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON"])):
-            args = SimpleNamespace(output=self.root / "publication", allow_dirty=False)
+            args = SimpleNamespace(output=self.root / "publication", allow_dirty=False,
+                                   debug_output=self.root / "debug")
             with self.subTest(system=system), mock.patch("release.ROOT", self.root), mock.patch(
                     "release.platform.machine", return_value="x86_64"), mock.patch(
                     "release.sys.platform", system), mock.patch("release.devenv.WINDOWS", windows), mock.patch(
                     "release.version", return_value=self.tag[1:]), mock.patch(
                     "release.subprocess.check_output", side_effect=["commit\n", ""]), mock.patch(
+                    "release.require_clean_launcher_source"), mock.patch(
+                    "release.devenv.environment", return_value={}), mock.patch(
                     "release.devenv.release_preset", return_value=preset), mock.patch(
                     "release.devenv.run", side_effect=RuntimeError("stop before configure")) as run:
                 with self.assertRaisesRegex(RuntimeError, "stop before configure"):
@@ -298,339 +267,6 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("data/licenses/lz4.txt", tracked)
         files = public_runtime_files([(root / name, Path(name)) for name in tracked], set(tracked))
         self.assertIn("licenses/lz4.txt", [name for _, name in files])
-        for tag in ("main", "0.1.0-alpha.1", "v../../outside", "v1.0.0/../../outside"):
-            with self.subTest(tag=tag), self.assertRaises(ValueError):
-                changelog(tag)
-
-    def test_current_version_has_a_changelog(self):
-        root = Path(__file__).resolve().parents[2]
-        tag = "v" + (root / "VERSION").read_text(encoding="utf-8").strip()
-        with mock.patch("publish_release.ROOT", root):
-            self.assertTrue(changelog(tag).startswith(f"# {tag[1:]}\n"))
-
-    def test_all_checked_in_changelogs_follow_the_same_structure(self):
-        root = Path(__file__).resolve().parents[2]
-        with mock.patch("publish_release.ROOT", root):
-            for path in (root / "docs/changelog").glob("*.md"):
-                with self.subTest(version=path.stem):
-                    self.assertTrue(changelog(f"v{path.stem}").startswith(f"# {path.stem}\n"))
-
-    def test_missing_changelog_blocks_preflight_before_remote_operations(self):
-        self.notes_path.unlink()
-        with mock.patch.dict(os.environ, {
-                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
-                "RELEASE_TAG": self.tag}), mock.patch(
-                "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                "publish_release.subprocess.check_output") as query, mock.patch(
-                "publish_release.subprocess.run") as publish:
-            with self.assertRaisesRegex(ValueError, "Missing release changelog"):
-                publish_main(["--check"])
-            query.assert_not_called()
-            publish.assert_not_called()
-
-    def test_version_must_increase_without_reusing_a_published_or_draft_release(self):
-        for candidate, existing in (
-                ("v0.1.0-alpha.2", "v0.1.0-alpha.2"),
-                ("v0.1.0-alpha.1", "v0.1.0-alpha.2"),
-                ("v0.1.0-alpha.3", "v0.2.0-alpha.1")):
-            with self.subTest(candidate=candidate, existing=existing), self.assertRaises(ValueError):
-                require_new_version(candidate, [existing])
-        require_new_version("v0.1.0-alpha.10", ["v0.1.0-alpha.9"])
-        require_new_version("v0.2.0-alpha.1", ["v0.1.0-alpha.99"])
-        require_new_version(self.tag, [])
-        for candidate, existing in (("v1.0.0-beta.1", "v1.0.0-alpha.99"),
-                                    ("v1.0.0-rc.1", "v1.0.0-beta.9"),
-                                    ("v1.0.0", "v1.0.0-rc.1"),
-                                    ("v1.0.1", "v1.0.0"),
-                                    ("v1.1.0-alpha.1", "v1.0.1")):
-            with self.subTest(candidate=candidate):
-                require_new_version(candidate, [existing])
-                with self.assertRaises(ValueError):
-                    require_new_version(existing, [candidate])
-        with self.assertRaises(ValueError):
-            require_new_version("v1.0.0+build.2", ["v1.0.0+build.1"])
-
-    def test_manual_and_branch_runs_cannot_publish(self):
-        for event, ref in (("workflow_dispatch", "refs/heads/main"),
-                           ("workflow_dispatch", f"refs/tags/{self.tag}"),
-                           ("push", "refs/heads/main"),
-                           ("push", "refs/tags/v0.1.0-alpha.2")):
-            with self.subTest(event=event, ref=ref), mock.patch.dict(os.environ, {
-                    "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "RELEASE_TAG": self.tag}), mock.patch(
-                    "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                    "publish_release.subprocess.check_output") as query, mock.patch(
-                    "publish_release.subprocess.run") as publish:
-                with self.assertRaises(ValueError):
-                    publish_main([])
-                query.assert_not_called()
-                publish.assert_not_called()
-
-    def test_duplicate_release_or_failed_remote_check_never_publishes(self):
-        for result in (self.tag + "\n", subprocess.CalledProcessError(1, "gh api")):
-            with self.subTest(result=result), mock.patch.dict(os.environ, {
-                    "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
-                    "RELEASE_TAG": self.tag}), mock.patch(
-                    "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                    "publish_release.subprocess.check_output", side_effect=[result]), mock.patch(
-                    "publish_release.subprocess.run") as publish:
-                with self.assertRaises((ValueError, subprocess.CalledProcessError)):
-                    publish_main([])
-                publish.assert_not_called()
-
-    def test_preflight_is_read_only_and_publication_creates_but_never_updates(self):
-        def answer(command, **_):
-            if "workflows/ci.yml" in command[2]:
-                return "completed\tsuccess\n"
-            if "tag_name, (.draft" in command[-1]:
-                return "v0.1.0-alpha.1\tfalse\n"
-            return ""
-        with mock.patch.dict(os.environ, {
-                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
-                "RELEASE_TAG": self.tag, "GITHUB_SHA": "abc123"}), mock.patch(
-                "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                "publish_release.subprocess.check_output", side_effect=answer) as query, mock.patch(
-                "publish_release.subprocess.run") as publish, mock.patch(
-                "publish_release.ROOT", self.root):
-            self.assertEqual(check_publication(), self.tag)
-            self.assertIn("--paginate", query.call_args_list[0].args[0])
-            self.assertIn("head_sha=abc123", query.call_args.args[0][2])
-            publish_main(["--check"])
-            publish.assert_not_called()
-            with mock.patch("publish_release.validated_assets", return_value=[self.root / "setup.exe"]):
-                def inspect_notes(command, **kwargs):
-                    notes = Path(command[command.index("--notes-file") + 1]).read_text(encoding="utf-8")
-                    self.assertEqual(notes, self.notes)
-                    self.assertNotIn("## Installation and updates", notes)
-                    self.assertNotIn("--generate-notes", command)
-                publish.side_effect = inspect_notes
-                publish_main([])
-            publish.assert_called_once() # one release up: nothing to retire
-            command = publish.call_args.args[0]
-            self.assertEqual(command[:4], ["gh", "release", "create", self.tag])
-            self.assertIn("--verify-tag", command)
-            self.assertNotIn("--clobber", command)
-
-    def test_only_the_newest_ten_versions_stay_published(self):
-        rows = [(f"v1.{minor}.0-alpha.3", False) for minor in range(12)]
-        rows += [("v0.9.0", False), ("v2.0.0-alpha.1", True), ("nightly", False)]
-        retired = retired_releases(rows)
-        self.assertEqual(RETAINED_RELEASES, 10)
-        # The twelve alphas and the stable 0.9.0 are thirteen versions: the three oldest go,
-        # oldest last; the draft is neither counted nor deleted and a tag with no version stays.
-        self.assertEqual(retired, ["v1.1.0-alpha.3", "v1.0.0-alpha.3", "v0.9.0"])
-        self.assertEqual(retired_releases(rows, keep=13), [])
-        self.assertEqual(retired_releases([], keep=1), [])
-        listing = "\n".join(f"{tag}\t{str(draft).lower()}" for tag, draft in rows) + "\n"
-        with mock.patch("publish_release.subprocess.check_output", return_value=listing) as query, mock.patch(
-                "publish_release.subprocess.run") as delete:
-            self.assertEqual(prune_releases(), retired)
-            self.assertIn("--paginate", query.call_args.args[0])
-            self.assertEqual([call.args[0] for call in delete.call_args_list],
-                             [["gh", "release", "delete", tag, "--yes"] for tag in retired])
-            for call in delete.call_args_list:
-                self.assertNotIn("--cleanup-tag", call.args[0])
-
-    def test_release_waits_for_green_ci_on_the_tagged_commit(self):
-        # A run still going is polled; success releases, anything else refuses.
-        naps = []
-        with mock.patch("publish_release.subprocess.check_output",
-                        side_effect=["in_progress\t\n", "completed\tsuccess\n"]):
-            require_green_ci("abc", wait_minutes=5, poll_seconds=7, sleep=naps.append)
-        self.assertEqual(naps, [7])
-        for rows, message in (("completed\tfailure\n", "concluded 'failure'"),
-                              ("completed\tcancelled\n", "concluded 'cancelled'"),
-                              ("", "No CI run")):
-            with self.subTest(rows=rows), mock.patch(
-                    "publish_release.subprocess.check_output", return_value=rows):
-                with self.assertRaisesRegex(ValueError, message):
-                    require_green_ci("abc", sleep=naps.append)
-        with mock.patch("publish_release.subprocess.check_output", return_value="queued\t\n"), \
-                mock.patch("publish_release.time.monotonic", side_effect=[0, 0, 10000]):
-            with self.assertRaisesRegex(ValueError, "still 'queued'"):
-                require_green_ci("abc", wait_minutes=1, sleep=naps.append)
-        with mock.patch("publish_release.subprocess.check_output", return_value="completed\tsuccess\n"):
-            require_green_ci("abc", sleep=naps.append)
-
-    def test_red_ci_blocks_the_release_before_any_build(self):
-        def answer(command, **_):
-            return "completed\tfailure\n" if "workflows/ci.yml" in command[2] else ""
-        with mock.patch.dict(os.environ, {
-                "GITHUB_EVENT_NAME": "push", "GITHUB_REF": f"refs/tags/{self.tag}",
-                "RELEASE_TAG": self.tag, "GITHUB_SHA": "abc123"}), mock.patch(
-                "publish_release.validate_tag", return_value=self.tag), mock.patch(
-                "publish_release.subprocess.check_output", side_effect=answer), mock.patch(
-                "publish_release.subprocess.run") as publish:
-            with self.assertRaisesRegex(ValueError, "green run"):
-                publish_main(["--check"])
-            publish.assert_not_called()
-
-    def test_publication_classifies_stable_and_prerelease_from_semver(self):
-        for tag, prerelease in (("v1.0.0-alpha.1", True), ("v1.0.0-beta.1", True),
-                                ("v1.0.0-rc.1", True), ("v1.0.0", False),
-                                ("v1.0.0+build-tag", False)):
-            (self.notes_path.parent / f"{tag[1:]}.md").write_text(
-                f"# {tag[1:]}\n\n## Added\n\n## Fixed\n\n- Reviewed changes.\n", encoding="utf-8")
-            with self.subTest(tag=tag), mock.patch("publish_release.check_publication", return_value=tag), mock.patch(
-                    "publish_release.validated_assets", return_value=[self.root / "setup.exe"]), mock.patch(
-                    "publish_release.subprocess.check_output", return_value=f"{tag}\tfalse\n"), mock.patch(
-                    "publish_release.subprocess.run") as publish:
-                publish_main([])
-                publish.assert_called_once()
-                command = publish.call_args.args[0]
-                self.assertEqual(command[:4], ["gh", "release", "create", tag])
-                self.assertEqual("--prerelease" in command, prerelease)
-                self.assertNotIn("--clobber", command)
-
-    def test_release_workflow_has_no_branch_push_and_serializes_all_versions(self):
-        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
-        triggers = workflow.split("permissions:", 1)[0]
-        self.assertIn("tags: ['v*']", triggers)
-        self.assertNotIn("branches:", triggers)
-        self.assertIn("group: release\n  cancel-in-progress: false", workflow)
-        self.assertIn("needs: preflight", workflow)
-        publication = workflow.split("  publish:", 1)[1]
-        self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')", publication)
-        self.assertIn("needs: installers", publication)
-
-    def test_alpha_version_can_be_published_as_full_latest_release(self):
-        policy = self.notes_path.with_suffix(".release.json")
-        policy.write_text(json.dumps({"version": self.tag[1:], "prerelease": False}), encoding="utf-8")
-        with mock.patch("publish_release.check_publication", return_value=self.tag), mock.patch(
-                "publish_release.validated_assets", return_value=[self.root / "setup.exe"]), mock.patch(
-                "publish_release.subprocess.check_output", return_value=f"{self.tag}\tfalse\n"), mock.patch(
-                "publish_release.subprocess.run") as publish:
-            publish_main([])
-        publish.assert_called_once()
-        command = publish.call_args.args[0]
-        self.assertEqual(command[:4], ["gh", "release", "create", self.tag])
-        self.assertIn("--latest", command)
-        self.assertNotIn("--prerelease", command)
-
-    def test_release_policy_rejects_stale_versions_and_non_boolean_flags(self):
-        policy = self.notes_path.with_suffix(".release.json")
-        for value in ({"version": "0.0.0", "prerelease": False},
-                      {"version": self.tag[1:], "prerelease": "false"},
-                      {"version": self.tag[1:], "prerelease": 0}, []):
-            with self.subTest(value=value):
-                policy.write_text(json.dumps(value), encoding="utf-8")
-                with self.assertRaises(ValueError):
-                    publication_is_prerelease(self.tag)
-
-    def test_both_platforms_are_required(self):
-        self.assertEqual(len(validated_assets(self.root, self.tag)), 8)
-        self.packages[1][1].unlink()
-        with self.assertRaises(FileNotFoundError):
-            validated_assets(self.root, self.tag)
-
-    def test_manual_rebuild_can_select_source_without_bypassing_publication_guard(self):
-        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
-        inputs = workflow.split("  workflow_dispatch:", 1)[1].split("permissions:", 1)[0]
-        self.assertIn("source_ref:", inputs)
-        self.assertIn("required: false", inputs)
-        installers = workflow.split("  installers:", 1)[1].split("  publish:", 1)[0]
-        self.assertIn("ref: ${{ inputs.source_ref || github.ref }}", installers)
-        publication = workflow.split("  publish:", 1)[1]
-        self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')", publication)
-        self.assertNotIn("inputs.source_ref", publication)
-
-    def test_linux_frozen_wizard_checks_real_x11_plugin_as_well_as_offscreen(self):
-        with mock.patch("release.devenv.WINDOWS", False), mock.patch(
-                "release.freezer_environment", side_effect=lambda: {}), mock.patch("release.subprocess.run") as run:
-            check_frozen_installer(self.root / "setup", self.root)
-        self.assertEqual(run.call_count, 3)
-        self.assertEqual(run.call_args_list[1].kwargs["env"]["QT_QPA_PLATFORM"], "offscreen")
-        self.assertEqual(run.call_args_list[2].args[0][:2], ["xvfb-run", "-a"])
-        self.assertEqual(run.call_args_list[2].kwargs["env"]["QT_QPA_PLATFORM"], "xcb")
-
-    def test_windows_frozen_checks_do_not_require_xvfb(self):
-        with mock.patch("release.devenv.WINDOWS", True), mock.patch(
-                "release.freezer_environment", side_effect=lambda: {}), mock.patch("release.subprocess.run") as run:
-            check_frozen_installer(self.root / "setup.exe", self.root)
-        self.assertEqual(run.call_count, 2)
-        self.assertNotIn("QT_QPA_PLATFORM", run.call_args_list[0].kwargs["env"])
-
-    def test_frozen_desktop_failure_blocks_packaging(self):
-        import subprocess
-        with mock.patch("release.devenv.WINDOWS", False), mock.patch(
-                "release.freezer_environment", side_effect=lambda: {}), mock.patch(
-                "release.subprocess.run", side_effect=[None, None, subprocess.CalledProcessError(1, "xvfb-run")]):
-            with self.assertRaisesRegex(RuntimeError, "wizard-x11"):
-                check_frozen_installer(self.root / "setup", self.root)
-
-    def test_modified_binary_is_rejected(self):
-        self.packages[0][0][0].write_bytes(b"changed")
-        with self.assertRaisesRegex(ValueError, "checksum"):
-            validated_assets(self.root, self.tag)
-
-    def test_duplicate_or_escaping_paths_are_rejected(self):
-        checksum = self.packages[0][1]
-        original = checksum.read_text(encoding="ascii")
-        for extra in (original.splitlines()[0], "0" * 64 + "  ../outside.exe"):
-            with self.subTest(extra=extra):
-                checksum.write_text(original + extra + "\n", encoding="ascii")
-                with self.assertRaisesRegex(ValueError, "checksum"):
-                    validated_assets(self.root, self.tag)
-
-    def test_missing_license_archive_is_rejected(self):
-        checksum = self.packages[0][1]
-        checksum.write_text(checksum.read_text(encoding="ascii").splitlines()[0] + "\n", encoding="ascii")
-        with self.assertRaisesRegex(ValueError, "Incomplete"):
-            validated_assets(self.root, self.tag)
-
-    def test_update_archive_is_required_and_must_match_its_release(self):
-        paths, checksum = self.packages[0]
-        original_checksum = checksum.read_text(encoding="ascii")
-        checksum.write_text("\n".join(original_checksum.splitlines()[:2]) + "\n", encoding="ascii")
-        with self.assertRaisesRegex(ValueError, "Incomplete"):
-            validated_assets(self.root, self.tag)
-        with zipfile.ZipFile(paths[-1]) as archive:
-            contents = {name: archive.read(name) for name in archive.namelist()}
-        metadata = json.loads(contents["build-info.json"])
-        metadata["version"] = "0.1.0-alpha.99"
-        contents["build-info.json"] = json.dumps(metadata).encode()
-        with zipfile.ZipFile(paths[-1], "w") as archive:
-            for name, content in contents.items():
-                archive.writestr(name, content)
-        checksum.write_text("".join(f"{digest(path)}  {path.name}\n" for path in paths), encoding="ascii")
-        with self.assertRaisesRegex(ValueError, "disagrees"):
-            validated_assets(self.root, self.tag)
-
-    def test_windows_transient_file_lock_is_retried(self):
-        operation = mock.Mock(side_effect=[PermissionError("scanner"), 42])
-        with mock.patch("installer.install.os.name", "nt"), mock.patch("installer.install.time.sleep") as sleep:
-            self.assertEqual(retry_locked(operation), 42)
-        self.assertEqual(operation.call_count, 2)
-        sleep.assert_called_once_with(0.2)
-
-    def test_windows_file_lock_retry_is_bounded(self):
-        operation = mock.Mock(side_effect=PermissionError("permanent"))
-        with mock.patch("installer.install.os.name", "nt"), mock.patch(
-                "installer.install.time.monotonic", side_effect=[0, 9]):
-            with self.assertRaises(PermissionError):
-                retry_locked(operation)
-        operation.assert_called_once()
-
-    def test_linux_qt_wheels_use_matching_upstream_notices(self):
-        notice = self.root / "LICENSE.txt"
-        notice.write_text("fixture notice", encoding="utf-8")
-        empty = mock.Mock(files=[])
-        freezer = mock.Mock(files=[Path("LICENSE.txt")])
-        freezer.locate_file.return_value = notice
-        with mock.patch("release.importlib.metadata.distribution", side_effect=[empty, empty, freezer]), mock.patch(
-                "release.importlib.metadata.version", return_value="6.11.2"), mock.patch(
-                "release.upstream_license", return_value=(notice, "licenses/upstream.txt")) as upstream:
-            files = installer_notices(self.root)
-        self.assertEqual(len(files), 11)
-        self.assertEqual(upstream.call_count, 10)
-        for call in upstream.call_args_list:
-            self.assertEqual(call.args[2], "6.11.2")
-        self.assertTrue(any(call.args[3] == "LGPL-3.0-only.txt" for call in upstream.call_args_list))
-
-    def test_missing_freezer_notice_still_fails(self):
-        with mock.patch("release.importlib.metadata.distribution", return_value=mock.Mock(files=[])):
-            with self.assertRaisesRegex(ValueError, "PyInstaller"):
-                installer_notices(self.root)
-
 
     def test_networking_notices_require_locked_target_graph_and_nonempty_output(self):
         for windows, target in ((True, "x86_64-pc-windows-msvc"),
@@ -641,14 +277,552 @@ class ReleaseTests(unittest.TestCase):
                 def generate(command, **kwargs):
                     self.assertIn("--locked", command)
                     self.assertIn("--fail", command)
+                    self.assertNotIn("--config", command)
                     self.assertEqual(command[command.index("--target") + 1], target)
+                    self.assertEqual(command[command.index("--manifest-path") + 1],
+                                     str(release.ROOT / "src/engine/net/iroh/Cargo.toml"))
+                    template = Path(command[command.index("--output-file") - 1])
+                    self.assertEqual(template, ROOT / "scripts/release/rust-licenses.hbs")
+                    self.assertTrue(template.is_file())
+                    self.assertEqual(kwargs["env"]["CARGO_HOME"], str(release.ROOT / "build/cargo-home"))
+                    self.assertTrue(kwargs["env"]["RUSTUP_TOOLCHAIN"])
                     Path(command[command.index("--output-file") + 1]).write_text("Notice\n" * 200)
                 run.side_effect = generate
                 self.assertEqual(networking_notices(self.root), [(self.root / "rust.txt", "licenses/rust.txt")])
                 (self.root / "rust.txt").unlink()
                 run.side_effect = None
-                with self.assertRaisesRegex(ValueError, "Missing networking"):
+                with self.assertRaisesRegex(ValueError, "Missing Rust crate notices"):
                     networking_notices(self.root)
+
+    def test_launcher_notices_name_its_crates_its_fonts_and_on_windows_webview2(self):
+        for windows, target in ((True, "x86_64-pc-windows-msvc"),
+                                (False, "x86_64-unknown-linux-gnu")):
+            staging = self.root / f"staging-{target}"
+            staging.mkdir()
+            commands = []
+
+            def generate(command, **kwargs):
+                commands.append((command, kwargs))
+                Path(command[command.index("--output-file") + 1]).write_text("Notice\n" * 200)
+            with self.subTest(windows=windows), mock.patch("release.devenv.WINDOWS", windows), mock.patch(
+                    "release.devenv.environment", return_value={}), mock.patch(
+                    "release.subprocess.run", side_effect=generate):
+                files = release.launcher_program_notices(staging)
+                ((command, options),) = commands
+                for flag in ("--locked", "--fail"):
+                    self.assertIn(flag, command)
+                self.assertEqual(command[command.index("--target") + 1], target)
+                self.assertEqual(Path(command[command.index("--manifest-path") + 1]),
+                                 ROOT / "src/launcher/desktop/Cargo.toml")
+                self.assertEqual(Path(command[command.index("--config") + 1]), ROOT / "src/launcher/about.toml")
+                self.assertTrue((ROOT / "src/launcher/about.toml").is_file())
+                self.assertEqual(Path(command[command.index("--output-file") - 1]),
+                                 ROOT / "scripts/release/rust-licenses.hbs")
+                self.assertEqual(options["env"]["CARGO_HOME"], str(ROOT / "build/cargo-home"))
+                expected = [(staging / "launcher-rust.txt", "licenses/launcher/rust.txt")]
+                expected += [(ROOT / "src/launcher/ui/fonts" / name, f"licenses/launcher/fonts/{name}")
+                             for name in FONT_NOTICES]
+                if windows:
+                    expected.append((ROOT / "src/launcher/desktop/licenses/webview2.txt",
+                                     "licenses/launcher/webview2.txt"))
+                self.assertEqual(files, expected)
+                with mock.patch("release.subprocess.run",
+                                side_effect=lambda command, **_: Path(
+                                    command[command.index("--output-file") + 1]).write_text("short")):
+                    with self.assertRaisesRegex(ValueError, "Missing Rust crate notices"):
+                        release.launcher_program_notices(staging)
+
+    def test_the_webview2_loader_licence_is_checked_in(self):
+        notice = ROOT / "src/launcher/desktop/licenses/webview2.txt"
+        self.assertTrue(notice.is_file())
+        self.assertTrue(notice.read_text(encoding="utf-8").startswith(
+            "Copyright (C) Microsoft Corporation. All rights reserved."))
+
+    def test_third_party_notice_names_the_launcher_and_no_frozen_installer(self):
+        staging = self.root / "staging"
+        staging.mkdir()
+        with mock.patch("release.dependency_notices", return_value=[]), mock.patch(
+                "release.networking_notices", return_value=[]), mock.patch(
+                "release.launcher_program_notices", return_value=[]):
+            files = release.licenses(self.root / "build", staging)
+        self.assertEqual([name for _, name in files], ["licenses/project.txt", "licenses/THIRD-PARTY.txt"])
+        text = files[-1][0].read_text(encoding="utf-8")
+        for word in ("Qt", "PySide", "PyInstaller", "Python", "installer"):
+            self.assertNotIn(word, text)
+        self.assertIn("licenses/launcher/rust.txt", text)
+        self.assertIn("licenses/launcher/webview2.txt", text)
+
+    def test_a_notice_larger_than_the_licence_page_shows_is_refused(self):
+        notice = self.root / "notice.txt"
+        notice.write_bytes(b"n" * release.MAX_NOTICE_LEN)
+        release.require_readable_notices([(notice, "licenses/vcpkg/zlib.txt")])
+        with notice.open("ab") as stream:
+            stream.write(b"n")
+        release.require_readable_notices([(notice, "gauntlet.exe")])
+        with self.assertRaisesRegex(ValueError, "licence page"):
+            release.require_readable_notices([(notice, "licenses/vcpkg/zlib.txt")])
+
+    def test_the_launcher_source_must_hold_only_its_generated_folder_besides_git_files(self):
+        for listed, clean in (("", True), ("!! src/launcher/desktop/gen/\n", True),
+                              ("?? src/launcher/desktop/stray.rs\n", False),
+                              ("!! src/launcher/target/\n", False),
+                              ("!! src/launcher/desktop/gen/\n M src/launcher/ui/index.html\n", False),
+                              ("!! src/launcher/desktop/gen/schemas/\n", False)):
+            with self.subTest(listed=listed), mock.patch(
+                    "release.subprocess.check_output", return_value=listed) as check_output:
+                if clean:
+                    release.require_clean_launcher_source()
+                else:
+                    with self.assertRaisesRegex(ValueError, "launcher's source"):
+                        release.require_clean_launcher_source()
+            self.assertEqual(check_output.call_args.args[0],
+                             ["git", "status", "--porcelain", "--ignored=traditional",
+                              "--untracked-files=normal", "--", "src/launcher"])
+
+    def test_the_launcher_must_link_its_c_runtime_and_webview2_loader_statically(self):
+        allowed = ("kernel32.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "api-ms-win-crt-heap-l1-1-0.dll")
+        with mock.patch("release.package.pe_imports", return_value=allowed):
+            release.require_launcher_imports(self.root / "launcher.exe")
+        for refused in ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "msvcr120.dll",
+                        "concrt140.dll", "vccorlib140.dll", "ucrtbased.dll", "webview2loader.dll"):
+            with self.subTest(refused=refused), mock.patch(
+                    "release.package.pe_imports", return_value=(*allowed, refused)):
+                with self.assertRaisesRegex(ValueError, refused):
+                    release.require_launcher_imports(self.root / "launcher.exe")
+
+    def test_the_launcher_programs_come_from_the_release_profile_and_a_failed_build_stops_the_release(self):
+        import launcher
+        suffix = ".exe" if sys.platform == "win32" else ""
+        with mock.patch.object(launcher, "build_release_programs", return_value=0) as build:
+            window, headless = release.build_launcher_programs()
+        build.assert_called_once_with()
+        self.assertEqual((window, headless), (launcher.RELEASE_PROGRAMS / launcher.WINDOW_PROGRAM,
+                                              launcher.RELEASE_PROGRAMS / launcher.HEADLESS_PROGRAM))
+        self.assertEqual((window.name, headless.name),
+                         ("gdl-launcher" + suffix, "gdl-launcher-headless" + suffix))
+        self.assertEqual(window.parent, ROOT / "build/launcher/release")
+        with mock.patch.object(launcher, "build_release_programs", return_value=101):
+            with self.assertRaisesRegex(RuntimeError, "exit code 101"):
+                release.build_launcher_programs()
+
+    def test_the_window_check_runs_under_xvfb_only_on_linux_without_a_display(self):
+        program = self.root / "launcher"
+        report = self.root / "check-window.log"
+        for windows, environment, wrapped in ((True, {}, False), (False, {}, True),
+                                              (False, {"DISPLAY": ":0"}, False),
+                                              (False, {"WAYLAND_DISPLAY": "wayland-0"}, False)):
+            with self.subTest(windows=windows, environment=environment), mock.patch(
+                    "release.devenv.WINDOWS", windows), mock.patch.dict(
+                    os.environ, environment, clear=True), mock.patch("release.subprocess.run") as run:
+                release.check_release_window(program, self.root)
+            command = run.call_args.args[0]
+            self.assertEqual(command[:2] == ["xvfb-run", "-a"], wrapped)
+            self.assertEqual(command[-4:], [str(program), "--check-window", "--diagnostic-log", str(report)])
+            self.assertEqual(run.call_args.kwargs["timeout"], release.WINDOW_CHECK_TIMEOUT)
+        report.write_text("the page never reported", encoding="utf-8")
+        with mock.patch("release.devenv.WINDOWS", True), mock.patch(
+                "release.subprocess.run", side_effect=subprocess.CalledProcessError(3, "launcher")):
+            with self.assertRaisesRegex(RuntimeError, "the page never reported"):
+                release.check_release_window(program, self.root)
+
+    def test_the_window_check_keeps_its_xdg_folders_under_the_staging_folder(self):
+        xdg = self.root / "xdg"
+        caller = {"PATH": "kept", "DISPLAY": ":0", "XDG_STATE_HOME": "/home/builder/.local/state",
+                  "XDG_CONFIG_HOME": "/home/builder/.config"}
+        for windows in (False, True):
+            with self.subTest(windows=windows), mock.patch("release.devenv.WINDOWS", windows), \
+                    mock.patch.dict(os.environ, caller, clear=True), \
+                    mock.patch("release.subprocess.run") as run:
+                release.check_release_window(self.root / "launcher", self.root)
+                self.assertEqual(dict(os.environ), caller)
+            environment = run.call_args.kwargs["env"]
+            self.assertEqual({name: environment[name] for name in release.XDG_FOLDERS},
+                             {"XDG_CACHE_HOME": str(xdg / "cache"),
+                              "XDG_STATE_HOME": str(xdg / "state"),
+                              "XDG_DATA_HOME": str(xdg / "data"),
+                              "XDG_CONFIG_HOME": str(xdg / "config")})
+            self.assertEqual((environment["PATH"], environment["DISPLAY"]), ("kept", ":0"))
+            self.assertEqual(sorted(path.name for path in xdg.iterdir()),
+                             ["cache", "config", "data", "state"])
+
+    def test_a_failed_window_check_reports_the_entry_log_when_there_is_one(self):
+        log = (self.root / "xdg" / "state" / "io.github.sabishii-bit.gdl-launcher" / "logs"
+               / "entry.log")
+
+        def failing(written):
+            def run(command, **options):
+                if written:
+                    entry_log = (Path(options["env"]["XDG_STATE_HOME"])
+                                 / "io.github.sabishii-bit.gdl-launcher" / "logs" / "entry.log")
+                    entry_log.parent.mkdir(parents=True, exist_ok=True)
+                    entry_log.write_text("entry: the window copy was refused\n", encoding="utf-8")
+                raise subprocess.CalledProcessError(1, command)
+            return run
+        for written in (False, True):
+            with self.subTest(written=written), mock.patch("release.devenv.WINDOWS", True), \
+                    mock.patch("release.subprocess.run", side_effect=failing(written)), \
+                    self.assertRaises(RuntimeError) as caught:
+                release.check_release_window(self.root / "launcher", self.root)
+            message = str(caught.exception)
+            self.assertTrue(message.startswith("The launcher file failed its window self-check:\n"
+                                               "no window report was written"))
+            if written:
+                self.assertTrue(message.endswith(f"\n{log}:\nentry: the window copy was refused\n"))
+            else:
+                self.assertNotIn("entry.log", message)
+
+    def test_the_entry_logs_folder_is_named_by_the_windows_identifier(self):
+        config = json.loads((ROOT / "src" / "launcher" / "desktop" / "tauri.conf.json")
+                            .read_text(encoding="utf-8"))
+        self.assertEqual(release.LAUNCHER_IDENTIFIER, config["identifier"])
+
+    def test_check_launcher_tools_prints_how_many_notices_it_verified(self):
+        notice = self.root / "notice.txt"
+        notice.write_text("notice", encoding="utf-8")
+        out = io.StringIO()
+        with mock.patch("release.ROOT", self.root), mock.patch(
+                "release.networking_notices", return_value=[(notice, "licenses/rust.txt")]), mock.patch(
+                "release.launcher_program_notices", return_value=[(notice, "licenses/launcher/rust.txt")] * 4), \
+                mock.patch.object(sys, "argv", ["release.py", "check-launcher-tools"]), \
+                contextlib.redirect_stdout(out):
+            release.main()
+        self.assertEqual(out.getvalue(), "Verified 5 launcher dependency notices\n")
+        self.assertEqual(list((self.root / "build").iterdir()), [])
+        with mock.patch.object(sys, "argv", ["release.py", "check-installer-tools"]), \
+                contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            release.main()
+
+    def test_check_launcher_tools_refuses_a_notice_larger_than_the_licence_page_shows(self):
+        notice = self.root / "notice.txt"
+        notice.write_text("notice", encoding="utf-8")
+        oversized = self.root / "oversized.txt"
+        oversized.write_bytes(b"n" * (release.MAX_NOTICE_LEN + 1))
+        out = io.StringIO()
+        with mock.patch("release.ROOT", self.root), mock.patch(
+                "release.networking_notices", return_value=[(notice, "licenses/rust.txt")]), mock.patch(
+                "release.launcher_program_notices", return_value=[(oversized, "licenses/launcher/rust.txt")]), \
+                mock.patch.object(sys, "argv", ["release.py", "check-launcher-tools"]), \
+                contextlib.redirect_stdout(out):
+            with self.assertRaisesRegex(ValueError, "licence page"):
+                release.main()
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(list((self.root / "build").iterdir()), [])
+
+    def test_version_and_tag_are_semver_and_identical(self):
+        path = self.root / "VERSION"
+        path.write_text("0.1.0-alpha.1\n")
+        self.assertEqual(version(self.root), "0.1.0-alpha.1")
+        self.assertEqual(validate_tag("v0.1.0-alpha.1", self.root), "v0.1.0-alpha.1")
+        with self.assertRaises(ValueError):
+            validate_tag("v0.1.0-alpha.2", self.root)
+        for text in ("0.1.0", "0.1.0-alpha.0", "1.0.0-beta.2", "1.0.0-rc.1", "1.0.0+build.123"):
+            path.write_text(text)
+            self.assertEqual(version(self.root), text)
+            self.assertEqual(validate_tag("v" + text, self.root), "v" + text)
+        for text in ("v0.1.0-alpha.1", "00.1.0-alpha.1", "0.1.0-alpha.01", "1.0.0+", "1.0"):
+            path.write_text(text)
+            with self.assertRaises(ValueError):
+                version(self.root)
+
+
+class ReleaseTestProgramTests(unittest.TestCase):
+    def test_every_ctest_program_is_built_by_the_release_targets(self):
+        root = Path(__file__).resolve().parents[2]
+        listed = set(release.BUILD_TARGETS)
+        commands = {}
+        for cmake_file in (root / "tests").rglob("CMakeLists.txt"):
+            text = cmake_file.read_text(encoding="utf-8")
+            for target, names in re.findall(r"add_dependencies\(\s*([^\s)]+)([^)]*)\)", text):
+                if target in release.BUILD_TARGETS:
+                    listed.update(names.split())
+            for name, program in re.findall(r"add_test\(\s*NAME\s+([^\s)]+)\s+COMMAND\s+([^\s)]+)", text):
+                commands[name] = program
+        self.assertIn("legends_song_timing", commands)
+        self.assertEqual({name: program for name, program in commands.items() if program not in listed}, {})
+
+
+class ReleaseBuildTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="gdl release build tests ")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / "VERSION").write_text(BETA + "\n", encoding="utf-8")
+        self.output = self.root / "out" / "releases"
+        self.debug_output = self.root / "out" / "debug"
+        self.calls = []
+        self.windows_checked = []
+        self.window_check_fails = False
+        self.launcher_status = release.GENERATED_LAUNCHER_SOURCE + "\n"
+        self.features = launcher_file.NO_FEATURES
+        self.notice = b"GNU GENERAL PUBLIC LICENSE\n"
+        self.sections = "  [ 1] .text PROGBITS 0000000000001000 001000 000010 00 AX 0 0 16\n"
+
+    def system(self, windows):
+        return payload.WINDOWS_PLATFORM if windows else payload.LINUX_PLATFORM
+
+    def check_output(self, command, **_):
+        self.calls.append(command)
+        if command[:2] == ["git", "rev-parse"]:
+            return "0123abcd\n"
+        if command[:2] == ["git", "status"]:
+            return self.launcher_status if "--ignored=traditional" in command else ""
+        if command[:2] == ["git", "ls-files"]:
+            return "data/config.json\n"
+        if command[-1] == "--version":
+            return BETA + "\n"
+        if command[0] == "readelf":
+            return self.sections
+        raise AssertionError(f"unexpected command: {command}")
+
+    def run_program(self, command, **options):
+        self.calls.append(command)
+        if command[0] == "objcopy":
+            Path(command[-1]).write_bytes(b"debug information")
+        elif command[0] == "strip":
+            Path(command[command.index("-o") + 1]).write_bytes(b"stripped game")
+        elif "--check-payload" in command:
+            self.assertTrue(os.access(command[0], os.X_OK))
+            record = payload.runtime_build_info(Path(command[0]))
+            return subprocess.CompletedProcess(
+                command, 0, f"Verified {record['version']} ({record['platform']})\n{self.features}\n", "")
+        elif "--check-window" in command:
+            program = Path(command[command.index("--check-window") - 1])
+            self.assertEqual({name: options["env"][name] for name in release.XDG_FOLDERS},
+                             {name: str(program.parent / "xdg" / folder)
+                              for name, folder in release.XDG_FOLDERS.items()})
+            self.assertTrue(os.access(program, os.X_OK))
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(os.stat(program).st_mode), payload.LAUNCHER_MODE)
+            if self.window_check_fails:
+                raise subprocess.CalledProcessError(1, command)
+            self.windows_checked.append(program.name)
+        else:
+            raise AssertionError(f"unexpected command: {command}")
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    def build(self, windows):
+        system = self.system(windows)
+        programs = self.root / "programs"
+        programs.mkdir(exist_ok=True)
+        window, headless = programs / "gdl-launcher", programs / "gdl-launcher-headless"
+        self.programs = (window, headless)
+        for program in (window, headless):
+            program.write_bytes(PROGRAMS[system])
+        self.game = self.root / "build" / f"release-{system}" / "bin" / ("gauntlet.exe" if windows else "gauntlet")
+        self.game.parent.mkdir(parents=True, exist_ok=True)
+        self.game.write_bytes(b"game with debug information")
+        config = self.root / "data" / "config.json"
+        config.parent.mkdir(exist_ok=True)
+        config.write_text("{}", encoding="utf-8")
+        notice = self.root / "project-notice.txt"
+        notice.write_bytes(self.notice)
+        args = SimpleNamespace(output=self.output, allow_dirty=False, debug_output=self.debug_output)
+        display = {name: value for name, value in os.environ.items()
+                   if name not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        with contextlib.ExitStack() as stack:
+            for target, value in (("release.ROOT", self.root), ("release.sys.platform", "win32" if windows else "linux"),
+                                  ("release.devenv.WINDOWS", windows)):
+                stack.enter_context(mock.patch(target, value))
+            for target, value in (("release.platform.machine", "AMD64" if windows else "x86_64"),
+                                  ("release.version", BETA),
+                                  ("release.devenv.environment", {"PATH": ""}),
+                                  ("release.build_launcher_programs", (window, headless)),
+                                  ("release.public_game_files", [(self.game, self.game.name),
+                                                                 (config, "data/config.json")]),
+                                  ("release.licenses", [(notice, "licenses/project.txt")]),
+                                  ("release.compiler_runtime_files", [])):
+                stack.enter_context(mock.patch(target, return_value=value))
+            self.devenv_run = stack.enter_context(mock.patch("release.devenv.run"))
+            self.imports = stack.enter_context(mock.patch(
+                "release.package.pe_imports", return_value=("kernel32.dll", "api-ms-win-crt-runtime-l1-1-0.dll")))
+            self.check_sections = stack.enter_context(mock.patch.object(
+                launcher_file, "check_sections", wraps=launcher_file.check_sections))
+            self.assemble = stack.enter_context(mock.patch.object(
+                launcher_file, "assemble", wraps=launcher_file.assemble))
+            stack.enter_context(mock.patch("release.subprocess.check_output", side_effect=self.check_output))
+            stack.enter_context(mock.patch("release.subprocess.run", side_effect=self.run_program))
+            stack.enter_context(mock.patch.dict(os.environ, display, clear=True))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            build_release(args)
+
+    def outputs(self, windows):
+        system = self.system(windows)
+        return (self.output / payload.launcher_asset(BETA, system),
+                self.output / payload.licences_asset(BETA, system),
+                self.output / payload.checksums_asset(BETA, system))
+
+    def assert_checksum_list(self, windows):
+        launcher, licences, listed = self.outputs(windows)
+        expected = "".join(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n"
+                           for path in (launcher, licences))
+        self.assertEqual(listed.read_bytes(), expected.encode("ascii"))
+        with zipfile.ZipFile(licences) as archive:
+            self.assertEqual(archive.namelist(), ["licenses/project.txt"])
+
+    def runtime_record(self, launcher_file_path):
+        found = payload.read_sections(launcher_file_path, verify=True)
+        (section,) = found.sections
+        data = launcher_file_path.read_bytes()[section.offset:section.offset + section.size]
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return json.loads(archive.read("build-info.json")), archive.read(self.game.name)
+
+    def assert_runtime_checked(self, windows):
+        (twin,) = [command for command in self.calls if command[1:] == ["--check-payload"]]
+        self.assertEqual(Path(twin[0]).name, "gdl-launcher-headless")
+        (call,) = self.check_sections.call_args_list
+        staged, *rest = call.args
+        self.assertEqual(staged.parent, Path(twin[0]).parent)
+        self.assertEqual(staged.name, self.outputs(windows)[0].name if windows else payload.linux_member(BETA))
+        self.assertEqual(rest, [BETA, self.system(windows)])
+        (assembled,) = self.assemble.call_args_list
+        self.assertEqual(assembled.args, (self.system(windows), *self.programs,
+                                          staged.parent / payload.RUNTIME_SECTION, staged))
+
+    def test_a_windows_build_writes_the_launcher_its_licences_and_their_checksum_list(self):
+        self.build(windows=True)
+        launcher, _, _ = self.outputs(True)
+        self.assertEqual(sorted(path.name for path in self.output.iterdir()),
+                         sorted(path.name for path in self.outputs(True)))
+        for path in self.output.iterdir():
+            self.assertFalse(path.name.endswith("-runtime.zip"))
+            self.assertNotIn("-setup", path.name)
+        self.assert_checksum_list(True)
+        self.assertTrue(launcher.read_bytes().startswith(PROGRAMS[payload.WINDOWS_PLATFORM]))
+        launcher_file.check_sections(launcher, BETA, payload.WINDOWS_PLATFORM)
+        record, game = self.runtime_record(launcher)
+        self.assertEqual((record["commit"], record["executable"]), ("0123abcd", "gauntlet.exe"))
+        self.assertEqual(game, b"game with debug information")
+        self.assertEqual(self.windows_checked, [launcher.name])
+        self.assert_runtime_checked(True)
+        self.imports.assert_called_once()
+        commands = [call.args[0] for call in self.devenv_run.call_args_list]
+        self.assertEqual([command[:2] for command in commands], [["cmake", "--preset"], ["cmake", "--build"],
+                                                                 ["ctest", "--test-dir"]])
+        for call in self.devenv_run.call_args_list:
+            self.assertTrue(call.kwargs["env"]["RUSTUP_TOOLCHAIN"])
+        self.assertFalse(self.debug_output.exists())
+
+    def test_a_linux_build_tars_the_launcher_and_keeps_the_debug_information_apart(self):
+        self.build(windows=False)
+        launcher, _, listed = self.outputs(False)
+        self.assertEqual(sorted(path.name for path in self.output.iterdir()),
+                         sorted(path.name for path in self.outputs(False)))
+        self.assertTrue(launcher.name.endswith("-linux-x64-launcher.tar.gz"))
+        self.assert_checksum_list(False)
+        self.assertIn(launcher.name, listed.read_text(encoding="ascii"))
+        with tarfile.open(launcher, "r:gz") as archive:
+            (member,) = archive.getmembers()
+            self.assertEqual((member.name, member.mode, member.isreg()),
+                             (payload.linux_member(BETA), payload.LAUNCHER_MODE, True))
+            unpacked = self.root / "unpacked"
+            unpacked.write_bytes(archive.extractfile(member).read())
+        self.assertTrue(unpacked.read_bytes().startswith(payload.ELFMAG))
+        launcher_file.check_sections(unpacked, BETA, payload.LINUX_PLATFORM)
+        record, game = self.runtime_record(unpacked)
+        self.assertEqual(game, b"stripped game")
+        self.assertEqual(record["files"]["gauntlet"], hashlib.sha256(b"stripped game").hexdigest())
+        debug = self.debug_output / f"gauntlet-{BETA}-linux-x64.debug"
+        self.assertEqual(debug.read_bytes(), b"debug information")
+        self.assertEqual(self.windows_checked, [payload.linux_member(BETA)])
+        self.assert_runtime_checked(False)
+        self.imports.assert_not_called()
+        names = [command[0] for command in self.calls]
+        objcopy, strip = names.index("objcopy"), names.index("strip")
+        stripped = Path(self.calls[strip][self.calls[strip].index("-o") + 1])
+        checked = self.calls.index([str(stripped), "--version"])
+        self.assertLess(objcopy, strip)
+        self.assertLess(strip, checked)
+        self.assertEqual(stripped.name, "gauntlet")
+        self.assertEqual(self.calls[objcopy][-2], str(self.game))
+        staged_debug = Path(self.calls[objcopy][-1])
+        self.assertEqual(staged_debug.name, debug.name)
+        self.assertNotIn(self.debug_output, staged_debug.parents)
+        window_check = next(command for command in self.calls if "--check-window" in command)
+        self.assertEqual(window_check[:2], ["xvfb-run", "-a"])
+
+    def test_an_existing_output_is_refused_before_anything_is_built(self):
+        for windows in (True, False):
+            for index in range(3 if windows else 4):
+                with self.subTest(windows=windows, index=index):
+                    existing = [*self.outputs(windows),
+                                self.debug_output / f"gauntlet-{BETA}-linux-x64.debug"][index]
+                    existing.parent.mkdir(parents=True, exist_ok=True)
+                    existing.write_bytes(b"earlier")
+                    with self.assertRaisesRegex(ValueError, "already exists"):
+                        self.build(windows)
+                    self.devenv_run.assert_not_called()
+                    existing.unlink()
+
+    def test_a_failed_linux_build_leaves_no_output_and_no_debug_information_behind(self):
+        self.window_check_fails = True
+        with self.assertRaisesRegex(RuntimeError, "window self-check"):
+            self.build(windows=False)
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertFalse(self.debug_output.exists() and any(self.debug_output.iterdir()))
+        self.window_check_fails = False
+        self.build(windows=False)
+        self.assert_checksum_list(False)
+        self.assertEqual((self.debug_output / f"gauntlet-{BETA}-linux-x64.debug").read_bytes(),
+                         b"debug information")
+
+    def assert_nothing_written(self):
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertFalse(self.debug_output.exists())
+        self.assertEqual(self.windows_checked, [])
+
+    def test_a_launcher_source_with_other_files_is_refused_before_anything_is_built(self):
+        self.launcher_status = "?? src/launcher/desktop/stray.rs\n"
+        for windows in (True, False):
+            with self.subTest(windows=windows):
+                with self.assertRaisesRegex(ValueError, "launcher's source"):
+                    self.build(windows)
+                self.devenv_run.assert_not_called()
+                self.assertFalse(self.output.exists())
+
+    def test_a_headless_program_that_reports_an_optional_feature_is_refused(self):
+        self.features = "Features: test-hooks"
+        for windows in (True, False):
+            with self.subTest(windows=windows):
+                with self.assertRaisesRegex(ValueError, "not 'Features: none'"):
+                    self.build(windows)
+                self.assert_nothing_written()
+                self.check_sections.assert_not_called()
+
+    def test_a_notice_larger_than_the_licence_page_shows_is_refused_before_the_runtime_is_packed(self):
+        self.notice = b"n" * (release.MAX_NOTICE_LEN + 1)
+        for windows in (True, False):
+            with self.subTest(windows=windows):
+                with self.assertRaisesRegex(ValueError, "licence page"):
+                    self.build(windows)
+                self.assert_nothing_written()
+                self.assertNotIn(["--check-payload"], [command[1:] for command in self.calls])
+
+    def test_a_launcher_file_that_carries_another_runtime_than_the_one_checked_is_refused(self):
+        def digest(path):
+            if path.name == payload.RUNTIME_SECTION:
+                return "0" * 64
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        for windows in (True, False):
+            with self.subTest(windows=windows), mock.patch("release.digest", side_effect=digest):
+                with self.assertRaisesRegex(ValueError, "another runtime"):
+                    self.build(windows)
+                self.assert_nothing_written()
+                self.imports.assert_not_called()
+
+    def test_a_stripped_game_that_still_carries_debug_sections_is_refused(self):
+        self.sections = "  [27] .debug_info PROGBITS 0000000000000000 004000 000100 00 0 0 1\n"
+        with self.assertRaisesRegex(ValueError, "debug sections"):
+            self.build(windows=False)
+        self.assert_nothing_written()
+        self.assertNotIn(["--check-payload"], [command[1:] for command in self.calls])
+
+    def test_debug_information_never_lands_in_the_published_folder(self):
+        for debug_output in (self.output, self.output / "debug"):
+            with self.subTest(debug_output=debug_output):
+                self.debug_output = debug_output
+                with self.assertRaisesRegex(ValueError, "outside --output"):
+                    self.build(windows=False)
+                self.devenv_run.assert_not_called()
 
 
 if __name__ == "__main__":

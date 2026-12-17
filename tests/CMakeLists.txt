@@ -1146,6 +1146,7 @@ if(GDL_LEGENDS_AUDIO)
     set_target_properties(legends_song_timing_tests PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>" FOLDER "tests")
     add_test(NAME legends_song_timing COMMAND legends_song_timing_tests)
+    add_dependencies(tests legends_song_timing_tests)
 else()
     target_sources(tests PRIVATE expansions/n64/audio/N64LegendsDisabledTests.cpp)
 endif()

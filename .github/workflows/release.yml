@@ -26,7 +26,7 @@ jobs:
   preflight:
     name: Check release eligibility
     runs-on: ubuntu-24.04
-    # Waits for the CI workflow on the tagged commit: no installer is built from a red main.
+    # Waits for the CI workflow on the tagged commit: nothing is built from a red main.
     timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
@@ -34,18 +34,18 @@ jobs:
         with:
           python-version: '3.12'
       # Manual runs produce CI artifacts only, even when a tag is selected.
-      - name: Require a new version before building installers
+      - name: Require a new version before building
         if: github.event_name == 'push'
         run: python scripts/release/publish_release.py --check
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
 
-  installers:
-    name: Installer (${{ matrix.os }})
+  launchers:
+    name: Launcher (${{ matrix.os }})
     needs: preflight
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -67,42 +67,52 @@ jobs:
             ~/AppData/Local/vcpkg/archives
           key: vcpkg-${{ runner.os }}-${{ hashFiles('vcpkg.json') }}
           restore-keys: vcpkg-${{ runner.os }}-
+      - name: Cache the launcher's crates
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/cargo-home/registry/index
+            build/cargo-home/registry/cache
+            build/cargo-home/git/db
+          key: launcher-${{ runner.os }}-${{ hashFiles('src/launcher/Cargo.lock') }}
+          restore-keys: launcher-${{ runner.os }}-
       - name: Build tools
-        run: python scripts/setup.py --yes --no-build
+        run: python scripts/setup.py --yes --no-build --launcher
       - name: Networking toolchain
         run: rustup toolchain install 1.98.0 --profile minimal
       - name: Networking license tool
         run: cargo install cargo-about --version 0.9.2 --locked --features cli --jobs 2
-      - name: Installer tools
-        run: python -m pip install -r scripts/release/installer/requirements.txt
-      - name: Linux wizard runtime libraries
-        if: runner.os == 'Linux'
-        run: sudo apt-get install -y libegl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-shape0 libxcb-keysyms1 libxcb-icccm4 xvfb xauth
-      - name: Script and offscreen wizard tests
+      - name: Script tests
         run: python -m unittest discover -s tests/scripts -v
-        env:
-          QT_QPA_PLATFORM: offscreen
-      - name: Check installer dependency notices
-        run: python scripts/release/release.py check-installer-tools
-      - name: Build, test and package Windows installer
+      - name: Check launcher dependency notices
+        run: python scripts/release/release.py check-launcher-tools
+      - name: Build, test and package Windows launcher
         if: runner.os == 'Windows'
         run: python scripts/release/release.py build
-      - name: Build, test and package Linux installer
+      - name: Build, test and package Linux launcher
         if: runner.os == 'Linux'
         run: python scripts/release/release.py build
         env:
           CXX: g++-14
       - uses: actions/upload-artifact@v4
         with:
-          name: installer-${{ runner.os }}
+          name: launcher-${{ runner.os }}
           path: out/releases/*
           if-no-files-found: error
           retention-days: 14
+      - name: Keep the Linux game's debug information
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: game-debug-${{ runner.os }}
+          path: out/debug/*
+          if-no-files-found: error
+          retention-days: 90
 
   publish:
     name: Publish versioned release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs: installers
+    needs: launchers
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -110,11 +120,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          pattern: installer-*
+          pattern: launcher-*
           path: release-assets
           merge-multiple: true
       # Refuse to mutate an existing release; both platform jobs must succeed first.
-      - name: Publish verified installers (no game assets)
+      - name: Publish the verified launchers (no game assets)
         run: python scripts/release/publish_release.py
         env:
           GH_TOKEN: ${{ github.token }}
