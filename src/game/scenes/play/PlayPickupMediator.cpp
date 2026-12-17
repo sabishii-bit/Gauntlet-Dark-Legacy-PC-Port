@@ -6,7 +6,6 @@
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
-#include "game/party/PartyMotion.h"
 #include "game/party/PlayerPowerups.h"
 #include "game/players/ItemPickup.h"
 
@@ -70,14 +69,15 @@ void PlayPickupMediator::collectChallengeCoin(usize item) {
         return;
     }
     const std::string icon = PickupHud::challengeCoinIcon(m_session.challenge().rewardClass());
-    for (auto& player : m_party.simulation()) {
+    for (usize index = 0; index < m_party.size(); ++index) {
+        const auto& player = m_party.member(index);
         if (player.life == PlayerLife::Standing) {
             m_hudLayer.showCount(player.actor.player(), icon,
                                  static_cast<s32>(m_session.challenge().totalCoins() -
                                                   m_session.challenge().coinsLeft()),
                                  static_cast<s32>(m_session.challenge().totalCoins()));
             if (won) {
-                player.actor.save().classUnlock |= m_session.challenge().rewardMask();
+                m_party.awardChallenge(index, m_session.challenge().rewardMask());
             }
         }
     }
@@ -114,26 +114,7 @@ bool PlayPickupMediator::updateChallenge(f32 seconds) {
 
 void PlayPickupMediator::resumeFromChallenge(std::span<const PartyMember> party) {
     m_session.clearRequest();
-    usize standing = 0;
-    for (auto& runtime : m_party.simulation()) {
-        const auto member = std::ranges::find(party, runtime.actor.player(), &PartyMember::player);
-        if (member == party.end()) {
-            continue;
-        }
-        runtime.actor.save() = member->save;
-        runtime.slot = member->slot;
-        runtime.helpHeard = member->helpHeard;
-        if (member->resultsCheckpoint) {
-            runtime.resultsCheckpoint = member->resultsCheckpoint;
-            runtime.levelKills = 0;
-        }
-        if (runtime.life == PlayerLife::Standing) {
-            runtime.actor.place(
-                m_session.secretReturnPosition() +
-                Vec3{static_cast<f32>(standing++) * PartyMotion::kStartSpacing, 0, 0});
-            runtime.actor.settle(m_session.world()->collision());
-        }
-    }
+    m_party.restoreChallengeParty(party);
     m_audio.startMusic(m_session.services().assets, m_session.world()->level() != nullptr
                                                         ? m_session.world()->level()->musicVolume
                                                         : 1.0f);

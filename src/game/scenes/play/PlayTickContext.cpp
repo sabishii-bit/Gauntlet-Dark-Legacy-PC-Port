@@ -94,8 +94,7 @@ PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
 
 PlayOutcome PlayTickContext::GameOverState::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
-    context.m_session.world()->update(seconds,
-                                      PlayerPowerups::timeStopped(context.m_party.simulation()));
+    context.m_session.world()->update(seconds, context.m_party.timeStopped());
     context.m_travel.animatePortals(seconds);
     context.m_combat.updateEffects(seconds);
     context.m_output.updateAmbience();
@@ -107,8 +106,7 @@ PlayOutcome PlayTickContext::GameOverState::advance(PlayTickContext& context, Ti
 PlayOutcome PlayTickContext::SwitchCutsceneState::advance(PlayTickContext& context,
                                                           Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
-    context.m_session.world()->update(seconds,
-                                      PlayerPowerups::timeStopped(context.m_party.simulation()));
+    context.m_session.world()->update(seconds, context.m_party.timeStopped());
     context.m_session.world()->updateTriggers(seconds, m_triggers.visitors(), true,
                                               m_triggers.occupiedFloors());
 
@@ -134,7 +132,7 @@ PlayOutcome PlayTickContext::SwitchCutsceneState::advance(PlayTickContext& conte
     if (!context.m_session.switchCutscene().active()) {
         std::vector<CameraSubject> standing;
         for (usize i = 0; i < context.m_party.size(); ++i) {
-            if (context.m_party.simulation()[i].life == PlayerLife::Standing) {
+            if (context.m_party.member(i).life == PlayerLife::Standing) {
                 standing.push_back(subjects[i]);
             }
         }
@@ -156,25 +154,7 @@ PlayOutcome PlayTickContext::LeavingState::advance(PlayTickContext& context, Tic
     context.m_hudLayer.clearHelp();
     auto* imported = context.m_session.world()->imported();
     const bool nativeDeparture = imported != nullptr && imported->departure().has_value();
-    bool dying = false;
-    for (usize i = 0; i < context.m_party.size(); ++i) {
-        PlayerRuntime& runtime = context.m_party.simulation()[i];
-        if (runtime.life != PlayerLife::Dying) {
-            if (nativeDeparture && runtime.life == PlayerLife::Standing && runtime.figure) {
-                runtime.figure->animateDeparture(seconds);
-            }
-            continue;
-        }
-        if (runtime.figure != nullptr) {
-            runtime.figure->animate(0.0f, ticks, seconds, PlayerDeed::Die);
-        }
-        if (runtime.figure == nullptr || runtime.figure->animator().dead()) {
-            runtime.life = PlayerLife::InTower;
-            m_motion.perform(i, PartyMotion::Action::Fallen);
-        } else {
-            dying = true;
-        }
-    }
+    const bool dying = context.m_party.animateDeparture(ticks, seconds, nativeDeparture, m_motion);
     m_encounter.answerTowerPrompts(inputs);
     if (!nativeDeparture) {
         context.m_travel.advanceDeparture(ticks);
@@ -184,7 +164,7 @@ PlayOutcome PlayTickContext::LeavingState::advance(PlayTickContext& context, Tic
         std::vector<CameraSubject> subjects;
         for (usize i = 0; i < context.m_party.size(); ++i) {
             if (!context.m_party.isDown(i)) {
-                const auto& actor = context.m_party.members()[i].actor;
+                const auto& actor = context.m_party.member(i).actor;
                 subjects.push_back(
                     {actor.position() + context.m_travel.departure().displacement(),
                      actor.followPoint() + context.m_travel.departure().displacement(),
@@ -205,8 +185,7 @@ PlayOutcome PlayTickContext::LeavingState::advance(PlayTickContext& context, Tic
     if (!nativeDeparture && context.m_travel.departure().started()) {
         context.m_travel.cover();
     }
-    context.m_session.world()->update(seconds,
-                                      PlayerPowerups::timeStopped(context.m_party.simulation()));
+    context.m_session.world()->update(seconds, context.m_party.timeStopped());
     bool nativeCovered = false;
     if (nativeDeparture) {
         if (const auto native = imported->departure(); native && native->finished) {
@@ -251,8 +230,7 @@ PlayOutcome PlayTickContext::SpawningState::advance(PlayTickContext& context, Ti
         }
     }
     context.m_combat.advanceLegend(0);
-    context.m_session.world()->update(seconds,
-                                      PlayerPowerups::timeStopped(context.m_party.simulation()));
+    context.m_session.world()->update(seconds, context.m_party.timeStopped());
     context.m_combat.opponents().armBoss(seconds);
 
     if (auto* imported = context.m_session.world()->imported()) {
@@ -301,8 +279,7 @@ PlayOutcome PlayTickContext::PromotionState::advance(PlayTickContext& context, T
     const auto& [ticks, seconds, inputs] = tick;
     const bool entering = context.m_party.animateEntrance(ticks, seconds);
     context.m_travel.animatePromotion(seconds);
-    context.m_session.world()->update(seconds,
-                                      PlayerPowerups::timeStopped(context.m_party.simulation()));
+    context.m_session.world()->update(seconds, context.m_party.timeStopped());
     context.m_dialogue.animate(seconds);
     context.m_combat.updateEffects(seconds);
     context.m_output.updateAmbience();
@@ -315,8 +292,7 @@ PlayOutcome PlayTickContext::PromotionState::advance(PlayTickContext& context, T
 PlayOutcome PlayTickContext::RelicsState::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const bool entering = context.m_party.animateEntrance(ticks, seconds);
-    context.m_session.world()->update(seconds,
-                                      PlayerPowerups::timeStopped(context.m_party.simulation()));
+    context.m_session.world()->update(seconds, context.m_party.timeStopped());
     context.m_session.world()->updateTriggers(seconds, {}, false, m_triggers.occupiedFloors());
     for (const auto& opening : context.m_session.world()->takeTriggerOpenings()) {
         context.m_audio.opening(opening);
@@ -400,15 +376,13 @@ void PlayTickContext::PlayingState::advancePowerupsAndWorld(PlayTickContext& con
                         : ending.sound == "S_LEVITATEDOWN" ? 3
                                                            : 0;
         const auto audioScope = context.m_audio.soundScope(
-            {45, 0, 1,
-             static_cast<u8>(context.m_party.simulation()[ending.partyIndex].actor.player())},
+            {45, 0, 1, static_cast<u8>(context.m_party.member(ending.partyIndex).actor.player())},
             cue);
         context.m_audio.playNamed(ending.sound);
     }
     m_encounter.praiseStreaks(seconds);
     context.m_combat.updateFigures(seconds);
-    context.m_session.world()->update(seconds,
-                                      PlayerPowerups::timeStopped(context.m_party.simulation()));
+    context.m_session.world()->update(seconds, context.m_party.timeStopped());
     context.m_combat.opponents().syncFloors();
     context.m_travel.syncFloors();
     context.m_session.world()->revealCrystals(seconds);

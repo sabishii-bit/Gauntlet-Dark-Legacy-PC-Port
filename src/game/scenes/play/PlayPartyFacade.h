@@ -13,6 +13,7 @@
 #include "game/characters/Party.h"
 #include "game/level/ExitPortals.h"
 #include "game/level/NativeStateResources.h"
+#include "game/party/PartyMotion.h"
 #include "game/party/PlayerRuntime.h"
 #include "game/players/PlayerAnimator.h"
 #include "game/players/TurboMeter.h"
@@ -93,6 +94,17 @@ public:
     bool presentationReady() const;
 
     bool anyButton(const SessionInputs::Frame& inputs) const;
+
+    void waitInTower(usize index, PartyMotion::Level& level);
+    void onFallen(usize index);
+    bool animateDeparture(s32 ticks, f32 seconds, bool imported, PartyMotion::Level& level);
+    void restoreChallengeParty(std::span<const PartyMember> party);
+    void holdSurfaceDamage(usize index) { m_players[index].surfaceGap = 1.0f; }
+    void awardChallenge(usize index, u16 mask) {
+        m_players[index].actor.save().classUnlock |= mask;
+    }
+    PlayerActor& actorAt(usize index) { return m_players[index].actor; }
+    bool timeStopped() const;
 
 private:
     ClassDataSet m_classes;

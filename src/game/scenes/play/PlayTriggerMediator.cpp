@@ -13,10 +13,10 @@ void PlayTriggerMediator::advanceTriggers(f32 seconds) {
 std::vector<TriggerVisitor> PlayTriggerMediator::visitors() const {
     std::vector<TriggerVisitor> out;
     for (usize i = 0; i < m_party.size(); ++i) {
-        if (m_party.isDown(i) || m_party.simulation()[i].ghost) {
+        if (m_party.isDown(i) || m_party.member(i).ghost) {
             continue;
         }
-        const PlayerActor& actor = m_party.simulation()[i].actor;
+        const PlayerActor& actor = m_party.actorAt(i);
         TriggerVisitor visitor;
 
         visitor.position = actor.stepAim();
@@ -28,8 +28,8 @@ std::vector<TriggerVisitor> PlayTriggerMediator::visitors() const {
         visitor.sumner = actor.save().character == kSumnerClass;
         visitor.party = static_cast<s32>(i);
 
-        if (m_party.simulation()[i].floor.object >= 0) {
-            visitor.floorObject = m_party.simulation()[i].floor.object;
+        if (m_party.member(i).floor.object >= 0) {
+            visitor.floorObject = m_party.member(i).floor.object;
         } else if (const auto floor = m_session.world()->collision().floorAt(
                        visitor.position, 0.5f, 1.0f, 0.0f, WorldCollision::kPlayerSide,
                        WorldCollision::Prober::Player)) {

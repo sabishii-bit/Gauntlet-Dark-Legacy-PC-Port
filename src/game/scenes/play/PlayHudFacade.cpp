@@ -378,7 +378,7 @@ void PlayHudFacade::stepClocks(s32 ticks, f32 seconds) {
 }
 
 void PlayHudFacade::stepSelector(usize i, const SelectorInput& input, s32 elapsed) {
-    m_hud.stepSelector(m_party.simulation()[i].actor, input, elapsed, m_audio,
+    m_hud.stepSelector(m_party.actorAt(i), input, elapsed, m_audio,
                        m_session.world()->ref().isSecret());
 }
 

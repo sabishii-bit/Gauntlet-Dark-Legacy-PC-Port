@@ -9,7 +9,9 @@
 
 #include "game/characters/NameCheats.h"
 #include "game/party/PartyMotion.h"
+#include "game/party/PartyPickups.h"
 #include "game/party/PartyRecords.h"
+#include "game/party/PlayerPowerups.h"
 
 namespace gdl::game {
 void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayOptions& options) {
@@ -388,5 +390,74 @@ bool PlayPartyFacade::anyButton(const SessionInputs::Frame& inputs) const {
         return player < inputs.size() && (inputs[player].menu.select || inputs[player].menu.back ||
                                           inputs[player].menu.start);
     });
+}
+
+bool PlayPartyFacade::timeStopped() const {
+    return PlayerPowerups::timeStopped(m_players);
+}
+void PlayPartyFacade::onFallen(usize i) {
+    m_players[i].mikey.clear();
+    m_players[i].mikeyFigure.reset();
+    if (m_session.device() != nullptr) {
+        PartyPickups::dropKeys(*m_session.device(), *m_session.world(), m_players[i]);
+    }
+
+    m_players[i].towerPrompt = !m_session.world()->isTower();
+}
+
+void PlayPartyFacade::waitInTower(usize i, PartyMotion::Level& level) {
+    auto& runtime = m_players[i];
+    if (runtime.life != PlayerLife::InTower) {
+        runtime.life = PlayerLife::InTower;
+        level.perform(i, PartyMotion::Action::Fallen);
+    }
+    runtime.towerPrompt = false;
+}
+
+bool PlayPartyFacade::animateDeparture(s32 ticks, f32 seconds, bool nativeDeparture,
+                                       PartyMotion::Level& level) {
+    bool dying = false;
+    for (usize i = 0; i < size(); ++i) {
+        PlayerRuntime& runtime = m_players[i];
+        if (runtime.life != PlayerLife::Dying) {
+            if (nativeDeparture && runtime.life == PlayerLife::Standing && runtime.figure) {
+                runtime.figure->animateDeparture(seconds);
+            }
+            continue;
+        }
+        if (runtime.figure != nullptr) {
+            runtime.figure->animate(0.0f, ticks, seconds, PlayerDeed::Die);
+        }
+        if (runtime.figure == nullptr || runtime.figure->animator().dead()) {
+            runtime.life = PlayerLife::InTower;
+            level.perform(i, PartyMotion::Action::Fallen);
+        } else {
+            dying = true;
+        }
+    }
+    return dying;
+}
+
+void PlayPartyFacade::restoreChallengeParty(std::span<const PartyMember> party) {
+    usize standing = 0;
+    for (auto& runtime : m_players) {
+        const auto member = std::ranges::find(party, runtime.actor.player(), &PartyMember::player);
+        if (member == party.end()) {
+            continue;
+        }
+        runtime.actor.save() = member->save;
+        runtime.slot = member->slot;
+        runtime.helpHeard = member->helpHeard;
+        if (member->resultsCheckpoint) {
+            runtime.resultsCheckpoint = member->resultsCheckpoint;
+            runtime.levelKills = 0;
+        }
+        if (runtime.life == PlayerLife::Standing) {
+            runtime.actor.place(
+                m_session.secretReturnPosition() +
+                Vec3{static_cast<f32>(standing++) * PartyMotion::kStartSpacing, 0, 0});
+            runtime.actor.settle(m_session.world()->collision());
+        }
+    }
 }
 }

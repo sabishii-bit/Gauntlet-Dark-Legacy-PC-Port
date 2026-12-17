@@ -96,7 +96,7 @@ void PlayEncounterMediator::settleBlasts() {
 
 void PlayEncounterMediator::updateLevels() {
     for (usize i = 0; i < m_party.size(); ++i) {
-        CharacterSave& save = m_party.simulation()[i].actor.save();
+        CharacterSave& save = m_party.actorAt(i).save();
         const auto change = m_session.levels().observe(m_party.member(i).actor.player(),
                                                        experienceLevel(save.experience()));
         if (!change.has_value() || !change->gained()) {
@@ -110,8 +110,8 @@ void PlayEncounterMediator::updateLevels() {
                 setting.seconds = kLevelUpEffectSeconds;
                 const u32 effect =
                     m_combat.effects().startSet(*m_session.device(), m_combat.weapons(), tree,
-                                                m_party.simulation()[i].actor.position(), setting);
-                m_combat.effects().moveTo(effect, m_party.simulation()[i].actor.position());
+                                                m_party.member(i).actor.position(), setting);
+                m_combat.effects().moveTo(effect, m_party.member(i).actor.position());
             }
         }
         m_hudLayer.postHelp(HelpMessages::kLevelUp, i, change->to);
@@ -226,7 +226,7 @@ void PlayEncounterMediator::hurt(usize index, f32 damage, HurtKind kind, HurtSou
         (m_session.world()->imported() && m_session.world()->imported()->protectsParty())) {
         return;
     }
-    if (m_session.cheats(m_party.simulation()[index].actor.player()).god) {
+    if (m_session.cheats(m_party.member(index).actor.player()).god) {
         return;
     }
     const LevelInfo* level = m_session.world()->level();
@@ -287,7 +287,6 @@ bool PlayEncounterMediator::kill(s32 player) {
 }
 
 void PlayEncounterMediator::updateHazardSurfaces(f32 seconds) {
-    constexpr f32 kSurfaceGap = 1.0f;
     constexpr s32 kMineRealm = 9;
     constexpr std::string_view kMineCartSound = "S_MINECARPHIT";
     for (usize i = 0; i < m_party.size(); ++i) {
@@ -303,7 +302,7 @@ void PlayEncounterMediator::updateHazardSurfaces(f32 seconds) {
         if (!touch) {
             continue;
         }
-        runtime.surfaceGap = kSurfaceGap;
+        m_party.holdSurfaceDamage(i);
         if (touch->harm.jolts && m_session.world()->ref().realmId == kMineRealm) {
             const auto audioScope = m_audio.soundScope(
                 {44, static_cast<u64>(touch->object), 1, static_cast<u8>(actor.player())}, 1);
@@ -315,14 +314,13 @@ void PlayEncounterMediator::updateHazardSurfaces(f32 seconds) {
 }
 
 void PlayEncounterMediator::sayWithName(usize index, std::string_view line, f32 wait) {
-    PlayerFigure* body =
-        index < m_party.size() ? m_party.simulation()[index].figure.get() : nullptr;
+    PlayerFigure* body = index < m_party.size() ? m_party.member(index).figure.get() : nullptr;
     if (body == nullptr) {
         return;
     }
-    const CharacterSave& save = m_party.simulation()[index].actor.save();
-    const auto audioScope = m_audio.soundScope(
-        {34, 0, 1, static_cast<u8>(m_party.simulation()[index].actor.player())}, 1);
+    const CharacterSave& save = m_party.actorAt(index).save();
+    const auto audioScope =
+        m_audio.soundScope({34, 0, 1, static_cast<u8>(m_party.member(index).actor.player())}, 1);
     const std::array lines{line};
     m_audio.announce(body->voice(), PickupVoices::nameOf(save.character, save.color),
                      PickupVoices::carriesPojo(save), lines, wait,

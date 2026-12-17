@@ -42,7 +42,7 @@ std::vector<const CharacterSave*> ConsoleStage::comboPartners(s32 seat) const {
         }
         const s32 partner = runtime.combo.partner;
         if (partner >= 0 && static_cast<usize>(partner) < m_party.size()) {
-            partners.push_back(&m_party.simulation()[static_cast<usize>(partner)].actor.save());
+            partners.push_back(&m_party.actorAt(static_cast<usize>(partner)).save());
         }
     }
     return partners;
