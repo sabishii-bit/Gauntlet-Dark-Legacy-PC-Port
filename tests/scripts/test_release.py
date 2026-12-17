@@ -3,6 +3,7 @@
 from pathlib import Path
 import os
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,8 @@ from installer.install import retry_locked
 from publish_release import RETAINED_RELEASES, changelog, check_publication, main as publish_main, publication_is_prerelease, prune_releases, require_green_ci, require_new_version, retired_releases, validated_assets
 from release import build_release, check_frozen_installer, dependency_notices, digest, installer_notices, make_payload, networking_notices, project_notices, public_runtime_files
 from installer.releases import runtime_name
+import release
+from release_fixtures import fake_compiler, write_release_cache
 
 
 class ReleaseTests(unittest.TestCase):
@@ -155,6 +158,101 @@ class ReleaseTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(command[:4], ["cmake", "--preset", "windows-ninja-release", "--fresh"])
         self.assertEqual(command[command.index("-B") + 1], str(self.root / "build/release-windows-x64"))
+
+    def test_release_configures_every_release_entry_on_each_system(self):
+        common = ["-DGDL_ENABLE_NETPLAY=ON", "-DGDL_EMBED_DISC_ICON=OFF",
+                  "-DGDL_ENABLE_VULKAN_VALIDATION=OFF", "-DGDL_ASSET_DIR=", "-DGDL_UNPACKED_DIR=",
+                  f"-DGDL_DATA_DIR={self.root / 'data'}",
+                  "-DGDL_TEST_DISCOVERY_FILTER=~[gpu]~[assets]~[unpacked]"]
+        for windows, preset, system, extra in (
+                (True, "windows-ninja-release", "win32", []),
+                (False, "linux-ninja-release", "linux", ["-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON"])):
+            args = SimpleNamespace(output=self.root / "publication", allow_dirty=False)
+            with self.subTest(system=system), mock.patch("release.ROOT", self.root), mock.patch(
+                    "release.platform.machine", return_value="x86_64"), mock.patch(
+                    "release.sys.platform", system), mock.patch("release.devenv.WINDOWS", windows), mock.patch(
+                    "release.version", return_value=self.tag[1:]), mock.patch(
+                    "release.subprocess.check_output", side_effect=["commit\n", ""]), mock.patch(
+                    "release.devenv.release_preset", return_value=preset), mock.patch(
+                    "release.devenv.run", side_effect=RuntimeError("stop before configure")) as run:
+                with self.assertRaisesRegex(RuntimeError, "stop before configure"):
+                    build_release(args)
+            binary = self.root / "build" / f"release-{'windows' if windows else 'linux'}-x64"
+            self.assertEqual(run.call_args.args[0], ["cmake", "--preset", preset, "--fresh", "-B",
+                                                     str(binary), *common, *extra])
+
+    def test_presets_inherit_cache_variables_as_cmake_reads_them(self):
+        presets = {"configurePresets": [
+            {"name": "base", "cacheVariables": {"SHARED": "base", "DROPPED": "set"}},
+            {"name": "other", "cacheVariables": {"SHARED": "other", "OTHER": "yes"}},
+            {"name": "child", "inherits": ["other", "base"],
+             "cacheVariables": {"OWN": {"type": "BOOL", "value": "ON"}, "DROPPED": None}},
+            {"name": "grandchild", "inherits": "child", "cacheVariables": {"OTHER": "no"}}]}
+        (self.root / "CMakePresets.json").write_text(json.dumps(presets), encoding="utf-8")
+        with mock.patch("release.ROOT", self.root):
+            self.assertEqual(release.preset_cache_variables("grandchild"),
+                             {"SHARED": "other", "OTHER": "no", "OWN": "ON"})
+
+    def configured(self, binary, compilers):
+        """Whether `binary` counts as configured where a PATH holding `compilers` finds programs."""
+        with mock.patch("release.devenv.WINDOWS", True), mock.patch(
+                "release.devenv.release_preset", return_value="windows-ninja-release"), mock.patch(
+                "release.devenv.environment", return_value={"PATH": str(compilers)}):
+            return release.configured(binary)
+
+    def test_a_folder_counts_as_configured_only_with_every_release_entry(self):
+        binary = self.root / "build" / "release-windows-x64"
+        compiler = fake_compiler(self.root / "msvc")
+        self.assertFalse(self.configured(binary, compiler.parent))
+        write_release_cache(binary, compiler)
+        self.assertTrue(self.configured(binary, compiler.parent))
+        for changes in ({"GDL_EMBED_DISC_ICON": "ON"}, {"GDL_ENABLE_NETPLAY": "OFF"},
+                        {"GDL_ASSET_DIR": "W:/disc/Gauntlet"}, {"GDL_ASSET_DIR": None},
+                        {"GDL_DATA_DIR": (self.root / "data").as_posix()},
+                        {"GDL_TEST_DISCOVERY_FILTER": "~[gpu]"},
+                        {"VCPKG_TARGET_TRIPLET": "x64-windows"},
+                        {"CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL"},
+                        {"CMAKE_BUILD_TYPE": "Debug"}):
+            with self.subTest(changes=changes):
+                write_release_cache(binary, compiler, **changes)
+                self.assertFalse(self.configured(binary, compiler.parent))
+
+    def test_a_folder_whose_configure_failed_is_not_configured(self):
+        binary = self.root / "build" / "release-windows-x64"
+        compiler = fake_compiler(self.root / "msvc")
+        write_release_cache(binary, compiler, build_file=False)
+        self.assertFalse(self.configured(binary, compiler.parent))
+        write_release_cache(binary, compiler)
+        self.assertTrue(self.configured(binary, compiler.parent))
+
+    def test_a_folder_with_another_option_changed_from_its_default_is_not_configured(self):
+        binary = self.root / "build" / "release-windows-x64"
+        compiler = fake_compiler(self.root / "msvc")
+        for changes in ({"GDL_LEGENDS_AUDIO": "OFF"}, {"GDL_LEGENDS_AUDIO": None},
+                        {"GDL_BUILD_TESTS": "OFF"}):
+            with self.subTest(changes=changes):
+                write_release_cache(binary, compiler, **changes)
+                self.assertFalse(self.configured(binary, compiler.parent))
+
+    def test_a_folder_whose_compiler_was_removed_or_replaced_is_not_configured(self):
+        binary = self.root / "build" / "release-windows-x64"
+        older = fake_compiler(self.root / "msvc" / "14.37")
+        newer = fake_compiler(self.root / "msvc" / "14.44")
+        write_release_cache(binary, older)
+        self.assertTrue(self.configured(binary, older.parent))
+        self.assertFalse(self.configured(binary, newer.parent))
+        older.unlink()
+        self.assertFalse(self.configured(binary, older.parent))
+        gone = (self.root / "gone" / "rc.exe").as_posix()
+        write_release_cache(binary, older, CMAKE_RC_COMPILER=gone)
+        fake_compiler(older.parent)
+        self.assertFalse(self.configured(binary, older.parent))
+
+    def test_every_option_the_project_declares_has_its_default_read(self):
+        text = (release.ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        defaults = release.option_defaults()
+        self.assertEqual(len(defaults), len(re.findall(r"\boption\(\s*GDL_", text)))
+        self.assertEqual((defaults["GDL_LEGENDS_AUDIO"], defaults["GDL_BUILD_TESTS"]), ("ON", "ON"))
 
     def test_project_license_and_attribution_ship_verbatim_in_payload(self):
         root = Path(__file__).resolve().parents[2]
