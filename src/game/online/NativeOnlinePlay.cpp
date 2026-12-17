@@ -15,6 +15,7 @@
 #include "game/netplay/OnlineParty.h"
 #include "game/online/LivePresentation.h"
 #include "game/online/PartyStore.h"
+#include "game/online/TowerShop.h"
 #include "game/party/PlayInput.h"
 #include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/ClassUnlocks.h"
@@ -236,7 +237,8 @@ struct NativeOnlinePlay::Data {
                 return;
             }
             const auto local = m_data.selection->device(*m_data.session, static_cast<u8>(seat));
-            if (local && (m_data.pausedDevices & (1U << static_cast<u32>(*local))) == 0) {
+            const u32 held = m_data.pausedDevices | m_data.towerShop.devices();
+            if (local && (held & (1U << static_cast<u32>(*local))) == 0) {
                 m_data.appHaptics->vibrate(*local, frames, cue);
             }
         }
@@ -282,6 +284,7 @@ struct NativeOnlinePlay::Data {
     OnlineLevelEntry entry;
     OnlineCompletion completion;
     AfterLevelScene shop;
+    TowerShop towerShop;
     Phase phase = Phase::Closed;
     Failure failure = Failure::None;
     std::string failureDetail;
@@ -315,6 +318,15 @@ struct NativeOnlinePlay::Data {
         stage.scene.setTowerShop(*towerCatalog);
         return true;
     }
+    PlayScene* stageScene() { return level ? &level->scene : nullptr; }
+    /** Ends this machine's shop visit ordering nothing; `handBack` sends its devices to the
+     * release latch. */
+    void endTowerVisit(bool handBack) {
+        const u32 fenced = towerShop.endNow(stageScene());
+        if (handBack) {
+            releasingDevices |= fenced;
+        }
+    }
 
     void quiet() {
         if (level) {
@@ -330,6 +342,7 @@ struct NativeOnlinePlay::Data {
         entry.close();
         completion.close();
         shop.close();
+        towerShop.close(stageScene());
         // Scene users borrow world, configuration and audio resources. Release
         // both native scenes before their campaign-owned configuration/timer.
         level.reset();
@@ -391,6 +404,7 @@ struct NativeOnlinePlay::Data {
         entry.close();
         completion.close();
         shop.close();
+        towerShop.close(stageScene());
         failure = reason;
         phase = Phase::Failed;
         if (session != nullptr) {
@@ -524,6 +538,8 @@ struct NativeOnlinePlay::Data {
             fail(Failure::Session);
             return false;
         }
+        endTowerVisit(true);
+        towerShop.close(stageScene());
         quiet();
         phase = Phase::Loading;
         return true;
@@ -765,6 +781,10 @@ struct NativeOnlinePlay::Data {
             }
             level = std::move(candidate);
         }
+        if (!towerShop.openFor(*device, services, level->scene, session->seats())) {
+            fail(Failure::Assets);
+            return false;
+        }
         epoch = next.epoch;
         current = *destination;
         boundary.reset();
@@ -872,6 +892,7 @@ struct NativeOnlinePlay::Data {
             log::error("Native online resync: the resumed stage could not return to its start");
             return fail(Failure::Scene);
         }
+        auto carried = level->driver.takeQueuedShopOrders();
         level->unbind();
         // A resumed parent goes on in its own scene; any other stage is loaded afresh.
         std::unique_ptr<Level> candidate;
@@ -899,6 +920,7 @@ struct NativeOnlinePlay::Data {
                                             services.config->multiplayer.soloCamera);
             candidate->scene.setFixedRoster(true);
             candidate->scene.setLiveHints(true);
+            towerShop.holdMusic(candidate->scene);
             candidate->scene.setViewSeat(lowestSeat(session->seats()));
             if (!offerTowerShop(*candidate)) {
                 return fail(Failure::Assets);
@@ -930,6 +952,7 @@ struct NativeOnlinePlay::Data {
                 candidate->driver.nextTick());
             return fail(Failure::Scene);
         }
+        TowerShop::requeue(candidate->driver, carried);
         if (!candidate->attach(match)) {
             log::error("Native online resync: the rebuilt scene could not attach to the room");
             return fail(Failure::Scene);
@@ -1065,6 +1088,7 @@ struct NativeOnlinePlay::Data {
             // Before any tick or replay: this machine's soundtrack and HUD look follow its
             // settings, which no peer sees.
             level->scene.settlePresentation();
+            towerShop.settleLook();
         }
         advanced = false;
         auto localDevices = devices;
@@ -1073,7 +1097,8 @@ struct NativeOnlinePlay::Data {
             if (read && (releasingDevices & bit) != 0 && buttonsUp(devices[index])) {
                 releasingDevices &= ~bit;
             }
-            if (consoleCaptured || ((pausedDevices | releasingDevices) & bit) != 0) {
+            if (consoleCaptured ||
+                ((pausedDevices | releasingDevices | towerShop.devices()) & bit) != 0) {
                 localDevices[index] = {};
             }
         }
@@ -1220,6 +1245,7 @@ struct NativeOnlinePlay::Data {
                 travel();
             } else {
                 quiet();
+                endTowerVisit(true);
                 phase = Phase::Finished;
             }
         } else if (!boundary) {
@@ -1343,7 +1369,7 @@ NativeOnlinePlay::Phase NativeOnlinePlay::update(const SessionInputs::Frame& dev
 }
 bool NativeOnlinePlay::pause(s32 device) {
     auto& data = *m_data;
-    if (data.session == nullptr ||
+    if (data.session == nullptr || data.towerShop.visiting() ||
         (data.phase != Phase::Playing && data.phase != Phase::Loading &&
          data.phase != Phase::Shopping) ||
         device < -1 || device >= static_cast<s32>(InputCommand::kSeats)) {
@@ -1421,6 +1447,62 @@ bool NativeOnlinePlay::saveCompletedProgress() {
         return false;
     }
 }
+bool NativeOnlinePlay::canShop() const {
+    const auto& data = *m_data;
+    return data.phase == Phase::Playing && data.level && data.level->boundEpoch != 0 &&
+           data.towerShop.canBegin(data.level->scene, data.level->driver, data.session->seats());
+}
+bool NativeOnlinePlay::openShop() {
+    auto& data = *m_data;
+    if (!canShop()) {
+        return false;
+    }
+    std::vector<TowerShopLane> lanes;
+    for (const u8 seat : data.session->seats()) {
+        if (const auto device = data.selection->device(*data.session, seat)) {
+            lanes.push_back({.seat = seat,
+                             .device = *device,
+                             .shops = TowerShop::seatShops(data.level->scene, seat)});
+        }
+    }
+    if (!data.towerShop.begin(data.level->scene, data.level->driver, data.epoch,
+                              std::move(lanes))) {
+        return false;
+    }
+    data.pausedDevices &= ~data.towerShop.devices();
+    data.releasingDevices &= ~data.towerShop.devices();
+    if (data.appHaptics != nullptr) {
+        data.appHaptics->stopRumble();
+    }
+    return true;
+}
+std::span<const TowerShopLane> NativeOnlinePlay::shopLanes() const {
+    return m_data->towerShop.lanes();
+}
+void NativeOnlinePlay::updateShops(f64 seconds, const TowerShopVisits::Inputs& menus) {
+    auto& data = *m_data;
+    if (!data.towerShop.visiting()) {
+        return;
+    }
+    if (!data.level) {
+        data.endTowerVisit(true);
+        return;
+    }
+    try {
+        data.releasingDevices |= data.towerShop.update(
+            seconds, menus, data.phase == Phase::Playing || data.phase == Phase::Resyncing,
+            data.phase == Phase::Resyncing, data.level->scene, data.level->driver, data.epoch);
+    } catch (const std::exception& error) {
+        log::error("Online shop visit failed: {}", error.what());
+        data.fail(Failure::Presentation);
+    }
+}
+u32 NativeOnlinePlay::shopDevices() const {
+    return m_data->towerShop.devices();
+}
+void NativeOnlinePlay::endShopVisit() {
+    m_data->endTowerVisit(false);
+}
 void NativeOnlinePlay::render(RenderDevice& device, const Mat4& projection, f32 width, f32 height,
                               f64 /*seconds*/, f32 frameBlend) {
     auto& data = *m_data;
@@ -1433,6 +1515,8 @@ void NativeOnlinePlay::render(RenderDevice& device, const Mat4& projection, f32 
         data.shop.render(device, projection, width, height);
     } else if (data.phase == Phase::Loading && data.entry.visible()) {
         data.entry.render(device, projection, width, height);
+    } else if (data.level && data.towerShop.visiting()) {
+        data.towerShop.render(device, projection, width, height);
     } else if (data.level) {
         data.level->scene.setMenuOver(data.menuOver);
         data.level->scene.render(device, projection, width, height, false,
@@ -1482,7 +1566,8 @@ void NativeOnlinePlay::consoleSelect(const std::optional<SceneSelection>& select
     }
 }
 std::optional<SceneSelection> NativeOnlinePlay::consolePick(Vec2 cursor) {
-    return m_data->level ? m_data->level->scene.pick(cursor) : std::nullopt;
+    return m_data->level && !m_data->towerShop.visiting() ? m_data->level->scene.pick(cursor)
+                                                          : std::nullopt;
 }
 std::vector<std::string> NativeOnlinePlay::takeConsoleReplies() {
     return std::exchange(m_data->consoleReplies, {});
@@ -1508,5 +1593,8 @@ const OnlineCompletion& NativeOnlinePlay::completion() const {
 }
 const AfterLevelScene* NativeOnlinePlay::shopScene() const {
     return m_data->shop.isOpen() ? &m_data->shop : nullptr;
+}
+const AfterLevelScene* NativeOnlinePlay::towerShopScene() const {
+    return m_data->towerShop.screen();
 }
 } // namespace gdl::game

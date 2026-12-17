@@ -68,6 +68,11 @@ struct OnlineRun::Impl {
     std::string menuLine; ///< what a menu over the game says in the bottom bar
     std::optional<StartupDelay> chosenDelay;
 
+    /** The run ends here, whatever the game: a shop visit gives its devices and music back. */
+    void finish() {
+        finished = true;
+        nativePlay.endShopVisit();
+    }
     /** The host's startup input delay, from its slowest lobby link as the match starts: every
      * peer buffers its own inputs by it, and prediction covers what is left. */
     void chooseStartupDelay() {
@@ -498,6 +503,44 @@ u32 OnlineRun::pausedDevices() const {
     return 0;
 #endif
 }
+bool OnlineRun::canShop() const {
+#if GDL_ENABLE_NETPLAY
+    return m_impl && !m_impl->finished && m_impl->nativePlay.canShop();
+#else
+    return false;
+#endif
+}
+bool OnlineRun::openShop() {
+#if GDL_ENABLE_NETPLAY
+    return m_impl && !m_impl->finished && m_impl->nativePlay.openShop();
+#else
+    return false;
+#endif
+}
+std::span<const TowerShopLane> OnlineRun::shopLanes() const {
+#if GDL_ENABLE_NETPLAY
+    return m_impl ? m_impl->nativePlay.shopLanes() : std::span<const TowerShopLane>{};
+#else
+    return {};
+#endif
+}
+void OnlineRun::updateShops(f64 seconds, const TowerShopVisits::Inputs& menus) {
+#if GDL_ENABLE_NETPLAY
+    if (m_impl && !m_impl->finished) {
+        m_impl->nativePlay.updateShops(seconds, menus);
+    }
+#else
+    (void)seconds;
+    (void)menus;
+#endif
+}
+u32 OnlineRun::shopDevices() const {
+#if GDL_ENABLE_NETPLAY
+    return m_impl ? m_impl->nativePlay.shopDevices() : 0;
+#else
+    return 0;
+#endif
+}
 void OnlineRun::followSettings(const GameConfig& local) {
 #if GDL_ENABLE_NETPLAY
     if (m_impl) {
@@ -536,7 +579,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
     if (run.transport->phase() == SessionTransport::Phase::Failed) {
         status(*run.device, "Connection failed: " + run.transport->error());
         session.leave();
-        run.finished = true;
+        run.finish();
         return;
     }
     if (!run.finished && session.host() && !run.invitationWritten &&
@@ -549,7 +592,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
         } catch (const std::exception&) {
             status(*run.device, "Connection failed: unable to save the invitation file.");
             session.leave();
-            run.finished = true;
+            run.finish();
             return;
         }
     }
@@ -574,7 +617,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
                 if (!scene) {
                     status(*run.device, "Online initial stage is not in the native catalog.");
                     session.leave();
-                    run.finished = true;
+                    run.finish();
                     return;
                 }
                 rules->scene = *scene;
@@ -590,7 +633,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
                     rules)) {
                 status(*run.device, "Online simulation compatibility check failed. Escape exits.");
                 session.leave();
-                run.finished = true;
+                run.finish();
                 return;
             }
             run.nativeConfigured = true;
@@ -613,7 +656,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
             if (!run.nativeSetup || !session.confirmNativeSetup(run.nativeSetup->digest())) {
                 status(*run.device, "Online party setup disagrees. Escape exits.");
                 session.leave();
-                run.finished = true;
+                run.finish();
                 return;
             }
         }
@@ -658,7 +701,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
             if (!opened) {
                 status(*run.device, "Online scene setup failed. Escape exits.");
                 session.leave();
-                run.finished = true;
+                run.finish();
             } else {
                 // Settings saved since the setup was made reach the game as it opens.
                 run.nativePlay.followSettings(run.config);
@@ -750,7 +793,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
                     status(*run.device, "Another player stopped responding. Online session "
                                         "ended. Escape exits.");
                     session.leave();
-                    run.finished = true;
+                    run.finish();
                     return;
                 }
             }
@@ -809,7 +852,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
             const auto detail = run.nativePlay.failureDetail();
             status(*run.device,
                    std::format("{}{} Escape exits.", detail, detail.ends_with('.') ? "" : "."));
-            run.finished = true;
+            run.finish();
             break;
         }
         default: break;

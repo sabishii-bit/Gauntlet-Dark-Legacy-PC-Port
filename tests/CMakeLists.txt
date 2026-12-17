@@ -135,6 +135,7 @@ add_executable(tests
     game/online/PartyStoreTests.cpp
     game/online/OnlineLinksTests.cpp
     game/online/LivePresentationTests.cpp
+    game/online/TowerShopVisitsTests.cpp
     game/netplay/OnlineSessionTests.cpp
     game/characters/CharacterProfileTests.cpp
     game/characters/PartyCheckpointTests.cpp
@@ -936,6 +937,7 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
+        game/online/TowerShopTests.cpp
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp
         game/rollback/SimulationObservationTests.cpp game/scenes/PlaySceneSimulationCameraTests.cpp
         game/rollback/LockstepInputsTests.cpp game/rollback/LockstepInputs.cpp game/rollback/MatchLockstepTests.cpp
@@ -1054,7 +1056,8 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineSessionTests.cpp game/netplay/OnlineNativeBootstrapTests.cpp
-        game/online/NativeOnlinePlayTests.cpp game/app/OnlineRunTests.cpp
+        game/online/NativeOnlinePlayTests.cpp game/online/TowerShopTests.cpp
+        game/app/OnlineRunTests.cpp
         game/netplay/NativeCampaignTransportTests.cpp
         game/netplay/OnlinePartyTests.cpp
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp engine/assets/StringTableTests.cpp
@@ -1103,6 +1106,7 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/netplay/NativeAgreementSceneTests.cpp
     game/rollback/MatchLockstepTests.cpp game/netplay/NativeAgreementTests.cpp
     game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
+    game/online/TowerShopTests.cpp
     game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp game/audio/SpeechTimingTests.cpp)
 target_link_libraries(tests PRIVATE Vulkan::Headers volk::volk GPUOpen::VulkanMemoryAllocator)
 target_link_libraries(tests PRIVATE gdl::expansion_formats gdl::expansion_audio)

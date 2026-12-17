@@ -46,6 +46,8 @@ add_library(game STATIC
     online/NativePlaySetup.cpp
     online/LivePresentation.cpp
     online/NativeOnlinePlay.cpp
+    online/TowerShop.cpp
+    online/TowerShopVisits.cpp
     online/PartyStore.h
     online/OnlineLinks.h
     netplay/OnlineParty.cpp

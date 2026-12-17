@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <string_view>
 
 #include "game/online/NativePlaySetup.h"
@@ -8,6 +9,7 @@
 #include "game/online/OnlineCompletion.h"
 #include "game/online/OnlineLevelEntry.h"
 #include "game/online/OnlineLinks.h"
+#include "game/online/TowerShopVisits.h"
 
 namespace gdl::game {
 class AfterLevelScene;
@@ -90,6 +92,17 @@ public:
     /** Only completed shop/secret checkpoints, never the current live scene. */
     bool hasCompletedProgress() const;
     bool saveCompletedProgress();
+    /** Whether this machine's players may go to the online Tower's shop now. */
+    bool canShop() const;
+    /** Takes every player of this machine into the Tower's shop together, their devices the
+     * shop's until the visit ends, while the room plays on. */
+    bool openShop();
+    std::span<const TowerShopLane> shopLanes() const;
+    /** One frame of this machine's visit to the Tower's shop, with each lane's presses by seat. */
+    void updateShops(f64 seconds, const TowerShopVisits::Inputs& menus);
+    u32 shopDevices() const;
+    /** Ends this machine's visit to the Tower's shop at once, for a run ended outside the game. */
+    void endShopVisit();
     void render(RenderDevice& device, const Mat4& projection, f32 width, f32 height, f64 seconds,
                 f32 frameBlend);
 
@@ -114,6 +127,7 @@ public:
     bool entryVisible() const;
     const OnlineCompletion& completion() const;
     const AfterLevelScene* shopScene() const;
+    const AfterLevelScene* towerShopScene() const;
 
     static std::optional<u32> sceneId(const LevelCatalog& catalog, const LevelRef& level);
     static std::optional<LevelRef> levelOf(const LevelCatalog& catalog, u32 scene);

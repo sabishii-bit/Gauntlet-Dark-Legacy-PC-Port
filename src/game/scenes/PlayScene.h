@@ -404,6 +404,8 @@ public:
     /** The pause menu holds the level's sounds and speech where they are, and lets them go. */
     void holdSounds() { m_audio.holdSounds(); }
     void releaseSounds() { m_audio.releaseSounds(); }
+    void holdMusic(bool held) { m_audio.holdMusic(held); }
+    bool musicHeld() const { return m_audio.musicHeld(); }
     /** Application boundary for parking a live scene behind an imported level.
      * Stops only this scene's voices; never holds the shared effects category. */
     void suspendForImportedLevel(bool preserveImportedSpeech = false);
@@ -616,6 +618,8 @@ public:
      * for a seat still in the party. A trade also wants the seat's member standing and the game
      * not over; leaving the shop does not. */
     bool takesShopOrders(s32 seat) const;
+    /** The record of class `character` a shop order runs by, or null without it. */
+    const ClassStats* classStats(s32 character) const { return m_classes.stats(character); }
     /** Whether the seats look through their own cameras now: solo cameras, with neither a
      * boss camera nor an imported level's own in charge. */
     bool soloViewActive() const;

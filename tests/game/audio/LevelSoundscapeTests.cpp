@@ -19,6 +19,7 @@
 #include "engine/audio/AudioMixer.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/io/NativeStateDigest.h"
 
 #include "TestSupport.h"
 #include "fixtures/NativeSoundBank.h"
@@ -780,7 +781,8 @@ TEST_CASE("paused object motion loops resume only surviving targets and leave me
     LevelSoundscape soundscape;
     soundscape.open(root, &player, nullptr);
     const SoundClip musicClip{48000, 1, {0.25f, 0.25f}};
-    const auto music = player.play({{{&musicClip, true, true}}}, 1, SoundCategory::Music);
+    const auto music =
+        player.play({.steps = {{&musicClip, true, true}}, .bank = {}}, 1, SoundCategory::Music);
     const auto menu = soundscape.playNamed("MENU");
     const auto narration = soundscape.narrate("NARRATION");
     REQUIRE(player.isPlaying(music));
@@ -1114,7 +1116,7 @@ TEST_CASE("Wraith music resolves its numbered ADS parts and produces audio",
 }
 
 /** Audible mono DSP frames followed by the format's unplayed transport trailer. */
-std::vector<u8> dspStream(u32 frames = 1) {
+std::vector<u8> dspStream(u32 frames = 1, u8 frameHeader = 0) {
     test::SyntheticBytes stream;
     stream.putFourcc("dhSS");
     for (const u32 value : {24U, 32U, 48000U, 1U, 8U, 0xFFFFFFFFU, 0U}) {
@@ -1123,7 +1125,7 @@ std::vector<u8> dspStream(u32 frames = 1) {
     stream.putFourcc("dbSS").putU32(std::byteswap((frames + 1) * 8));
     stream.putU32(std::byteswap((frames + 1) * 14));
     const std::array<u8, 92> channel{};
-    const std::array<u8, 8> frame{0, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11};
+    const std::array<u8, 8> frame{frameHeader, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11};
     stream.putBytes(channel);
     for (u32 i = 0; i <= frames; ++i) {
         stream.putBytes(frame);
@@ -1191,12 +1193,13 @@ struct AreaFixture {
     AssetLocator assets;
     LevelSoundscape soundscape;
 
-    explicit AreaFixture(std::string_view name, u32 dspFrames = 1)
+    explicit AreaFixture(std::string_view name, u32 dspFrames = 1, u8 frameHeader = 0)
         : root(test::scratchDirectory(name)), assets(root) {
         std::filesystem::create_directories(root / "STREAMS");
         // The fourth area's stream is not written: asked for, it has nothing to play.
         for (const std::string_view file : {"areaa", "areab_1", "areab_2", "areac"}) {
-            writeFile(root / "STREAMS" / std::format("{}.ads", file), dspStream(dspFrames));
+            writeFile(root / "STREAMS" / std::format("{}.ads", file),
+                      dspStream(dspFrames, frameHeader));
         }
         info.areas = 4;
         info.parts[0] = 1;
@@ -1541,6 +1544,69 @@ TEST_CASE("machines that chose different soundtracks ask the same of their music
     CHECK(other.soundscape.desiredMusic() == before);
     other.soundscape.chooseSoundtrack("other");
     CHECK(other.soundscape.desiredMusic() == before);
+}
+
+TEST_CASE("music held is unheard as it runs on, and heard where it has come to once let go",
+          "[game][world][soundscape][soundtrack][tower-shop]") {
+    constexpr u8 kLoudFrame = 0x0B; // a stream loud enough to hear: every sample 2048
+    constexpr f32 kSilent = 0.001f;
+    AreaFixture f("soundscape-held-music", 6144, kLoudFrame);
+    const SoundHandle own = f.soundscape.music();
+    REQUIRE(f.player.isPlaying(own));
+    REQUIRE(heardLevel(f.mixer) > 0.01f);
+    const auto digest = [&f] {
+        NativeStateDigest sink;
+        REQUIRE(f.soundscape.appendNativeDigest(sink));
+        return sink.finish();
+    };
+    const auto request = f.soundscape.desiredMusic();
+    const auto digested = digest();
+    LevelSoundscape::LocalSnapshot before;
+    f.soundscape.saveLocal(before);
+
+    // Held, the level's own stream plays on unheard; nothing the room shares changes.
+    f.soundscape.holdMusic(true);
+    CHECK(f.soundscape.musicHeld());
+    CHECK(heardLevel(f.mixer) < kSilent);
+    CHECK(f.soundscape.music() == own);
+    CHECK(f.player.isPlaying(own));
+    CHECK(f.soundscape.desiredMusic() == request);
+    CHECK(digest() == digested);
+    LevelSoundscape::LocalSnapshot held;
+    f.soundscape.saveLocal(held);
+    CHECK(f.soundscape.equalLocal(before, held));
+
+    // A soundtrack chosen meanwhile is unheard too, and moves on with the zones' switches.
+    const auto tone = std::make_shared<ToneTrack>();
+    f.soundscape.offerSoundtracks({{.id = "other", .track = tone}});
+    f.soundscape.chooseSoundtrack("other");
+    CHECK(heardLevel(f.mixer) < kSilent);
+    const usize started = tone->framesRead();
+    f.drain();
+    CHECK(tone->framesRead() > started);
+    f.soundscape.selectMusicArea(2, MusicSwitch::AtOnce);
+    f.frames(2);
+    CHECK(f.soundscape.musicArea() == 2);
+    f.soundscape.duckMusic(1.0f, 0.5f);
+    f.frames(20);
+    CHECK(heardLevel(f.mixer) < kSilent);
+    CHECK(tone->rewinds() == 0);
+
+    // Let go, it is heard where it has come to, at the level of the moment: the duck's.
+    f.soundscape.holdMusic(false);
+    CHECK_FALSE(f.soundscape.musicHeld());
+    CHECK(heardLevel(f.mixer) == Catch::Approx(ToneTrack::kLevel * 127.0f / 255.0f));
+    f.frames(200);
+    CHECK(heardLevel(f.mixer) == Catch::Approx(ToneTrack::kLevel));
+    CHECK(tone->rewinds() == 0);
+
+    // A scene's close lets the hold go with the level.
+    f.soundscape.holdMusic(true);
+    f.soundscape.close();
+    CHECK_FALSE(f.soundscape.musicHeld());
+    f.soundscape.open(f.root, &f.player, &f.info);
+    f.soundscape.startMusic(&f.assets, 0.5f);
+    CHECK(heardLevel(f.mixer) > 0.01f);
 }
 
 TEST_CASE("a rune sting ducks music temporarily without losing area selection",
