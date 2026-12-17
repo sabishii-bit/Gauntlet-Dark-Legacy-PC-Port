@@ -56,11 +56,11 @@ def github(tags=(), run=GREEN_RUN, jobs=GREEN_JOBS, published=()):
     return answer
 
 
-def tar_member(name, data=b"", kind=tarfile.REGTYPE, link=""):
+def tar_member(name, data=b"", kind=tarfile.REGTYPE, link="", mode=payload.LAUNCHER_MODE):
     info = tarfile.TarInfo(name)
     info.type = kind
     info.size = len(data) if kind == tarfile.REGTYPE else 0
-    info.mode = payload.LAUNCHER_MODE
+    info.mode = mode
     info.linkname = link
     return info, data
 
@@ -571,14 +571,18 @@ class PublishReleaseTests(unittest.TestCase):
         original = self.list_text(platform)
         sha, name = original.splitlines()[0].split("  ")
         rest = "".join(original.splitlines(keepends=True)[1:])
-        for label, text in (("uppercase digest", f"{sha.upper()}  {name}\n{rest}"),
-                            ("one space", f"{sha} {name}\n{rest}"),
-                            ("no last line feed", original[:-1]),
-                            ("not ASCII", original + f"{sha}  caf\u00e9.zip\n"),
-                            ("over 64 KiB", original + "0" * (64 << 10))):
+        filler = (64 << 10) - len(original) - 1
+        refusal = f"Invalid release checksum list {re.escape(self.list_path(platform).name)}: "
+        for label, text, message in (
+                ("uppercase digest", f"{sha.upper()}  {name}\n{rest}", "line 1 is not a lowercase"),
+                ("one space", f"{sha} {name}\n{rest}", "line 1 is not a lowercase"),
+                ("no last line feed", original[:-1], "its last line has no line feed"),
+                ("not ASCII", original + f"{sha}  caf\u00e9.zip\n", "not ASCII"),
+                ("exactly 64 KiB", original + "0" * filler + "\n", "line 3 is not a lowercase"),
+                ("over 64 KiB", original + "0" * (filler + 1) + "\n", "more than 65536 bytes")):
             with self.subTest(label=label):
                 self.relist(platform, text)
-                with self.refused("Invalid release checksum list"):
+                with self.refused(refusal + message):
                     validated_assets(self.assets, self.tag)
 
     def test_an_empty_or_oversized_asset_is_refused(self):
@@ -645,7 +649,9 @@ class PublishReleaseTests(unittest.TestCase):
                 ("another name", [tar_member(f"./{name}", program)]),
                 ("a symbolic link", [tar_member(name, kind=tarfile.SYMTYPE, link="/bin/sh")]),
                 ("a folder", [tar_member(name, kind=tarfile.DIRTYPE)]),
-                ("an empty file", [tar_member(name)])):
+                ("an empty file", [tar_member(name)]),
+                ("not executable", [tar_member(name, program, mode=0o644)]),
+                ("set user ID", [tar_member(name, program, mode=0o4755)])):
             with self.subTest(label=label):
                 self.ship_tar(members)
                 with self.refused("must hold one regular file"):

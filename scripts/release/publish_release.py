@@ -237,9 +237,10 @@ def linux_program(path, version, staging):
     with tarfile.open(path, "r:gz") as archive:
         members = archive.getmembers()
         if (len(members) != 1 or not members[0].isreg() or members[0].name != member_name
+                or members[0].mode != payload.LAUNCHER_MODE
                 or not 0 < members[0].size <= payload.MAX_SECTION_LEN):
             raise ValueError(f"{path.name} must hold one regular file, {member_name}, "
-                             "of 1 byte to 2 GiB")
+                             "of mode 0755 and 1 byte to 2 GiB")
         program = staging / member_name
         with archive.extractfile(members[0]) as source, open(program, "xb") as target:
             shutil.copyfileobj(source, target)
